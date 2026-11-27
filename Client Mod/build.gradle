@@ -31,8 +31,8 @@ dependencies {
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
 	// CoWorld Common: shared protocol, hash and manifest code (jar-in-jar so versions always match)
-	implementation "gladiatorsarius.coworld_common:coworld_common:0.2.0-alpha"
-	include "gladiatorsarius.coworld_common:coworld_common:0.2.0-alpha"
+	implementation "gladiatorsarius.coworld_common:coworld_common:0.3.0-alpha"
+	include "gladiatorsarius.coworld_common:coworld_common:0.3.0-alpha"
 }
 
 processResources {
