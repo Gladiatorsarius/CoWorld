@@ -19,8 +19,7 @@ CoWorld ("Client-Offloaded World") is a single Fabric mod for Minecraft 26.3. It
 
 ## Build and test
 - Java 25. Build with `./gradlew build` inside `CoWorld/`.
-- Every feature must be tested before it counts as done.
-- Write the test that covers a feature before writing the feature, and commit it in `CoWorld/src/test/`.
+- Testing: follow docs/testing.md.
 
 ## Commits, branches, pull requests
 - Conventional Commits: `feat:`, `fix:`, `docs:`, `refactor:`, etc.
