@@ -1,6 +1,11 @@
 package gladiatorsarius.coworld.common.protocol;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.util.stream.Stream;
 
 class CoWorldPacketsValidationTest {
 	@Test
@@ -38,134 +43,40 @@ class CoWorldPacketsValidationTest {
 		Check.accepts(() -> CoWorldPackets.validateManifestPath("x".repeat(4096)));
 	}
 
-	@Test
-	void rejectsPathOf4097Bytes() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("x".repeat(4097)));
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("invalidPaths")
+	void rejectsInvalidManifestPath(String caseName, String path) {
+		Check.rejects(() -> CoWorldPackets.validateManifestPath(path));
 	}
 
-	@Test
-	void rejectsPathWithBackslash() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets\\config"));
-	}
-
-	@Test
-	void rejectsAbsolutePath() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("/assets"));
-	}
-
-	@Test
-	void rejectsHomeRelativePath() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("~assets"));
-	}
-
-	@Test
-	void rejectsPathWithNul() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/\0file"));
-	}
-
-	@Test
-	void rejectsPathStartingWithNul() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("\0assets"));
-	}
-
-	@Test
-	void rejectsEmptySegment() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets//file"));
-	}
-
-	@Test
-	void rejectsDotSegment() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/./file"));
-	}
-
-	@Test
-	void rejectsParentSegment() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/../file"));
-	}
-
-	@Test
-	void rejectsColonSegment() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("C:/file"));
-	}
-
-	@Test
-	void rejectsColonAtSegmentStart() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath(":file"));
-	}
-
-	@Test
-	void rejectsTrailingDot() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/file."));
-	}
-
-	@Test
-	void rejectsTrailingSpace() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/file "));
-	}
-
-	@Test
-	void rejectsLessThan() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/<file"));
-	}
-
-	@Test
-	void rejectsLessThanAtSegmentStart() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("<file"));
-	}
-
-	@Test
-	void rejectsGreaterThan() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/>file"));
-	}
-
-	@Test
-	void rejectsGreaterThanAtSegmentStart() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath(">file"));
-	}
-
-	@Test
-	void rejectsQuote() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/\"file"));
-	}
-
-	@Test
-	void rejectsQuoteAtSegmentStart() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("\"file"));
-	}
-
-	@Test
-	void rejectsPipe() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/file|other"));
-	}
-
-	@Test
-	void rejectsPipeAtSegmentStart() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("|file"));
-	}
-
-	@Test
-	void rejectsQuestionMark() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/file?"));
-	}
-
-	@Test
-	void rejectsQuestionMarkAtSegmentStart() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("?file"));
-	}
-
-	@Test
-	void rejectsAsterisk() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/file*"));
-	}
-
-	@Test
-	void rejectsAsteriskAtSegmentStart() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("*file"));
-	}
-
-	@Test
-	void rejectsWindowsReservedName() {
-		Check.rejects(() -> CoWorldPackets.validateManifestPath("assets/CON.txt"));
+	private static Stream<Arguments> invalidPaths() {
+		return Stream.of(
+			Arguments.of("4097 bytes", "x".repeat(4097)),
+			Arguments.of("backslash", "assets\\config"),
+			Arguments.of("absolute", "/assets"),
+			Arguments.of("home relative", "~assets"),
+			Arguments.of("NUL", "assets/\0file"),
+			Arguments.of("leading NUL", "\0assets"),
+			Arguments.of("empty segment", "assets//file"),
+			Arguments.of("dot segment", "assets/./file"),
+			Arguments.of("parent segment", "assets/../file"),
+			Arguments.of("colon", "C:/file"),
+			Arguments.of("leading colon", ":file"),
+			Arguments.of("trailing dot", "assets/file."),
+			Arguments.of("trailing space", "assets/file "),
+			Arguments.of("less than", "assets/<file"),
+			Arguments.of("leading less than", "<file"),
+			Arguments.of("greater than", "assets/>file"),
+			Arguments.of("leading greater than", ">file"),
+			Arguments.of("quote", "assets/\"file"),
+			Arguments.of("leading quote", "\"file"),
+			Arguments.of("pipe", "assets/file|other"),
+			Arguments.of("leading pipe", "|file"),
+			Arguments.of("question mark", "assets/file?"),
+			Arguments.of("leading question mark", "?file"),
+			Arguments.of("asterisk", "assets/file*"),
+			Arguments.of("leading asterisk", "*file"),
+			Arguments.of("reserved name", "assets/CON.txt"));
 	}
 
 	@Test
