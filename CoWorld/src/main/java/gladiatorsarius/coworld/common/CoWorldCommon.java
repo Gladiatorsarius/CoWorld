@@ -23,7 +23,7 @@ public class CoWorldCommon implements ModInitializer {
 			CoWorldPackets.HELLO_PAYLOAD_LIMIT);
 		PayloadTypeRegistry.clientboundPlay().register(CoWorldPackets.Accept.TYPE, CoWorldPackets.Accept.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(CoWorldPackets.Decline.TYPE, CoWorldPackets.Decline.CODEC);
-		LOGGER.info("[common] CoWorld common protocol loaded");
+		LOGGER.info("[CoWorldCommon] Common loading");
 	}
 
 	public static Identifier id(String path) {

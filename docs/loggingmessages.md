@@ -6,7 +6,9 @@ Every log message that exists, and what it is for.
 
 | Tag | Message | Purpose |
 |---|---|---|
-| `[common]` | `CoWorld common protocol loaded` | Confirm the shared protocol initialized. |
+| `[CoWorldCommon]` | `Common loading` | Confirm the shared protocol initialized. |
+| `[CoWorldClient]` | `Client loading` | Confirm the client entrypoint initialized. |
+| `[CoWorldServer]` | `Server loading` | Confirm the dedicated server entrypoint initialized. |
 | `[handshake]` | `accepted player={} radius={}` | Server terminal result for an accepted handshake. |
 | `[handshake]` | `declined player={} reason={}` | Server terminal result for a declined handshake. |
 | `[handshake]` | `accepted` | Client confirmation of an Accept payload. |

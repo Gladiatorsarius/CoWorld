@@ -9,6 +9,7 @@ public class CoWorldClientClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
+		LOGGER.info("[CoWorldClient] Client loading");
 		new ClientNetworkBridge().register();
 	}
 }

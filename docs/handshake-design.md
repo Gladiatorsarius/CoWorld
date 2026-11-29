@@ -671,12 +671,12 @@ Common CoWorldPackets <----> Server HandshakeHandler
 #### 21. `CoWorld/gradle.properties` (Modify)
 
 * **Rationale**: Publish the single jar with one release version for all roles.
-* **Implemented content**: `version=2.0.0`; no per-mod versions remain.
+* **Implemented content**: `version=2.1.0`; no per-mod versions remain.
 
 ### Verification Plan
 
-* **Test policy**: No JUnit test code is retained. Verification is manual or
-  in-game only; no source-compiled harness replaces it.
+* **Test policy**: Wire and handshake behavior is verified manually or in-game;
+  see [testing.md](testing.md) for the automated test policy.
 
 * **Build**: Run `./gradlew build` inside `CoWorld/`.
 * **Protocol checks**: The three payload IDs and their codecs are registered once
