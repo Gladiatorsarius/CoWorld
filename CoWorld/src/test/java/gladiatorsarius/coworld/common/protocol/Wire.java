@@ -48,6 +48,38 @@ final class Wire {
 		buf.writeByte(cachePresence);
 	}
 
+	static FriendlyByteBuf hello(String release) {
+		return hello(release, 1, false, 0, 0);
+	}
+
+	static FriendlyByteBuf hello(String release, int protocol, boolean offloading, long allowance, int distance) {
+		FriendlyByteBuf buf = buffer();
+		utf(buf, release);
+		helloTail(buf, protocol, offloading, allowance, distance, null, 0, 0);
+		return buf;
+	}
+
+	static FriendlyByteBuf helloWithReleaseLength(int length) {
+		FriendlyByteBuf buf = buffer();
+		buf.writeInt(length);
+		helloTail(buf, 1, false, 0, 0, null, 0, 0);
+		return buf;
+	}
+
+	static FriendlyByteBuf helloWithReleaseBytes(byte... bytes) {
+		FriendlyByteBuf buf = buffer();
+		buf.writeInt(bytes.length);
+		buf.writeBytes(bytes);
+		helloTail(buf, 1, false, 0, 0, null, 0, 0);
+		return buf;
+	}
+
+	static FriendlyByteBuf helloWithTrailingByte() {
+		FriendlyByteBuf buf = hello("2.1.0");
+		buf.writeByte(0);
+		return buf;
+	}
+
 	static void cacheHeader(FriendlyByteBuf buf, String coworldVersion, String minecraftVersion,
 							int cacheFormatVersion, int hashFormatVersion, String schemaId, int schemaVersion) {
 		buf.writeUUID(SERVER_UUID).writeUUID(WORLD_UUID);
@@ -66,8 +98,20 @@ final class Wire {
 	}
 
 	static CoWorldPackets.CacheDeclaration cache(List<ManifestEntry> manifest) {
-		return new CoWorldPackets.CacheDeclaration(SERVER_UUID, WORLD_UUID, "2.1.0", "26.3",
-			1, 1, "coworld-v1", 1, manifest);
+		return cache("2.1.0", "26.3", 1, 1, "coworld-v1", 1, manifest);
+	}
+
+	static CoWorldPackets.CacheDeclaration cache(String coworldVersion, String minecraftVersion,
+												int cacheFormatVersion, int hashFormatVersion, String schemaId) {
+		return cache(coworldVersion, minecraftVersion, cacheFormatVersion, hashFormatVersion,
+			schemaId, 1, List.of());
+	}
+
+	static CoWorldPackets.CacheDeclaration cache(String coworldVersion, String minecraftVersion,
+												int cacheFormatVersion, int hashFormatVersion, String schemaId,
+												int schemaVersion, List<ManifestEntry> manifest) {
+		return new CoWorldPackets.CacheDeclaration(SERVER_UUID, WORLD_UUID, coworldVersion,
+			minecraftVersion, cacheFormatVersion, hashFormatVersion, schemaId, schemaVersion, manifest);
 	}
 
 	static List<ManifestEntry> entries(int count, int pathLength) {
