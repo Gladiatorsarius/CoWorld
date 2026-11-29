@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.common.protocol;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -22,34 +24,16 @@ class DeclineTest {
 		Check.accepts(() -> new Decline(6));
 	}
 
-	@Test
-	void namesOffloadingDisabled() {
-		assertEquals("offloading disabled", new Decline(Decline.OFFLOADING_DISABLED).reasonName());
-	}
-
-	@Test
-	void namesClientOptedOut() {
-		assertEquals("client opted out", new Decline(Decline.CLIENT_OPTED_OUT).reasonName());
-	}
-
-	@Test
-	void namesCapacityReached() {
-		assertEquals("capacity reached", new Decline(Decline.CAPACITY_REACHED).reasonName());
-	}
-
-	@Test
-	void namesPingAboveCap() {
-		assertEquals("ping above the cap", new Decline(Decline.PING_ABOVE_CAP).reasonName());
-	}
-
-	@Test
-	void namesIncompatibleVersions() {
-		assertEquals("incompatible versions", new Decline(Decline.INCOMPATIBLE_VERSIONS).reasonName());
-	}
-
-	@Test
-	void namesFailedNegotiation() {
-		assertEquals("failed negotiation", new Decline(Decline.FAILED_NEGOTIATION).reasonName());
+	@ParameterizedTest(name = "{1}")
+	@CsvSource({
+		"1, offloading disabled",
+		"2, client opted out",
+		"3, capacity reached",
+		"4, ping above the cap",
+		"5, incompatible versions",
+		"6, failed negotiation"})
+	void namesReason(int reason, String expected) {
+		assertEquals(expected, new Decline(reason).reasonName());
 	}
 
 	@Test

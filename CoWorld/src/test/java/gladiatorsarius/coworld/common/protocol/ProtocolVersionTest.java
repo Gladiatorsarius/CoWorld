@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.common.protocol;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,18 +29,9 @@ class ProtocolVersionTest {
 		assertTrue(ProtocolVersion.isSupported(ProtocolVersion.V1));
 	}
 
-	@Test
-	void rejectsZeroVersion() {
-		assertFalse(ProtocolVersion.isSupported(0));
-	}
-
-	@Test
-	void rejectsVersionTwo() {
-		assertFalse(ProtocolVersion.isSupported(2));
-	}
-
-	@Test
-	void rejectsNegativeVersion() {
-		assertFalse(ProtocolVersion.isSupported(-1));
+	@ParameterizedTest
+	@ValueSource(ints = {-1, 0, 2})
+	void rejectsUnsupportedVersion(int version) {
+		assertFalse(ProtocolVersion.isSupported(version));
 	}
 }
