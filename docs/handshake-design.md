@@ -671,7 +671,7 @@ Common CoWorldPackets <----> Server HandshakeHandler
 #### 21. `CoWorld/gradle.properties` (Modify)
 
 * **Rationale**: Publish the single jar with one release version for all roles.
-* **Implemented content**: `version=2.0.0`; no per-mod versions remain.
+* **Implemented content**: `version=2.1.0`; no per-mod versions remain.
 
 ### Verification Plan
 
