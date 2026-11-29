@@ -25,7 +25,7 @@ jobs:
           java-version: '25'
           distribution: 'microsoft'
       - name: cache gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
       - name: build
         run: ./gradlew build
       - name: capture build artifacts
@@ -51,7 +51,7 @@ jobs:
           java-version: '25'
           distribution: 'microsoft'
       - name: cache gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
       - name: accept eula
@@ -107,11 +107,11 @@ jobs:
           java-version: '25'
           distribution: 'microsoft'
       - name: cache gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
       - name: install headless display libraries
-        run: sudo apt-get install -y --no-install-recommends xvfb libgl1 libgl1-mesa-dri libopenal1
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libgl1 libgl1-mesa-dri libopenal1
       - name: start dev client and check it stays alive
         run: |
           timeout --kill-after=5s 180 xvfb-run -a ./gradlew runClient > client.log 2>&1 &
