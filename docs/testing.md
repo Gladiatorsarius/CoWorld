@@ -5,6 +5,7 @@ Every feature gets a test, written before the feature.
 - Tests are JUnit 5, live in `CoWorld/src/test/`, and cover only shared code that needs no running game.
 - Run them from `CoWorld/` with `./gradlew test`.
 - CI runs them on every pull request (see `.github/workflows/build.yml`).
+- Mutation check: run `./gradlew pitest` from `CoWorld/`; CI fails unless the shared-protocol mutation score reaches 100% and uploads the report from `build/reports/pitest`.
 - Behavior that needs a running game is checked manually, following the matching design doc.
 - New log lines go in [loggingmessages.md](loggingmessages.md) in the same change.
 
