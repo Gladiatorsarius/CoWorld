@@ -163,3 +163,4 @@ client/                                 # src/client
 - One `fabric.mod.json` with environment `*` declares three entrypoints: `main` (`CoWorldCommon`), `server` (`CoWorldServer`) and `client` (`CoWorldClientClient`). One mixin config holds the server keepalive mixins.
 - `CoWorld/` carries the template's own `README.md`, `LICENSE` (CC0), `.gitignore`, and `.gitattributes`, local to the project.
 - The build needs JDK 25 (`./gradlew build` in `CoWorld/`). Template placeholders (description, authors, contact links) are unchanged from the generator.
+- GitHub Actions workflows live in the repository root's `.github/workflows/`; CI invokes the `CoWorld/` wrapper from there.
