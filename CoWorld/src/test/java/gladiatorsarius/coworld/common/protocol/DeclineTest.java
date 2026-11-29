@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.protocol;
 
+import net.minecraft.network.FriendlyByteBuf;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -39,5 +40,32 @@ class DeclineTest {
 	@Test
 	void typeReturnsDeclineType() {
 		assertEquals(Decline.TYPE, new Decline(1).type());
+	}
+
+	@Test
+	void codecRoundTripsReason() {
+		FriendlyByteBuf buf = Wire.buffer();
+		Decline.CODEC.encode(buf, new Decline(Decline.PING_ABOVE_CAP));
+
+		Decline decoded = Decline.CODEC.decode(buf);
+
+		assertEquals(Decline.PING_ABOVE_CAP, decoded.reason());
+	}
+
+	@Test
+	void codecRejectsTrailingBytes() {
+		FriendlyByteBuf buf = Wire.buffer();
+		Decline.CODEC.encode(buf, new Decline(1));
+		buf.writeByte(0);
+
+		Check.rejects(() -> Decline.CODEC.decode(buf));
+	}
+
+	@Test
+	void codecRejectsReasonSevenOnWire() {
+		FriendlyByteBuf buf = Wire.buffer();
+		buf.writeByte(7);
+
+		Check.rejects(() -> Decline.CODEC.decode(buf));
 	}
 }
