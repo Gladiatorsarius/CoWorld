@@ -8,11 +8,9 @@ import java.util.List;
 import static gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import static gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HelloTest {
@@ -35,37 +33,32 @@ class HelloTest {
 
 	@Test
 	void rejectsInvalidReleaseVersion() {
-		assertThrows(IllegalArgumentException.class,
-			() -> new Hello("", 1, false, 0, 0, "coworld-v1", 1, null));
+		Check.rejects(() -> new Hello("", 1, false, 0, 0, "coworld-v1", 1, null));
 	}
 
 	@Test
 	void rejectsUnsupportedProtocolVersion() {
-		assertThrows(IllegalArgumentException.class,
-			() -> new Hello("2.1.0", 2, false, 0, 0, "coworld-v1", 1, null));
+		Check.rejects(() -> new Hello("2.1.0", 2, false, 0, 0, "coworld-v1", 1, null));
 	}
 
 	@Test
 	void rejectsNegativeDiskAllowance() {
-		assertThrows(IllegalArgumentException.class,
-			() -> new Hello("2.1.0", 1, false, -1, 0, "coworld-v1", 1, null));
+		Check.rejects(() -> new Hello("2.1.0", 1, false, -1, 0, "coworld-v1", 1, null));
 	}
 
 	@Test
 	void rejectsNegativeSimulationDistance() {
-		assertThrows(IllegalArgumentException.class,
-			() -> new Hello("2.1.0", 1, false, 0, -1, "coworld-v1", 1, null));
+		Check.rejects(() -> new Hello("2.1.0", 1, false, 0, -1, "coworld-v1", 1, null));
 	}
 
 	@Test
 	void acceptsZeroAllowanceAndDistance() {
-		assertDoesNotThrow(() -> new Hello("2.1.0", 1, false, 0, 0, "coworld-v1", 1, null));
+		Check.accepts(() -> new Hello("2.1.0", 1, false, 0, 0, "coworld-v1", 1, null));
 	}
 
 	@Test
 	void rejectsInvalidSchema() {
-		assertThrows(IllegalArgumentException.class,
-			() -> new Hello("2.1.0", 1, false, 0, 0, null, 1, null));
+		Check.rejects(() -> new Hello("2.1.0", 1, false, 0, 0, null, 1, null));
 	}
 
 	@Test
@@ -151,57 +144,32 @@ class HelloTest {
 
 	@Test
 	void decodeFallsBackOnEmptyRelease() {
-		FriendlyByteBuf buf = Wire.buffer();
-		buf.writeInt(0);
-		Wire.helloTail(buf, 1, false, 0, 0, null, 0, 0);
-
-		assertFalse(Wire.decode(buf).valid());
+		assertFalse(Wire.decode(Wire.hello("")).valid());
 	}
 
 	@Test
 	void decodeFallsBackOnNegativeReleaseLength() {
-		FriendlyByteBuf buf = Wire.buffer();
-		buf.writeInt(-1);
-		Wire.helloTail(buf, 1, false, 0, 0, null, 0, 0);
-
-		assertFalse(Wire.decode(buf).valid());
+		assertFalse(Wire.decode(Wire.helloWithReleaseLength(-1)).valid());
 	}
 
 	@Test
 	void decodeFallsBackOnReleaseLongerThanPayload() {
-		FriendlyByteBuf buf = Wire.buffer();
-		buf.writeInt(100);
-		Wire.helloTail(buf, 1, false, 0, 0, null, 0, 0);
-
-		assertFalse(Wire.decode(buf).valid());
+		assertFalse(Wire.decode(Wire.helloWithReleaseLength(100)).valid());
 	}
 
 	@Test
 	void decodeFallsBackOnMalformedUtf8Release() {
-		FriendlyByteBuf buf = Wire.buffer();
-		buf.writeInt(1);
-		buf.writeByte(0xFF);
-		Wire.helloTail(buf, 1, false, 0, 0, null, 0, 0);
-
-		assertFalse(Wire.decode(buf).valid());
+		assertFalse(Wire.decode(Wire.helloWithReleaseBytes((byte) 0xFF)).valid());
 	}
 
 	@Test
 	void decodeAccepts32ByteRelease() {
-		FriendlyByteBuf buf = Wire.buffer();
-		Wire.utf(buf, "x".repeat(32));
-		Wire.helloTail(buf, 1, false, 0, 0, null, 0, 0);
-
-		assertTrue(Wire.decode(buf).valid());
+		assertTrue(Wire.decode(Wire.hello("x".repeat(32))).valid());
 	}
 
 	@Test
 	void decodeFallsBackOn33ByteRelease() {
-		FriendlyByteBuf buf = Wire.buffer();
-		Wire.utf(buf, "x".repeat(33));
-		Wire.helloTail(buf, 1, false, 0, 0, null, 0, 0);
-
-		assertFalse(Wire.decode(buf).valid());
+		assertFalse(Wire.decode(Wire.hello("x".repeat(33))).valid());
 	}
 
 	@Test
@@ -222,29 +190,17 @@ class HelloTest {
 
 	@Test
 	void decodeFallsBackOnUnsupportedProtocol() {
-		FriendlyByteBuf buf = Wire.buffer();
-		Wire.utf(buf, "2.1.0");
-		Wire.helloTail(buf, 2, false, 0, 0, null, 0, 0);
-
-		assertFalse(Wire.decode(buf).valid());
+		assertFalse(Wire.decode(Wire.hello("2.1.0", 2, false, 0, 0)).valid());
 	}
 
 	@Test
 	void decodeFallsBackOnNegativeAllowance() {
-		FriendlyByteBuf buf = Wire.buffer();
-		Wire.utf(buf, "2.1.0");
-		Wire.helloTail(buf, 1, false, -1, 0, null, 0, 0);
-
-		assertFalse(Wire.decode(buf).valid());
+		assertFalse(Wire.decode(Wire.hello("2.1.0", 1, false, -1, 0)).valid());
 	}
 
 	@Test
 	void decodeFallsBackOnNegativeDistance() {
-		FriendlyByteBuf buf = Wire.buffer();
-		Wire.utf(buf, "2.1.0");
-		Wire.helloTail(buf, 1, false, 0, -1, null, 0, 0);
-
-		assertFalse(Wire.decode(buf).valid());
+		assertFalse(Wire.decode(Wire.hello("2.1.0", 1, false, 0, -1)).valid());
 	}
 
 	@Test
@@ -258,16 +214,12 @@ class HelloTest {
 
 	@Test
 	void decodeFallsBackOnTrailingBytes() {
-		FriendlyByteBuf buf = encode(hello());
-		buf.writeByte(0);
-
-		assertFalse(Wire.decode(buf).valid());
+		assertFalse(Wire.decode(Wire.helloWithTrailingByte()).valid());
 	}
 
 	@Test
 	void decodeDrainsMalformedPayload() {
-		FriendlyByteBuf buf = encode(hello());
-		buf.writeByte(0);
+		FriendlyByteBuf buf = Wire.helloWithTrailingByte();
 		Wire.decode(buf);
 
 		assertEquals(0, buf.readableBytes());
@@ -275,9 +227,7 @@ class HelloTest {
 
 	@Test
 	void decodeFallbackHasExpectedFields() {
-		FriendlyByteBuf buf = encode(hello());
-		buf.writeByte(0);
-		Hello decoded = Wire.decode(buf);
+		Hello decoded = Wire.decode(Wire.helloWithTrailingByte());
 
 		assertEquals("invalid", decoded.releaseVersion());
 		assertEquals(ProtocolVersion.V1, decoded.protocolVersion());
@@ -365,40 +315,32 @@ class HelloTest {
 
 	@Test
 	void encodeRejectsEmptyReleaseWhenUnvalidated() {
-		Hello invalid = new Hello("", 1, false, 0, 0, "coworld-v1", 1, null, false);
-
-		assertThrows(IllegalArgumentException.class, () -> encode(invalid));
+		Check.rejects(() -> encode(new Hello("", 1, false, 0, 0, "coworld-v1", 1, null, false)));
 	}
 
 	@Test
 	void encodeRejects33ByteReleaseWhenUnvalidated() {
-		Hello invalid = new Hello("x".repeat(33), 1, false, 0, 0, "coworld-v1", 1, null, false);
-
-		assertThrows(IllegalArgumentException.class, () -> encode(invalid));
+		Check.rejects(() -> encode(new Hello("x".repeat(33), 1, false, 0, 0, "coworld-v1", 1, null, false)));
 	}
 
 	@Test
 	void encodeAccepts32ByteRelease() {
-		assertDoesNotThrow(() -> encode(new Hello("x".repeat(32), 1, false, 0, 0, "coworld-v1", 1, null)));
+		Check.accepts(() -> encode(new Hello("x".repeat(32), 1, false, 0, 0, "coworld-v1", 1, null)));
 	}
 
 	@Test
 	void encodeRejectsEmptySchemaWhenUnvalidated() {
-		Hello invalid = new Hello("2.1.0", 1, false, 0, 0, "", 0, null, false);
-
-		assertThrows(IllegalArgumentException.class, () -> encode(invalid));
+		Check.rejects(() -> encode(new Hello("2.1.0", 1, false, 0, 0, "", 0, null, false)));
 	}
 
 	@Test
 	void encodeRejects129ByteSchemaWhenUnvalidated() {
-		Hello invalid = new Hello("2.1.0", 1, false, 0, 0, "x".repeat(129), 1, null, false);
-
-		assertThrows(IllegalArgumentException.class, () -> encode(invalid));
+		Check.rejects(() -> encode(new Hello("2.1.0", 1, false, 0, 0, "x".repeat(129), 1, null, false)));
 	}
 
 	@Test
 	void encodeAccepts128ByteSchema() {
-		assertDoesNotThrow(() -> encode(new Hello("2.1.0", 1, false, 0, 0, "x".repeat(128), 1, null)));
+		Check.accepts(() -> encode(new Hello("2.1.0", 1, false, 0, 0, "x".repeat(128), 1, null)));
 	}
 
 	@Test
@@ -406,7 +348,7 @@ class HelloTest {
 		Hello hello = new Hello("2.1.0", 1, false, 0, 0, "coworld-v1", 1,
 			Wire.cache(Wire.entries(100_000)));
 
-		assertDoesNotThrow(() -> encode(hello));
+		Check.accepts(() -> encode(hello));
 	}
 
 	@Test
@@ -414,7 +356,7 @@ class HelloTest {
 		Hello hello = new Hello("2.1.0", 1, false, 0, 0, "coworld-v1", 1,
 			Wire.cache(Wire.entries(8192, 4051)));
 
-		assertDoesNotThrow(() -> encode(hello));
+		Check.accepts(() -> encode(hello));
 	}
 
 	@Test
@@ -422,7 +364,7 @@ class HelloTest {
 		Hello hello = new Hello("2.1.0", 1, false, 0, 0, "coworld-v1", 1,
 			Wire.cache(Wire.entries(8192, 4051, 1)));
 
-		assertThrows(IllegalArgumentException.class, () -> encode(hello));
+		Check.rejects(() -> encode(hello));
 	}
 
 	@Test

@@ -6,9 +6,7 @@ import java.util.Arrays;
 
 import static gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ManifestEntryTest {
 	@Test
@@ -23,47 +21,47 @@ class ManifestEntryTest {
 
 	@Test
 	void acceptsZeroStoredLength() {
-		assertDoesNotThrow(() -> new ManifestEntry(1, "a", 0, Wire.HASH));
+		Check.accepts(() -> new ManifestEntry(1, "a", 0, Wire.HASH));
 	}
 
 	@Test
 	void rejectsInvalidRootKind() {
-		assertThrows(IllegalArgumentException.class, () -> new ManifestEntry(0, "a", 0, Wire.HASH));
+		Check.rejects(() -> new ManifestEntry(0, "a", 0, Wire.HASH));
 	}
 
 	@Test
 	void rejectsNullPath() {
-		assertThrows(IllegalArgumentException.class, () -> new ManifestEntry(1, null, 0, Wire.HASH));
+		Check.rejects(() -> new ManifestEntry(1, null, 0, Wire.HASH));
 	}
 
 	@Test
 	void rejectsEmptyPath() {
-		assertThrows(IllegalArgumentException.class, () -> new ManifestEntry(1, "", 0, Wire.HASH));
+		Check.rejects(() -> new ManifestEntry(1, "", 0, Wire.HASH));
 	}
 
 	@Test
 	void rejectsInvalidPath() {
-		assertThrows(IllegalArgumentException.class, () -> new ManifestEntry(1, "a\\b", 0, Wire.HASH));
+		Check.rejects(() -> new ManifestEntry(1, "a\\b", 0, Wire.HASH));
 	}
 
 	@Test
 	void rejectsNegativeStoredLength() {
-		assertThrows(IllegalArgumentException.class, () -> new ManifestEntry(1, "a", -1, Wire.HASH));
+		Check.rejects(() -> new ManifestEntry(1, "a", -1, Wire.HASH));
 	}
 
 	@Test
 	void rejectsNullHash() {
-		assertThrows(IllegalArgumentException.class, () -> new ManifestEntry(1, "a", 0, null));
+		Check.rejects(() -> new ManifestEntry(1, "a", 0, null));
 	}
 
 	@Test
 	void rejectsShortHash() {
-		assertThrows(IllegalArgumentException.class, () -> new ManifestEntry(1, "a", 0, new byte[31]));
+		Check.rejects(() -> new ManifestEntry(1, "a", 0, new byte[31]));
 	}
 
 	@Test
 	void rejectsLongHash() {
-		assertThrows(IllegalArgumentException.class, () -> new ManifestEntry(1, "a", 0, new byte[33]));
+		Check.rejects(() -> new ManifestEntry(1, "a", 0, new byte[33]));
 	}
 
 	@Test

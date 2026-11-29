@@ -3,25 +3,23 @@ package gladiatorsarius.coworld.common.protocol;
 import org.junit.jupiter.api.Test;
 
 import static gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class DeclineTest {
 	@Test
 	void rejectsZeroReason() {
-		assertThrows(IllegalArgumentException.class, () -> new Decline(0));
+		Check.rejects(() -> new Decline(0));
 	}
 
 	@Test
 	void rejectsReasonSeven() {
-		assertThrows(IllegalArgumentException.class, () -> new Decline(7));
+		Check.rejects(() -> new Decline(7));
 	}
 
 	@Test
 	void acceptsBoundaryReasons() {
-		assertDoesNotThrow(() -> new Decline(1));
-		assertDoesNotThrow(() -> new Decline(6));
+		Check.accepts(() -> new Decline(1));
+		Check.accepts(() -> new Decline(6));
 	}
 
 	@Test
