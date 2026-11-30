@@ -1,0 +1,27 @@
+## Summary
+<!-- One or two sentences: why this change exists. PR title must be a Conventional Commit. -->
+
+## Linked issue
+<!-- Closes #123. Write "none" if there is no issue. -->
+
+## Changes
+<!-- Short list of what changed. -->
+-
+
+## Testing
+<!-- What you ran and the result. -->
+-
+
+## Performance
+<!-- Does this touch a hot path? For a performance fix: measured result before and after. Write "n/a" if not relevant. -->
+
+## Type
+<!-- Hint for the bump; the PR title type is what CI reads. -->
+- [ ] feat (minor)
+- [ ] fix (patch)
+- [ ] breaking (major)
+- [ ] other (no bump)
+
+## Checklist
+- [ ] Tests added or updated
+- [ ] No manual version change

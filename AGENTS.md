@@ -17,24 +17,32 @@ CoWorld ("Client-Offloaded World") is a single Fabric mod for Minecraft 26.3. It
 - If it is not in `docs/`, ask the developer whether a doc should be written for it.
 - If your implementation has to differ from a doc, stop and ask the developer whether that is okay. If approved, update the doc in the same change. Code and docs must never drift apart.
 
+## Performance first
+- Performance is the top priority. CoWorld exists to offload simulation so small servers can host many players, so the server tick budget and the network cost of every change matter most.
+- When two designs work, pick the one with the best runtime performance. Keep it as simple as that allows.
+- Think about hot paths (per-tick and per-chunk code) before writing code, and avoid allocations and work there that the design does not need.
+
 ## Build and test
 - Java 25. Build with `./gradlew build` inside `CoWorld/`.
 - Testing: follow docs/testing.md.
 
 ## Commits, branches, pull requests
-- Conventional Commits: `feat:`, `fix:`, `docs:`, `refactor:`, etc.
+- Use Conventional Commits: `feat:`, `fix:`, `docs:`, etc. The PR title too.
+- Never add your own `Co-authored-by` to a commit.
 - Work in a local git clone, not the GitHub web editor.
 - Default flow: new branch, push when ready, open a draft PR. The PR text states which manual or in-game checks remain. Never merge without the developer's explicit instruction.
+- Fill every section of `.github/pull_request_template.md` in the PR description.
 - When babysitting: call watch_pull_request and end your turn. T3 Code wakes you on checks, comments, or conflicts. Do not poll or sleep. Verify each bot finding against the source, fix real ones, dismiss false positives with a written reason. Stay quiet when nothing is new. Stop when the bots are green on the latest commit.
 
 ## Review your own work
 Before calling a change done:
 - Review your own diff critically, then run one review pass with subagents for bugs, performance and simplicity. Fix verified findings.
-- Prefer the simplest implementation that works and minimize the lines you write.
+- Among equally fast implementations, prefer the simplest and minimize the lines you write.
+- Performance fixes must include a measured before and after result.
 - On coding tasks, share your plan and ask questions before writing code.
 
 ## Versioning
-- The version lives in `CoWorld/gradle.properties`. Bump it with every change: feature -> minor, fix -> patch, breaking change -> major.
+- Never touch the version. It is handled automatically.
 
 ## Logging
 
