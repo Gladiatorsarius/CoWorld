@@ -1,0 +1,195 @@
+# Release CoWorld from main. A feat, fix or breaking entry since the last
+# v*-alpha tag bumps the version; any other entry stops without a release.
+# A manual dispatch with dry_run prints the next version and changes nothing.
+
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print the next version and change nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      release: ${{ steps.next.outputs.release }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: compute next version
+        id: next
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --tags origin main
+
+          last_tag=$(git tag --list 'v*-alpha' --merged origin/main --sort=-v:refname | head -n 1)
+          if [ -z "$last_tag" ]; then
+            echo "no v*-alpha tag reachable from main" >&2
+            exit 1
+          fi
+
+          current=$(git show origin/main:CoWorld/gradle.properties | sed -n 's/^version=//p')
+          if [[ ! "$current" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-alpha)?$ ]]; then
+            echo "unexpected version '$current' in CoWorld/gradle.properties" >&2
+            exit 1
+          fi
+          major=${BASH_REMATCH[1]}
+          minor=${BASH_REMATCH[2]}
+          patch=${BASH_REMATCH[3]}
+
+          bump=0
+          while IFS=$'\x1f' read -r sha subject _; do
+            title=$subject
+            if [[ "$subject" == 'Merge pull request #'* ]]; then
+              # GitHub writes the PR title as the first body line of a merge commit.
+              title=$(git log -1 --format=%b "$sha" | awk 'NF { print; exit }')
+            elif git log -1 --format=%b "$sha" | grep -Eq '^BREAKING[ -]CHANGE:'; then
+              bump=3
+            fi
+
+            entry=0
+            if [[ "$title" == *:* ]]; then
+              header=${title%%:*}
+              if [[ "$header" == *'!'* ]]; then
+                entry=3
+              else
+                type=${header%%(*}
+                type=${type,,}
+                case "$type" in
+                  feat) entry=2 ;;
+                  fix) entry=1 ;;
+                esac
+              fi
+            fi
+
+            if (( entry > bump )); then
+              bump=$entry
+            fi
+          done < <(git log "$last_tag..origin/main" --first-parent --format='%H%x1f%s%x1f')
+
+          if (( bump == 0 )); then
+            echo "no release: no feat, fix or breaking entry since $last_tag"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "next version: none since $last_tag" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          case $bump in
+            1) next="$major.$minor.$((patch + 1))-alpha" ;;
+            2) next="$major.$((minor + 1)).0-alpha" ;;
+            3) next="$((major + 1)).0.0-alpha" ;;
+          esac
+
+          echo "next version: v$next"
+          echo "### next version: v$next" >> "$GITHUB_STEP_SUMMARY"
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: plan
+    if: needs.plan.outputs.release == 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: v${{ needs.plan.outputs.version }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: validate gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: setup jdk
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+
+      - name: cache gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: bump version, build, tag and publish draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch --tags origin main
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "tag $TAG already exists" >&2
+            exit 1
+          fi
+
+          git checkout -B main origin/main
+          sed -i "s/^version=.*/version=$VERSION/" CoWorld/gradle.properties
+          changed=$(git diff --name-only)
+          if [ "$changed" != "CoWorld/gradle.properties" ]; then
+            echo "unexpected files changed: $changed" >&2
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CoWorld/gradle.properties
+          git commit -m "chore(release): bump version to $VERSION [skip ci]"
+
+          build_jar() {
+            (cd CoWorld && ./gradlew build -x sourcesJar)
+            if [ ! -f "CoWorld/build/libs/coworld-$VERSION.jar" ]; then
+              echo "CoWorld/build/libs/coworld-$VERSION.jar not found" >&2
+              ls -la CoWorld/build/libs >&2 || true
+              exit 1
+            fi
+          }
+          build_jar
+
+          built_sha=$(git rev-parse HEAD)
+          pushed=0
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              pushed=1
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              break
+            fi
+            git fetch origin main
+            git rebase origin/main
+            if [ "$(git rev-parse HEAD)" != "$built_sha" ]; then
+              build_jar
+              built_sha=$(git rev-parse HEAD)
+            fi
+          done
+          if [ "$pushed" -ne 1 ]; then
+            echo "could not push the version bump" >&2
+            exit 1
+          fi
+
+          jar="CoWorld/build/libs/coworld-$VERSION.jar"
+          test -f "$jar"
+          git tag "$TAG"
+          git push origin "$TAG"
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file /dev/null "$jar"
