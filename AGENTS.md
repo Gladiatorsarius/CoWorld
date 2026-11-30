@@ -44,3 +44,8 @@ Before calling a change done:
 - At normal, plan to log as little as possible, only the most important events. Do not assume. If unsure, always ask the user.
 - Keep docs/loggingmessages.md up to date. Add every new log message in the same change.
 - Never log secrets or tokens.
+
+## Graphify code graph
+- graphify-out/ (graph.json, graph.html, GRAPH_REPORT.md) is generated and committed by CI on every push.
+- Query the graph before exploring code: graphify query "<question>" (also: explain, path, affected, god-nodes).
+- Never edit graphify-out/ by hand; CI is the only publisher.

@@ -1,0 +1,60 @@
+name: graphify
+
+on:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: graphify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update-graph:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install graphify
+        run: pip install 'graphifyy>=0.9.86'
+      - name: Regenerate and commit graph
+        id: graph
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          PYTHONHASHSEED=0 graphify update .
+          git add graphify-out/graph.json graphify-out/graph.html graphify-out/GRAPH_REPORT.md
+          if git diff --cached --quiet; then
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git commit -m "chore(graph): update graphify graph [skip ci]"
+          for i in 1 2 3; do
+            if git push; then
+              echo "pushed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git fetch origin "${GITHUB_REF_NAME}"
+            git reset --hard "origin/${GITHUB_REF_NAME}"
+            PYTHONHASHSEED=0 graphify update .
+            git add graphify-out/graph.json graphify-out/graph.html graphify-out/GRAPH_REPORT.md
+            if git diff --cached --quiet; then
+              echo "pushed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git commit -m "chore(graph): update graphify graph [skip ci]"
+          done
+          exit 1
+      - name: Trigger checks on the bot commit
+        if: steps.graph.outputs.pushed == 'true'
+        run: gh workflow run build.yml --ref "${GITHUB_REF_NAME}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
