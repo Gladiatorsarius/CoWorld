@@ -270,12 +270,20 @@ public final class CoWorldPackets {
 
 	private static String readIntLengthUtf(FriendlyByteBuf buf, int maxBytes) throws CharacterCodingException {
 		int length = buf.readInt();
-		if (length <= 0 || length > maxBytes || length > buf.readableBytes()) {
+		if (isNonPositiveLength(length) || length > maxBytes || exceedsReadableBytes(length, buf.readableBytes())) {
 			throw new IllegalArgumentException("invalid UTF-8 length");
 		}
 		byte[] bytes = new byte[length];
 		buf.readBytes(bytes);
 		return decodeUtfStrict(bytes);
+	}
+
+	private static boolean isNonPositiveLength(int length) {
+		return length <= 0;
+	}
+
+	private static boolean exceedsReadableBytes(int length, int readableBytes) {
+		return length > readableBytes;
 	}
 
 	private static String decodeUtfStrict(byte[] bytes) throws CharacterCodingException {
@@ -364,7 +372,7 @@ public final class CoWorldPackets {
 			if (previous != null) {
 				int comparedRoot = Integer.compare(previous.rootKind(), entry.rootKind());
 				int comparedPath = comparedBytes(previous.path(), entry.path());
-				if (comparedRoot > 0 || (comparedRoot == 0 && comparedPath >= 0)) {
+				if (comparedRoot > 0 || (comparedRoot == 0 && isNonNegativeComparison(comparedPath))) {
 					throw new IllegalArgumentException("manifest entries are not canonical");
 				}
 			}
@@ -380,5 +388,9 @@ public final class CoWorldPackets {
 	private static int comparedBytes(String left, String right) {
 		return Arrays.compareUnsigned(left.getBytes(StandardCharsets.UTF_8),
 			right.getBytes(StandardCharsets.UTF_8));
+	}
+
+	private static boolean isNonNegativeComparison(int value) {
+		return value >= 0;
 	}
 }
