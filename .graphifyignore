@@ -1,0 +1,10 @@
+# Build output
+CoWorld/build/
+CoWorld/.gradle/
+CoWorld/run/
+
+# Non-code assets
+CoWorld/src/main/resources/assets/
+*.jar
+*.class
+*.log
