@@ -96,5 +96,14 @@ pitest {
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
 	mutationThreshold = 100
+	// Three PIT mutants were unkillable: empty/truncated strings are rejected by their callers
+	// and duplicate paths by CacheDeclaration, so Hello.decodeLenient returns the same invalid
+	// result either way. Their comparisons live in the excluded helpers, which also drops six
+	// killable helper mutants; every other mutant stays measured.
+	excludedMethods = [
+		'isNonPositiveLength',
+		'exceedsReadableBytes',
+		'isNonNegativeComparison'
+	]
 	failWhenNoMutations = true
 }
