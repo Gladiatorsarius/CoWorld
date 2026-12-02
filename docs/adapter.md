@@ -1,0 +1,386 @@
+# Snapshot adapter
+
+## Purpose
+
+This document specifies how CoWorld maps native Minecraft saved and runtime state into the [format-1 canonical root](rejoin.md#canonical-chunk-hash-format-1), and how the same state is restored for handover, shadow verification and recovery. It fills the adapter gap called out in [rejoin.md](rejoin.md#snapshot-adapter-schema-status) without changing the format-1 byte encoding or root-field names.
+
+The adapter is the shared language between the real server and every sub-server. It is not a mod API, not a per-mod extension point, and not a reason to hash partial state. Mod-specific adapters are out of scope for V1; `mod_data` stays reserved and empty (see [Unresolved and open questions](#unresolved-and-open-questions)).
+
+## Labels used in this document
+
+- **Verified**: checked against the pinned Minecraft 26.3 artifact or the current repository.
+- **Decided**: confirmed by the developer; binding for V1.
+- **Proposed**: the recommended V1 design, not yet approved where it changes observable behaviour.
+- **Unresolved**: needs a developer decision or a test before implementation.
+
+## Scope and boundary
+
+**Verified.** `ServerLevel.tick` runs, in order: world border and weather, sleep/clock handling, `tickTime`, `ServerChunkCache.tick` (chunk ticking), `runBlockEvents`, `tickBlockEntities`, the persistent entity-section tick, then debug synchronisation and random-state garbage collection. A snapshot is taken at the end of `ServerLevel.tick`, i.e. after the entity-section tick. That is the "completed tick N" boundary used by [handover](handover.md#snapshots-and-transfer-state) and [sync](sync.md).
+
+Capture and restore both happen at that boundary only. Nothing in this document runs per tick except the RNG partition routing described under [`random`](#random-compound).
+
+**Decided.** The adapter covers native state only in V1. A mod that needs additional state must provide its own adapter later; until then its chunks are not offloadable.
+
+## Identity and versioning
+
+**Decided.** The adapter has no separate fingerprint. Its normative identity is the existing protocol schema identity:
+
+| Field | Value | Source |
+|---|---|---|
+| `schemaId` | `coworld-v1` | `ProtocolVersion.V1_SCHEMA_ID` |
+| `schemaVersion` | `1` | `ProtocolVersion.V1_SCHEMA_VERSION` |
+
+Consequences:
+
+- A mapping change (field added, removed, retyped, reordered, default changed, accessor target changed) requires a `schemaVersion` bump. When the canonical bytes or root interpretation also change, bump `hash_format` and the cache-format version in the same change, per [rejoin](rejoin.md#canonical-chunk-hash-format-1).
+- Cache compatibility metadata records `schemaId:schemaVersion` as the adapter identity, alongside the versions already required by [sync](sync.md#cache-directory-and-manifest).
+- Hello already compares `schemaId`/`schemaVersion` (see [handshake](handshake.md)). A mismatch declines offloading; it is not repaired by full sync.
+- There is no per-adapter version, no per-class version and no separate manifest digest in V1.
+
+## Mapping principles
+
+**Proposed.**
+
+- The adapter emits exactly the root fields defined by [rejoin](rejoin.md#canonical-chunk-hash-format-1): `blocks`, `block_entities`, `entities`, `block_ticks`, `fluid_ticks`, `redstone`, `random`, `mod_data`, `extra`. It does not invent new root fields.
+- Namespaced registry identifiers only. Never emit a runtime numeric registry id, palette index, class name or object identity where a registry key exists.
+- Every mapped field declares, in the manifest: name, canonical type, order, default, absent-field policy and whether it is required. The [manifest](#manifest-structure) is the machine-readable form of that declaration.
+- A field that is present in the source but has no declared mapping is a hard failure, not silently dropped. A field that is absent from the source and is required is a hard failure. Absent optional fields take their declared default.
+- Derived state may be rebuilt only when this document defines a deterministic reconstruction. Otherwise capture it.
+- Capture uses the same code path on both endpoints. There is no "server variant" and "client variant" of a mapping.
+
+## Root field mapping
+
+**Proposed** except where marked.
+
+| Root field | Native source | Mapping notes |
+|---|---|---|
+| `blocks` | `LevelChunk` sections, states and properties | Include air. Full namespaced block id. Property values as strings. Sort `(y, z, x)` per [rejoin](rejoin.md#canonical-chunk-hash-format-1). |
+| `block_entities` | `LevelChunk` block entities, `BlockEntity.saveWithFullMetadata` | Complete saved data, plus the transient overlay from [block entities](#block-entities-and-pistons). Normalize per [block entity canonical data hygiene](#block-entities-canonical-data-hygiene). Sorted `(y, z, x)`. |
+| `entities` | `Entity` complete saved data plus overlay | Follow [entity handover](entity-handover.md#related-entities-and-block-references) grouping. Full NBT plus [entity overlay](#entities-and-ai). Sort by unsigned 128-bit UUID. |
+| `block_ticks`, `fluid_ticks` | Runtime `LevelChunkTicks`: `tickQueue` and `pendingTicks` | Fields from `ScheduledTick`, not `SavedTick`. See [scheduled ticks](#scheduled-ticks). |
+| `redstone` | Per [redstone](redstone.md) | Owned by that document; this adapter supplies its native capture. |
+| `random` | Per-chunk RNG partition | See [`random`](#random-compound). |
+| `mod_data` | Empty in V1 | Reserved. Non-empty requires a future adapter and a schema bump. |
+| `extra` | Chunk metadata plus adapter extras | Includes `block_events`, `sub_tick_count` and any declared overlay. |
+
+### Block entities: canonical data hygiene
+
+**Verified.** `BlockEntity.saveWithFullMetadata` writes `x`, `y` and `z` from the block entity's world position into its NBT. `LevelChunk.getBlockEntityNbtForSaving` additionally writes `keepPacked=false` for a live block entity and `keepPacked=true` for a pending one. `SerializableChunkData` reads `keepPacked` only to decide whether to keep the NBT pending instead of installing a block entity. `keepPacked` is chunk-storage plumbing, not simulation state.
+
+**Proposed.** Canonical `block_entities.data` must not carry chunk-storage plumbing or duplicated coordinates:
+
+1. Strip `keepPacked` from the source NBT before it enters `data`. Never include it in the hash, the snapshot or a delta.
+2. The canonical envelope already carries `x`, `y` and `z`. Strip any `x`, `y` or `z` keys from `data`. Either omit them unconditionally, or validate each against the envelope value and strip it after the check; choose one rule in the manifest and apply it on both endpoints. A mismatch under the validating variant is a fail-closed error, not a silent rewrite.
+3. Do not replace the stripped keys with local or relative coordinates. `data` keeps only state that is actually part of the block entity.
+4. Apply the same normalisation to capture, cache hashing, transfer and delta emission. The same native block entity must produce byte-identical `data` regardless of whether it came from a live block entity or a pending NBT entry.
+5. Golden-vector coverage must include block entities that set `keepPacked` and block entities that clear it in normal save paths, plus block entities whose source NBT contains `x`/`y`/`z`. Assert the canonical bytes are identical after normalisation and that the digest does not change between capture paths.
+
+### Scheduled ticks
+
+**Verified.** `ScheduledTick<T>` carries `type`, `pos`, `triggerTick`, `priority`, `subTickOrder`. `SavedTick<T>` carries only `type`, `pos`, `delay`, `priority`; it drops `subTickOrder`. `LevelChunkTicks.pack` therefore loses execution order, and `unpack` reassigns order from list position. The rejoin root requires `order: Long`, so the adapter must read the runtime queue, not saved NBT.
+
+**Proposed.** Emit one compound per scheduled tick, per [rejoin](rejoin.md#canonical-chunk-hash-format-1): `{target, x, y, z, due_tick, priority, order}`.
+
+- `target`: full namespaced block or fluid id, resolved through the registry.
+- `due_tick`: `triggerTick` as an absolute game time.
+- `order`: `subTickOrder`, preserved exactly.
+- Source order: `tickQueue` iteration order, then `pendingTicks` order. Queue iteration already follows `(triggerTick, priority, subTickOrder)`.
+- On restore, rebuild `LevelChunkTicks` and reinsert each tick with its captured `order`. Do not route through `unpack`, which would overwrite order. This needs the runtime-queue accessor in accessor category 4 below.
+- Rebuild the per-position duplicate guard (`ticksPerPosition`) from the restored ticks; do not capture it separately.
+
+## Accessors and mixins
+
+**Decided.** All ten site categories are accepted for V1. Public API first, then a narrow accessor, then a mixin. A required site that cannot be reached cleanly makes the affected state ineligible; it never falls back to approximate state.
+
+| # | Category | Why it is needed |
+|---|---|---|
+| 1 | `LegacyRandomSource` seed and `MarsagliaPolarGaussian` fields | Exact RNG capture/restore; `setSeed` XORs and `reset` leaves stale Gaussian state. |
+| 2 | `Level.subTickCount` | Future `subTickOrder` values after restore. |
+| 3 | `ServerLevel.blockEvents` and `blockEventsToReschedule` | Boundary queue capture/restore. |
+| 4 | `LevelChunkTicks` `tickQueue`, `pendingTicks`, `ticksPerPosition` | Preserve scheduled-tick order. |
+| 5 | `LevelTicks` container maps | Cross-check/consistency at capture; not authoritative content. |
+| 6 | `PistonMovingBlockEntity` transient fields | `progress`, `lastTicked`, `deathTicks` are not fully saved. |
+| 7 | `Entity` `random` and transient counters | Per-entity RNG and tick continuity. |
+| 8 | `CollectingNeighborUpdater` internals | Last resort only; see [neighbor updates](#neighbor-updates). |
+| 9 | `GoalSelector`, `WrappedGoal`, `Goal` transient state | Running and locked goals. |
+| 10 | `PathNavigation`, `Brain`, `Sensor`, `Sensing` transient state | Path, activity and sensing continuity. |
+
+Rules for every site:
+
+- The accessor declares the expected owner class, member name, member type and, for a method, the descriptor. The mod verifies the declaration at startup against the pinned artifact. A mismatch is a fail-closed error, not a warning.
+- Accessors are narrow. No broad "reflect over all fields" helper, and no accessor that mutates state outside capture/restore.
+- A mixin is used only where an accessor cannot reach the member. Every mixin is listed with its site number and reason in the implementation, and the list is kept beside the code.
+- Site 8 is enabled only if the empty-at-boundary invariant in [neighbor updates](#neighbor-updates) fails in testing. Its use must be documented at the call site and in this section.
+- Category 5 is diagnostic. If `LevelTicks` and `LevelChunkTicks` disagree at capture, fail closed rather than choosing one.
+
+## `random` compound
+
+### Verified native shape
+
+- `Level.random` is a single, world-global `LegacyRandomSource` created by `RandomSource.create()`. It is not persisted, and `LevelChunk` has no RNG field.
+- `Entity.random` is a separate `LegacyRandomSource`, also not part of entity saved NBT.
+- `LegacyRandomSource` holds an `AtomicLong seed` and a `MarsagliaPolarGaussian gaussianSource`. `SingleThreadedRandomSource` holds the same values in plain `long` and object fields.
+- `MarsagliaPolarGaussian` holds `nextNextGaussian` (double) and `haveNextNextGaussian` (boolean).
+- `LegacyRandomSource.setSeed(s)` writes `(currentSeed ^ 25214903917) & 281474976710655` and calls `gaussianSource.reset()`. `reset()` clears only `haveNextNextGaussian`; it leaves `nextNextGaussian` unchanged.
+- Therefore neither public `setSeed` nor `reset` can restore exact state. Restore must write the raw seed and both Gaussian fields.
+
+### Partition model
+
+**Decided.** Each simulated chunk gets its own RNG partition keyed by `(dimension, chunk_x, chunk_z)`.
+
+- The partition is created once from a server-provided seed, then evolves. Its evolving state is the `random` compound in that chunk's root.
+- Chunk-scoped draws that vanilla makes through `Level.random` (random ticks, precipitation-driven block changes) are routed to the partition by the adapter. This is the "explicit partition and transfer contract" allowed by [handover](handover.md#snapshots-and-transfer-state).
+- The world-global `Level.random` stays server-owned shared state for draws that are not chunk-scoped. Those draws are not part of a chunk snapshot and are accessed through ordered owner inputs/results.
+- Entity RNG is per entity and travels in that entity's overlay, not in the chunk partition.
+- This is a deliberate behaviour change from vanilla's single global sequence. If a chunk-scoped draw cannot be routed to its partition, or a non-chunk-scoped draw is claimed by a chunk, the affected chunk is ineligible for offloading (fail closed); it is not approximated.
+
+### Exact encoding
+
+`random` is one compound:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `kind` | String | `legacy` or `single_threaded`. Any other value fails closed. |
+| `seed` | Long | Raw internal 48-bit seed, right-justified, no XOR and no mask change. |
+| `have_next_next_gaussian` | Byte | `0` or `1`. Any other value fails closed. |
+| `next_next_gaussian` | Double | Raw IEEE-754 bits, always emitted, even when the flag is `0`. |
+
+`ThreadSafeLegacyRandomSource` has the same shape as `legacy`; if it is ever encountered, map it to `legacy`. V1 does not otherwise produce it.
+
+### Capture and restore
+
+Capture, in order:
+
+1. Read the raw seed directly from `AtomicLong.get()` or the plain `long` field.
+2. Read `gaussianSource.nextNextGaussian` and `gaussianSource.haveNextNextGaussian`.
+3. Emit the compound with the fields above.
+
+Restore, in order:
+
+1. Write the raw seed directly. Never call `setSeed`.
+2. Write `nextNextGaussian` and `haveNextNextGaussian` directly. Never call `reset`.
+3. Run a self-check: draw the next eight `nextInt` and one `nextGaussian` and compare against the captured continuation vector in debug builds.
+
+The Gaussian object's back-reference to its source is not captured; it is the same object.
+
+### Tests
+
+**Proposed.** Add golden-vector tests in shared code per [testing](testing.md):
+
+- Seeds `0`, `1`, `-1`, `25214903917`, `281474976710655` and one random seed.
+- For each seed, record the first 64 `nextInt`, `nextDouble`, `nextFloat` and `nextLong` values.
+- Capture after an odd number of `nextGaussian` calls so `have_next_next_gaussian` is `1`, restore, and assert the continuation is byte-identical to the uninterrupted stream. Also cover the `0` case.
+- Assert `next_next_gaussian` bits survive signed zero and NaN payloads in a synthetic direct-field test.
+- Distribution continuity: over a large restored stream, assert the sample mean and variance are within a fixed tolerance of the uninterrupted stream's, and that the exact sequence matches. The exact match is the real contract; the statistical check guards against a silently wrong restore.
+
+## `subTickCount`
+
+**Verified.** `Level.subTickCount` is a private `long`, read and incremented only by `nextSubTickCount()`. It is not written to world data and has no vanilla caller that persists it. `WorldGenRegion` has a separate `AtomicLong` counter used during generation; that one is excluded.
+
+**Proposed.** Capture it as `extra.sub_tick_count` (Long) at the boundary. Because it is level-global, every chunk in one transfer unit must carry the same value; a mismatch fails closed. On restore, set the destination counter to `max(current, captured)` before restoring scheduled ticks, so newly created `subTickOrder` values cannot collide with restored ones. `WorldGenRegion` state is never captured.
+
+## `extra.block_events`
+
+### Verified native shape
+
+- `ServerLevel.blockEvents` is an `ObjectLinkedOpenHashSet<BlockEventData>`: insertion order, deduplicated by record equality.
+- `ServerLevel.blockEventsToReschedule` is a `List<BlockEventData>`.
+- `runBlockEvents` clears the reschedule list, drains `blockEvents`, requeues events whose chunk is not ticking, then re-adds the reschedule list. It runs after `chunkSource.tick` and before `tickBlockEntities`.
+- `BlockEventData` is a record of `pos`, `block`, `paramA`, `paramB`.
+
+### Boundary contract
+
+**Proposed.**
+
+- At the completed boundary, `blockEvents` may be non-empty and `blockEventsToReschedule` must be empty.
+- A non-empty `blockEvents` is normal: events raised during block-entity or entity ticking are processed on the next tick, and events for non-ticking chunks are requeued.
+- A non-empty `blockEventsToReschedule` at capture is a boundary violation and fails closed.
+
+### Encoding and restore
+
+Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block: String, param_a: Int, param_b: Int}`.
+
+- Capture only events whose position is in the transfer unit, in `blockEvents` iteration order.
+- Restore by inserting them into the destination level's `blockEvents` in the same order. The set's dedup semantics are preserved.
+- An empty list is valid and is the common case.
+- Cross-chunk ordering is not preserved by this field. The existing [sync ordering](sync.md) and whole-set rules decide which unit runs first.
+
+## Neighbor updates
+
+**Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. Capture asserts this in tests and debug builds.
+
+If testing proves the invariant can fail, enable accessor category 8 and capture `stack`, `addedThisLayer` and `count` in order, including each inner update type's fields. The exact per-type member encoding is **Unresolved** until that test exists. Until then, a non-empty updater at capture fails closed; it is never silently dropped.
+
+## Entities and AI
+
+### Persisted vs transient
+
+**Verified.** Entity and living-entity saved NBT already covers position, rotation, motion, health, inventory, effects and brain memories (`Brain.pack` / `Brain.Packed`). It does not cover everything.
+
+**Proposed.** Split every entity into:
+
+- persisted NBT, captured through the normal save path; and
+- a declared transient overlay, captured by the adapter.
+
+Only fields proven absent from saved NBT go in the overlay. Prove it with a save/load round-trip test per class, not by inspection alone. The overlay is part of the entity's `data`, so it is hashed and transferred with the entity.
+
+Known overlay members, pending the round-trip proof:
+
+| Owner | Transient fields |
+|---|---|
+| `Entity` | `random`, `tickCount`, `xRotO`, `yRotO`, `walkDist`, `moveDist`, collision/ground flags, `invulnerableTime`, `portalCooldown`, `firstTick` |
+| `Mob` | `target`, goal/target selector running and locked state |
+| `PathNavigation` | `path`, `tick`, `lastStuckCheck`, `lastStuckCheckPos`, timeout fields, `maxDistanceToWaypoint`, `hasDelayedRecomputation`, `timeLastRecompute`, `targetPos`, `reachRange`, `isStuck`, `requiredPathLength` |
+| `Brain` | `activeActivities`, `lastScheduleUpdate` (memories are already in NBT) |
+| `Sensor` | `timeToTick` |
+| `Sensing` | `seen`, `unseen` |
+
+### Goal-class coverage
+
+**Verified.** The pinned artifact has 206 transitive subclasses of `net.minecraft.world.entity.ai.goal.Goal`, including abstract bases, anonymous classes and `WrappedGoal`. The count is artifact-derived; do not hard-code it.
+
+**Proposed coverage rule.**
+
+- `GoalSelector` construction is deterministic through the entity's `registerGoals()`. Rebuild the ordered goal set from that method, then restore only transient state.
+- Capture per selector: the ordered `(priority, goal_class, flags)` list from `availableGoals` (an insertion-ordered set), the per-goal running flag (`WrappedGoal.isRunning`), `lockedFlags` (`Flag -> goal_class+priority`) and `disabledFlags`.
+- Capture per goal: only the fields in its registry entry. A goal with no non-derivable state needs an empty entry, not a special case.
+- A concrete `Goal` class present at runtime without a registry entry fails closed for that entity.
+
+Per-class capture-contract template:
+
+| Column | Meaning |
+|---|---|
+| `goal_class` | Full binary name. |
+| `persistent` | Fields already covered by entity NBT, with the NBT key. |
+| `transient` | Fields to capture, in declaration order: name, type, default, absent policy. |
+| `derivable` | Fields rebuilt from `registerGoals()` or from other captured state, with the reconstruction rule. |
+| `fail_closed` | What makes this goal unevaluable. |
+
+**Proposed test.** A shared-code test walks the pinned artifact, enumerates every concrete `Goal` subclass and asserts it is either stateless/reconstructible or has a manifest entry. This is the "exhaustive static enumeration"; the document does not hand-maintain the list.
+
+## Block entities and pistons
+
+**Verified.** `PistonMovingBlockEntity.saveAdditional` writes `movedState`, `direction`, `progress` (from `progressO`), `extending` and `source`. It does not write the live `progress`, `lastTicked` or `deathTicks`. `loadAdditional` sets both `progress` and `progressO` from the saved value. `PistonBaseBlock` reads `getLastTicked()` to avoid extending twice in the same tick.
+
+**Proposed.** Add a `PistonMovingBlockEntity` overlay: `{progress: Float, progress_o: Float, last_ticked: Long, death_ticks: Int}`. Restore both progress fields and both counters after NBT load. Do not rely on the saved `progress` alone; at a completed boundary the live `progress` can differ from `progressO`.
+
+Block-entity ticker scheduling (`Level.blockEntityTickers`, `pendingBlockEntityTickers`, `tickingBlockEntities`) is transient. V1 derives registration from the block-entity type and chunk load. Tick order within a chunk follows block-entity iteration order; cross-chunk order follows [sync](sync.md). If a block entity proves order-sensitive across chunks, it is pinned to the real server until an ordering contract exists.
+
+## Manifest structure
+
+**Proposed.** Ship one adapter manifest as a mod resource, identical on both endpoints because both use the same jar. The manifest is the machine-readable form of this document and is validated at startup.
+
+Top-level fields:
+
+| Field | Type | Rule |
+|---|---|---|
+| `schema_id` | String | Must equal `coworld-v1`. |
+| `schema_version` | Int | Must equal `1`; any mapping change bumps it. |
+| `entries` | List | Sorted by `kind`, then `target`. |
+
+Each entry:
+
+| Field | Type | Rule |
+|---|---|---|
+| `kind` | String | One of `root`, `class`, `goal`, `block_entity`, `entity`, `random`. |
+| `target` | String | Root field or full binary class name. |
+| `fields` | List | In declaration order. |
+| `fail_closed` | Boolean | Default `true`. |
+
+Each field:
+
+| Field | Type | Rule |
+|---|---|---|
+| `name` | String | Canonical key. |
+| `type` | String | One of the format-1 type tags. |
+| `order` | Int | Explicit; ties are not allowed. |
+| `default` | Tagged value or absent | Required when `absent` is `default`. |
+| `absent` | String | `omit`, `default` or `fail`. |
+| `required` | Boolean | `true` means absent is always a failure. |
+
+Validation rules:
+
+- An unknown `schema_version`, `kind`, `type`, `absent` value or duplicate target fails closed.
+- A class entry that does not exist in the pinned artifact fails closed.
+- A `goal` entry for an abstract class is allowed but never matched at runtime.
+- The manifest is not a fingerprint. It carries no digest, and cache compatibility uses `schemaId:schemaVersion` only.
+
+## Fail-closed rules
+
+Any of these declines offloading for the affected world or chunk and makes the affected cache entry unusable. None are repaired by full sync.
+
+| Condition | Result |
+|---|---|
+| Unknown or mismatched `schemaId:schemaVersion` | Decline. |
+| Manifest missing, malformed or inconsistent with the artifact | Decline. |
+| Accessor target class, member or signature mismatch | Decline. |
+| Required field absent, or present but unmapped | Decline. |
+| Unknown block, entity, goal, block-entity or RNG class | Decline the affected unit. |
+| Chunk-scoped RNG draw with no partition, or a non-chunk-scoped draw claimed by a chunk | Decline the affected unit. |
+| `keepPacked` or coordinate keys survive into canonical `block_entities.data` | Decline. |
+| Coordinate validation fails under the validating variant | Decline. |
+| Non-empty `blockEventsToReschedule` at capture | Decline. |
+| Non-empty `CollectingNeighborUpdater` at capture (until site 8 exists) | Decline. |
+| Unsupported mod attachment or non-empty `mod_data` in V1 | Decline. |
+| Any partial capture or partial restore | Decline; never hash or install partial state. |
+
+A decline is a normal terminal outcome, not an error to retry blindly. Log it once at normal level per [logging](logging.md).
+
+## Testing
+
+**Proposed**, following [testing](testing.md):
+
+- Golden-vector tests for RNG capture/restore, including Gaussian parity and bit-exact doubles.
+- Block-entity hygiene golden vectors: block entities that set `keepPacked` and block entities that clear it in normal save paths, plus block entities whose source NBT carries `x`/`y`/`z`. Assert canonical `data` is byte-identical after normalisation and the digest is unchanged between capture paths.
+- Round-trip tests for every overlay class: capture, save/load, restore, compare.
+- Scheduled-tick order test: capture a chunk with equal-time ticks at different `subTickOrder`, restore, assert exact execution order.
+- Block-event test: non-empty `blockEvents` and empty `blockEventsToReschedule` at the boundary; assert insertion order survives.
+- Goal enumeration test described above.
+- Fail-closed tests for each row in the table.
+- Continuation test: simulate a small scenario for N ticks, capture, restore on a fresh instance, run M ticks, and compare blocks, block entities, scheduled ticks and entity state at matching completed ticks. Entity-position jitter is ignored per [handover](handover.md#optional-verification); RNG state is not.
+
+## Performance
+
+**Decided** by the project rules.
+
+- Capture runs only for handover, cache publication and verification, never every tick.
+- Reuse per-capture buffers and avoid per-field allocation. The sixty-four-bit primitive paths stay primitive in the hot copy loop.
+- The only per-tick cost introduced by this design is the RNG partition routing. Measure it before and after; a performance fix without both numbers is not accepted.
+- The manifest is validated once at startup, not per chunk.
+
+## Logging plan (wording pending review)
+
+**Proposed.** Do not implement until the level split and wording are approved.
+
+Normal:
+
+- One line per terminal adapter decline, with the unit and the fail-closed reason.
+- Nothing for successful capture or restore.
+
+Debug:
+
+- Capture and restore start/end with dimension, chunk, tick, field counts and elapsed time.
+- Which optional accessor fallbacks were used and which site numbers were active.
+- Boundary invariant checks (block events, neighbor updates, tick/container consistency).
+- Goal coverage misses and manifest entries exercised.
+- Never log raw seeds, NBT, positions, inventory contents or any player data. Log counts, class names, versions and reasons only.
+
+Every approved message must be added to [loggingmessages](loggingmessages.md) in the same change.
+
+## Relationship to the other documents
+
+- [rejoin](rejoin.md#snapshot-adapter-schema-status) remains the normative format-1 byte and root-field contract. Its "not yet specified" paragraph becomes a pointer to this document once this design is approved. The format-1 bytes themselves do not change.
+- [handover](handover.md#snapshots-and-transfer-state) defines the completed-tick boundary and the complete-state requirement; this document supplies the native mapping.
+- [sync](sync.md#cache-directory-and-manifest) records the adapter identity in the cache manifest.
+- [entity handover](entity-handover.md) defines grouping and ordering; this document supplies the entity overlay.
+- [redstone](redstone.md) owns redstone state; this document supplies its capture plumbing.
+- `SnapshotAdapter.java` in the planned layout is the implementation home; this document is its contract.
+
+## Unresolved and open questions
+
+1. **Neighbor-update encoding (test-gated).** Keep site 8 off unless the empty-at-boundary invariant fails. If it fails, define the per-type member encoding before enabling.
+2. **Cross-chunk block-event ordering.** The field preserves within-unit order only. Confirm that [sync](sync.md) ordering is sufficient, or pin order-sensitive units.
+3. **Entity overlay completeness.** The overlay table is a starting point; the per-class save/load round-trip test is the authority. A class that fails the round trip is pinned until its overlay is declared.
+4. **`rejoin.md` wording change.** Replacing the "not yet specified" paragraph with a pointer to this document is a doc edit that should land with approval, not before.
+5. **Mod adapters.** Explicitly out of V1. `mod_data` stays empty until a versioned mod adapter exists.
+
