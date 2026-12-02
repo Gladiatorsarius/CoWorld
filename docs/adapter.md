@@ -58,10 +58,10 @@ Consequences:
 | `block_entities` | `LevelChunk` block entities, `BlockEntity.saveWithFullMetadata` | Complete saved data, plus the transient overlay from [block entities](#block-entities-and-pistons). Normalize per [block entity canonical data hygiene](#block-entities-canonical-data-hygiene). Sorted `(y, z, x)`. |
 | `entities` | `Entity` complete saved data plus overlay | Follow [entity handover](entity-handover.md#related-entities-and-block-references) grouping. Full NBT plus [entity overlay](#entities-and-ai). Sort by unsigned 128-bit UUID. |
 | `block_ticks`, `fluid_ticks` | Runtime `LevelChunkTicks`: `tickQueue` and `pendingTicks` | Fields from `ScheduledTick`, not `SavedTick`. See [scheduled ticks](#scheduled-ticks). |
-| `redstone` | Per [redstone](redstone.md) | Owned by that document; this adapter supplies its native capture. |
+| `redstone` | Per [redstone](redstone.md) | Emit an empty compound in V1. Chunk-owned continuation is covered by `block_ticks`, `fluid_ticks`, `block_events` and `random`; [redstone](redstone.md) owns ownership and border rules. A non-empty compound requires a schema bump. |
 | `random` | Per-chunk RNG partition | See [`random`](#random-compound). |
 | `mod_data` | Empty in V1 | Reserved. Non-empty requires a future adapter and a schema bump. |
-| `extra` | Chunk metadata plus adapter extras | Includes `block_events`, `sub_tick_count` and any declared overlay. |
+| `extra` | Chunk metadata plus adapter extras | Includes [chunk metadata](#extra-chunk-metadata), `block_events`, `sub_tick_count` and any declared overlay. |
 
 ### Block entities: canonical data hygiene
 
@@ -84,7 +84,7 @@ Consequences:
 - `target`: full namespaced block or fluid id, resolved through the registry.
 - `due_tick`: `triggerTick` as an absolute game time.
 - `order`: `subTickOrder`, preserved exactly.
-- Source order: `tickQueue` iteration order, then `pendingTicks` order. Queue iteration already follows `(triggerTick, priority, subTickOrder)`.
+- Source order: convert `pendingTicks` to `ScheduledTick` exactly as `LevelChunkTicks.unpack` does (`due_tick = captureTick + delay`, `order = -pendingTicks.size() + index`), then merge with `tickQueue` and sort by `(triggerTick, priority, subTickOrder)`. `tickQueue` is a `PriorityQueue`, so raw iteration is heap order, not execution order. Sort with a comparator equivalent to `ScheduledTick.DRAIN_ORDER` before emitting.
 - On restore, rebuild `LevelChunkTicks` and reinsert each tick with its captured `order`. Do not route through `unpack`, which would overwrite order. This needs the runtime-queue accessor in accessor category 4 below.
 - Rebuild the per-position duplicate guard (`ticksPerPosition`) from the restored ticks; do not capture it separately.
 
@@ -205,6 +205,25 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 - An empty list is valid and is the common case.
 - Cross-chunk ordering is not preserved by this field. The existing [sync ordering](sync.md) and whole-set rules decide which unit runs first.
 
+## `extra` chunk metadata
+
+**Proposed.** Besides `block_events` and `sub_tick_count`, `extra` carries the remaining chunk state required by [rejoin](rejoin.md#canonical-chunk-hash-format-1):
+
+| Key | Type | Native source | Rule |
+|---|---|---|---|
+| `chunk_status` | String | `ChunkAccess.getPersistedStatus()` | Chunk-status registry key. At a completed boundary it is `minecraft:full`; any other value fails closed. |
+| `inhabited_time` | Long | `ChunkAccess.getInhabitedTime()` | Required. Restored before the first tick. |
+| `light_correct` | Boolean | `ChunkAccess.isLightCorrect()` | Required. Restored after light install. |
+| `biomes` | List | `LevelChunkSection.getBiomes()` | One compound `{y: Int, palette: List<String>, data: IntArray}` per section, sorted by `y`. |
+| `light` | List | `LevelLightEngine` block and sky layer data | One compound `{y: Int, layer: String, data: ByteArray}` per non-null `DataLayer`, sorted by `(y, layer)`. |
+| `heightmaps` | List | `ChunkAccess.getHeightmaps()` | One compound `{type: String, data: LongArray}` per present heightmap, sorted by `type`. |
+
+- `biomes[].palette`: biome registry keys, sorted by unsigned UTF-8 bytes. `data`: 64 palette indexes in `(y, z, x)` order, remapped to that sorted palette. A biome holder without a registry key fails closed.
+- `light[].layer` is `block` or `sky`. `data` is the `DataLayer`'s packed 2048-byte nibble array. A null native layer is omitted and stays unloaded on the destination.
+- `heightmaps[].type` is the `Heightmap.Types` serialization key; `data` is `Heightmap.getRawData()`.
+- `carverBiomeSettings`, `skyLightSources` and `gameEventListenerRegistrySections` are transient and rebuilt on install; they are not captured.
+- A non-empty `UpgradeData` or non-null `BlendingData` fails closed in V1; neither has a declared mapping.
+
 ## Neighbor updates
 
 **Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. Capture asserts this in tests and debug builds.
@@ -234,6 +253,33 @@ Known overlay members, pending the round-trip proof:
 | `Brain` | `activeActivities`, `lastScheduleUpdate` (memories are already in NBT) |
 | `Sensor` | `timeToTick` |
 | `Sensing` | `seen`, `unseen` |
+
+### V1 mob coverage
+
+**Decided.** All vanilla `Mob` subclasses are supported through the generic goal, navigation, brain and sensor machinery. The thirteen entities below are the regression set: one per AI mechanism, tested end to end.
+
+| Mechanism | Tested entity |
+|---|---|
+| Ground goal AI, passive | `minecraft:cow` |
+| Ground goal AI with world interaction | `minecraft:sheep` |
+| Melee target AI | `minecraft:zombie` |
+| Ranged target AI | `minecraft:skeleton` |
+| Target without a navigation path | `minecraft:creeper` |
+| Village defender, no brain | `minecraft:iron_golem` |
+| Tamable, entity references | `minecraft:wolf` |
+| Brain, schedule and sensing | `minecraft:villager` |
+| Second brain variant, nether | `minecraft:piglin` |
+| Flying navigation | `minecraft:parrot` |
+| Water navigation | `minecraft:cod` |
+| Recent brain with transient curl state | `minecraft:armadillo` |
+| Non-standard mover, no pathfinding | `minecraft:ghast` |
+
+No other vanilla mob has its own test. Every remaining vanilla mob type rests on the same shared machinery, and the goal-coverage test enumerates it from the pinned artifact. The non-tested set is:
+
+- **Brain-based** (rests on the `villager`, `piglin` and `armadillo` tests; navigation is covered by `parrot`, `cod` and the ground tests): `minecraft:allay`, `minecraft:axolotl`, `minecraft:breeze`, `minecraft:camel`, `minecraft:copper_golem`, `minecraft:creaking`, `minecraft:frog`, `minecraft:goat`, `minecraft:happy_ghast`, `minecraft:hoglin`, `minecraft:nautilus`, `minecraft:piglin_brute`, `minecraft:sniffer`, `minecraft:tadpole`, `minecraft:warden`, `minecraft:zoglin`, `minecraft:zombie_nautilus`.
+- **Goal-based, no brain** (rests on the `cow`, `sheep`, `zombie`, `skeleton`, `creeper`, `iron_golem` and `wolf` tests): `minecraft:bat`, `minecraft:bee`, `minecraft:blaze`, `minecraft:bogged`, `minecraft:camel_husk`, `minecraft:cat`, `minecraft:cave_spider`, `minecraft:chicken`, `minecraft:dolphin`, `minecraft:donkey`, `minecraft:drowned`, `minecraft:elder_guardian`, `minecraft:enderman`, `minecraft:endermite`, `minecraft:ender_dragon`, `minecraft:evoker`, `minecraft:fox`, `minecraft:giant`, `minecraft:glow_squid`, `minecraft:guardian`, `minecraft:horse`, `minecraft:husk`, `minecraft:illusioner`, `minecraft:llama`, `minecraft:magma_cube`, `minecraft:mooshroom`, `minecraft:mule`, `minecraft:ocelot`, `minecraft:panda`, `minecraft:parched`, `minecraft:phantom`, `minecraft:pig`, `minecraft:pillager`, `minecraft:polar_bear`, `minecraft:pufferfish`, `minecraft:rabbit`, `minecraft:ravager`, `minecraft:salmon`, `minecraft:shulker`, `minecraft:silverfish`, `minecraft:skeleton_horse`, `minecraft:slime`, `minecraft:snow_golem`, `minecraft:spider`, `minecraft:squid`, `minecraft:stray`, `minecraft:strider`, `minecraft:sulfur_cube`, `minecraft:trader_llama`, `minecraft:tropical_fish`, `minecraft:turtle`, `minecraft:vex`, `minecraft:vindicator`, `minecraft:wandering_trader`, `minecraft:witch`, `minecraft:wither`, `minecraft:wither_skeleton`, `minecraft:zombie_horse`, `minecraft:zombie_villager`, `minecraft:zombified_piglin`.
+
+A mob whose class or goal is not in the pinned artifact (a mod-added or unknown AI class) stays on the real server and fails closed.
 
 ### Goal-class coverage
 
@@ -321,6 +367,9 @@ Any of these declines offloading for the affected world or chunk and makes the a
 | Coordinate validation fails under the validating variant | Decline. |
 | Non-empty `blockEventsToReschedule` at capture | Decline. |
 | Non-empty `CollectingNeighborUpdater` at capture (until site 8 exists) | Decline. |
+| Non-`FULL` `chunk_status` at capture | Decline. |
+| Non-empty `UpgradeData` or non-null `BlendingData` | Decline. |
+| Non-empty `redstone` compound in V1 | Decline. |
 | Unsupported mod attachment or non-empty `mod_data` in V1 | Decline. |
 | Any partial capture or partial restore | Decline; never hash or install partial state. |
 
