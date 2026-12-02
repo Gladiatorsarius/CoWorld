@@ -314,7 +314,7 @@ Block-entity ticker scheduling (`Level.blockEntityTickers`, `pendingBlockEntityT
 
 ## Manifest structure
 
-**Proposed.** Ship one adapter manifest as a mod resource, identical on both endpoints because both use the same jar. The manifest is the machine-readable form of this document and is validated at startup.
+**Decided.** Ship one adapter manifest as `src/main/resources/coworld/adapter-manifest.json`, JSON parsed with the bundled Gson, identical on both endpoints because both use the same jar. The manifest is the machine-readable form of this document and is validated once at server startup and before the client's first Hello.
 
 Top-level fields:
 
@@ -338,15 +338,17 @@ Each field:
 | Field | Type | Rule |
 |---|---|---|
 | `name` | String | Canonical key. |
-| `type` | String | One of the format-1 type tags. |
+| `type` | String | One of the format-1 tag names from [rejoin](rejoin.md#canonical-chunk-hash-format-1), `Byte` through `LongArray`. |
 | `order` | Int | Explicit; ties are not allowed. |
-| `default` | Tagged value or absent | Required when `absent` is `default`. |
+| `default` | `{"type": <tag name>, "value": <JSON value>}` or absent | Required when `absent` is `default`. |
 | `absent` | String | `omit`, `default` or `fail`. |
 | `required` | Boolean | `true` means absent is always a failure. |
 
 Validation rules:
 
 - An unknown `schema_version`, `kind`, `type`, `absent` value or duplicate target fails closed.
+- The manifest must declare exactly the nine root targets from the root field mapping; a missing or extra root target fails closed.
+- Unsorted entries or duplicate field orders fail closed.
 - A class entry that does not exist in the pinned artifact fails closed.
 - A `goal` entry for an abstract class is allowed but never matched at runtime.
 - The manifest is not a fingerprint. It carries no digest, and cache compatibility uses `schemaId:schemaVersion` only.
@@ -358,7 +360,7 @@ Any of these declines offloading for the affected world or chunk and makes the a
 | Condition | Result |
 |---|---|
 | Unknown or mismatched `schemaId:schemaVersion` | Decline. |
-| Manifest missing, malformed or inconsistent with the artifact | Decline. |
+| Manifest missing, malformed or inconsistent with the artifact | Decline; the client sends `offloading=false`, the server declines the handshake. |
 | Accessor target class, member or signature mismatch | Decline. |
 | Required field absent, or present but unmapped | Decline. |
 | Unknown block, entity, goal, block-entity or RNG class | Decline the affected unit. |

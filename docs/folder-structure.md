@@ -15,6 +15,9 @@ common/
 │   ├── CoWorldPackets.java             # every packet: handshake, sync, deltas, handover, claims
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
 ├── hash/                               # rejoin.md format 1, adapter.md
+│   ├── AdapterManifest.java            # parsed adapter manifest model
+│   ├── AdapterManifestException.java   # fail-closed manifest validation reason
+│   ├── AdapterManifestLoader.java      # JSON parse and startup validation
 │   ├── CanonicalChunkHasher.java       # SHA-256 and lowercase hex of format-1 bytes
 │   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
 │   └── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
@@ -107,7 +110,7 @@ server/
     └── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
 ```
 
-`CoWorld/src/main/resources/coworld.mixins.json` registers the two server keepalive mixins. The mod's one `fabric.mod.json` lists it with `"environment": "server"`.
+`CoWorld/src/main/resources/coworld.mixins.json` registers the two server keepalive mixins. The mod's one `fabric.mod.json` lists it with `"environment": "server"`. The single adapter manifest is `CoWorld/src/main/resources/coworld/adapter-manifest.json`.
 
 ## Client package
 

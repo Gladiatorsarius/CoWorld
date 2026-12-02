@@ -1,0 +1,90 @@
+{
+  "schema_id": "coworld-v1",
+  "schema_version": 1,
+  "entries": [
+    {
+      "kind": "root",
+      "target": "block_entities",
+      "fail_closed": true,
+      "fields": [
+        {"name": "x", "type": "Int", "order": 0, "absent": "fail", "required": true},
+        {"name": "y", "type": "Int", "order": 1, "absent": "fail", "required": true},
+        {"name": "z", "type": "Int", "order": 2, "absent": "fail", "required": true},
+        {"name": "data", "type": "Compound", "order": 3, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "block_ticks",
+      "fail_closed": true,
+      "fields": [
+        {"name": "target", "type": "String", "order": 0, "absent": "fail", "required": true},
+        {"name": "x", "type": "Int", "order": 1, "absent": "fail", "required": true},
+        {"name": "y", "type": "Int", "order": 2, "absent": "fail", "required": true},
+        {"name": "z", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "due_tick", "type": "Long", "order": 4, "absent": "fail", "required": true},
+        {"name": "priority", "type": "Int", "order": 5, "absent": "fail", "required": true},
+        {"name": "order", "type": "Long", "order": 6, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "blocks",
+      "fail_closed": true,
+      "fields": [
+        {"name": "x", "type": "Int", "order": 0, "absent": "fail", "required": true},
+        {"name": "y", "type": "Int", "order": 1, "absent": "fail", "required": true},
+        {"name": "z", "type": "Int", "order": 2, "absent": "fail", "required": true},
+        {"name": "state", "type": "String", "order": 3, "absent": "fail", "required": true},
+        {"name": "properties", "type": "Compound", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "entities",
+      "fail_closed": true,
+      "fields": [
+        {"name": "uuid", "type": "ByteArray", "order": 0, "absent": "fail", "required": true},
+        {"name": "data", "type": "Compound", "order": 1, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "extra",
+      "fail_closed": true,
+      "fields": []
+    },
+    {
+      "kind": "root",
+      "target": "fluid_ticks",
+      "fail_closed": true,
+      "fields": [
+        {"name": "target", "type": "String", "order": 0, "absent": "fail", "required": true},
+        {"name": "x", "type": "Int", "order": 1, "absent": "fail", "required": true},
+        {"name": "y", "type": "Int", "order": 2, "absent": "fail", "required": true},
+        {"name": "z", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "due_tick", "type": "Long", "order": 4, "absent": "fail", "required": true},
+        {"name": "priority", "type": "Int", "order": 5, "absent": "fail", "required": true},
+        {"name": "order", "type": "Long", "order": 6, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "mod_data",
+      "fail_closed": true,
+      "fields": []
+    },
+    {
+      "kind": "root",
+      "target": "random",
+      "fail_closed": true,
+      "fields": []
+    },
+    {
+      "kind": "root",
+      "target": "redstone",
+      "fail_closed": true,
+      "fields": []
+    }
+  ]
+}
