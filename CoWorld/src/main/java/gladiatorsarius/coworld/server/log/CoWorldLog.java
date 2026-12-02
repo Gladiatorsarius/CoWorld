@@ -4,23 +4,21 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public final class CoWorldLog {
-	private static final Logger LOGGER = LoggerFactory.getLogger("coworld");
-	private static volatile boolean debugEnabled;
+	private static final Logger LOGGER = LoggerFactory.getLogger("CoWorldServer");
 
 	private CoWorldLog() {
 	}
 
 	public static void configure(String level) {
-		debugEnabled = "debug".equals(level);
+		gladiatorsarius.coworld.common.log.CoWorldLog.configure(level);
 	}
 
 	public static boolean isDebugEnabled() {
-		return debugEnabled;
+		return gladiatorsarius.coworld.common.log.CoWorldLog.isDebugEnabled();
 	}
 
 	public static void debug(String format, Object... args) {
-		// Info level keeps debug lines visible without depending on the logging backend.
-		if (debugEnabled) LOGGER.info(format, args);
+		if (isDebugEnabled()) LOGGER.info(format, args);
 	}
 
 	public static void info(String format, Object... args) {

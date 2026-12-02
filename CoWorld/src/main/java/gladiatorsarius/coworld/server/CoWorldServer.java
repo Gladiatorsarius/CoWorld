@@ -29,7 +29,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 
 	@Override
 	public void onInitializeServer() {
-		CoWorldLog.info("[CoWorldServer] Server loading");
+		CoWorldLog.info("Server loading");
 		CoWorldConfig config = CoWorldConfig.load();
 		CoWorldLog.configure(config.logLevel());
 		sessions = new SessionManager(config.maxSubServers());

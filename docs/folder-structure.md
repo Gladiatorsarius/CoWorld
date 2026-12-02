@@ -29,6 +29,8 @@ common/
 │   ├── TransferUnit.java               # chunk or whole redstone set identity
 │   ├── SessionId.java                  # accepted offloading session identity
 │   └── CycleFrontier.java              # per-unit completed-tick/version progress
+├── log/
+│   └── CoWorldLog.java                 # CoWorldCommon logger and shared debug switch
 ├── config/
 │   └── CoWorldDefaults.java            # every default from configs.md in one place
 ├── entity/
@@ -52,7 +54,7 @@ server/
 │   ├── PingProber.java                 # three vanilla keepalive probes, network-thread RTT, median
 │   └── SessionManager.java             # accepted session IDs, planned high-ping tracking
 ├── log/                                # configs.md log_level
-│   └── CoWorldLog.java                 # tagged normal/debug logging gate
+│   └── CoWorldLog.java                 # CoWorldServer logger, shared debug switch
 ├── mixin/                              # network-thread keepalive interception
 │   ├── ConnectionSendMixin.java        # records send time at the Netty write
 │   └── ServerKeepAliveMixin.java       # consumes owned echoes, forwards other IDs to vanilla
@@ -114,7 +116,9 @@ server/
 ```
 client/                                 # src/main
 ├── config/
-│   └── ClientSettings.java             # loads disk allowance and offloading preference
+│   └── ClientSettings.java             # loads disk allowance, offloading preference and log level
+├── log/
+│   └── CoWorldLog.java                 # CoWorldClient logger, shared debug switch
 ├── handshake/                          # handshake.md
 │   └── HelloSender.java                # builds Hello with versions, allowance, cache metadata
 ├── cache/                              # sync.md storage/identity, rejoin.md

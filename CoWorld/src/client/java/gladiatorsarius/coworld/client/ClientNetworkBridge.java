@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.client.config.ClientSettings;
 import gladiatorsarius.coworld.client.handshake.HelloSender;
+import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 
 public final class ClientNetworkBridge {
@@ -19,9 +20,9 @@ public final class ClientNetworkBridge {
 				.build(ClientSettings.load(simulationDistance)));
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Accept.TYPE, (payload, context) ->
-			CoWorldClientClient.LOGGER.info("[handshake] accepted"));
+			CoWorldLog.info("[handshake] accepted"));
 		ClientPlayNetworking.registerGlobalReceiver(Decline.TYPE, (payload, context) ->
-			CoWorldClientClient.LOGGER.info("[handshake] declined reason={}", payload.reasonName()));
+			CoWorldLog.info("[handshake] declined reason={}", payload.reasonName()));
 	}
 
 	public void sendHello(Hello hello) {

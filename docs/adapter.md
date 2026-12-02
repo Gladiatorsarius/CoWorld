@@ -397,24 +397,30 @@ A decline is a normal terminal outcome, not an error to retry blindly. Log it on
 - The only per-tick cost introduced by this design is the RNG partition routing. Measure it before and after; a performance fix without both numbers is not accepted.
 - The manifest is validated once at startup, not per chunk.
 
-## Logging plan (wording pending review)
+## Logging plan
 
-**Proposed.** Do not implement until the level split and wording are approved.
+**Decided.** All adapter lines use logger `CoWorldCommon`, the `[adapter]` tag, and counts, class names, versions and reasons only. Never log raw seeds, NBT, positions, inventory contents or any player data.
 
 Normal:
 
-- One line per terminal adapter decline, with the unit and the fail-closed reason.
-- Nothing for successful capture or restore.
+- `[adapter] manifest invalid reason={}`
+- `[adapter] accessor mismatch site={} target={} member={}`
+- `[adapter] declined unit={} reason={}`
 
 Debug:
 
-- Capture and restore start/end with dimension, chunk, tick, field counts and elapsed time.
-- Which optional accessor fallbacks were used and which site numbers were active.
-- Boundary invariant checks (block events, neighbor updates, tick/container consistency).
-- Goal coverage misses and manifest entries exercised.
-- Never log raw seeds, NBT, positions, inventory contents or any player data. Log counts, class names, versions and reasons only.
+- `[adapter] manifest loaded schema={}:{} entries={}`
+- `[adapter] accessors active sites={}`
+- `[adapter] capture start unit={} tick={}`
+- `[adapter] capture end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}`
+- `[adapter] restore start unit={} tick={}`
+- `[adapter] restore end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}`
+- `[adapter] boundary block_events={} reschedule={} neighbor_updater_empty={} ticks_consistent={}`
+- `[adapter] manifest entry used kind={} target={}`
+- `[adapter] goal coverage miss goal_class={} entity_type={}`
+- `[adapter] rng routing tick={} routed={} unscoped={}`
 
-Every approved message must be added to [loggingmessages](loggingmessages.md) in the same change.
+Every message is listed in [loggingmessages](loggingmessages.md).
 
 ## Relationship to the other documents
 
