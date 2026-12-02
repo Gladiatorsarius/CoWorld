@@ -15,7 +15,8 @@ common/
 │   ├── CoWorldPackets.java             # every packet: handshake, sync, deltas, handover, claims
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
 ├── hash/                               # rejoin.md format 1, adapter.md
-│   ├── CanonicalChunkHasher.java       # format-1 canonical encoding + SHA-256
+│   ├── CanonicalChunkHasher.java       # SHA-256 and lowercase hex of format-1 bytes
+│   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
 │   └── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
 ├── manifest/                           # sync.md execution manifests
 │   ├── ExecutionManifest.java          # root kind, path, byte length, SHA-256, canonical sort
