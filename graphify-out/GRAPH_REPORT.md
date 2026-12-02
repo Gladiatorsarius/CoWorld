@@ -1,17 +1,17 @@
 # Graph Report - CoWorld  (2026-12-02)
 
 ## Corpus Check
-- 58 files · ~39,254 words
+- 58 files · ~39,905 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
 ## Summary
-- 740 nodes · 1551 edges · 34 communities (25 shown, 9 thin omitted)
+- 742 nodes · 1553 edges · 33 communities (25 shown, 8 thin omitted)
 - Extraction: 97% EXTRACTED · 3% INFERRED · 0% AMBIGUOUS · INFERRED: 51 edges (avg confidence: 0.88)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `7f791969`
+- Built from commit: `39cffd96`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -20,16 +20,17 @@
 - HelloTest
 - coremodel.md
 - PingProber
-- ClientNetworkBridge.java
+- .register
 - with
 - Decline
 - steps
 - CoWorldPackets
 - Single implementation list
+- Client server bootstrap
 - Snapshot adapter
 - Core model: live chunk simulation offloading
 - Technical Plan (Architecture)
-- CoWorldServer
+- CoWorldServer.java
 - CoWorld Handshake
 - AGENTS.md
 - pull_request_template.md
@@ -38,13 +39,12 @@
 - CoWorldConfig
 - release
 - Border-only connection detection
-- Delta sync
 - Ownership handover
 - CoWorldCommon.java
 - Alternatives Considered
 - CoWorld
-- CoWorldServer.java
-- HandshakeHandler.java
+- ClientNetworkBridge.java
+- CoWorldLog
 - SessionManager
 
 ## God Nodes (most connected - your core abstractions)
@@ -54,9 +54,9 @@
 4. `CoWorldPackets` - 27 edges
 5. `Single implementation list` - 24 edges
 6. `Wire` - 22 edges
-7. `Decline` - 21 edges
-8. `PingProber` - 21 edges
-9. `Snapshot adapter` - 21 edges
+7. `Snapshot adapter` - 22 edges
+8. `Decline` - 21 edges
+9. `PingProber` - 21 edges
 10. `Accept` - 20 edges
 
 ## Surprising Connections (you probably didn't know these)
@@ -74,7 +74,7 @@
 ## Import Cycles
 - None detected.
 
-## Communities (34 total, 9 thin omitted)
+## Communities (33 total, 8 thin omitted)
 
 ### Community 0 - "org.junit.jupiter.api.Test"
 Cohesion: 0.06
@@ -86,14 +86,14 @@ Nodes (3): Hello, HelloTest, Wire
 
 ### Community 2 - "coremodel.md"
 Cohesion: 0.05
-Nodes (50): Client server bootstrap, Failure, Lifecycle and networking, Region and data, Same-process mod environment, Start conditions, TPS guard, Admission and ownership (+42 more)
+Nodes (51): Admission and ownership, Performance and verification, Server configuration, Transfer and liveness, Delta sync, Heartbeats and completed cycles, Inputs from outside, Latest applied state (+43 more)
 
 ### Community 3 - "PingProber"
 Cohesion: 0.07
 Nodes (12): HandshakeHandler, State, ACCEPTED, NORMAL_PLAY, PROBING, WAITING_FOR_HELLO, PingProber, Echo (+4 more)
 
-### Community 4 - "ClientNetworkBridge.java"
-Cohesion: 0.21
+### Community 4 - ".register"
+Cohesion: 0.29
 Nodes (3): ClientNetworkBridge, ClientSettings, HelloSender
 
 ### Community 5 - "with"
@@ -109,16 +109,20 @@ Cohesion: 0.07
 Nodes (29): concurrency, cancel-in-progress, group, BOT_SHA, BRANCH, GH_TOKEN, RUN_ID, jobs (+21 more)
 
 ### Community 8 - "CoWorldPackets"
-Cohesion: 0.14
+Cohesion: 0.08
 Nodes (8): CoWorldPackets, Compatibility and cache validity, Disk allowance, Exchange, Handshake, Ping and deadlines, Purpose, Session state
 
 ### Community 9 - "Single implementation list"
 Cohesion: 0.09
 Nodes (22): 10. Probe echo in `ClientNetworkBridge.java`, 12. `CoWorld/src/main/java/gladiatorsarius/coworld/common/CoWorldCommon.java` (Modify), 13. `docs/handshake.md` (Modify), 14. `docs/folder-structure.md` (Modify), 15. `CoWorld/src/test/java/gladiatorsarius/coworld/common/protocol/CoWorldPacketsTest.java` (Not present), 16. `CoWorld/src/test/java/gladiatorsarius/coworld/server/handshake/HandshakeHandlerTest.java` (Not present), 17. `CoWorld/src/test/java/gladiatorsarius/coworld/server/handshake/PingProberTest.java` (Not present), 18. `CoWorld/src/test/java/gladiatorsarius/coworld/server/handshake/SessionManagerTest.java` (Not present) (+14 more)
 
+### Community 10 - "Client server bootstrap"
+Cohesion: 0.29
+Nodes (7): Client server bootstrap, Failure, Lifecycle and networking, Region and data, Same-process mod environment, Start conditions, TPS guard
+
 ### Community 11 - "Snapshot adapter"
 Cohesion: 0.06
-Nodes (33): Accessors and mixins, Block entities and pistons, Block entities: canonical data hygiene, Boundary contract, Capture and restore, Encoding and restore, Entities and AI, Exact encoding (+25 more)
+Nodes (35): Accessors and mixins, Block entities and pistons, Block entities: canonical data hygiene, Boundary contract, Capture and restore, Encoding and restore, Entities and AI, Exact encoding (+27 more)
 
 ### Community 12 - "Core model: live chunk simulation offloading"
 Cohesion: 0.29
@@ -156,17 +160,13 @@ Nodes (43): concurrency, cancel-in-progress, group, default, description, type, 
 Cohesion: 0.22
 Nodes (9): Border changes and piston moves, Border-only connection detection, Boundary graph algorithm, Dependency-rule requirements, Minimum detector validation cases, Purpose, Redstone, Topology changes and moving machines (+1 more)
 
-### Community 23 - "Delta sync"
-Cohesion: 0.25
-Nodes (8): Delta sync, Heartbeats and completed cycles, Inputs from outside, Latest applied state, Ordering and recovery, Other chunks and hash checks, Purpose, Results and batching
-
 ### Community 24 - "Ownership handover"
 Cohesion: 0.25
 Nodes (8): Complete-state scope, Optional verification, Ownership handover, Purpose, Role collapse, State and readiness, Transfer, Triggers
 
 ### Community 25 - "CoWorldCommon.java"
-Cohesion: 0.14
-Nodes (8): CoWorldClientClient, CoWorldCommon, Client package, Common package, Folder structure, Notes, Server package, 11. `CoWorld/src/client/java/gladiatorsarius/coworld/client/ClientNetworkBridge.java` (Create)
+Cohesion: 0.15
+Nodes (7): CoWorldCommon, Client package, Common package, Folder structure, Notes, Server package, 11. `CoWorld/src/client/java/gladiatorsarius/coworld/client/ClientNetworkBridge.java` (Create)
 
 ### Community 26 - "Alternatives Considered"
 Cohesion: 0.33
@@ -178,23 +178,23 @@ Nodes (3): CoWorld, License, Setup
 
 ## Knowledge Gaps
 - **4 isolated node(s):** `WAITING_FOR_HELLO`, `PROBING`, `ACCEPTED`, `NORMAL_PLAY`
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 284 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **9 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 286 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **8 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Handshake` connect `CoWorldPackets` to `coremodel.md`?**
-  _High betweenness centrality (0.200) - this node is a cross-community bridge._
+  _High betweenness centrality (0.201) - this node is a cross-community bridge._
 - **What connects `WAITING_FOR_HELLO`, `PROBING`, `ACCEPTED` to the rest of the system?**
   _4 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `org.junit.jupiter.api.Test` be split into smaller, more focused modules?**
   _Cohesion score 0.05722701451714707 - nodes in this community are weakly interconnected._
-- **Why does `CoWorldPackets` connect `CoWorldPackets` to `org.junit.jupiter.api.Test`, `HelloTest`, `CoWorldServer.java`, `Decline`, `CoWorldPackets.java`, `CoWorldCommon.java`?**
-  _High betweenness centrality (0.178) - this node is a cross-community bridge._
+- **Why does `CoWorldPackets` connect `CoWorldPackets` to `org.junit.jupiter.api.Test`, `HelloTest`, `Decline`, `CoWorldServer.java`, `CoWorldCommon.java`?**
+  _High betweenness centrality (0.179) - this node is a cross-community bridge._
 - **Should `HelloTest` be split into smaller, more focused modules?**
   _Cohesion score 0.08450704225352113 - nodes in this community are weakly interconnected._
-- **Why does `CacheDeclaration` connect `org.junit.jupiter.api.Test` to `HelloTest`, `ClientNetworkBridge.java`, `CoWorldPackets`, `Single implementation list`, `Technical Plan (Architecture)`?**
+- **Why does `CacheDeclaration` connect `org.junit.jupiter.api.Test` to `HelloTest`, `ClientNetworkBridge.java`, `.register`, `CoWorldPackets`, `Single implementation list`, `Technical Plan (Architecture)`?**
   _High betweenness centrality (0.145) - this node is a cross-community bridge._
 - **Should `coremodel.md` be split into smaller, more focused modules?**
-  _Cohesion score 0.051577152600170505 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.0505175983436853 - nodes in this community are weakly interconnected._
