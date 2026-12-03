@@ -119,7 +119,7 @@ Rules for every site:
 
 - `Level.random` is a single, world-global `LegacyRandomSource` created by `RandomSource.create()`. It is not persisted, and `LevelChunk` has no RNG field.
 - `Entity.random` is a separate `LegacyRandomSource`, also not part of entity saved NBT.
-- `LegacyRandomSource` holds an `AtomicLong seed` and a `MarsagliaPolarGaussian gaussianSource`. `SingleThreadedRandomSource` holds the same values in plain `long` and object fields.
+- `LegacyRandomSource` holds an `AtomicLong seed` and a `MarsagliaPolarGaussian gaussianSource`. `SingleThreadedRandomSource` holds the same values in plain `long` and object fields, but its `gaussianSource` is allocated lazily on the first `nextGaussian` call. A null source captures as `have_next_next_gaussian=0` with `next_next_gaussian=0.0`; restore allocates the Gaussian object before writing those fields.
 - `MarsagliaPolarGaussian` holds `nextNextGaussian` (double) and `haveNextNextGaussian` (boolean).
 - `LegacyRandomSource.setSeed(s)` writes `(currentSeed ^ 25214903917) & 281474976710655` and calls `gaussianSource.reset()`. `reset()` clears only `haveNextNextGaussian`; it leaves `nextNextGaussian` unchanged.
 - Therefore neither public `setSeed` nor `reset` can restore exact state. Restore must write the raw seed and both Gaussian fields.

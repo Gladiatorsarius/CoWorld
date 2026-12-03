@@ -41,11 +41,17 @@ public final class SnapshotAdapter {
 		try {
 			AdapterManifest manifest = requireCompleteRoots(
 				AdapterManifestLoader.loadResource(MANIFEST_RESOURCE));
+			RngCapture.verify();
 			CoWorldLog.debug("[adapter] manifest loaded schema={}:{} entries={}",
 				manifest.schemaId(), manifest.schemaVersion(), manifest.entries().size());
+			CoWorldLog.debug("[adapter] accessors active sites={}", RngCapture.SITES);
 			return new SnapshotAdapter(manifest);
 		} catch (AdapterManifestException exception) {
 			CoWorldLog.info("[adapter] manifest invalid reason={}", exception.reason());
+			return null;
+		} catch (AdapterAccessor.Mismatch mismatch) {
+			CoWorldLog.info("[adapter] accessor mismatch site={} target={} member={}",
+				mismatch.site(), mismatch.target(), mismatch.member());
 			return null;
 		}
 	}
