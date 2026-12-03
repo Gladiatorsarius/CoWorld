@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
@@ -136,6 +137,56 @@ class GoalCoverageTest {
 		selector.addGoal(2, goal);
 
 		assertThrows(IllegalStateException.class, () -> GoalCoverage.captureSelector(selector));
+	}
+
+	@Test
+	void restoresRandomLookCountdown() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		RandomLookAroundGoal source = new RandomLookAroundGoal(null);
+		AdapterAccessor.field(GoalCoverage.SITE, RandomLookAroundGoal.class, "lookTime", int.class)
+			.set(source, -1);
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, source);
+		RandomLookAroundGoal restored = new RandomLookAroundGoal(null);
+		GoalSelector after = new GoalSelector();
+		after.addGoal(2, restored);
+
+		GoalCoverage.restoreSelector(after, GoalCoverage.captureSelector(before));
+
+		assertFalse(restored.canContinueToUse());
+	}
+
+	@Test
+	void preservesRandomLookDirectionBits() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		var x = AdapterAccessor.field(GoalCoverage.SITE, RandomLookAroundGoal.class, "relX", double.class);
+		var z = AdapterAccessor.field(GoalCoverage.SITE, RandomLookAroundGoal.class, "relZ", double.class);
+		RandomLookAroundGoal source = new RandomLookAroundGoal(null);
+		x.set(source, -0.0);
+		z.set(source, -0.75);
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, source);
+		RandomLookAroundGoal restored = new RandomLookAroundGoal(null);
+		GoalSelector after = new GoalSelector();
+		after.addGoal(2, restored);
+
+		GoalCoverage.restoreSelector(after, GoalCoverage.captureSelector(before));
+
+		assertEquals(Double.doubleToRawLongBits(-0.0), Double.doubleToRawLongBits((double) x.get(restored)));
+		assertEquals(-0.75, (double) z.get(restored));
+	}
+
+	@Test
+	void rejectsMissingRandomLookStateBeforeRestoring() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, new RandomLookAroundGoal(null));
+		var state = GoalCoverage.captureSelector(before);
+		state.getList("goals").orElseThrow().getCompound(0).orElseThrow().remove("state");
+		GoalSelector after = new GoalSelector();
+		after.addGoal(2, new RandomLookAroundGoal(null));
+
+		assertThrows(IllegalStateException.class, () -> GoalCoverage.restoreSelector(after, state));
 	}
 
 	private static GoalSelector duplicateSelector() {

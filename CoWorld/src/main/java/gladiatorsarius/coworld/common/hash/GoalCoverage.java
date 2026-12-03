@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -11,6 +12,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.Goal.Flag;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 
 import java.util.ArrayList;
@@ -29,6 +31,9 @@ final class GoalCoverage {
 	private static FieldAccessor running;
 	private static FieldAccessor locked;
 	private static FieldAccessor disabled;
+	private static FieldAccessor relativeLookX;
+	private static FieldAccessor relativeLookZ;
+	private static FieldAccessor lookTime;
 	private static boolean verified;
 	private static volatile Set<String> registered = Set.of();
 
@@ -39,6 +44,9 @@ final class GoalCoverage {
 		running = AdapterAccessor.field(SITE, WrappedGoal.class, "isRunning", boolean.class);
 		locked = AdapterAccessor.field(SITE, GoalSelector.class, "lockedFlags", Map.class);
 		disabled = AdapterAccessor.field(SITE, GoalSelector.class, "disabledFlags", EnumSet.class);
+		relativeLookX = AdapterAccessor.field(SITE, RandomLookAroundGoal.class, "relX", double.class);
+		relativeLookZ = AdapterAccessor.field(SITE, RandomLookAroundGoal.class, "relZ", double.class);
+		lookTime = AdapterAccessor.field(SITE, RandomLookAroundGoal.class, "lookTime", int.class);
 		verified = true;
 	}
 
@@ -86,6 +94,9 @@ final class GoalCoverage {
 			CompoundTag entry = identity(goal);
 			entry.put("flags", flags(goal.getFlags()));
 			entry.putBoolean("running", goal.isRunning());
+			if (goal.getGoal().getClass() == RandomLookAroundGoal.class) {
+				entry.put("state", captureRandomLook(goal.getGoal()));
+			}
 			entries.add(entry);
 		}
 		data.put("goals", entries);
@@ -112,6 +123,7 @@ final class GoalCoverage {
 		ListTag entries = data.getList("goals").orElseThrow(GoalCoverage::selectorMismatch);
 		if (rebuilt.size() != entries.size()) throw selectorMismatch();
 		boolean[] active = new boolean[rebuilt.size()];
+		List<Runnable> restoreStates = new ArrayList<>();
 		for (int index = 0; index < rebuilt.size(); index++) {
 			WrappedGoal goal = rebuilt.get(index);
 			CompoundTag entry = entries.getCompound(index).orElseThrow(GoalCoverage::selectorMismatch);
@@ -119,6 +131,11 @@ final class GoalCoverage {
 			expected.put("flags", flags(goal.getFlags()));
 			active[index] = entry.getBoolean("running").orElseThrow(GoalCoverage::selectorMismatch);
 			expected.putBoolean("running", active[index]);
+			if (goal.getGoal().getClass() == RandomLookAroundGoal.class) {
+				CompoundTag state = entry.getCompound("state").orElseThrow(GoalCoverage::selectorMismatch);
+				restoreStates.add(prepareRandomLook(goal.getGoal(), state));
+				expected.put("state", state);
+			}
 			if (!expected.equals(entry)) throw selectorMismatch();
 		}
 
@@ -144,6 +161,7 @@ final class GoalCoverage {
 		if (!flags(restoredDisabled).equals(disabledFlags)) throw selectorMismatch();
 
 		return () -> {
+			for (Runnable restoreState : restoreStates) restoreState.run();
 			for (int index = 0; index < rebuilt.size(); index++) running.set(rebuilt.get(index), active[index]);
 			Map<Flag, WrappedGoal> currentLocks = locks(selector);
 			currentLocks.clear();
@@ -151,6 +169,26 @@ final class GoalCoverage {
 			EnumSet<Flag> currentDisabled = disabled(selector);
 			currentDisabled.clear();
 			currentDisabled.addAll(restoredDisabled);
+		};
+	}
+
+	@SuppressWarnings("removal") // DoubleTag.valueOf folds negative zero.
+	private static CompoundTag captureRandomLook(Goal goal) {
+		CompoundTag state = new CompoundTag();
+		state.put("relative_x", new DoubleTag((double) relativeLookX.get(goal)));
+		state.put("relative_z", new DoubleTag((double) relativeLookZ.get(goal)));
+		state.putInt("look_time", (int) lookTime.get(goal));
+		return state;
+	}
+
+	private static Runnable prepareRandomLook(Goal goal, CompoundTag state) {
+		if (state.size() != 3 || !(state.get("relative_x") instanceof DoubleTag x)
+			|| !(state.get("relative_z") instanceof DoubleTag z)
+			|| !(state.get("look_time") instanceof IntTag time)) throw selectorMismatch();
+		return () -> {
+			relativeLookX.set(goal, x.value());
+			relativeLookZ.set(goal, z.value());
+			lookTime.set(goal, time.value());
 		};
 	}
 

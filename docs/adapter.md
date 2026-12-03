@@ -299,7 +299,7 @@ A mob whose class or goal is not in the pinned artifact (a mod-added or unknown 
 - Capture per selector: the ordered `(priority, goal_class, flags)` list from `availableGoals` (an insertion-ordered set), the per-goal running flag (`WrappedGoal.isRunning`), `lockedFlags` (`Flag -> goal_class+priority+goal_index`, using the zero-based index in the validated selector order) and `disabledFlags`.
 - Capture per goal: only the fields in its registry entry. A goal with no non-derivable state needs an empty entry, not a special case.
 - A concrete `Goal` class present at runtime without a registry entry fails closed for that entity.
-- The shipped manifest declares every concrete `Goal` subclass found in the pinned artifact. The coverage scaffold uses empty `fields` lists until the Mob AI overlay declares each goal’s transient fields.
+- The shipped manifest declares every concrete `Goal` subclass found in the pinned artifact. The coverage scaffold uses empty `fields` lists until the Mob AI overlay declares each goal’s transient fields. `RandomLookAroundGoal` captures the current relative look direction and remaining look time in the goal entry’s `state` compound.
 
 Per-class capture-contract template:
 

@@ -87,7 +87,16 @@
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.OpenDoorGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.PanicGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.PathfindToRaidGoal", "fail_closed": true, "fields": []},
-    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RandomLookAroundGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.RandomLookAroundGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "relative_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "relative_z", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "look_time", "type": "Int", "order": 2, "absent": "fail", "required": true}
+      ]
+    },
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RandomStandGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RandomStrollGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RandomSwimmingGoal", "fail_closed": true, "fields": []},
