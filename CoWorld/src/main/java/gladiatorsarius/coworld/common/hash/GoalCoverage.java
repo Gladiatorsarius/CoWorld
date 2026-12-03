@@ -14,8 +14,12 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.Goal.Flag;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.goal.GolemRandomStrollInVillageGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
+import net.minecraft.world.entity.ai.goal.RandomSwimmingGoal;
+import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal;
+import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 
 import java.util.ArrayList;
@@ -45,17 +49,22 @@ final class GoalCoverage {
 		running = AdapterAccessor.field(SITE, WrappedGoal.class, "isRunning", boolean.class);
 		locked = AdapterAccessor.field(SITE, GoalSelector.class, "lockedFlags", Map.class);
 		disabled = AdapterAccessor.field(SITE, GoalSelector.class, "disabledFlags", EnumSet.class);
+		List<GoalField> stroll = List.of(
+			field(RandomStrollGoal.class, "wantedX", double.class, "wanted_x"),
+			field(RandomStrollGoal.class, "wantedY", double.class, "wanted_y"),
+			field(RandomStrollGoal.class, "wantedZ", double.class, "wanted_z"),
+			field(RandomStrollGoal.class, "interval", int.class, "interval"),
+			field(RandomStrollGoal.class, "forceTrigger", boolean.class, "force_trigger"));
 		overlays = Map.of(
 			RandomLookAroundGoal.class, List.of(
 				field(RandomLookAroundGoal.class, "relX", double.class, "relative_x"),
 				field(RandomLookAroundGoal.class, "relZ", double.class, "relative_z"),
 				field(RandomLookAroundGoal.class, "lookTime", int.class, "look_time")),
-			RandomStrollGoal.class, List.of(
-				field(RandomStrollGoal.class, "wantedX", double.class, "wanted_x"),
-				field(RandomStrollGoal.class, "wantedY", double.class, "wanted_y"),
-				field(RandomStrollGoal.class, "wantedZ", double.class, "wanted_z"),
-				field(RandomStrollGoal.class, "interval", int.class, "interval"),
-				field(RandomStrollGoal.class, "forceTrigger", boolean.class, "force_trigger")));
+			RandomStrollGoal.class, stroll,
+			GolemRandomStrollInVillageGoal.class, stroll,
+			RandomSwimmingGoal.class, stroll,
+			WaterAvoidingRandomFlyingGoal.class, stroll,
+			WaterAvoidingRandomStrollGoal.class, stroll);
 		verified = true;
 	}
 

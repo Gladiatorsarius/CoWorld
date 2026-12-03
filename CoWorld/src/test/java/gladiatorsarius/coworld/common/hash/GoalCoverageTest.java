@@ -4,6 +4,7 @@ import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
+import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
@@ -220,6 +221,23 @@ class GoalCoverageTest {
 		after.addGoal(2, new RandomStrollGoal(null, 1.0));
 
 		assertThrows(IllegalStateException.class, () -> GoalCoverage.restoreSelector(after, state));
+	}
+
+	@Test
+	void restoresInheritedRandomStrollTrigger() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		var source = new WaterAvoidingRandomStrollGoal(null, 1.0);
+		source.trigger();
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, source);
+		var restored = new WaterAvoidingRandomStrollGoal(null, 1.0);
+		GoalSelector after = new GoalSelector();
+		after.addGoal(2, restored);
+
+		GoalCoverage.restoreSelector(after, GoalCoverage.captureSelector(before));
+
+		assertEquals(true, AdapterAccessor.field(GoalCoverage.SITE, RandomStrollGoal.class,
+			"forceTrigger", boolean.class).get(restored));
 	}
 
 	private static GoalSelector duplicateSelector() {
