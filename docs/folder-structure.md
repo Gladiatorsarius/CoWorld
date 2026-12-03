@@ -15,6 +15,7 @@ common/
 │   ├── CoWorldPackets.java             # every packet: handshake, sync, deltas, handover, claims
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
 ├── hash/                               # rejoin.md format 1, adapter.md
+│   ├── AdapterAccessor.java            # narrow startup-verified field/method accessor
 │   ├── AdapterManifest.java            # parsed adapter manifest model
 │   ├── AdapterManifestException.java   # fail-closed manifest validation reason
 │   ├── AdapterManifestLoader.java      # JSON parse and startup validation
