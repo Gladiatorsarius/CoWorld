@@ -89,7 +89,18 @@
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.LookAtPlayerGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.LookAtTradingPlayerGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.MeleeAttackGoal", "fail_closed": true, "fields": []},
-    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.MoveThroughVillageGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.MoveTowardsRestrictionGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.MoveTowardsTargetGoal", "fail_closed": true, "fields": []},
@@ -209,7 +220,18 @@
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.feline.Cat$CatTemptGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.feline.Ocelot$OcelotAvoidEntityGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.feline.Ocelot$OcelotTemptGoal", "fail_closed": true, "fields": []},
-    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fish.AbstractFish$FishSwimGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.animal.fish.AbstractFish$FishSwimGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.fish.Pufferfish$PufferfishPuffGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$DefendTrustedTargetGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FaceplantGoal", "fail_closed": true, "fields": []},
@@ -238,7 +260,18 @@
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaRollGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaSitGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaSneezeGoal", "fail_closed": true, "fields": []},
-    {"kind": "goal", "target": "net.minecraft.world.entity.animal.parrot.Parrot$ParrotWanderGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.animal.parrot.Parrot$ParrotWanderGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.polarbear.PolarBear$PolarBearAttackPlayersGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.polarbear.PolarBear$PolarBearHurtByTargetGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.polarbear.PolarBear$PolarBearMeleeAttackGoal", "fail_closed": true, "fields": []},
@@ -252,7 +285,18 @@
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtleGoToWaterGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtleLayEggGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtlePanicGoal", "fail_closed": true, "fields": []},
-    {"kind": "goal", "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtleRandomStrollGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtleRandomStrollGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtleTravelGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.animal.wolf.Wolf$WolfAvoidEntityGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.boss.wither.WitherBoss$WitherDoNothingGoal", "fail_closed": true, "fields": []},

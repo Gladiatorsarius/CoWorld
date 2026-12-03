@@ -38,7 +38,7 @@ final class GoalCoverage {
 	private static FieldAccessor running;
 	private static FieldAccessor locked;
 	private static FieldAccessor disabled;
-	private static Map<Class<?>, List<GoalField>> overlays = Map.of();
+	private static Map<String, List<GoalField>> overlays = Map.of();
 	private static boolean verified;
 	private static volatile Set<String> registered = Set.of();
 
@@ -56,15 +56,19 @@ final class GoalCoverage {
 			field(RandomStrollGoal.class, "interval", int.class, "interval"),
 			field(RandomStrollGoal.class, "forceTrigger", boolean.class, "force_trigger"));
 		overlays = Map.of(
-			RandomLookAroundGoal.class, List.of(
+			RandomLookAroundGoal.class.getName(), List.of(
 				field(RandomLookAroundGoal.class, "relX", double.class, "relative_x"),
 				field(RandomLookAroundGoal.class, "relZ", double.class, "relative_z"),
 				field(RandomLookAroundGoal.class, "lookTime", int.class, "look_time")),
-			RandomStrollGoal.class, stroll,
-			GolemRandomStrollInVillageGoal.class, stroll,
-			RandomSwimmingGoal.class, stroll,
-			WaterAvoidingRandomFlyingGoal.class, stroll,
-			WaterAvoidingRandomStrollGoal.class, stroll);
+			RandomStrollGoal.class.getName(), stroll,
+			GolemRandomStrollInVillageGoal.class.getName(), stroll,
+			RandomSwimmingGoal.class.getName(), stroll,
+			WaterAvoidingRandomFlyingGoal.class.getName(), stroll,
+			WaterAvoidingRandomStrollGoal.class.getName(), stroll,
+			"net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal", stroll,
+			"net.minecraft.world.entity.animal.fish.AbstractFish$FishSwimGoal", stroll,
+			"net.minecraft.world.entity.animal.parrot.Parrot$ParrotWanderGoal", stroll,
+			"net.minecraft.world.entity.animal.turtle.Turtle$TurtleRandomStrollGoal", stroll);
 		verified = true;
 	}
 
@@ -112,7 +116,7 @@ final class GoalCoverage {
 			CompoundTag entry = identity(goal);
 			entry.put("flags", flags(goal.getFlags()));
 			entry.putBoolean("running", goal.isRunning());
-			List<GoalField> fields = overlays.get(goal.getGoal().getClass());
+			List<GoalField> fields = overlays.get(goal.getGoal().getClass().getName());
 			if (fields != null) {
 				CompoundTag state = new CompoundTag();
 				for (GoalField field : fields) state.put(field.key(), field.capture(goal.getGoal()));
@@ -152,7 +156,7 @@ final class GoalCoverage {
 			expected.put("flags", flags(goal.getFlags()));
 			active[index] = entry.getBoolean("running").orElseThrow(GoalCoverage::selectorMismatch);
 			expected.putBoolean("running", active[index]);
-			List<GoalField> fields = overlays.get(goal.getGoal().getClass());
+			List<GoalField> fields = overlays.get(goal.getGoal().getClass().getName());
 			if (fields != null) {
 				CompoundTag state = entry.getCompound("state").orElseThrow(GoalCoverage::selectorMismatch);
 				if (state.size() != fields.size()) throw selectorMismatch();

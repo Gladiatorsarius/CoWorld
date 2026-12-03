@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
@@ -231,6 +232,23 @@ class GoalCoverageTest {
 		GoalSelector before = new GoalSelector();
 		before.addGoal(2, source);
 		var restored = new WaterAvoidingRandomStrollGoal(null, 1.0);
+		GoalSelector after = new GoalSelector();
+		after.addGoal(2, restored);
+
+		GoalCoverage.restoreSelector(after, GoalCoverage.captureSelector(before));
+
+		assertEquals(true, AdapterAccessor.field(GoalCoverage.SITE, RandomStrollGoal.class,
+			"forceTrigger", boolean.class).get(restored));
+	}
+
+	@Test
+	void restoresForcedReturnToVillage() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		var source = new MoveBackToVillageGoal(null, 1.0, true);
+		source.trigger();
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, source);
+		var restored = new MoveBackToVillageGoal(null, 1.0, true);
 		GoalSelector after = new GoalSelector();
 		after.addGoal(2, restored);
 
