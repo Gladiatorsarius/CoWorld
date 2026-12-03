@@ -9,7 +9,8 @@ import java.util.Set;
 public final class SnapshotAdapter {
 	public static final String MANIFEST_RESOURCE = "/coworld/adapter-manifest.json";
 	private static final int[] ACCESSOR_SITES = {RngCapture.SITES, ExtraCapture.SITE,
-		BlockEventCapture.SITE, ScheduledTickCapture.SITE, BlockEntityCapture.SITE, EntityCapture.SITE};
+		BlockEventCapture.SITE, ScheduledTickCapture.SITE, BlockEntityCapture.SITE, EntityCapture.SITE,
+		EntityCapture.NAVIGATION_SITE};
 	private static SnapshotAdapter instance;
 	private static boolean attempted;
 

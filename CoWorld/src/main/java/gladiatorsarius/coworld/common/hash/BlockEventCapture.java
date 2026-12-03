@@ -4,7 +4,7 @@ import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BlockEventData;
 import net.minecraft.world.level.ChunkPos;
@@ -82,8 +82,8 @@ public final class BlockEventCapture {
 	}
 
 	private static String blockId(Block block) {
-		Identifier id = BuiltInRegistries.BLOCK.getKey(block);
-		return id == null ? null : id.toString();
+		return BuiltInRegistries.BLOCK.getResourceKey(block)
+			.map(ResourceKey::identifier).map(Object::toString).orElse(null);
 	}
 
 	private static void ensureVerified() {

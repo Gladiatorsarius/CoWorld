@@ -1,7 +1,8 @@
 package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -30,13 +31,13 @@ public final class BlockCapture {
 				for (int z = 0; z < 16; z++) {
 					for (int x = 0; x < 16; x++) {
 						BlockState state = section.getBlockState(x, y, z);
-						Identifier id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-						if (id == null) throw new IllegalStateException("block not registered");
+						ResourceKey<Block> key = BuiltInRegistries.BLOCK.getResourceKey(state.getBlock())
+							.orElseThrow(() -> new IllegalStateException("block not registered"));
 						properties.clear();
 						for (Property<?> property : state.getBlock().getStateDefinition().getProperties()) {
 							properties.put(property.getName(), propertyValue(property, state));
 						}
-						writeEntry(writer, x, sectionY + y, z, id.toString(), properties);
+						writeEntry(writer, x, sectionY + y, z, key.identifier().toString(), properties);
 					}
 				}
 			}

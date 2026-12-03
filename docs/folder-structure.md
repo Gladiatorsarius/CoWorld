@@ -25,11 +25,11 @@ common/
 │   ├── CanonicalChunkHasher.java       # SHA-256 and lowercase hex of format-1 bytes
 │   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values
 │   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
-│   ├── EntityCapture.java              # entities root list, base entity overlay, site 7
+│   ├── EntityCapture.java              # entities root, base overlay and navigation speed, sites 7 and 10
 │   ├── ExtraCapture.java               # extra metadata, biomes, light, heightmaps, site 2
 │   ├── GoalCoverage.java               # manifest goal registry validation against the artifact
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
-│   ├── ScheduledTickCapture.java       # block_ticks and fluid_ticks in drain order
+│   ├── ScheduledTickCapture.java       # capture and rebuild scheduled tick containers in drain order
 │   └── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
 ├── manifest/                           # sync.md execution manifests
 │   ├── ExecutionManifest.java          # root kind, path, byte length, SHA-256, canonical sort

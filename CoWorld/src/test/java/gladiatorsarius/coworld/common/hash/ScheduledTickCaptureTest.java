@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.ticks.LevelChunkTicks;
 import net.minecraft.world.ticks.SavedTick;
 import net.minecraft.world.ticks.ScheduledTick;
 import net.minecraft.world.ticks.TickPriority;
@@ -12,6 +13,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ScheduledTickCaptureTest {
 	private static ScheduledTick<String> tick(long due, TickPriority priority, long order) {
@@ -63,4 +65,32 @@ class ScheduledTickCaptureTest {
 			new ScheduledTick<>("minecraft:stone", new BlockPos(1, -2, 3), 109,
 				TickPriority.HIGH, -1)), ticks);
 	}
+	@Test
+	void restoresExactDrainOrder() {
+		ScheduledTick<String> first = tick(5, TickPriority.NORMAL, 2);
+		ScheduledTick<String> second = new ScheduledTick<>(first.type(), first.pos().east(),
+			5, TickPriority.NORMAL, 9);
+		LevelChunkTicks<String> restored = ScheduledTickCapture.restore(List.of(second, first));
+
+		assertEquals(List.of(first, second), List.of(restored.poll(), restored.poll()));
+	}
+
+	@Test
+	void restoresDuplicateGuard() {
+		ScheduledTick<String> original = tick(5, TickPriority.NORMAL, 2);
+		LevelChunkTicks<String> restored = ScheduledTickCapture.restore(List.of(original));
+
+		restored.schedule(tick(6, TickPriority.HIGH, 8));
+
+		assertEquals(1, restored.count());
+	}
+
+	@Test
+	void rejectsDuplicateTickInSnapshot() {
+		List<ScheduledTick<String>> ticks = List.of(
+			tick(5, TickPriority.NORMAL, 2), tick(6, TickPriority.HIGH, 8));
+
+		assertThrows(IllegalArgumentException.class, () -> ScheduledTickCapture.restore(ticks));
+	}
+
 }

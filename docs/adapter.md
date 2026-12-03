@@ -32,7 +32,7 @@ Capture and restore both happen at that boundary only. Nothing in this document 
 
 Consequences:
 
-- A mapping change (field added, removed, retyped, reordered, default changed, accessor target changed) requires a `schemaVersion` bump. When the canonical bytes or root interpretation also change, bump `hash_format` and the cache-format version in the same change, per [rejoin](rejoin.md#canonical-chunk-hash-format-1).
+- Completing the initial V1 mapping before any usable snapshot is published keeps the identity above. After publication, a mapping change (field added, removed, retyped, reordered, default changed, accessor target changed) requires a `schemaVersion` bump. When the canonical bytes or root interpretation also change, bump `hash_format` and the cache-format version in the same change, per [rejoin](rejoin.md#canonical-chunk-hash-format-1).
 - Cache compatibility metadata records `schemaId:schemaVersion` as the adapter identity, alongside the versions already required by [sync](sync.md#cache-directory-and-manifest).
 - Hello already compares `schemaId`/`schemaVersion` (see [handshake](handshake.md)). A mismatch declines offloading; it is not repaired by full sync.
 - There is no per-adapter version, no per-class version and no separate manifest digest in V1.
@@ -85,7 +85,7 @@ Consequences:
 - `due_tick`: `triggerTick` as an absolute game time.
 - `order`: `subTickOrder`, preserved exactly.
 - Source order: convert `pendingTicks` to `ScheduledTick` exactly as `LevelChunkTicks.unpack` does (`due_tick = captureTick + delay`, `order = -pendingTicks.size() + index`), then merge with `tickQueue` and sort by `(triggerTick, priority, subTickOrder)`. `tickQueue` is a `PriorityQueue`, so raw iteration is heap order, not execution order. Sort with a comparator equivalent to `ScheduledTick.DRAIN_ORDER` before emitting.
-- On restore, rebuild `LevelChunkTicks` and reinsert each tick with its captured `order`. Do not route through `unpack`, which would overwrite order. This needs the runtime-queue accessor in accessor category 4 below.
+- On restore, rebuild `LevelChunkTicks` and reinsert each tick with its captured `order`. Use `LevelChunkTicks.schedule` on a fresh container. Do not route through `unpack`, which would overwrite order. Reject duplicates in the snapshot before installing the container.
 - Rebuild the per-position duplicate guard (`ticksPerPosition`) from the restored ticks; do not capture it separately.
 
 ## Accessors and mixins
@@ -129,8 +129,8 @@ Rules for every site:
 **Decided.** Each simulated chunk gets its own RNG partition keyed by `(dimension, chunk_x, chunk_z)`.
 
 - The partition is created once from a server-provided seed, then evolves. Its evolving state is the `random` compound in that chunk's root.
-- Chunk-scoped draws that vanilla makes through `Level.random` (random ticks, precipitation-driven block changes) are routed to the partition by the adapter. This is the "explicit partition and transfer contract" allowed by [handover](handover.md#snapshots-and-transfer-state).
-- The world-global `Level.random` stays server-owned shared state for draws that are not chunk-scoped. Those draws are not part of a chunk snapshot and are accessed through ordered owner inputs/results.
+- Chunk-scoped draws that vanilla makes through `Level.random` (scheduled block ticks, random block and fluid ticks, and precipitation-driven block changes) are routed to the partition by the adapter. This is the "explicit partition and transfer contract" allowed by [handover](handover.md#snapshots-and-transfer-state).
+- The world-global `Level.random` stays server-owned shared state for draws that are not chunk-scoped. Those draws are not part of a chunk snapshot and are accessed through ordered owner inputs/results. The real server also owns thunder draws and publishes the resulting lightning and entity effects in order.
 - Entity RNG is per entity and travels in that entity's overlay, not in the chunk partition.
 - This is a deliberate behaviour change from vanilla's single global sequence. If a chunk-scoped draw cannot be routed to its partition, or a non-chunk-scoped draw is claimed by a chunk, the affected chunk is ineligible for offloading (fail closed); it is not approximated.
 
@@ -220,7 +220,7 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 | `heightmaps` | List | `ChunkAccess.getHeightmaps()` | One compound `{type: String, data: LongArray}` per present heightmap, sorted by `type`. |
 
 - `biomes[].palette`: biome registry keys, sorted by unsigned UTF-8 bytes. `data`: 64 palette indexes in `(y, z, x)` quart order (`x`, `y`, `z` in `0..3`), remapped to that sorted palette. A biome holder without a registry key fails closed.
-- `light[].layer` is `block` or `sky`. `data` is the `DataLayer`'s packed 2048-byte nibble array. A null native layer is omitted and stays unloaded on the destination.
+- `light[].layer` is `block` or `sky`. `data` is the `DataLayer`'s packed 2048-byte nibble array. Use the light engine’s section range, including its boundary padding. A null native layer is omitted and stays unloaded on the destination.
 - `heightmaps[].type` is the `Heightmap.Types` serialization key; `data` is `Heightmap.getRawData()`.
 - `carverBiomeSettings`, `skyLightSources` and `gameEventListenerRegistrySections` are transient and rebuilt on install; they are not captured.
 - A non-empty `UpgradeData` or non-null `BlendingData` fails closed in V1; neither has a declared mapping.
@@ -244,13 +244,17 @@ If testing proves the invariant can fail, enable accessor category 8 and capture
 
 Only fields proven absent from saved NBT go in the overlay. Prove it with a save/load round-trip test per class, not by inspection alone. The overlay is part of the entity's `data`, so it is hashed and transferred with the entity.
 
+Replace nested vanilla `Passengers` data with optional `passengers` (an ordered List of UUID ByteArrays) and `vehicle` (a UUID ByteArray for a rider). Use the same 16-byte, big-endian UUID representation as the entity envelope. Each rider’s saved `Pos` is its own position.
+
+Store the navigation speed as `navigation.speed_modifier` (Double) in mob data.
+
 Known overlay members, pending the round-trip proof:
 
 | Owner | Transient fields |
 |---|---|
 | `Entity` | `random`, `tickCount`, `xRotO`, `yRotO`, `moveDist`, `horizontalCollision`, `verticalCollision`, `verticalCollisionBelow`, `minorHorizontalCollision`, `firstTick` |
 | `Mob` | `target`, goal/target selector running and locked state |
-| `PathNavigation` | `path`, `tick`, `lastStuckCheck`, `lastStuckCheckPos`, timeout fields, `maxDistanceToWaypoint`, `hasDelayedRecomputation`, `timeLastRecompute`, `targetPos`, `reachRange`, `isStuck`, `requiredPathLength` |
+| `PathNavigation` | `path`, `speedModifier`, `tick`, `lastStuckCheck`, `lastStuckCheckPos`, timeout fields, `maxDistanceToWaypoint`, `hasDelayedRecomputation`, `timeLastRecompute`, `targetPos`, `reachRange`, `isStuck`, `requiredPathLength` |
 | `Brain` | `activeActivities`, `lastScheduleUpdate` (memories are already in NBT) |
 | `Sensor` | `timeToTick` |
 | `Sensing` | `seen`, `unseen` |
@@ -444,4 +448,3 @@ Every message is listed in [loggingmessages](loggingmessages.md).
 3. **Entity overlay completeness.** The overlay table is a starting point; the per-class save/load round-trip test is the authority. A class that fails the round trip is pinned until its overlay is declared.
 4. **`rejoin.md` wording change.** Replacing the "not yet specified" paragraph with a pointer to this document is a doc edit that should land with approval, not before.
 5. **Mod adapters.** Explicitly out of V1. `mod_data` stays empty until a versioned mod adapter exists.
-

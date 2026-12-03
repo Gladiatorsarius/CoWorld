@@ -6,6 +6,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 import org.junit.jupiter.api.Test;
 
@@ -15,6 +16,7 @@ import java.util.HexFormat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExtraCaptureTest {
 	@Test
@@ -85,6 +87,17 @@ class ExtraCaptureTest {
 		assertArrayEquals(HexFormat.of().parseHex(
 			"0a00000001000000056c6967687409000000010a00000003000000046461746107000000021234000000056c617965720800000005626c6f636b000000017903fffffffc"),
 			writer.toByteArray());
+	}
+
+	@Test
+	void capturesHomogeneousLightWithoutExpandingLiveLayer() {
+		DataLayer source = new DataLayer(7);
+		CanonicalWriter writer = new CanonicalWriter();
+		writer.rootCompound().beginList("light");
+
+		ExtraCapture.writeLightLayer(writer, -16, "sky", source);
+
+		assertTrue(source.isDefinitelyHomogenous());
 	}
 
 	@Test

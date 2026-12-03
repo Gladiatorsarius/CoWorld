@@ -1,11 +1,18 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
+import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.Vec3;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -18,6 +25,7 @@ import java.util.UUID;
  */
 public final class EntityCapture {
 	static final int SITE = 7;
+	static final int NAVIGATION_SITE = 10;
 	static final Comparator<UUID> UNSIGNED_UUID = (left, right) -> {
 		int byMost = Long.compareUnsigned(left.getMostSignificantBits(), right.getMostSignificantBits());
 		return byMost != 0 ? byMost
@@ -25,6 +33,7 @@ public final class EntityCapture {
 	};
 
 	private static FieldAccessor firstTick;
+	private static FieldAccessor speedModifier;
 	private static volatile boolean verified;
 
 	private EntityCapture() {
@@ -33,6 +42,7 @@ public final class EntityCapture {
 	public static synchronized void verify() throws AdapterAccessor.Mismatch {
 		if (verified) return;
 		firstTick = AdapterAccessor.field(SITE, Entity.class, "firstTick", boolean.class);
+		speedModifier = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "speedModifier", double.class);
 		verified = true;
 	}
 
@@ -41,8 +51,12 @@ public final class EntityCapture {
 		List<Entity> sorted = new ArrayList<>(entities);
 		sorted.sort(Comparator.comparing(Entity::getUUID, UNSIGNED_UUID));
 		writer.beginList("entities");
+		UUID previous = null;
 		for (Entity entity : sorted) {
-			writeEntry(writer, entity.getUUID(), save(entity));
+			UUID id = entity.getUUID();
+			if (id.equals(previous)) throw new IllegalStateException("duplicate entity UUID");
+			writeEntry(writer, id, save(entity));
+			previous = id;
 		}
 		writer.end();
 	}
@@ -56,8 +70,52 @@ public final class EntityCapture {
 		}
 		if (!problems.isEmpty()) throw new IllegalStateException("entity save problems");
 		CompoundTag data = output.buildResult();
+		Entity vehicle = entity.getVehicle();
+		writeRelationships(data, entity.getPassengers().stream().map(Entity::getUUID).toList(),
+			vehicle == null ? null : vehicle.getUUID(), entity.position());
 		writeOverlay(data, captureOverlay(entity));
+		if (entity instanceof Mob mob) {
+			writeNavigationSpeed(data, (double) speedModifier.get(mob.getNavigation()));
+		}
 		return data;
+	}
+
+	@SuppressWarnings("removal") // DoubleTag.valueOf folds negative zero.
+	static void writeRelationships(CompoundTag data, List<UUID> passengers, UUID vehicle, Vec3 position) {
+		data.remove("Passengers");
+		if (!passengers.isEmpty()) {
+			ListTag references = new ListTag();
+			for (UUID passenger : passengers) references.add(uuidTag(passenger));
+			data.put("passengers", references);
+		}
+		if (vehicle != null) {
+			data.put("vehicle", uuidTag(vehicle));
+			// Vanilla saves a rider's X/Z at the vehicle's position.
+			ListTag coordinates = new ListTag();
+			coordinates.add(new DoubleTag(position.x));
+			coordinates.add(new DoubleTag(position.y));
+			coordinates.add(new DoubleTag(position.z));
+			data.put("Pos", coordinates);
+		}
+	}
+
+	private static ByteArrayTag uuidTag(UUID id) {
+		return new ByteArrayTag(ByteBuffer.allocate(16)
+			.putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array());
+	}
+
+	@SuppressWarnings("removal") // DoubleTag.valueOf folds negative zero.
+	static void writeNavigationSpeed(CompoundTag data, double speed) {
+		CompoundTag navigation = new CompoundTag();
+		navigation.put("speed_modifier", new DoubleTag(speed));
+		data.put("navigation", navigation);
+	}
+
+	static double readNavigationSpeed(CompoundTag data) {
+		CompoundTag navigation = data.getCompound("navigation")
+			.orElseThrow(() -> missing("navigation"));
+		if (navigation.get("speed_modifier") instanceof DoubleTag speed) return speed.value();
+		throw missing("navigation.speed_modifier");
 	}
 
 	static void writeEntry(CanonicalWriter writer, UUID uuid, CompoundTag data) {
@@ -101,6 +159,9 @@ public final class EntityCapture {
 	static void restoreOverlay(CompoundTag data, Entity entity) {
 		ensureVerified();
 		Overlay overlay = readOverlay(data);
+		PathNavigation navigation = entity instanceof Mob mob ? mob.getNavigation() : null;
+		double speed = navigation == null ? 0.0 : readNavigationSpeed(data);
+		RngCapture.restore(entity.getRandom(), overlay.random());
 		entity.tickCount = overlay.tickCount();
 		entity.xRotO = overlay.xRotO();
 		entity.yRotO = overlay.yRotO();
@@ -110,7 +171,7 @@ public final class EntityCapture {
 		entity.verticalCollisionBelow = overlay.verticalCollisionBelow();
 		entity.minorHorizontalCollision = overlay.minorHorizontalCollision();
 		firstTick.set(entity, overlay.firstTick());
-		RngCapture.restore(entity.getRandom(), overlay.random());
+		if (navigation != null) navigation.setSpeedModifier(speed);
 	}
 
 	private static Overlay captureOverlay(Entity entity) {

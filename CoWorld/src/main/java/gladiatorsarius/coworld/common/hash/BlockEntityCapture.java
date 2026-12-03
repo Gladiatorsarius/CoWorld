@@ -4,16 +4,18 @@ import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Streams the {@code block_entities} root list, per adapter.md. Live and pending block entities
- * share one save path, and chunk-storage plumbing is removed before canonicalisation.
+ * share canonical normalization without promoting pending entities into the level.
  */
 public final class BlockEntityCapture {
 	static final int SITE = 6;
@@ -44,16 +46,20 @@ public final class BlockEntityCapture {
 		List<BlockPos> positions = new ArrayList<>(chunk.getBlockEntitiesPos());
 		positions.sort(BY_YZX);
 		HolderLookup.Provider registries = chunk.getLevel().registryAccess();
+		Map<BlockPos, BlockEntity> liveEntities = chunk.getBlockEntities();
 		writer.beginList("block_entities");
 		for (BlockPos pos : positions) {
-			CompoundTag pending = chunk.getBlockEntityNbt(pos);
-			if (pending != null && isPiston(pending)) {
-				throw new IllegalStateException("pending piston overlay");
-			}
-			CompoundTag data = chunk.getBlockEntityNbtForSaving(pos, registries);
-			if (data == null) throw new IllegalStateException("missing block entity data");
-			if (chunk.getBlockEntity(pos) instanceof PistonMovingBlockEntity piston) {
-				writePistonOverlay(data, capturePistonState(piston));
+			BlockEntity live = liveEntities.get(pos);
+			CompoundTag data;
+			if (live == null || live.isRemoved()) {
+				data = chunk.getBlockEntityNbt(pos);
+				if (data == null) throw new IllegalStateException("missing block entity data");
+				if (isPiston(data)) throw new IllegalStateException("pending piston overlay");
+			} else {
+				data = live.saveWithFullMetadata(registries);
+				if (live instanceof PistonMovingBlockEntity piston) {
+					writePistonOverlay(data, capturePistonState(piston));
+				}
 			}
 			writeEntry(writer, pos.getX(), pos.getY(), pos.getZ(), data);
 		}

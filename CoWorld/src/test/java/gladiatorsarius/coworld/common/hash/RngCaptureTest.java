@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.hash;
 
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.PositionalRandomFactory;
@@ -209,6 +210,15 @@ class RngCaptureTest {
 	}
 
 	@Test
+	void preservesNegativeZeroInEntityRandomTag() {
+		CompoundTag tag = new CompoundTag();
+		new RngCapture.State("legacy", 1, false, -0.0).writeTo(tag);
+
+		assertEquals(Double.doubleToRawLongBits(-0.0),
+			Double.doubleToRawLongBits(RngCapture.State.read(tag).nextNextGaussian()));
+	}
+
+	@Test
 	void writesRandomCompoundAsCanonicalBytes() {
 		RngCapture.State state = new RngCapture.State("legacy", 0x0000123456789abcL, true, -0.0);
 		CanonicalWriter writer = new CanonicalWriter();
@@ -238,6 +248,53 @@ class RngCaptureTest {
 	@Test
 	void declinesUnknownRandomSource() {
 		assertTrue(RngCapture.capture(new UnknownRandomSource()).isEmpty());
+	}
+
+	@Test
+	void rejectsNonBooleanGaussianFlag() {
+		CompoundTag tag = new CompoundTag();
+		new RngCapture.State("legacy", 1, false, 0.0).writeTo(tag);
+		tag.putByte("have_next_next_gaussian", (byte) 2);
+
+		assertThrows(IllegalStateException.class, () -> RngCapture.State.read(tag));
+	}
+
+	@Test
+	void rejectsSeedEncodedAsInt() {
+		CompoundTag tag = new CompoundTag();
+		new RngCapture.State("legacy", 1, false, 0.0).writeTo(tag);
+		tag.putInt("seed", 1);
+
+		assertThrows(IllegalStateException.class, () -> RngCapture.State.read(tag));
+	}
+
+	@Test
+	void rejectsGaussianEncodedAsFloat() {
+		CompoundTag tag = new CompoundTag();
+		new RngCapture.State("legacy", 1, false, 0.0).writeTo(tag);
+		tag.putFloat("next_next_gaussian", 0.0F);
+
+		assertThrows(IllegalStateException.class, () -> RngCapture.State.read(tag));
+	}
+
+	@Test
+	void declinesUnknownLegacySubclass() {
+		RandomSource custom = new LegacyRandomSource(0) {
+			@Override
+			public int next(int bits) {
+				return 0;
+			}
+		};
+
+		assertTrue(RngCapture.capture(custom).isEmpty());
+	}
+
+	@Test
+	void rejectsRestoreIntoUnknownLegacySubclass() {
+		RandomSource custom = new LegacyRandomSource(0) {};
+		RngCapture.State state = new RngCapture.State("legacy", 1, false, 0.0);
+
+		assertThrows(IllegalArgumentException.class, () -> RngCapture.restore(custom, state));
 	}
 
 	private static final class UnknownRandomSource implements RandomSource {

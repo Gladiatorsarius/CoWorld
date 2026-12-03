@@ -3,7 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.Fluid;
@@ -45,6 +45,17 @@ public final class ScheduledTickCapture {
 	public static void captureFluidTicks(LevelChunk chunk, long captureTick, CanonicalWriter writer) {
 		capture("fluid_ticks", (LevelChunkTicks<Fluid>) chunk.getFluidTicks(), captureTick,
 			ScheduledTickCapture::fluidId, writer);
+	}
+
+	public static <T> LevelChunkTicks<T> restore(List<ScheduledTick<T>> snapshot) {
+		LevelChunkTicks<T> restored = new LevelChunkTicks<>();
+		for (ScheduledTick<T> tick : snapshot) {
+			if (restored.hasScheduledTick(tick.pos(), tick.type())) {
+				throw new IllegalArgumentException("duplicate scheduled tick");
+			}
+			restored.schedule(tick);
+		}
+		return restored;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -95,13 +106,13 @@ public final class ScheduledTickCapture {
 	}
 
 	private static String blockId(Block block) {
-		Identifier id = BuiltInRegistries.BLOCK.getKey(block);
-		return id == null ? null : id.toString();
+		return BuiltInRegistries.BLOCK.getResourceKey(block)
+			.map(ResourceKey::identifier).map(Object::toString).orElse(null);
 	}
 
 	private static String fluidId(Fluid fluid) {
-		Identifier id = BuiltInRegistries.FLUID.getKey(fluid);
-		return id == null ? null : id.toString();
+		return BuiltInRegistries.FLUID.getResourceKey(fluid)
+			.map(ResourceKey::identifier).map(Object::toString).orElse(null);
 	}
 
 	private static void ensureVerified() {

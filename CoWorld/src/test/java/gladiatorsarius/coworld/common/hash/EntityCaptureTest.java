@@ -1,6 +1,9 @@
 package gladiatorsarius.coworld.common.hash;
 
+import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -50,6 +53,49 @@ class EntityCaptureTest {
 		assertArrayEquals(HexFormat.of().parseHex(
 			"0a0000000100000008656e74697469657309000000010a0000000200000004646174610a00000001000000026964080000000d6d696e6563726166743a636f7700000004757569640700000010000102030405060708090a0b0c0d0e0f"),
 			writer.toByteArray());
+	}
+
+	@Test
+	void replacesNestedPassengerDataWithOrderedUuidReferences() {
+		CompoundTag data = data();
+		ListTag nested = new ListTag();
+		nested.add(new CompoundTag());
+		data.put("Passengers", nested);
+
+		EntityCapture.writeRelationships(data, List.of(UUID_C, UUID_B), null, Vec3.ZERO);
+
+		ListTag references = new ListTag();
+		references.add(new ByteArrayTag(HexFormat.of().parseHex("80000000000000000000000000000000")));
+		references.add(new ByteArrayTag(HexFormat.of().parseHex("7fffffffffffffffffffffffffffffff")));
+		assertEquals(references, data.get("passengers"));
+		assertEquals(null, data.get("Passengers"));
+	}
+
+	@Test
+	void preservesPassengerPositionInsteadOfVehiclePosition() {
+		CompoundTag data = data();
+
+		EntityCapture.writeRelationships(data, List.of(), UUID_A, new Vec3(1.25, 2.5, 3.75));
+
+		assertEquals(List.of(1.25, 2.5, 3.75), data.getList("Pos").orElseThrow().stream()
+			.map(value -> value.asDouble().orElseThrow()).toList());
+	}
+
+	@Test
+	void preservesNavigationSpeedBits() {
+		CompoundTag data = new CompoundTag();
+		EntityCapture.writeNavigationSpeed(data, -0.0);
+
+		assertEquals(Double.doubleToRawLongBits(-0.0),
+			Double.doubleToRawLongBits(EntityCapture.readNavigationSpeed(data)));
+	}
+
+	@Test
+	void rejectsMissingNavigationSpeed() {
+		CompoundTag data = new CompoundTag();
+		data.put("navigation", new CompoundTag());
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readNavigationSpeed(data));
 	}
 
 	@Test

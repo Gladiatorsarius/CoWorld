@@ -162,8 +162,28 @@ class AdapterManifestTest {
 		assertEquals("entity", entry.kind());
 		assertEquals(List.of("random", "tick_count", "x_rot_o", "y_rot_o", "move_dist",
 			"horizontal_collision", "vertical_collision", "vertical_collision_below",
-			"minor_horizontal_collision", "first_tick"),
+			"minor_horizontal_collision", "first_tick", "passengers", "vehicle"),
 			entry.fields().stream().map(AdapterManifest.Field::name).toList());
+	}
+
+	@Test
+	void declaresChunkRandomFields() throws AdapterManifestException {
+		assertEquals(List.of("kind:String", "seed:Long", "have_next_next_gaussian:Byte",
+			"next_next_gaussian:Double"), rootFields("random"));
+	}
+
+	@Test
+	void declaresExtraChunkFields() throws AdapterManifestException {
+		assertEquals(List.of("chunk_status:String", "inhabited_time:Long", "light_correct:Byte",
+			"sub_tick_count:Long", "block_events:List", "biomes:List", "light:List", "heightmaps:List"),
+			rootFields("extra"));
+	}
+
+	private static List<String> rootFields(String target) throws AdapterManifestException {
+		return AdapterManifestLoader.loadResource(SnapshotAdapter.MANIFEST_RESOURCE).entries().stream()
+			.filter(entry -> entry.kind().equals("root") && entry.target().equals(target))
+			.findFirst().orElseThrow().fields().stream()
+			.map(field -> field.name() + ":" + field.type()).toList();
 	}
 
 	@Test

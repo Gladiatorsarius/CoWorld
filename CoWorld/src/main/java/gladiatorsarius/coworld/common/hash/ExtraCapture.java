@@ -83,6 +83,11 @@ public final class ExtraCapture {
 		writer.end();
 	}
 
+	static void writeLightLayer(CanonicalWriter writer, int y, String layer, DataLayer data) {
+		writeLightLayer(writer, y, layer,
+			(data.isDefinitelyHomogenous() ? data.copy() : data).getData());
+	}
+
 	static void writeLightLayer(CanonicalWriter writer, int y, String layer, byte[] data) {
 		writer.addCompound();
 		writer.putInt("y", y);
@@ -127,15 +132,14 @@ public final class ExtraCapture {
 		LayerLightEventListener block = engine.getLayerListener(net.minecraft.world.level.LightLayer.BLOCK);
 		LayerLightEventListener sky = engine.getLayerListener(net.minecraft.world.level.LightLayer.SKY);
 		ChunkPos pos = chunk.getPos();
-		int minSection = chunk.getMinSectionY();
 		writer.beginList("light");
-		for (int index = 0; index < chunk.getSections().length; index++) {
-			int sectionY = minSection + index;
+		int maxSection = engine.getMaxLightSection();
+		for (int sectionY = engine.getMinLightSection(); sectionY < maxSection; sectionY++) {
 			SectionPos section = SectionPos.of(pos, sectionY);
 			DataLayer blockLayer = block.getDataLayerData(section);
-			if (blockLayer != null) writeLightLayer(writer, sectionY * 16, "block", blockLayer.getData());
+			if (blockLayer != null) writeLightLayer(writer, sectionY * 16, "block", blockLayer);
 			DataLayer skyLayer = sky.getDataLayerData(section);
-			if (skyLayer != null) writeLightLayer(writer, sectionY * 16, "sky", skyLayer.getData());
+			if (skyLayer != null) writeLightLayer(writer, sectionY * 16, "sky", skyLayer);
 		}
 		writer.end();
 	}

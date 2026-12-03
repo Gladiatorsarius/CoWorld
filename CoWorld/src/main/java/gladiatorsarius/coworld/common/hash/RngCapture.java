@@ -1,7 +1,10 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
+import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.LongTag;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.MarsagliaPolarGaussian;
@@ -53,13 +56,13 @@ public final class RngCapture {
 
 	public static Optional<State> capture(RandomSource source) {
 		ensureVerified();
-		if (source instanceof LegacyRandomSource) {
+		if (source.getClass() == LegacyRandomSource.class) {
 			return Optional.of(captureLegacy(source, legacySeed, legacyGaussian));
 		}
-		if (source instanceof ThreadSafeLegacyRandomSource) {
+		if (source.getClass() == ThreadSafeLegacyRandomSource.class) {
 			return Optional.of(captureLegacy(source, threadSafeSeed, threadSafeGaussian));
 		}
-		if (source instanceof SingleThreadedRandomSource) {
+		if (source.getClass() == SingleThreadedRandomSource.class) {
 			MarsagliaPolarGaussian gaussian =
 				(MarsagliaPolarGaussian) singleThreadedGaussian.get(source);
 			if (gaussian == null) {
@@ -76,14 +79,14 @@ public final class RngCapture {
 	public static void restore(RandomSource source, State state) {
 		ensureVerified();
 		if (State.LEGACY.equals(state.kind())) {
-			if (source instanceof LegacyRandomSource) {
+			if (source.getClass() == LegacyRandomSource.class) {
 				restoreLegacy(source, legacySeed, legacyGaussian, state);
-			} else if (source instanceof ThreadSafeLegacyRandomSource) {
+			} else if (source.getClass() == ThreadSafeLegacyRandomSource.class) {
 				restoreLegacy(source, threadSafeSeed, threadSafeGaussian, state);
 			} else {
 				throw new IllegalArgumentException("legacy state for " + source.getClass().getName());
 			}
-		} else if (source instanceof SingleThreadedRandomSource) {
+		} else if (source.getClass() == SingleThreadedRandomSource.class) {
 			singleThreadedSeed.set(source, state.seed());
 			MarsagliaPolarGaussian gaussian =
 				(MarsagliaPolarGaussian) singleThreadedGaussian.get(source);
@@ -143,24 +146,29 @@ public final class RngCapture {
 				.putDouble("next_next_gaussian", nextNextGaussian);
 		}
 
+		@SuppressWarnings("removal") // DoubleTag.valueOf folds negative zero.
 		public void writeTo(CompoundTag tag) {
 			tag.putString("kind", kind);
 			tag.putLong("seed", seed);
 			tag.putBoolean("have_next_next_gaussian", haveNextNextGaussian);
-			tag.putDouble("next_next_gaussian", nextNextGaussian);
+			tag.put("next_next_gaussian", new DoubleTag(nextNextGaussian));
 		}
 
 		public static State read(CompoundTag tag) {
-			return new State(
-				tag.getString("kind").orElseThrow(() -> missing("kind")),
-				tag.getLong("seed").orElseThrow(() -> missing("seed")),
-				tag.getBoolean("have_next_next_gaussian")
-					.orElseThrow(() -> missing("have_next_next_gaussian")),
-				tag.getDouble("next_next_gaussian").orElseThrow(() -> missing("next_next_gaussian")));
+			if (!(tag.get("have_next_next_gaussian") instanceof ByteTag flag)
+				|| (flag.value() != 0 && flag.value() != 1)) {
+				throw new IllegalStateException("invalid gaussian flag");
+			}
+			if (!(tag.get("seed") instanceof LongTag seed)) throw invalid("seed");
+			if (!(tag.get("next_next_gaussian") instanceof DoubleTag gaussian)) {
+				throw invalid("next_next_gaussian");
+			}
+			return new State(tag.getString("kind").orElseThrow(() -> invalid("kind")),
+				seed.value(), flag.value() == 1, gaussian.value());
 		}
 
-		private static IllegalStateException missing(String field) {
-			return new IllegalStateException("missing random state " + field);
+		private static IllegalStateException invalid(String field) {
+			return new IllegalStateException("invalid random state " + field);
 		}
 	}
 }
