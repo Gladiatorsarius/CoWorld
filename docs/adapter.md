@@ -128,7 +128,7 @@ Rules for every site:
 
 **Decided.** Each simulated chunk gets its own RNG partition keyed by `(dimension, chunk_x, chunk_z)`.
 
-- The partition is created once from a server-provided seed, then evolves. Its evolving state is the `random` compound in that chunk's root.
+- The partition is created once from server-provided seed and position state, then evolves. Random-tick and precipitation positions advance the independent per-chunk copy of vanilla’s `Level.randValue` recurrence with 32-bit overflow. Its evolving state is the `random` compound in that chunk's root.
 - Chunk-scoped draws that vanilla makes through `Level.random` (scheduled block ticks, random block and fluid ticks, and precipitation-driven block changes) are routed to the partition by the adapter. This is the "explicit partition and transfer contract" allowed by [handover](handover.md#snapshots-and-transfer-state).
 - The world-global `Level.random` stays server-owned shared state for draws that are not chunk-scoped. Those draws are not part of a chunk snapshot and are accessed through ordered owner inputs/results. The real server also owns thunder draws and publishes the resulting lightning and entity effects in order.
 - Entity RNG is per entity and travels in that entity's overlay, not in the chunk partition.
@@ -144,6 +144,7 @@ Rules for every site:
 | `seed` | Long | Raw internal 48-bit seed, right-justified, no XOR and no mask change. |
 | `have_next_next_gaussian` | Byte | `0` or `1`. Any other value fails closed. |
 | `next_next_gaussian` | Double | Raw IEEE-754 bits, always emitted, even when the flag is `0`. |
+| `position_state` | Int | Raw position stream state. Required in the chunk root and omitted in entity RNG overlays. |
 
 `ThreadSafeLegacyRandomSource` has the same shape as `legacy`; if it is ever encountered, map it to `legacy`. V1 does not otherwise produce it.
 

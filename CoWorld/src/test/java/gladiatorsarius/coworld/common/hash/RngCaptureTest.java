@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.hash;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
@@ -103,6 +104,39 @@ class RngCaptureTest {
 		RngCapture.restore(restored, state);
 
 		assertArrayEquals(ints(original), ints(restored));
+	}
+
+	@Test
+	void picksVanillaChunkPosition() {
+		RngCapture.PositionRandom random = new RngCapture.PositionRandom(0);
+
+		assertEquals(new BlockPos(-9, 27, 44), random.nextPosition(-16, 16, 32, 15));
+	}
+
+	@Test
+	void requiresPositionStateOnChunkRestore() {
+		CompoundTag tag = new CompoundTag();
+		new RngCapture.State("legacy", 1, false, 0).writeTo(tag);
+
+		assertThrows(IllegalStateException.class, () -> RngCapture.PartitionState.read(tag));
+	}
+
+	@Test
+	void readsCapturedChunkPositionState() {
+		CompoundTag tag = new CompoundTag();
+		new RngCapture.State("legacy", 1, false, 0).writeTo(tag);
+		tag.putInt("position_state", -7);
+
+		assertEquals(-7, RngCapture.PartitionState.read(tag).positionState());
+	}
+
+	@Test
+	void resumesPositionStreamFromRawState() {
+		RngCapture.PositionRandom original = new RngCapture.PositionRandom(Integer.MAX_VALUE);
+		original.nextPosition(-16, 16, 32, 15);
+		RngCapture.PositionRandom restored = new RngCapture.PositionRandom(original.state());
+
+		assertEquals(original.nextPosition(-16, 16, 32, 15), restored.nextPosition(-16, 16, 32, 15));
 	}
 
 	@Test

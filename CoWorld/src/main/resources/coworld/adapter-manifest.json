@@ -335,7 +335,8 @@
         {"name": "kind", "type": "String", "order": 0, "absent": "fail", "required": true},
         {"name": "seed", "type": "Long", "order": 1, "absent": "fail", "required": true},
         {"name": "have_next_next_gaussian", "type": "Byte", "order": 2, "absent": "fail", "required": true},
-        {"name": "next_next_gaussian", "type": "Double", "order": 3, "absent": "fail", "required": true}
+        {"name": "next_next_gaussian", "type": "Double", "order": 3, "absent": "fail", "required": true},
+        {"name": "position_state", "type": "Int", "order": 4, "absent": "fail", "required": true}
       ]
     },
     {

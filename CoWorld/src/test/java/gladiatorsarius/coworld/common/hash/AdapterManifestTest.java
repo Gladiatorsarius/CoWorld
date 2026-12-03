@@ -169,7 +169,7 @@ class AdapterManifestTest {
 	@Test
 	void declaresChunkRandomFields() throws AdapterManifestException {
 		assertEquals(List.of("kind:String", "seed:Long", "have_next_next_gaussian:Byte",
-			"next_next_gaussian:Double"), rootFields("random"));
+			"next_next_gaussian:Double", "position_state:Int"), rootFields("random"));
 	}
 
 	@Test

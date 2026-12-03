@@ -1,9 +1,11 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
@@ -126,6 +128,40 @@ public final class RngCapture {
 		} catch (AdapterAccessor.Mismatch mismatch) {
 			throw new IllegalStateException("accessor mismatch site=" + mismatch.site()
 				+ " target=" + mismatch.target() + " member=" + mismatch.member(), mismatch);
+		}
+	}
+
+	/** The independent vanilla position stream for random ticks and precipitation. */
+	public static final class PositionRandom {
+		private int state;
+
+		public PositionRandom(int state) {
+			this.state = state;
+		}
+
+		public int state() {
+			return state;
+		}
+
+		public BlockPos nextPosition(int x, int y, int z, int yMask) {
+			state = state * 3 + 1013904223;
+			int bits = state >> 2;
+			return new BlockPos(x + (bits & 15), y + ((bits >> 16) & yMask), z + ((bits >> 8) & 15));
+		}
+	}
+
+	/** The complete random root, with the position stream kept out of entity RNG overlays. */
+	public record PartitionState(State draws, int positionState) {
+		public static PartitionState read(CompoundTag tag) {
+			if (!(tag.get("position_state") instanceof IntTag position)) {
+				throw new IllegalStateException("invalid random position state");
+			}
+			return new PartitionState(State.read(tag), position.value());
+		}
+
+		public void writeTo(CanonicalWriter writer) {
+			draws.writeTo(writer);
+			writer.putInt("position_state", positionState);
 		}
 	}
 
