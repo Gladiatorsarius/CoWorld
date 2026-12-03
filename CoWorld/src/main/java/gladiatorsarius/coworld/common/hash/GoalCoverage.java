@@ -3,16 +3,19 @@ package gladiatorsarius.coworld.common.hash;
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.Goal.Flag;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
+import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 
 import java.util.ArrayList;
@@ -31,9 +34,7 @@ final class GoalCoverage {
 	private static FieldAccessor running;
 	private static FieldAccessor locked;
 	private static FieldAccessor disabled;
-	private static FieldAccessor relativeLookX;
-	private static FieldAccessor relativeLookZ;
-	private static FieldAccessor lookTime;
+	private static Map<Class<?>, List<GoalField>> overlays = Map.of();
 	private static boolean verified;
 	private static volatile Set<String> registered = Set.of();
 
@@ -44,9 +45,17 @@ final class GoalCoverage {
 		running = AdapterAccessor.field(SITE, WrappedGoal.class, "isRunning", boolean.class);
 		locked = AdapterAccessor.field(SITE, GoalSelector.class, "lockedFlags", Map.class);
 		disabled = AdapterAccessor.field(SITE, GoalSelector.class, "disabledFlags", EnumSet.class);
-		relativeLookX = AdapterAccessor.field(SITE, RandomLookAroundGoal.class, "relX", double.class);
-		relativeLookZ = AdapterAccessor.field(SITE, RandomLookAroundGoal.class, "relZ", double.class);
-		lookTime = AdapterAccessor.field(SITE, RandomLookAroundGoal.class, "lookTime", int.class);
+		overlays = Map.of(
+			RandomLookAroundGoal.class, List.of(
+				field(RandomLookAroundGoal.class, "relX", double.class, "relative_x"),
+				field(RandomLookAroundGoal.class, "relZ", double.class, "relative_z"),
+				field(RandomLookAroundGoal.class, "lookTime", int.class, "look_time")),
+			RandomStrollGoal.class, List.of(
+				field(RandomStrollGoal.class, "wantedX", double.class, "wanted_x"),
+				field(RandomStrollGoal.class, "wantedY", double.class, "wanted_y"),
+				field(RandomStrollGoal.class, "wantedZ", double.class, "wanted_z"),
+				field(RandomStrollGoal.class, "interval", int.class, "interval"),
+				field(RandomStrollGoal.class, "forceTrigger", boolean.class, "force_trigger")));
 		verified = true;
 	}
 
@@ -94,8 +103,11 @@ final class GoalCoverage {
 			CompoundTag entry = identity(goal);
 			entry.put("flags", flags(goal.getFlags()));
 			entry.putBoolean("running", goal.isRunning());
-			if (goal.getGoal().getClass() == RandomLookAroundGoal.class) {
-				entry.put("state", captureRandomLook(goal.getGoal()));
+			List<GoalField> fields = overlays.get(goal.getGoal().getClass());
+			if (fields != null) {
+				CompoundTag state = new CompoundTag();
+				for (GoalField field : fields) state.put(field.key(), field.capture(goal.getGoal()));
+				entry.put("state", state);
 			}
 			entries.add(entry);
 		}
@@ -131,9 +143,11 @@ final class GoalCoverage {
 			expected.put("flags", flags(goal.getFlags()));
 			active[index] = entry.getBoolean("running").orElseThrow(GoalCoverage::selectorMismatch);
 			expected.putBoolean("running", active[index]);
-			if (goal.getGoal().getClass() == RandomLookAroundGoal.class) {
+			List<GoalField> fields = overlays.get(goal.getGoal().getClass());
+			if (fields != null) {
 				CompoundTag state = entry.getCompound("state").orElseThrow(GoalCoverage::selectorMismatch);
-				restoreStates.add(prepareRandomLook(goal.getGoal(), state));
+				if (state.size() != fields.size()) throw selectorMismatch();
+				for (GoalField field : fields) restoreStates.add(field.prepare(goal.getGoal(), state.get(field.key())));
 				expected.put("state", state);
 			}
 			if (!expected.equals(entry)) throw selectorMismatch();
@@ -172,24 +186,36 @@ final class GoalCoverage {
 		};
 	}
 
-	@SuppressWarnings("removal") // DoubleTag.valueOf folds negative zero.
-	private static CompoundTag captureRandomLook(Goal goal) {
-		CompoundTag state = new CompoundTag();
-		state.put("relative_x", new DoubleTag((double) relativeLookX.get(goal)));
-		state.put("relative_z", new DoubleTag((double) relativeLookZ.get(goal)));
-		state.putInt("look_time", (int) lookTime.get(goal));
-		return state;
+	private static GoalField field(Class<? extends Goal> owner, String member, Class<?> type, String key)
+		throws AdapterAccessor.Mismatch {
+		return new GoalField(key, type, AdapterAccessor.field(SITE, owner, member, type));
 	}
 
-	private static Runnable prepareRandomLook(Goal goal, CompoundTag state) {
-		if (state.size() != 3 || !(state.get("relative_x") instanceof DoubleTag x)
-			|| !(state.get("relative_z") instanceof DoubleTag z)
-			|| !(state.get("look_time") instanceof IntTag time)) throw selectorMismatch();
-		return () -> {
-			relativeLookX.set(goal, x.value());
-			relativeLookZ.set(goal, z.value());
-			lookTime.set(goal, time.value());
-		};
+	private record GoalField(String key, Class<?> type, FieldAccessor accessor) {
+		@SuppressWarnings("removal") // DoubleTag.valueOf folds negative zero.
+		Tag capture(Goal goal) {
+			return switch (accessor.get(goal)) {
+				case Double value -> new DoubleTag(value);
+				case Integer value -> IntTag.valueOf(checkedInt(value));
+				case Boolean value -> ByteTag.valueOf(value);
+				default -> throw selectorMismatch();
+			};
+		}
+
+		Runnable prepare(Goal goal, Tag tag) {
+			Object value;
+			if (type == double.class && tag instanceof DoubleTag number) value = number.value();
+			else if (type == int.class && tag instanceof IntTag number) value = checkedInt(number.value());
+			else if (type == boolean.class && tag instanceof ByteTag flag
+				&& (flag.value() == 0 || flag.value() == 1)) value = flag.value() == 1;
+			else throw selectorMismatch();
+			return () -> accessor.set(goal, value);
+		}
+
+		private int checkedInt(int value) {
+			if ("interval".equals(key) && value <= 0) throw selectorMismatch();
+			return value;
+		}
 	}
 
 	private static CompoundTag lockIdentity(WrappedGoal goal, int index) {

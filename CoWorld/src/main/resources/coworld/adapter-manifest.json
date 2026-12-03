@@ -98,7 +98,18 @@
       ]
     },
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RandomStandGoal", "fail_closed": true, "fields": []},
-    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RandomStrollGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.RandomStrollGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RandomSwimmingGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RangedAttackGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RangedBowAttackGoal", "fail_closed": true, "fields": []},

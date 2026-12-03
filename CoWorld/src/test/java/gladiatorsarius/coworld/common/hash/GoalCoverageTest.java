@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
+import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
 import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
@@ -185,6 +186,38 @@ class GoalCoverageTest {
 		state.getList("goals").orElseThrow().getCompound(0).orElseThrow().remove("state");
 		GoalSelector after = new GoalSelector();
 		after.addGoal(2, new RandomLookAroundGoal(null));
+
+		assertThrows(IllegalStateException.class, () -> GoalCoverage.restoreSelector(after, state));
+	}
+
+	@Test
+	void restoresForcedRandomStroll() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		RandomStrollGoal source = new RandomStrollGoal(null, 1.0);
+		source.trigger();
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, source);
+		RandomStrollGoal restored = new RandomStrollGoal(null, 1.0);
+		GoalSelector after = new GoalSelector();
+		after.addGoal(2, restored);
+
+		GoalCoverage.restoreSelector(after, GoalCoverage.captureSelector(before));
+
+		var forceTrigger = AdapterAccessor.field(GoalCoverage.SITE, RandomStrollGoal.class,
+			"forceTrigger", boolean.class);
+		assertEquals(true, forceTrigger.get(restored));
+	}
+
+	@Test
+	void rejectsZeroRandomStrollInterval() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, new RandomStrollGoal(null, 1.0));
+		var state = GoalCoverage.captureSelector(before);
+		state.getList("goals").orElseThrow().getCompound(0).orElseThrow()
+			.getCompound("state").orElseThrow().putInt("interval", 0);
+		GoalSelector after = new GoalSelector();
+		after.addGoal(2, new RandomStrollGoal(null, 1.0));
 
 		assertThrows(IllegalStateException.class, () -> GoalCoverage.restoreSelector(after, state));
 	}
