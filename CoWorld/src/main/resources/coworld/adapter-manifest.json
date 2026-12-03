@@ -3,6 +3,17 @@
   "schema_version": 1,
   "entries": [
     {
+      "kind": "block_entity",
+      "target": "net.minecraft.world.level.block.piston.PistonMovingBlockEntity",
+      "fail_closed": true,
+      "fields": [
+        {"name": "progress", "type": "Float", "order": 0, "absent": "fail", "required": true},
+        {"name": "progress_o", "type": "Float", "order": 1, "absent": "fail", "required": true},
+        {"name": "last_ticked", "type": "Long", "order": 2, "absent": "fail", "required": true},
+        {"name": "death_ticks", "type": "Int", "order": 3, "absent": "fail", "required": true}
+      ]
+    },
+    {
       "kind": "root",
       "target": "block_entities",
       "fail_closed": true,

@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BlockEntityCaptureTest {
@@ -76,6 +77,59 @@ class BlockEntityCaptureTest {
 
 		assertArrayEquals(encode(BlockEntityCapture.normalize(live)),
 			encode(BlockEntityCapture.normalize(pending)));
+	}
+
+	@Test
+	void detectsPendingPiston() {
+		CompoundTag data = new CompoundTag();
+		data.putString("id", "minecraft:piston");
+
+		assertTrue(BlockEntityCapture.isPiston(data));
+	}
+
+	@Test
+	void writesPistonOverlayValues() {
+		CompoundTag data = new CompoundTag();
+
+		BlockEntityCapture.writePistonOverlay(data,
+			new BlockEntityCapture.PistonState(0.5F, 0.25F, 42L, 3));
+
+		assertEquals(0.5F, data.getFloatOr("progress", -1.0F));
+		assertEquals(0.25F, data.getFloatOr("progress_o", -1.0F));
+		assertEquals(42L, data.getLongOr("last_ticked", -1L));
+		assertEquals(3, data.getIntOr("death_ticks", -1));
+	}
+
+	@Test
+	void replacesSavedProgressWithLiveValue() {
+		CompoundTag data = new CompoundTag();
+		data.putFloat("progress", 0.1F);
+
+		BlockEntityCapture.writePistonOverlay(data,
+			new BlockEntityCapture.PistonState(0.5F, 0.25F, 42L, 3));
+
+		assertEquals(0.5F, data.getFloatOr("progress", -1.0F));
+	}
+
+	@Test
+	void readsPistonOverlayValues() {
+		CompoundTag data = new CompoundTag();
+		data.putFloat("progress", 0.5F);
+		data.putFloat("progress_o", 0.25F);
+		data.putLong("last_ticked", 42L);
+		data.putInt("death_ticks", 3);
+
+		assertEquals(new BlockEntityCapture.PistonState(0.5F, 0.25F, 42L, 3),
+			BlockEntityCapture.readPistonOverlay(data));
+	}
+
+	@Test
+	void rejectsMissingPistonOverlayValue() {
+		CompoundTag data = new CompoundTag();
+		data.putFloat("progress", 0.5F);
+
+		assertThrows(IllegalStateException.class,
+			() -> BlockEntityCapture.readPistonOverlay(data));
 	}
 
 	@Test

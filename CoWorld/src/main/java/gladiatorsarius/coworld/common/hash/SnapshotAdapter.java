@@ -9,7 +9,7 @@ import java.util.Set;
 public final class SnapshotAdapter {
 	public static final String MANIFEST_RESOURCE = "/coworld/adapter-manifest.json";
 	private static final int[] ACCESSOR_SITES = {RngCapture.SITES, ExtraCapture.SITE,
-		BlockEventCapture.SITE, ScheduledTickCapture.SITE};
+		BlockEventCapture.SITE, ScheduledTickCapture.SITE, BlockEntityCapture.SITE};
 	private static SnapshotAdapter instance;
 	private static boolean attempted;
 
@@ -47,6 +47,7 @@ public final class SnapshotAdapter {
 			ExtraCapture.verify();
 			BlockEventCapture.verify();
 			ScheduledTickCapture.verify();
+			BlockEntityCapture.verify();
 			CoWorldLog.debug("[adapter] manifest loaded schema={}:{} entries={}",
 				manifest.schemaId(), manifest.schemaVersion(), manifest.entries().size());
 			CoWorldLog.debug("[adapter] accessors active sites={}", ACCESSOR_SITES.length);

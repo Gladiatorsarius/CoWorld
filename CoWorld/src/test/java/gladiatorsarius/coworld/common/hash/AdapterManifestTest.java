@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -25,9 +26,24 @@ class AdapterManifestTest {
 	}
 
 	@Test
-	void loadsShippedManifestWithNineRootEntries() throws AdapterManifestException {
+	void loadsShippedManifestWithNineRootTargets() throws AdapterManifestException {
 		AdapterManifest manifest = AdapterManifestLoader.loadResource(SnapshotAdapter.MANIFEST_RESOURCE);
-		assertEquals(9, manifest.entries().size());
+		assertEquals(9, manifest.entries().stream()
+			.filter(entry -> entry.kind().equals("root"))
+			.count());
+	}
+
+	@Test
+	void loadsShippedManifestWithPistonOverlay() throws AdapterManifestException {
+		AdapterManifest manifest = AdapterManifestLoader.loadResource(SnapshotAdapter.MANIFEST_RESOURCE);
+
+		AdapterManifest.Entry entry = manifest.entries().stream()
+			.filter(candidate -> candidate.target().equals("net.minecraft.world.level.block.piston.PistonMovingBlockEntity"))
+			.findFirst()
+			.orElseThrow();
+		assertEquals("block_entity", entry.kind());
+		assertEquals(List.of("progress", "progress_o", "last_ticked", "death_ticks"),
+			entry.fields().stream().map(AdapterManifest.Field::name).toList());
 	}
 
 	@Test
@@ -127,6 +143,12 @@ class AdapterManifestTest {
 	void rejectsUnknownClassTarget() {
 		assertEquals("unknown class", entriesFailure(
 			"[{\"kind\":\"class\",\"target\":\"no.such.AdapterClass\",\"fields\":[]}]"));
+	}
+
+	@Test
+	void rejectsUnknownBlockEntityTarget() {
+		assertEquals("unknown class", entriesFailure(
+			"[{\"kind\":\"block_entity\",\"target\":\"no.such.BlockEntity\",\"fields\":[]}]"));
 	}
 
 	@Test

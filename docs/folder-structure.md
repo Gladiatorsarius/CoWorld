@@ -20,7 +20,7 @@ common/
 │   ├── AdapterManifestException.java   # fail-closed manifest validation reason
 │   ├── AdapterManifestLoader.java      # JSON parse and startup validation
 │   ├── BlockCapture.java               # blocks root list, canonical (y, z, x) order
-│   ├── BlockEntityCapture.java         # block_entities root list and data hygiene
+│   ├── BlockEntityCapture.java         # block_entities root list, data hygiene, piston overlay
 │   ├── BlockEventCapture.java          # extra.block_events boundary queue, site category 3
 │   ├── CanonicalChunkHasher.java       # SHA-256 and lowercase hex of format-1 bytes
 │   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values

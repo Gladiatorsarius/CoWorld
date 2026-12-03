@@ -309,7 +309,7 @@ Per-class capture-contract template:
 
 **Verified.** `PistonMovingBlockEntity.saveAdditional` writes `movedState`, `direction`, `progress` (from `progressO`), `extending` and `source`. It does not write the live `progress`, `lastTicked` or `deathTicks`. `loadAdditional` sets both `progress` and `progressO` from the saved value. `PistonBaseBlock` reads `getLastTicked()` to avoid extending twice in the same tick.
 
-**Proposed.** Add a `PistonMovingBlockEntity` overlay: `{progress: Float, progress_o: Float, last_ticked: Long, death_ticks: Int}`. Restore both progress fields and both counters after NBT load. Do not rely on the saved `progress` alone; at a completed boundary the live `progress` can differ from `progressO`.
+**Proposed.** Add a `PistonMovingBlockEntity` overlay: `{progress: Float, progress_o: Float, last_ticked: Long, death_ticks: Int}` directly in `block_entities.data`. Capture replaces the saved `progress` (which vanilla writes from `progressO`) with the live value, then adds the other three keys. Restore both progress fields and both counters after NBT load. Do not rely on the saved `progress` alone; at a completed boundary the live `progress` can differ from `progressO`. A pending moving-piston NBT entry has already lost those fields, so capture declines instead of promoting it and inventing defaults.
 
 Block-entity ticker scheduling (`Level.blockEntityTickers`, `pendingBlockEntityTickers`, `tickingBlockEntities`) is transient. V1 derives registration from the block-entity type and chunk load. Tick order within a chunk follows block-entity iteration order; cross-chunk order follows [sync](sync.md). If a block entity proves order-sensitive across chunks, it is pinned to the real server until an ordering contract exists.
 

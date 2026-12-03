@@ -50,7 +50,9 @@ public final class AdapterManifestLoader {
 			}
 		}
 		for (AdapterManifest.Entry entry : entries) {
-			if ("class".equals(entry.kind())) requireClass(entry.target());
+			if ("class".equals(entry.kind()) || "block_entity".equals(entry.kind())) {
+				requireClass(entry.target());
+			}
 		}
 		return new AdapterManifest(schema.getAsString(), version.getAsInt(), entries);
 	}
