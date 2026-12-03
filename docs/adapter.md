@@ -70,7 +70,7 @@ Consequences:
 **Proposed.** Canonical `block_entities.data` must not carry chunk-storage plumbing or duplicated coordinates:
 
 1. Strip `keepPacked` from the source NBT before it enters `data`. Never include it in the hash, the snapshot or a delta.
-2. The canonical envelope already carries `x`, `y` and `z`. Strip any `x`, `y` or `z` keys from `data`. Either omit them unconditionally, or validate each against the envelope value and strip it after the check; choose one rule in the manifest and apply it on both endpoints. A mismatch under the validating variant is a fail-closed error, not a silent rewrite.
+2. The canonical envelope already carries `x`, `y` and `z`. Strip any `x`, `y` or `z` keys from `data`. V1 omits them unconditionally; the manifest therefore declares no `data` coordinate fields and both endpoints apply the same strip.
 3. Do not replace the stripped keys with local or relative coordinates. `data` keeps only state that is actually part of the block entity.
 4. Apply the same normalisation to capture, cache hashing, transfer and delta emission. The same native block entity must produce byte-identical `data` regardless of whether it came from a live block entity or a pending NBT entry.
 5. Golden-vector coverage must include block entities that set `keepPacked` and block entities that clear it in normal save paths, plus block entities whose source NBT contains `x`/`y`/`z`. Assert the canonical bytes are identical after normalisation and that the digest does not change between capture paths.
