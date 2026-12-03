@@ -37,6 +37,12 @@ class ExtraCaptureTest {
 			ExtraCapture.restoredSubTickCount(80, List.of(tickCounter(100), tickCounter(101))));
 	}
 
+	@Test
+	void rejectsExhaustedScheduledTickCounter() {
+		assertThrows(IllegalArgumentException.class, () ->
+			ExtraCapture.restoredSubTickCount(80, List.of(tickCounter(Long.MAX_VALUE))));
+	}
+
 	private static CompoundTag tickCounter(long value) {
 		CompoundTag extra = new CompoundTag();
 		extra.putLong("sub_tick_count", value);

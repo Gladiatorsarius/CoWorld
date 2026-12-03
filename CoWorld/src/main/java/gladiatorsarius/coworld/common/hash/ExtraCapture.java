@@ -76,7 +76,9 @@ public final class ExtraCapture {
 				throw new IllegalArgumentException("inconsistent sub tick count");
 			}
 		}
-		return Math.max(current, captured);
+		long restored = Math.max(current, captured);
+		if (restored == Long.MAX_VALUE) throw new IllegalArgumentException("exhausted sub tick count");
+		return restored;
 	}
 
 	private static long readSubTickCount(CompoundTag extra) {

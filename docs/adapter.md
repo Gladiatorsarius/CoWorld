@@ -178,7 +178,7 @@ The Gaussian object's back-reference to its source is not captured; it is the sa
 
 **Verified.** `Level.subTickCount` is a private `long`, read and incremented only by `nextSubTickCount()`. It is not written to world data and has no vanilla caller that persists it. `WorldGenRegion` has a separate `AtomicLong` counter used during generation; that one is excluded.
 
-**Proposed.** Capture it as `extra.sub_tick_count` (Long) at the boundary. Because it is level-global, every chunk in one transfer unit must carry the same value; a mismatch fails closed. On restore, set the destination counter to `max(current, captured)` before restoring scheduled ticks, so newly created `subTickOrder` values cannot collide with restored ones. `WorldGenRegion` state is never captured.
+**Proposed.** Capture it as `extra.sub_tick_count` (Long) at the boundary. Because it is level-global, every chunk in one transfer unit must carry the same value; a mismatch fails closed. On restore, set the destination counter to `max(current, captured)` before restoring scheduled ticks, so newly created `subTickOrder` values cannot collide with restored ones. Decline an exhausted counter (`Long.MAX_VALUE`) before it can wrap on the next tick. `WorldGenRegion` state is never captured.
 
 ## `extra.block_events`
 
