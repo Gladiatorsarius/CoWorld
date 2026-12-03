@@ -152,6 +152,27 @@ class AdapterManifestTest {
 	}
 
 	@Test
+	void loadsShippedManifestWithBaseEntityOverlay() throws AdapterManifestException {
+		AdapterManifest manifest = AdapterManifestLoader.loadResource(SnapshotAdapter.MANIFEST_RESOURCE);
+
+		AdapterManifest.Entry entry = manifest.entries().stream()
+			.filter(candidate -> candidate.target().equals("net.minecraft.world.entity.Entity"))
+			.findFirst()
+			.orElseThrow();
+		assertEquals("entity", entry.kind());
+		assertEquals(List.of("random", "tick_count", "x_rot_o", "y_rot_o", "move_dist",
+			"horizontal_collision", "vertical_collision", "vertical_collision_below",
+			"minor_horizontal_collision", "first_tick"),
+			entry.fields().stream().map(AdapterManifest.Field::name).toList());
+	}
+
+	@Test
+	void rejectsUnknownEntityTarget() {
+		assertEquals("unknown class", entriesFailure(
+			"[{\"kind\":\"entity\",\"target\":\"no.such.Entity\",\"fields\":[]}]"));
+	}
+
+	@Test
 	void rejectsUnsortedEntries() {
 		assertEquals("unsorted entries", entriesFailure("""
 			[{"kind":"root","target":"blocks","fields":[]},

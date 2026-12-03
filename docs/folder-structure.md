@@ -25,6 +25,7 @@ common/
 │   ├── CanonicalChunkHasher.java       # SHA-256 and lowercase hex of format-1 bytes
 │   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values
 │   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
+│   ├── EntityCapture.java              # entities root list, base entity overlay, site 7
 │   ├── ExtraCapture.java               # extra metadata, biomes, light, heightmaps, site 2
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ScheduledTickCapture.java       # block_ticks and fluid_ticks in drain order

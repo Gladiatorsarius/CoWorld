@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.MarsagliaPolarGaussian;
@@ -140,6 +141,26 @@ public final class RngCapture {
 				.putLong("seed", seed)
 				.putByte("have_next_next_gaussian", (byte) (haveNextNextGaussian ? 1 : 0))
 				.putDouble("next_next_gaussian", nextNextGaussian);
+		}
+
+		public void writeTo(CompoundTag tag) {
+			tag.putString("kind", kind);
+			tag.putLong("seed", seed);
+			tag.putBoolean("have_next_next_gaussian", haveNextNextGaussian);
+			tag.putDouble("next_next_gaussian", nextNextGaussian);
+		}
+
+		public static State read(CompoundTag tag) {
+			return new State(
+				tag.getString("kind").orElseThrow(() -> missing("kind")),
+				tag.getLong("seed").orElseThrow(() -> missing("seed")),
+				tag.getBoolean("have_next_next_gaussian")
+					.orElseThrow(() -> missing("have_next_next_gaussian")),
+				tag.getDouble("next_next_gaussian").orElseThrow(() -> missing("next_next_gaussian")));
+		}
+
+		private static IllegalStateException missing(String field) {
+			return new IllegalStateException("missing random state " + field);
 		}
 	}
 }

@@ -248,12 +248,14 @@ Known overlay members, pending the round-trip proof:
 
 | Owner | Transient fields |
 |---|---|
-| `Entity` | `random`, `tickCount`, `xRotO`, `yRotO`, `walkDist`, `moveDist`, collision/ground flags, `invulnerableTime`, `portalCooldown`, `firstTick` |
+| `Entity` | `random`, `tickCount`, `xRotO`, `yRotO`, `moveDist`, `horizontalCollision`, `verticalCollision`, `verticalCollisionBelow`, `minorHorizontalCollision`, `firstTick` |
 | `Mob` | `target`, goal/target selector running and locked state |
 | `PathNavigation` | `path`, `tick`, `lastStuckCheck`, `lastStuckCheckPos`, timeout fields, `maxDistanceToWaypoint`, `hasDelayedRecomputation`, `timeLastRecompute`, `targetPos`, `reachRange`, `isStuck`, `requiredPathLength` |
 | `Brain` | `activeActivities`, `lastScheduleUpdate` (memories are already in NBT) |
 | `Sensor` | `timeToTick` |
 | `Sensing` | `seen`, `unseen` |
+
+`Entity` saved NBT already covers `OnGround`, `PortalCooldown` and `invulnerable_time`, so the overlay omits them. The pinned artifact has no `walkDist` field; `moveDist` is the distance counter.
 
 ### V1 mob coverage
 

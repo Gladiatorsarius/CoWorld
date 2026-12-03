@@ -14,6 +14,23 @@
       ]
     },
     {
+      "kind": "entity",
+      "target": "net.minecraft.world.entity.Entity",
+      "fail_closed": true,
+      "fields": [
+        {"name": "random", "type": "Compound", "order": 0, "absent": "fail", "required": true},
+        {"name": "tick_count", "type": "Int", "order": 1, "absent": "fail", "required": true},
+        {"name": "x_rot_o", "type": "Float", "order": 2, "absent": "fail", "required": true},
+        {"name": "y_rot_o", "type": "Float", "order": 3, "absent": "fail", "required": true},
+        {"name": "move_dist", "type": "Float", "order": 4, "absent": "fail", "required": true},
+        {"name": "horizontal_collision", "type": "Byte", "order": 5, "absent": "fail", "required": true},
+        {"name": "vertical_collision", "type": "Byte", "order": 6, "absent": "fail", "required": true},
+        {"name": "vertical_collision_below", "type": "Byte", "order": 7, "absent": "fail", "required": true},
+        {"name": "minor_horizontal_collision", "type": "Byte", "order": 8, "absent": "fail", "required": true},
+        {"name": "first_tick", "type": "Byte", "order": 9, "absent": "fail", "required": true}
+      ]
+    },
+    {
       "kind": "root",
       "target": "block_entities",
       "fail_closed": true,
