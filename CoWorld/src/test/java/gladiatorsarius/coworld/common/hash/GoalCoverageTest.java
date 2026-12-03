@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.goal.GoalSelector;
 import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
@@ -10,6 +11,7 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Enumeration;
+import java.util.EnumSet;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.jar.JarEntry;
@@ -61,6 +63,68 @@ class GoalCoverageTest {
 			}
 		}
 		return goals;
+	}
+
+	@Test
+	void restoresRunningGoalOnRebuiltSelector() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector source = selector(2);
+		source.tick();
+		GoalSelector destination = selector(2);
+
+		GoalCoverage.restoreSelector(destination, GoalCoverage.captureSelector(source));
+
+		assertEquals(true, destination.getAvailableGoals().iterator().next().isRunning());
+	}
+
+	@Test
+	void restoresSelectorLocksAndDisabledFlags() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector source = selector(2);
+		source.tick();
+		source.disableControlFlag(Goal.Flag.LOOK);
+		GoalSelector destination = selector(2);
+		var state = GoalCoverage.captureSelector(source);
+
+		GoalCoverage.restoreSelector(destination, state);
+
+		assertEquals(state, GoalCoverage.captureSelector(destination));
+	}
+
+	@Test
+	void rejectsSelectorWithDifferentPriority() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector destination = selector(3);
+
+		assertThrows(IllegalStateException.class, () ->
+			GoalCoverage.restoreSelector(destination, GoalCoverage.captureSelector(selector(2))));
+	}
+
+	@Test
+	void declinesAmbiguousLockedGoalIdentity() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector source = selector(2);
+		source.addGoal(2, testGoal());
+		source.tick();
+
+		assertThrows(IllegalStateException.class, () -> GoalCoverage.captureSelector(source));
+	}
+
+	private static GoalSelector selector(int priority) {
+		GoalSelector selector = new GoalSelector();
+		selector.addGoal(priority, testGoal());
+		return selector;
+	}
+
+	private static Goal testGoal() {
+		Goal goal = new Goal() {
+			@Override
+			public boolean canUse() {
+				return true;
+			}
+		};
+		goal.setFlags(EnumSet.of(Goal.Flag.MOVE));
+		return goal;
 	}
 
 	@Test

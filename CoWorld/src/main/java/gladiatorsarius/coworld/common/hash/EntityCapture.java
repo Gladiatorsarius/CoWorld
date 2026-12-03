@@ -41,6 +41,7 @@ public final class EntityCapture {
 
 	public static synchronized void verify() throws AdapterAccessor.Mismatch {
 		if (verified) return;
+		GoalCoverage.verifySelectors();
 		firstTick = AdapterAccessor.field(SITE, Entity.class, "firstTick", boolean.class);
 		speedModifier = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "speedModifier", double.class);
 		verified = true;
@@ -76,6 +77,7 @@ public final class EntityCapture {
 		writeOverlay(data, captureOverlay(entity));
 		if (entity instanceof Mob mob) {
 			writeNavigationSpeed(data, (double) speedModifier.get(mob.getNavigation()));
+			GoalCoverage.captureSelectors(mob, data);
 		}
 		return data;
 	}
@@ -161,6 +163,7 @@ public final class EntityCapture {
 		Overlay overlay = readOverlay(data);
 		PathNavigation navigation = entity instanceof Mob mob ? mob.getNavigation() : null;
 		double speed = navigation == null ? 0.0 : readNavigationSpeed(data);
+		Runnable restoreSelectors = entity instanceof Mob mob ? GoalCoverage.prepareSelectors(mob, data) : null;
 		RngCapture.restore(entity.getRandom(), overlay.random());
 		entity.tickCount = overlay.tickCount();
 		entity.xRotO = overlay.xRotO();
@@ -171,7 +174,10 @@ public final class EntityCapture {
 		entity.verticalCollisionBelow = overlay.verticalCollisionBelow();
 		entity.minorHorizontalCollision = overlay.minorHorizontalCollision();
 		firstTick.set(entity, overlay.firstTick());
-		if (navigation != null) navigation.setSpeedModifier(speed);
+		if (restoreSelectors != null) {
+			restoreSelectors.run();
+			navigation.setSpeedModifier(speed);
+		}
 	}
 
 	private static Overlay captureOverlay(Entity entity) {

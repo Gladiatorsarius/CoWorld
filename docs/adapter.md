@@ -294,7 +294,7 @@ A mob whose class or goal is not in the pinned artifact (a mod-added or unknown 
 
 **Proposed coverage rule.**
 
-- `GoalSelector` construction is deterministic through the entity's `registerGoals()`. Rebuild the ordered goal set from that method, then restore only transient state.
+- Construct the entity and load its saved data through vanilla first. Validate the rebuilt ordered goals and target goals against the captured selector shapes before restoring transient state. This preserves goals installed during saved-data load, including the skeleton weapon goal.
 - Capture per selector: the ordered `(priority, goal_class, flags)` list from `availableGoals` (an insertion-ordered set), the per-goal running flag (`WrappedGoal.isRunning`), `lockedFlags` (`Flag -> goal_class+priority`) and `disabledFlags`.
 - Capture per goal: only the fields in its registry entry. A goal with no non-derivable state needs an empty entry, not a special case.
 - A concrete `Goal` class present at runtime without a registry entry fails closed for that entity.
