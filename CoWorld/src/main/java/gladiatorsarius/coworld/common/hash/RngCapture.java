@@ -13,6 +13,7 @@ import net.minecraft.world.level.levelgen.MarsagliaPolarGaussian;
 import net.minecraft.world.level.levelgen.SingleThreadedRandomSource;
 import net.minecraft.world.level.levelgen.ThreadSafeLegacyRandomSource;
 
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -150,8 +151,29 @@ public final class RngCapture {
 		}
 	}
 
+	/** Both live streams of a single simulator-owned chunk. */
+	public record Partition(RandomSource draws, PositionRandom positions) {
+		public Partition {
+			Objects.requireNonNull(draws);
+			Objects.requireNonNull(positions);
+		}
+
+		public PartitionState capture() {
+			State state = RngCapture.capture(draws)
+				.orElseThrow(() -> new IllegalStateException("unknown partition random"));
+			return new PartitionState(state, positions.state());
+		}
+	}
+
 	/** The complete random root, with the position stream kept out of entity RNG overlays. */
 	public record PartitionState(State draws, int positionState) {
+		public Partition restore() {
+			RandomSource restored = State.LEGACY.equals(draws.kind())
+				? new LegacyRandomSource(0) : new SingleThreadedRandomSource(0);
+			RngCapture.restore(restored, draws);
+			return new Partition(restored, new PositionRandom(positionState));
+		}
+
 		public static PartitionState read(CompoundTag tag) {
 			if (!(tag.get("position_state") instanceof IntTag position)) {
 				throw new IllegalStateException("invalid random position state");

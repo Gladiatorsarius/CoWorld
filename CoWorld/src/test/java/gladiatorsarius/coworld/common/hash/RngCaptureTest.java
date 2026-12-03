@@ -131,6 +131,21 @@ class RngCaptureTest {
 	}
 
 	@Test
+	void resumesBothChunkStreamsFromOneSnapshot() {
+		RngCapture.Partition source = new RngCapture.Partition(new LegacyRandomSource(42),
+			new RngCapture.PositionRandom(-7));
+		source.draws().nextGaussian();
+		source.positions().nextPosition(-16, 0, 32, 15);
+
+		RngCapture.Partition restored = source.capture().restore();
+
+		assertEquals(source.positions().nextPosition(-16, 0, 32, 15),
+			restored.positions().nextPosition(-16, 0, 32, 15));
+		assertEquals(source.draws().nextGaussian(), restored.draws().nextGaussian());
+		assertArrayEquals(ints(source.draws()), ints(restored.draws()));
+	}
+
+	@Test
 	void resumesPositionStreamFromRawState() {
 		RngCapture.PositionRandom original = new RngCapture.PositionRandom(Integer.MAX_VALUE);
 		original.nextPosition(-16, 16, 32, 15);
