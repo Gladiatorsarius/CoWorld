@@ -141,6 +141,17 @@ class RngCaptureTest {
 	}
 
 	@Test
+	void roundTripsChunkPartitionThroughCompoundTag() {
+		var state = new RngCapture.PartitionState(
+			new RngCapture.State("legacy", (1L << 48) - 1, true, -0.0), -7);
+		CompoundTag tag = new CompoundTag();
+
+		state.writeTo(tag);
+
+		assertEquals(state, RngCapture.PartitionState.read(tag));
+	}
+
+	@Test
 	void resumesBothChunkStreamsFromOneSnapshot() {
 		RngCapture.Partition source = new RngCapture.Partition(new LegacyRandomSource(42),
 			new RngCapture.PositionRandom(-7));

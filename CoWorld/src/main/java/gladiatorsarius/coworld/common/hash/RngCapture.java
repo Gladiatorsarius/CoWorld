@@ -187,6 +187,12 @@ public final class RngCapture {
 			return new PartitionState(State.read(tag), position.value());
 		}
 
+		/** Writes the in-memory snapshot tree. Format-1 encoding preserves raw IEEE-754 bits. */
+		public void writeTo(CompoundTag tag) {
+			draws.writeTo(tag);
+			tag.putInt("position_state", positionState);
+		}
+
 		public void writeTo(CanonicalWriter writer) {
 			draws.writeTo(writer);
 			writer.putInt("position_state", positionState);
