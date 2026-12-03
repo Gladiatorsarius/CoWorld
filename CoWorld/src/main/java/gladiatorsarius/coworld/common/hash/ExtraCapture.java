@@ -3,6 +3,8 @@ package gladiatorsarius.coworld.common.hash;
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.LongTag;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
@@ -56,6 +58,30 @@ public final class ExtraCapture {
 		captureLight(chunk, writer);
 		captureHeightmaps(chunk, writer);
 		writer.end();
+	}
+
+	/** Restores the validated transfer unit's shared counter before scheduling its ticks. */
+	public static void restoreSubTickCount(Level level, List<CompoundTag> chunkExtras) {
+		ensureVerified();
+		long current = (long) subTickCount.get(level);
+		long restored = restoredSubTickCount(current, chunkExtras);
+		if (restored != current) subTickCount.set(level, restored);
+	}
+
+	static long restoredSubTickCount(long current, List<CompoundTag> chunkExtras) {
+		if (chunkExtras.isEmpty()) throw new IllegalArgumentException("empty transfer unit");
+		long captured = readSubTickCount(chunkExtras.getFirst());
+		for (CompoundTag extra : chunkExtras) {
+			if (readSubTickCount(extra) != captured) {
+				throw new IllegalArgumentException("inconsistent sub tick count");
+			}
+		}
+		return Math.max(current, captured);
+	}
+
+	private static long readSubTickCount(CompoundTag extra) {
+		if (extra.get("sub_tick_count") instanceof LongTag tickCount) return tickCount.value();
+		throw new IllegalArgumentException("invalid sub tick count");
 	}
 
 	static void writeMetadata(CanonicalWriter writer, String status, long inhabitedTime,

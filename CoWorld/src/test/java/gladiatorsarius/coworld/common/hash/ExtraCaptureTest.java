@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderOwner;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.biome.Biome;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
 import java.util.HexFormat;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,6 +21,28 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExtraCaptureTest {
+	@Test
+	void keepsNewerDestinationTickCounter() {
+		assertEquals(200L, ExtraCapture.restoredSubTickCount(200, List.of(tickCounter(100))));
+	}
+
+	@Test
+	void advancesDestinationToAgreedCapturedTickCounter() {
+		assertEquals(100L, ExtraCapture.restoredSubTickCount(80, List.of(tickCounter(100), tickCounter(100))));
+	}
+
+	@Test
+	void rejectsDisagreeingCapturedTickCounters() {
+		assertThrows(IllegalArgumentException.class, () ->
+			ExtraCapture.restoredSubTickCount(80, List.of(tickCounter(100), tickCounter(101))));
+	}
+
+	private static CompoundTag tickCounter(long value) {
+		CompoundTag extra = new CompoundTag();
+		extra.putLong("sub_tick_count", value);
+		return extra;
+	}
+
 	@Test
 	void writesMetadataGoldenBytes() {
 		CanonicalWriter writer = new CanonicalWriter();
