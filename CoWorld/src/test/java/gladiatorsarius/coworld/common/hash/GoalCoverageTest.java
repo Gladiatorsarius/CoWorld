@@ -101,26 +101,61 @@ class GoalCoverageTest {
 	}
 
 	@Test
-	void declinesAmbiguousLockedGoalIdentity() throws AdapterAccessor.Mismatch {
+	void restoresSecondLockWithSameGoalClassAndPriority() throws AdapterAccessor.Mismatch {
 		GoalCoverage.verifySelectors();
-		GoalSelector source = selector(2);
-		source.addGoal(2, testGoal());
+		GoalSelector source = duplicateSelector();
 		source.tick();
+		GoalSelector destination = duplicateSelector();
 
-		assertThrows(IllegalStateException.class, () -> GoalCoverage.captureSelector(source));
+		GoalCoverage.restoreSelector(destination, GoalCoverage.captureSelector(source));
+
+		assertEquals(1, GoalCoverage.captureSelector(destination).getCompound("locked_flags").orElseThrow()
+			.getCompound("MOVE").orElseThrow().getIntOr("goal_index", -1));
+	}
+
+	@Test
+	void rejectsLockIndexOutsideSelector() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector source = duplicateSelector();
+		source.tick();
+		var state = GoalCoverage.captureSelector(source);
+		state.getCompound("locked_flags").orElseThrow().getCompound("MOVE").orElseThrow()
+			.putInt("goal_index", 2);
+
+		assertThrows(IllegalStateException.class, () -> GoalCoverage.restoreSelector(duplicateSelector(), state));
+	}
+
+	@Test
+	void rejectsStaleLockAfterReaddingSameGoal() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector selector = new GoalSelector();
+		Goal goal = testGoal(true);
+		selector.addGoal(2, goal);
+		selector.tick();
+		selector.removeGoal(goal);
+		selector.addGoal(2, goal);
+
+		assertThrows(IllegalStateException.class, () -> GoalCoverage.captureSelector(selector));
+	}
+
+	private static GoalSelector duplicateSelector() {
+		GoalSelector selector = new GoalSelector();
+		selector.addGoal(2, testGoal(false));
+		selector.addGoal(2, testGoal(true));
+		return selector;
 	}
 
 	private static GoalSelector selector(int priority) {
 		GoalSelector selector = new GoalSelector();
-		selector.addGoal(priority, testGoal());
+		selector.addGoal(priority, testGoal(true));
 		return selector;
 	}
 
-	private static Goal testGoal() {
+	private static Goal testGoal(boolean canStart) {
 		Goal goal = new Goal() {
 			@Override
 			public boolean canUse() {
-				return true;
+				return canStart;
 			}
 		};
 		goal.setFlags(EnumSet.of(Goal.Flag.MOVE));

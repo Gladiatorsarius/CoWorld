@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.world.entity.Mob;
@@ -80,7 +81,8 @@ final class GoalCoverage {
 	static CompoundTag captureSelector(GoalSelector selector) {
 		CompoundTag data = new CompoundTag();
 		ListTag entries = new ListTag();
-		for (WrappedGoal goal : selector.getAvailableGoals()) {
+		List<WrappedGoal> ordered = new ArrayList<>(selector.getAvailableGoals());
+		for (WrappedGoal goal : ordered) {
 			CompoundTag entry = identity(goal);
 			entry.put("flags", flags(goal.getFlags()));
 			entry.putBoolean("running", goal.isRunning());
@@ -89,11 +91,12 @@ final class GoalCoverage {
 		data.put("goals", entries);
 		CompoundTag locks = new CompoundTag();
 		for (var lock : locks(selector).entrySet()) {
-			CompoundTag target = identity(lock.getValue());
-			if (findLockedGoal(selector.getAvailableGoals(), lock.getKey(), target) != lock.getValue()) {
+			WrappedGoal goal = lock.getValue();
+			int index = ordered.indexOf(goal);
+			if (index < 0 || ordered.get(index) != goal || !goal.getFlags().contains(lock.getKey())) {
 				throw selectorMismatch();
 			}
-			locks.put(lock.getKey().name(), target);
+			locks.put(lock.getKey().name(), lockIdentity(goal, index));
 		}
 		data.put("locked_flags", locks);
 		data.put("disabled_flags", flags(disabled(selector)));
@@ -124,7 +127,13 @@ final class GoalCoverage {
 		for (String key : locks.keySet()) {
 			Flag flag = Flag.valueOf(key);
 			CompoundTag target = locks.getCompound(key).orElseThrow(GoalCoverage::selectorMismatch);
-			restoredLocks.put(flag, findLockedGoal(rebuilt, flag, target));
+			if (!(target.get("goal_index") instanceof IntTag index)
+				|| index.value() < 0 || index.value() >= rebuilt.size()) throw selectorMismatch();
+			WrappedGoal goal = rebuilt.get(index.value());
+			if (!goal.getFlags().contains(flag) || !lockIdentity(goal, index.value()).equals(target)) {
+				throw selectorMismatch();
+			}
+			restoredLocks.put(flag, goal);
 		}
 
 		EnumSet<Flag> restoredDisabled = EnumSet.noneOf(Flag.class);
@@ -145,16 +154,10 @@ final class GoalCoverage {
 		};
 	}
 
-	private static WrappedGoal findLockedGoal(Iterable<WrappedGoal> candidates, Flag flag,
-											  CompoundTag target) {
-		WrappedGoal match = null;
-		for (WrappedGoal goal : candidates) {
-			if (!identity(goal).equals(target)) continue;
-			if (match != null) throw selectorMismatch();
-			match = goal;
-		}
-		if (match == null || !match.getFlags().contains(flag)) throw selectorMismatch();
-		return match;
+	private static CompoundTag lockIdentity(WrappedGoal goal, int index) {
+		CompoundTag target = identity(goal);
+		target.putInt("goal_index", index);
+		return target;
 	}
 
 	private static CompoundTag identity(WrappedGoal goal) {
