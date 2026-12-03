@@ -201,6 +201,7 @@ The Gaussian object's back-reference to its source is not captured; it is the sa
 Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block: String, param_a: Int, param_b: Int}`.
 
 - Capture only events whose position is in the transfer unit, in `blockEvents` iteration order.
+- A level that is not a `ServerLevel` has no boundary queue, so capture emits an empty list.
 - Restore by inserting them into the destination level's `blockEvents` in the same order. The set's dedup semantics are preserved.
 - An empty list is valid and is the common case.
 - Cross-chunk ordering is not preserved by this field. The existing [sync ordering](sync.md) and whole-set rules decide which unit runs first.
@@ -213,12 +214,12 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 |---|---|---|---|
 | `chunk_status` | String | `ChunkAccess.getPersistedStatus()` | Chunk-status registry key. At a completed boundary it is `minecraft:full`; any other value fails closed. |
 | `inhabited_time` | Long | `ChunkAccess.getInhabitedTime()` | Required. Restored before the first tick. |
-| `light_correct` | Boolean | `ChunkAccess.isLightCorrect()` | Required. Restored after light install. |
+| `light_correct` | Boolean (Byte 1/0) | `ChunkAccess.isLightCorrect()` | Required. Restored after light install. |
 | `biomes` | List | `LevelChunkSection.getBiomes()` | One compound `{y: Int, palette: List<String>, data: IntArray}` per section, sorted by `y`. |
 | `light` | List | `LevelLightEngine` block and sky layer data | One compound `{y: Int, layer: String, data: ByteArray}` per non-null `DataLayer`, sorted by `(y, layer)`. |
 | `heightmaps` | List | `ChunkAccess.getHeightmaps()` | One compound `{type: String, data: LongArray}` per present heightmap, sorted by `type`. |
 
-- `biomes[].palette`: biome registry keys, sorted by unsigned UTF-8 bytes. `data`: 64 palette indexes in `(y, z, x)` order, remapped to that sorted palette. A biome holder without a registry key fails closed.
+- `biomes[].palette`: biome registry keys, sorted by unsigned UTF-8 bytes. `data`: 64 palette indexes in `(y, z, x)` quart order (`x`, `y`, `z` in `0..3`), remapped to that sorted palette. A biome holder without a registry key fails closed.
 - `light[].layer` is `block` or `sky`. `data` is the `DataLayer`'s packed 2048-byte nibble array. A null native layer is omitted and stays unloaded on the destination.
 - `heightmaps[].type` is the `Heightmap.Types` serialization key; `data` is `Heightmap.getRawData()`.
 - `carverBiomeSettings`, `skyLightSources` and `gameEventListenerRegistrySections` are transient and rebuilt on install; they are not captured.

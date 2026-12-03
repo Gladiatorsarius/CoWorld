@@ -1,0 +1,66 @@
+package gladiatorsarius.coworld.common.hash;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.ticks.SavedTick;
+import net.minecraft.world.ticks.ScheduledTick;
+import net.minecraft.world.ticks.TickPriority;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class ScheduledTickCaptureTest {
+	private static ScheduledTick<String> tick(long due, TickPriority priority, long order) {
+		return new ScheduledTick<>("minecraft:stone", new BlockPos(1, -2, 3), due, priority, order);
+	}
+
+	@Test
+	void writesTickEntryGoldenBytes() {
+		CanonicalWriter writer = new CanonicalWriter();
+		writer.rootCompound();
+		ScheduledTickCapture.write("block_ticks", new ArrayList<>(
+			List.of(tick(100, TickPriority.EXTREMELY_HIGH, 7))), type -> type, writer);
+		writer.end();
+
+		assertArrayEquals(HexFormat.of().parseHex(
+			"0a000000010000000b626c6f636b5f7469636b7309000000010a00000007000000086475655f7469636b040000000000000064000000056f72646572040000000000000007000000087072696f7269747903fffffffd00000006746172676574080000000f6d696e6563726166743a73746f6e6500000001780300000001000000017903fffffffe000000017a0300000003"),
+			writer.toByteArray());
+	}
+
+	@Test
+	void sortsByDueTickThenPriorityThenOrder() {
+		List<ScheduledTick<String>> ticks = new ArrayList<>(List.of(
+			tick(5, TickPriority.NORMAL, 2),
+			tick(5, TickPriority.NORMAL, 1),
+			tick(4, TickPriority.NORMAL, 9),
+			tick(5, TickPriority.HIGH, 0)));
+
+		ScheduledTickCapture.sort(ticks);
+
+		assertEquals(List.of(
+			tick(4, TickPriority.NORMAL, 9),
+			tick(5, TickPriority.HIGH, 0),
+			tick(5, TickPriority.NORMAL, 1),
+			tick(5, TickPriority.NORMAL, 2)), ticks);
+	}
+
+	@Test
+	void unpacksPendingTicksWithNegativeOrder() {
+		List<ScheduledTick<String>> ticks = new ArrayList<>();
+		List<SavedTick<String>> pending = List.of(
+			new SavedTick<>("minecraft:stone", new BlockPos(1, -2, 3), 5, TickPriority.NORMAL),
+			new SavedTick<>("minecraft:stone", new BlockPos(1, -2, 3), 9, TickPriority.HIGH));
+
+		ScheduledTickCapture.addPending(ticks, pending, 100);
+
+		assertEquals(List.of(
+			new ScheduledTick<>("minecraft:stone", new BlockPos(1, -2, 3), 105,
+				TickPriority.NORMAL, -2),
+			new ScheduledTick<>("minecraft:stone", new BlockPos(1, -2, 3), 109,
+				TickPriority.HIGH, -1)), ticks);
+	}
+}

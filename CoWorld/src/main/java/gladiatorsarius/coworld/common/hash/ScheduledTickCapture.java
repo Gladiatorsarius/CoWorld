@@ -1,0 +1,116 @@
+package gladiatorsarius.coworld.common.hash;
+
+import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.ticks.LevelChunkTicks;
+import net.minecraft.world.ticks.SavedTick;
+import net.minecraft.world.ticks.ScheduledTick;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Queue;
+import java.util.function.Function;
+
+/**
+ * Capture of {@code block_ticks} and {@code fluid_ticks}, per adapter.md. Reads the runtime queue
+ * because saved NBT drops {@code subTickOrder}. Snapshot-time only.
+ */
+public final class ScheduledTickCapture {
+	public static final int SITE = 4;
+
+	private static FieldAccessor tickQueue;
+	private static FieldAccessor pendingTicks;
+	private static volatile boolean verified;
+
+	private ScheduledTickCapture() {
+	}
+
+	public static synchronized void verify() throws AdapterAccessor.Mismatch {
+		if (verified) return;
+		tickQueue = AdapterAccessor.field(SITE, LevelChunkTicks.class, "tickQueue", Queue.class);
+		pendingTicks = AdapterAccessor.field(SITE, LevelChunkTicks.class, "pendingTicks", List.class);
+		verified = true;
+	}
+
+	public static void captureBlockTicks(LevelChunk chunk, long captureTick, CanonicalWriter writer) {
+		capture("block_ticks", (LevelChunkTicks<Block>) chunk.getBlockTicks(), captureTick,
+			ScheduledTickCapture::blockId, writer);
+	}
+
+	public static void captureFluidTicks(LevelChunk chunk, long captureTick, CanonicalWriter writer) {
+		capture("fluid_ticks", (LevelChunkTicks<Fluid>) chunk.getFluidTicks(), captureTick,
+			ScheduledTickCapture::fluidId, writer);
+	}
+
+	@SuppressWarnings("unchecked")
+	static <T> void capture(String root, LevelChunkTicks<T> ticks, long captureTick,
+							Function<T, String> target, CanonicalWriter writer) {
+		ensureVerified();
+		List<ScheduledTick<T>> all = new ArrayList<>((Queue<ScheduledTick<T>>) tickQueue.get(ticks));
+		addPending(all, (List<SavedTick<T>>) pendingTicks.get(ticks), captureTick);
+		write(root, all, target, writer);
+	}
+
+	static <T> void addPending(List<ScheduledTick<T>> out, List<SavedTick<T>> pending,
+							   long captureTick) {
+		if (pending == null) return;
+		int order = -pending.size();
+		for (SavedTick<T> saved : pending) {
+			out.add(saved.unpack(captureTick, order++));
+		}
+	}
+
+	static <T> void write(String root, List<ScheduledTick<T>> ticks, Function<T, String> target,
+						  CanonicalWriter writer) {
+		sort(ticks);
+		writer.beginList(root);
+		for (ScheduledTick<T> tick : ticks) {
+			String id = target.apply(tick.type());
+			if (id == null) throw new IllegalStateException("tick target not registered");
+			writeEntry(writer, id, tick);
+		}
+		writer.end();
+	}
+
+	static void writeEntry(CanonicalWriter writer, String target, ScheduledTick<?> tick) {
+		BlockPos pos = tick.pos();
+		writer.addCompound();
+		writer.putString("target", target)
+			.putInt("x", pos.getX())
+			.putInt("y", pos.getY())
+			.putInt("z", pos.getZ())
+			.putLong("due_tick", tick.triggerTick())
+			.putInt("priority", tick.priority().getValue())
+			.putLong("order", tick.subTickOrder());
+		writer.end();
+	}
+
+	static <T> void sort(List<ScheduledTick<T>> ticks) {
+		ticks.sort(ScheduledTick.DRAIN_ORDER);
+	}
+
+	private static String blockId(Block block) {
+		Identifier id = BuiltInRegistries.BLOCK.getKey(block);
+		return id == null ? null : id.toString();
+	}
+
+	private static String fluidId(Fluid fluid) {
+		Identifier id = BuiltInRegistries.FLUID.getKey(fluid);
+		return id == null ? null : id.toString();
+	}
+
+	private static void ensureVerified() {
+		if (verified) return;
+		try {
+			verify();
+		} catch (AdapterAccessor.Mismatch mismatch) {
+			throw new IllegalStateException("accessor mismatch site=" + mismatch.site()
+				+ " target=" + mismatch.target() + " member=" + mismatch.member(), mismatch);
+		}
+	}
+}

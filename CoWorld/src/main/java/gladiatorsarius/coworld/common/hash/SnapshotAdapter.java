@@ -8,6 +8,8 @@ import java.util.Set;
 
 public final class SnapshotAdapter {
 	public static final String MANIFEST_RESOURCE = "/coworld/adapter-manifest.json";
+	private static final int[] ACCESSOR_SITES = {RngCapture.SITES, ExtraCapture.SITE,
+		BlockEventCapture.SITE, ScheduledTickCapture.SITE};
 	private static SnapshotAdapter instance;
 	private static boolean attempted;
 
@@ -42,9 +44,12 @@ public final class SnapshotAdapter {
 			AdapterManifest manifest = requireCompleteRoots(
 				AdapterManifestLoader.loadResource(MANIFEST_RESOURCE));
 			RngCapture.verify();
+			ExtraCapture.verify();
+			BlockEventCapture.verify();
+			ScheduledTickCapture.verify();
 			CoWorldLog.debug("[adapter] manifest loaded schema={}:{} entries={}",
 				manifest.schemaId(), manifest.schemaVersion(), manifest.entries().size());
-			CoWorldLog.debug("[adapter] accessors active sites={}", RngCapture.SITES);
+			CoWorldLog.debug("[adapter] accessors active sites={}", ACCESSOR_SITES.length);
 			return new SnapshotAdapter(manifest);
 		} catch (AdapterManifestException exception) {
 			CoWorldLog.info("[adapter] manifest invalid reason={}", exception.reason());
