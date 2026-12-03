@@ -43,6 +43,7 @@ public final class SnapshotAdapter {
 		try {
 			AdapterManifest manifest = requireCompleteRoots(
 				AdapterManifestLoader.loadResource(MANIFEST_RESOURCE));
+			GoalCoverage.verify(manifest);
 			RngCapture.verify();
 			ExtraCapture.verify();
 			BlockEventCapture.verify();

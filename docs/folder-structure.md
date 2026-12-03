@@ -27,6 +27,7 @@ common/
 │   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
 │   ├── EntityCapture.java              # entities root list, base entity overlay, site 7
 │   ├── ExtraCapture.java               # extra metadata, biomes, light, heightmaps, site 2
+│   ├── GoalCoverage.java               # manifest goal registry validation against the artifact
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ScheduledTickCapture.java       # block_ticks and fluid_ticks in drain order
 │   └── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
