@@ -52,6 +52,30 @@ public final class BlockEventCapture {
 			event -> blockId(event.block()), writer);
 	}
 
+	/** Installs a decoded chunk queue at a completed simulation boundary. */
+	@SuppressWarnings("unchecked")
+	public static void restore(ServerLevel level, ChunkPos chunk, List<BlockEventData> snapshot) {
+		ensureVerified();
+		List<BlockEventData> reschedule = (List<BlockEventData>) blockEventsToReschedule.get(level);
+		if (!reschedule.isEmpty()) throw new IllegalStateException("block events to reschedule");
+		for (BlockEventData event : snapshot) {
+			if (event.block() == null || blockId(event.block()) == null) {
+				throw new IllegalArgumentException("block event block not registered");
+			}
+		}
+		replaceChunkEvents((Set<BlockEventData>) blockEvents.get(level), chunk, snapshot);
+	}
+
+	static void replaceChunkEvents(Set<BlockEventData> queue, ChunkPos chunk, List<BlockEventData> snapshot) {
+		for (BlockEventData event : snapshot) {
+			if (!inChunk(event.pos(), chunk.x(), chunk.z())) {
+				throw new IllegalArgumentException("block event outside destination chunk");
+			}
+		}
+		queue.removeIf(event -> inChunk(event.pos(), chunk.x(), chunk.z()));
+		queue.addAll(snapshot);
+	}
+
 	static void write(Iterable<BlockEventData> events, int chunkX, int chunkZ,
 					  Function<BlockEventData, String> blockId, CanonicalWriter writer) {
 		writer.beginList("block_events");
