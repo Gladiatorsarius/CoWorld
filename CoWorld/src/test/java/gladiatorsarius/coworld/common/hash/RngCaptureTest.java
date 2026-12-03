@@ -130,6 +130,16 @@ class RngCaptureTest {
 		assertEquals(-7, RngCapture.PartitionState.read(tag).positionState());
 	}
 
+	@ParameterizedTest
+	@ValueSource(longs = {-1L, 1L << 48})
+	void rejectsPartitionSeedOutsideNativeRange(long seed) {
+		CompoundTag tag = new CompoundTag();
+		new RngCapture.State("legacy", seed, false, 0).writeTo(tag);
+		tag.putInt("position_state", 0);
+
+		assertThrows(IllegalArgumentException.class, () -> RngCapture.PartitionState.read(tag));
+	}
+
 	@Test
 	void resumesBothChunkStreamsFromOneSnapshot() {
 		RngCapture.Partition source = new RngCapture.Partition(new LegacyRandomSource(42),

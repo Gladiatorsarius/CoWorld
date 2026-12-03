@@ -141,7 +141,7 @@ Rules for every site:
 | Field | Type | Meaning |
 |---|---|---|
 | `kind` | String | `legacy` or `single_threaded`. Any other value fails closed. |
-| `seed` | Long | Raw internal 48-bit seed, right-justified, no XOR and no mask change. |
+| `seed` | Long | Raw internal 48-bit seed, right-justified, no XOR and no mask change. A chunk partition rejects values outside the unsigned 48-bit range. |
 | `have_next_next_gaussian` | Byte | `0` or `1`. Any other value fails closed. |
 | `next_next_gaussian` | Double | Raw IEEE-754 bits, always emitted, even when the flag is `0`. |
 | `position_state` | Int | Raw position stream state. Required in the chunk root and omitted in entity RNG overlays. |

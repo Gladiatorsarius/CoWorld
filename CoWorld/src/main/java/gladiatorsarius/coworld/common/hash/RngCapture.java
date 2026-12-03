@@ -167,6 +167,12 @@ public final class RngCapture {
 
 	/** The complete random root, with the position stream kept out of entity RNG overlays. */
 	public record PartitionState(State draws, int positionState) {
+		public PartitionState {
+			if (draws.seed() < 0 || draws.seed() >= (1L << 48)) {
+				throw new IllegalArgumentException("partition seed outside 48-bit range");
+			}
+		}
+
 		public Partition restore() {
 			RandomSource restored = State.LEGACY.equals(draws.kind())
 				? new LegacyRandomSource(0) : new SingleThreadedRandomSource(0);
