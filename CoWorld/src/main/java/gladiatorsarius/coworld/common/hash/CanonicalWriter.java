@@ -6,6 +6,7 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.TreeMap;
+import java.util.UUID;
 
 /**
  * Writes one format-1 canonical value, per rejoin.md. Call {@link #rootCompound()}, add
@@ -75,39 +76,51 @@ public final class CanonicalWriter {
 	}
 
 	public CanonicalWriter putByte(String key, byte value) {
-		return put(key, new byte[] {TAG_BYTE, value});
+		return put(key, encodeByte(value));
+	}
+
+	public CanonicalWriter addByte(byte value) {
+		return add(encodeByte(value));
 	}
 
 	public CanonicalWriter putShort(String key, short value) {
-		return put(key, new byte[] {TAG_SHORT, (byte) (value >>> 8), (byte) value});
+		return put(key, encodeShort(value));
+	}
+
+	public CanonicalWriter addShort(short value) {
+		return add(encodeShort(value));
 	}
 
 	public CanonicalWriter putInt(String key, int value) {
-		byte[] out = new byte[5];
-		out[0] = TAG_INT;
-		writeInt(out, 1, value);
-		return put(key, out);
+		return put(key, encodeInt(value));
+	}
+
+	public CanonicalWriter addInt(int value) {
+		return add(encodeInt(value));
 	}
 
 	public CanonicalWriter putLong(String key, long value) {
-		byte[] out = new byte[9];
-		out[0] = TAG_LONG;
-		writeLong(out, 1, value);
-		return put(key, out);
+		return put(key, encodeLong(value));
+	}
+
+	public CanonicalWriter addLong(long value) {
+		return add(encodeLong(value));
 	}
 
 	public CanonicalWriter putFloat(String key, float value) {
-		byte[] out = new byte[5];
-		out[0] = TAG_FLOAT;
-		writeInt(out, 1, Float.floatToRawIntBits(value));
-		return put(key, out);
+		return put(key, encodeFloat(value));
+	}
+
+	public CanonicalWriter addFloat(float value) {
+		return add(encodeFloat(value));
 	}
 
 	public CanonicalWriter putDouble(String key, double value) {
-		byte[] out = new byte[9];
-		out[0] = TAG_DOUBLE;
-		writeLong(out, 1, Double.doubleToRawLongBits(value));
-		return put(key, out);
+		return put(key, encodeDouble(value));
+	}
+
+	public CanonicalWriter addDouble(double value) {
+		return add(encodeDouble(value));
 	}
 
 	public CanonicalWriter putString(String key, String value) {
@@ -115,35 +128,46 @@ public final class CanonicalWriter {
 	}
 
 	public CanonicalWriter putByteArray(String key, byte[] value) {
-		byte[] out = new byte[5 + value.length];
-		out[0] = TAG_BYTE_ARRAY;
-		writeInt(out, 1, value.length);
-		System.arraycopy(value, 0, out, 5, value.length);
-		return put(key, out);
+		return put(key, encodeByteArray(value));
+	}
+
+	public CanonicalWriter addByteArray(byte[] value) {
+		return add(encodeByteArray(value));
 	}
 
 	public CanonicalWriter putIntArray(String key, int[] value) {
-		byte[] out = new byte[5 + value.length * 4];
-		out[0] = TAG_INT_ARRAY;
-		writeInt(out, 1, value.length);
-		for (int i = 0; i < value.length; i++) {
-			writeInt(out, 5 + i * 4, value[i]);
-		}
-		return put(key, out);
+		return put(key, encodeIntArray(value));
+	}
+
+	public CanonicalWriter addIntArray(int[] value) {
+		return add(encodeIntArray(value));
 	}
 
 	public CanonicalWriter putLongArray(String key, long[] value) {
-		byte[] out = new byte[5 + value.length * 8];
-		out[0] = TAG_LONG_ARRAY;
-		writeInt(out, 1, value.length);
-		for (int i = 0; i < value.length; i++) {
-			writeLong(out, 5 + i * 8, value[i]);
-		}
+		return put(key, encodeLongArray(value));
+	}
+
+	public CanonicalWriter addLongArray(long[] value) {
+		return add(encodeLongArray(value));
+	}
+
+	public CanonicalWriter putUuid(String key, UUID value) {
+		byte[] out = new byte[21];
+		out[0] = TAG_BYTE_ARRAY;
+		writeInt(out, 1, 16);
+		writeLong(out, 5, value.getMostSignificantBits());
+		writeLong(out, 13, value.getLeastSignificantBits());
 		return put(key, out);
 	}
 
 	public CanonicalWriter addString(String value) {
 		return add(encodeString(value));
+	}
+
+	public CanonicalWriter addList() {
+		requireListParent();
+		frames.push(new ListFrame(null));
+		return this;
 	}
 
 	public byte[] toByteArray() {
@@ -186,6 +210,70 @@ public final class CanonicalWriter {
 		out[0] = TAG_STRING;
 		writeInt(out, 1, utf8.length);
 		System.arraycopy(utf8, 0, out, 5, utf8.length);
+		return out;
+	}
+
+	private static byte[] encodeByte(byte value) {
+		return new byte[] {TAG_BYTE, value};
+	}
+
+	private static byte[] encodeShort(short value) {
+		return new byte[] {TAG_SHORT, (byte) (value >>> 8), (byte) value};
+	}
+
+	private static byte[] encodeInt(int value) {
+		byte[] out = new byte[5];
+		out[0] = TAG_INT;
+		writeInt(out, 1, value);
+		return out;
+	}
+
+	private static byte[] encodeLong(long value) {
+		byte[] out = new byte[9];
+		out[0] = TAG_LONG;
+		writeLong(out, 1, value);
+		return out;
+	}
+
+	private static byte[] encodeFloat(float value) {
+		byte[] out = new byte[5];
+		out[0] = TAG_FLOAT;
+		writeInt(out, 1, Float.floatToRawIntBits(value));
+		return out;
+	}
+
+	private static byte[] encodeDouble(double value) {
+		byte[] out = new byte[9];
+		out[0] = TAG_DOUBLE;
+		writeLong(out, 1, Double.doubleToRawLongBits(value));
+		return out;
+	}
+
+	private static byte[] encodeByteArray(byte[] value) {
+		byte[] out = new byte[5 + value.length];
+		out[0] = TAG_BYTE_ARRAY;
+		writeInt(out, 1, value.length);
+		System.arraycopy(value, 0, out, 5, value.length);
+		return out;
+	}
+
+	private static byte[] encodeIntArray(int[] value) {
+		byte[] out = new byte[5 + value.length * 4];
+		out[0] = TAG_INT_ARRAY;
+		writeInt(out, 1, value.length);
+		for (int i = 0; i < value.length; i++) {
+			writeInt(out, 5 + i * 4, value[i]);
+		}
+		return out;
+	}
+
+	private static byte[] encodeLongArray(long[] value) {
+		byte[] out = new byte[5 + value.length * 8];
+		out[0] = TAG_LONG_ARRAY;
+		writeInt(out, 1, value.length);
+		for (int i = 0; i < value.length; i++) {
+			writeLong(out, 5 + i * 8, value[i]);
+		}
 		return out;
 	}
 

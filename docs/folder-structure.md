@@ -19,6 +19,7 @@ common/
 │   ├── AdapterManifestException.java   # fail-closed manifest validation reason
 │   ├── AdapterManifestLoader.java      # JSON parse and startup validation
 │   ├── CanonicalChunkHasher.java       # SHA-256 and lowercase hex of format-1 bytes
+│   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values
 │   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
 │   └── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
 ├── manifest/                           # sync.md execution manifests

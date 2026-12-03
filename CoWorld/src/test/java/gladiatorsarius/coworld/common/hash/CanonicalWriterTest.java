@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import org.junit.jupiter.api.Test;
 
 import java.util.HexFormat;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -125,6 +126,49 @@ class CanonicalWriterTest {
 			writer.end();
 			writer.end();
 		});
+	}
+
+	@Test
+	void writesEveryTypeAsListElement() {
+		assertEncodes("0a000000010000000176090000000c"
+			+ "017f"
+			+ "02fffe"
+			+ "0301020304"
+			+ "040102030405060708"
+			+ "0580000000"
+			+ "063ff0000000000000"
+			+ "0700000003010203"
+			+ "080000000161"
+			+ "0900000001080000000178"
+			+ "0a0000000100000001780300000001"
+			+ "0b0000000100000001"
+			+ "0c000000010000000000000001", writer -> {
+			writer.beginList("v");
+			writer.addByte((byte) 0x7f);
+			writer.addShort((short) -2);
+			writer.addInt(0x01020304);
+			writer.addLong(0x0102030405060708L);
+			writer.addFloat(-0.0f);
+			writer.addDouble(1.0);
+			writer.addByteArray(new byte[] {1, 2, 3});
+			writer.addString("a");
+			writer.addList();
+			writer.addString("x");
+			writer.end();
+			writer.addCompound();
+			writer.putInt("x", 1);
+			writer.end();
+			writer.addIntArray(new int[] {1});
+			writer.addLongArray(new long[] {1});
+			writer.end();
+		});
+	}
+
+	@Test
+	void writesUuidAsSixteenByteArrayMostSignificantFirst() {
+		assertEncodes("0a0000000100000001760700000010" + "000102030405060708090a0b0c0d0e0f",
+			writer -> writer.putUuid("v",
+				new UUID(0x0001020304050607L, 0x08090a0b0c0d0e0fL)));
 	}
 
 	@Test
