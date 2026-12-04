@@ -137,6 +137,139 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void resolvesFirstSensorEntryBeforeDecliningMissingReference() {
+		TestBrain brain = new TestBrain(MemoryMap.EMPTY);
+		CompoundTag snapshot = BrainCapture.capture(brain);
+		var first = new java.util.UUID(0, 4);
+		var second = new java.util.UUID(0, 2);
+		net.minecraft.nbt.ListTag values = new net.minecraft.nbt.ListTag();
+		values.add(EntityCapture.uuidTag(first));
+		values.add(EntityCapture.uuidTag(second));
+		CompoundTag memory = new CompoundTag();
+		memory.put("value", values);
+		memory.putLong("ttl", 9);
+		CompoundTag memories = new CompoundTag();
+		memories.put("minecraft:mobs", memory);
+		snapshot.put("entity_memories", memories);
+		var requested = new java.util.ArrayList<java.util.UUID>();
+
+		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(brain, snapshot, id -> {
+			requested.add(id);
+			return null;
+		}));
+		assertEquals(List.of(first), requested);
+	}
+
+	@Test
+	void restoresPoiStrollCooldownEvenWhenTheBehaviorIsStopped() throws ReflectiveOperationException {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		PoiStrollFixture stroll = new PoiStrollFixture();
+		stroll.cooldown.setValue(183L);
+		source.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, stroll)), Set.of(), Set.of());
+		TestBrain restored = vanillaRoundTrip(source);
+		PoiStrollFixture destination = new PoiStrollFixture();
+		restored.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, destination)), Set.of(), Set.of());
+
+		restoreOverlay(source, restored);
+
+		assertEquals(183L, destination.cooldown.longValue());
+	}
+
+	private static final class PoiStrollFixture extends net.minecraft.world.entity.ai.behavior.OneShot<LivingEntity>
+		implements PoiStrollAccess {
+		final org.apache.commons.lang3.mutable.MutableLong cooldown = new org.apache.commons.lang3.mutable.MutableLong();
+
+		@Override
+		public org.apache.commons.lang3.mutable.MutableLong coworld$poiStrollCooldown() {
+			return cooldown;
+		}
+
+		@Override
+		public String coworld$poiStrollKind() {
+			return "stroll_around_poi";
+		}
+
+		@Override
+		public void coworld$bindPoiStroll(String kind, org.apache.commons.lang3.mutable.MutableLong state) {
+			throw new UnsupportedOperationException();
+		}
+
+		@Override
+		public Set<MemoryModuleType<?>> getRequiredMemories() {
+			return Set.of();
+		}
+
+		@Override
+		public boolean trigger(net.minecraft.server.level.ServerLevel level, LivingEntity entity, long time) {
+			return false;
+		}
+	}
+
+	@Test
+	void rejectsSnapshotOmittingAConfiguredComposite() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		CompoundTag snapshot = BrainCapture.capture(source);
+		TestBrain destination = new TestBrain(MemoryMap.EMPTY);
+		var child = new DoNothing(1, 1);
+		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(List.of(Pair.of(child, 1)));
+		destination.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, gate)), Set.of(), Set.of());
+
+		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(destination, snapshot, id -> null));
+	}
+
+	@Test
+	void restoresCompositeChildStateAndShuffledOrder() throws ReflectiveOperationException {
+		var idle = new DoNothing(1, 1);
+		var active = new DoNothing(1, 1);
+		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(List.of(Pair.of(idle, 1), Pair.of(active, 1)));
+		field(net.minecraft.world.entity.ai.behavior.GateBehavior.class, "status").set(gate, Behavior.Status.RUNNING);
+		field(DoNothing.class, "status").set(active, Behavior.Status.RUNNING);
+		field(DoNothing.class, "endTimestamp").setLong(active, 42L);
+		java.util.Collections.reverse(gateEntries(gate));
+		var restoredIdle = new DoNothing(1, 1);
+		var restoredActive = new DoNothing(1, 1);
+		var destination = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(
+			List.of(Pair.of(restoredIdle, 1), Pair.of(restoredActive, 1)));
+
+		CompoundTag snapshot = CompositeBehaviorCapture.capture(gate, List.of(idle, active));
+		CompositeBehaviorCapture.prepare(destination, List.of(restoredIdle, restoredActive), snapshot).run();
+
+		assertEquals(Behavior.Status.RUNNING, destination.getStatus());
+		assertEquals(Behavior.Status.RUNNING, restoredActive.getStatus());
+		assertEquals(42L, field(DoNothing.class, "endTimestamp").getLong(restoredActive));
+		org.junit.jupiter.api.Assertions.assertSame(restoredActive, gateEntries(destination).getFirst().getData());
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<net.minecraft.world.entity.ai.behavior.ShufflingList.WeightedEntry<?>> gateEntries(
+		net.minecraft.world.entity.ai.behavior.GateBehavior<?> gate) throws ReflectiveOperationException {
+		Object shuffled = field(net.minecraft.world.entity.ai.behavior.GateBehavior.class, "behaviors").get(gate);
+		return (List<net.minecraft.world.entity.ai.behavior.ShufflingList.WeightedEntry<?>>)
+			field(net.minecraft.world.entity.ai.behavior.ShufflingList.class, "entries").get(shuffled);
+	}
+
+	@Test
+	void restoresTimedBehaviorToItsOriginalRegistrationSlot() throws ReflectiveOperationException {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		var idle = new DoNothing(1, 1);
+		var running = new DoNothing(1, 1);
+		source.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, idle), Pair.of(0, running)), Set.of(), Set.of());
+		field(DoNothing.class, "status").set(running, Behavior.Status.RUNNING);
+		field(DoNothing.class, "endTimestamp").setLong(running, 42L);
+		TestBrain restored = vanillaRoundTrip(source);
+		var restoredIdle = new DoNothing(1, 1);
+		var restoredRunning = new DoNothing(1, 1);
+		restored.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, restoredIdle), Pair.of(0, restoredRunning)),
+			Set.of(), Set.of());
+
+		restoreOverlay(source, restored);
+
+		assertEquals(Behavior.Status.STOPPED, restoredIdle.getStatus());
+		assertEquals(Behavior.Status.RUNNING, restoredRunning.getStatus());
+		assertEquals(42L, field(DoNothing.class, "endTimestamp").getLong(restoredRunning));
+	}
+
+	@Test
 	void declinesBrainWithAnUnmappedRunningBehavior() {
 		TestBrain source = new TestBrain(MemoryMap.EMPTY);
 		var running = new DoNothing(1, 1) {
@@ -316,7 +449,7 @@ class BrainCaptureTest {
 		}
 
 		TestBrain(MemoryMap memories, SensorType<DummySensor> sensor) {
-			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH, MemoryModuleType.LOOK_TARGET, MemoryModuleType.WALK_TARGET), List.of(sensor), List.of(), memories, RandomSource.create(0));
+			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH, MemoryModuleType.LOOK_TARGET, MemoryModuleType.WALK_TARGET, MemoryModuleType.NEAREST_LIVING_ENTITIES), List.of(sensor), List.of(), memories, RandomSource.create(0));
 		}
 	}
 }

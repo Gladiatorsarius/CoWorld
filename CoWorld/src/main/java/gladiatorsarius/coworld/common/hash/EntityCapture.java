@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -56,6 +57,7 @@ public final class EntityCapture {
 		GoalCoverage.verifySelectors();
 		BrainCapture.verify();
 		NavigationCapture.verify();
+		SensingCapture.verify();
 		firstTick = AdapterAccessor.field(SITE, Entity.class, "firstTick", boolean.class);
 		mobTarget = AdapterAccessor.field(GoalCoverage.SITE, Mob.class, "target", LivingEntity.class);
 		creeperSwell = AdapterAccessor.field(SITE, Creeper.class, "swell", int.class);
@@ -101,6 +103,10 @@ public final class EntityCapture {
 			data.getCompound("navigation").orElseThrow().put("runtime", NavigationCapture.capture(mob.getNavigation()));
 			GoalCoverage.captureSelectors(mob, data);
 			data.put("brain_overlay", BrainCapture.capture(mob.getBrain()));
+			data.put("sensing", SensingCapture.capture(mob.getSensing(), id -> {
+				Entity cached = mob.level().getEntity(id);
+				return cached == null ? null : cached.getUUID();
+			}));
 		}
 		if (entity instanceof Creeper creeper) {
 			writeCreeperSwelling(data, new CreeperSwelling((int) creeperOldSwell.get(creeper),
@@ -166,12 +172,16 @@ public final class EntityCapture {
 		throw new IllegalStateException("target is not a living entity");
 	}
 
-	static Entity resolveEntityReference(Tag value, Function<UUID, ? extends Entity> lookup) {
+	static UUID readUuid(Tag value) {
 		if (!(value instanceof ByteArrayTag encoded) || encoded.getAsByteArray().length != 16) {
 			throw new IllegalStateException("invalid mob target UUID");
 		}
 		ByteBuffer bytes = ByteBuffer.wrap(encoded.getAsByteArray());
-		UUID id = new UUID(bytes.getLong(), bytes.getLong());
+		return new UUID(bytes.getLong(), bytes.getLong());
+	}
+
+	static Entity resolveEntityReference(Tag value, Function<UUID, ? extends Entity> lookup) {
+		UUID id = readUuid(value);
 		Entity target = lookup.apply(id);
 		if (target == null || !id.equals(target.getUUID())) {
 			throw new IllegalStateException("unresolved mob target UUID");
@@ -265,11 +275,18 @@ public final class EntityCapture {
 		double speed = navigation == null ? 0.0 : readNavigationSpeed(data);
 		Runnable restoreSelectors = entity instanceof Mob mob ? GoalCoverage.prepareSelectors(mob, data, lookup) : null;
 		BrainCapture.Prepared restoreBrain = entity instanceof Mob mob ? BrainCapture.prepare(mob.getBrain(),
-			data.getCompound("brain_overlay").orElseThrow(() -> missing("brain_overlay")), lookup) : null;
+			data.getCompound("brain_overlay").orElseThrow(() -> missing("brain_overlay")), lookup, mob) : null;
 		Path restoredPath = restoreBrain == null ? null : readNavigationPath(data, restoreBrain.path());
 		var restoreNavigation = navigation == null ? null : NavigationCapture.prepare(data.getCompound("navigation")
 			.flatMap(snapshot -> snapshot.getCompound("runtime")).orElseThrow(() -> missing("navigation.runtime")),
 			navigation.getClass());
+		Runnable restoreSensing = entity instanceof Mob mob ? SensingCapture.prepare(mob.getSensing(),
+			data.getCompound("sensing").orElseThrow(() -> missing("sensing")), id -> {
+				Entity cached = lookup.apply(id);
+				if (cached == null) return OptionalInt.empty();
+				if (!id.equals(cached.getUUID())) throw missing("sensing UUID");
+				return OptionalInt.of(cached.getId());
+			}) : null;
 		LivingEntity target = entity instanceof Mob ? resolveMobTarget(data, lookup) : null;
 		CreeperSwelling swelling = entity instanceof Creeper ? readCreeperSwelling(data) : null;
 		RngCapture.restore(entity.getRandom(), overlay.random());
@@ -286,6 +303,7 @@ public final class EntityCapture {
 			mobTarget.set(entity, target);
 			restoreSelectors.run();
 			restoreBrain.run();
+			restoreSensing.run();
 			navigation.setSpeedModifier(speed);
 			navigationPath.set(navigation, restoredPath);
 			restoreNavigation.accept(navigation);

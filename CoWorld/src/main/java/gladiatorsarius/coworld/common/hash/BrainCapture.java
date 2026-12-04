@@ -20,6 +20,7 @@ import net.minecraft.world.entity.ai.behavior.EntityTracker;
 import net.minecraft.world.entity.ai.behavior.PositionTracker;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
+import net.minecraft.world.entity.ai.memory.NearestVisibleLivingEntities;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.ai.sensing.Sensor;
 import net.minecraft.world.entity.ai.sensing.SensorType;
@@ -38,6 +39,7 @@ import static net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_COOLI
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_TARGET;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.LOOK_TARGET;
+import static net.minecraft.world.entity.ai.memory.MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.PATH;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.WALK_TARGET;
 
@@ -55,8 +57,11 @@ final class BrainCapture {
 	private static final String PATH_MEMORY = "path";
 	private static final String ATTACK = "attack_target";
 	private static final String MOVEMENT = "move_to_target_sink";
+	private static final String TIMED = "timed_behaviors";
+	private static final String ENTITY_MEMORIES = "entity_memories";
+	private static final String VISIBILITY = "visible_mobs";
 	private static final Set<String> OPTIONAL_FIELDS = Set.of(ATTACK_COOLDOWN, CANT_REACH_SINCE,
-		LOOK, WALK, PATH_MEMORY, ATTACK, MOVEMENT);
+		LOOK, WALK, PATH_MEMORY, ATTACK, MOVEMENT, TIMED, ENTITY_MEMORIES, VISIBILITY);
 
 	record Prepared(Path path, Runnable apply) implements Runnable {
 		@Override
@@ -65,7 +70,7 @@ final class BrainCapture {
 		}
 	}
 
-	private record LiveMemories(CompoundTag data) implements Brain.Visitor {
+	private record LiveMemories(CompoundTag data, CompoundTag entityMemories) implements Brain.Visitor {
 		@Override
 		public <T> void acceptEmpty(MemoryModuleType<T> type) {
 		}
@@ -90,7 +95,9 @@ final class BrainCapture {
 				write(ATTACK, EntityCapture.uuidTag(((LivingEntity) value).getUUID()), timeToLive);
 			} else if (type == PATH) {
 				write(PATH_MEMORY, PathCapture.capture((Path) value), timeToLive);
-			} else if (!type.canSerialize()) {
+			} else if (type == NEAREST_VISIBLE_LIVING_ENTITIES) {
+				write(VISIBILITY, VisibilityMemoryCapture.capture((NearestVisibleLivingEntities) value), timeToLive);
+			} else if (!type.canSerialize() && !EntityMemoryCapture.capture(entityMemories, type, value, timeToLive)) {
 				throw new IllegalStateException("unmapped live brain memory");
 			}
 		}
@@ -109,6 +116,7 @@ final class BrainCapture {
 	static void verify() throws AdapterAccessor.Mismatch {
 		int site = EntityCapture.NAVIGATION_SITE;
 		MovementBehaviorCapture.verify();
+		TimedBehaviorCapture.verify();
 		trackEyeHeight = AdapterAccessor.field(site, EntityTracker.class, "trackEyeHeight", boolean.class);
 		targetEyeHeight = AdapterAccessor.field(site, EntityTracker.class, "targetEyeHeight", boolean.class);
 		schedule = AdapterAccessor.field(site, Brain.class, "lastScheduleUpdate", long.class);
@@ -119,9 +127,13 @@ final class BrainCapture {
 	static CompoundTag capture(Brain<?> brain) {
 
 		CompoundTag data = new CompoundTag();
-		brain.forEach(new LiveMemories(data));
+		CompoundTag entityMemories = new CompoundTag();
+		brain.forEach(new LiveMemories(data, entityMemories));
+		if (!entityMemories.isEmpty()) data.put(ENTITY_MEMORIES, entityMemories);
 		CompoundTag movement = MovementBehaviorCapture.capture(brain, currentPath(brain));
 		if (movement != null) data.put(MOVEMENT, movement);
+		ListTag timed = TimedBehaviorCapture.capture(brain);
+		if (!timed.isEmpty()) data.put(TIMED, timed);
 		ListTag activities = new ListTag();
 		brain.getActiveActivities().stream().map(BuiltInRegistries.ACTIVITY::getKey)
 			.map(BrainCapture::requiredKey).sorted().map(StringTag::valueOf).forEach(activities::add);
@@ -143,6 +155,10 @@ final class BrainCapture {
 	}
 
 	static Prepared prepare(Brain<?> brain, CompoundTag data, Function<UUID, ? extends Entity> lookup) {
+		return prepare(brain, data, lookup, null);
+	}
+
+	static Prepared prepare(Brain<?> brain, CompoundTag data, Function<UUID, ? extends Entity> lookup, LivingEntity owner) {
 		int memoryCount = 0;
 		for (String key : OPTIONAL_FIELDS) {
 			if (data.contains(key)) memoryCount++;
@@ -192,6 +208,12 @@ final class BrainCapture {
 		if (attack != null && attackTarget == null) throw invalid();
 		long attackTtl = memoryTtl(attack);
 		Runnable restoreMovement = MovementBehaviorCapture.prepare(brain, data.get(MOVEMENT), brainPath);
+		Runnable restoreTimed = TimedBehaviorCapture.prepare(brain, data.get(TIMED));
+		Runnable restoreEntityMemories = EntityMemoryCapture.prepare(brain, data.get(ENTITY_MEMORIES), lookup);
+		CompoundTag visibility = readMemory(brain, data, VISIBILITY, NEAREST_VISIBLE_LIVING_ENTITIES);
+		NearestVisibleLivingEntities visibleMobs = visibility == null ? null
+			: VisibilityMemoryCapture.read(visibility.get("value"), owner, lookup);
+		long visibilityTtl = memoryTtl(visibility);
 		return new Prepared(brainPath, () -> {
 			restoreMemory(brain, ATTACK_TARGET, attackTarget, attackTtl);
 			restoreMemory(brain, ATTACK_COOLING_DOWN, coolingDown, cooldownTtl);
@@ -204,6 +226,9 @@ final class BrainCapture {
 			schedule.set(brain, tick.value());
 			restored.forEach(countdown::set);
 			restoreMovement.run();
+			restoreTimed.run();
+			restoreEntityMemories.run();
+			restoreMemory(brain, NEAREST_VISIBLE_LIVING_ENTITIES, visibleMobs, visibilityTtl);
 		});
 	}
 

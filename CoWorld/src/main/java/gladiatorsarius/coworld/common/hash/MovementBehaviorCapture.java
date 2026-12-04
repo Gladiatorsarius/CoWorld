@@ -45,7 +45,8 @@ final class MovementBehaviorCapture {
 	static CompoundTag capture(Brain<?> brain, Path brainPath) {
 		MoveToTargetSink sink = find(brain);
 		for (BehaviorControl<?> running : brain.getRunningBehaviors()) {
-			if (running != sink) throw invalid();
+			if (running != sink && !TimedBehaviorCapture.supports(running) && !CompositeBehaviorCapture.supports(running)
+				&& !PoiStrollCapture.supports(running)) throw invalid();
 		}
 		if (sink == null) return null;
 		Path sinkPath = (Path) path.get(sink);
@@ -84,9 +85,13 @@ final class MovementBehaviorCapture {
 		};
 	}
 
+	static Map<?, ?> registrations(Brain<?> brain) {
+		return (Map<?, ?>) behaviors.get(brain);
+	}
+
 	private static MoveToTargetSink find(Brain<?> brain) {
 		MoveToTargetSink sink = null;
-		for (Object byActivity : ((Map<?, ?>) behaviors.get(brain)).values()) {
+		for (Object byActivity : registrations(brain).values()) {
 			for (Object group : ((Map<?, ?>) byActivity).values()) {
 				for (Object candidate : (Collection<?>) group) {
 					if (candidate.getClass() != MoveToTargetSink.class) continue;

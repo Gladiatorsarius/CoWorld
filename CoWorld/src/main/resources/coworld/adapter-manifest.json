@@ -27,7 +27,10 @@
         {"name": "walk_target", "type": "Compound", "order": 6, "absent": "omit", "required": false},
         {"name": "path", "type": "Compound", "order": 7, "absent": "omit", "required": false},
         {"name": "attack_target", "type": "Compound", "order": 8, "absent": "omit", "required": false},
-        {"name": "move_to_target_sink", "type": "Compound", "order": 9, "absent": "omit", "required": false}
+        {"name": "move_to_target_sink", "type": "Compound", "order": 9, "absent": "omit", "required": false},
+        {"name": "timed_behaviors", "type": "List", "order": 10, "absent": "omit", "required": false},
+        {"name": "entity_memories", "type": "Compound", "order": 11, "absent": "omit", "required": false},
+        {"name": "visible_mobs", "type": "Compound", "order": 12, "absent": "omit", "required": false}
       ]
     },
     {
@@ -77,7 +80,8 @@
         {"name": "goal_selector", "type": "Compound", "order": 1, "absent": "fail", "required": true},
         {"name": "target_selector", "type": "Compound", "order": 2, "absent": "fail", "required": true},
         {"name": "target", "type": "ByteArray", "order": 3, "absent": "omit", "required": false},
-        {"name": "brain_overlay", "type": "Compound", "order": 4, "absent": "fail", "required": true}
+        {"name": "brain_overlay", "type": "Compound", "order": 4, "absent": "fail", "required": true},
+        {"name": "sensing", "type": "Compound", "order": 5, "absent": "fail", "required": true}
       ]
     },
     {

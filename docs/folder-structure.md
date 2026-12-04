@@ -26,14 +26,23 @@ common/
 │   ├── CanonicalChunkHasher.java       # SHA-256 and lowercase hex of format-1 bytes
 │   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values
 │   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
+│   ├── CompositeBehaviorAccess.java   # vanilla child order retained by the composite mixin
+│   ├── CompositeBehaviorCapture.java  # gate continuation, child ordering and shuffle RNG
 │   ├── EntityCapture.java              # entities root, base overlay and navigation speed, sites 7 and 10
+│   ├── EntityMemoryCapture.java       # live entity-reference sensor memory overlays
 │   ├── ExtraCapture.java               # extra metadata, biomes, light, heightmaps, site 2
 │   ├── GoalCoverage.java               # goal registry and ordered selector state, site 9
 │   ├── MovementBehaviorCapture.java    # movement behavior state and shared path reference, site 10
 │   ├── NavigationCapture.java          # native navigation timers and stuck state, site 10
 │   ├── PathCapture.java                # ordered vanilla path waypoints for brain memory
+│   ├── PoiStrollAccess.java            # live cooldown holder from vanilla POI stroll factories
+│   ├── PoiStrollCapture.java           # POI stroll status and cooldown overlay
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ScheduledTickCapture.java       # capture and rebuild scheduled tick containers in drain order
+│   ├── SensingCapture.java             # UUID-backed visibility cache, site 10
+│   ├── TimedBehaviorCapture.java       # running state for declared timed brain behaviors, site 10
+│   ├── VisibilityMemoryAccess.java    # access to the vanilla visibility cache retained by the mixin
+│   ├── VisibilityMemoryCapture.java   # nearby entities and evaluated visibility results
 │   └── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
 ├── manifest/                           # sync.md execution manifests
 │   ├── ExecutionManifest.java          # root kind, path, byte length, SHA-256, canonical sort
@@ -124,7 +133,7 @@ server/
     └── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
 ```
 
-`CoWorld/src/main/resources/coworld.mixins.json` registers the two server keepalive mixins. The mod's one `fabric.mod.json` lists it with `"environment": "server"`. The single adapter manifest is `CoWorld/src/main/resources/coworld/adapter-manifest.json`.
+`CoWorld/src/main/resources/coworld.mixins.json` registers the two server keepalive mixins. The mod's one `fabric.mod.json` lists it with `"environment": "server"`. The common `coworld.adapter.mixins.json` registers the visibility-cache, composite-order and POI stroll mixins under `common.mixin` for site 10. The single adapter manifest is `CoWorld/src/main/resources/coworld/adapter-manifest.json`.
 
 ## Client package
 
@@ -182,7 +191,7 @@ client/                                 # src/client
 
 - `protocol/` and `hash/` exist only in the common package. The server and client packages import them, so packet formats and the canonical chunk hash cannot drift apart.
 - The sub-server lives in the client package's `src/main`: it runs a dedicated-server environment inside the client process and must not touch client-only classes. Only the thin `ClientNetworkBridge` sits in `src/client`, because Fabric's client networking API is client-only.
-- One `fabric.mod.json` with environment `*` declares three entrypoints: `main` (`CoWorldCommon`), `server` (`CoWorldServer`) and `client` (`CoWorldClientClient`). One mixin config holds the server keepalive mixins.
+- One `fabric.mod.json` with environment `*` declares three entrypoints: `main` (`CoWorldCommon`), `server` (`CoWorldServer`) and `client` (`CoWorldClientClient`). Separate mixin configs hold the server keepalive mixins and the common snapshot accessor.
 - `CoWorld/` carries the template's own `README.md`, `LICENSE` (CC0), `.gitignore`, and `.gitattributes`, local to the project.
 - The build needs JDK 25 (`./gradlew build` in `CoWorld/`). Template placeholders (description, authors, contact links) are unchanged from the generator.
 - GitHub Actions workflows live in the repository root's `.github/workflows/`; CI invokes the `CoWorld/` wrapper from there.

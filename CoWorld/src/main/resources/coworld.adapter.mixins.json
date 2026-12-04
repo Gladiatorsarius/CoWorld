@@ -1,0 +1,7 @@
+{
+	"required": true,
+	"package": "gladiatorsarius.coworld.common.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"mixins": ["CompositeBehaviorMixin", "PoiStrollStateMixin", "StrollAroundPoiMixin", "StrollToPoiMixin", "VisibilityMemoryMixin"],
+	"injectors": {"defaultRequire": 1}
+}
