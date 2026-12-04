@@ -8,8 +8,10 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -69,6 +71,18 @@ public final class SnapshotAdapter {
 		}
 		ExtraCapture.validateMetadataEnvelope(extra);
 		RngCapture.PartitionState.read(random);
+	}
+
+	/** Preflights all chunk envelopes and their shared scheduled-tick counter. */
+	public static void validateUnitEnvelopes(Map<ChunkPos, CompoundTag> roots, Identifier dimension) {
+		var chunks = new HashSet<ChunkPos>();
+		var extra = new ArrayList<CompoundTag>(roots.size());
+		for (var entry : roots.entrySet()) {
+			if (!chunks.add(entry.getKey())) throw new IllegalArgumentException("duplicate transfer chunk");
+			validateRootEnvelope(entry.getValue(), dimension, entry.getKey());
+			extra.add(entry.getValue().getCompound("extra").orElseThrow());
+		}
+		ExtraCapture.restoredSubTickCount(0, extra);
 	}
 
 	private static SnapshotAdapter loadManifest() {

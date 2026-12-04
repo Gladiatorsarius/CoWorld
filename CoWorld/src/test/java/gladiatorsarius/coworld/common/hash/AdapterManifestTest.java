@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -250,6 +251,18 @@ class AdapterManifestTest {
 
 		assertThrows(IllegalArgumentException.class, () ->
 			SnapshotAdapter.validateRootEnvelope(root, Identifier.withDefaultNamespace("overworld"), new ChunkPos(-1, 2)));
+	}
+
+	@Test
+	void rejectsTransferUnitWithDifferentSubTickCounters() {
+		CompoundTag west = snapshotEnvelope();
+		CompoundTag east = snapshotEnvelope();
+		east.putInt("chunk_x", 0);
+		east.getCompound("extra").orElseThrow().putLong("sub_tick_count", 33);
+		var roots = Map.of(new ChunkPos(-1, 2), west, new ChunkPos(0, 2), east);
+
+		assertThrows(IllegalArgumentException.class, () ->
+			SnapshotAdapter.validateUnitEnvelopes(roots, Identifier.withDefaultNamespace("overworld")));
 	}
 
 	private static CompoundTag snapshotEnvelope() {
