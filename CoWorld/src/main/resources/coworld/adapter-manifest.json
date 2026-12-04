@@ -25,7 +25,9 @@
         {"name": "cant_reach_walk_target_since", "type": "Compound", "order": 4, "absent": "omit", "required": false},
         {"name": "look_target", "type": "Compound", "order": 5, "absent": "omit", "required": false},
         {"name": "walk_target", "type": "Compound", "order": 6, "absent": "omit", "required": false},
-        {"name": "path", "type": "Compound", "order": 7, "absent": "omit", "required": false}
+        {"name": "path", "type": "Compound", "order": 7, "absent": "omit", "required": false},
+        {"name": "attack_target", "type": "Compound", "order": 8, "absent": "omit", "required": false},
+        {"name": "move_to_target_sink", "type": "Compound", "order": 9, "absent": "omit", "required": false}
       ]
     },
     {
@@ -33,7 +35,9 @@
       "target": "net.minecraft.world.entity.ai.navigation.PathNavigation",
       "fail_closed": true,
       "fields": [
-        {"name": "speed_modifier", "type": "Double", "order": 0, "absent": "fail", "required": true}
+        {"name": "speed_modifier", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "path", "type": "Compound", "order": 1, "absent": "omit", "required": false},
+        {"name": "uses_brain_path", "type": "Byte", "order": 2, "absent": "omit", "required": false}
       ]
     },
     {

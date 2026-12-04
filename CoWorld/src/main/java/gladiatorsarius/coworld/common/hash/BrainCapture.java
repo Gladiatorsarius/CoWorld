@@ -12,8 +12,11 @@ import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.Brain;
 import net.minecraft.world.entity.ai.behavior.BlockPosTracker;
+import net.minecraft.world.entity.ai.behavior.EntityTracker;
 import net.minecraft.world.entity.ai.behavior.PositionTracker;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
@@ -28,8 +31,11 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
 
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_COOLING_DOWN;
+import static net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_TARGET;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.LOOK_TARGET;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.PATH;
@@ -39,13 +45,25 @@ final class BrainCapture {
 	private static FieldAccessor schedule;
 	private static FieldAccessor sensors;
 	private static FieldAccessor countdown;
+	private static FieldAccessor trackEyeHeight;
+	private static FieldAccessor targetEyeHeight;
 
 	private static final String ATTACK_COOLDOWN = "attack_cooling_down";
 	private static final String CANT_REACH_SINCE = "cant_reach_walk_target_since";
 	private static final String LOOK = "look_target";
 	private static final String WALK = "walk_target";
 	private static final String PATH_MEMORY = "path";
-	private static final Set<String> OPTIONAL_MEMORIES = Set.of(ATTACK_COOLDOWN, CANT_REACH_SINCE, LOOK, WALK, PATH_MEMORY);
+	private static final String ATTACK = "attack_target";
+	private static final String MOVEMENT = "move_to_target_sink";
+	private static final Set<String> OPTIONAL_FIELDS = Set.of(ATTACK_COOLDOWN, CANT_REACH_SINCE,
+		LOOK, WALK, PATH_MEMORY, ATTACK, MOVEMENT);
+
+	record Prepared(Path path, Runnable apply) implements Runnable {
+		@Override
+		public void run() {
+			apply.run();
+		}
+	}
 
 	private record LiveMemories(CompoundTag data) implements Brain.Visitor {
 		@Override
@@ -64,10 +82,12 @@ final class BrainCapture {
 			} else if (type == CANT_REACH_WALK_TARGET_SINCE) {
 				write(CANT_REACH_SINCE, LongTag.valueOf((long) value), timeToLive);
 			} else if (type == LOOK_TARGET) {
-				write(LOOK, captureBlockTarget((PositionTracker) value), timeToLive);
+				write(LOOK, captureTarget((PositionTracker) value), timeToLive);
 			} else if (type == WALK_TARGET) {
 				WalkTarget walk = (WalkTarget) value;
 				write(WALK, captureWalkTarget(walk), timeToLive);
+			} else if (type == ATTACK_TARGET) {
+				write(ATTACK, EntityCapture.uuidTag(((LivingEntity) value).getUUID()), timeToLive);
 			} else if (type == PATH) {
 				write(PATH_MEMORY, PathCapture.capture((Path) value), timeToLive);
 			} else if (!type.canSerialize()) {
@@ -88,17 +108,20 @@ final class BrainCapture {
 
 	static void verify() throws AdapterAccessor.Mismatch {
 		int site = EntityCapture.NAVIGATION_SITE;
+		MovementBehaviorCapture.verify();
+		trackEyeHeight = AdapterAccessor.field(site, EntityTracker.class, "trackEyeHeight", boolean.class);
+		targetEyeHeight = AdapterAccessor.field(site, EntityTracker.class, "targetEyeHeight", boolean.class);
 		schedule = AdapterAccessor.field(site, Brain.class, "lastScheduleUpdate", long.class);
 		sensors = AdapterAccessor.field(site, Brain.class, "sensors", Map.class);
 		countdown = AdapterAccessor.field(site, Sensor.class, "timeToTick", long.class);
 	}
 
 	static CompoundTag capture(Brain<?> brain) {
-		if (!brain.getRunningBehaviors().isEmpty()) {
-			throw new IllegalStateException("unmapped running brain behavior");
-		}
+
 		CompoundTag data = new CompoundTag();
 		brain.forEach(new LiveMemories(data));
+		CompoundTag movement = MovementBehaviorCapture.capture(brain, currentPath(brain));
+		if (movement != null) data.put(MOVEMENT, movement);
 		ListTag activities = new ListTag();
 		brain.getActiveActivities().stream().map(BuiltInRegistries.ACTIVITY::getKey)
 			.map(BrainCapture::requiredKey).sorted().map(StringTag::valueOf).forEach(activities::add);
@@ -115,9 +138,13 @@ final class BrainCapture {
 		return data;
 	}
 
-	static Runnable prepare(Brain<?> brain, CompoundTag data) {
+	static Path currentPath(Brain<?> brain) {
+		return brain.checkMemory(PATH, MemoryStatus.REGISTERED) ? brain.getMemory(PATH).orElse(null) : null;
+	}
+
+	static Prepared prepare(Brain<?> brain, CompoundTag data, Function<UUID, ? extends Entity> lookup) {
 		int memoryCount = 0;
-		for (String key : OPTIONAL_MEMORIES) {
+		for (String key : OPTIONAL_FIELDS) {
 			if (data.contains(key)) memoryCount++;
 		}
 		if (data.size() != 3 + memoryCount || !(data.get("active_activities") instanceof ListTag activities)
@@ -153,14 +180,20 @@ final class BrainCapture {
 		long unreachableTtl = memoryTtl(unreachable);
 		CompoundTag look = readMemory(brain, data, LOOK, LOOK_TARGET);
 		CompoundTag walk = readMemory(brain, data, WALK, WALK_TARGET);
-		PositionTracker lookTarget = look == null ? null : readBlockTarget(look.get("value"), 3);
-		WalkTarget walkTarget = walk == null ? null : readWalkTarget(walk.get("value"));
+		PositionTracker lookTarget = look == null ? null : readTarget(look.get("value"), 0, lookup);
+		WalkTarget walkTarget = walk == null ? null : readWalkTarget(walk.get("value"), lookup);
 		long lookTtl = memoryTtl(look);
 		long walkTtl = memoryTtl(walk);
 		CompoundTag path = readMemory(brain, data, PATH_MEMORY, PATH);
 		Path brainPath = path == null ? null : PathCapture.read(path.get("value"));
 		long pathTtl = memoryTtl(path);
-		return () -> {
+		CompoundTag attack = readMemory(brain, data, ATTACK, ATTACK_TARGET);
+		LivingEntity attackTarget = attack == null ? null : EntityCapture.resolveTarget(attack.get("value"), lookup);
+		if (attack != null && attackTarget == null) throw invalid();
+		long attackTtl = memoryTtl(attack);
+		Runnable restoreMovement = MovementBehaviorCapture.prepare(brain, data.get(MOVEMENT), brainPath);
+		return new Prepared(brainPath, () -> {
+			restoreMemory(brain, ATTACK_TARGET, attackTarget, attackTtl);
 			restoreMemory(brain, ATTACK_COOLING_DOWN, coolingDown, cooldownTtl);
 			restoreMemory(brain, CANT_REACH_WALK_TARGET_SINCE, unreachableSince, unreachableTtl);
 			restoreMemory(brain, LOOK_TARGET, lookTarget, lookTtl);
@@ -170,11 +203,20 @@ final class BrainCapture {
 			brain.getActiveActivities().addAll(active);
 			schedule.set(brain, tick.value());
 			restored.forEach(countdown::set);
-		};
+			restoreMovement.run();
+		});
 	}
 
 	@SuppressWarnings("removal") // The tag factories fold negative zero.
-	private static CompoundTag captureBlockTarget(PositionTracker tracker) {
+	private static CompoundTag captureTarget(PositionTracker tracker) {
+		if (tracker.getClass() == EntityTracker.class) {
+			EntityTracker entity = (EntityTracker) tracker;
+			CompoundTag target = new CompoundTag();
+			target.put("entity", EntityCapture.uuidTag(entity.getEntity().getUUID()));
+			target.putBoolean("track_eye_height", (boolean) trackEyeHeight.get(entity));
+			target.putBoolean("target_eye_height", (boolean) targetEyeHeight.get(entity));
+			return target;
+		}
 		if (tracker.getClass() != BlockPosTracker.class) {
 			throw new IllegalStateException("unmapped brain position tracker");
 		}
@@ -190,22 +232,35 @@ final class BrainCapture {
 	@SuppressWarnings("removal") // The tag factory folds negative zero.
 	private static CompoundTag captureWalkTarget(WalkTarget walk) {
 		if (!Float.isFinite(walk.getSpeedModifier())) throw invalid();
-		CompoundTag target = captureBlockTarget(walk.getTarget());
+		CompoundTag target = captureTarget(walk.getTarget());
 		target.put("speed", new FloatTag(walk.getSpeedModifier()));
 		target.putInt("close_enough_dist", walk.getCloseEnoughDist());
 		return target;
 	}
 
-	private static BlockPosTracker readBlockTarget(Tag value, int fieldCount) {
-		if (!(value instanceof CompoundTag target) || target.size() != fieldCount
+	private static PositionTracker readTarget(Tag value, int extraFields, Function<UUID, ? extends Entity> lookup) {
+		if (value instanceof CompoundTag target && target.contains("entity")) {
+			if (target.size() != 3 + extraFields) throw invalid();
+			boolean trackEye = readFlag(target, "track_eye_height");
+			boolean targetEye = readFlag(target, "target_eye_height");
+			return new EntityTracker(EntityCapture.resolveEntityReference(target.get("entity"), lookup), trackEye, targetEye);
+		}
+		if (!(value instanceof CompoundTag target) || target.size() != 3 + extraFields
 			|| !(target.get("x") instanceof DoubleTag x) || !Double.isFinite(x.value())
 			|| !(target.get("y") instanceof DoubleTag y) || !Double.isFinite(y.value())
 			|| !(target.get("z") instanceof DoubleTag z) || !Double.isFinite(z.value())) throw invalid();
 		return new BlockPosTracker(new Vec3(x.value(), y.value(), z.value()));
 	}
 
-	private static WalkTarget readWalkTarget(Tag value) {
-		BlockPosTracker position = readBlockTarget(value, 5);
+	private static boolean readFlag(CompoundTag target, String key) {
+		if (target.get(key) instanceof ByteTag flag && (flag.value() == 0 || flag.value() == 1)) {
+			return flag.value() == 1;
+		}
+		throw invalid();
+	}
+
+	private static WalkTarget readWalkTarget(Tag value, Function<UUID, ? extends Entity> lookup) {
+		PositionTracker position = readTarget(value, 2, lookup);
 		CompoundTag target = (CompoundTag) value;
 		if (!(target.get("speed") instanceof FloatTag speed) || !Float.isFinite(speed.value())
 			|| !(target.get("close_enough_dist") instanceof IntTag distance)) throw invalid();

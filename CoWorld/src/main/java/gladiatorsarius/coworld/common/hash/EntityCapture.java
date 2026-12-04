@@ -16,6 +16,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 
 import java.nio.ByteBuffer;
@@ -41,6 +42,7 @@ public final class EntityCapture {
 
 	private static FieldAccessor firstTick;
 	private static FieldAccessor speedModifier;
+	private static FieldAccessor navigationPath;
 	private static FieldAccessor mobTarget;
 	private static FieldAccessor creeperSwell;
 	private static FieldAccessor creeperOldSwell;
@@ -58,6 +60,7 @@ public final class EntityCapture {
 		creeperSwell = AdapterAccessor.field(SITE, Creeper.class, "swell", int.class);
 		creeperOldSwell = AdapterAccessor.field(SITE, Creeper.class, "oldSwell", int.class);
 		speedModifier = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "speedModifier", double.class);
+		navigationPath = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "path", Path.class);
 		verified = true;
 	}
 
@@ -93,6 +96,7 @@ public final class EntityCapture {
 			LivingEntity target = (LivingEntity) mobTarget.get(mob);
 			writeMobTarget(data, target == null ? null : target.getUUID());
 			writeNavigationSpeed(data, (double) speedModifier.get(mob.getNavigation()));
+			writeNavigationPath(data, mob.getNavigation().getPath(), BrainCapture.currentPath(mob.getBrain()));
 			GoalCoverage.captureSelectors(mob, data);
 			data.put("brain_overlay", BrainCapture.capture(mob.getBrain()));
 		}
@@ -156,12 +160,18 @@ public final class EntityCapture {
 
 	static LivingEntity resolveTarget(Tag value, Function<UUID, ? extends Entity> lookup) {
 		if (value == null) return null;
+		if (resolveEntityReference(value, lookup) instanceof LivingEntity target) return target;
+		throw new IllegalStateException("target is not a living entity");
+	}
+
+	static Entity resolveEntityReference(Tag value, Function<UUID, ? extends Entity> lookup) {
 		if (!(value instanceof ByteArrayTag encoded) || encoded.getAsByteArray().length != 16) {
 			throw new IllegalStateException("invalid mob target UUID");
 		}
 		ByteBuffer bytes = ByteBuffer.wrap(encoded.getAsByteArray());
 		UUID id = new UUID(bytes.getLong(), bytes.getLong());
-		if (!(lookup.apply(id) instanceof LivingEntity target) || !id.equals(target.getUUID())) {
+		Entity target = lookup.apply(id);
+		if (target == null || !id.equals(target.getUUID())) {
 			throw new IllegalStateException("unresolved mob target UUID");
 		}
 		return target;
@@ -179,6 +189,26 @@ public final class EntityCapture {
 			.orElseThrow(() -> missing("navigation"));
 		if (navigation.get("speed_modifier") instanceof DoubleTag speed) return speed.value();
 		throw missing("navigation.speed_modifier");
+	}
+
+	static void writeNavigationPath(CompoundTag data, Path path, Path brainPath) {
+		if (path == null) return;
+		CompoundTag navigation = data.getCompound("navigation").orElseThrow(() -> missing("navigation"));
+		if (path == brainPath) navigation.putBoolean("uses_brain_path", true);
+		else navigation.put("path", PathCapture.capture(path));
+	}
+
+	static Path readNavigationPath(CompoundTag data, Path brainPath) {
+		CompoundTag navigation = data.getCompound("navigation").orElseThrow(() -> missing("navigation"));
+		Tag path = navigation.get("path");
+		Tag shared = navigation.get("uses_brain_path");
+		if (shared != null) {
+			if (!ByteTag.valueOf(true).equals(shared) || path != null || brainPath == null) {
+				throw missing("navigation.uses_brain_path");
+			}
+			return brainPath;
+		}
+		return path == null ? null : PathCapture.read(path);
 	}
 
 	static void writeEntry(CanonicalWriter writer, UUID uuid, CompoundTag data) {
@@ -232,8 +262,9 @@ public final class EntityCapture {
 		PathNavigation navigation = entity instanceof Mob mob ? mob.getNavigation() : null;
 		double speed = navigation == null ? 0.0 : readNavigationSpeed(data);
 		Runnable restoreSelectors = entity instanceof Mob mob ? GoalCoverage.prepareSelectors(mob, data, lookup) : null;
-		Runnable restoreBrain = entity instanceof Mob mob ? BrainCapture.prepare(mob.getBrain(),
-			data.getCompound("brain_overlay").orElseThrow(() -> missing("brain_overlay"))) : null;
+		BrainCapture.Prepared restoreBrain = entity instanceof Mob mob ? BrainCapture.prepare(mob.getBrain(),
+			data.getCompound("brain_overlay").orElseThrow(() -> missing("brain_overlay")), lookup) : null;
+		Path restoredPath = restoreBrain == null ? null : readNavigationPath(data, restoreBrain.path());
 		LivingEntity target = entity instanceof Mob ? resolveMobTarget(data, lookup) : null;
 		CreeperSwelling swelling = entity instanceof Creeper ? readCreeperSwelling(data) : null;
 		RngCapture.restore(entity.getRandom(), overlay.random());
@@ -251,6 +282,7 @@ public final class EntityCapture {
 			restoreSelectors.run();
 			restoreBrain.run();
 			navigation.setSpeedModifier(speed);
+			navigationPath.set(navigation, restoredPath);
 		}
 		if (entity instanceof Creeper creeper) {
 			creeperOldSwell.set(creeper, swelling.previous());

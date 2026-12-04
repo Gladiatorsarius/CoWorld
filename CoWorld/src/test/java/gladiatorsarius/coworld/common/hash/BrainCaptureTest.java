@@ -89,7 +89,7 @@ class BrainCaptureTest {
 		source.setMemoryWithExpiry(MemoryModuleType.ATTACK_COOLING_DOWN, true, 17);
 		TestBrain restored = vanillaRoundTrip(source);
 		CompoundTag data = BrainCapture.capture(source);
-		Runnable apply = BrainCapture.prepare(restored, data);
+		Runnable apply = BrainCapture.prepare(restored, data, key -> null);
 		data.getCompound("attack_cooling_down").orElseThrow().putLong("ttl", 99);
 
 		apply.run();
@@ -148,6 +148,58 @@ class BrainCaptureTest {
 		source.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, running)), Set.of(), Set.of());
 
 		assertThrows(IllegalStateException.class, () -> BrainCapture.capture(source));
+	}
+
+	@Test
+	void rejectsUnresolvedEntityBackedLookTarget() {
+		TestBrain brain = new TestBrain(MemoryMap.EMPTY);
+		CompoundTag snapshot = BrainCapture.capture(brain);
+		var id = new java.util.UUID(17, 22);
+		CompoundTag target = new CompoundTag();
+		target.put("entity", EntityCapture.uuidTag(id));
+		target.putBoolean("track_eye_height", true);
+		target.putBoolean("target_eye_height", false);
+		CompoundTag memory = new CompoundTag();
+		memory.put("value", target);
+		memory.putLong("ttl", 7);
+		snapshot.put("look_target", memory);
+		var requested = new java.util.ArrayList<java.util.UUID>();
+
+		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(brain, snapshot, key -> {
+			requested.add(key);
+			return null;
+		}));
+		assertEquals(List.of(id), requested);
+	}
+
+	@Test
+	void restoresMovementBehaviorWithTheSamePathObjectAsBrainMemory() throws ReflectiveOperationException {
+		var source = new MovementBrain();
+		var path = new net.minecraft.world.level.pathfinder.Path(List.of(new net.minecraft.world.level.pathfinder.Node(1, 2, 3)),
+			new net.minecraft.core.BlockPos(1, 2, 3), true);
+		field(Behavior.class, "status").set(source.sink, Behavior.Status.RUNNING);
+		field(Behavior.class, "endTimestamp").setLong(source.sink, 123L);
+		field(net.minecraft.world.entity.ai.behavior.MoveToTargetSink.class, "path").set(source.sink, path);
+		source.setMemory(MemoryModuleType.PATH, path);
+		var restored = new MovementBrain();
+
+		BrainCapture.prepare(restored, BrainCapture.capture(source), key -> null).run();
+
+		var restoredPath = restored.getMemory(MemoryModuleType.PATH).orElseThrow();
+		org.junit.jupiter.api.Assertions.assertSame(restoredPath,
+			field(net.minecraft.world.entity.ai.behavior.MoveToTargetSink.class, "path").get(restored.sink));
+		assertEquals(Behavior.Status.RUNNING, restored.sink.getStatus());
+		assertEquals(123L, field(Behavior.class, "endTimestamp").getLong(restored.sink));
+	}
+
+	@Test
+	void navigationReusesTheDecodedBrainPathWhenMarkedShared() {
+		var path = new net.minecraft.world.level.pathfinder.Path(List.of(), net.minecraft.core.BlockPos.ZERO, true);
+		CompoundTag data = new CompoundTag();
+		EntityCapture.writeNavigationSpeed(data, 1.0);
+		EntityCapture.writeNavigationPath(data, path, path);
+
+		org.junit.jupiter.api.Assertions.assertSame(path, EntityCapture.readNavigationPath(data, path));
 	}
 
 	@Test
@@ -224,7 +276,7 @@ class BrainCaptureTest {
 		var activities = Set.copyOf(restored.getActiveActivities());
 		data.put("sensors", new CompoundTag());
 
-		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(restored, data));
+		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(restored, data, key -> null));
 		assertEquals(activities, restored.getActiveActivities());
 	}
 
@@ -235,7 +287,7 @@ class BrainCaptureTest {
 
 	private static void restoreOverlay(TestBrain source, TestBrain restored) {
 		CompoundTag data = BrainCapture.capture(source);
-		BrainCapture.prepare(restored, data).run();
+		BrainCapture.prepare(restored, data, key -> null).run();
 	}
 
 	private static Object sensor(TestBrain brain) throws ReflectiveOperationException {
@@ -246,6 +298,16 @@ class BrainCaptureTest {
 		Field field = owner.getDeclaredField(name);
 		field.setAccessible(true);
 		return field;
+	}
+
+	private static final class MovementBrain extends Brain<net.minecraft.world.entity.Mob> {
+		final net.minecraft.world.entity.ai.behavior.MoveToTargetSink sink = new net.minecraft.world.entity.ai.behavior.MoveToTargetSink();
+
+		MovementBrain() {
+			super(List.of(MemoryModuleType.PATH), List.of(), List.of(), MemoryMap.EMPTY, RandomSource.create(0));
+			addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, sink)), Set.of(), Set.of());
+			getActiveActivities().add(Activity.CORE);
+		}
 	}
 
 	private static final class TestBrain extends Brain<LivingEntity> {
