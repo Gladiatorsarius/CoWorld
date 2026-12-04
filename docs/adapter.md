@@ -236,7 +236,7 @@ If testing proves the invariant can fail, enable accessor category 8 and capture
 
 ### Persisted vs transient
 
-**Verified.** Entity and living-entity saved NBT already covers position, rotation, motion, health, inventory, effects and brain memories (`Brain.pack` / `Brain.Packed`). It does not cover everything.
+**Verified.** Entity and living-entity saved NBT already covers position, rotation, motion, health, inventory, effects and serializable brain memories (`Brain.pack` / `Brain.Packed`). It does not cover everything.
 
 **Proposed.** Split every entity into:
 
@@ -247,6 +247,8 @@ Only fields proven absent from saved NBT go in the overlay. Prove it with a save
 
 Replace nested vanilla `Passengers` data with optional `passengers` (an ordered List of UUID ByteArrays) and `vehicle` (a UUID ByteArray for a rider). Use the same 16-byte, big-endian UUID representation as the entity envelope. Each rider’s saved `Pos` is its own position. Mob data uses the same optional UUID representation for `target`. Resolve it against staged or available destination entities before applying the overlay. A missing referenced target declines the install.
 
+In mob data, `brain_overlay` contains `active_activities` (List of namespaced activity identifiers in ascending order), `last_schedule_update` (Long), and `sensors` (Compound keyed by namespaced sensor identifier). Each sensor entry contains one Long, `time_to_tick`. The sensor keys must exactly match the destination brain's configured sensors. Restore the countdowns and active set onto the vanilla-loaded brain. Serializable brain memories still round-trip through vanilla saved NBT. Vanilla drops live memories without a codec, including attack cooldown. A populated memory without a codec declines capture until it has a declared mapping.
+
 Store the navigation speed as `navigation.speed_modifier` (Double) in mob data.
 
 Known overlay members, pending the round-trip proof:
@@ -256,7 +258,7 @@ Known overlay members, pending the round-trip proof:
 | `Entity` | `random`, `tickCount`, `xRotO`, `yRotO`, `moveDist`, `horizontalCollision`, `verticalCollision`, `verticalCollisionBelow`, `minorHorizontalCollision`, `firstTick` |
 | `Mob` | `target`, goal/target selector running and locked state |
 | `PathNavigation` | `path`, `speedModifier`, `tick`, `lastStuckCheck`, `lastStuckCheckPos`, timeout fields, `maxDistanceToWaypoint`, `hasDelayedRecomputation`, `timeLastRecompute`, `targetPos`, `reachRange`, `isStuck`, `requiredPathLength` |
-| `Brain` | `activeActivities`, `lastScheduleUpdate` (memories are already in NBT) |
+| `Brain` | `activeActivities`, `lastScheduleUpdate` (serializable memories are already in NBT) |
 | `Sensor` | `timeToTick` |
 | `Sensing` | `seen`, `unseen` |
 

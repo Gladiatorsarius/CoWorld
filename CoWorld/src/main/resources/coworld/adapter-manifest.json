@@ -15,10 +15,28 @@
     },
     {
       "kind": "class",
+      "target": "net.minecraft.world.entity.ai.Brain",
+      "fail_closed": true,
+      "fields": [
+        {"name": "active_activities", "type": "List", "order": 0, "absent": "fail", "required": true},
+        {"name": "last_schedule_update", "type": "Long", "order": 1, "absent": "fail", "required": true},
+        {"name": "sensors", "type": "Compound", "order": 2, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "class",
       "target": "net.minecraft.world.entity.ai.navigation.PathNavigation",
       "fail_closed": true,
       "fields": [
         {"name": "speed_modifier", "type": "Double", "order": 0, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "class",
+      "target": "net.minecraft.world.entity.ai.sensing.Sensor",
+      "fail_closed": true,
+      "fields": [
+        {"name": "time_to_tick", "type": "Long", "order": 0, "absent": "fail", "required": true}
       ]
     },
     {
@@ -48,7 +66,8 @@
         {"name": "navigation", "type": "Compound", "order": 0, "absent": "fail", "required": true},
         {"name": "goal_selector", "type": "Compound", "order": 1, "absent": "fail", "required": true},
         {"name": "target_selector", "type": "Compound", "order": 2, "absent": "fail", "required": true},
-        {"name": "target", "type": "ByteArray", "order": 3, "absent": "omit", "required": false}
+        {"name": "target", "type": "ByteArray", "order": 3, "absent": "omit", "required": false},
+        {"name": "brain_overlay", "type": "Compound", "order": 4, "absent": "fail", "required": true}
       ]
     },
     {

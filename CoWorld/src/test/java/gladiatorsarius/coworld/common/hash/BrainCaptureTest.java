@@ -1,0 +1,162 @@
+package gladiatorsarius.coworld.common.hash;
+
+import net.minecraft.SharedConstants;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.Brain;
+import net.minecraft.world.entity.ai.memory.MemoryMap;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.sensing.DummySensor;
+import net.minecraft.world.entity.ai.sensing.Sensor;
+import net.minecraft.world.entity.ai.sensing.SensorType;
+import net.minecraft.world.entity.schedule.Activity;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Field;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class BrainCaptureTest {
+	@BeforeAll
+	static void bootstrapRegistries() throws AdapterAccessor.Mismatch {
+		SharedConstants.tryDetectVersion();
+		Bootstrap.bootStrap();
+		BrainCapture.verify();
+	}
+
+	@Test
+	void vanillaBrainRoundTripLosesActiveActivities() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		source.getActiveActivities().add(Activity.WORK);
+
+		assertNotEquals(source.getActiveActivities(), vanillaRoundTrip(source).getActiveActivities());
+	}
+
+	@Test
+	void vanillaBrainRoundTripLosesScheduleUpdateTime() throws ReflectiveOperationException {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		Field schedule = field(Brain.class, "lastScheduleUpdate");
+		schedule.setLong(source, 123L);
+
+		assertNotEquals(123L, schedule.getLong(vanillaRoundTrip(source)));
+	}
+
+	@Test
+	void vanillaBrainRoundTripLosesSensorCountdown() throws ReflectiveOperationException {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		Field countdown = field(Sensor.class, "timeToTick");
+		countdown.setLong(sensor(source), 17L);
+
+		assertNotEquals(17L, countdown.getLong(sensor(vanillaRoundTrip(source))));
+	}
+
+	@Test
+	void vanillaBrainRoundTripLosesAttackCooldownMemory() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		source.setMemory(MemoryModuleType.ATTACK_COOLING_DOWN, true);
+
+		assertEquals(false, vanillaRoundTrip(source).hasMemoryValue(MemoryModuleType.ATTACK_COOLING_DOWN));
+	}
+
+	@Test
+	void declinesBrainWithUnmappedLiveMemory() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		source.setMemory(MemoryModuleType.ATTACK_COOLING_DOWN, true);
+
+		assertThrows(IllegalStateException.class, () -> BrainCapture.capture(source));
+	}
+
+	@Test
+	void restoresActiveActivities() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		source.getActiveActivities().add(Activity.WORK);
+		TestBrain restored = vanillaRoundTrip(source);
+
+		restoreOverlay(source, restored);
+
+		assertEquals(source.getActiveActivities(), restored.getActiveActivities());
+	}
+
+	@Test
+	void restoresScheduleUpdateTime() throws ReflectiveOperationException {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		Field schedule = field(Brain.class, "lastScheduleUpdate");
+		schedule.setLong(source, 123L);
+		TestBrain restored = vanillaRoundTrip(source);
+
+		restoreOverlay(source, restored);
+
+		assertEquals(123L, schedule.getLong(restored));
+	}
+
+	@Test
+	void restoresSensorCountdown() throws ReflectiveOperationException {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		Field countdown = field(Sensor.class, "timeToTick");
+		countdown.setLong(sensor(source), 17L);
+		TestBrain restored = vanillaRoundTrip(source);
+
+		restoreOverlay(source, restored);
+
+		assertEquals(17L, countdown.getLong(sensor(restored)));
+	}
+
+	@Test
+	void rejectsUnregisteredSensorInsteadOfUsingRegistryDefault() {
+		TestBrain brain = new TestBrain(MemoryMap.EMPTY, new SensorType<>(DummySensor::new));
+
+		assertThrows(IllegalStateException.class, () -> BrainCapture.capture(brain));
+	}
+
+	@Test
+	void rejectsMalformedSensorCountdownBeforeChangingActivities() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		source.getActiveActivities().add(Activity.WORK);
+		TestBrain restored = vanillaRoundTrip(source);
+		CompoundTag data = BrainCapture.capture(source);
+		var activities = Set.copyOf(restored.getActiveActivities());
+		data.put("sensors", new CompoundTag());
+
+		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(restored, data));
+		assertEquals(activities, restored.getActiveActivities());
+	}
+
+	private static TestBrain vanillaRoundTrip(TestBrain source) {
+		var encoded = Brain.Packed.CODEC.encodeStart(NbtOps.INSTANCE, source.pack()).getOrThrow();
+		return new TestBrain(Brain.Packed.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow().memories());
+	}
+
+	private static void restoreOverlay(TestBrain source, TestBrain restored) {
+		CompoundTag data = BrainCapture.capture(source);
+		BrainCapture.prepare(restored, data).run();
+	}
+
+	private static Object sensor(TestBrain brain) throws ReflectiveOperationException {
+		return ((Map<?, ?>) field(Brain.class, "sensors").get(brain)).get(SensorType.DUMMY);
+	}
+
+	private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
+		Field field = owner.getDeclaredField(name);
+		field.setAccessible(true);
+		return field;
+	}
+
+	private static final class TestBrain extends Brain<LivingEntity> {
+		TestBrain(MemoryMap memories) {
+			this(memories, SensorType.DUMMY);
+		}
+
+		TestBrain(MemoryMap memories, SensorType<DummySensor> sensor) {
+			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN), List.of(sensor), List.of(), memories, RandomSource.create(0));
+		}
+	}
+}

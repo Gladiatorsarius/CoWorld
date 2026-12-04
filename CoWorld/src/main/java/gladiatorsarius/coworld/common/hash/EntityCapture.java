@@ -52,6 +52,7 @@ public final class EntityCapture {
 	public static synchronized void verify() throws AdapterAccessor.Mismatch {
 		if (verified) return;
 		GoalCoverage.verifySelectors();
+		BrainCapture.verify();
 		firstTick = AdapterAccessor.field(SITE, Entity.class, "firstTick", boolean.class);
 		mobTarget = AdapterAccessor.field(GoalCoverage.SITE, Mob.class, "target", LivingEntity.class);
 		creeperSwell = AdapterAccessor.field(SITE, Creeper.class, "swell", int.class);
@@ -93,6 +94,7 @@ public final class EntityCapture {
 			writeMobTarget(data, target == null ? null : target.getUUID());
 			writeNavigationSpeed(data, (double) speedModifier.get(mob.getNavigation()));
 			GoalCoverage.captureSelectors(mob, data);
+			data.put("brain_overlay", BrainCapture.capture(mob.getBrain()));
 		}
 		if (entity instanceof Creeper creeper) {
 			writeCreeperSwelling(data, new CreeperSwelling((int) creeperOldSwell.get(creeper),
@@ -230,6 +232,8 @@ public final class EntityCapture {
 		PathNavigation navigation = entity instanceof Mob mob ? mob.getNavigation() : null;
 		double speed = navigation == null ? 0.0 : readNavigationSpeed(data);
 		Runnable restoreSelectors = entity instanceof Mob mob ? GoalCoverage.prepareSelectors(mob, data, lookup) : null;
+		Runnable restoreBrain = entity instanceof Mob mob ? BrainCapture.prepare(mob.getBrain(),
+			data.getCompound("brain_overlay").orElseThrow(() -> missing("brain_overlay"))) : null;
 		LivingEntity target = entity instanceof Mob ? resolveMobTarget(data, lookup) : null;
 		CreeperSwelling swelling = entity instanceof Creeper ? readCreeperSwelling(data) : null;
 		RngCapture.restore(entity.getRandom(), overlay.random());
@@ -245,6 +249,7 @@ public final class EntityCapture {
 		if (restoreSelectors != null) {
 			mobTarget.set(entity, target);
 			restoreSelectors.run();
+			restoreBrain.run();
 			navigation.setSpeedModifier(speed);
 		}
 		if (entity instanceof Creeper creeper) {
