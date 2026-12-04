@@ -22,7 +22,9 @@
         {"name": "last_schedule_update", "type": "Long", "order": 1, "absent": "fail", "required": true},
         {"name": "sensors", "type": "Compound", "order": 2, "absent": "fail", "required": true},
         {"name": "attack_cooling_down", "type": "Compound", "order": 3, "absent": "omit", "required": false},
-        {"name": "cant_reach_walk_target_since", "type": "Compound", "order": 4, "absent": "omit", "required": false}
+        {"name": "cant_reach_walk_target_since", "type": "Compound", "order": 4, "absent": "omit", "required": false},
+        {"name": "look_target", "type": "Compound", "order": 5, "absent": "omit", "required": false},
+        {"name": "walk_target", "type": "Compound", "order": 6, "absent": "omit", "required": false}
       ]
     },
     {

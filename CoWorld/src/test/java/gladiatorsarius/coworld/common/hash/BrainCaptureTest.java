@@ -105,6 +105,34 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void restoresPreciseBlockLookTarget() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		var position = new net.minecraft.world.phys.Vec3(-1.25, 3.125, 9.875);
+		source.setMemory(MemoryModuleType.LOOK_TARGET, new net.minecraft.world.entity.ai.behavior.BlockPosTracker(position));
+		TestBrain restored = vanillaRoundTrip(source);
+
+		restoreOverlay(source, restored);
+
+		assertEquals(position, restored.getMemory(MemoryModuleType.LOOK_TARGET).orElseThrow().currentPosition());
+	}
+
+	@Test
+	void restoresBlockWalkTargetParameters() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		var position = new net.minecraft.world.phys.Vec3(-1.25, 3.125, 9.875);
+		source.setMemory(MemoryModuleType.WALK_TARGET, new net.minecraft.world.entity.ai.memory.WalkTarget(
+			new net.minecraft.world.entity.ai.behavior.BlockPosTracker(position), 0.75F, 4));
+		TestBrain restored = vanillaRoundTrip(source);
+
+		restoreOverlay(source, restored);
+
+		var walk = restored.getMemory(MemoryModuleType.WALK_TARGET).orElseThrow();
+		assertEquals(position, walk.getTarget().currentPosition());
+		assertEquals(0.75F, walk.getSpeedModifier());
+		assertEquals(4, walk.getCloseEnoughDist());
+	}
+
+	@Test
 	void declinesBrainWithUnmappedLiveMemory() {
 		TestBrain source = new TestBrain(MemoryMap.EMPTY);
 		source.setMemory(MemoryModuleType.PATH, new net.minecraft.world.level.pathfinder.Path(
@@ -194,7 +222,7 @@ class BrainCaptureTest {
 		}
 
 		TestBrain(MemoryMap memories, SensorType<DummySensor> sensor) {
-			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH), List.of(sensor), List.of(), memories, RandomSource.create(0));
+			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH, MemoryModuleType.LOOK_TARGET, MemoryModuleType.WALK_TARGET), List.of(sensor), List.of(), memories, RandomSource.create(0));
 		}
 	}
 }

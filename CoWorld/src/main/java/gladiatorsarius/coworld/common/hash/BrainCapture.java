@@ -4,24 +4,34 @@ import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.FloatTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.ai.Brain;
+import net.minecraft.world.entity.ai.behavior.BlockPosTracker;
+import net.minecraft.world.entity.ai.behavior.PositionTracker;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
+import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.ai.sensing.Sensor;
 import net.minecraft.world.entity.ai.sensing.SensorType;
 import net.minecraft.world.entity.schedule.Activity;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_COOLING_DOWN;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE;
+import static net.minecraft.world.entity.ai.memory.MemoryModuleType.LOOK_TARGET;
+import static net.minecraft.world.entity.ai.memory.MemoryModuleType.WALK_TARGET;
 
 final class BrainCapture {
 	private static FieldAccessor schedule;
@@ -30,6 +40,9 @@ final class BrainCapture {
 
 	private static final String ATTACK_COOLDOWN = "attack_cooling_down";
 	private static final String CANT_REACH_SINCE = "cant_reach_walk_target_since";
+	private static final String LOOK = "look_target";
+	private static final String WALK = "walk_target";
+	private static final Set<String> OPTIONAL_MEMORIES = Set.of(ATTACK_COOLDOWN, CANT_REACH_SINCE, LOOK, WALK);
 
 	private record LiveMemories(CompoundTag data) implements Brain.Visitor {
 		@Override
@@ -47,6 +60,11 @@ final class BrainCapture {
 				write(ATTACK_COOLDOWN, ByteTag.valueOf((boolean) value), timeToLive);
 			} else if (type == CANT_REACH_WALK_TARGET_SINCE) {
 				write(CANT_REACH_SINCE, LongTag.valueOf((long) value), timeToLive);
+			} else if (type == LOOK_TARGET) {
+				write(LOOK, captureBlockTarget((PositionTracker) value), timeToLive);
+			} else if (type == WALK_TARGET) {
+				WalkTarget walk = (WalkTarget) value;
+				write(WALK, captureWalkTarget(walk), timeToLive);
 			} else if (!type.canSerialize()) {
 				throw new IllegalStateException("unmapped live brain memory");
 			}
@@ -90,7 +108,10 @@ final class BrainCapture {
 	}
 
 	static Runnable prepare(Brain<?> brain, CompoundTag data) {
-		int memoryCount = (data.contains(ATTACK_COOLDOWN) ? 1 : 0) + (data.contains(CANT_REACH_SINCE) ? 1 : 0);
+		int memoryCount = 0;
+		for (String key : OPTIONAL_MEMORIES) {
+			if (data.contains(key)) memoryCount++;
+		}
 		if (data.size() != 3 + memoryCount || !(data.get("active_activities") instanceof ListTag activities)
 			|| !(data.get("last_schedule_update") instanceof LongTag tick)
 			|| !(data.get("sensors") instanceof CompoundTag timings)) throw invalid();
@@ -122,14 +143,61 @@ final class BrainCapture {
 		Long unreachableSince = readUnreachableSince(unreachable);
 		long cooldownTtl = memoryTtl(cooldown);
 		long unreachableTtl = memoryTtl(unreachable);
+		CompoundTag look = readMemory(brain, data, LOOK, LOOK_TARGET);
+		CompoundTag walk = readMemory(brain, data, WALK, WALK_TARGET);
+		PositionTracker lookTarget = look == null ? null : readBlockTarget(look.get("value"), 3);
+		WalkTarget walkTarget = walk == null ? null : readWalkTarget(walk.get("value"));
+		long lookTtl = memoryTtl(look);
+		long walkTtl = memoryTtl(walk);
 		return () -> {
 			restoreMemory(brain, ATTACK_COOLING_DOWN, coolingDown, cooldownTtl);
 			restoreMemory(brain, CANT_REACH_WALK_TARGET_SINCE, unreachableSince, unreachableTtl);
+			restoreMemory(brain, LOOK_TARGET, lookTarget, lookTtl);
+			restoreMemory(brain, WALK_TARGET, walkTarget, walkTtl);
 			brain.getActiveActivities().clear();
 			brain.getActiveActivities().addAll(active);
 			schedule.set(brain, tick.value());
 			restored.forEach(countdown::set);
 		};
+	}
+
+	@SuppressWarnings("removal") // The tag factories fold negative zero.
+	private static CompoundTag captureBlockTarget(PositionTracker tracker) {
+		if (tracker.getClass() != BlockPosTracker.class) {
+			throw new IllegalStateException("unmapped brain position tracker");
+		}
+		Vec3 pos = tracker.currentPosition();
+		if (!Double.isFinite(pos.x()) || !Double.isFinite(pos.y()) || !Double.isFinite(pos.z())) throw invalid();
+		CompoundTag target = new CompoundTag();
+		target.put("x", new DoubleTag(pos.x()));
+		target.put("y", new DoubleTag(pos.y()));
+		target.put("z", new DoubleTag(pos.z()));
+		return target;
+	}
+
+	@SuppressWarnings("removal") // The tag factory folds negative zero.
+	private static CompoundTag captureWalkTarget(WalkTarget walk) {
+		if (!Float.isFinite(walk.getSpeedModifier())) throw invalid();
+		CompoundTag target = captureBlockTarget(walk.getTarget());
+		target.put("speed", new FloatTag(walk.getSpeedModifier()));
+		target.putInt("close_enough_dist", walk.getCloseEnoughDist());
+		return target;
+	}
+
+	private static BlockPosTracker readBlockTarget(Tag value, int fieldCount) {
+		if (!(value instanceof CompoundTag target) || target.size() != fieldCount
+			|| !(target.get("x") instanceof DoubleTag x) || !Double.isFinite(x.value())
+			|| !(target.get("y") instanceof DoubleTag y) || !Double.isFinite(y.value())
+			|| !(target.get("z") instanceof DoubleTag z) || !Double.isFinite(z.value())) throw invalid();
+		return new BlockPosTracker(new Vec3(x.value(), y.value(), z.value()));
+	}
+
+	private static WalkTarget readWalkTarget(Tag value) {
+		BlockPosTracker position = readBlockTarget(value, 5);
+		CompoundTag target = (CompoundTag) value;
+		if (!(target.get("speed") instanceof FloatTag speed) || !Float.isFinite(speed.value())
+			|| !(target.get("close_enough_dist") instanceof IntTag distance)) throw invalid();
+		return new WalkTarget(position, speed.value(), distance.value());
 	}
 
 	private static CompoundTag readMemory(Brain<?> brain, CompoundTag data, String key, MemoryModuleType<?> type) {
