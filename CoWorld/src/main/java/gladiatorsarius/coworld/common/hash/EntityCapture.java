@@ -2,8 +2,11 @@ package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.nbt.ByteArrayTag;
+import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.FloatTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
@@ -127,11 +130,12 @@ public final class EntityCapture {
 		writer.end();
 	}
 
+	@SuppressWarnings("removal") // FloatTag.valueOf folds negative zero.
 	static void writeOverlay(CompoundTag data, Overlay overlay) {
 		data.putInt("tick_count", overlay.tickCount());
-		data.putFloat("x_rot_o", overlay.xRotO());
-		data.putFloat("y_rot_o", overlay.yRotO());
-		data.putFloat("move_dist", overlay.moveDist());
+		data.put("x_rot_o", new FloatTag(overlay.xRotO()));
+		data.put("y_rot_o", new FloatTag(overlay.yRotO()));
+		data.put("move_dist", new FloatTag(overlay.moveDist()));
 		data.putBoolean("horizontal_collision", overlay.horizontalCollision());
 		data.putBoolean("vertical_collision", overlay.verticalCollision());
 		data.putBoolean("vertical_collision_below", overlay.verticalCollisionBelow());
@@ -143,19 +147,25 @@ public final class EntityCapture {
 	}
 
 	static Overlay readOverlay(CompoundTag data) {
-		return new Overlay(
-			data.getInt("tick_count").orElseThrow(() -> missing("tick_count")),
-			data.getFloat("x_rot_o").orElseThrow(() -> missing("x_rot_o")),
-			data.getFloat("y_rot_o").orElseThrow(() -> missing("y_rot_o")),
-			data.getFloat("move_dist").orElseThrow(() -> missing("move_dist")),
-			data.getBoolean("horizontal_collision").orElseThrow(() -> missing("horizontal_collision")),
-			data.getBoolean("vertical_collision").orElseThrow(() -> missing("vertical_collision")),
-			data.getBoolean("vertical_collision_below")
-				.orElseThrow(() -> missing("vertical_collision_below")),
-			data.getBoolean("minor_horizontal_collision")
-				.orElseThrow(() -> missing("minor_horizontal_collision")),
-			data.getBoolean("first_tick").orElseThrow(() -> missing("first_tick")),
+		if (!(data.get("tick_count") instanceof IntTag tickCount)) throw missing("tick_count");
+		return new Overlay(tickCount.value(),
+			readFloat(data, "x_rot_o"), readFloat(data, "y_rot_o"), readFloat(data, "move_dist"),
+			readFlag(data, "horizontal_collision"), readFlag(data, "vertical_collision"),
+			readFlag(data, "vertical_collision_below"), readFlag(data, "minor_horizontal_collision"),
+			readFlag(data, "first_tick"),
 			RngCapture.State.read(data.getCompound("random").orElseThrow(() -> missing("random"))));
+	}
+
+	private static float readFloat(CompoundTag data, String key) {
+		if (data.get(key) instanceof FloatTag value) return value.value();
+		throw missing(key);
+	}
+
+	private static boolean readFlag(CompoundTag data, String key) {
+		if (data.get(key) instanceof ByteTag value && (value.value() == 0 || value.value() == 1)) {
+			return value.value() == 1;
+		}
+		throw missing(key);
 	}
 
 	static void restoreOverlay(CompoundTag data, Entity entity) {

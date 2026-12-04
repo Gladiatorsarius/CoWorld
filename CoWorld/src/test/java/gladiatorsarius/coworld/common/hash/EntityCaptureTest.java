@@ -139,4 +139,34 @@ class EntityCaptureTest {
 
 		assertThrows(IllegalStateException.class, () -> EntityCapture.readOverlay(data));
 	}
+	@Test
+	void rejectsCoercedEntityTickCount() {
+		CompoundTag data = data();
+		EntityCapture.writeOverlay(data, overlay());
+		data.putLong("tick_count", 42);
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readOverlay(data));
+	}
+
+	@Test
+	void rejectsInvalidEntityCollisionFlag() {
+		CompoundTag data = data();
+		EntityCapture.writeOverlay(data, overlay());
+		data.putByte("horizontal_collision", (byte) 2);
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readOverlay(data));
+	}
+
+	@Test
+	void preservesSignedZeroInEntityRotationOverlay() {
+		CompoundTag data = data();
+		var state = new EntityCapture.Overlay(42, -0.0F, 0.25F, 3.5F,
+			true, false, true, false, true, overlay().random());
+
+		EntityCapture.writeOverlay(data, state);
+
+		assertEquals(Float.floatToRawIntBits(-0.0F),
+			Float.floatToRawIntBits(EntityCapture.readOverlay(data).xRotO()));
+	}
+
 }
