@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.ticks.LevelChunkTicks;
 import net.minecraft.world.ticks.SavedTick;
 import net.minecraft.world.ticks.ScheduledTick;
@@ -70,7 +71,7 @@ class ScheduledTickCaptureTest {
 		ScheduledTick<String> first = tick(5, TickPriority.NORMAL, 2);
 		ScheduledTick<String> second = new ScheduledTick<>(first.type(), first.pos().east(),
 			5, TickPriority.NORMAL, 9);
-		LevelChunkTicks<String> restored = ScheduledTickCapture.restore(List.of(second, first));
+		LevelChunkTicks<String> restored = ScheduledTickCapture.restore(new ChunkPos(0, 0), List.of(second, first));
 
 		assertEquals(List.of(first, second), List.of(restored.poll(), restored.poll()));
 	}
@@ -78,7 +79,7 @@ class ScheduledTickCaptureTest {
 	@Test
 	void restoresDuplicateGuard() {
 		ScheduledTick<String> original = tick(5, TickPriority.NORMAL, 2);
-		LevelChunkTicks<String> restored = ScheduledTickCapture.restore(List.of(original));
+		LevelChunkTicks<String> restored = ScheduledTickCapture.restore(new ChunkPos(0, 0), List.of(original));
 
 		restored.schedule(tick(6, TickPriority.HIGH, 8));
 
@@ -90,7 +91,15 @@ class ScheduledTickCaptureTest {
 		List<ScheduledTick<String>> ticks = List.of(
 			tick(5, TickPriority.NORMAL, 2), tick(6, TickPriority.HIGH, 8));
 
-		assertThrows(IllegalArgumentException.class, () -> ScheduledTickCapture.restore(ticks));
+		assertThrows(IllegalArgumentException.class, () -> ScheduledTickCapture.restore(new ChunkPos(0, 0), ticks));
+	}
+
+	@Test
+	void rejectsScheduledTickOutsideDestinationChunk() {
+		ScheduledTick<String> tick = tick(5, TickPriority.NORMAL, 2);
+
+		assertThrows(IllegalArgumentException.class, () ->
+			ScheduledTickCapture.restore(new ChunkPos(-1, 0), List.of(tick)));
 	}
 
 }

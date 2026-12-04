@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.Fluid;
@@ -47,9 +48,12 @@ public final class ScheduledTickCapture {
 			ScheduledTickCapture::fluidId, writer);
 	}
 
-	public static <T> LevelChunkTicks<T> restore(List<ScheduledTick<T>> snapshot) {
+	public static <T> LevelChunkTicks<T> restore(ChunkPos chunk, List<ScheduledTick<T>> snapshot) {
 		LevelChunkTicks<T> restored = new LevelChunkTicks<>();
 		for (ScheduledTick<T> tick : snapshot) {
+			if (!BlockEventCapture.inChunk(tick.pos(), chunk.x(), chunk.z())) {
+				throw new IllegalArgumentException("scheduled tick outside destination chunk");
+			}
 			if (restored.hasScheduledTick(tick.pos(), tick.type())) {
 				throw new IllegalArgumentException("duplicate scheduled tick");
 			}
