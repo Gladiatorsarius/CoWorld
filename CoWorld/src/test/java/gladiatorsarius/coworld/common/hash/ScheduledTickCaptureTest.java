@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.ticks.LevelChunkTicks;
 import net.minecraft.world.ticks.SavedTick;
@@ -100,6 +102,37 @@ class ScheduledTickCaptureTest {
 
 		assertThrows(IllegalArgumentException.class, () ->
 			ScheduledTickCapture.restore(new ChunkPos(-1, 0), List.of(tick)));
+	}
+
+	@Test
+	void decodesScheduledTickWithoutLosingAbsoluteOrder() {
+		ListTag snapshot = new ListTag();
+		snapshot.add(savedSnapshotTick(TickPriority.HIGH.getValue()));
+
+		var restored = ScheduledTickCapture.restore(new ChunkPos(0, 0), snapshot, id -> id.toString());
+
+		assertEquals(tick(80L, TickPriority.HIGH, Long.MAX_VALUE - 1), restored.poll());
+	}
+
+	@Test
+	void rejectsUnknownScheduledTickPriority() {
+		ListTag snapshot = new ListTag();
+		snapshot.add(savedSnapshotTick(100));
+
+		assertThrows(IllegalArgumentException.class, () ->
+			ScheduledTickCapture.restore(new ChunkPos(0, 0), snapshot, id -> id.toString()));
+	}
+
+	private static CompoundTag savedSnapshotTick(int priority) {
+		CompoundTag tick = new CompoundTag();
+		tick.putString("target", "minecraft:stone");
+		tick.putInt("x", 1);
+		tick.putInt("y", -2);
+		tick.putInt("z", 3);
+		tick.putLong("due_tick", 80L);
+		tick.putInt("priority", priority);
+		tick.putLong("order", Long.MAX_VALUE - 1);
+		return tick;
 	}
 
 }

@@ -3,6 +3,13 @@ package gladiatorsarius.coworld.common.hash;
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.LongTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
@@ -11,6 +18,7 @@ import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.ticks.LevelChunkTicks;
 import net.minecraft.world.ticks.SavedTick;
 import net.minecraft.world.ticks.ScheduledTick;
+import net.minecraft.world.ticks.TickPriority;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -48,18 +56,57 @@ public final class ScheduledTickCapture {
 			ScheduledTickCapture::fluidId, writer);
 	}
 
-	public static <T> LevelChunkTicks<T> restore(ChunkPos chunk, List<ScheduledTick<T>> snapshot) {
+	public static LevelChunkTicks<Block> restoreBlockTicks(ChunkPos chunk, ListTag snapshot) {
+		return restore(chunk, snapshot, id -> BuiltInRegistries.BLOCK.getOptional(id).orElse(null));
+	}
+
+	public static LevelChunkTicks<Fluid> restoreFluidTicks(ChunkPos chunk, ListTag snapshot) {
+		return restore(chunk, snapshot, id -> BuiltInRegistries.FLUID.getOptional(id).orElse(null));
+	}
+
+	static <T> LevelChunkTicks<T> restore(ChunkPos chunk, ListTag snapshot, Function<Identifier, T> resolve) {
 		LevelChunkTicks<T> restored = new LevelChunkTicks<>();
-		for (ScheduledTick<T> tick : snapshot) {
-			if (!BlockEventCapture.inChunk(tick.pos(), chunk.x(), chunk.z())) {
-				throw new IllegalArgumentException("scheduled tick outside destination chunk");
+		for (Tag node : snapshot) {
+			if (!(node instanceof CompoundTag tag) || tag.size() != 7
+				|| !(tag.get("target") instanceof StringTag id)
+				|| !(tag.get("x") instanceof IntTag x)
+				|| !(tag.get("y") instanceof IntTag y)
+				|| !(tag.get("z") instanceof IntTag z)
+				|| !(tag.get("due_tick") instanceof LongTag due)
+				|| !(tag.get("priority") instanceof IntTag priority)
+				|| !(tag.get("order") instanceof LongTag order)) {
+				throw new IllegalArgumentException("invalid scheduled tick fields");
 			}
-			if (restored.hasScheduledTick(tick.pos(), tick.type())) {
-				throw new IllegalArgumentException("duplicate scheduled tick");
+			Identifier target = Identifier.tryParse(id.value());
+			if (target == null || !target.toString().equals(id.value())) {
+				throw new IllegalArgumentException("invalid scheduled tick target");
 			}
-			restored.schedule(tick);
+			T type = resolve.apply(target);
+			if (type == null) throw new IllegalArgumentException("unknown scheduled tick target");
+			TickPriority resolvedPriority = TickPriority.byValue(priority.value());
+			if (resolvedPriority.getValue() != priority.value()) {
+				throw new IllegalArgumentException("invalid scheduled tick priority");
+			}
+			schedule(chunk, restored, new ScheduledTick<>(type, new BlockPos(x.value(), y.value(), z.value()),
+				due.value(), resolvedPriority, order.value()));
 		}
 		return restored;
+	}
+
+	public static <T> LevelChunkTicks<T> restore(ChunkPos chunk, List<ScheduledTick<T>> snapshot) {
+		LevelChunkTicks<T> restored = new LevelChunkTicks<>();
+		for (ScheduledTick<T> tick : snapshot) schedule(chunk, restored, tick);
+		return restored;
+	}
+
+	private static <T> void schedule(ChunkPos chunk, LevelChunkTicks<T> restored, ScheduledTick<T> tick) {
+		if (!BlockEventCapture.inChunk(tick.pos(), chunk.x(), chunk.z())) {
+			throw new IllegalArgumentException("scheduled tick outside destination chunk");
+		}
+		if (restored.hasScheduledTick(tick.pos(), tick.type())) {
+			throw new IllegalArgumentException("duplicate scheduled tick");
+		}
+		restored.schedule(tick);
 	}
 
 	@SuppressWarnings("unchecked")

@@ -85,7 +85,7 @@ Consequences:
 - `due_tick`: `triggerTick` as an absolute game time.
 - `order`: `subTickOrder`, preserved exactly.
 - Source order: convert `pendingTicks` to `ScheduledTick` exactly as `LevelChunkTicks.unpack` does (`due_tick = captureTick + delay`, `order = -pendingTicks.size() + index`), then merge with `tickQueue` and sort by `(triggerTick, priority, subTickOrder)`. `tickQueue` is a `PriorityQueue`, so raw iteration is heap order, not execution order. Sort with a comparator equivalent to `ScheduledTick.DRAIN_ORDER` before emitting.
-- On restore, rebuild `LevelChunkTicks` and reinsert each tick with its captured `order`. Use `LevelChunkTicks.schedule` on a fresh container. Do not route through `unpack`, which would overwrite order. Reject duplicates and ticks outside the destination chunk before installing the container.
+- On restore, rebuild `LevelChunkTicks` and reinsert each tick with its captured `order`. Decode the exact field types, resolve target IDs through the block or fluid registry, and reject unknown priorities before returning the new container. Use `LevelChunkTicks.schedule` on a fresh container. Do not route through `unpack`, which would overwrite order. Reject duplicates and ticks outside the destination chunk before installing the container.
 - Rebuild the per-position duplicate guard (`ticksPerPosition`) from the restored ticks; do not capture it separately.
 
 ## Accessors and mixins
