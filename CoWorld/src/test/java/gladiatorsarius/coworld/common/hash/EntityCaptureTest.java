@@ -35,6 +35,70 @@ class EntityCaptureTest {
 	}
 
 	@Test
+	void rejectsWrongNavigationTimeoutTagBeforePreparingRestore() throws AdapterAccessor.Mismatch {
+		NavigationCapture.verify();
+		CompoundTag snapshot = navigationRuntime();
+		snapshot.putInt("timeout_timer", 133);
+
+		assertThrows(IllegalStateException.class, () -> NavigationCapture.prepare(snapshot,
+			net.minecraft.world.entity.ai.navigation.PathNavigation.class));
+	}
+
+	@Test
+	void decodesNavigationTimeoutWithoutChangingItsRawValue() throws AdapterAccessor.Mismatch {
+		NavigationCapture.verify();
+
+		assertEquals(133L, NavigationCapture.decode(navigationRuntime(),
+			net.minecraft.world.entity.ai.navigation.PathNavigation.class).get("timeout_timer"));
+	}
+
+	@Test
+	void decodesGroundNavigationSunAvoidance() throws AdapterAccessor.Mismatch {
+		NavigationCapture.verify();
+		CompoundTag snapshot = navigationRuntime();
+		snapshot.putBoolean("avoid_sun", true);
+		snapshot.putBoolean("can_path_to_targets_below_surface", false);
+
+		assertEquals(true, NavigationCapture.decode(snapshot,
+			net.minecraft.world.entity.ai.navigation.GroundPathNavigation.class).get("avoid_sun"));
+	}
+
+	@Test
+	void decodesWallClimberFallbackTarget() throws AdapterAccessor.Mismatch {
+		NavigationCapture.verify();
+		CompoundTag snapshot = navigationRuntime();
+		snapshot.putBoolean("avoid_sun", false);
+		snapshot.putBoolean("can_path_to_targets_below_surface", false);
+		snapshot.putIntArray("wall_climb_target", new int[]{1, 2, 3});
+
+		assertEquals(new net.minecraft.core.BlockPos(1, 2, 3), NavigationCapture.decode(snapshot,
+			net.minecraft.world.entity.ai.navigation.WallClimberNavigation.class).get("wall_climb_target"));
+	}
+
+	private static CompoundTag navigationRuntime() {
+		CompoundTag snapshot = new CompoundTag();
+		snapshot.putInt("tick", 77);
+		snapshot.putInt("last_stuck_check", 61);
+		ListTag stuck = new ListTag();
+		stuck.add(net.minecraft.nbt.DoubleTag.valueOf(1.5));
+		stuck.add(net.minecraft.nbt.DoubleTag.valueOf(2.5));
+		stuck.add(net.minecraft.nbt.DoubleTag.valueOf(3.5));
+		snapshot.put("last_stuck_check_pos", stuck);
+		snapshot.putIntArray("timeout_cached_node", new int[]{5, 6, 7});
+		snapshot.putLong("timeout_timer", 133L);
+		snapshot.putLong("last_timeout_check", 115L);
+		snapshot.putDouble("timeout_limit", 8.5);
+		snapshot.putFloat("max_distance_to_waypoint", 0.5F);
+		snapshot.putBoolean("has_delayed_recomputation", true);
+		snapshot.putLong("time_last_recompute", 92L);
+		snapshot.putInt("reach_range", 3);
+		snapshot.putBoolean("is_stuck", true);
+		snapshot.putFloat("required_path_length", 16F);
+		snapshot.putFloat("max_visited_nodes_multiplier", 1.25F);
+		return snapshot;
+	}
+
+	@Test
 	void sortsByUnsignedUuid() {
 		List<UUID> ids = new ArrayList<>(List.of(UUID_E, UUID_B, UUID_D, UUID_A, UUID_C));
 

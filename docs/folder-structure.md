@@ -30,6 +30,7 @@ common/
 │   ├── ExtraCapture.java               # extra metadata, biomes, light, heightmaps, site 2
 │   ├── GoalCoverage.java               # goal registry and ordered selector state, site 9
 │   ├── MovementBehaviorCapture.java    # movement behavior state and shared path reference, site 10
+│   ├── NavigationCapture.java          # native navigation timers and stuck state, site 10
 │   ├── PathCapture.java                # ordered vanilla path waypoints for brain memory
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ScheduledTickCapture.java       # capture and rebuild scheduled tick containers in drain order

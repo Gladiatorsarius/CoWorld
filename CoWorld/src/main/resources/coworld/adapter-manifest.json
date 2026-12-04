@@ -37,7 +37,8 @@
       "fields": [
         {"name": "speed_modifier", "type": "Double", "order": 0, "absent": "fail", "required": true},
         {"name": "path", "type": "Compound", "order": 1, "absent": "omit", "required": false},
-        {"name": "uses_brain_path", "type": "Byte", "order": 2, "absent": "omit", "required": false}
+        {"name": "uses_brain_path", "type": "Byte", "order": 2, "absent": "omit", "required": false},
+        {"name": "runtime", "type": "Compound", "order": 3, "absent": "fail", "required": true}
       ]
     },
     {

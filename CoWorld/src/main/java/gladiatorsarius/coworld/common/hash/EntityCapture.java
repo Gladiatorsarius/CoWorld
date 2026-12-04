@@ -55,6 +55,7 @@ public final class EntityCapture {
 		if (verified) return;
 		GoalCoverage.verifySelectors();
 		BrainCapture.verify();
+		NavigationCapture.verify();
 		firstTick = AdapterAccessor.field(SITE, Entity.class, "firstTick", boolean.class);
 		mobTarget = AdapterAccessor.field(GoalCoverage.SITE, Mob.class, "target", LivingEntity.class);
 		creeperSwell = AdapterAccessor.field(SITE, Creeper.class, "swell", int.class);
@@ -97,6 +98,7 @@ public final class EntityCapture {
 			writeMobTarget(data, target == null ? null : target.getUUID());
 			writeNavigationSpeed(data, (double) speedModifier.get(mob.getNavigation()));
 			writeNavigationPath(data, mob.getNavigation().getPath(), BrainCapture.currentPath(mob.getBrain()));
+			data.getCompound("navigation").orElseThrow().put("runtime", NavigationCapture.capture(mob.getNavigation()));
 			GoalCoverage.captureSelectors(mob, data);
 			data.put("brain_overlay", BrainCapture.capture(mob.getBrain()));
 		}
@@ -265,6 +267,9 @@ public final class EntityCapture {
 		BrainCapture.Prepared restoreBrain = entity instanceof Mob mob ? BrainCapture.prepare(mob.getBrain(),
 			data.getCompound("brain_overlay").orElseThrow(() -> missing("brain_overlay")), lookup) : null;
 		Path restoredPath = restoreBrain == null ? null : readNavigationPath(data, restoreBrain.path());
+		var restoreNavigation = navigation == null ? null : NavigationCapture.prepare(data.getCompound("navigation")
+			.flatMap(snapshot -> snapshot.getCompound("runtime")).orElseThrow(() -> missing("navigation.runtime")),
+			navigation.getClass());
 		LivingEntity target = entity instanceof Mob ? resolveMobTarget(data, lookup) : null;
 		CreeperSwelling swelling = entity instanceof Creeper ? readCreeperSwelling(data) : null;
 		RngCapture.restore(entity.getRandom(), overlay.random());
@@ -283,6 +288,7 @@ public final class EntityCapture {
 			restoreBrain.run();
 			navigation.setSpeedModifier(speed);
 			navigationPath.set(navigation, restoredPath);
+			restoreNavigation.accept(navigation);
 		}
 		if (entity instanceof Creeper creeper) {
 			creeperOldSwell.set(creeper, swelling.previous());
