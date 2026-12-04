@@ -151,6 +151,23 @@ class RngCaptureTest {
 		assertEquals(state, RngCapture.PartitionState.read(tag));
 	}
 
+	@ParameterizedTest
+	@ValueSource(longs = {-1L, 1L << 48})
+	void rejectsEntitySeedOutsideNativeRange(long seed) {
+		CompoundTag tag = new CompoundTag();
+		new RngCapture.State("legacy", seed, false, 0).writeTo(tag);
+
+		assertThrows(IllegalArgumentException.class, () -> RngCapture.State.read(tag));
+	}
+
+	@Test
+	void rejectsChunkPositionFieldInEntityRandomState() {
+		CompoundTag tag = new CompoundTag();
+		new RngCapture.PartitionState(new RngCapture.State("legacy", 1, false, 0), 0).writeTo(tag);
+
+		assertThrows(IllegalStateException.class, () -> RngCapture.State.read(tag));
+	}
+
 	@Test
 	void rejectsUndeclaredChunkRandomField() {
 		CompoundTag tag = new CompoundTag();

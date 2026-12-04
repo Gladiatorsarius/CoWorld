@@ -165,12 +165,16 @@ public final class RngCapture {
 		}
 	}
 
+	private static void requireNativeSeed(long seed) {
+		if (seed < 0 || seed >= (1L << 48)) {
+			throw new IllegalArgumentException("random seed outside 48-bit range");
+		}
+	}
+
 	/** The complete random root, with the position stream kept out of entity RNG overlays. */
 	public record PartitionState(State draws, int positionState) {
 		public PartitionState {
-			if (draws.seed() < 0 || draws.seed() >= (1L << 48)) {
-				throw new IllegalArgumentException("partition seed outside 48-bit range");
-			}
+			requireNativeSeed(draws.seed());
 		}
 
 		public Partition restore() {
@@ -184,7 +188,7 @@ public final class RngCapture {
 			if (tag.size() != 5 || !(tag.get("position_state") instanceof IntTag position)) {
 				throw new IllegalStateException("invalid random position state");
 			}
-			return new PartitionState(State.read(tag), position.value());
+			return new PartitionState(State.readFields(tag), position.value());
 		}
 
 		/** Writes the in-memory snapshot tree. Format-1 encoding preserves raw IEEE-754 bits. */
@@ -225,6 +229,13 @@ public final class RngCapture {
 		}
 
 		public static State read(CompoundTag tag) {
+			if (tag.size() != 4) throw invalid("field count");
+			State state = readFields(tag);
+			requireNativeSeed(state.seed());
+			return state;
+		}
+
+		private static State readFields(CompoundTag tag) {
 			if (!(tag.get("have_next_next_gaussian") instanceof ByteTag flag)
 				|| (flag.value() != 0 && flag.value() != 1)) {
 				throw new IllegalStateException("invalid gaussian flag");
