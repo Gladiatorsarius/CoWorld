@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import gladiatorsarius.coworld.common.log.CoWorldLog;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
@@ -21,10 +22,13 @@ import net.minecraft.world.entity.ai.goal.RandomSwimmingGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
+import net.minecraft.world.entity.monster.Silverfish;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +37,7 @@ import java.util.Set;
 /** Validates the manifest's goal registry against the pinned artifact at startup. */
 final class GoalCoverage {
 	static final int SITE = 9;
+	private static final String SILVERFISH_MERGE = Silverfish.class.getName() + "$SilverfishMergeWithStoneGoal";
 	private static FieldAccessor goals;
 	private static FieldAccessor targets;
 	private static FieldAccessor running;
@@ -55,7 +60,7 @@ final class GoalCoverage {
 			field(RandomStrollGoal.class, "wantedZ", double.class, "wanted_z"),
 			field(RandomStrollGoal.class, "interval", int.class, "interval"),
 			field(RandomStrollGoal.class, "forceTrigger", boolean.class, "force_trigger"));
-		overlays = Map.of(
+		Map<String, List<GoalField>> mappings = new HashMap<>(Map.of(
 			RandomLookAroundGoal.class.getName(), List.of(
 				field(RandomLookAroundGoal.class, "relX", double.class, "relative_x"),
 				field(RandomLookAroundGoal.class, "relZ", double.class, "relative_z"),
@@ -68,7 +73,15 @@ final class GoalCoverage {
 			"net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal", stroll,
 			"net.minecraft.world.entity.animal.fish.AbstractFish$FishSwimGoal", stroll,
 			"net.minecraft.world.entity.animal.parrot.Parrot$ParrotWanderGoal", stroll,
-			"net.minecraft.world.entity.animal.turtle.Turtle$TurtleRandomStrollGoal", stroll);
+			"net.minecraft.world.entity.animal.turtle.Turtle$TurtleRandomStrollGoal", stroll));
+		Class<? extends Goal> silverfish = Arrays.stream(Silverfish.class.getDeclaredClasses())
+			.filter(type -> type.getName().equals(SILVERFISH_MERGE))
+			.findFirst().orElseThrow(GoalCoverage::selectorMismatch).asSubclass(Goal.class);
+		List<GoalField> merge = new ArrayList<>(stroll);
+		merge.add(field(silverfish, "selectedDirection", Direction.class, "selected_direction"));
+		merge.add(field(silverfish, "doMerge", boolean.class, "do_merge"));
+		mappings.put(SILVERFISH_MERGE, List.copyOf(merge));
+		overlays = Map.copyOf(mappings);
 		verified = true;
 	}
 
@@ -119,7 +132,11 @@ final class GoalCoverage {
 			List<GoalField> fields = overlays.get(goal.getGoal().getClass().getName());
 			if (fields != null) {
 				CompoundTag state = new CompoundTag();
-				for (GoalField field : fields) state.put(field.key(), field.capture(goal.getGoal()));
+				for (GoalField field : fields) {
+					Tag value = field.capture(goal.getGoal());
+					if (value != null) state.put(field.key(), value);
+				}
+				validateMergeState(goal.getGoal(), state);
 				entry.put("state", state);
 			}
 			entries.add(entry);
@@ -159,8 +176,14 @@ final class GoalCoverage {
 			List<GoalField> fields = overlays.get(goal.getGoal().getClass().getName());
 			if (fields != null) {
 				CompoundTag state = entry.getCompound("state").orElseThrow(GoalCoverage::selectorMismatch);
-				if (state.size() != fields.size()) throw selectorMismatch();
-				for (GoalField field : fields) restoreStates.add(field.prepare(goal.getGoal(), state.get(field.key())));
+				validateMergeState(goal.getGoal(), state);
+				int present = 0;
+				for (GoalField field : fields) {
+					Tag value = state.get(field.key());
+					if (value != null) present++;
+					restoreStates.add(field.prepare(goal.getGoal(), value));
+				}
+				if (state.size() != present) throw selectorMismatch();
 				expected.put("state", state);
 			}
 			if (!expected.equals(entry)) throw selectorMismatch();
@@ -199,6 +222,13 @@ final class GoalCoverage {
 		};
 	}
 
+	private static void validateMergeState(Goal goal, CompoundTag state) {
+		if (goal.getClass().getName().equals(SILVERFISH_MERGE)
+			&& ByteTag.valueOf(true).equals(state.get("do_merge")) && !state.contains("selected_direction")) {
+			throw selectorMismatch();
+		}
+	}
+
 	private static GoalField field(Class<? extends Goal> owner, String member, Class<?> type, String key)
 		throws AdapterAccessor.Mismatch {
 		return new GoalField(key, type, AdapterAccessor.field(SITE, owner, member, type));
@@ -211,6 +241,11 @@ final class GoalCoverage {
 				case Double value -> new DoubleTag(value);
 				case Integer value -> IntTag.valueOf(checkedInt(value));
 				case Boolean value -> ByteTag.valueOf(value);
+				case Direction direction -> StringTag.valueOf(direction.name());
+				case null -> {
+					if (type != Direction.class) throw selectorMismatch();
+					yield null;
+				}
 				default -> throw selectorMismatch();
 			};
 		}
@@ -221,6 +256,9 @@ final class GoalCoverage {
 			else if (type == int.class && tag instanceof IntTag number) value = checkedInt(number.value());
 			else if (type == boolean.class && tag instanceof ByteTag flag
 				&& (flag.value() == 0 || flag.value() == 1)) value = flag.value() == 1;
+			else if (type == Direction.class && tag instanceof StringTag direction) {
+				value = Direction.valueOf(direction.value());
+			} else if (type == Direction.class && tag == null) value = null;
 			else throw selectorMismatch();
 			return () -> accessor.set(goal, value);
 		}

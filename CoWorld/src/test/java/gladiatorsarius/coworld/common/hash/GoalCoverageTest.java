@@ -1,12 +1,17 @@
 package gladiatorsarius.coworld.common.hash;
 
+import net.minecraft.core.Direction;
 import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.monster.Silverfish;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
 
 import java.io.StringReader;
 import java.lang.reflect.Modifier;
@@ -256,6 +261,32 @@ class GoalCoverageTest {
 
 		assertEquals(true, AdapterAccessor.field(GoalCoverage.SITE, RandomStrollGoal.class,
 			"forceTrigger", boolean.class).get(restored));
+	}
+
+	@ParameterizedTest
+	@NullSource
+	@EnumSource(value = Direction.class, names = "NORTH")
+	void restoresSilverfishMergeDirection(Direction selected) throws Exception {
+		GoalCoverage.verifySelectors();
+		Class<?> type = Class.forName(Silverfish.class.getName() + "$SilverfishMergeWithStoneGoal");
+		var constructor = type.getDeclaredConstructor(Silverfish.class);
+		constructor.setAccessible(true);
+		var direction = AdapterAccessor.field(GoalCoverage.SITE, type, "selectedDirection", Direction.class);
+		var merge = AdapterAccessor.field(GoalCoverage.SITE, type, "doMerge", boolean.class);
+		Goal source = (Goal) constructor.newInstance((Silverfish) null);
+		direction.set(source, selected);
+		merge.set(source, selected != null);
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, source);
+		Goal restored = (Goal) constructor.newInstance((Silverfish) null);
+		direction.set(restored, Direction.SOUTH);
+		GoalSelector after = new GoalSelector();
+		after.addGoal(2, restored);
+
+		GoalCoverage.restoreSelector(after, GoalCoverage.captureSelector(before));
+
+		assertEquals(selected, direction.get(restored));
+		assertEquals(selected != null, merge.get(restored));
 	}
 
 	private static GoalSelector duplicateSelector() {
