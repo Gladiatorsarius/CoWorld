@@ -4,6 +4,12 @@ import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BlockEventData;
@@ -11,6 +17,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
@@ -64,6 +71,33 @@ public final class BlockEventCapture {
 			}
 		}
 		replaceChunkEvents((Set<BlockEventData>) blockEvents.get(level), chunk, snapshot);
+	}
+
+	public static void restore(ServerLevel level, ChunkPos chunk, ListTag snapshot) {
+		restore(level, chunk, decode(snapshot, id -> BuiltInRegistries.BLOCK.getOptional(id).orElse(null)));
+	}
+
+	static List<BlockEventData> decode(ListTag snapshot, Function<Identifier, Block> resolve) {
+		List<BlockEventData> events = new ArrayList<>(snapshot.size());
+		for (Tag node : snapshot) {
+			if (!(node instanceof CompoundTag tag) || tag.size() != 6
+				|| !(tag.get("block") instanceof StringTag id)
+				|| !(tag.get("x") instanceof IntTag x)
+				|| !(tag.get("y") instanceof IntTag y)
+				|| !(tag.get("z") instanceof IntTag z)
+				|| !(tag.get("param_a") instanceof IntTag a)
+				|| !(tag.get("param_b") instanceof IntTag b)) {
+				throw new IllegalArgumentException("invalid block event fields");
+			}
+			Identifier target = Identifier.tryParse(id.value());
+			if (target == null || !target.toString().equals(id.value())) {
+				throw new IllegalArgumentException("invalid block event id");
+			}
+			Block block = resolve.apply(target);
+			if (block == null) throw new IllegalArgumentException("unknown block event block");
+			events.add(new BlockEventData(new BlockPos(x.value(), y.value(), z.value()), block, a.value(), b.value()));
+		}
+		return events;
 	}
 
 	static void replaceChunkEvents(Set<BlockEventData> queue, ChunkPos chunk, List<BlockEventData> snapshot) {

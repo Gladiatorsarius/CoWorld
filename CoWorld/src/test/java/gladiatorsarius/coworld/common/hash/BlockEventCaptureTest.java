@@ -2,6 +2,8 @@ package gladiatorsarius.coworld.common.hash;
 
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.BlockEventData;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
@@ -63,6 +65,37 @@ class BlockEventCaptureTest {
 		assertThrows(IllegalArgumentException.class, () ->
 			BlockEventCapture.replaceChunkEvents(queue, new ChunkPos(-1, 0), snapshot));
 		assertEquals(List.of(stale), List.copyOf(queue));
+	}
+
+	@Test
+	void rejectsBlockEventWithCoercedCoordinates() {
+		ListTag snapshot = new ListTag();
+		CompoundTag event = savedEvent("minecraft:chest");
+		event.putLong("x", -1);
+		snapshot.add(event);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockEventCapture.decode(snapshot, id -> {
+			throw new AssertionError("registry must not be queried for a malformed event");
+		}));
+	}
+
+	@Test
+	void rejectsUnknownBlockEventRegistryId() {
+		ListTag snapshot = new ListTag();
+		snapshot.add(savedEvent("example:missing"));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockEventCapture.decode(snapshot, id -> null));
+	}
+
+	private static CompoundTag savedEvent(String block) {
+		CompoundTag event = new CompoundTag();
+		event.putString("block", block);
+		event.putInt("x", -1);
+		event.putInt("y", 64);
+		event.putInt("z", 0);
+		event.putInt("param_a", 1);
+		event.putInt("param_b", 2);
+		return event;
 	}
 
 	private static BlockEventData event(int x, int param) {

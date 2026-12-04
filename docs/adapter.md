@@ -203,7 +203,7 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 
 - Capture only events whose position is in the transfer unit, in `blockEvents` iteration order.
 - A level that is not a `ServerLevel` has no boundary queue, so capture emits an empty list.
-- Validate that the destination reschedule queue is empty and that every restored event belongs to the destination chunk. Replace that chunk’s events in `blockEvents` with the captured events in order. Other chunks’ events retain their relative order, and the set’s deduplication semantics are preserved.
+- Decode the exact field types and resolve the block registry key before installation. Validate that the destination reschedule queue is empty and that every restored event belongs to the destination chunk. Replace that chunk’s events in `blockEvents` with the captured events in order. Other chunks’ events retain their relative order, and the set’s deduplication semantics are preserved.
 - An empty list is valid and is the common case.
 - Cross-chunk ordering is not preserved by this field. The existing [sync ordering](sync.md) and whole-set rules decide which unit runs first.
 
