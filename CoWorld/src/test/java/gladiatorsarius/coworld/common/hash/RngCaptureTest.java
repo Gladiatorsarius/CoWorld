@@ -13,6 +13,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
@@ -212,6 +216,44 @@ class RngCaptureTest {
 		var partitions = new RngCapture.Partitions();
 
 		assertThrows(IllegalStateException.class, () -> partitions.nextPosition(new ChunkPos(-1, 0), 64, 15));
+	}
+
+	@Test
+	void preservesOwnedPartitionWhenUnitReleaseFails() {
+		var partitions = new RngCapture.Partitions();
+		ChunkPos owned = new ChunkPos(-1, 0);
+		ChunkPos missing = new ChunkPos(0, 0);
+		var state = new RngCapture.PartitionState(new RngCapture.State("legacy", 1, false, 0), 0);
+		partitions.install(owned, state);
+
+		assertThrows(IllegalStateException.class, () -> partitions.releaseAll(List.of(owned, missing)));
+		assertEquals(state, partitions.require(owned).capture());
+	}
+
+	@Test
+	void declinesUnitInstallWithoutPublishingEarlierPartitions() {
+		var partitions = new RngCapture.Partitions();
+		ChunkPos fresh = new ChunkPos(-1, 0);
+		ChunkPos owned = new ChunkPos(0, 0);
+		var state = new RngCapture.PartitionState(new RngCapture.State("legacy", 1, false, 0), 0);
+		partitions.install(owned, state);
+		Map<ChunkPos, RngCapture.PartitionState> incoming = new LinkedHashMap<>();
+		incoming.put(fresh, state);
+		incoming.put(owned, state);
+
+		assertThrows(IllegalStateException.class, () -> partitions.installAll(incoming));
+		assertThrows(IllegalStateException.class, () -> partitions.require(fresh));
+	}
+
+	@Test
+	void rejectsDuplicateCoordinatesFromIdentityMap() {
+		var partitions = new RngCapture.Partitions();
+		Map<ChunkPos, RngCapture.PartitionState> incoming = new IdentityHashMap<>();
+		var state = new RngCapture.PartitionState(new RngCapture.State("legacy", 1, false, 0), 0);
+		incoming.put(new ChunkPos(-1, 0), state);
+		incoming.put(new ChunkPos(-1, 0), state);
+
+		assertThrows(IllegalStateException.class, () -> partitions.installAll(incoming));
 	}
 
 	@Test

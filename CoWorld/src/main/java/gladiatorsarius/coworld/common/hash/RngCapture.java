@@ -15,6 +15,10 @@ import net.minecraft.world.level.levelgen.MarsagliaPolarGaussian;
 import net.minecraft.world.level.levelgen.SingleThreadedRandomSource;
 import net.minecraft.world.level.levelgen.ThreadSafeLegacyRandomSource;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
@@ -175,6 +179,28 @@ public final class RngCapture {
 			long key = chunk.pack();
 			if (owned.containsKey(key)) throw new IllegalStateException("chunk random partition already installed");
 			owned.put(key, state.restore());
+		}
+
+		public void installAll(Map<ChunkPos, PartitionState> snapshots) {
+			var staged = new Long2ObjectOpenHashMap<Partition>(snapshots.size());
+			for (var entry : snapshots.entrySet()) {
+				long key = entry.getKey().pack();
+				if (owned.containsKey(key) || staged.containsKey(key)) {
+					throw new IllegalStateException("chunk random partition already installed");
+				}
+				staged.put(key, entry.getValue().restore());
+			}
+			owned.putAll(staged);
+		}
+
+		public Map<ChunkPos, PartitionState> releaseAll(List<ChunkPos> chunks) {
+			Map<ChunkPos, PartitionState> snapshots = new LinkedHashMap<>();
+			for (ChunkPos chunk : chunks) {
+				if (snapshots.containsKey(chunk)) throw new IllegalArgumentException("duplicate partition release");
+				snapshots.put(chunk, require(chunk).capture());
+			}
+			for (ChunkPos chunk : snapshots.keySet()) owned.remove(chunk.pack());
+			return Collections.unmodifiableMap(snapshots);
 		}
 
 		public RandomSource drawsAt(BlockPos pos) {
