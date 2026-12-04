@@ -194,12 +194,18 @@ public final class RngCapture {
 		}
 
 		public Map<ChunkPos, PartitionState> releaseAll(List<ChunkPos> chunks) {
+			Map<ChunkPos, PartitionState> snapshots = captureAll(chunks);
+			for (ChunkPos chunk : snapshots.keySet()) owned.remove(chunk.pack());
+			return snapshots;
+		}
+
+		/** Captures the unit for verification or handover while it remains owned. */
+		public Map<ChunkPos, PartitionState> captureAll(List<ChunkPos> chunks) {
 			Map<ChunkPos, PartitionState> snapshots = new LinkedHashMap<>();
 			for (ChunkPos chunk : chunks) {
-				if (snapshots.containsKey(chunk)) throw new IllegalArgumentException("duplicate partition release");
+				if (snapshots.containsKey(chunk)) throw new IllegalArgumentException("duplicate partition capture");
 				snapshots.put(chunk, require(chunk).capture());
 			}
-			for (ChunkPos chunk : snapshots.keySet()) owned.remove(chunk.pack());
 			return Collections.unmodifiableMap(snapshots);
 		}
 

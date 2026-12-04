@@ -219,6 +219,17 @@ class RngCaptureTest {
 	}
 
 	@Test
+	void capturesUnitPartitionsWithoutReleasingOwnership() {
+		var partitions = new RngCapture.Partitions();
+		ChunkPos owned = new ChunkPos(-1, 0);
+		var state = new RngCapture.PartitionState(new RngCapture.State("legacy", 1, false, 0), 0);
+		partitions.install(owned, state);
+
+		assertEquals(Map.of(owned, state), partitions.captureAll(List.of(owned)));
+		assertEquals(state, partitions.require(owned).capture());
+	}
+
+	@Test
 	void preservesOwnedPartitionWhenUnitReleaseFails() {
 		var partitions = new RngCapture.Partitions();
 		ChunkPos owned = new ChunkPos(-1, 0);
