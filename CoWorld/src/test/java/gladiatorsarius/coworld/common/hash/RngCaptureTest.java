@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
@@ -175,6 +176,32 @@ class RngCaptureTest {
 		tag.putInt("unknown", 1);
 
 		assertThrows(IllegalStateException.class, () -> RngCapture.PartitionState.read(tag));
+	}
+
+	@Test
+	void releasesAndResumesTheChunkPartition() {
+		var partitions = new RngCapture.Partitions();
+		ChunkPos chunk = new ChunkPos(-1, 2);
+		var state = new RngCapture.PartitionState(new RngCapture.State("legacy", 1, false, 0), 0);
+		partitions.install(chunk, state);
+		var current = partitions.require(chunk);
+		current.draws().nextInt();
+
+		var released = partitions.release(chunk);
+		assertThrows(IllegalStateException.class, () -> partitions.require(chunk));
+		partitions.install(chunk, released);
+
+		assertEquals(current.draws().nextInt(), partitions.require(chunk).draws().nextInt());
+	}
+
+	@Test
+	void declinesSecondInstallOfOwnedChunk() {
+		var partitions = new RngCapture.Partitions();
+		ChunkPos chunk = new ChunkPos(0, 0);
+		var state = new RngCapture.PartitionState(new RngCapture.State("legacy", 1, false, 0), 0);
+		partitions.install(chunk, state);
+
+		assertThrows(IllegalStateException.class, () -> partitions.install(chunk, state));
 	}
 
 	@Test

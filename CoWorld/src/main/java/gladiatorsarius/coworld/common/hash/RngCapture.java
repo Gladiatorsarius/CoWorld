@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
@@ -8,6 +9,7 @@ import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.MarsagliaPolarGaussian;
 import net.minecraft.world.level.levelgen.SingleThreadedRandomSource;
@@ -162,6 +164,29 @@ public final class RngCapture {
 			State state = RngCapture.capture(draws)
 				.orElseThrow(() -> new IllegalStateException("unknown partition random"));
 			return new PartitionState(state, positions.state());
+		}
+	}
+
+	/** The owned partitions of one simulator dimension. Confined to its simulation thread. */
+	public static final class Partitions {
+		private final Long2ObjectOpenHashMap<Partition> owned = new Long2ObjectOpenHashMap<>();
+
+		public void install(ChunkPos chunk, PartitionState state) {
+			long key = chunk.pack();
+			if (owned.containsKey(key)) throw new IllegalStateException("chunk random partition already installed");
+			owned.put(key, state.restore());
+		}
+
+		public Partition require(ChunkPos chunk) {
+			Partition partition = owned.get(chunk.pack());
+			if (partition == null) throw new IllegalStateException("missing chunk random partition");
+			return partition;
+		}
+
+		public PartitionState release(ChunkPos chunk) {
+			PartitionState state = require(chunk).capture();
+			owned.remove(chunk.pack());
+			return state;
 		}
 	}
 
