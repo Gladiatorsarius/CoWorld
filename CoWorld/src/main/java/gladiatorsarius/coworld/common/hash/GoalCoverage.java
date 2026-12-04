@@ -11,6 +11,8 @@ import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.Goal.Flag;
@@ -19,6 +21,7 @@ import net.minecraft.world.entity.ai.goal.GolemRandomStrollInVillageGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.RandomSwimmingGoal;
+import net.minecraft.world.entity.ai.goal.SwellGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
@@ -33,6 +36,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
 
 /** Validates the manifest's goal registry against the pinned artifact at startup. */
 final class GoalCoverage {
@@ -81,6 +86,7 @@ final class GoalCoverage {
 		merge.add(field(silverfish, "selectedDirection", Direction.class, "selected_direction"));
 		merge.add(field(silverfish, "doMerge", boolean.class, "do_merge"));
 		mappings.put(SILVERFISH_MERGE, List.copyOf(merge));
+		mappings.put(SwellGoal.class.getName(), List.of(field(SwellGoal.class, "target", LivingEntity.class, "target")));
 		overlays = Map.copyOf(mappings);
 		verified = true;
 	}
@@ -94,15 +100,15 @@ final class GoalCoverage {
 		data.put("target_selector", captureSelector(targetSelector));
 	}
 
-	static Runnable prepareSelectors(Mob mob, CompoundTag data) {
+	static Runnable prepareSelectors(Mob mob, CompoundTag data, Function<UUID, ? extends Entity> lookup) {
 		GoalSelector goalSelector = (GoalSelector) goals.get(mob);
 		GoalSelector targetSelector = (GoalSelector) targets.get(mob);
 		requireRegistered(goalSelector, mob);
 		requireRegistered(targetSelector, mob);
 		Runnable restoreGoals = prepareSelector(goalSelector,
-			data.getCompound("goal_selector").orElseThrow(GoalCoverage::selectorMismatch));
+			data.getCompound("goal_selector").orElseThrow(GoalCoverage::selectorMismatch), lookup);
 		Runnable restoreTargets = prepareSelector(targetSelector,
-			data.getCompound("target_selector").orElseThrow(GoalCoverage::selectorMismatch));
+			data.getCompound("target_selector").orElseThrow(GoalCoverage::selectorMismatch), lookup);
 		return () -> {
 			restoreGoals.run();
 			restoreTargets.run();
@@ -157,10 +163,15 @@ final class GoalCoverage {
 	}
 
 	static void restoreSelector(GoalSelector selector, CompoundTag data) {
-		prepareSelector(selector, data).run();
+		restoreSelector(selector, data, id -> null);
 	}
 
-	private static Runnable prepareSelector(GoalSelector selector, CompoundTag data) {
+	static void restoreSelector(GoalSelector selector, CompoundTag data, Function<UUID, ? extends Entity> lookup) {
+		prepareSelector(selector, data, lookup).run();
+	}
+
+	private static Runnable prepareSelector(GoalSelector selector, CompoundTag data,
+											Function<UUID, ? extends Entity> lookup) {
 		List<WrappedGoal> rebuilt = new ArrayList<>(selector.getAvailableGoals());
 		ListTag entries = data.getList("goals").orElseThrow(GoalCoverage::selectorMismatch);
 		if (rebuilt.size() != entries.size()) throw selectorMismatch();
@@ -181,7 +192,7 @@ final class GoalCoverage {
 				for (GoalField field : fields) {
 					Tag value = state.get(field.key());
 					if (value != null) present++;
-					restoreStates.add(field.prepare(goal.getGoal(), value));
+					restoreStates.add(field.prepare(goal.getGoal(), value, lookup));
 				}
 				if (state.size() != present) throw selectorMismatch();
 				expected.put("state", state);
@@ -242,15 +253,16 @@ final class GoalCoverage {
 				case Integer value -> IntTag.valueOf(checkedInt(value));
 				case Boolean value -> ByteTag.valueOf(value);
 				case Direction direction -> StringTag.valueOf(direction.name());
+				case LivingEntity target -> EntityCapture.uuidTag(target.getUUID());
 				case null -> {
-					if (type != Direction.class) throw selectorMismatch();
+					if (type != Direction.class && type != LivingEntity.class) throw selectorMismatch();
 					yield null;
 				}
 				default -> throw selectorMismatch();
 			};
 		}
 
-		Runnable prepare(Goal goal, Tag tag) {
+		Runnable prepare(Goal goal, Tag tag, Function<UUID, ? extends Entity> lookup) {
 			Object value;
 			if (type == double.class && tag instanceof DoubleTag number) value = number.value();
 			else if (type == int.class && tag instanceof IntTag number) value = checkedInt(number.value());
@@ -259,6 +271,7 @@ final class GoalCoverage {
 			else if (type == Direction.class && tag instanceof StringTag direction) {
 				value = Direction.valueOf(direction.value());
 			} else if (type == Direction.class && tag == null) value = null;
+			else if (type == LivingEntity.class) value = EntityCapture.resolveTarget(tag, lookup);
 			else throw selectorMismatch();
 			return () -> accessor.set(goal, value);
 		}

@@ -186,4 +186,14 @@ class EntityCaptureTest {
 		assertThrows(IllegalStateException.class, () -> EntityCapture.resolveMobTarget(data, id -> null));
 	}
 
+	@Test
+	void roundTripsLiveCreeperFuseProgress() {
+		CompoundTag data = data();
+		var state = new EntityCapture.CreeperSwelling(11, 12, 1);
+
+		EntityCapture.writeCreeperSwelling(data, state);
+
+		assertEquals(state, EntityCapture.readCreeperSwelling(data));
+	}
+
 }

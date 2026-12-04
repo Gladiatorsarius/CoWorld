@@ -1,12 +1,14 @@
 package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.monster.Silverfish;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
+import net.minecraft.world.entity.ai.goal.SwellGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -23,6 +25,8 @@ import java.util.Enumeration;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.stream.Collectors;
@@ -287,6 +291,26 @@ class GoalCoverageTest {
 
 		assertEquals(selected, direction.get(restored));
 		assertEquals(selected != null, merge.get(restored));
+	}
+
+	@Test
+	void resolvesSwellGoalTargetFromSnapshot() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector selector = new GoalSelector();
+		selector.addGoal(2, new SwellGoal(null));
+		var state = GoalCoverage.captureSelector(selector);
+		var goal = state.getList("goals").orElseThrow().getCompound(0).orElseThrow();
+		var targetField = new CompoundTag();
+		var expected = new UUID(7L, 19L);
+		EntityCapture.writeMobTarget(targetField, expected);
+		goal.put("state", targetField);
+		var seen = new AtomicReference<UUID>();
+
+		assertThrows(IllegalStateException.class, () -> GoalCoverage.restoreSelector(selector, state, id -> {
+			seen.set(id);
+			return null;
+		}));
+		assertEquals(expected, seen.get());
 	}
 
 	private static GoalSelector duplicateSelector() {

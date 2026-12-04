@@ -8,11 +8,13 @@ import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
+import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
 
@@ -40,6 +42,8 @@ public final class EntityCapture {
 	private static FieldAccessor firstTick;
 	private static FieldAccessor speedModifier;
 	private static FieldAccessor mobTarget;
+	private static FieldAccessor creeperSwell;
+	private static FieldAccessor creeperOldSwell;
 	private static volatile boolean verified;
 
 	private EntityCapture() {
@@ -50,6 +54,8 @@ public final class EntityCapture {
 		GoalCoverage.verifySelectors();
 		firstTick = AdapterAccessor.field(SITE, Entity.class, "firstTick", boolean.class);
 		mobTarget = AdapterAccessor.field(GoalCoverage.SITE, Mob.class, "target", LivingEntity.class);
+		creeperSwell = AdapterAccessor.field(SITE, Creeper.class, "swell", int.class);
+		creeperOldSwell = AdapterAccessor.field(SITE, Creeper.class, "oldSwell", int.class);
 		speedModifier = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "speedModifier", double.class);
 		verified = true;
 	}
@@ -88,6 +94,10 @@ public final class EntityCapture {
 			writeNavigationSpeed(data, (double) speedModifier.get(mob.getNavigation()));
 			GoalCoverage.captureSelectors(mob, data);
 		}
+		if (entity instanceof Creeper creeper) {
+			writeCreeperSwelling(data, new CreeperSwelling((int) creeperOldSwell.get(creeper),
+				(int) creeperSwell.get(creeper), creeper.getSwellDir()));
+		}
 		return data;
 	}
 
@@ -110,9 +120,27 @@ public final class EntityCapture {
 		}
 	}
 
-	private static ByteArrayTag uuidTag(UUID id) {
+	static ByteArrayTag uuidTag(UUID id) {
 		return new ByteArrayTag(ByteBuffer.allocate(16)
 			.putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array());
+	}
+
+	record CreeperSwelling(int previous, int current, int direction) {}
+
+	static void writeCreeperSwelling(CompoundTag data, CreeperSwelling state) {
+		CompoundTag swelling = new CompoundTag();
+		swelling.putInt("previous", state.previous());
+		swelling.putInt("current", state.current());
+		swelling.putInt("direction", state.direction());
+		data.put("creeper_swelling", swelling);
+	}
+
+	static CreeperSwelling readCreeperSwelling(CompoundTag data) {
+		CompoundTag swelling = data.getCompound("creeper_swelling").orElseThrow(() -> missing("creeper_swelling"));
+		if (swelling.size() != 3 || !(swelling.get("previous") instanceof IntTag previous)
+			|| !(swelling.get("current") instanceof IntTag current)
+			|| !(swelling.get("direction") instanceof IntTag direction)) throw missing("creeper_swelling");
+		return new CreeperSwelling(previous.value(), current.value(), direction.value());
 	}
 
 	static void writeMobTarget(CompoundTag data, UUID target) {
@@ -121,8 +149,12 @@ public final class EntityCapture {
 	}
 
 	static LivingEntity resolveMobTarget(CompoundTag data, Function<UUID, ? extends Entity> lookup) {
-		if (!data.contains("target")) return null;
-		if (!(data.get("target") instanceof ByteArrayTag encoded) || encoded.getAsByteArray().length != 16) {
+		return resolveTarget(data.get("target"), lookup);
+	}
+
+	static LivingEntity resolveTarget(Tag value, Function<UUID, ? extends Entity> lookup) {
+		if (value == null) return null;
+		if (!(value instanceof ByteArrayTag encoded) || encoded.getAsByteArray().length != 16) {
 			throw new IllegalStateException("invalid mob target UUID");
 		}
 		ByteBuffer bytes = ByteBuffer.wrap(encoded.getAsByteArray());
@@ -197,8 +229,9 @@ public final class EntityCapture {
 		Overlay overlay = readOverlay(data);
 		PathNavigation navigation = entity instanceof Mob mob ? mob.getNavigation() : null;
 		double speed = navigation == null ? 0.0 : readNavigationSpeed(data);
-		Runnable restoreSelectors = entity instanceof Mob mob ? GoalCoverage.prepareSelectors(mob, data) : null;
+		Runnable restoreSelectors = entity instanceof Mob mob ? GoalCoverage.prepareSelectors(mob, data, lookup) : null;
 		LivingEntity target = entity instanceof Mob ? resolveMobTarget(data, lookup) : null;
+		CreeperSwelling swelling = entity instanceof Creeper ? readCreeperSwelling(data) : null;
 		RngCapture.restore(entity.getRandom(), overlay.random());
 		entity.tickCount = overlay.tickCount();
 		entity.xRotO = overlay.xRotO();
@@ -213,6 +246,11 @@ public final class EntityCapture {
 			mobTarget.set(entity, target);
 			restoreSelectors.run();
 			navigation.setSpeedModifier(speed);
+		}
+		if (entity instanceof Creeper creeper) {
+			creeperOldSwell.set(creeper, swelling.previous());
+			creeperSwell.set(creeper, swelling.current());
+			creeper.setSwellDir(swelling.direction());
 		}
 	}
 

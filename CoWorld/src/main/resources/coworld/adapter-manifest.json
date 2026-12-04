@@ -51,6 +51,12 @@
         {"name": "target", "type": "ByteArray", "order": 3, "absent": "omit", "required": false}
       ]
     },
+    {
+      "kind": "entity",
+      "target": "net.minecraft.world.entity.monster.Creeper",
+      "fail_closed": true,
+      "fields": [{"name": "creeper_swelling", "type": "Compound", "order": 0, "absent": "fail", "required": true}]
+    },
     {"kind": "goal", "target": "net.minecraft.world.entity.TamableAnimal$TamableAnimalPanicGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.AvoidEntityGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.BegGoal", "fail_closed": true, "fields": []},
@@ -154,7 +160,12 @@
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.SitWhenOrderedToGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.SpearUseGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.StrollThroughVillageGoal", "fail_closed": true, "fields": []},
-    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.SwellGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.SwellGoal",
+      "fail_closed": true,
+      "fields": [{"name": "target", "type": "ByteArray", "order": 0, "absent": "omit", "required": false}]
+    },
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.TemptGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.TemptGoal$ForNonPathfinders", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.TradeWithPlayerGoal", "fail_closed": true, "fields": []},
