@@ -1,6 +1,10 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
@@ -199,4 +203,53 @@ class AdapterManifestTest {
 			 {"kind":"root","target":"block_entities","fields":[]}]
 			"""));
 	}
+	@Test
+	void acceptsFormatOneSnapshotEnvelope() {
+		SnapshotAdapter.validateRootEnvelope(snapshotEnvelope(), Identifier.withDefaultNamespace("overworld"),
+			new ChunkPos(-1, 2));
+	}
+
+	@Test
+	void rejectsSnapshotForDifferentChunk() {
+		assertThrows(IllegalArgumentException.class, () ->
+			SnapshotAdapter.validateRootEnvelope(snapshotEnvelope(), Identifier.withDefaultNamespace("overworld"),
+				new ChunkPos(0, 2)));
+	}
+
+	@Test
+	void rejectsSnapshotWithMissingRootList() {
+		CompoundTag root = snapshotEnvelope();
+		root.remove("fluid_ticks");
+
+		assertThrows(IllegalArgumentException.class, () ->
+			SnapshotAdapter.validateRootEnvelope(root, Identifier.withDefaultNamespace("overworld"), new ChunkPos(-1, 2)));
+	}
+
+	@Test
+	void rejectsUnsupportedSnapshotModData() {
+		CompoundTag root = snapshotEnvelope();
+		root.getCompound("mod_data").orElseThrow().putInt("example:state", 1);
+
+		assertThrows(IllegalArgumentException.class, () ->
+			SnapshotAdapter.validateRootEnvelope(root, Identifier.withDefaultNamespace("overworld"), new ChunkPos(-1, 2)));
+	}
+
+	private static CompoundTag snapshotEnvelope() {
+		CompoundTag root = new CompoundTag();
+		root.putInt("hash_format", 1);
+		root.putString("dimension", "minecraft:overworld");
+		root.putInt("chunk_x", -1);
+		root.putInt("chunk_z", 2);
+		for (String key : List.of("blocks", "block_entities", "entities", "block_ticks", "fluid_ticks")) {
+			root.put(key, new ListTag());
+		}
+		root.put("redstone", new CompoundTag());
+		root.put("mod_data", new CompoundTag());
+		root.put("extra", new CompoundTag());
+		CompoundTag random = new CompoundTag();
+		new RngCapture.PartitionState(new RngCapture.State("legacy", 1, false, 0), 0).writeTo(random);
+		root.put("random", random);
+		return root;
+	}
+
 }

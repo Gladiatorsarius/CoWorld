@@ -1,13 +1,22 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.log.CoWorldLog;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
 public final class SnapshotAdapter {
 	public static final String MANIFEST_RESOURCE = "/coworld/adapter-manifest.json";
+	private static final List<String> SNAPSHOT_LISTS = List.of(
+		"blocks", "block_entities", "entities", "block_ticks", "fluid_ticks");
 	private static final int[] ACCESSOR_SITES = {RngCapture.SITES, ExtraCapture.SITE,
 		BlockEventCapture.SITE, ScheduledTickCapture.SITE, BlockEntityCapture.SITE, EntityCapture.SITE,
 		GoalCoverage.SITE, EntityCapture.NAVIGATION_SITE};
@@ -38,6 +47,27 @@ public final class SnapshotAdapter {
 
 	public AdapterManifest manifest() {
 		return manifest;
+	}
+
+	/** Checks the decoded format-1 envelope before interpreting or installing its sections. */
+	public static void validateRootEnvelope(CompoundTag root, Identifier dimension, ChunkPos chunk) {
+		if (root.size() != AdapterManifest.ROOTS.size() + 4
+			|| !IntTag.valueOf(1).equals(root.get("hash_format"))
+			|| !StringTag.valueOf(dimension.toString()).equals(root.get("dimension"))
+			|| !IntTag.valueOf(chunk.x()).equals(root.get("chunk_x"))
+			|| !IntTag.valueOf(chunk.z()).equals(root.get("chunk_z"))) {
+			throw new IllegalArgumentException("snapshot envelope mismatch");
+		}
+		for (String key : SNAPSHOT_LISTS) {
+			if (!(root.get(key) instanceof ListTag)) throw new IllegalArgumentException("invalid snapshot list " + key);
+		}
+		if (!(root.get("extra") instanceof CompoundTag)
+			|| !(root.get("redstone") instanceof CompoundTag redstone) || !redstone.isEmpty()
+			|| !(root.get("mod_data") instanceof CompoundTag modData) || !modData.isEmpty()
+			|| !(root.get("random") instanceof CompoundTag random)) {
+			throw new IllegalArgumentException("invalid snapshot compounds");
+		}
+		RngCapture.PartitionState.read(random);
 	}
 
 	private static SnapshotAdapter loadManifest() {
