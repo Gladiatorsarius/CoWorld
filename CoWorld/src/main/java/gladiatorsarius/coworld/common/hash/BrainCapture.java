@@ -41,6 +41,8 @@ import static net.minecraft.world.entity.ai.memory.MemoryModuleType.CANT_REACH_W
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.LOOK_TARGET;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.PATH;
+import static net.minecraft.world.entity.ai.memory.MemoryModuleType.VISIBLE_ADULT_HOGLIN_COUNT;
+import static net.minecraft.world.entity.ai.memory.MemoryModuleType.VISIBLE_ADULT_PIGLIN_COUNT;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.WALK_TARGET;
 
 final class BrainCapture {
@@ -60,8 +62,10 @@ final class BrainCapture {
 	private static final String TIMED = "timed_behaviors";
 	private static final String ENTITY_MEMORIES = "entity_memories";
 	private static final String VISIBILITY = "visible_mobs";
+	private static final String HOGLIN_COUNT = "visible_adult_hoglin_count";
+	private static final String PIGLIN_COUNT = "visible_adult_piglin_count";
 	private static final Set<String> OPTIONAL_FIELDS = Set.of(ATTACK_COOLDOWN, CANT_REACH_SINCE,
-		LOOK, WALK, PATH_MEMORY, ATTACK, MOVEMENT, TIMED, ENTITY_MEMORIES, VISIBILITY);
+		LOOK, WALK, PATH_MEMORY, ATTACK, MOVEMENT, TIMED, ENTITY_MEMORIES, VISIBILITY, HOGLIN_COUNT, PIGLIN_COUNT);
 
 	record Prepared(Path path, Runnable apply) implements Runnable {
 		@Override
@@ -97,6 +101,10 @@ final class BrainCapture {
 				write(PATH_MEMORY, PathCapture.capture((Path) value), timeToLive);
 			} else if (type == NEAREST_VISIBLE_LIVING_ENTITIES) {
 				write(VISIBILITY, VisibilityMemoryCapture.capture((NearestVisibleLivingEntities) value), timeToLive);
+			} else if (type == VISIBLE_ADULT_HOGLIN_COUNT) {
+				write(HOGLIN_COUNT, IntTag.valueOf((int) value), timeToLive);
+			} else if (type == VISIBLE_ADULT_PIGLIN_COUNT) {
+				write(PIGLIN_COUNT, IntTag.valueOf((int) value), timeToLive);
 			} else if (!type.canSerialize() && !EntityMemoryCapture.capture(entityMemories, type, value, timeToLive)) {
 				throw new IllegalStateException("unmapped live brain memory");
 			}
@@ -214,6 +222,8 @@ final class BrainCapture {
 		NearestVisibleLivingEntities visibleMobs = visibility == null ? null
 			: VisibilityMemoryCapture.read(visibility.get("value"), owner, lookup);
 		long visibilityTtl = memoryTtl(visibility);
+		Runnable restoreHoglinCount = prepareCount(brain, data, HOGLIN_COUNT, VISIBLE_ADULT_HOGLIN_COUNT);
+		Runnable restorePiglinCount = prepareCount(brain, data, PIGLIN_COUNT, VISIBLE_ADULT_PIGLIN_COUNT);
 		return new Prepared(brainPath, () -> {
 			restoreMemory(brain, ATTACK_TARGET, attackTarget, attackTtl);
 			restoreMemory(brain, ATTACK_COOLING_DOWN, coolingDown, cooldownTtl);
@@ -228,6 +238,8 @@ final class BrainCapture {
 			restoreMovement.run();
 			restoreTimed.run();
 			restoreEntityMemories.run();
+			restoreHoglinCount.run();
+			restorePiglinCount.run();
 			restoreMemory(brain, NEAREST_VISIBLE_LIVING_ENTITIES, visibleMobs, visibilityTtl);
 		});
 	}
@@ -312,6 +324,18 @@ final class BrainCapture {
 		if (entry == null) return null;
 		if (entry.get("value") instanceof LongTag value) return value.value();
 		throw invalid();
+	}
+
+	private static Runnable prepareCount(Brain<?> brain, CompoundTag data, String key, MemoryModuleType<Integer> type) {
+		CompoundTag entry = readMemory(brain, data, key, type);
+		Integer count = null;
+		if (entry != null) {
+			if (!(entry.get("value") instanceof IntTag value) || value.value() < 0) throw invalid();
+			count = value.value();
+		}
+		Integer restored = count;
+		long ttl = memoryTtl(entry);
+		return () -> restoreMemory(brain, type, restored, ttl);
 	}
 
 	private static long memoryTtl(CompoundTag entry) {

@@ -35,6 +35,23 @@ class EntityCaptureTest {
 	}
 
 	@Test
+	void preservesArmadilloStateTicksPastIntegerRange() {
+		CompoundTag snapshot = new CompoundTag();
+		long ticks = (long) Integer.MAX_VALUE + 7;
+		EntityCapture.writeArmadilloStateTicks(snapshot, ticks);
+
+		assertEquals(ticks, EntityCapture.readArmadilloStateTicks(snapshot));
+	}
+
+	@Test
+	void rejectsA32BitArmadilloStateTickCount() {
+		CompoundTag snapshot = new CompoundTag();
+		snapshot.putInt("armadillo_state_ticks", 7);
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readArmadilloStateTicks(snapshot));
+	}
+
+	@Test
 	void rejectsWrongNavigationTimeoutTagBeforePreparingRestore() throws AdapterAccessor.Mismatch {
 		NavigationCapture.verify();
 		CompoundTag snapshot = navigationRuntime();

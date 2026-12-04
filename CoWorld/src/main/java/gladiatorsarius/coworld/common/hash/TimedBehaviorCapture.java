@@ -8,6 +8,11 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.world.entity.animal.armadillo.ArmadilloAi.ArmadilloBallUp;
+import net.minecraft.world.entity.animal.armadillo.ArmadilloAi.ArmadilloPanic;
+import net.minecraft.world.entity.ai.behavior.AnimalMakeLove;
+import net.minecraft.world.entity.ai.behavior.FollowTemptation;
+import net.minecraft.world.entity.ai.behavior.RandomLookAround;
 import net.minecraft.world.entity.ai.Brain;
 import net.minecraft.world.entity.ai.behavior.AnimalPanic;
 import net.minecraft.world.entity.ai.behavior.Behavior;
@@ -36,6 +41,7 @@ import java.util.Collections;
 final class TimedBehaviorCapture {
 	private static Map<Class<?>, Timing> timings;
 	private static Map<Class<?>, FieldAccessor> persistentTimers;
+	private static FieldAccessor dangerWasAround;
 	private static final Comparator<Slot> SLOT_ORDER = Comparator.comparingInt(Slot::priority)
 		.thenComparing(Slot::activity).thenComparingInt(Slot::index);
 
@@ -54,12 +60,17 @@ final class TimedBehaviorCapture {
 			Map.entry(VillagerPanicTrigger.class, standard), Map.entry(GoToPotentialJobSite.class, standard),
 			Map.entry(Swim.class, standard), Map.entry(LookAtTargetSink.class, standard),
 			Map.entry(SleepInBed.class, standard), Map.entry(WorkAtPoi.class, standard), Map.entry(WorkAtComposter.class, standard),
-			Map.entry(VillagerMakeLove.class, standard));
+			Map.entry(VillagerMakeLove.class, standard), Map.entry(AnimalMakeLove.class, standard),
+			Map.entry(ArmadilloBallUp.class, standard), Map.entry(ArmadilloPanic.class, standard),
+			Map.entry(FollowTemptation.class, standard), Map.entry(RandomLookAround.class, standard));
 		int site = EntityCapture.NAVIGATION_SITE;
 		FieldAccessor lastCheck = AdapterAccessor.field(site, WorkAtPoi.class, "lastCheck", long.class);
 		persistentTimers = Map.of(SleepInBed.class, AdapterAccessor.field(site, SleepInBed.class, "nextOkStartTime", long.class),
 			WorkAtPoi.class, lastCheck, WorkAtComposter.class, lastCheck,
-			VillagerMakeLove.class, AdapterAccessor.field(site, VillagerMakeLove.class, "birthTimestamp", long.class));
+			VillagerMakeLove.class, AdapterAccessor.field(site, VillagerMakeLove.class, "birthTimestamp", long.class),
+			AnimalMakeLove.class, AdapterAccessor.field(site, AnimalMakeLove.class, "spawnChildAtTime", long.class),
+			ArmadilloBallUp.class, AdapterAccessor.field(site, ArmadilloBallUp.class, "nextPeekTimer", int.class));
+		dangerWasAround = AdapterAccessor.field(site, ArmadilloBallUp.class, "dangerWasAround", boolean.class);
 	}
 
 	private static Timing timing(Class<?> owner) throws AdapterAccessor.Mismatch {
@@ -92,19 +103,31 @@ final class TimedBehaviorCapture {
 		CompoundTag state = new CompoundTag();
 		state.putBoolean("running", behavior.getStatus() == Behavior.Status.RUNNING);
 		state.putLong("end_timestamp", deadline(behavior));
-		state.putLong("timer", (long) persistentTimers.get(behavior.getClass()).get(behavior));
+		state.putLong("timer", ((Number) persistentTimers.get(behavior.getClass()).get(behavior)).longValue());
+		if (behavior instanceof ArmadilloBallUp) state.putBoolean("danger_was_around", (boolean) dangerWasAround.get(behavior));
 		return state;
 	}
 
 	static Runnable preparePersistent(BehaviorControl<?> behavior, Tag tag) {
-		if (!(tag instanceof CompoundTag state) || state.size() != 3
+		boolean ballUp = behavior instanceof ArmadilloBallUp;
+		if (!(tag instanceof CompoundTag state) || state.size() != (ballUp ? 4 : 3)
 			|| !(state.get("running") instanceof ByteTag running) || (running.value() != 0 && running.value() != 1)
 			|| !(state.get("end_timestamp") instanceof LongTag end)
 			|| !(state.get("timer") instanceof LongTag timer)) throw invalid();
 		Timing timing = timings.get(behavior.getClass());
 		FieldAccessor field = persistentTimers.get(behavior.getClass());
+		byte danger = 0;
+		if (ballUp) {
+			if (!(state.get("danger_was_around") instanceof ByteTag flag) || (flag.value() != 0 && flag.value() != 1)
+				|| timer.value() < Integer.MIN_VALUE || timer.value() > Integer.MAX_VALUE) throw invalid();
+			danger = flag.value();
+		}
+		boolean wasDanger = danger == 1;
 		return () -> {
-			field.set(behavior, timer.value());
+			if (ballUp) {
+				field.set(behavior, (int) timer.value());
+				dangerWasAround.set(behavior, wasDanger);
+			} else field.set(behavior, timer.value());
 			timing.end().set(behavior, end.value());
 			timing.status().set(behavior, running.value() == 1 ? Behavior.Status.RUNNING : Behavior.Status.STOPPED);
 		};

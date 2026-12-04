@@ -7,6 +7,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.util.ProblemReporter;
@@ -18,6 +19,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.animal.armadillo.Armadillo;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
@@ -49,6 +51,7 @@ public final class EntityCapture {
 	private static FieldAccessor navigationPath;
 	private static FieldAccessor mobTarget;
 	private static FieldAccessor creeperSwell;
+	private static FieldAccessor armadilloStateTicks;
 	private static FieldAccessor creeperOldSwell;
 	private static volatile boolean verified;
 
@@ -64,6 +67,7 @@ public final class EntityCapture {
 		firstTick = AdapterAccessor.field(SITE, Entity.class, "firstTick", boolean.class);
 		mobTarget = AdapterAccessor.field(GoalCoverage.SITE, Mob.class, "target", LivingEntity.class);
 		creeperSwell = AdapterAccessor.field(SITE, Creeper.class, "swell", int.class);
+		armadilloStateTicks = AdapterAccessor.field(SITE, Armadillo.class, "inStateTicks", long.class);
 		creeperOldSwell = AdapterAccessor.field(SITE, Creeper.class, "oldSwell", int.class);
 		speedModifier = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "speedModifier", double.class);
 		navigationPath = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "path", Path.class);
@@ -124,6 +128,7 @@ public final class EntityCapture {
 				return cached == null ? null : cached.getUUID();
 			}));
 		}
+		if (entity instanceof Armadillo) writeArmadilloStateTicks(data, (long) armadilloStateTicks.get(entity));
 		if (entity instanceof Creeper creeper) {
 			writeCreeperSwelling(data, new CreeperSwelling((int) creeperOldSwell.get(creeper),
 				(int) creeperSwell.get(creeper), creeper.getSwellDir()));
@@ -153,6 +158,15 @@ public final class EntityCapture {
 	static ByteArrayTag uuidTag(UUID id) {
 		return new ByteArrayTag(ByteBuffer.allocate(16)
 			.putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array());
+	}
+
+	static void writeArmadilloStateTicks(CompoundTag data, long ticks) {
+		data.putLong("armadillo_state_ticks", ticks);
+	}
+
+	static long readArmadilloStateTicks(CompoundTag data) {
+		if (data.get("armadillo_state_ticks") instanceof LongTag ticks) return ticks.value();
+		throw missing("armadillo_state_ticks");
 	}
 
 	record CreeperSwelling(int previous, int current, int direction) {}
@@ -306,6 +320,7 @@ public final class EntityCapture {
 			}) : null;
 		LivingEntity target = entity instanceof Mob ? resolveMobTarget(data, lookup) : null;
 		CreeperSwelling swelling = entity instanceof Creeper ? readCreeperSwelling(data) : null;
+		long curlTicks = entity instanceof Armadillo ? readArmadilloStateTicks(data) : 0L;
 		RngCapture.restore(entity.getRandom(), overlay.random());
 		entity.tickCount = overlay.tickCount();
 		entity.xRotO = overlay.xRotO();
@@ -325,6 +340,7 @@ public final class EntityCapture {
 			navigationPath.set(navigation, restoredPath);
 			restoreNavigation.accept(navigation);
 		}
+		if (entity instanceof Armadillo) armadilloStateTicks.set(entity, curlTicks);
 		if (entity instanceof Creeper creeper) {
 			creeperOldSwell.set(creeper, swelling.previous());
 			creeperSwell.set(creeper, swelling.current());

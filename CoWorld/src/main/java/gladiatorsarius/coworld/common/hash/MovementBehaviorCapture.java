@@ -94,7 +94,10 @@ final class MovementBehaviorCapture {
 		for (Object byActivity : registrations(brain).values()) {
 			for (Object group : ((Map<?, ?>) byActivity).values()) {
 				for (Object candidate : (Collection<?>) group) {
-					if (candidate.getClass() != MoveToTargetSink.class) continue;
+					if (candidate.getClass() != MoveToTargetSink.class
+						&& !candidate.getClass().getName().equals("net.minecraft.world.entity.animal.armadillo.ArmadilloAi$1")) {
+						continue;
+					}
 					if (sink != null && sink != candidate) throw invalid();
 					sink = (MoveToTargetSink) candidate;
 				}

@@ -207,6 +207,73 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void resolvesTheWantedItemAsAnEntityReference() {
+		TestBrain brain = new TestBrain(MemoryMap.EMPTY);
+		CompoundTag snapshot = BrainCapture.capture(brain);
+		var item = new java.util.UUID(0, 29);
+		var memory = new CompoundTag();
+		memory.put("value", EntityCapture.uuidTag(item));
+		memory.putLong("ttl", 9L);
+		var memories = new CompoundTag();
+		memories.put("minecraft:nearest_visible_wanted_item", memory);
+		snapshot.put("entity_memories", memories);
+		var requested = new java.util.ArrayList<java.util.UUID>();
+
+		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(brain, snapshot, id -> {
+			requested.add(id);
+			return null;
+		}));
+		assertEquals(List.of(item), requested);
+	}
+
+	@Test
+	void preservesZeroPiglinSensorCount() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		source.setMemory(MemoryModuleType.VISIBLE_ADULT_PIGLIN_COUNT, 0);
+		TestBrain restored = vanillaRoundTrip(source);
+
+		restoreOverlay(source, restored);
+
+		assertEquals(0, restored.getMemory(MemoryModuleType.VISIBLE_ADULT_PIGLIN_COUNT).orElseThrow());
+	}
+
+	@Test
+	void preservesHoglinSensorCountLifetime() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		source.setMemoryWithExpiry(MemoryModuleType.VISIBLE_ADULT_HOGLIN_COUNT, 2, 19L);
+		TestBrain restored = vanillaRoundTrip(source);
+
+		restoreOverlay(source, restored);
+
+		assertEquals(19L, restored.getTimeUntilExpiry(MemoryModuleType.VISIBLE_ADULT_HOGLIN_COUNT));
+	}
+
+	@Test
+	void preservesArmadilloPeekCountdown() throws Exception {
+		var source = new net.minecraft.world.entity.animal.armadillo.ArmadilloAi.ArmadilloBallUp();
+		var restored = new net.minecraft.world.entity.animal.armadillo.ArmadilloAi.ArmadilloBallUp();
+		var timer = field(source.getClass(), "nextPeekTimer");
+		timer.setInt(source, 53);
+
+		TimedBehaviorCapture.preparePersistent(restored, TimedBehaviorCapture.capturePersistent(source)).run();
+
+		assertEquals(53, timer.getInt(restored));
+	}
+
+	@Test
+	void capturesArmadilloMovementSinkSubclass() throws Exception {
+		var type = Class.forName("net.minecraft.world.entity.animal.armadillo.ArmadilloAi$1");
+		var constructor = type.getDeclaredConstructor();
+		constructor.setAccessible(true);
+		var sink = (net.minecraft.world.entity.ai.behavior.MoveToTargetSink) constructor.newInstance();
+		var source = new MovementBrain(false);
+		source.addActivity(Activity.CORE, ImmutableList.of(Pair.of(1, sink)), Set.of(), Set.of());
+		field(Behavior.class, "status").set(sink, Behavior.Status.RUNNING);
+
+		assertEquals(true, BrainCapture.capture(source).getCompound("move_to_target_sink").orElseThrow().getBooleanOr("running", false));
+	}
+
+	@Test
 	void restoresSleepRetryTimeEvenWhenStopped() throws Exception {
 		var source = new net.minecraft.world.entity.ai.behavior.SleepInBed();
 		var restored = new net.minecraft.world.entity.ai.behavior.SleepInBed();
@@ -262,19 +329,37 @@ class BrainCaptureTest {
 		assertEquals(83L, lastCheck.getLong(restored));
 	}
 
-	@Test
-	void restoresRunningInteractWithWithoutReplayingItsTrigger() throws ReflectiveOperationException {
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(strings = {"interact_with", "baby_follow_adult", "random_stroll", "walk_from_look_target", "entity_look_target"})
+	void restoresRunningOneShotWithoutReplayingItsTrigger(String kind) throws ReflectiveOperationException {
 		TestBrain source = new TestBrain(MemoryMap.EMPTY);
-		OneShotFixture interaction = new OneShotFixture("interact_with", null);
+		OneShotFixture interaction = new OneShotFixture(kind, null);
 		field(net.minecraft.world.entity.ai.behavior.OneShot.class, "status").set(interaction, Behavior.Status.RUNNING);
 		source.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, interaction)), Set.of(), Set.of());
 		TestBrain restored = vanillaRoundTrip(source);
-		OneShotFixture destination = new OneShotFixture("interact_with", null);
+		OneShotFixture destination = new OneShotFixture(kind, null);
 		restored.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, destination)), Set.of(), Set.of());
 
 		restoreOverlay(source, restored);
 
 		assertEquals(Behavior.Status.RUNNING, destination.getStatus());
+	}
+
+	@Test
+	void restoresLookTargetTickerWhileStopped() throws Exception {
+		var source = new OneShotFixture(null, null);
+		var destination = new OneShotFixture(null, null);
+		var interval = net.minecraft.util.valueproviders.UniformInt.of(4, 9);
+		var sourceTicker = new net.minecraft.world.entity.ai.behavior.SetEntityLookTargetSometimes.Ticker(interval);
+		var destinationTicker = new net.minecraft.world.entity.ai.behavior.SetEntityLookTargetSometimes.Ticker(interval);
+		source.coworld$bindLookTicker(sourceTicker);
+		destination.coworld$bindLookTicker(destinationTicker);
+		var countdown = field(sourceTicker.getClass(), "ticksUntilNextStart");
+		countdown.setInt(sourceTicker, 7);
+
+		OneShotCapture.prepare(destination, OneShotCapture.capture(source)).run();
+
+		assertEquals(7, countdown.getInt(destinationTicker));
 	}
 
 	@Test
@@ -295,7 +380,8 @@ class BrainCaptureTest {
 	private static final class OneShotFixture extends net.minecraft.world.entity.ai.behavior.OneShot<LivingEntity>
 		implements OneShotAccess, TriggerGateAccess {
 		final org.apache.commons.lang3.mutable.MutableLong cooldown;
-		final String kind;
+		String kind;
+		private net.minecraft.world.entity.ai.behavior.SetEntityLookTargetSometimes.Ticker lookTicker;
 
 		private net.minecraft.world.entity.ai.behavior.ShufflingList<?> triggerGate;
 		private List<?> initial;
@@ -323,6 +409,17 @@ class BrainCaptureTest {
 		OneShotFixture(String kind, org.apache.commons.lang3.mutable.MutableLong cooldown) {
 			this.kind = kind;
 			this.cooldown = cooldown;
+		}
+
+		@Override
+		public net.minecraft.world.entity.ai.behavior.SetEntityLookTargetSometimes.Ticker coworld$lookTicker() {
+			return lookTicker;
+		}
+
+		@Override
+		public void coworld$bindLookTicker(net.minecraft.world.entity.ai.behavior.SetEntityLookTargetSometimes.Ticker ticker) {
+			kind = "look_target_ticker";
+			lookTicker = ticker;
 		}
 
 		@Override
@@ -583,8 +680,12 @@ class BrainCaptureTest {
 		final net.minecraft.world.entity.ai.behavior.MoveToTargetSink sink = new net.minecraft.world.entity.ai.behavior.MoveToTargetSink();
 
 		MovementBrain() {
+			this(true);
+		}
+
+		MovementBrain(boolean includeDefaultSink) {
 			super(List.of(MemoryModuleType.PATH), List.of(), List.of(), MemoryMap.EMPTY, RandomSource.create(0));
-			addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, sink)), Set.of(), Set.of());
+			if (includeDefaultSink) addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, sink)), Set.of(), Set.of());
 			getActiveActivities().add(Activity.CORE);
 		}
 	}
@@ -595,7 +696,7 @@ class BrainCaptureTest {
 		}
 
 		TestBrain(MemoryMap memories, SensorType<DummySensor> sensor) {
-			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH, MemoryModuleType.LOOK_TARGET, MemoryModuleType.WALK_TARGET, MemoryModuleType.NEAREST_LIVING_ENTITIES, MemoryModuleType.BREED_TARGET), List.of(sensor), List.of(), memories, RandomSource.create(0));
+			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH, MemoryModuleType.LOOK_TARGET, MemoryModuleType.WALK_TARGET, MemoryModuleType.NEAREST_LIVING_ENTITIES, MemoryModuleType.BREED_TARGET, MemoryModuleType.VISIBLE_ADULT_PIGLIN_COUNT, MemoryModuleType.VISIBLE_ADULT_HOGLIN_COUNT, MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM), List.of(sensor), List.of(), memories, RandomSource.create(0));
 		}
 	}
 }

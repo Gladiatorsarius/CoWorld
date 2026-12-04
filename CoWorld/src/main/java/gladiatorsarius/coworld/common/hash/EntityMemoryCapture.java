@@ -12,6 +12,7 @@ import net.minecraft.world.entity.ai.Brain;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.item.ItemEntity;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -38,10 +39,11 @@ final class EntityMemoryCapture {
 		new Binding(TEMPTING_PLAYER, Player.class, false),
 		new Binding(NEAREST_TARGETABLE_PLAYER_NOT_WEARING_GOLD, Player.class, false),
 		new Binding(NEAREST_VISIBLE_ZOMBIFIED, LivingEntity.class, false),
+		new Binding(NEAREST_VISIBLE_WANTED_ITEM, ItemEntity.class, false),
 		new Binding(NEAREST_PLAYER_HOLDING_WANTED_ITEM, Player.class, false),
 		new Binding(ROAR_TARGET, LivingEntity.class, false));
 
-	private record Binding(MemoryModuleType<?> type, Class<? extends LivingEntity> entityType, boolean list) {
+	private record Binding(MemoryModuleType<?> type, Class<? extends Entity> entityType, boolean list) {
 		String key() {
 			return BuiltInRegistries.MEMORY_MODULE_TYPE.getResourceKey(type)
 				.orElseThrow(EntityMemoryCapture::invalid).identifier().toString();
@@ -95,15 +97,15 @@ final class EntityMemoryCapture {
 	private static Object decode(Binding binding, Tag value, Function<UUID, ? extends Entity> lookup) {
 		if (!binding.list()) return resolve(binding, value, lookup);
 		if (!(value instanceof ListTag ids) || ids.isEmpty()) throw invalid();
-		var entities = new ArrayList<LivingEntity>(ids.size());
+		var entities = new ArrayList<Entity>(ids.size());
 		for (Tag id : ids) entities.add(resolve(binding, id, lookup));
 		return List.copyOf(entities);
 	}
 
-	private static LivingEntity resolve(Binding binding, Tag value, Function<UUID, ? extends Entity> lookup) {
+	private static Entity resolve(Binding binding, Tag value, Function<UUID, ? extends Entity> lookup) {
 		Entity entity = EntityCapture.resolveEntityReference(value, lookup);
 		if (!binding.entityType().isInstance(entity)) throw invalid();
-		return (LivingEntity) entity;
+		return entity;
 	}
 
 	@SuppressWarnings("unchecked") // The declared binding validates the concrete element type before restore.

@@ -30,7 +30,9 @@
         {"name": "move_to_target_sink", "type": "Compound", "order": 9, "absent": "omit", "required": false},
         {"name": "timed_behaviors", "type": "List", "order": 10, "absent": "omit", "required": false},
         {"name": "entity_memories", "type": "Compound", "order": 11, "absent": "omit", "required": false},
-        {"name": "visible_mobs", "type": "Compound", "order": 12, "absent": "omit", "required": false}
+        {"name": "visible_mobs", "type": "Compound", "order": 12, "absent": "omit", "required": false},
+        {"name": "visible_adult_hoglin_count", "type": "Compound", "order": 13, "absent": "omit", "required": false},
+        {"name": "visible_adult_piglin_count", "type": "Compound", "order": 14, "absent": "omit", "required": false}
       ]
     },
     {
@@ -83,6 +85,12 @@
         {"name": "brain_overlay", "type": "Compound", "order": 4, "absent": "fail", "required": true},
         {"name": "sensing", "type": "Compound", "order": 5, "absent": "fail", "required": true}
       ]
+    },
+    {
+      "kind": "entity",
+      "target": "net.minecraft.world.entity.animal.armadillo.Armadillo",
+      "fail_closed": true,
+      "fields": [{"name": "armadillo_state_ticks", "type": "Long", "order": 0, "absent": "fail", "required": true}]
     },
     {
       "kind": "entity",
