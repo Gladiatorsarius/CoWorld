@@ -46,7 +46,7 @@ final class MovementBehaviorCapture {
 		MoveToTargetSink sink = find(brain);
 		for (BehaviorControl<?> running : brain.getRunningBehaviors()) {
 			if (running != sink && !TimedBehaviorCapture.supports(running) && !CompositeBehaviorCapture.supports(running)
-				&& !PoiStrollCapture.supports(running)) throw invalid();
+				&& !OneShotCapture.supports(running)) throw invalid();
 		}
 		if (sink == null) return null;
 		Path sinkPath = (Path) path.get(sink);

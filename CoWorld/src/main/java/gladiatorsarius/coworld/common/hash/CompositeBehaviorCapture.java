@@ -13,6 +13,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.behavior.BehaviorControl;
 import net.minecraft.world.entity.ai.behavior.GateBehavior;
+import net.minecraft.world.entity.ai.behavior.OneShot;
 import net.minecraft.world.entity.ai.behavior.RunOne;
 import net.minecraft.world.entity.ai.behavior.ShufflingList;
 
@@ -26,6 +27,7 @@ final class CompositeBehaviorCapture {
 	private static FieldAccessor entries;
 	private static FieldAccessor random;
 	private static FieldAccessor status;
+	private static FieldAccessor triggerStatus;
 
 	private CompositeBehaviorCapture() {
 	}
@@ -36,10 +38,21 @@ final class CompositeBehaviorCapture {
 		entries = AdapterAccessor.field(site, ShufflingList.class, "entries", List.class);
 		random = AdapterAccessor.field(site, ShufflingList.class, "random", RandomSource.class);
 		status = AdapterAccessor.field(site, GateBehavior.class, "status", Behavior.Status.class);
+		triggerStatus = AdapterAccessor.field(site, OneShot.class, "status", Behavior.Status.class);
 	}
 
 	static boolean supports(BehaviorControl<?> behavior) {
-		return behavior.getClass() == GateBehavior.class || behavior.getClass() == RunOne.class;
+		return behavior.getClass() == GateBehavior.class || behavior.getClass() == RunOne.class
+			|| isTriggerGate(behavior);
+	}
+
+	static String key(BehaviorControl<?> behavior) {
+		return isTriggerGate(behavior) ? "trigger_gate" : "gate";
+	}
+
+	private static boolean isTriggerGate(BehaviorControl<?> behavior) {
+		return behavior instanceof OneShot<?> && behavior instanceof TriggerGateAccess trigger
+			&& trigger.coworld$triggerGate() != null;
 	}
 
 	static List<?> initialOrder(BehaviorControl<?> behavior) {
@@ -49,7 +62,7 @@ final class CompositeBehaviorCapture {
 		throw invalid();
 	}
 
-	static CompoundTag capture(GateBehavior<?> gate, List<?> initial) {
+	static CompoundTag capture(BehaviorControl<?> gate, List<?> initial) {
 		var nativeEntries = entries(gate);
 		var byChild = index(nativeEntries, initial);
 		int[] order = new int[nativeEntries.size()];
@@ -57,14 +70,16 @@ final class CompositeBehaviorCapture {
 		var original = inOriginalOrder(nativeEntries, byChild);
 		ListTag children = new ListTag();
 		for (var entry : original) {
-			BehaviorControl<?> child = (BehaviorControl<?>) entry.getData();
+			if (!(entry.getData() instanceof BehaviorControl<?> child)) throw invalid();
 			CompoundTag state = new CompoundTag();
 			state.putString("class", child.getClass().getName());
 			state.putInt("weight", entry.getWeight());
 			if (supports(child)) {
-				state.put("gate", capture((GateBehavior<?>) child, initialOrder(child)));
-			} else if (PoiStrollCapture.supports(child)) {
-				state.put("poi_stroll", PoiStrollCapture.capture(child));
+				state.put(key(child), capture(child, initialOrder(child)));
+			} else if (OneShotCapture.supports(child)) {
+				state.put(OneShotCapture.key(child), OneShotCapture.capture(child));
+			} else if (TimedBehaviorCapture.hasPersistentTimer(child)) {
+				state.put("persistent_timer", TimedBehaviorCapture.capturePersistent(child));
 			} else if (TimedBehaviorCapture.supports(child)) {
 				if (child.getStatus() == Behavior.Status.RUNNING) {
 					state.putLong("end_timestamp", TimedBehaviorCapture.deadline(child));
@@ -84,7 +99,7 @@ final class CompositeBehaviorCapture {
 		return state;
 	}
 
-	static Runnable prepare(GateBehavior<?> gate, List<?> initial, Tag tag) {
+	static Runnable prepare(BehaviorControl<?> gate, List<?> initial, Tag tag) {
 		if (!(tag instanceof CompoundTag state) || state.size() != 4
 			|| !(state.get("running") instanceof ByteTag running) || (running.value() != 0 && running.value() != 1)
 			|| !(state.get("random") instanceof CompoundTag randomTag)
@@ -110,15 +125,17 @@ final class CompositeBehaviorCapture {
 		List<Runnable> restores = new ArrayList<>();
 		for (int i = 0; i < count; i++) {
 			var entry = original.get(i);
-			BehaviorControl<?> child = (BehaviorControl<?>) entry.getData();
+			if (!(entry.getData() instanceof BehaviorControl<?> child)) throw invalid();
 			if (!(children.get(i) instanceof CompoundTag childState)
 				|| !StringTag.valueOf(child.getClass().getName()).equals(childState.get("class"))
 				|| !IntTag.valueOf(entry.getWeight()).equals(childState.get("weight"))) throw invalid();
 			if (supports(child) && childState.size() == 3) {
-				restores.add(prepare((GateBehavior<?>) child, initialOrder(child), childState.get("gate")));
-			} else if (PoiStrollCapture.supports(child) && childState.size() == 3) {
-				restores.add(PoiStrollCapture.prepare(child, childState.get("poi_stroll")));
-			} else if (TimedBehaviorCapture.supports(child)) {
+				restores.add(prepare(child, initialOrder(child), childState.get(key(child))));
+			} else if (OneShotCapture.supports(child) && childState.size() == 3) {
+				restores.add(OneShotCapture.prepare(child, childState.get(OneShotCapture.key(child))));
+			} else if (TimedBehaviorCapture.hasPersistentTimer(child) && childState.size() == 3) {
+				restores.add(TimedBehaviorCapture.preparePersistent(child, childState.get("persistent_timer")));
+			} else if (TimedBehaviorCapture.supports(child) && !TimedBehaviorCapture.hasPersistentTimer(child)) {
 				if (childState.size() == 3 && childState.get("end_timestamp") instanceof LongTag end) {
 					restores.add(TimedBehaviorCapture.resume(child, end.value()));
 				} else if (childState.size() != 2 || childState.contains("end_timestamp")) throw invalid();
@@ -130,7 +147,8 @@ final class CompositeBehaviorCapture {
 			RngCapture.restore(destinationRandom, rng);
 			for (int i = 0; i < count; i++) nativeEntries.set(i, reordered.get(i));
 			restores.forEach(Runnable::run);
-			status.set(gate, running.value() == 1 ? Behavior.Status.RUNNING : Behavior.Status.STOPPED);
+			(isTriggerGate(gate) ? triggerStatus : status).set(gate,
+				running.value() == 1 ? Behavior.Status.RUNNING : Behavior.Status.STOPPED);
 		};
 	}
 
@@ -154,12 +172,16 @@ final class CompositeBehaviorCapture {
 	}
 
 	@SuppressWarnings("unchecked")
-	private static List<ShufflingList.WeightedEntry<?>> entries(GateBehavior<?> gate) {
-		return (List<ShufflingList.WeightedEntry<?>>) entries.get(list.get(gate));
+	private static List<ShufflingList.WeightedEntry<?>> entries(BehaviorControl<?> gate) {
+		return (List<ShufflingList.WeightedEntry<?>>) entries.get(shuffleList(gate));
 	}
 
-	private static RandomSource random(GateBehavior<?> gate) {
-		return (RandomSource) random.get(list.get(gate));
+	private static RandomSource random(BehaviorControl<?> gate) {
+		return (RandomSource) random.get(shuffleList(gate));
+	}
+
+	private static Object shuffleList(BehaviorControl<?> gate) {
+		return isTriggerGate(gate) ? ((TriggerGateAccess) gate).coworld$triggerGate() : list.get(gate);
 	}
 
 	private static IllegalStateException invalid() {

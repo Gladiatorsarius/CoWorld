@@ -1,6 +1,6 @@
 package gladiatorsarius.coworld.common.mixin;
 
-import gladiatorsarius.coworld.common.hash.PoiStrollAccess;
+import gladiatorsarius.coworld.common.hash.OneShotAccess;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.behavior.OneShot;
@@ -19,6 +19,6 @@ abstract class StrollAroundPoiMixin {
 	@Inject(method = "create", at = @At("RETURN"), locals = LocalCapture.CAPTURE_FAILHARD)
 	private static void coworld$bindCooldown(MemoryModuleType<GlobalPos> poi, float speed, int radius,
 		CallbackInfoReturnable<OneShot<PathfinderMob>> cir, MutableLong cooldown) {
-		((PoiStrollAccess) cir.getReturnValue()).coworld$bindPoiStroll("stroll_around_poi", cooldown);
+		((OneShotAccess) cir.getReturnValue()).coworld$bindOneShot("stroll_around_poi", cooldown);
 	}
 }

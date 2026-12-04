@@ -14,7 +14,15 @@ import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.behavior.BehaviorControl;
 import net.minecraft.world.entity.ai.behavior.CountDownCooldownTicks;
 import net.minecraft.world.entity.ai.behavior.DoNothing;
-import net.minecraft.world.entity.ai.behavior.GateBehavior;
+import net.minecraft.world.entity.ai.behavior.GoToPotentialJobSite;
+import net.minecraft.world.entity.ai.behavior.LookAtTargetSink;
+import net.minecraft.world.entity.ai.behavior.SleepInBed;
+import net.minecraft.world.entity.ai.behavior.WorkAtComposter;
+import net.minecraft.world.entity.ai.behavior.WorkAtPoi;
+import net.minecraft.nbt.ByteTag;
+import net.minecraft.world.entity.ai.behavior.Swim;
+import net.minecraft.world.entity.ai.behavior.VillagerPanicTrigger;
+import net.minecraft.world.entity.ai.behavior.VillagerMakeLove;
 import net.minecraft.world.entity.schedule.Activity;
 
 import java.util.ArrayList;
@@ -27,6 +35,7 @@ import java.util.Collections;
 
 final class TimedBehaviorCapture {
 	private static Map<Class<?>, Timing> timings;
+	private static Map<Class<?>, FieldAccessor> persistentTimers;
 	private static final Comparator<Slot> SLOT_ORDER = Comparator.comparingInt(Slot::priority)
 		.thenComparing(Slot::activity).thenComparingInt(Slot::index);
 
@@ -38,10 +47,19 @@ final class TimedBehaviorCapture {
 
 	static void verify() throws AdapterAccessor.Mismatch {
 		CompositeBehaviorCapture.verify();
-		PoiStrollCapture.verify();
+		OneShotCapture.verify();
 		Timing standard = timing(Behavior.class);
-		timings = Map.of(DoNothing.class, timing(DoNothing.class),
-			AnimalPanic.class, standard, CountDownCooldownTicks.class, standard);
+		timings = Map.ofEntries(Map.entry(DoNothing.class, timing(DoNothing.class)),
+			Map.entry(AnimalPanic.class, standard), Map.entry(CountDownCooldownTicks.class, standard),
+			Map.entry(VillagerPanicTrigger.class, standard), Map.entry(GoToPotentialJobSite.class, standard),
+			Map.entry(Swim.class, standard), Map.entry(LookAtTargetSink.class, standard),
+			Map.entry(SleepInBed.class, standard), Map.entry(WorkAtPoi.class, standard), Map.entry(WorkAtComposter.class, standard),
+			Map.entry(VillagerMakeLove.class, standard));
+		int site = EntityCapture.NAVIGATION_SITE;
+		FieldAccessor lastCheck = AdapterAccessor.field(site, WorkAtPoi.class, "lastCheck", long.class);
+		persistentTimers = Map.of(SleepInBed.class, AdapterAccessor.field(site, SleepInBed.class, "nextOkStartTime", long.class),
+			WorkAtPoi.class, lastCheck, WorkAtComposter.class, lastCheck,
+			VillagerMakeLove.class, AdapterAccessor.field(site, VillagerMakeLove.class, "birthTimestamp", long.class));
 	}
 
 	private static Timing timing(Class<?> owner) throws AdapterAccessor.Mismatch {
@@ -66,6 +84,32 @@ final class TimedBehaviorCapture {
 		};
 	}
 
+	static boolean hasPersistentTimer(BehaviorControl<?> behavior) {
+		return persistentTimers.containsKey(behavior.getClass());
+	}
+
+	static CompoundTag capturePersistent(BehaviorControl<?> behavior) {
+		CompoundTag state = new CompoundTag();
+		state.putBoolean("running", behavior.getStatus() == Behavior.Status.RUNNING);
+		state.putLong("end_timestamp", deadline(behavior));
+		state.putLong("timer", (long) persistentTimers.get(behavior.getClass()).get(behavior));
+		return state;
+	}
+
+	static Runnable preparePersistent(BehaviorControl<?> behavior, Tag tag) {
+		if (!(tag instanceof CompoundTag state) || state.size() != 3
+			|| !(state.get("running") instanceof ByteTag running) || (running.value() != 0 && running.value() != 1)
+			|| !(state.get("end_timestamp") instanceof LongTag end)
+			|| !(state.get("timer") instanceof LongTag timer)) throw invalid();
+		Timing timing = timings.get(behavior.getClass());
+		FieldAccessor field = persistentTimers.get(behavior.getClass());
+		return () -> {
+			field.set(behavior, timer.value());
+			timing.end().set(behavior, end.value());
+			timing.status().set(behavior, running.value() == 1 ? Behavior.Status.RUNNING : Behavior.Status.STOPPED);
+		};
+	}
+
 	static ListTag capture(Brain<?> brain) {
 		ListTag result = new ListTag();
 		var slots = registrations(brain);
@@ -73,8 +117,9 @@ final class TimedBehaviorCapture {
 		slots.entrySet().stream().sorted(Map.Entry.comparingByKey(SLOT_ORDER)).forEach(entry -> {
 			var behavior = entry.getValue();
 			boolean composite = CompositeBehaviorCapture.supports(behavior);
-			boolean poiStroll = PoiStrollCapture.supports(behavior);
-			if (!composite && !poiStroll && behavior.getStatus() != Behavior.Status.RUNNING) return;
+			boolean oneShot = OneShotCapture.supports(behavior);
+			boolean persistent = hasPersistentTimer(behavior);
+			if (!composite && !oneShot && !persistent && behavior.getStatus() != Behavior.Status.RUNNING) return;
 			if (!running.add(behavior)) throw invalid();
 			var slot = entry.getKey();
 			CompoundTag state = new CompoundTag();
@@ -82,9 +127,10 @@ final class TimedBehaviorCapture {
 			state.putString("activity", slot.activity());
 			state.putInt("index", slot.index());
 			state.putString("class", behavior.getClass().getName());
-			if (composite) state.put("gate", CompositeBehaviorCapture.capture((GateBehavior<?>) behavior,
+			if (composite) state.put(CompositeBehaviorCapture.key(behavior), CompositeBehaviorCapture.capture(behavior,
 				CompositeBehaviorCapture.initialOrder(behavior)));
-			else if (poiStroll) state.put("poi_stroll", PoiStrollCapture.capture(behavior));
+			else if (oneShot) state.put(OneShotCapture.key(behavior), OneShotCapture.capture(behavior));
+			else if (persistent) state.put("persistent_timer", capturePersistent(behavior));
 			else state.putLong("end_timestamp", deadline(behavior));
 			result.add(state);
 		});
@@ -94,7 +140,8 @@ final class TimedBehaviorCapture {
 	static Runnable prepare(Brain<?> brain, Tag tag) {
 		var slots = registrations(brain);
 		long mandatory = slots.values().stream()
-			.filter(behavior -> CompositeBehaviorCapture.supports(behavior) || PoiStrollCapture.supports(behavior)).count();
+			.filter(behavior -> CompositeBehaviorCapture.supports(behavior) || OneShotCapture.supports(behavior)
+				|| hasPersistentTimer(behavior)).count();
 		if (tag == null && mandatory == 0) return () -> {};
 		if (!(tag instanceof ListTag states) || states.isEmpty()) throw invalid();
 		var prepared = new ArrayList<Runnable>(states.size());
@@ -112,11 +159,14 @@ final class TimedBehaviorCapture {
 				|| (previous != null && SLOT_ORDER.compare(previous, slot) >= 0)) throw invalid();
 			if (CompositeBehaviorCapture.supports(behavior)) {
 				mandatory--;
-				prepared.add(CompositeBehaviorCapture.prepare((GateBehavior<?>) behavior,
-					CompositeBehaviorCapture.initialOrder(behavior), state.get("gate")));
-			} else if (PoiStrollCapture.supports(behavior)) {
+				prepared.add(CompositeBehaviorCapture.prepare(behavior,
+					CompositeBehaviorCapture.initialOrder(behavior), state.get(CompositeBehaviorCapture.key(behavior))));
+			} else if (OneShotCapture.supports(behavior)) {
 				mandatory--;
-				prepared.add(PoiStrollCapture.prepare(behavior, state.get("poi_stroll")));
+				prepared.add(OneShotCapture.prepare(behavior, state.get(OneShotCapture.key(behavior))));
+			} else if (hasPersistentTimer(behavior)) {
+				mandatory--;
+				prepared.add(preparePersistent(behavior, state.get("persistent_timer")));
 			} else if (state.get("end_timestamp") instanceof LongTag end) {
 				prepared.add(resume(behavior, end.value()));
 			} else throw invalid();
@@ -134,7 +184,7 @@ final class TimedBehaviorCapture {
 				int index = 0;
 				for (Object item : (Collection<?>) group) {
 					BehaviorControl<?> behavior = (BehaviorControl<?>) item;
-					if (supports(behavior) || CompositeBehaviorCapture.supports(behavior) || PoiStrollCapture.supports(behavior)) {
+					if (supports(behavior) || CompositeBehaviorCapture.supports(behavior) || OneShotCapture.supports(behavior)) {
 						if (key == null) throw invalid();
 						slots.put(new Slot((int) priority, key.toString(), index), behavior);
 					}

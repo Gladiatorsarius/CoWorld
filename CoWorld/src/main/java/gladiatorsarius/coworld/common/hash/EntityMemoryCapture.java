@@ -5,6 +5,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.Brain;
@@ -28,6 +29,7 @@ final class EntityMemoryCapture {
 		new Binding(NEAREST_VISIBLE_ATTACKABLE_PLAYER, Player.class, false),
 		new Binding(NEAREST_VISIBLE_ATTACKABLE_PLAYERS, Player.class, true),
 		new Binding(INTERACTION_TARGET, LivingEntity.class, false),
+		new Binding(BREED_TARGET, AgeableMob.class, false),
 		new Binding(HURT_BY_ENTITY, LivingEntity.class, false),
 		new Binding(AVOID_TARGET, LivingEntity.class, false),
 		new Binding(NEAREST_HOSTILE, LivingEntity.class, false),

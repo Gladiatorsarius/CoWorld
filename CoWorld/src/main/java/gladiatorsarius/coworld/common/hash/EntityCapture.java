@@ -10,7 +10,10 @@ import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.entity.raid.Raid;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
@@ -82,7 +85,20 @@ public final class EntityCapture {
 		writer.end();
 	}
 
+	static void requireServerOwnedRaidBoundary(Raid raid) {
+		if (raid != null && !raid.isStopped()) {
+			throw new IllegalStateException("villager raid behavior is server-owned");
+		}
+	}
+
+	private static void requireServerOwnedRaidBoundary(Entity entity) {
+		if (entity instanceof Villager villager && villager.level() instanceof ServerLevel level) {
+			requireServerOwnedRaidBoundary(level.getRaidAt(villager.blockPosition()));
+		}
+	}
+
 	static CompoundTag save(Entity entity) {
+		requireServerOwnedRaidBoundary(entity);
 		ProblemReporter.Collector problems = new ProblemReporter.Collector();
 		TagValueOutput output = TagValueOutput.createWithContext(problems,
 			entity.level().registryAccess());
@@ -270,6 +286,7 @@ public final class EntityCapture {
 
 	static void restoreOverlay(CompoundTag data, Entity entity, Function<UUID, ? extends Entity> lookup) {
 		ensureVerified();
+		requireServerOwnedRaidBoundary(entity);
 		Overlay overlay = readOverlay(data);
 		PathNavigation navigation = entity instanceof Mob mob ? mob.getNavigation() : null;
 		double speed = navigation == null ? 0.0 : readNavigationSpeed(data);

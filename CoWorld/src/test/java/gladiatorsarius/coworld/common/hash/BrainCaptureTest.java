@@ -160,14 +160,131 @@ class BrainCaptureTest {
 		assertEquals(List.of(first), requested);
 	}
 
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.MethodSource("villagerBehaviorsWithBaseTiming")
+	void restoresBaseTimingForVillagerBehaviors(net.minecraft.world.entity.ai.behavior.Behavior<?> behavior) throws Exception {
+		var timestamp = field(Behavior.class, "endTimestamp");
+
+		TimedBehaviorCapture.resume(behavior, 91L).run();
+
+		assertEquals(91L, timestamp.getLong(behavior));
+		assertEquals(Behavior.Status.RUNNING, behavior.getStatus());
+	}
+
+	private static java.util.stream.Stream<net.minecraft.world.entity.ai.behavior.Behavior<?>> villagerBehaviorsWithBaseTiming() {
+		return java.util.stream.Stream.of(
+			new net.minecraft.world.entity.ai.behavior.VillagerPanicTrigger(),
+			new net.minecraft.world.entity.ai.behavior.GoToPotentialJobSite(0.5F),
+			new net.minecraft.world.entity.ai.behavior.Swim<>(0.5F),
+			new net.minecraft.world.entity.ai.behavior.LookAtTargetSink(1, 2));
+	}
+
+	@Test
+	void rejectsVillagerCaptureWhileTheLocalRaidIsStillLive() {
+		var raid = new net.minecraft.world.entity.raid.Raid(net.minecraft.core.BlockPos.ZERO,
+			net.minecraft.world.Difficulty.NORMAL);
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.requireServerOwnedRaidBoundary(raid));
+	}
+
+	@Test
+	void restoresTriggerGateShuffleRandomWithoutInvokingItsChildren() throws Exception {
+		var source = new OneShotFixture(null, null);
+		var destination = new OneShotFixture(null, null);
+		var sourceChild = new OneShotFixture("interact_with", null);
+		var destinationChild = new OneShotFixture("interact_with", null);
+		var sourceList = new net.minecraft.world.entity.ai.behavior.ShufflingList<OneShotFixture>().add(sourceChild, 1);
+		var destinationList = new net.minecraft.world.entity.ai.behavior.ShufflingList<OneShotFixture>().add(destinationChild, 1);
+		source.coworld$bindTriggerGate(sourceList);
+		destination.coworld$bindTriggerGate(destinationList);
+		sourceList.shuffle();
+
+		CompoundTag snapshot = CompositeBehaviorCapture.capture(source, source.coworld$initialBehaviorOrder());
+		CompositeBehaviorCapture.prepare(destination, destination.coworld$initialBehaviorOrder(), snapshot).run();
+
+		assertEquals(snapshot.get("random"),
+			CompositeBehaviorCapture.capture(destination, destination.coworld$initialBehaviorOrder()).get("random"));
+	}
+
+	@Test
+	void restoresSleepRetryTimeEvenWhenStopped() throws Exception {
+		var source = new net.minecraft.world.entity.ai.behavior.SleepInBed();
+		var restored = new net.minecraft.world.entity.ai.behavior.SleepInBed();
+		Field retry = field(net.minecraft.world.entity.ai.behavior.SleepInBed.class, "nextOkStartTime");
+		retry.setLong(source, 71L);
+
+		TimedBehaviorCapture.preparePersistent(restored, TimedBehaviorCapture.capturePersistent(source)).run();
+
+		assertEquals(71L, retry.getLong(restored));
+	}
+
+	@Test
+	void resolvesTheBreedingPartnerBeforeAcceptingTheSnapshot() {
+		TestBrain brain = new TestBrain(MemoryMap.EMPTY);
+		CompoundTag snapshot = BrainCapture.capture(brain);
+		var partner = new java.util.UUID(0, 27);
+		var memory = new CompoundTag();
+		memory.put("value", EntityCapture.uuidTag(partner));
+		memory.putLong("ttl", 9L);
+		var memories = new CompoundTag();
+		memories.put("minecraft:breed_target", memory);
+		snapshot.put("entity_memories", memories);
+		var requested = new java.util.ArrayList<java.util.UUID>();
+
+		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(brain, snapshot, id -> {
+			requested.add(id);
+			return null;
+		}));
+		assertEquals(List.of(partner), requested);
+	}
+
+	@Test
+	void restoresVillagerBreedingDeadline() throws Exception {
+		var source = new net.minecraft.world.entity.ai.behavior.VillagerMakeLove();
+		var restored = new net.minecraft.world.entity.ai.behavior.VillagerMakeLove();
+		Field birth = field(net.minecraft.world.entity.ai.behavior.VillagerMakeLove.class, "birthTimestamp");
+		birth.setLong(source, 149L);
+
+		TimedBehaviorCapture.preparePersistent(restored, TimedBehaviorCapture.capturePersistent(source)).run();
+
+		assertEquals(149L, birth.getLong(restored));
+	}
+
+	@Test
+	void restoresInheritedComposterLastCheck() throws Exception {
+		var source = new net.minecraft.world.entity.ai.behavior.WorkAtComposter();
+		var restored = new net.minecraft.world.entity.ai.behavior.WorkAtComposter();
+		Field lastCheck = field(net.minecraft.world.entity.ai.behavior.WorkAtPoi.class, "lastCheck");
+		lastCheck.setLong(source, 83L);
+
+		TimedBehaviorCapture.preparePersistent(restored, TimedBehaviorCapture.capturePersistent(source)).run();
+
+		assertEquals(83L, lastCheck.getLong(restored));
+	}
+
+	@Test
+	void restoresRunningInteractWithWithoutReplayingItsTrigger() throws ReflectiveOperationException {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		OneShotFixture interaction = new OneShotFixture("interact_with", null);
+		field(net.minecraft.world.entity.ai.behavior.OneShot.class, "status").set(interaction, Behavior.Status.RUNNING);
+		source.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, interaction)), Set.of(), Set.of());
+		TestBrain restored = vanillaRoundTrip(source);
+		OneShotFixture destination = new OneShotFixture("interact_with", null);
+		restored.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, destination)), Set.of(), Set.of());
+
+		restoreOverlay(source, restored);
+
+		assertEquals(Behavior.Status.RUNNING, destination.getStatus());
+	}
+
 	@Test
 	void restoresPoiStrollCooldownEvenWhenTheBehaviorIsStopped() throws ReflectiveOperationException {
 		TestBrain source = new TestBrain(MemoryMap.EMPTY);
-		PoiStrollFixture stroll = new PoiStrollFixture();
+		OneShotFixture stroll = new OneShotFixture();
 		stroll.cooldown.setValue(183L);
 		source.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, stroll)), Set.of(), Set.of());
 		TestBrain restored = vanillaRoundTrip(source);
-		PoiStrollFixture destination = new PoiStrollFixture();
+		OneShotFixture destination = new OneShotFixture();
 		restored.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, destination)), Set.of(), Set.of());
 
 		restoreOverlay(source, restored);
@@ -175,22 +292,51 @@ class BrainCaptureTest {
 		assertEquals(183L, destination.cooldown.longValue());
 	}
 
-	private static final class PoiStrollFixture extends net.minecraft.world.entity.ai.behavior.OneShot<LivingEntity>
-		implements PoiStrollAccess {
-		final org.apache.commons.lang3.mutable.MutableLong cooldown = new org.apache.commons.lang3.mutable.MutableLong();
+	private static final class OneShotFixture extends net.minecraft.world.entity.ai.behavior.OneShot<LivingEntity>
+		implements OneShotAccess, TriggerGateAccess {
+		final org.apache.commons.lang3.mutable.MutableLong cooldown;
+		final String kind;
+
+		private net.minecraft.world.entity.ai.behavior.ShufflingList<?> triggerGate;
+		private List<?> initial;
 
 		@Override
-		public org.apache.commons.lang3.mutable.MutableLong coworld$poiStrollCooldown() {
+		public void coworld$bindTriggerGate(net.minecraft.world.entity.ai.behavior.ShufflingList<?> list) {
+			triggerGate = list;
+			initial = list.stream().toList();
+		}
+
+		@Override
+		public net.minecraft.world.entity.ai.behavior.ShufflingList<?> coworld$triggerGate() {
+			return triggerGate;
+		}
+
+		@Override
+		public List<?> coworld$initialBehaviorOrder() {
+			return initial;
+		}
+
+		OneShotFixture() {
+			this("stroll_around_poi", new org.apache.commons.lang3.mutable.MutableLong());
+		}
+
+		OneShotFixture(String kind, org.apache.commons.lang3.mutable.MutableLong cooldown) {
+			this.kind = kind;
+			this.cooldown = cooldown;
+		}
+
+		@Override
+		public org.apache.commons.lang3.mutable.MutableLong coworld$oneShotCooldown() {
 			return cooldown;
 		}
 
 		@Override
-		public String coworld$poiStrollKind() {
-			return "stroll_around_poi";
+		public String coworld$oneShotKind() {
+			return kind;
 		}
 
 		@Override
-		public void coworld$bindPoiStroll(String kind, org.apache.commons.lang3.mutable.MutableLong state) {
+		public void coworld$bindOneShot(String kind, org.apache.commons.lang3.mutable.MutableLong state) {
 			throw new UnsupportedOperationException();
 		}
 
@@ -449,7 +595,7 @@ class BrainCaptureTest {
 		}
 
 		TestBrain(MemoryMap memories, SensorType<DummySensor> sensor) {
-			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH, MemoryModuleType.LOOK_TARGET, MemoryModuleType.WALK_TARGET, MemoryModuleType.NEAREST_LIVING_ENTITIES), List.of(sensor), List.of(), memories, RandomSource.create(0));
+			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH, MemoryModuleType.LOOK_TARGET, MemoryModuleType.WALK_TARGET, MemoryModuleType.NEAREST_LIVING_ENTITIES, MemoryModuleType.BREED_TARGET), List.of(sensor), List.of(), memories, RandomSource.create(0));
 		}
 	}
 }

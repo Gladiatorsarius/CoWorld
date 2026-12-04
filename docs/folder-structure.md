@@ -35,12 +35,13 @@ common/
 │   ├── MovementBehaviorCapture.java    # movement behavior state and shared path reference, site 10
 │   ├── NavigationCapture.java          # native navigation timers and stuck state, site 10
 │   ├── PathCapture.java                # ordered vanilla path waypoints for brain memory
-│   ├── PoiStrollAccess.java            # live cooldown holder from vanilla POI stroll factories
-│   ├── PoiStrollCapture.java           # POI stroll status and cooldown overlay
+│   ├── OneShotAccess.java              # vanilla factory identity and optional live cooldown holder
+│   ├── OneShotCapture.java             # status and cooldown for declared one-shot factories
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ScheduledTickCapture.java       # capture and rebuild scheduled tick containers in drain order
 │   ├── SensingCapture.java             # UUID-backed visibility cache, site 10
 │   ├── TimedBehaviorCapture.java       # running state for declared timed brain behaviors, site 10
+│   ├── TriggerGateAccess.java         # live shuffle list and original order from the TriggerGate factory
 │   ├── VisibilityMemoryAccess.java    # access to the vanilla visibility cache retained by the mixin
 │   ├── VisibilityMemoryCapture.java   # nearby entities and evaluated visibility results
 │   └── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
