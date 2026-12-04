@@ -152,6 +152,15 @@ class RngCaptureTest {
 	}
 
 	@Test
+	void rejectsUndeclaredChunkRandomField() {
+		CompoundTag tag = new CompoundTag();
+		new RngCapture.PartitionState(new RngCapture.State("legacy", 1, false, 0), 0).writeTo(tag);
+		tag.putInt("unknown", 1);
+
+		assertThrows(IllegalStateException.class, () -> RngCapture.PartitionState.read(tag));
+	}
+
+	@Test
 	void resumesBothChunkStreamsFromOneSnapshot() {
 		RngCapture.Partition source = new RngCapture.Partition(new LegacyRandomSource(42),
 			new RngCapture.PositionRandom(-7));

@@ -181,7 +181,7 @@ public final class RngCapture {
 		}
 
 		public static PartitionState read(CompoundTag tag) {
-			if (!(tag.get("position_state") instanceof IntTag position)) {
+			if (tag.size() != 5 || !(tag.get("position_state") instanceof IntTag position)) {
 				throw new IllegalStateException("invalid random position state");
 			}
 			return new PartitionState(State.read(tag), position.value());
