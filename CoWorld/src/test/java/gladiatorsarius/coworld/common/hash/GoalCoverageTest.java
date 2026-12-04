@@ -5,6 +5,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.monster.Silverfish;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal;
 import net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
@@ -311,6 +312,26 @@ class GoalCoverageTest {
 			return null;
 		}));
 		assertEquals(expected, seen.get());
+	}
+
+	@Test
+	void restoresCaravanFollowSpeedAndCounter() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		var speed = AdapterAccessor.field(GoalCoverage.SITE, LlamaFollowCaravanGoal.class, "speedModifier", double.class);
+		var counter = AdapterAccessor.field(GoalCoverage.SITE, LlamaFollowCaravanGoal.class, "distCheckCounter", int.class);
+		var source = new LlamaFollowCaravanGoal(null, 2.1);
+		speed.set(source, 3.15);
+		counter.set(source, 17);
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, source);
+		var restored = new LlamaFollowCaravanGoal(null, 2.1);
+		GoalSelector after = new GoalSelector();
+		after.addGoal(2, restored);
+
+		GoalCoverage.restoreSelector(after, GoalCoverage.captureSelector(before));
+
+		assertEquals(3.15, speed.get(restored));
+		assertEquals(17, counter.get(restored));
 	}
 
 	private static GoalSelector duplicateSelector() {

@@ -17,6 +17,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.Goal.Flag;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal;
 import net.minecraft.world.entity.ai.goal.GolemRandomStrollInVillageGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
@@ -87,6 +88,9 @@ final class GoalCoverage {
 		merge.add(field(silverfish, "doMerge", boolean.class, "do_merge"));
 		mappings.put(SILVERFISH_MERGE, List.copyOf(merge));
 		mappings.put(SwellGoal.class.getName(), List.of(field(SwellGoal.class, "target", LivingEntity.class, "target")));
+		mappings.put(LlamaFollowCaravanGoal.class.getName(), List.of(
+			field(LlamaFollowCaravanGoal.class, "speedModifier", double.class, "speed_modifier"),
+			field(LlamaFollowCaravanGoal.class, "distCheckCounter", int.class, "distance_check_counter")));
 		overlays = Map.copyOf(mappings);
 		verified = true;
 	}

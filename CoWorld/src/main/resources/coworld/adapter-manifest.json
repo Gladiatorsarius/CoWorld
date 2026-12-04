@@ -92,7 +92,15 @@
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.InteractGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.LandOnOwnersShoulderGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.LeapAtTargetGoal", "fail_closed": true, "fields": []},
-    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "speed_modifier", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "distance_check_counter", "type": "Int", "order": 1, "absent": "fail", "required": true}
+      ]
+    },
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.LookAtPlayerGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.LookAtTradingPlayerGoal", "fail_closed": true, "fields": []},
     {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.MeleeAttackGoal", "fail_closed": true, "fields": []},
