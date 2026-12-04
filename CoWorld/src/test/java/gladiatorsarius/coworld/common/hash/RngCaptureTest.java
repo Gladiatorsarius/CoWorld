@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SuppressWarnings("deprecation")
@@ -192,6 +193,25 @@ class RngCaptureTest {
 		partitions.install(chunk, released);
 
 		assertEquals(current.draws().nextInt(), partitions.require(chunk).draws().nextInt());
+	}
+
+	@Test
+	void routesScheduledDrawByNegativeBlockPosition() {
+		var partitions = new RngCapture.Partitions();
+		ChunkPos west = new ChunkPos(-1, 0);
+		ChunkPos east = new ChunkPos(0, 0);
+		var state = new RngCapture.PartitionState(new RngCapture.State("legacy", 1, false, 0), 0);
+		partitions.install(west, state);
+		partitions.install(east, state);
+
+		assertSame(partitions.require(west).draws(), partitions.drawsAt(new BlockPos(-1, 64, 0)));
+	}
+
+	@Test
+	void rejectsPositionDrawForUnownedChunk() {
+		var partitions = new RngCapture.Partitions();
+
+		assertThrows(IllegalStateException.class, () -> partitions.nextPosition(new ChunkPos(-1, 0), 64, 15));
 	}
 
 	@Test

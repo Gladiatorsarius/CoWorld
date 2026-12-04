@@ -177,8 +177,20 @@ public final class RngCapture {
 			owned.put(key, state.restore());
 		}
 
+		public RandomSource drawsAt(BlockPos pos) {
+			return require(ChunkPos.pack(pos)).draws();
+		}
+
+		public BlockPos nextPosition(ChunkPos chunk, int y, int yMask) {
+			return require(chunk).positions().nextPosition(chunk.getMinBlockX(), y, chunk.getMinBlockZ(), yMask);
+		}
+
 		public Partition require(ChunkPos chunk) {
-			Partition partition = owned.get(chunk.pack());
+			return require(chunk.pack());
+		}
+
+		private Partition require(long key) {
+			Partition partition = owned.get(key);
 			if (partition == null) throw new IllegalStateException("missing chunk random partition");
 			return partition;
 		}
