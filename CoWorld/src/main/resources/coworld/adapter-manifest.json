@@ -1,0 +1,531 @@
+{
+  "schema_id": "coworld-v1",
+  "schema_version": 1,
+  "entries": [
+    {
+      "kind": "block_entity",
+      "target": "net.minecraft.world.level.block.piston.PistonMovingBlockEntity",
+      "fail_closed": true,
+      "fields": [
+        {"name": "progress", "type": "Float", "order": 0, "absent": "fail", "required": true},
+        {"name": "progress_o", "type": "Float", "order": 1, "absent": "fail", "required": true},
+        {"name": "last_ticked", "type": "Long", "order": 2, "absent": "fail", "required": true},
+        {"name": "death_ticks", "type": "Int", "order": 3, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "class",
+      "target": "net.minecraft.world.entity.ai.Brain",
+      "fail_closed": true,
+      "fields": [
+        {"name": "active_activities", "type": "List", "order": 0, "absent": "fail", "required": true},
+        {"name": "last_schedule_update", "type": "Long", "order": 1, "absent": "fail", "required": true},
+        {"name": "sensors", "type": "Compound", "order": 2, "absent": "fail", "required": true},
+        {"name": "attack_cooling_down", "type": "Compound", "order": 3, "absent": "omit", "required": false},
+        {"name": "cant_reach_walk_target_since", "type": "Compound", "order": 4, "absent": "omit", "required": false},
+        {"name": "look_target", "type": "Compound", "order": 5, "absent": "omit", "required": false},
+        {"name": "walk_target", "type": "Compound", "order": 6, "absent": "omit", "required": false},
+        {"name": "path", "type": "Compound", "order": 7, "absent": "omit", "required": false},
+        {"name": "attack_target", "type": "Compound", "order": 8, "absent": "omit", "required": false},
+        {"name": "move_to_target_sink", "type": "Compound", "order": 9, "absent": "omit", "required": false},
+        {"name": "timed_behaviors", "type": "List", "order": 10, "absent": "omit", "required": false},
+        {"name": "entity_memories", "type": "Compound", "order": 11, "absent": "omit", "required": false},
+        {"name": "visible_mobs", "type": "Compound", "order": 12, "absent": "omit", "required": false},
+        {"name": "visible_adult_hoglin_count", "type": "Compound", "order": 13, "absent": "omit", "required": false},
+        {"name": "visible_adult_piglin_count", "type": "Compound", "order": 14, "absent": "omit", "required": false}
+      ]
+    },
+    {
+      "kind": "class",
+      "target": "net.minecraft.world.entity.ai.navigation.PathNavigation",
+      "fail_closed": true,
+      "fields": [
+        {"name": "speed_modifier", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "path", "type": "Compound", "order": 1, "absent": "omit", "required": false},
+        {"name": "uses_brain_path", "type": "Byte", "order": 2, "absent": "omit", "required": false},
+        {"name": "runtime", "type": "Compound", "order": 3, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "class",
+      "target": "net.minecraft.world.entity.ai.sensing.Sensor",
+      "fail_closed": true,
+      "fields": [
+        {"name": "time_to_tick", "type": "Long", "order": 0, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "entity",
+      "target": "net.minecraft.world.entity.Entity",
+      "fail_closed": true,
+      "fields": [
+        {"name": "random", "type": "Compound", "order": 0, "absent": "fail", "required": true},
+        {"name": "tick_count", "type": "Int", "order": 1, "absent": "fail", "required": true},
+        {"name": "x_rot_o", "type": "Float", "order": 2, "absent": "fail", "required": true},
+        {"name": "y_rot_o", "type": "Float", "order": 3, "absent": "fail", "required": true},
+        {"name": "move_dist", "type": "Float", "order": 4, "absent": "fail", "required": true},
+        {"name": "horizontal_collision", "type": "Byte", "order": 5, "absent": "fail", "required": true},
+        {"name": "vertical_collision", "type": "Byte", "order": 6, "absent": "fail", "required": true},
+        {"name": "vertical_collision_below", "type": "Byte", "order": 7, "absent": "fail", "required": true},
+        {"name": "minor_horizontal_collision", "type": "Byte", "order": 8, "absent": "fail", "required": true},
+        {"name": "first_tick", "type": "Byte", "order": 9, "absent": "fail", "required": true},
+        {"name": "passengers", "type": "List", "order": 10, "absent": "omit", "required": false},
+        {"name": "vehicle", "type": "ByteArray", "order": 11, "absent": "omit", "required": false}
+      ]
+    },
+    {
+      "kind": "entity",
+      "target": "net.minecraft.world.entity.Mob",
+      "fail_closed": true,
+      "fields": [
+        {"name": "navigation", "type": "Compound", "order": 0, "absent": "fail", "required": true},
+        {"name": "goal_selector", "type": "Compound", "order": 1, "absent": "fail", "required": true},
+        {"name": "target_selector", "type": "Compound", "order": 2, "absent": "fail", "required": true},
+        {"name": "target", "type": "ByteArray", "order": 3, "absent": "omit", "required": false},
+        {"name": "brain_overlay", "type": "Compound", "order": 4, "absent": "fail", "required": true},
+        {"name": "sensing", "type": "Compound", "order": 5, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "entity",
+      "target": "net.minecraft.world.entity.animal.armadillo.Armadillo",
+      "fail_closed": true,
+      "fields": [{"name": "armadillo_state_ticks", "type": "Long", "order": 0, "absent": "fail", "required": true}]
+    },
+    {
+      "kind": "entity",
+      "target": "net.minecraft.world.entity.monster.Creeper",
+      "fail_closed": true,
+      "fields": [{"name": "creeper_swelling", "type": "Compound", "order": 0, "absent": "fail", "required": true}]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.TamableAnimal$TamableAnimalPanicGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.AvoidEntityGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.BegGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.BreakDoorGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.BreathAirGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.BreedGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.CatLieOnBlockGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.CatSitOnBlockGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.ClimbOnTopOfPowderSnowGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.DolphinJumpGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.EatBlockGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.FleeSunGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.FloatGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.FollowMobGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.FollowOwnerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.FollowParentGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.FollowPlayerRiddenEntityGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.GoalSelector$1", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.GoalSelector$2", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.GolemRandomStrollInVillageGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.InteractGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.LandOnOwnersShoulderGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.LeapAtTargetGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "speed_modifier", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "distance_check_counter", "type": "Int", "order": 1, "absent": "fail", "required": true}
+      ]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.LookAtPlayerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.LookAtTradingPlayerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.MeleeAttackGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.MoveThroughVillageGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.MoveTowardsRestrictionGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.MoveTowardsTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.OcelotAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.OfferFlowerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.OpenDoorGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.PanicGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.PathfindToRaidGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.RandomLookAroundGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "relative_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "relative_z", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "look_time", "type": "Int", "order": 2, "absent": "fail", "required": true}
+      ]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RandomStandGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.RandomStrollGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.RandomSwimmingGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RangedAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RangedBowAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RangedCrossbowAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RemoveBlockGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RestrictSunGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.RunAroundLikeCrazyGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.SitWhenOrderedToGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.SpearUseGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.StrollThroughVillageGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.SwellGoal",
+      "fail_closed": true,
+      "fields": [{"name": "target", "type": "ByteArray", "order": 0, "absent": "omit", "required": false}]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.TemptGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.TemptGoal$ForNonPathfinders", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.TradeWithPlayerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.TryFindLiquidGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.UseItemGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.WrappedGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.ZombieAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.target.DefendVillageTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.target.NearestAttackableWitchTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.target.NearestHealableRaiderTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.target.NonTameRandomTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.target.OwnerHurtByTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.target.OwnerHurtTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.ai.goal.target.ResetUniversalAngerTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$BeeAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$BeeBecomeAngryTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$BeeEnterHiveGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$BeeGoToHiveGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$BeeGoToKnownFlowerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$BeeGrowCropGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$BeeHurtByOtherGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$BeeLocateHiveGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$BeePollinateGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$BeeWanderGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$ValidateFlowerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.bee.Bee$ValidateHiveGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.dolphin.Dolphin$DolphinSwimToTreasureGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.dolphin.Dolphin$DolphinSwimWithPlayerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.dolphin.Dolphin$MoveToItemGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.dolphin.Dolphin$PlayWithItemsGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.equine.AbstractHorse$MountPanicGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.equine.Llama$LlamaAttackWolfGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.equine.Llama$LlamaHurtByTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.equine.SkeletonTrapGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.equine.TraderLlama$TraderLlamaDefendWanderingTraderGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.feline.Cat$CatAvoidEntityGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.feline.Cat$CatRelaxOnOwnerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.feline.Cat$CatTemptGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.feline.Ocelot$OcelotAvoidEntityGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.feline.Ocelot$OcelotTemptGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.animal.fish.AbstractFish$FishSwimGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fish.Pufferfish$PufferfishPuffGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$DefendTrustedTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FaceplantGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FoxBreedGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FoxEatBerriesGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FoxFloatGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FoxFollowParentGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FoxLookAtPlayerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FoxMeleeAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FoxPanicGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FoxPounceGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FoxSearchForItemsGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$FoxStrollThroughVillageGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$PerchAndSearchGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$SeekShelterGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$SleepGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.fox.Fox$StalkPreyGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.happyghast.HappyGhast$HappyGhastFloatGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaAvoidGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaBreedGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaHurtByTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaLieOnBackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaLookAtPlayerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaPanicGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaRollGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaSitGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.panda.Panda$PandaSneezeGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.animal.parrot.Parrot$ParrotWanderGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.polarbear.PolarBear$PolarBearAttackPlayersGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.polarbear.PolarBear$PolarBearHurtByTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.polarbear.PolarBear$PolarBearMeleeAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.rabbit.Rabbit$RabbitAvoidEntityGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.rabbit.Rabbit$RabbitPanicGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.rabbit.Rabbit$RaidGardenGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.squid.Squid$SquidFleeGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.squid.Squid$SquidRandomMovementGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtleBreedGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtleGoHomeGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtleGoToWaterGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtleLayEggGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtlePanicGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtleRandomStrollGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.turtle.Turtle$TurtleTravelGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.animal.wolf.Wolf$WolfAvoidEntityGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.boss.wither.WitherBoss$WitherDoNothingGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Blaze$BlazeAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Enderman$EndermanFreezeWhenLookedAt", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Enderman$EndermanLeaveBlockGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Enderman$EndermanLookForPlayerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Enderman$EndermanTakeBlockGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Ghast$GhastLookGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Ghast$GhastShootFireballGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Ghast$RandomFloatAroundGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Guardian$GuardianAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.PatrollingMonster$LongDistancePatrolGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Phantom$PhantomAttackPlayerTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Phantom$PhantomAttackStrategyGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Phantom$PhantomCircleAroundAnchorGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Phantom$PhantomSweepAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Shulker$ShulkerAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Shulker$ShulkerDefenseAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Shulker$ShulkerNearestAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Shulker$ShulkerPeekGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "goal",
+      "target": "net.minecraft.world.entity.monster.Silverfish$SilverfishMergeWithStoneGoal",
+      "fail_closed": true,
+      "fields": [
+        {"name": "wanted_x", "type": "Double", "order": 0, "absent": "fail", "required": true},
+        {"name": "wanted_y", "type": "Double", "order": 1, "absent": "fail", "required": true},
+        {"name": "wanted_z", "type": "Double", "order": 2, "absent": "fail", "required": true},
+        {"name": "interval", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "force_trigger", "type": "Byte", "order": 4, "absent": "fail", "required": true},
+        {"name": "selected_direction", "type": "String", "order": 5, "absent": "omit", "required": false},
+        {"name": "do_merge", "type": "Byte", "order": 6, "absent": "fail", "required": true}
+      ]
+    },
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Silverfish$SilverfishWakeUpFriendsGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Strider$StriderGoToLavaGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Vex$VexChargeAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Vex$VexCopyOwnerTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.Vex$VexRandomMoveGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.cubemob.AbstractCubeMob$CubeMobAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.cubemob.AbstractCubeMob$CubeMobFloatGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.cubemob.AbstractCubeMob$CubeMobKeepOnJumpingGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.cubemob.AbstractCubeMob$CubeMobRandomDirectionGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.cubemob.SulfurCube$SulfurCubeSearchForItemsGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.cubemob.SulfurCube$SulfurCubeTemptGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.illager.AbstractIllager$RaiderOpenDoorGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.illager.Evoker$EvokerAttackSpellGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.illager.Evoker$EvokerCastingSpellGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.illager.Evoker$EvokerSummonSpellGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.illager.Evoker$EvokerWololoSpellGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.illager.Illusioner$IllusionerBlindnessSpellGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.illager.Illusioner$IllusionerMirrorSpellGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.illager.SpellcasterIllager$SpellcasterCastingSpellGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.illager.Vindicator$VindicatorBreakDoorGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.illager.Vindicator$VindicatorJohnnyAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.skeleton.AbstractSkeleton$1", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.spider.Spider$SpiderAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.spider.Spider$SpiderTargetGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.zombie.Drowned$DrownedAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.zombie.Drowned$DrownedGoToBeachGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.zombie.Drowned$DrownedGoToWaterGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.zombie.Drowned$DrownedSwimUpGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.zombie.Drowned$DrownedTridentAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.monster.zombie.Zombie$ZombieAttackTurtleEggGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.npc.wanderingtrader.WanderingTrader$WanderToPositionGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.raid.Raider$HoldGroundAttackGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.raid.Raider$ObtainRaidLeaderBannerGoal", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.raid.Raider$RaiderCelebration", "fail_closed": true, "fields": []},
+    {"kind": "goal", "target": "net.minecraft.world.entity.raid.Raider$RaiderMoveThroughVillageGoal", "fail_closed": true, "fields": []},
+    {
+      "kind": "root",
+      "target": "block_entities",
+      "fail_closed": true,
+      "fields": [
+        {"name": "x", "type": "Int", "order": 0, "absent": "fail", "required": true},
+        {"name": "y", "type": "Int", "order": 1, "absent": "fail", "required": true},
+        {"name": "z", "type": "Int", "order": 2, "absent": "fail", "required": true},
+        {"name": "data", "type": "Compound", "order": 3, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "block_ticks",
+      "fail_closed": true,
+      "fields": [
+        {"name": "target", "type": "String", "order": 0, "absent": "fail", "required": true},
+        {"name": "x", "type": "Int", "order": 1, "absent": "fail", "required": true},
+        {"name": "y", "type": "Int", "order": 2, "absent": "fail", "required": true},
+        {"name": "z", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "due_tick", "type": "Long", "order": 4, "absent": "fail", "required": true},
+        {"name": "priority", "type": "Int", "order": 5, "absent": "fail", "required": true},
+        {"name": "order", "type": "Long", "order": 6, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "blocks",
+      "fail_closed": true,
+      "fields": [
+        {"name": "x", "type": "Int", "order": 0, "absent": "fail", "required": true},
+        {"name": "y", "type": "Int", "order": 1, "absent": "fail", "required": true},
+        {"name": "z", "type": "Int", "order": 2, "absent": "fail", "required": true},
+        {"name": "state", "type": "String", "order": 3, "absent": "fail", "required": true},
+        {"name": "properties", "type": "Compound", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "entities",
+      "fail_closed": true,
+      "fields": [
+        {"name": "uuid", "type": "ByteArray", "order": 0, "absent": "fail", "required": true},
+        {"name": "data", "type": "Compound", "order": 1, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "extra",
+      "fail_closed": true,
+      "fields": [
+        {"name": "chunk_status", "type": "String", "order": 0, "absent": "fail", "required": true},
+        {"name": "inhabited_time", "type": "Long", "order": 1, "absent": "fail", "required": true},
+        {"name": "light_correct", "type": "Byte", "order": 2, "absent": "fail", "required": true},
+        {"name": "sub_tick_count", "type": "Long", "order": 3, "absent": "fail", "required": true},
+        {"name": "block_events", "type": "List", "order": 4, "absent": "fail", "required": true},
+        {"name": "biomes", "type": "List", "order": 5, "absent": "fail", "required": true},
+        {"name": "light", "type": "List", "order": 6, "absent": "fail", "required": true},
+        {"name": "heightmaps", "type": "List", "order": 7, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "fluid_ticks",
+      "fail_closed": true,
+      "fields": [
+        {"name": "target", "type": "String", "order": 0, "absent": "fail", "required": true},
+        {"name": "x", "type": "Int", "order": 1, "absent": "fail", "required": true},
+        {"name": "y", "type": "Int", "order": 2, "absent": "fail", "required": true},
+        {"name": "z", "type": "Int", "order": 3, "absent": "fail", "required": true},
+        {"name": "due_tick", "type": "Long", "order": 4, "absent": "fail", "required": true},
+        {"name": "priority", "type": "Int", "order": 5, "absent": "fail", "required": true},
+        {"name": "order", "type": "Long", "order": 6, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "mod_data",
+      "fail_closed": true,
+      "fields": []
+    },
+    {
+      "kind": "root",
+      "target": "random",
+      "fail_closed": true,
+      "fields": [
+        {"name": "kind", "type": "String", "order": 0, "absent": "fail", "required": true},
+        {"name": "seed", "type": "Long", "order": 1, "absent": "fail", "required": true},
+        {"name": "have_next_next_gaussian", "type": "Byte", "order": 2, "absent": "fail", "required": true},
+        {"name": "next_next_gaussian", "type": "Double", "order": 3, "absent": "fail", "required": true},
+        {"name": "position_state", "type": "Int", "order": 4, "absent": "fail", "required": true}
+      ]
+    },
+    {
+      "kind": "root",
+      "target": "redstone",
+      "fail_closed": true,
+      "fields": []
+    }
+  ]
+}

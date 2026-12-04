@@ -1,15 +1,12 @@
 package gladiatorsarius.coworld.client;
 
+import gladiatorsarius.coworld.client.log.CoWorldLog;
 import net.fabricmc.api.ClientModInitializer;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 public class CoWorldClientClient implements ClientModInitializer {
-	public static final Logger LOGGER = LoggerFactory.getLogger("coworld");
-
 	@Override
 	public void onInitializeClient() {
-		LOGGER.info("[CoWorldClient] Client loading");
+		CoWorldLog.info("Client loading");
 		new ClientNetworkBridge().register();
 	}
 }

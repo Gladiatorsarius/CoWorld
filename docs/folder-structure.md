@@ -14,9 +14,37 @@ common/
 ├── protocol/                           # wire format, one definition for both sides
 │   ├── CoWorldPackets.java             # every packet: handshake, sync, deltas, handover, claims
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
-├── hash/                               # rejoin.md format 1
-│   ├── CanonicalChunkHasher.java       # format-1 canonical encoding + SHA-256
-│   └── SnapshotAdapter.java            # stub only; adapter schema intentionally unspecified
+├── hash/                               # rejoin.md format 1, adapter.md
+│   ├── AdapterAccessor.java            # narrow startup-verified field/method accessor
+│   ├── AdapterManifest.java            # parsed adapter manifest model
+│   ├── AdapterManifestException.java   # fail-closed manifest validation reason
+│   ├── AdapterManifestLoader.java      # JSON parse and startup validation
+│   ├── BlockCapture.java               # blocks root list, canonical (y, z, x) order
+│   ├── BlockEntityCapture.java         # block_entities root list, data hygiene, piston overlay
+│   ├── BlockEventCapture.java          # extra.block_events boundary queue, site category 3
+│   ├── BrainCapture.java               # mob brain activities and sensor countdowns, site 10
+│   ├── CanonicalChunkHasher.java       # SHA-256 and lowercase hex of format-1 bytes
+│   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values
+│   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
+│   ├── CompositeBehaviorAccess.java   # vanilla child order retained by the composite mixin
+│   ├── CompositeBehaviorCapture.java  # gate continuation, child ordering and shuffle RNG
+│   ├── EntityCapture.java              # entities root, base overlay and navigation speed, sites 7 and 10
+│   ├── EntityMemoryCapture.java       # live entity-reference sensor memory overlays
+│   ├── ExtraCapture.java               # extra metadata, biomes, light, heightmaps, site 2
+│   ├── GoalCoverage.java               # goal registry and ordered selector state, site 9
+│   ├── MovementBehaviorCapture.java    # movement behavior state and shared path reference, site 10
+│   ├── NavigationCapture.java          # native navigation timers and stuck state, site 10
+│   ├── PathCapture.java                # ordered vanilla path waypoints for brain memory
+│   ├── OneShotAccess.java              # vanilla factory identity and optional live cooldown holder
+│   ├── OneShotCapture.java             # status and cooldown for declared one-shot factories
+│   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
+│   ├── ScheduledTickCapture.java       # capture and rebuild scheduled tick containers in drain order
+│   ├── SensingCapture.java             # UUID-backed visibility cache, site 10
+│   ├── TimedBehaviorCapture.java       # running state for declared timed brain behaviors, site 10
+│   ├── TriggerGateAccess.java         # live shuffle list and original order from the TriggerGate factory
+│   ├── VisibilityMemoryAccess.java    # access to the vanilla visibility cache retained by the mixin
+│   ├── VisibilityMemoryCapture.java   # nearby entities and evaluated visibility results
+│   └── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
 ├── manifest/                           # sync.md execution manifests
 │   ├── ExecutionManifest.java          # root kind, path, byte length, SHA-256, canonical sort
 │   ├── ManifestCodec.java              # serialize/parse manifests
@@ -28,6 +56,8 @@ common/
 │   ├── TransferUnit.java               # chunk or whole redstone set identity
 │   ├── SessionId.java                  # accepted offloading session identity
 │   └── CycleFrontier.java              # per-unit completed-tick/version progress
+├── log/
+│   └── CoWorldLog.java                 # CoWorldCommon logger and shared debug switch
 ├── config/
 │   └── CoWorldDefaults.java            # every default from configs.md in one place
 ├── entity/
@@ -51,7 +81,7 @@ server/
 │   ├── PingProber.java                 # three vanilla keepalive probes, network-thread RTT, median
 │   └── SessionManager.java             # accepted session IDs, planned high-ping tracking
 ├── log/                                # configs.md log_level
-│   └── CoWorldLog.java                 # tagged normal/debug logging gate
+│   └── CoWorldLog.java                 # CoWorldServer logger, shared debug switch
 ├── mixin/                              # network-thread keepalive interception
 │   ├── ConnectionSendMixin.java        # records send time at the Netty write
 │   └── ServerKeepAliveMixin.java       # consumes owned echoes, forwards other IDs to vanilla
@@ -104,7 +134,7 @@ server/
     └── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
 ```
 
-`CoWorld/src/main/resources/coworld.mixins.json` registers the two server keepalive mixins. The mod's one `fabric.mod.json` lists it with `"environment": "server"`.
+`CoWorld/src/main/resources/coworld.mixins.json` registers the two server keepalive mixins. The mod's one `fabric.mod.json` lists it with `"environment": "server"`. The common `coworld.adapter.mixins.json` registers the visibility-cache, composite-order and declared behavior-factory mixins under `common.mixin` for site 10. The single adapter manifest is `CoWorld/src/main/resources/coworld/adapter-manifest.json`.
 
 ## Client package
 
@@ -113,7 +143,9 @@ server/
 ```
 client/                                 # src/main
 ├── config/
-│   └── ClientSettings.java             # loads disk allowance and offloading preference
+│   └── ClientSettings.java             # loads disk allowance, offloading preference and log level
+├── log/
+│   └── CoWorldLog.java                 # CoWorldClient logger, shared debug switch
 ├── handshake/                          # handshake.md
 │   └── HelloSender.java                # builds Hello with versions, allowance, cache metadata
 ├── cache/                              # sync.md storage/identity, rejoin.md
@@ -160,7 +192,7 @@ client/                                 # src/client
 
 - `protocol/` and `hash/` exist only in the common package. The server and client packages import them, so packet formats and the canonical chunk hash cannot drift apart.
 - The sub-server lives in the client package's `src/main`: it runs a dedicated-server environment inside the client process and must not touch client-only classes. Only the thin `ClientNetworkBridge` sits in `src/client`, because Fabric's client networking API is client-only.
-- One `fabric.mod.json` with environment `*` declares three entrypoints: `main` (`CoWorldCommon`), `server` (`CoWorldServer`) and `client` (`CoWorldClientClient`). One mixin config holds the server keepalive mixins.
+- One `fabric.mod.json` with environment `*` declares three entrypoints: `main` (`CoWorldCommon`), `server` (`CoWorldServer`) and `client` (`CoWorldClientClient`). Separate mixin configs hold the server keepalive mixins and the common snapshot accessor.
 - `CoWorld/` carries the template's own `README.md`, `LICENSE` (CC0), `.gitignore`, and `.gitattributes`, local to the project.
 - The build needs JDK 25 (`./gradlew build` in `CoWorld/`). Template placeholders (description, authors, contact links) are unchanged from the generator.
 - GitHub Actions workflows live in the repository root's `.github/workflows/`; CI invokes the `CoWorld/` wrapper from there.

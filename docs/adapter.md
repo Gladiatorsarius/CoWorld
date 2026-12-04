@@ -1,0 +1,461 @@
+# Snapshot adapter
+
+## Purpose
+
+This document specifies how CoWorld maps native Minecraft saved and runtime state into the [format-1 canonical root](rejoin.md#canonical-chunk-hash-format-1), and how the same state is restored for handover, shadow verification and recovery. It fills the adapter gap called out in [rejoin.md](rejoin.md#snapshot-adapter-schema-status) without changing the format-1 byte encoding or root-field names.
+
+The adapter is the shared language between the real server and every sub-server. It is not a mod API, not a per-mod extension point, and not a reason to hash partial state. Mod-specific adapters are out of scope for V1; `mod_data` stays reserved and empty (see [Unresolved and open questions](#unresolved-and-open-questions)).
+
+## Labels used in this document
+
+- **Verified**: checked against the pinned Minecraft 26.3 artifact or the current repository.
+- **Decided**: confirmed by the developer; binding for V1.
+- **Proposed**: the recommended V1 design, not yet approved where it changes observable behaviour.
+- **Unresolved**: needs a developer decision or a test before implementation.
+
+## Scope and boundary
+
+**Verified.** `ServerLevel.tick` runs, in order: world border and weather, sleep/clock handling, `tickTime`, `ServerChunkCache.tick` (chunk ticking), `runBlockEvents`, `tickBlockEntities`, the persistent entity-section tick, then debug synchronisation and random-state garbage collection. A snapshot is taken at the end of `ServerLevel.tick`, i.e. after the entity-section tick. That is the "completed tick N" boundary used by [handover](handover.md#snapshots-and-transfer-state) and [sync](sync.md).
+
+Capture and restore both happen at that boundary only. Nothing in this document runs per tick except the RNG partition routing described under [`random`](#random-compound).
+
+**Decided.** The adapter covers native state only in V1. A mod that needs additional state must provide its own adapter later; until then its chunks are not offloadable.
+
+## Identity and versioning
+
+**Decided.** The adapter has no separate fingerprint. Its normative identity is the existing protocol schema identity:
+
+| Field | Value | Source |
+|---|---|---|
+| `schemaId` | `coworld-v1` | `ProtocolVersion.V1_SCHEMA_ID` |
+| `schemaVersion` | `1` | `ProtocolVersion.V1_SCHEMA_VERSION` |
+
+Consequences:
+
+- Completing the initial V1 mapping before any usable snapshot is published keeps the identity above. After publication, a mapping change (field added, removed, retyped, reordered, default changed, accessor target changed) requires a `schemaVersion` bump. When the canonical bytes or root interpretation also change, bump `hash_format` and the cache-format version in the same change, per [rejoin](rejoin.md#canonical-chunk-hash-format-1).
+- Cache compatibility metadata records `schemaId:schemaVersion` as the adapter identity, alongside the versions already required by [sync](sync.md#cache-directory-and-manifest).
+- Hello already compares `schemaId`/`schemaVersion` (see [handshake](handshake.md)). A mismatch declines offloading; it is not repaired by full sync.
+- There is no per-adapter version, no per-class version and no separate manifest digest in V1.
+
+## Mapping principles
+
+**Proposed.**
+
+- The adapter emits exactly the root fields defined by [rejoin](rejoin.md#canonical-chunk-hash-format-1): `blocks`, `block_entities`, `entities`, `block_ticks`, `fluid_ticks`, `redstone`, `random`, `mod_data`, `extra`. It does not invent new root fields.
+- Namespaced registry identifiers only. Never emit a runtime numeric registry id, palette index, class name or object identity where a registry key exists.
+- Every mapped field declares, in the manifest: name, canonical type, order, default, absent-field policy and whether it is required. The [manifest](#manifest-structure) is the machine-readable form of that declaration.
+- A field that is present in the source but has no declared mapping is a hard failure, not silently dropped. A field that is absent from the source and is required is a hard failure. Absent optional fields take their declared default.
+- Derived state may be rebuilt only when this document defines a deterministic reconstruction. Otherwise capture it.
+- Capture uses the same code path on both endpoints. There is no "server variant" and "client variant" of a mapping.
+
+## Root field mapping
+
+**Proposed** except where marked.
+
+| Root field | Native source | Mapping notes |
+|---|---|---|
+| `blocks` | `LevelChunk` sections, states and properties | Include air. Full namespaced block id. Property values as strings. Sort `(y, z, x)` per [rejoin](rejoin.md#canonical-chunk-hash-format-1). |
+| `block_entities` | `LevelChunk` block entities, `BlockEntity.saveWithFullMetadata` | Complete saved data, plus the transient overlay from [block entities](#block-entities-and-pistons). Normalize per [block entity canonical data hygiene](#block-entities-canonical-data-hygiene). Sorted `(y, z, x)`. |
+| `entities` | `Entity` complete saved data plus overlay | Follow [entity handover](entity-handover.md#related-entities-and-block-references) grouping. Full NBT plus [entity overlay](#entities-and-ai). Sort by unsigned 128-bit UUID. |
+| `block_ticks`, `fluid_ticks` | Runtime `LevelChunkTicks`: `tickQueue` and `pendingTicks` | Fields from `ScheduledTick`, not `SavedTick`. See [scheduled ticks](#scheduled-ticks). |
+| `redstone` | Per [redstone](redstone.md) | Emit an empty compound in V1. Chunk-owned continuation is covered by `block_ticks`, `fluid_ticks`, `block_events` and `random`; [redstone](redstone.md) owns ownership and border rules. A non-empty compound requires a schema bump. |
+| `random` | Per-chunk RNG partition | See [`random`](#random-compound). |
+| `mod_data` | Empty in V1 | Reserved. Non-empty requires a future adapter and a schema bump. |
+| `extra` | Chunk metadata plus adapter extras | Includes [chunk metadata](#extra-chunk-metadata), `block_events`, `sub_tick_count` and any declared overlay. |
+
+### Block entities: canonical data hygiene
+
+**Verified.** `BlockEntity.saveWithFullMetadata` writes `x`, `y` and `z` from the block entity's world position into its NBT. `LevelChunk.getBlockEntityNbtForSaving` additionally writes `keepPacked=false` for a live block entity and `keepPacked=true` for a pending one. `SerializableChunkData` reads `keepPacked` only to decide whether to keep the NBT pending instead of installing a block entity. `keepPacked` is chunk-storage plumbing, not simulation state.
+
+**Proposed.** Canonical `block_entities.data` must not carry chunk-storage plumbing or duplicated coordinates:
+
+1. Strip `keepPacked` from the source NBT before it enters `data`. Never include it in the hash, the snapshot or a delta.
+2. The canonical envelope already carries `x`, `y` and `z`. Strip any `x`, `y` or `z` keys from `data`. V1 omits them unconditionally; the manifest therefore declares no `data` coordinate fields and both endpoints apply the same strip.
+3. Do not replace the stripped keys with local or relative coordinates. `data` keeps only state that is actually part of the block entity.
+4. Apply the same normalisation to capture, cache hashing, transfer and delta emission. The same native block entity must produce byte-identical `data` regardless of whether it came from a live block entity or a pending NBT entry.
+5. Golden-vector coverage must include block entities that set `keepPacked` and block entities that clear it in normal save paths, plus block entities whose source NBT contains `x`/`y`/`z`. Assert the canonical bytes are identical after normalisation and that the digest does not change between capture paths.
+
+### Scheduled ticks
+
+**Verified.** `ScheduledTick<T>` carries `type`, `pos`, `triggerTick`, `priority`, `subTickOrder`. `SavedTick<T>` carries only `type`, `pos`, `delay`, `priority`; it drops `subTickOrder`. `LevelChunkTicks.pack` therefore loses execution order, and `unpack` reassigns order from list position. The rejoin root requires `order: Long`, so the adapter must read the runtime queue, not saved NBT.
+
+**Proposed.** Emit one compound per scheduled tick, per [rejoin](rejoin.md#canonical-chunk-hash-format-1): `{target, x, y, z, due_tick, priority, order}`.
+
+- `target`: full namespaced block or fluid id, resolved through the registry.
+- `due_tick`: `triggerTick` as an absolute game time.
+- `order`: `subTickOrder`, preserved exactly.
+- Source order: convert `pendingTicks` to `ScheduledTick` exactly as `LevelChunkTicks.unpack` does (`due_tick = captureTick + delay`, `order = -pendingTicks.size() + index`), then merge with `tickQueue` and sort by `(triggerTick, priority, subTickOrder)`. `tickQueue` is a `PriorityQueue`, so raw iteration is heap order, not execution order. Sort with a comparator equivalent to `ScheduledTick.DRAIN_ORDER` before emitting.
+- On restore, rebuild `LevelChunkTicks` and reinsert each tick with its captured `order`. Decode the exact field types, resolve target IDs through the block or fluid registry, and reject unknown priorities before returning the new container. Use `LevelChunkTicks.schedule` on a fresh container. Do not route through `unpack`, which would overwrite order. Reject duplicates and ticks outside the destination chunk before installing the container.
+- Rebuild the per-position duplicate guard (`ticksPerPosition`) from the restored ticks; do not capture it separately.
+
+## Accessors and mixins
+
+**Decided.** All ten site categories are accepted for V1. Public API first, then a narrow accessor, then a mixin. A required site that cannot be reached cleanly makes the affected state ineligible; it never falls back to approximate state.
+
+| # | Category | Why it is needed |
+|---|---|---|
+| 1 | `LegacyRandomSource` seed and `MarsagliaPolarGaussian` fields | Exact RNG capture/restore; `setSeed` XORs and `reset` leaves stale Gaussian state. |
+| 2 | `Level.subTickCount` | Future `subTickOrder` values after restore. |
+| 3 | `ServerLevel.blockEvents` and `blockEventsToReschedule` | Boundary queue capture/restore. |
+| 4 | `LevelChunkTicks` `tickQueue`, `pendingTicks`, `ticksPerPosition` | Preserve scheduled-tick order. |
+| 5 | `LevelTicks` container maps | Cross-check/consistency at capture; not authoritative content. |
+| 6 | `PistonMovingBlockEntity` transient fields | `progress`, `lastTicked`, `deathTicks` are not fully saved. |
+| 7 | `Entity` `random` and transient counters | Per-entity RNG and tick continuity. |
+| 8 | `CollectingNeighborUpdater` internals | Last resort only; see [neighbor updates](#neighbor-updates). |
+| 9 | `Mob.target`, `GoalSelector`, `WrappedGoal`, `Goal` transient state | Target references and running or locked goals. |
+| 10 | `PathNavigation`, `Brain`, `Sensor`, `Sensing` transient state | Path, activity and sensing continuity. |
+
+Rules for every site:
+
+- The accessor declares the expected owner class, member name, member type and, for a method, the descriptor. The mod verifies the declaration at startup against the pinned artifact. A mismatch is a fail-closed error, not a warning.
+- Accessors are narrow. No broad "reflect over all fields" helper, and no accessor that mutates state outside capture/restore.
+- A mixin is used only where an accessor cannot reach the member. Every mixin is listed with its site number and reason in the implementation, and the list is kept beside the code.
+- Site 8 is enabled only if the empty-at-boundary invariant in [neighbor updates](#neighbor-updates) fails in testing. Its use must be documented at the call site and in this section.
+- Category 5 is diagnostic. If `LevelTicks` and `LevelChunkTicks` disagree at capture, fail closed rather than choosing one.
+
+## `random` compound
+
+### Verified native shape
+
+- `Level.random` is a single, world-global `LegacyRandomSource` created by `RandomSource.create()`. It is not persisted, and `LevelChunk` has no RNG field.
+- `Entity.random` is a separate `LegacyRandomSource`, also not part of entity saved NBT.
+- `LegacyRandomSource` holds an `AtomicLong seed` and a `MarsagliaPolarGaussian gaussianSource`. `SingleThreadedRandomSource` holds the same values in plain `long` and object fields, but its `gaussianSource` is allocated lazily on the first `nextGaussian` call. A null source captures as `have_next_next_gaussian=0` with `next_next_gaussian=0.0`; restore allocates the Gaussian object before writing those fields.
+- `MarsagliaPolarGaussian` holds `nextNextGaussian` (double) and `haveNextNextGaussian` (boolean).
+- `LegacyRandomSource.setSeed(s)` writes `(currentSeed ^ 25214903917) & 281474976710655` and calls `gaussianSource.reset()`. `reset()` clears only `haveNextNextGaussian`; it leaves `nextNextGaussian` unchanged.
+- Therefore neither public `setSeed` nor `reset` can restore exact state. Restore must write the raw seed and both Gaussian fields.
+
+### Partition model
+
+**Decided.** Each simulated chunk gets its own RNG partition keyed by `(dimension, chunk_x, chunk_z)`.
+
+- The partition is created once from server-provided seed and position state, then evolves. Random-tick and precipitation positions advance the independent per-chunk copy of vanilla’s `Level.randValue` recurrence with 32-bit overflow. Its evolving state is the `random` compound in that chunk's root. The simulator dimension keeps one live partition per owned chunk. Install from the validated state, select the partition from the block position for scheduled draws and the ticked chunk for position draws, and capture both streams before releasing ownership. A missing partition fails closed. For a multi-chunk transfer unit, capture every partition before removal and reconstruct every partition before installation.
+- Chunk-scoped draws that vanilla makes through `Level.random` (scheduled block ticks, random block and fluid ticks, and precipitation-driven block changes) are routed to the partition by the adapter. This is the "explicit partition and transfer contract" allowed by [handover](handover.md#snapshots-and-transfer-state).
+- The world-global `Level.random` stays server-owned shared state for draws that are not chunk-scoped. Those draws are not part of a chunk snapshot and are accessed through ordered owner inputs/results. The real server also owns thunder draws and publishes the resulting lightning and entity effects in order.
+- Entity RNG is per entity and travels in that entity's overlay, not in the chunk partition.
+- This is a deliberate behaviour change from vanilla's single global sequence. If a chunk-scoped draw cannot be routed to its partition, or a non-chunk-scoped draw is claimed by a chunk, the affected chunk is ineligible for offloading (fail closed); it is not approximated.
+
+### Exact encoding
+
+`random` is one compound:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `kind` | String | `legacy` or `single_threaded`. Any other value fails closed. |
+| `seed` | Long | Raw internal 48-bit seed, right-justified, no XOR and no mask change. A chunk partition rejects values outside the unsigned 48-bit range. |
+| `have_next_next_gaussian` | Byte | `0` or `1`. Any other value fails closed. |
+| `next_next_gaussian` | Double | Raw IEEE-754 bits, always emitted, even when the flag is `0`. |
+| `position_state` | Int | Raw position stream state. Required in the chunk root and omitted in entity RNG overlays. |
+
+`ThreadSafeLegacyRandomSource` has the same shape as `legacy`; if it is ever encountered, map it to `legacy`. V1 does not otherwise produce it.
+
+### Capture and restore
+
+Capture, in order:
+
+1. Read the raw seed directly from `AtomicLong.get()` or the plain `long` field.
+2. Read `gaussianSource.nextNextGaussian` and `gaussianSource.haveNextNextGaussian`.
+3. Emit the compound with the fields above.
+
+Restore, in order:
+
+1. Write the raw seed directly. Never call `setSeed`.
+2. Write `nextNextGaussian` and `haveNextNextGaussian` directly. Never call `reset`.
+3. Run a self-check: draw the next eight `nextInt` and one `nextGaussian` and compare against the captured continuation vector in debug builds.
+
+The Gaussian object's back-reference to its source is not captured; it is the same object.
+
+### Tests
+
+**Proposed.** Add golden-vector tests in shared code per [testing](testing.md):
+
+- Seeds `0`, `1`, `-1`, `25214903917`, `281474976710655` and one random seed.
+- For each seed, record the first 64 `nextInt`, `nextDouble`, `nextFloat` and `nextLong` values.
+- Capture after an odd number of `nextGaussian` calls so `have_next_next_gaussian` is `1`, restore, and assert the continuation is byte-identical to the uninterrupted stream. Also cover the `0` case.
+- Assert `next_next_gaussian` bits survive signed zero and NaN payloads in a synthetic direct-field test.
+- Distribution continuity: over a large restored stream, assert the sample mean and variance are within a fixed tolerance of the uninterrupted stream's, and that the exact sequence matches. The exact match is the real contract; the statistical check guards against a silently wrong restore.
+
+## `subTickCount`
+
+**Verified.** `Level.subTickCount` is a private `long`, read and incremented only by `nextSubTickCount()`. It is not written to world data and has no vanilla caller that persists it. `WorldGenRegion` has a separate `AtomicLong` counter used during generation; that one is excluded.
+
+**Proposed.** Capture it as `extra.sub_tick_count` (Long) at the boundary. Because it is level-global, every chunk in one transfer unit must carry the same value; a mismatch fails closed. On restore, set the destination counter to `max(current, captured)` before restoring scheduled ticks, so newly created `subTickOrder` values cannot collide with restored ones. Decline an exhausted counter (`Long.MAX_VALUE`) before it can wrap on the next tick. `WorldGenRegion` state is never captured.
+
+## `extra.block_events`
+
+### Verified native shape
+
+- `ServerLevel.blockEvents` is an `ObjectLinkedOpenHashSet<BlockEventData>`: insertion order, deduplicated by record equality.
+- `ServerLevel.blockEventsToReschedule` is a `List<BlockEventData>`.
+- `runBlockEvents` clears the reschedule list, drains `blockEvents`, requeues events whose chunk is not ticking, then re-adds the reschedule list. It runs after `chunkSource.tick` and before `tickBlockEntities`.
+- `BlockEventData` is a record of `pos`, `block`, `paramA`, `paramB`.
+
+### Boundary contract
+
+**Proposed.**
+
+- At the completed boundary, `blockEvents` may be non-empty and `blockEventsToReschedule` must be empty.
+- A non-empty `blockEvents` is normal: events raised during block-entity or entity ticking are processed on the next tick, and events for non-ticking chunks are requeued.
+- A non-empty `blockEventsToReschedule` at capture is a boundary violation and fails closed.
+
+### Encoding and restore
+
+Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block: String, param_a: Int, param_b: Int}`.
+
+- Capture only events whose position is in the transfer unit, in `blockEvents` iteration order.
+- A level that is not a `ServerLevel` has no boundary queue, so capture emits an empty list.
+- Decode the exact field types and resolve the block registry key before installation. Validate that the destination reschedule queue is empty and that every restored event belongs to the destination chunk. Replace that chunk’s events in `blockEvents` with the captured events in order. Other chunks’ events retain their relative order, and the set’s deduplication semantics are preserved.
+- An empty list is valid and is the common case.
+- Cross-chunk ordering is not preserved by this field. The existing [sync ordering](sync.md) and whole-set rules decide which unit runs first.
+
+## `extra` chunk metadata
+
+**Proposed.** Besides `block_events` and `sub_tick_count`, `extra` carries the remaining chunk state required by [rejoin](rejoin.md#canonical-chunk-hash-format-1):
+
+| Key | Type | Native source | Rule |
+|---|---|---|---|
+| `chunk_status` | String | `ChunkAccess.getPersistedStatus()` | Chunk-status registry key. At a completed boundary it is `minecraft:full`; any other value fails closed. |
+| `inhabited_time` | Long | `ChunkAccess.getInhabitedTime()` | Required. Restored before the first tick. |
+| `light_correct` | Boolean (Byte 1/0) | `ChunkAccess.isLightCorrect()` | Required. Restored after light install. |
+| `biomes` | List | `LevelChunkSection.getBiomes()` | One compound `{y: Int, palette: List<String>, data: IntArray}` per section, sorted by `y`. |
+| `light` | List | `LevelLightEngine` block and sky layer data | One compound `{y: Int, layer: String, data: ByteArray}` per non-null `DataLayer`, sorted by `(y, layer)`. |
+| `heightmaps` | List | `ChunkAccess.getHeightmaps()` | One compound `{type: String, data: LongArray}` per present heightmap, sorted by `type`. |
+
+- `biomes[].palette`: biome registry keys, sorted by unsigned UTF-8 bytes. `data`: 64 palette indexes in `(y, z, x)` quart order (`x`, `y`, `z` in `0..3`), remapped to that sorted palette. A biome holder without a registry key fails closed.
+- `light[].layer` is `block` or `sky`. `data` is the `DataLayer`'s packed 2048-byte nibble array. Use the light engine’s section range, including its boundary padding. A null native layer is omitted and stays unloaded on the destination.
+- `heightmaps[].type` is the `Heightmap.Types` serialization key; `data` is `Heightmap.getRawData()`.
+- `carverBiomeSettings`, `skyLightSources` and `gameEventListenerRegistrySections` are transient and rebuilt on install; they are not captured.
+- A non-empty `UpgradeData` or non-null `BlendingData` fails closed in V1; neither has a declared mapping.
+
+## Neighbor updates
+
+**Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. Capture asserts this in tests and debug builds.
+
+If testing proves the invariant can fail, enable accessor category 8 and capture `stack`, `addedThisLayer` and `count` in order, including each inner update type's fields. The exact per-type member encoding is **Unresolved** until that test exists. Until then, a non-empty updater at capture fails closed; it is never silently dropped.
+
+## Entities and AI
+
+### Persisted vs transient
+
+**Verified.** Entity and living-entity saved NBT already covers position, rotation, motion, health, inventory, effects and serializable brain memories (`Brain.pack` / `Brain.Packed`). It does not cover everything.
+
+**Proposed.** Split every entity into:
+
+- persisted NBT, captured through the normal save path; and
+- a declared transient overlay, captured by the adapter.
+
+Only fields proven absent from saved NBT go in the overlay. Prove it with a save/load round-trip test per class, not by inspection alone. The overlay is part of the entity's `data`, so it is hashed and transferred with the entity.
+
+Replace nested vanilla `Passengers` data with optional `passengers` (an ordered List of UUID ByteArrays) and `vehicle` (a UUID ByteArray for a rider). Use the same 16-byte, big-endian UUID representation as the entity envelope. Each rider’s saved `Pos` is its own position. Mob data uses the same optional UUID representation for `target`. Resolve it against staged or available destination entities before applying the overlay. A missing referenced target declines the install.
+
+In mob data, `brain_overlay` contains `active_activities` (List of namespaced activity identifiers in ascending order), `last_schedule_update` (Long), and `sensors` (Compound keyed by namespaced sensor identifier). Each sensor entry contains one Long, `time_to_tick`. The sensor keys must exactly match the destination brain's configured sensors. Restore the countdowns and active set onto the vanilla-loaded brain. Serializable brain memories still round-trip through vanilla saved NBT. Vanilla drops live memories without a codec, including attack cooldown. V1 stores populated `attack_cooling_down` and `cant_reach_walk_target_since` slots under those keys in `brain_overlay`. Each compound contains `value` (Boolean Byte for cooldown, Long for the timestamp) and `ttl` (Long ticks remaining, or Long.MAX_VALUE for a non-expiring slot). For block-position trackers, `look_target` and `walk_target` use the same `value` and `ttl` envelope. Their `value` is a compound containing exact Double coordinates `x`, `y`, and `z`. A walk value also contains Float `speed` and Int `close_enough_dist`. An entity-backed tracker replaces the three coordinates with `entity` (UUID ByteArray) and the Boolean Bytes `track_eye_height` and `target_eye_height`. The `attack_target` slot uses a living entity's UUID ByteArray as its value. Resolve those UUIDs before applying any overlay. Other tracker classes decline until mapped. The optional `path` memory uses the same envelope. Its value contains ordered `nodes` (List of compounds with `pos` as a three-element IntArray, `type` as a namespaced lower-case PathType name, and `cost_malus` as Float), `target` (three-element IntArray), `next_node_index` (Int), and `reached` (Boolean Byte). If vanilla's cached target distance differs from the distance derived from the current nodes, capture declines. Search and debug state are outside this path representation. A uniquely registered vanilla `MoveToTargetSink` adds `move_to_target_sink` with `running` and `uses_brain_path` (Boolean Bytes), `end_timestamp` (Long), `remaining_cooldown` (Int), `speed_modifier` (Float), and optional `last_target_pos` (three-element IntArray). Its path must be null or share the brain's `path` memory. Restore that reference and the behavior state without invoking the start callback. Direct registrations of running `DoNothing`, `AnimalPanic`, `CountDownCooldownTicks`, `VillagerPanicTrigger`, `GoToPotentialJobSite`, `Swim`, and `LookAtTargetSink` are recorded in the optional `timed_behaviors` List. Each entry contains the Int `priority`, namespaced String `activity`, zero-based Int `index` in the vanilla registration set, binary String `class`, and Long `end_timestamp`. Entries are sorted by priority, activity, and index. Restore verifies the registration and applies the running status and end timestamp without starting the behavior. Direct vanilla `GateBehavior` and `RunOne` registrations use the same registration key, replacing `end_timestamp` with a `gate` compound. A site 10 constructor hook records the initial child order. The payload preserves the current child order as an IntArray permutation, scheduler RNG as a native RNG compound, running status as a Boolean Byte, and `children` in original order. Each child records its class and Int weight, with a nested gate or Long deadline when applicable. Site 10 also retains the live cooldown holder used by `StrollAroundPoi` and `StrollToPoi`. Their direct or nested entries carry a required `poi_stroll` compound containing String `kind` (`stroll_around_poi` or `stroll_to_poi`), Boolean Byte `running`, and Long `cooldown`, even when stopped. Site 10 hooks attach stable factory identities to the one-shots returned by `InteractWith`, `BabyFollowAdult`, `RandomStroll`, `SetWalkTargetFromLookTarget`, and `SetEntityLookTarget`. The `one_shot` compound stores String `kind` (`interact_with`, `baby_follow_adult`, `random_stroll`, `walk_from_look_target`, or `entity_look_target`) and Boolean Byte `running`. `SleepInBed`, `WorkAtPoi`, `WorkAtComposter`, and `VillagerMakeLove` always emit `persistent_timer`, with Boolean Byte `running` and Long `end_timestamp` and `timer`. The latter preserves the sleep retry time, last work-site check, or birth timestamp. `AnimalMakeLove` uses that envelope for its spawn deadline. `ArmadilloBallUp` uses it for the peek countdown and includes Boolean Byte `danger_was_around`. `ArmadilloPanic`, `FollowTemptation`, and `RandomLookAround` use the shared status and deadline mapping. The pinned armadillo movement-sink subclass uses the same overlay as `MoveToTargetSink`. The breeding partner uses the entity-memory UUID encoding and must resolve to an ageable mob. The `TriggerGate` factory retains its separate shuffle list through a site 10 return hook and uses a `trigger_gate` compound with the same ordering, RNG and child fields. `SetEntityLookTargetSometimes` uses kind `look_target_ticker` and also stores Int `ticks_until_next_start` from its live ticker. Gates with unmapped children decline. The snapshot can also contain a stopped gate because its shuffled order and random stream still affect future starts. Other running behaviors decline until mapped. The optional `entity_memories` compound carries declared entity-valued memory modules without vanilla codecs. Its keys are namespaced memory-module identifiers. Each value has the same `ttl` envelope and a `value` containing a UUID ByteArray or a List of UUID ByteArrays in native list order. Player-typed slots require player references. The wanted-item slot requires an item entity reference. Unknown modules, malformed values and unresolved entities decline restore. The optional `visible_mobs` memory preserves the nearby UUID ByteArray list in native order and a cache List containing `uuid` and Boolean Byte `visible` only for evaluated entries, in nearby list order. Site 10’s common visibility mixin retains the existing map when vanilla constructs its predicate. Restore seeds that map on a new vanilla visibility memory bound to the destination level and owner. The piglin sensor count slots `visible_adult_hoglin_count` and `visible_adult_piglin_count` use the same envelope with a nonnegative Int value. A present zero is distinct from an omitted slot. An omitted slot is empty. A populated memory without a vanilla codec or declared mapping declines capture.
+
+Store the navigation speed as `navigation.speed_modifier` (Double) in mob data. A navigation path is either a standalone `navigation.path` compound in the path format above or `navigation.uses_brain_path` (Boolean Byte, true). The latter binds navigation to the very same decoded object as the brain memory. The required `navigation.runtime` compound preserves Int `tick`, `last_stuck_check` and `reach_range`; Long `timeout_timer`, `last_timeout_check` and `time_last_recompute`; Double `timeout_limit`; Float `max_distance_to_waypoint`, `required_path_length` and `max_visited_nodes_multiplier`; and Boolean Byte `has_delayed_recomputation` and `is_stuck`. `last_stuck_check_pos` is a three-Double List in x, y, z order. `timeout_cached_node` and optional `target_pos` are three-element IntArrays in x, y, z order. Ground navigation also requires Boolean Byte `avoid_sun` and `can_path_to_targets_below_surface`. Wall-climber navigation adds optional `wall_climb_target` in the same IntArray format.
+
+Mob data includes a required `sensing` compound with two UUID ByteArray lists, `seen` and `unseen`, each sorted by unsigned UUID. Capture omits cached local IDs that no longer resolve, and restore omits UUIDs unavailable at the destination. A UUID may occur at most once across both lists. Restore maps the UUIDs to destination-local IDs before replacing either cache.
+
+Known overlay members, pending the round-trip proof:
+
+| Owner | Transient fields |
+|---|---|
+| `Entity` | `random`, `tickCount`, `xRotO`, `yRotO`, `moveDist`, `horizontalCollision`, `verticalCollision`, `verticalCollisionBelow`, `minorHorizontalCollision`, `firstTick` |
+| `Mob` | `target`, goal/target selector running and locked state |
+| `PathNavigation` | `path`, `speedModifier`, `tick`, `lastStuckCheck`, `lastStuckCheckPos`, timeout fields, `maxDistanceToWaypoint`, `hasDelayedRecomputation`, `timeLastRecompute`, `targetPos`, `reachRange`, `isStuck`, `requiredPathLength` |
+| `Brain` | `activeActivities`, `lastScheduleUpdate` (serializable memories are already in NBT) |
+| `Sensor` | `timeToTick` |
+| `Sensing` | `seen`, `unseen` |
+
+`Entity` saved NBT already covers `OnGround`, `PortalCooldown` and `invulnerable_time`, so the overlay omits them. The pinned artifact has no `walkDist` field; `moveDist` is the distance counter.
+
+Armadillo snapshots include required Long `armadillo_state_ticks` for the age of the current curl state. Vanilla saves the state itself and the scute timer, and the snapshot overlay supplies the elapsed state ticks.
+
+Raid lifecycle and raid-dependent villager behavior stay authoritative on the real server in V1. Capture and restore decline a villager at a raid that has not stopped. No raid state is copied into a chunk snapshot.
+
+### V1 mob coverage
+
+**Decided.** All vanilla `Mob` subclasses are supported through the generic goal, navigation, brain and sensor machinery. The thirteen entities below are the regression set: one per AI mechanism, tested end to end.
+
+| Mechanism | Tested entity |
+|---|---|
+| Ground goal AI, passive | `minecraft:cow` |
+| Ground goal AI with world interaction | `minecraft:sheep` |
+| Melee target AI | `minecraft:zombie` |
+| Ranged target AI | `minecraft:skeleton` |
+| Target without a navigation path | `minecraft:creeper` |
+| Village defender, no brain | `minecraft:iron_golem` |
+| Tamable, entity references | `minecraft:wolf` |
+| Brain, schedule and sensing | `minecraft:villager` |
+| Second brain variant, nether | `minecraft:piglin` |
+| Flying navigation | `minecraft:parrot` |
+| Water navigation | `minecraft:cod` |
+| Recent brain with transient curl state | `minecraft:armadillo` |
+| Non-standard mover, no pathfinding | `minecraft:ghast` |
+
+No other vanilla mob has its own test. Every remaining vanilla mob type rests on the same shared machinery, and the goal-coverage test enumerates it from the pinned artifact. The non-tested set is:
+
+- **Brain-based** (rests on the `villager`, `piglin` and `armadillo` tests; navigation is covered by `parrot`, `cod` and the ground tests): `minecraft:allay`, `minecraft:axolotl`, `minecraft:breeze`, `minecraft:camel`, `minecraft:copper_golem`, `minecraft:creaking`, `minecraft:frog`, `minecraft:goat`, `minecraft:happy_ghast`, `minecraft:hoglin`, `minecraft:nautilus`, `minecraft:piglin_brute`, `minecraft:sniffer`, `minecraft:tadpole`, `minecraft:warden`, `minecraft:zoglin`, `minecraft:zombie_nautilus`.
+- **Goal-based, no brain** (rests on the `cow`, `sheep`, `zombie`, `skeleton`, `creeper`, `iron_golem` and `wolf` tests): `minecraft:bat`, `minecraft:bee`, `minecraft:blaze`, `minecraft:bogged`, `minecraft:camel_husk`, `minecraft:cat`, `minecraft:cave_spider`, `minecraft:chicken`, `minecraft:dolphin`, `minecraft:donkey`, `minecraft:drowned`, `minecraft:elder_guardian`, `minecraft:enderman`, `minecraft:endermite`, `minecraft:ender_dragon`, `minecraft:evoker`, `minecraft:fox`, `minecraft:giant`, `minecraft:glow_squid`, `minecraft:guardian`, `minecraft:horse`, `minecraft:husk`, `minecraft:illusioner`, `minecraft:llama`, `minecraft:magma_cube`, `minecraft:mooshroom`, `minecraft:mule`, `minecraft:ocelot`, `minecraft:panda`, `minecraft:parched`, `minecraft:phantom`, `minecraft:pig`, `minecraft:pillager`, `minecraft:polar_bear`, `minecraft:pufferfish`, `minecraft:rabbit`, `minecraft:ravager`, `minecraft:salmon`, `minecraft:shulker`, `minecraft:silverfish`, `minecraft:skeleton_horse`, `minecraft:slime`, `minecraft:snow_golem`, `minecraft:spider`, `minecraft:squid`, `minecraft:stray`, `minecraft:strider`, `minecraft:sulfur_cube`, `minecraft:trader_llama`, `minecraft:tropical_fish`, `minecraft:turtle`, `minecraft:vex`, `minecraft:vindicator`, `minecraft:wandering_trader`, `minecraft:witch`, `minecraft:wither`, `minecraft:wither_skeleton`, `minecraft:zombie_horse`, `minecraft:zombie_villager`, `minecraft:zombified_piglin`.
+
+A mob whose class or goal is not in the pinned artifact (a mod-added or unknown AI class) stays on the real server and fails closed.
+
+### Goal-class coverage
+
+**Verified.** The pinned artifact has 206 transitive subclasses of `net.minecraft.world.entity.ai.goal.Goal`, including abstract bases, anonymous classes and `WrappedGoal`. The count is artifact-derived; do not hard-code it.
+
+**Proposed coverage rule.**
+
+- Construct the entity and load its saved data through vanilla first. Validate the rebuilt ordered goals and target goals against the captured selector shapes before restoring transient state. This preserves goals installed during saved-data load, including the skeleton weapon goal.
+- Capture per selector: the ordered `(priority, goal_class, flags)` list from `availableGoals` (an insertion-ordered set), the per-goal running flag (`WrappedGoal.isRunning`), `lockedFlags` (`Flag -> goal_class+priority+goal_index`, using the zero-based index in the validated selector order) and `disabledFlags`.
+- Capture per goal: only the fields in its registry entry. A goal with no non-derivable state needs an empty entry, not a special case.
+- A concrete `Goal` class present at runtime without a registry entry fails closed for that entity.
+- The shipped manifest declares every concrete `Goal` subclass found in the pinned artifact. The coverage scaffold uses empty `fields` lists until the Mob AI overlay declares each goal’s transient fields. `RandomLookAroundGoal` captures the current relative look direction and remaining look time in the goal entry’s `state` compound. `RandomStrollGoal` uses that compound for its destination, interval and pending trigger. The same fields apply to the vanilla village, swimming and water-avoiding stroll variants, including the flying variant, as well as the village-return, fish, parrot and turtle goals. The silverfish merge goal adds its merge flag and optional selected direction, which is required while merging. `LeapAtTargetGoal` selects its target again before each start. The llama caravan goal stores the current speed modifier and distance-check countdown. The creeper’s `SwellGoal` keeps its own optional target UUID, resolved through the same destination lookup as the mob target before any overlay writes. Its entity overlay also stores a required `creeper_swelling` compound containing the previous progress, current progress and swell direction as Int fields (`previous`, `current`, and `direction`). Vanilla’s saved fuse length does not preserve the live progress.
+
+Per-class capture-contract template:
+
+| Column | Meaning |
+|---|---|
+| `goal_class` | Full binary name. |
+| `persistent` | Fields already covered by entity NBT, with the NBT key. |
+| `transient` | Fields to capture, in declaration order: name, type, default, absent policy. |
+| `derivable` | Fields rebuilt from `registerGoals()` or from other captured state, with the reconstruction rule. |
+| `fail_closed` | What makes this goal unevaluable. |
+
+**Proposed test.** A shared-code test walks the pinned artifact, enumerates every concrete `Goal` subclass and asserts it is either stateless/reconstructible or has a manifest entry. This is the "exhaustive static enumeration"; the document does not hand-maintain the list.
+
+## Block entities and pistons
+
+**Verified.** `PistonMovingBlockEntity.saveAdditional` writes `movedState`, `direction`, `progress` (from `progressO`), `extending` and `source`. It does not write the live `progress`, `lastTicked` or `deathTicks`. `loadAdditional` sets both `progress` and `progressO` from the saved value. `PistonBaseBlock` reads `getLastTicked()` to avoid extending twice in the same tick.
+
+**Proposed.** Add a `PistonMovingBlockEntity` overlay: `{progress: Float, progress_o: Float, last_ticked: Long, death_ticks: Int}` directly in `block_entities.data`. Capture replaces the saved `progress` (which vanilla writes from `progressO`) with the live value, then adds the other three keys. Restore both progress fields and both counters after NBT load. Do not rely on the saved `progress` alone; at a completed boundary the live `progress` can differ from `progressO`. A pending moving-piston NBT entry has already lost those fields, so capture declines instead of promoting it and inventing defaults.
+
+Block-entity ticker scheduling (`Level.blockEntityTickers`, `pendingBlockEntityTickers`, `tickingBlockEntities`) is transient. V1 derives registration from the block-entity type and chunk load. Tick order within a chunk follows block-entity iteration order; cross-chunk order follows [sync](sync.md). If a block entity proves order-sensitive across chunks, it is pinned to the real server until an ordering contract exists.
+
+## Manifest structure
+
+**Decided.** Ship one adapter manifest as `src/main/resources/coworld/adapter-manifest.json`, JSON parsed with the bundled Gson, identical on both endpoints because both use the same jar. The manifest is the machine-readable form of this document and is validated once at server startup and before the client's first Hello.
+
+Top-level fields:
+
+| Field | Type | Rule |
+|---|---|---|
+| `schema_id` | String | Must equal `coworld-v1`. |
+| `schema_version` | Int | Must equal `1`; any mapping change bumps it. |
+| `entries` | List | Sorted by `kind`, then `target`. |
+
+Each entry:
+
+| Field | Type | Rule |
+|---|---|---|
+| `kind` | String | One of `root`, `class`, `goal`, `block_entity`, `entity`, `random`. |
+| `target` | String | Root field or full binary class name. |
+| `fields` | List | In declaration order. |
+| `fail_closed` | Boolean | Default `true`. |
+
+Each field:
+
+| Field | Type | Rule |
+|---|---|---|
+| `name` | String | Canonical key. |
+| `type` | String | One of the format-1 tag names from [rejoin](rejoin.md#canonical-chunk-hash-format-1), `Byte` through `LongArray`. |
+| `order` | Int | Explicit; ties are not allowed. |
+| `default` | `{"type": <tag name>, "value": <JSON value>}` or absent | Required when `absent` is `default`. |
+| `absent` | String | `omit`, `default` or `fail`. |
+| `required` | Boolean | `true` means absent is always a failure. |
+
+Validation rules:
+
+- An unknown `schema_version`, `kind`, `type`, `absent` value or duplicate target fails closed.
+- The manifest must declare exactly the nine root targets from the root field mapping; a missing or extra root target fails closed.
+- Unsorted entries or duplicate field orders fail closed.
+- A class entry that does not exist in the pinned artifact fails closed.
+- A `goal` entry for an abstract class is allowed but never matched at runtime.
+- The manifest is not a fingerprint. It carries no digest, and cache compatibility uses `schemaId:schemaVersion` only.
+
+## Fail-closed rules
+
+Any of these declines offloading for the affected world or chunk and makes the affected cache entry unusable. None are repaired by full sync.
+
+| Condition | Result |
+|---|---|
+| Unknown or mismatched `schemaId:schemaVersion` | Decline. |
+| Manifest missing, malformed or inconsistent with the artifact | Decline; the client sends `offloading=false`, the server declines the handshake. |
+| Accessor target class, member or signature mismatch | Decline. |
+| Required field absent, or present but unmapped | Decline. |
+| Unknown block, entity, goal, block-entity or RNG class | Decline the affected unit. |
+| Chunk-scoped RNG draw with no partition, or a non-chunk-scoped draw claimed by a chunk | Decline the affected unit. |
+| `keepPacked` or coordinate keys survive into canonical `block_entities.data` | Decline. |
+| Coordinate validation fails under the validating variant | Decline. |
+| Non-empty `blockEventsToReschedule` at capture | Decline. |
+| Non-empty `CollectingNeighborUpdater` at capture (until site 8 exists) | Decline. |
+| Non-`FULL` `chunk_status` at capture | Decline. |
+| Non-empty `UpgradeData` or non-null `BlendingData` | Decline. |
+| Non-empty `redstone` compound in V1 | Decline. |
+| Unsupported mod attachment or non-empty `mod_data` in V1 | Decline. |
+| Any partial capture or partial restore | Decline; never hash or install partial state. |
+
+Validate the decoded format-1 root envelope against the expected dimension and chunk before interpreting its sections. The envelope check requires each root collection, the chunk RNG partition, the declared metadata types inside `extra`, and empty V1 `redstone` and `mod_data` compounds. Section contents still require their own validation before installation.
+
+A decline is a normal terminal outcome, not an error to retry blindly. Log it once at normal level per [logging](logging.md).
+
+## Testing
+
+**Proposed**, following [testing](testing.md):
+
+- Golden-vector tests for RNG capture/restore, including Gaussian parity and bit-exact doubles.
+- Block-entity hygiene golden vectors: block entities that set `keepPacked` and block entities that clear it in normal save paths, plus block entities whose source NBT carries `x`/`y`/`z`. Assert canonical `data` is byte-identical after normalisation and the digest is unchanged between capture paths.
+- Round-trip tests for every overlay class: capture, save/load, restore, compare.
+- Scheduled-tick order test: capture a chunk with equal-time ticks at different `subTickOrder`, restore, assert exact execution order.
+- Block-event test: non-empty `blockEvents` and empty `blockEventsToReschedule` at the boundary; assert insertion order survives.
+- Goal enumeration test described above.
+- Fail-closed tests for each row in the table.
+- Continuation test: simulate a small scenario for N ticks, capture, restore on a fresh instance, run M ticks, and compare blocks, block entities, scheduled ticks and entity state at matching completed ticks. Entity-position jitter is ignored per [handover](handover.md#optional-verification); RNG state is not.
+
+## Performance
+
+**Decided** by the project rules.
+
+- Capture runs only for handover, cache publication and verification, never every tick.
+- Reuse per-capture buffers and avoid per-field allocation. The sixty-four-bit primitive paths stay primitive in the hot copy loop.
+- The only per-tick cost introduced by this design is the RNG partition routing. Measure it before and after; a performance fix without both numbers is not accepted.
+- The manifest is validated once at startup, not per chunk.
+
+## Logging plan
+
+**Decided.** All adapter lines use logger `CoWorldCommon`, the `[adapter]` tag, and counts, class names, versions and reasons only. Never log raw seeds, NBT, positions, inventory contents or any player data.
+
+Normal:
+
+- `[adapter] manifest invalid reason={}`
+- `[adapter] accessor mismatch site={} target={} member={}`
+- `[adapter] declined unit={} reason={}`
+
+Debug:
+
+- `[adapter] manifest loaded schema={}:{} entries={}`
+- `[adapter] accessors active sites={}`
+- `[adapter] capture start unit={} tick={}`
+- `[adapter] capture end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}`
+- `[adapter] restore start unit={} tick={}`
+- `[adapter] restore end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}`
+- `[adapter] boundary block_events={} reschedule={} neighbor_updater_empty={} ticks_consistent={}`
+- `[adapter] manifest entry used kind={} target={}`
+- `[adapter] goal coverage miss goal_class={} entity_type={}`
+- `[adapter] rng routing tick={} routed={} unscoped={}`
+
+Every message is listed in [loggingmessages](loggingmessages.md).
+
+## Relationship to the other documents
+
+- [rejoin](rejoin.md#snapshot-adapter-schema-status) remains the normative format-1 byte and root-field contract. Its "not yet specified" paragraph becomes a pointer to this document once this design is approved. The format-1 bytes themselves do not change.
+- [handover](handover.md#snapshots-and-transfer-state) defines the completed-tick boundary and the complete-state requirement; this document supplies the native mapping.
+- [sync](sync.md#cache-directory-and-manifest) records the adapter identity in the cache manifest.
+- [entity handover](entity-handover.md) defines grouping and ordering; this document supplies the entity overlay.
+- [redstone](redstone.md) owns redstone state; this document supplies its capture plumbing.
+- `SnapshotAdapter.java` in the planned layout is the implementation home; this document is its contract.
+
+## Unresolved and open questions
+
+1. **Neighbor-update encoding (test-gated).** Keep site 8 off unless the empty-at-boundary invariant fails. If it fails, define the per-type member encoding before enabling.
+2. **Cross-chunk block-event ordering.** The field preserves within-unit order only. Confirm that [sync](sync.md) ordering is sufficient, or pin order-sensitive units.
+3. **Entity overlay completeness.** The overlay table is a starting point; the per-class save/load round-trip test is the authority. A class that fails the round trip is pinned until its overlay is declared.
+4. **`rejoin.md` wording change.** Replacing the "not yet specified" paragraph with a pointer to this document is a doc edit that should land with approval, not before.
+5. **Mod adapters.** Explicitly out of V1. `mod_data` stays empty until a versioned mod adapter exists.

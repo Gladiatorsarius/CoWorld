@@ -1,0 +1,346 @@
+package gladiatorsarius.coworld.common.hash;
+
+import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
+import gladiatorsarius.coworld.common.log.CoWorldLog;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.ByteTag;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.goal.Goal.Flag;
+import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal;
+import net.minecraft.world.entity.ai.goal.GolemRandomStrollInVillageGoal;
+import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
+import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
+import net.minecraft.world.entity.ai.goal.RandomSwimmingGoal;
+import net.minecraft.world.entity.ai.goal.SwellGoal;
+import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal;
+import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
+import net.minecraft.world.entity.ai.goal.WrappedGoal;
+import net.minecraft.world.entity.monster.Silverfish;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+
+/** Validates the manifest's goal registry against the pinned artifact at startup. */
+final class GoalCoverage {
+	static final int SITE = 9;
+	private static final String SILVERFISH_MERGE = Silverfish.class.getName() + "$SilverfishMergeWithStoneGoal";
+	private static FieldAccessor goals;
+	private static FieldAccessor targets;
+	private static FieldAccessor running;
+	private static FieldAccessor locked;
+	private static FieldAccessor disabled;
+	private static Map<String, List<GoalField>> overlays = Map.of();
+	private static boolean verified;
+	private static volatile Set<String> registered = Set.of();
+
+	static synchronized void verifySelectors() throws AdapterAccessor.Mismatch {
+		if (verified) return;
+		goals = AdapterAccessor.field(SITE, Mob.class, "goalSelector", GoalSelector.class);
+		targets = AdapterAccessor.field(SITE, Mob.class, "targetSelector", GoalSelector.class);
+		running = AdapterAccessor.field(SITE, WrappedGoal.class, "isRunning", boolean.class);
+		locked = AdapterAccessor.field(SITE, GoalSelector.class, "lockedFlags", Map.class);
+		disabled = AdapterAccessor.field(SITE, GoalSelector.class, "disabledFlags", EnumSet.class);
+		List<GoalField> stroll = List.of(
+			field(RandomStrollGoal.class, "wantedX", double.class, "wanted_x"),
+			field(RandomStrollGoal.class, "wantedY", double.class, "wanted_y"),
+			field(RandomStrollGoal.class, "wantedZ", double.class, "wanted_z"),
+			field(RandomStrollGoal.class, "interval", int.class, "interval"),
+			field(RandomStrollGoal.class, "forceTrigger", boolean.class, "force_trigger"));
+		Map<String, List<GoalField>> mappings = new HashMap<>(Map.of(
+			RandomLookAroundGoal.class.getName(), List.of(
+				field(RandomLookAroundGoal.class, "relX", double.class, "relative_x"),
+				field(RandomLookAroundGoal.class, "relZ", double.class, "relative_z"),
+				field(RandomLookAroundGoal.class, "lookTime", int.class, "look_time")),
+			RandomStrollGoal.class.getName(), stroll,
+			GolemRandomStrollInVillageGoal.class.getName(), stroll,
+			RandomSwimmingGoal.class.getName(), stroll,
+			WaterAvoidingRandomFlyingGoal.class.getName(), stroll,
+			WaterAvoidingRandomStrollGoal.class.getName(), stroll,
+			"net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal", stroll,
+			"net.minecraft.world.entity.animal.fish.AbstractFish$FishSwimGoal", stroll,
+			"net.minecraft.world.entity.animal.parrot.Parrot$ParrotWanderGoal", stroll,
+			"net.minecraft.world.entity.animal.turtle.Turtle$TurtleRandomStrollGoal", stroll));
+		Class<? extends Goal> silverfish = Arrays.stream(Silverfish.class.getDeclaredClasses())
+			.filter(type -> type.getName().equals(SILVERFISH_MERGE))
+			.findFirst().orElseThrow(GoalCoverage::selectorMismatch).asSubclass(Goal.class);
+		List<GoalField> merge = new ArrayList<>(stroll);
+		merge.add(field(silverfish, "selectedDirection", Direction.class, "selected_direction"));
+		merge.add(field(silverfish, "doMerge", boolean.class, "do_merge"));
+		mappings.put(SILVERFISH_MERGE, List.copyOf(merge));
+		mappings.put(SwellGoal.class.getName(), List.of(field(SwellGoal.class, "target", LivingEntity.class, "target")));
+		mappings.put(LlamaFollowCaravanGoal.class.getName(), List.of(
+			field(LlamaFollowCaravanGoal.class, "speedModifier", double.class, "speed_modifier"),
+			field(LlamaFollowCaravanGoal.class, "distCheckCounter", int.class, "distance_check_counter")));
+		overlays = Map.copyOf(mappings);
+		verified = true;
+	}
+
+	static void captureSelectors(Mob mob, CompoundTag data) {
+		GoalSelector goalSelector = (GoalSelector) goals.get(mob);
+		GoalSelector targetSelector = (GoalSelector) targets.get(mob);
+		requireRegistered(goalSelector, mob);
+		requireRegistered(targetSelector, mob);
+		data.put("goal_selector", captureSelector(goalSelector));
+		data.put("target_selector", captureSelector(targetSelector));
+	}
+
+	static Runnable prepareSelectors(Mob mob, CompoundTag data, Function<UUID, ? extends Entity> lookup) {
+		GoalSelector goalSelector = (GoalSelector) goals.get(mob);
+		GoalSelector targetSelector = (GoalSelector) targets.get(mob);
+		requireRegistered(goalSelector, mob);
+		requireRegistered(targetSelector, mob);
+		Runnable restoreGoals = prepareSelector(goalSelector,
+			data.getCompound("goal_selector").orElseThrow(GoalCoverage::selectorMismatch), lookup);
+		Runnable restoreTargets = prepareSelector(targetSelector,
+			data.getCompound("target_selector").orElseThrow(GoalCoverage::selectorMismatch), lookup);
+		return () -> {
+			restoreGoals.run();
+			restoreTargets.run();
+		};
+	}
+
+	private static void requireRegistered(GoalSelector selector, Mob mob) {
+		for (WrappedGoal goal : selector.getAvailableGoals()) {
+			String name = goal.getGoal().getClass().getName();
+			if (registered.contains(name)) continue;
+			if (CoWorldLog.isDebugEnabled()) {
+				CoWorldLog.debug("[adapter] goal coverage miss goal_class={} entity_type={}",
+					name, BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()));
+			}
+			throw new IllegalStateException("unknown goal class");
+		}
+	}
+
+	static CompoundTag captureSelector(GoalSelector selector) {
+		CompoundTag data = new CompoundTag();
+		ListTag entries = new ListTag();
+		List<WrappedGoal> ordered = new ArrayList<>(selector.getAvailableGoals());
+		for (WrappedGoal goal : ordered) {
+			CompoundTag entry = identity(goal);
+			entry.put("flags", flags(goal.getFlags()));
+			entry.putBoolean("running", goal.isRunning());
+			List<GoalField> fields = overlays.get(goal.getGoal().getClass().getName());
+			if (fields != null) {
+				CompoundTag state = new CompoundTag();
+				for (GoalField field : fields) {
+					Tag value = field.capture(goal.getGoal());
+					if (value != null) state.put(field.key(), value);
+				}
+				validateMergeState(goal.getGoal(), state);
+				entry.put("state", state);
+			}
+			entries.add(entry);
+		}
+		data.put("goals", entries);
+		CompoundTag locks = new CompoundTag();
+		for (var lock : locks(selector).entrySet()) {
+			WrappedGoal goal = lock.getValue();
+			int index = ordered.indexOf(goal);
+			if (index < 0 || ordered.get(index) != goal || !goal.getFlags().contains(lock.getKey())) {
+				throw selectorMismatch();
+			}
+			locks.put(lock.getKey().name(), lockIdentity(goal, index));
+		}
+		data.put("locked_flags", locks);
+		data.put("disabled_flags", flags(disabled(selector)));
+		return data;
+	}
+
+	static void restoreSelector(GoalSelector selector, CompoundTag data) {
+		restoreSelector(selector, data, id -> null);
+	}
+
+	static void restoreSelector(GoalSelector selector, CompoundTag data, Function<UUID, ? extends Entity> lookup) {
+		prepareSelector(selector, data, lookup).run();
+	}
+
+	private static Runnable prepareSelector(GoalSelector selector, CompoundTag data,
+											Function<UUID, ? extends Entity> lookup) {
+		List<WrappedGoal> rebuilt = new ArrayList<>(selector.getAvailableGoals());
+		ListTag entries = data.getList("goals").orElseThrow(GoalCoverage::selectorMismatch);
+		if (rebuilt.size() != entries.size()) throw selectorMismatch();
+		boolean[] active = new boolean[rebuilt.size()];
+		List<Runnable> restoreStates = new ArrayList<>();
+		for (int index = 0; index < rebuilt.size(); index++) {
+			WrappedGoal goal = rebuilt.get(index);
+			CompoundTag entry = entries.getCompound(index).orElseThrow(GoalCoverage::selectorMismatch);
+			CompoundTag expected = identity(goal);
+			expected.put("flags", flags(goal.getFlags()));
+			active[index] = entry.getBoolean("running").orElseThrow(GoalCoverage::selectorMismatch);
+			expected.putBoolean("running", active[index]);
+			List<GoalField> fields = overlays.get(goal.getGoal().getClass().getName());
+			if (fields != null) {
+				CompoundTag state = entry.getCompound("state").orElseThrow(GoalCoverage::selectorMismatch);
+				validateMergeState(goal.getGoal(), state);
+				int present = 0;
+				for (GoalField field : fields) {
+					Tag value = state.get(field.key());
+					if (value != null) present++;
+					restoreStates.add(field.prepare(goal.getGoal(), value, lookup));
+				}
+				if (state.size() != present) throw selectorMismatch();
+				expected.put("state", state);
+			}
+			if (!expected.equals(entry)) throw selectorMismatch();
+		}
+
+		CompoundTag locks = data.getCompound("locked_flags").orElseThrow(GoalCoverage::selectorMismatch);
+		Map<Flag, WrappedGoal> restoredLocks = new EnumMap<>(Flag.class);
+		for (String key : locks.keySet()) {
+			Flag flag = Flag.valueOf(key);
+			CompoundTag target = locks.getCompound(key).orElseThrow(GoalCoverage::selectorMismatch);
+			if (!(target.get("goal_index") instanceof IntTag index)
+				|| index.value() < 0 || index.value() >= rebuilt.size()) throw selectorMismatch();
+			WrappedGoal goal = rebuilt.get(index.value());
+			if (!goal.getFlags().contains(flag) || !lockIdentity(goal, index.value()).equals(target)) {
+				throw selectorMismatch();
+			}
+			restoredLocks.put(flag, goal);
+		}
+
+		EnumSet<Flag> restoredDisabled = EnumSet.noneOf(Flag.class);
+		ListTag disabledFlags = data.getList("disabled_flags").orElseThrow(GoalCoverage::selectorMismatch);
+		for (var flag : disabledFlags) {
+			restoredDisabled.add(Flag.valueOf(flag.asString().orElseThrow(GoalCoverage::selectorMismatch)));
+		}
+		if (!flags(restoredDisabled).equals(disabledFlags)) throw selectorMismatch();
+
+		return () -> {
+			for (Runnable restoreState : restoreStates) restoreState.run();
+			for (int index = 0; index < rebuilt.size(); index++) running.set(rebuilt.get(index), active[index]);
+			Map<Flag, WrappedGoal> currentLocks = locks(selector);
+			currentLocks.clear();
+			currentLocks.putAll(restoredLocks);
+			EnumSet<Flag> currentDisabled = disabled(selector);
+			currentDisabled.clear();
+			currentDisabled.addAll(restoredDisabled);
+		};
+	}
+
+	private static void validateMergeState(Goal goal, CompoundTag state) {
+		if (goal.getClass().getName().equals(SILVERFISH_MERGE)
+			&& ByteTag.valueOf(true).equals(state.get("do_merge")) && !state.contains("selected_direction")) {
+			throw selectorMismatch();
+		}
+	}
+
+	private static GoalField field(Class<? extends Goal> owner, String member, Class<?> type, String key)
+		throws AdapterAccessor.Mismatch {
+		return new GoalField(key, type, AdapterAccessor.field(SITE, owner, member, type));
+	}
+
+	private record GoalField(String key, Class<?> type, FieldAccessor accessor) {
+		@SuppressWarnings("removal") // DoubleTag.valueOf folds negative zero.
+		Tag capture(Goal goal) {
+			return switch (accessor.get(goal)) {
+				case Double value -> new DoubleTag(value);
+				case Integer value -> IntTag.valueOf(checkedInt(value));
+				case Boolean value -> ByteTag.valueOf(value);
+				case Direction direction -> StringTag.valueOf(direction.name());
+				case LivingEntity target -> EntityCapture.uuidTag(target.getUUID());
+				case null -> {
+					if (type != Direction.class && type != LivingEntity.class) throw selectorMismatch();
+					yield null;
+				}
+				default -> throw selectorMismatch();
+			};
+		}
+
+		Runnable prepare(Goal goal, Tag tag, Function<UUID, ? extends Entity> lookup) {
+			Object value;
+			if (type == double.class && tag instanceof DoubleTag number) value = number.value();
+			else if (type == int.class && tag instanceof IntTag number) value = checkedInt(number.value());
+			else if (type == boolean.class && tag instanceof ByteTag flag
+				&& (flag.value() == 0 || flag.value() == 1)) value = flag.value() == 1;
+			else if (type == Direction.class && tag instanceof StringTag direction) {
+				value = Direction.valueOf(direction.value());
+			} else if (type == Direction.class && tag == null) value = null;
+			else if (type == LivingEntity.class) value = EntityCapture.resolveTarget(tag, lookup);
+			else throw selectorMismatch();
+			return () -> accessor.set(goal, value);
+		}
+
+		private int checkedInt(int value) {
+			if ("interval".equals(key) && value <= 0) throw selectorMismatch();
+			return value;
+		}
+	}
+
+	private static CompoundTag lockIdentity(WrappedGoal goal, int index) {
+		CompoundTag target = identity(goal);
+		target.putInt("goal_index", index);
+		return target;
+	}
+
+	private static CompoundTag identity(WrappedGoal goal) {
+		CompoundTag identity = new CompoundTag();
+		identity.putString("goal_class", goal.getGoal().getClass().getName());
+		identity.putInt("priority", goal.getPriority());
+		return identity;
+	}
+
+	private static ListTag flags(EnumSet<Flag> flags) {
+		ListTag list = new ListTag();
+		for (Flag flag : flags) list.add(StringTag.valueOf(flag.name()));
+		return list;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<Flag, WrappedGoal> locks(GoalSelector selector) {
+		return (Map<Flag, WrappedGoal>) locked.get(selector);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static EnumSet<Flag> disabled(GoalSelector selector) {
+		return (EnumSet<Flag>) disabled.get(selector);
+	}
+
+	private static IllegalStateException selectorMismatch() {
+		return new IllegalStateException("goal selector mismatch");
+	}
+
+	private GoalCoverage() {
+	}
+
+	static void verify(AdapterManifest manifest) throws AdapterManifestException {
+		Set<String> names = new HashSet<>();
+		for (AdapterManifest.Entry entry : manifest.entries()) {
+			if (!"goal".equals(entry.kind())) continue;
+			requireGoal(entry.target());
+			names.add(entry.target());
+		}
+		registered = Set.copyOf(names);
+	}
+
+	private static void requireGoal(String target) throws AdapterManifestException {
+		Class<?> type;
+		try {
+			type = Class.forName(target, false, GoalCoverage.class.getClassLoader());
+		} catch (ClassNotFoundException | LinkageError exception) {
+			throw new AdapterManifestException("goal target", exception);
+		}
+		if (!Goal.class.isAssignableFrom(type)) {
+			throw new AdapterManifestException("goal target");
+		}
+	}
+}
