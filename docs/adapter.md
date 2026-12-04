@@ -102,7 +102,7 @@ Consequences:
 | 6 | `PistonMovingBlockEntity` transient fields | `progress`, `lastTicked`, `deathTicks` are not fully saved. |
 | 7 | `Entity` `random` and transient counters | Per-entity RNG and tick continuity. |
 | 8 | `CollectingNeighborUpdater` internals | Last resort only; see [neighbor updates](#neighbor-updates). |
-| 9 | `GoalSelector`, `WrappedGoal`, `Goal` transient state | Running and locked goals. |
+| 9 | `Mob.target`, `GoalSelector`, `WrappedGoal`, `Goal` transient state | Target references and running or locked goals. |
 | 10 | `PathNavigation`, `Brain`, `Sensor`, `Sensing` transient state | Path, activity and sensing continuity. |
 
 Rules for every site:
@@ -245,7 +245,7 @@ If testing proves the invariant can fail, enable accessor category 8 and capture
 
 Only fields proven absent from saved NBT go in the overlay. Prove it with a save/load round-trip test per class, not by inspection alone. The overlay is part of the entity's `data`, so it is hashed and transferred with the entity.
 
-Replace nested vanilla `Passengers` data with optional `passengers` (an ordered List of UUID ByteArrays) and `vehicle` (a UUID ByteArray for a rider). Use the same 16-byte, big-endian UUID representation as the entity envelope. Each rider’s saved `Pos` is its own position.
+Replace nested vanilla `Passengers` data with optional `passengers` (an ordered List of UUID ByteArrays) and `vehicle` (a UUID ByteArray for a rider). Use the same 16-byte, big-endian UUID representation as the entity envelope. Each rider’s saved `Pos` is its own position. Mob data uses the same optional UUID representation for `target`. Resolve it against staged or available destination entities before applying the overlay. A missing referenced target declines the install.
 
 Store the navigation speed as `navigation.speed_modifier` (Double) in mob data.
 

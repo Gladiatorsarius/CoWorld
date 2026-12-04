@@ -10,6 +10,7 @@ import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -21,6 +22,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Streams the {@code entities} root list, per adapter.md. The caller supplies one complete
@@ -37,6 +39,7 @@ public final class EntityCapture {
 
 	private static FieldAccessor firstTick;
 	private static FieldAccessor speedModifier;
+	private static FieldAccessor mobTarget;
 	private static volatile boolean verified;
 
 	private EntityCapture() {
@@ -46,6 +49,7 @@ public final class EntityCapture {
 		if (verified) return;
 		GoalCoverage.verifySelectors();
 		firstTick = AdapterAccessor.field(SITE, Entity.class, "firstTick", boolean.class);
+		mobTarget = AdapterAccessor.field(GoalCoverage.SITE, Mob.class, "target", LivingEntity.class);
 		speedModifier = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "speedModifier", double.class);
 		verified = true;
 	}
@@ -79,6 +83,8 @@ public final class EntityCapture {
 			vehicle == null ? null : vehicle.getUUID(), entity.position());
 		writeOverlay(data, captureOverlay(entity));
 		if (entity instanceof Mob mob) {
+			LivingEntity target = (LivingEntity) mobTarget.get(mob);
+			writeMobTarget(data, target == null ? null : target.getUUID());
 			writeNavigationSpeed(data, (double) speedModifier.get(mob.getNavigation()));
 			GoalCoverage.captureSelectors(mob, data);
 		}
@@ -107,6 +113,24 @@ public final class EntityCapture {
 	private static ByteArrayTag uuidTag(UUID id) {
 		return new ByteArrayTag(ByteBuffer.allocate(16)
 			.putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array());
+	}
+
+	static void writeMobTarget(CompoundTag data, UUID target) {
+		if (target == null) data.remove("target");
+		else data.put("target", uuidTag(target));
+	}
+
+	static LivingEntity resolveMobTarget(CompoundTag data, Function<UUID, ? extends Entity> lookup) {
+		if (!data.contains("target")) return null;
+		if (!(data.get("target") instanceof ByteArrayTag encoded) || encoded.getAsByteArray().length != 16) {
+			throw new IllegalStateException("invalid mob target UUID");
+		}
+		ByteBuffer bytes = ByteBuffer.wrap(encoded.getAsByteArray());
+		UUID id = new UUID(bytes.getLong(), bytes.getLong());
+		if (!(lookup.apply(id) instanceof LivingEntity target) || !id.equals(target.getUUID())) {
+			throw new IllegalStateException("unresolved mob target UUID");
+		}
+		return target;
 	}
 
 	@SuppressWarnings("removal") // DoubleTag.valueOf folds negative zero.
@@ -168,12 +192,13 @@ public final class EntityCapture {
 		throw missing(key);
 	}
 
-	static void restoreOverlay(CompoundTag data, Entity entity) {
+	static void restoreOverlay(CompoundTag data, Entity entity, Function<UUID, ? extends Entity> lookup) {
 		ensureVerified();
 		Overlay overlay = readOverlay(data);
 		PathNavigation navigation = entity instanceof Mob mob ? mob.getNavigation() : null;
 		double speed = navigation == null ? 0.0 : readNavigationSpeed(data);
 		Runnable restoreSelectors = entity instanceof Mob mob ? GoalCoverage.prepareSelectors(mob, data) : null;
+		LivingEntity target = entity instanceof Mob ? resolveMobTarget(data, lookup) : null;
 		RngCapture.restore(entity.getRandom(), overlay.random());
 		entity.tickCount = overlay.tickCount();
 		entity.xRotO = overlay.xRotO();
@@ -185,6 +210,7 @@ public final class EntityCapture {
 		entity.minorHorizontalCollision = overlay.minorHorizontalCollision();
 		firstTick.set(entity, overlay.firstTick());
 		if (restoreSelectors != null) {
+			mobTarget.set(entity, target);
 			restoreSelectors.run();
 			navigation.setSpeedModifier(speed);
 		}

@@ -47,7 +47,8 @@
       "fields": [
         {"name": "navigation", "type": "Compound", "order": 0, "absent": "fail", "required": true},
         {"name": "goal_selector", "type": "Compound", "order": 1, "absent": "fail", "required": true},
-        {"name": "target_selector", "type": "Compound", "order": 2, "absent": "fail", "required": true}
+        {"name": "target_selector", "type": "Compound", "order": 2, "absent": "fail", "required": true},
+        {"name": "target", "type": "ByteArray", "order": 3, "absent": "omit", "required": false}
       ]
     },
     {"kind": "goal", "target": "net.minecraft.world.entity.TamableAnimal$TamableAnimalPanicGoal", "fail_closed": true, "fields": []},

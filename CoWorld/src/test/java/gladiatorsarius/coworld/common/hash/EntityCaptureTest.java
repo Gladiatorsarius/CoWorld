@@ -169,4 +169,21 @@ class EntityCaptureTest {
 			Float.floatToRawIntBits(EntityCapture.readOverlay(data).xRotO()));
 	}
 
+	@Test
+	void writesMobTargetAsCanonicalUuid() {
+		CompoundTag data = data();
+		EntityCapture.writeMobTarget(data, UUID_C);
+
+		assertEquals(new ByteArrayTag(HexFormat.of().parseHex("80000000000000000000000000000000")),
+			data.get("target"));
+	}
+
+	@Test
+	void rejectsUnresolvedMobTarget() {
+		CompoundTag data = data();
+		EntityCapture.writeMobTarget(data, UUID_C);
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.resolveMobTarget(data, id -> null));
+	}
+
 }
