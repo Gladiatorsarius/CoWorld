@@ -234,6 +234,24 @@ class AdapterManifestTest {
 			SnapshotAdapter.validateRootEnvelope(root, Identifier.withDefaultNamespace("overworld"), new ChunkPos(-1, 2)));
 	}
 
+	@Test
+	void rejectsSnapshotWithMissingExtraCounter() {
+		CompoundTag root = snapshotEnvelope();
+		root.getCompound("extra").orElseThrow().remove("sub_tick_count");
+
+		assertThrows(IllegalArgumentException.class, () ->
+			SnapshotAdapter.validateRootEnvelope(root, Identifier.withDefaultNamespace("overworld"), new ChunkPos(-1, 2)));
+	}
+
+	@Test
+	void rejectsSnapshotWithInvalidLightFlag() {
+		CompoundTag root = snapshotEnvelope();
+		root.getCompound("extra").orElseThrow().putByte("light_correct", (byte) 2);
+
+		assertThrows(IllegalArgumentException.class, () ->
+			SnapshotAdapter.validateRootEnvelope(root, Identifier.withDefaultNamespace("overworld"), new ChunkPos(-1, 2)));
+	}
+
 	private static CompoundTag snapshotEnvelope() {
 		CompoundTag root = new CompoundTag();
 		root.putInt("hash_format", 1);
@@ -245,7 +263,15 @@ class AdapterManifestTest {
 		}
 		root.put("redstone", new CompoundTag());
 		root.put("mod_data", new CompoundTag());
-		root.put("extra", new CompoundTag());
+		CompoundTag extra = new CompoundTag();
+		extra.putString("chunk_status", "minecraft:full");
+		extra.putLong("inhabited_time", 20);
+		extra.putBoolean("light_correct", true);
+		extra.putLong("sub_tick_count", 32);
+		for (String key : List.of("block_events", "biomes", "light", "heightmaps")) {
+			extra.put(key, new ListTag());
+		}
+		root.put("extra", extra);
 		CompoundTag random = new CompoundTag();
 		new RngCapture.PartitionState(new RngCapture.State("legacy", 1, false, 0), 0).writeTo(random);
 		root.put("random", random);

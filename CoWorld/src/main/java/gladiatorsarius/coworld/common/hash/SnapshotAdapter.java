@@ -61,12 +61,13 @@ public final class SnapshotAdapter {
 		for (String key : SNAPSHOT_LISTS) {
 			if (!(root.get(key) instanceof ListTag)) throw new IllegalArgumentException("invalid snapshot list " + key);
 		}
-		if (!(root.get("extra") instanceof CompoundTag)
+		if (!(root.get("extra") instanceof CompoundTag extra)
 			|| !(root.get("redstone") instanceof CompoundTag redstone) || !redstone.isEmpty()
 			|| !(root.get("mod_data") instanceof CompoundTag modData) || !modData.isEmpty()
 			|| !(root.get("random") instanceof CompoundTag random)) {
 			throw new IllegalArgumentException("invalid snapshot compounds");
 		}
+		ExtraCapture.validateMetadataEnvelope(extra);
 		RngCapture.PartitionState.read(random);
 	}
 

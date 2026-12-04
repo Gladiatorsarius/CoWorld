@@ -3,8 +3,11 @@ package gladiatorsarius.coworld.common.hash;
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
+import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
@@ -58,6 +61,21 @@ public final class ExtraCapture {
 		captureLight(chunk, writer);
 		captureHeightmaps(chunk, writer);
 		writer.end();
+	}
+
+	static void validateMetadataEnvelope(CompoundTag extra) {
+		if (extra.size() != 8 || !StringTag.valueOf(FULL_STATUS).equals(extra.get("chunk_status"))
+			|| !(extra.get("inhabited_time") instanceof LongTag)
+			|| !(extra.get("light_correct") instanceof ByteTag flag) || (flag.value() != 0 && flag.value() != 1)
+			|| !(extra.get("block_events") instanceof ListTag)
+			|| !(extra.get("biomes") instanceof ListTag)
+			|| !(extra.get("light") instanceof ListTag)
+			|| !(extra.get("heightmaps") instanceof ListTag)) {
+			throw new IllegalArgumentException("invalid snapshot extra metadata");
+		}
+		if (readSubTickCount(extra) == Long.MAX_VALUE) {
+			throw new IllegalArgumentException("exhausted sub tick count");
+		}
 	}
 
 	/** Restores the validated transfer unit's shared counter before scheduling its ticks. */

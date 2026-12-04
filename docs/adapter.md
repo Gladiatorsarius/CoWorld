@@ -384,7 +384,7 @@ Any of these declines offloading for the affected world or chunk and makes the a
 | Unsupported mod attachment or non-empty `mod_data` in V1 | Decline. |
 | Any partial capture or partial restore | Decline; never hash or install partial state. |
 
-Validate the decoded format-1 root envelope against the expected dimension and chunk before interpreting its sections. The envelope check requires each root collection, the chunk RNG partition, and empty V1 `redstone` and `mod_data` compounds. Section contents still require their own validation before installation.
+Validate the decoded format-1 root envelope against the expected dimension and chunk before interpreting its sections. The envelope check requires each root collection, the chunk RNG partition, the declared metadata types inside `extra`, and empty V1 `redstone` and `mod_data` compounds. Section contents still require their own validation before installation.
 
 A decline is a normal terminal outcome, not an error to retry blindly. Log it once at normal level per [logging](logging.md).
 
