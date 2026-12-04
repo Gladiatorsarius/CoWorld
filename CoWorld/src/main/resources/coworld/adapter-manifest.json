@@ -24,7 +24,8 @@
         {"name": "attack_cooling_down", "type": "Compound", "order": 3, "absent": "omit", "required": false},
         {"name": "cant_reach_walk_target_since", "type": "Compound", "order": 4, "absent": "omit", "required": false},
         {"name": "look_target", "type": "Compound", "order": 5, "absent": "omit", "required": false},
-        {"name": "walk_target", "type": "Compound", "order": 6, "absent": "omit", "required": false}
+        {"name": "walk_target", "type": "Compound", "order": 6, "absent": "omit", "required": false},
+        {"name": "path", "type": "Compound", "order": 7, "absent": "omit", "required": false}
       ]
     },
     {

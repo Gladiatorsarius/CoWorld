@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.common.hash;
 
+import com.google.common.collect.ImmutableList;
+import com.mojang.datafixers.util.Pair;
 import net.minecraft.SharedConstants;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
@@ -7,6 +9,8 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.Brain;
+import net.minecraft.world.entity.ai.behavior.Behavior;
+import net.minecraft.world.entity.ai.behavior.DoNothing;
 import net.minecraft.world.entity.ai.memory.MemoryMap;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.sensing.DummySensor;
@@ -133,12 +137,40 @@ class BrainCaptureTest {
 	}
 
 	@Test
-	void declinesBrainWithUnmappedLiveMemory() {
+	void declinesBrainWithAnUnmappedRunningBehavior() {
 		TestBrain source = new TestBrain(MemoryMap.EMPTY);
-		source.setMemory(MemoryModuleType.PATH, new net.minecraft.world.level.pathfinder.Path(
-			List.of(), net.minecraft.core.BlockPos.ZERO, false));
+		var running = new DoNothing(1, 1) {
+			@Override
+			public Behavior.Status getStatus() {
+				return Behavior.Status.RUNNING;
+			}
+		};
+		source.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, running)), Set.of(), Set.of());
 
 		assertThrows(IllegalStateException.class, () -> BrainCapture.capture(source));
+	}
+
+	@Test
+	void restoresBrainPathAtTheSameWaypoint() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		var first = new net.minecraft.world.level.pathfinder.Node(1, 2, 3);
+		var second = new net.minecraft.world.level.pathfinder.Node(4, 5, 6);
+		second.type = net.minecraft.world.level.pathfinder.PathType.WATER;
+		var path = new net.minecraft.world.level.pathfinder.Path(List.of(first, second),
+			new net.minecraft.core.BlockPos(7, 8, 9), true);
+		path.advance();
+		source.setMemory(MemoryModuleType.PATH, path);
+		TestBrain restored = vanillaRoundTrip(source);
+
+		restoreOverlay(source, restored);
+
+		var result = restored.getMemory(MemoryModuleType.PATH).orElseThrow();
+		assertEquals(path.getNextNodeIndex(), result.getNextNodeIndex());
+		assertEquals(first.asBlockPos(), result.getNodePos(0));
+		assertEquals(second.asBlockPos(), result.getNodePos(1));
+		assertEquals(second.type, result.getNextNode().type);
+		assertEquals(path.getTarget(), result.getTarget());
+		assertEquals(path.canReach(), result.canReach());
 	}
 
 	@Test

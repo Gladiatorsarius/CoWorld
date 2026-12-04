@@ -21,6 +21,7 @@ import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.ai.sensing.Sensor;
 import net.minecraft.world.entity.ai.sensing.SensorType;
 import net.minecraft.world.entity.schedule.Activity;
+import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashSet;
@@ -31,6 +32,7 @@ import java.util.Set;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_COOLING_DOWN;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.LOOK_TARGET;
+import static net.minecraft.world.entity.ai.memory.MemoryModuleType.PATH;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.WALK_TARGET;
 
 final class BrainCapture {
@@ -42,7 +44,8 @@ final class BrainCapture {
 	private static final String CANT_REACH_SINCE = "cant_reach_walk_target_since";
 	private static final String LOOK = "look_target";
 	private static final String WALK = "walk_target";
-	private static final Set<String> OPTIONAL_MEMORIES = Set.of(ATTACK_COOLDOWN, CANT_REACH_SINCE, LOOK, WALK);
+	private static final String PATH_MEMORY = "path";
+	private static final Set<String> OPTIONAL_MEMORIES = Set.of(ATTACK_COOLDOWN, CANT_REACH_SINCE, LOOK, WALK, PATH_MEMORY);
 
 	private record LiveMemories(CompoundTag data) implements Brain.Visitor {
 		@Override
@@ -65,6 +68,8 @@ final class BrainCapture {
 			} else if (type == WALK_TARGET) {
 				WalkTarget walk = (WalkTarget) value;
 				write(WALK, captureWalkTarget(walk), timeToLive);
+			} else if (type == PATH) {
+				write(PATH_MEMORY, PathCapture.capture((Path) value), timeToLive);
 			} else if (!type.canSerialize()) {
 				throw new IllegalStateException("unmapped live brain memory");
 			}
@@ -89,6 +94,9 @@ final class BrainCapture {
 	}
 
 	static CompoundTag capture(Brain<?> brain) {
+		if (!brain.getRunningBehaviors().isEmpty()) {
+			throw new IllegalStateException("unmapped running brain behavior");
+		}
 		CompoundTag data = new CompoundTag();
 		brain.forEach(new LiveMemories(data));
 		ListTag activities = new ListTag();
@@ -149,11 +157,15 @@ final class BrainCapture {
 		WalkTarget walkTarget = walk == null ? null : readWalkTarget(walk.get("value"));
 		long lookTtl = memoryTtl(look);
 		long walkTtl = memoryTtl(walk);
+		CompoundTag path = readMemory(brain, data, PATH_MEMORY, PATH);
+		Path brainPath = path == null ? null : PathCapture.read(path.get("value"));
+		long pathTtl = memoryTtl(path);
 		return () -> {
 			restoreMemory(brain, ATTACK_COOLING_DOWN, coolingDown, cooldownTtl);
 			restoreMemory(brain, CANT_REACH_WALK_TARGET_SINCE, unreachableSince, unreachableTtl);
 			restoreMemory(brain, LOOK_TARGET, lookTarget, lookTtl);
 			restoreMemory(brain, WALK_TARGET, walkTarget, walkTtl);
+			restoreMemory(brain, PATH, brainPath, pathTtl);
 			brain.getActiveActivities().clear();
 			brain.getActiveActivities().addAll(active);
 			schedule.set(brain, tick.value());

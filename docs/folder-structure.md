@@ -29,6 +29,7 @@ common/
 │   ├── EntityCapture.java              # entities root, base overlay and navigation speed, sites 7 and 10
 │   ├── ExtraCapture.java               # extra metadata, biomes, light, heightmaps, site 2
 │   ├── GoalCoverage.java               # goal registry and ordered selector state, site 9
+│   ├── PathCapture.java                # ordered vanilla path waypoints for brain memory
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ScheduledTickCapture.java       # capture and rebuild scheduled tick containers in drain order
 │   └── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
