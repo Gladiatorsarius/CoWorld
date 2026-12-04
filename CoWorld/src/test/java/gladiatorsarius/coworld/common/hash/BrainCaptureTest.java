@@ -68,9 +68,47 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void restoresAttackCooldownAndItsRemainingLifetime() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		source.setMemoryWithExpiry(MemoryModuleType.ATTACK_COOLING_DOWN, true, 17);
+		TestBrain restored = vanillaRoundTrip(source);
+
+		restoreOverlay(source, restored);
+
+		assertEquals(true, restored.getMemory(MemoryModuleType.ATTACK_COOLING_DOWN).orElseThrow());
+		assertEquals(17, restored.getTimeUntilExpiry(MemoryModuleType.ATTACK_COOLING_DOWN));
+	}
+
+	@Test
+	void appliesTheCooldownLifetimeValidatedDuringPrepare() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		source.setMemoryWithExpiry(MemoryModuleType.ATTACK_COOLING_DOWN, true, 17);
+		TestBrain restored = vanillaRoundTrip(source);
+		CompoundTag data = BrainCapture.capture(source);
+		Runnable apply = BrainCapture.prepare(restored, data);
+		data.getCompound("attack_cooling_down").orElseThrow().putLong("ttl", 99);
+
+		apply.run();
+
+		assertEquals(17, restored.getTimeUntilExpiry(MemoryModuleType.ATTACK_COOLING_DOWN));
+	}
+
+	@Test
+	void restoresUnreachableTargetTimestamp() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		source.setMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, 123L);
+		TestBrain restored = vanillaRoundTrip(source);
+
+		restoreOverlay(source, restored);
+
+		assertEquals(123L, restored.getMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE).orElseThrow());
+	}
+
+	@Test
 	void declinesBrainWithUnmappedLiveMemory() {
 		TestBrain source = new TestBrain(MemoryMap.EMPTY);
-		source.setMemory(MemoryModuleType.ATTACK_COOLING_DOWN, true);
+		source.setMemory(MemoryModuleType.PATH, new net.minecraft.world.level.pathfinder.Path(
+			List.of(), net.minecraft.core.BlockPos.ZERO, false));
 
 		assertThrows(IllegalStateException.class, () -> BrainCapture.capture(source));
 	}
@@ -156,7 +194,7 @@ class BrainCaptureTest {
 		}
 
 		TestBrain(MemoryMap memories, SensorType<DummySensor> sensor) {
-			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN), List.of(sensor), List.of(), memories, RandomSource.create(0));
+			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH), List.of(sensor), List.of(), memories, RandomSource.create(0));
 		}
 	}
 }

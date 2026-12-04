@@ -2,13 +2,16 @@ package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.ai.Brain;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import net.minecraft.world.entity.ai.sensing.Sensor;
 import net.minecraft.world.entity.ai.sensing.SensorType;
 import net.minecraft.world.entity.schedule.Activity;
@@ -17,26 +20,45 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import static net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_COOLING_DOWN;
+import static net.minecraft.world.entity.ai.memory.MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE;
+
 final class BrainCapture {
 	private static FieldAccessor schedule;
 	private static FieldAccessor sensors;
 	private static FieldAccessor countdown;
 
-	private static final Brain.Visitor REQUIRE_SERIALIZABLE_MEMORIES = new Brain.Visitor() {
+	private static final String ATTACK_COOLDOWN = "attack_cooling_down";
+	private static final String CANT_REACH_SINCE = "cant_reach_walk_target_since";
+
+	private record LiveMemories(CompoundTag data) implements Brain.Visitor {
 		@Override
 		public <T> void acceptEmpty(MemoryModuleType<T> type) {
 		}
 
 		@Override
 		public <T> void accept(MemoryModuleType<T> type, T value) {
-			if (!type.canSerialize()) throw new IllegalStateException("unmapped live brain memory");
+			accept(type, value, Long.MAX_VALUE);
 		}
 
 		@Override
 		public <T> void accept(MemoryModuleType<T> type, T value, long timeToLive) {
-			accept(type, value);
+			if (type == ATTACK_COOLING_DOWN) {
+				write(ATTACK_COOLDOWN, ByteTag.valueOf((boolean) value), timeToLive);
+			} else if (type == CANT_REACH_WALK_TARGET_SINCE) {
+				write(CANT_REACH_SINCE, LongTag.valueOf((long) value), timeToLive);
+			} else if (!type.canSerialize()) {
+				throw new IllegalStateException("unmapped live brain memory");
+			}
 		}
-	};
+
+		private void write(String key, Tag value, long timeToLive) {
+			CompoundTag entry = new CompoundTag();
+			entry.put("value", value);
+			entry.putLong("ttl", timeToLive);
+			data.put(key, entry);
+		}
+	}
 
 	private BrainCapture() {
 	}
@@ -49,8 +71,8 @@ final class BrainCapture {
 	}
 
 	static CompoundTag capture(Brain<?> brain) {
-		brain.forEach(REQUIRE_SERIALIZABLE_MEMORIES);
 		CompoundTag data = new CompoundTag();
+		brain.forEach(new LiveMemories(data));
 		ListTag activities = new ListTag();
 		brain.getActiveActivities().stream().map(BuiltInRegistries.ACTIVITY::getKey)
 			.map(BrainCapture::requiredKey).sorted().map(StringTag::valueOf).forEach(activities::add);
@@ -68,7 +90,8 @@ final class BrainCapture {
 	}
 
 	static Runnable prepare(Brain<?> brain, CompoundTag data) {
-		if (data.size() != 3 || !(data.get("active_activities") instanceof ListTag activities)
+		int memoryCount = (data.contains(ATTACK_COOLDOWN) ? 1 : 0) + (data.contains(CANT_REACH_SINCE) ? 1 : 0);
+		if (data.size() != 3 + memoryCount || !(data.get("active_activities") instanceof ListTag activities)
 			|| !(data.get("last_schedule_update") instanceof LongTag tick)
 			|| !(data.get("sensors") instanceof CompoundTag timings)) throw invalid();
 		var active = new HashSet<Activity>();
@@ -93,12 +116,51 @@ final class BrainCapture {
 				|| !(state.get("time_to_tick") instanceof LongTag time)) throw invalid();
 			restored.put(sensor, time.value());
 		});
+		CompoundTag cooldown = readMemory(brain, data, ATTACK_COOLDOWN, ATTACK_COOLING_DOWN);
+		CompoundTag unreachable = readMemory(brain, data, CANT_REACH_SINCE, CANT_REACH_WALK_TARGET_SINCE);
+		Boolean coolingDown = readCooldown(cooldown);
+		Long unreachableSince = readUnreachableSince(unreachable);
+		long cooldownTtl = memoryTtl(cooldown);
+		long unreachableTtl = memoryTtl(unreachable);
 		return () -> {
+			restoreMemory(brain, ATTACK_COOLING_DOWN, coolingDown, cooldownTtl);
+			restoreMemory(brain, CANT_REACH_WALK_TARGET_SINCE, unreachableSince, unreachableTtl);
 			brain.getActiveActivities().clear();
 			brain.getActiveActivities().addAll(active);
 			schedule.set(brain, tick.value());
 			restored.forEach(countdown::set);
 		};
+	}
+
+	private static CompoundTag readMemory(Brain<?> brain, CompoundTag data, String key, MemoryModuleType<?> type) {
+		Tag tag = data.get(key);
+		if (tag == null) return null;
+		if (!(tag instanceof CompoundTag entry) || entry.size() != 2 || !(entry.get("ttl") instanceof LongTag)
+			|| !brain.checkMemory(type, MemoryStatus.REGISTERED)) throw invalid();
+		return entry;
+	}
+
+	private static Boolean readCooldown(CompoundTag entry) {
+		if (entry == null) return null;
+		if (entry.get("value") instanceof ByteTag value && (value.value() == 0 || value.value() == 1)) {
+			return value.value() == 1;
+		}
+		throw invalid();
+	}
+
+	private static Long readUnreachableSince(CompoundTag entry) {
+		if (entry == null) return null;
+		if (entry.get("value") instanceof LongTag value) return value.value();
+		throw invalid();
+	}
+
+	private static long memoryTtl(CompoundTag entry) {
+		return entry == null ? Long.MAX_VALUE : ((LongTag) entry.get("ttl")).value();
+	}
+
+	private static <T> void restoreMemory(Brain<?> brain, MemoryModuleType<T> type, T value, long ttl) {
+		if (value != null) brain.setMemoryWithExpiry(type, value, ttl);
+		else if (brain.checkMemory(type, MemoryStatus.REGISTERED)) brain.eraseMemory(type);
 	}
 
 	@SuppressWarnings("unchecked")
