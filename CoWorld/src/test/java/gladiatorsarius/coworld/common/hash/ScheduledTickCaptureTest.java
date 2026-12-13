@@ -123,6 +123,30 @@ class ScheduledTickCaptureTest {
 			ScheduledTickCapture.restore(new ChunkPos(0, 0), snapshot, id -> id.toString()));
 	}
 
+	@Test
+	void rejectsCoercedScheduledTickCoordinate() {
+		ListTag snapshot = new ListTag();
+		CompoundTag tick = savedSnapshotTick(TickPriority.NORMAL.getValue());
+		tick.putLong("x", 1L);
+		snapshot.add(tick);
+
+		assertThrows(IllegalArgumentException.class, () ->
+			ScheduledTickCapture.restore(new ChunkPos(0, 0), snapshot, id -> id.toString()));
+	}
+
+	@Test
+	void schedulesNewTickInDrainOrderAfterRestore() {
+		LevelChunkTicks<String> restored = ScheduledTickCapture.restore(new ChunkPos(0, 0),
+			List.of(tick(5, TickPriority.NORMAL, 9)));
+		ScheduledTick<String> earlier = new ScheduledTick<>("minecraft:stone", new BlockPos(2, -2, 3),
+			5, TickPriority.NORMAL, 1);
+
+		restored.schedule(earlier);
+
+		assertEquals(List.of(earlier, tick(5, TickPriority.NORMAL, 9)),
+			List.of(restored.poll(), restored.poll()));
+	}
+
 	private static CompoundTag savedSnapshotTick(int priority) {
 		CompoundTag tick = new CompoundTag();
 		tick.putString("target", "minecraft:stone");

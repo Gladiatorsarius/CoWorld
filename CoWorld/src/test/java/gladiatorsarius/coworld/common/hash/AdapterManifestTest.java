@@ -236,6 +236,24 @@ class AdapterManifestTest {
 	}
 
 	@Test
+	void rejectsNonEmptySnapshotRedstone() {
+		CompoundTag root = snapshotEnvelope();
+		root.getCompound("redstone").orElseThrow().putInt("power", 1);
+
+		assertThrows(IllegalArgumentException.class, () ->
+			SnapshotAdapter.validateRootEnvelope(root, Identifier.withDefaultNamespace("overworld"), new ChunkPos(-1, 2)));
+	}
+
+	@Test
+	void rejectsCoercedSnapshotChunkCoordinate() {
+		CompoundTag root = snapshotEnvelope();
+		root.putLong("chunk_x", -1L);
+
+		assertThrows(IllegalArgumentException.class, () ->
+			SnapshotAdapter.validateRootEnvelope(root, Identifier.withDefaultNamespace("overworld"), new ChunkPos(-1, 2)));
+	}
+
+	@Test
 	void rejectsSnapshotWithMissingExtraCounter() {
 		CompoundTag root = snapshotEnvelope();
 		root.getCompound("extra").orElseThrow().remove("sub_tick_count");

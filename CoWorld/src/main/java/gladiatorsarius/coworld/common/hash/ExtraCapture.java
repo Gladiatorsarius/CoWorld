@@ -51,8 +51,8 @@ public final class ExtraCapture {
 
 	public static void capture(LevelChunk chunk, CanonicalWriter writer) {
 		ensureVerified();
-		if (!chunk.getUpgradeData().isEmpty()) throw new IllegalStateException("chunk upgrade data");
-		if (chunk.getBlendingData() != null) throw new IllegalStateException("chunk blending data");
+		requireNoUpgradeData(chunk.getUpgradeData().isEmpty());
+		requireNoBlendingData(chunk.getBlendingData() != null);
 		writer.beginCompound("extra");
 		writeMetadata(writer, chunk.getPersistedStatus().getName(), chunk.getInhabitedTime(),
 			chunk.isLightCorrect(), (long) subTickCount.get(chunk.getLevel()));
@@ -61,6 +61,14 @@ public final class ExtraCapture {
 		captureLight(chunk, writer);
 		captureHeightmaps(chunk, writer);
 		writer.end();
+	}
+
+	static void requireNoUpgradeData(boolean empty) {
+		if (!empty) throw new IllegalStateException("chunk upgrade data");
+	}
+
+	static void requireNoBlendingData(boolean present) {
+		if (present) throw new IllegalStateException("chunk blending data");
 	}
 
 	static void validateMetadataEnvelope(CompoundTag extra) {

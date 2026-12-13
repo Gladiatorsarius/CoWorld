@@ -68,6 +68,13 @@ class BlockEventCaptureTest {
 	}
 
 	@Test
+	void rejectsNonEmptyRescheduleQueue() {
+		List<BlockEventData> reschedule = List.of(new BlockEventData(BlockPos.ZERO, null, 0, 0));
+
+		assertThrows(IllegalStateException.class, () -> BlockEventCapture.requireEmptyReschedule(reschedule));
+	}
+
+	@Test
 	void rejectsBlockEventWithCoercedCoordinates() {
 		ListTag snapshot = new ListTag();
 		CompoundTag event = savedEvent("minecraft:chest");

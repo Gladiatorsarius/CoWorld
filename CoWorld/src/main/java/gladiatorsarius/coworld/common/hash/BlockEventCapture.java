@@ -53,8 +53,7 @@ public final class BlockEventCapture {
 			return;
 		}
 		ensureVerified();
-		List<BlockEventData> reschedule = (List<BlockEventData>) blockEventsToReschedule.get(server);
-		if (!reschedule.isEmpty()) throw new IllegalStateException("block events to reschedule");
+		requireEmptyReschedule((List<BlockEventData>) blockEventsToReschedule.get(server));
 		write((Set<BlockEventData>) blockEvents.get(server), chunk.x(), chunk.z(),
 			event -> blockId(event.block()), writer);
 	}
@@ -63,8 +62,7 @@ public final class BlockEventCapture {
 	@SuppressWarnings("unchecked")
 	public static void restore(ServerLevel level, ChunkPos chunk, List<BlockEventData> snapshot) {
 		ensureVerified();
-		List<BlockEventData> reschedule = (List<BlockEventData>) blockEventsToReschedule.get(level);
-		if (!reschedule.isEmpty()) throw new IllegalStateException("block events to reschedule");
+		requireEmptyReschedule((List<BlockEventData>) blockEventsToReschedule.get(level));
 		for (BlockEventData event : snapshot) {
 			if (event.block() == null || blockId(event.block()) == null) {
 				throw new IllegalArgumentException("block event block not registered");
@@ -75,6 +73,10 @@ public final class BlockEventCapture {
 
 	public static void restore(ServerLevel level, ChunkPos chunk, ListTag snapshot) {
 		restore(level, chunk, decode(snapshot, id -> BuiltInRegistries.BLOCK.getOptional(id).orElse(null)));
+	}
+
+	static void requireEmptyReschedule(List<BlockEventData> reschedule) {
+		if (!reschedule.isEmpty()) throw new IllegalStateException("block events to reschedule");
 	}
 
 	static List<BlockEventData> decode(ListTag snapshot, Function<Identifier, Block> resolve) {

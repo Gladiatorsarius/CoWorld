@@ -71,6 +71,16 @@ class ExtraCaptureTest {
 	}
 
 	@Test
+	void rejectsPendingChunkUpgradeData() {
+		assertThrows(IllegalStateException.class, () -> ExtraCapture.requireNoUpgradeData(false));
+	}
+
+	@Test
+	void rejectsChunkBlendingData() {
+		assertThrows(IllegalStateException.class, () -> ExtraCapture.requireNoBlendingData(true));
+	}
+
+	@Test
 	void writesBiomeSectionWithSortedPalette() {
 		String[] cells = biomeCells();
 		CanonicalWriter writer = new CanonicalWriter();
