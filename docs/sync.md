@@ -24,6 +24,8 @@ Here `(dx, dz)` is the chunk's offset from the player's current chunk. `(vx, vz)
 
 Refresh the pending queue when the sampled player chunk, movement vector, or requested areas change. Do not interrupt or restart a snapshot already being transmitted just to reorder the queue. A chunk needed in multiple classes occurs once in the highest-priority class. Within the background class, finish pending current-dimension chunks first using the ring/direction/X/Z tuple above, then other dimensions in full namespaced identifier order using unsigned lexicographic UTF-8 bytes. Within each other dimension, use signed chunk X then Z because there is no player-relative direction there. Stream existing world data, not newly generated chunks merely to fill an ordering.
 
+The server-side `BackgroundSyncQueue` orders pending candidates supplied by a future sync coordinator. Replanning leaves the active snapshot alone. No live sync flow calls it yet. It neither selects eligible chunks nor discovers or generates stored chunks, and it does not send snapshots or grant ownership.
+
 ## Snapshot and delta ordering
 
 Capture a complete chunk snapshot at the end of an identified tick N, with its chunk version V. Capturing that boundary and starting delta tracking are one consistent operation: every later change is queued, including changes made while the snapshot is still in transit.
