@@ -28,7 +28,7 @@ public final class VanillaSubServerBoundaryProbe {
 		try (var bundle = new ZipFile(wrapper.toFile())) {
 			Path server = extract(bundle, "versions", scratch).getFirst();
 			List<Path> libraries = extract(bundle, "libraries", scratch);
-			verifyNamespaceAndObserveBootstrap(client, server, libraries);
+			verifyNamespaceAndObserveBootstrap(client, server, libraries, scratch);
 		} finally {
 			List<Path> paths;
 			try (var descendants = Files.walk(scratch)) {
@@ -38,7 +38,7 @@ public final class VanillaSubServerBoundaryProbe {
 		}
 	}
 
-	private static void verifyNamespaceAndObserveBootstrap(Path client, Path server, List<Path> libraries)
+	private static void verifyNamespaceAndObserveBootstrap(Path client, Path server, List<Path> libraries, Path scratch)
 		throws Exception {
 		List<URL> serverUrls = new ArrayList<>();
 		serverUrls.add(server.toUri().toURL());
@@ -58,11 +58,11 @@ public final class VanillaSubServerBoundaryProbe {
 			} catch (ClassNotFoundException expected) {
 				System.out.println("PASS: distinct class identities and source JARs; no client entry class or resource in the dedicated namespace.");
 			}
-			observeGlobalStreams(serverLoader);
+			observeGlobalStreams(serverLoader, scratch);
 		}
 	}
 
-	private static void observeGlobalStreams(ClassLoader server) throws Exception {
+	private static void observeGlobalStreams(ClassLoader server, Path scratch) throws Exception {
 		Thread thread = Thread.currentThread();
 		ClassLoader oldContext = thread.getContextClassLoader();
 		PrintStream oldOut = System.out;
@@ -70,16 +70,63 @@ public final class VanillaSubServerBoundaryProbe {
 		try {
 			thread.setContextClassLoader(server);
 			Class.forName(SHARED, true, server).getMethod("tryDetectVersion").invoke(null);
+			verifyScopedStorage(server, scratch.resolve("fixture-saves"));
+			verifyScopedConfiguration(server, scratch.resolve("fixture-config"));
+			if (System.out != oldOut || System.err != oldErr) {
+				throw new IllegalStateException("Preparing explicit storage or settings changed host output streams");
+			}
+			oldOut.println("PASS: explicit config was read and saved; fixture storage lock closed and reopened.");
 			Class.forName("net.minecraft.server.Bootstrap", true, server).getMethod("bootStrap").invoke(null);
 			if (System.out == oldOut || System.err == oldErr) {
 				throw new IllegalStateException("Pinned vanilla bootstrap behavior changed; recheck the host boundary");
 			}
 			oldOut.println("UNSUPPORTED: vanilla registry bootstrap replaced both JVM-global output streams.");
-			oldOut.println("No server entry point, world, listener, simulation, or transferred file was used.");
+			oldOut.println("No server entry point, world loading, listener, simulation, or transferred file was used.");
 		} finally {
 			System.setOut(oldOut);
 			System.setErr(oldErr);
 			thread.setContextClassLoader(oldContext);
+		}
+	}
+
+	private static void verifyScopedConfiguration(ClassLoader server, Path config) throws Exception {
+		Path propertiesFile = Files.createDirectory(config).resolve("server.properties");
+		Files.writeString(propertiesFile, "level-name=boundary-fixture\nserver-ip=127.0.0.1\nserver-port=0\n");
+		Class<?> settings = Class.forName("net.minecraft.server.dedicated.DedicatedServerSettings", true, server);
+		Object instance = settings.getConstructor(Path.class).newInstance(propertiesFile);
+		Object properties = settings.getMethod("getProperties").invoke(instance);
+		if (!"127.0.0.1".equals(properties.getClass().getField("serverIp").get(properties))) {
+			throw new IllegalStateException("Dedicated settings did not read the isolated path");
+		}
+		settings.getMethod("forceSave").invoke(instance);
+		var saved = new java.util.Properties();
+		try (var in = Files.newInputStream(propertiesFile)) {
+			saved.load(in);
+		}
+		if (!"boundary-fixture".equals(saved.getProperty("level-name")) || saved.size() <= 3) {
+			throw new IllegalStateException("Dedicated settings did not save back to the isolated path");
+		}
+	}
+
+	private static void verifyScopedStorage(ClassLoader server, Path saves) throws Exception {
+		Class<?> sourceType = Class.forName("net.minecraft.world.level.storage.LevelStorageSource", true, server);
+		Class<?> resource = Class.forName("net.minecraft.world.level.storage.LevelResource", true, server);
+		Object source = sourceType.getMethod("createDefault", Path.class).invoke(null, saves);
+		var createAccess = sourceType.getMethod("createAccess", String.class);
+		String fixtureId = "boundary-fixture";
+		Path expected = saves.resolve(fixtureId);
+		try (var access = (AutoCloseable) createAccess.invoke(source, fixtureId)) {
+			Path selected = (Path) access.getClass().getMethod("getLevelPath", resource)
+				.invoke(access, resource.getField("ROOT").get(null));
+			if (!selected.normalize().equals(expected) || !Files.isRegularFile(expected.resolve("session.lock"))
+				|| Files.exists(expected.resolve("level.dat"))) {
+				throw new IllegalStateException("Storage preparation escaped its disposable boundary");
+			}
+		}
+		try (var reopened = (AutoCloseable) createAccess.invoke(source, fixtureId)) {
+			if (!fixtureId.equals(reopened.getClass().getMethod("getLevelId").invoke(reopened))) {
+				throw new IllegalStateException("Storage could not be reopened at the expected fixture");
+			}
 		}
 	}
 
