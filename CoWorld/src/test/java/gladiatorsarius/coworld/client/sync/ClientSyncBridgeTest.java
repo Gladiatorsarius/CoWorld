@@ -6,7 +6,10 @@ import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
@@ -17,6 +20,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncCacheStatus;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import gladiatorsarius.coworld.common.sync.CachePublisher;
+import gladiatorsarius.coworld.common.sync.ExecutionFileInspection;
 import gladiatorsarius.coworld.common.sync.SyncAdmission;
 import gladiatorsarius.coworld.common.sync.SyncAttempt;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -187,6 +191,91 @@ final class ClientSyncBridgeTest {
 		assertEquals(second.sessionId(), assertInstanceOf(SyncCacheStatus.class, a.sent.getFirst()).sessionId());
 	}
 
+	@Test
+	void freshAndCachedFileInspectionReturnTheSameMetadataWithoutReadingClientStateOnTheWriter()
+		throws Exception {
+		SyncManifest manifest = manifest();
+		publish(a, manifest);
+		var results = new ArrayList<Optional<ExecutionFileInspection.Details>>();
+		bridge.inspectExecutionFiles(results::add);
+		drainWriterOnAnotherThread();
+		assertTrue(results.isEmpty());
+		drain(client);
+		var fresh = results.getFirst().orElseThrow();
+		assertEquals(manifest.sessionId(), fresh.session());
+		assertEquals(manifest.runtimeArtifact().name(), fresh.runtimeArtifact());
+		assertEquals(ARTIFACT.length, fresh.artifactBytes());
+
+		bridge.disconnect(a.listener);
+		join(b);
+		bridge.acceptFrom(b.sender, manifest.sessionId());
+		bridge.onManifest(b.sender, manifest);
+		drainWriterOnAnotherThread();
+		drain(client);
+		assertTrue(assertInstanceOf(SyncCacheStatus.class, b.sent.getLast()).cached());
+		bridge.inspectExecutionFiles(results::add);
+		drainWriterOnAnotherThread();
+		drain(client);
+		assertEquals(fresh, results.getLast().orElseThrow());
+	}
+
+	@Test
+	void withheldInspectionCannotReachAReplacementListenerWithTheSameSession() throws Exception {
+		SyncManifest manifest = manifest();
+		publish(a, manifest);
+		var results = new ArrayList<Optional<ExecutionFileInspection.Details>>();
+		bridge.inspectExecutionFiles(results::add);
+		drainWriterOnAnotherThread();
+		assertEquals(1, client.size());
+		FutureTask<Void> retired = new FutureTask<>(() -> { bridge.disconnect(a.listener); return null; });
+		Thread.ofVirtual().start(retired);
+		retired.get(3, TimeUnit.SECONDS);
+		Runnable delayedOld = client.removeFirst();
+		join(b);
+		bridge.acceptFrom(b.sender, manifest.sessionId());
+		bridge.onManifest(b.sender, manifest);
+		delayedOld.run();
+		assertEquals(List.of(Optional.empty()), results);
+		drainWriterOnAnotherThread();
+		drain(client);
+		bridge.inspectExecutionFiles(results::add);
+		drainWriterOnAnotherThread();
+		drain(client);
+		assertTrue(results.getLast().isPresent());
+	}
+
+	@Test
+	void inspectionRechecksTheInstalledListenerBeforeItsDeferredDelivery() throws Exception {
+		SyncManifest manifest = manifest();
+		publish(a, manifest);
+		var results = new ArrayList<Optional<ExecutionFileInspection.Details>>();
+		bridge.inspectExecutionFiles(results::add);
+		drainWriterOnAnotherThread();
+		assertEquals(1, client.size());
+		a.installedListener = new Object();
+		drain(client); // Listener is already stale, even before the cleanup tick.
+		assertEquals(List.of(Optional.empty()), results);
+		bridge.tick();
+	}
+
+	private void publish(Link link, SyncManifest manifest) throws Exception {
+		join(link);
+		bridge.acceptFrom(link.sender, manifest.sessionId());
+		bridge.onManifest(link.sender, manifest);
+		drainWriterOnAnotherThread();
+		drain(client);
+		bridge.onPart(link.sender, part(manifest, ARTIFACT));
+		drainWriterOnAnotherThread();
+		drain(client);
+		assertTrue(assertInstanceOf(SyncAdmissionResult.class, link.sent.getLast()).accepted());
+	}
+
+	private void drainWriterOnAnotherThread() throws Exception {
+		FutureTask<Void> drained = new FutureTask<>(() -> { drain(io); return null; });
+		Thread.ofVirtual().start(drained);
+		drained.get(3, TimeUnit.SECONDS);
+	}
+
 	private void join(Link link) {
 		bridge.initialize(link.listener);
 		assertTrue(bind(link));
@@ -216,6 +305,7 @@ final class ClientSyncBridgeTest {
 	}
 
 	private static final class Link {
+		private final Thread clientThread = Thread.currentThread();
 		private final Object listener = new Object();
 		private final Object sender = new Object();
 		private final List<CustomPacketPayload> sent = new ArrayList<>();
@@ -224,6 +314,7 @@ final class ClientSyncBridgeTest {
 		private boolean connected = true;
 
 		private boolean live() {
+			assertSame(clientThread, Thread.currentThread());
 			return ambientCurrent && installedListener == listener && connected;
 		}
 	}
