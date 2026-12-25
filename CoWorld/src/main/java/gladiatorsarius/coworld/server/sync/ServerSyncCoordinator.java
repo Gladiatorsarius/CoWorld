@@ -122,6 +122,11 @@ public final class ServerSyncCoordinator {
 			identity = new IdentityStore(server.getServerDirectory(),
 				server.getWorldPath(LevelResource.ROOT)).loadOrCreate();
 			roots = selectedRoots(server);
+		} catch (IllegalArgumentException | SecurityException exception) {
+			CoWorldLog.warn("[sync] admission unavailable player={} reason={}",
+				player.getGameProfile().name(), exception.getMessage());
+			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
+			return;
 		} catch (SyncFailure failure) {
 			CoWorldLog.warn("[sync] admission unavailable player={} reason={}",
 				player.getGameProfile().name(), failure.getMessage());
@@ -281,7 +286,7 @@ public final class ServerSyncCoordinator {
 		}
 		close(session);
 		sessions.remove(player, session);
-		CoWorldLog.info("[sync] execution files admitted player={}", player.getGameProfile().name());
+		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
 	}
 
 	private static boolean matchesOffer(Session session, UUID sessionId, byte[] revisionId) {
@@ -380,7 +385,11 @@ public final class ServerSyncCoordinator {
 	}
 
 	private static SelectedRoots selectedRoots(MinecraftServer server) throws SyncFailure {
-		Path install = server.getServerDirectory();
+		return new SelectedRoots(executionRoots(server.getServerDirectory()), runtimeArtifact());
+	}
+
+	static List<ExecutionRoot> executionRoots(Path serverDirectory) throws SyncFailure {
+		Path install = serverDirectory.toAbsolutePath().normalize();
 		List<ExecutionRoot> roots = List.of(
 			new ExecutionRoot(ExecutionRoot.MODS, install.resolve("mods")),
 			new ExecutionRoot(ExecutionRoot.CONFIG, install.resolve("config")),
@@ -391,12 +400,12 @@ public final class ServerSyncCoordinator {
 				throw SyncFailure.unsupported("selected root is missing: " + root.base());
 			}
 		}
-		return new SelectedRoots(roots, runtimeArtifact());
+		return roots;
 	}
 
 	/**
-	 * The runtime artifact is proven by metadata: the loader's version must match the jar's own
-	 * manifest, and an ambiguous or missing match declines admission instead of guessing.
+	 * The runtime artifact is proven by the jar's own version metadata and dedicated entry point.
+	 * An ambiguous or missing match declines admission instead of guessing.
 	 */
 	private static Path runtimeArtifact() throws SyncFailure {
 		ModContainer minecraft = FabricLoader.getInstance().getModContainer(RUNTIME_MOD_ID)

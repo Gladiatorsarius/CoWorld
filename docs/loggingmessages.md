@@ -14,6 +14,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[handshake]` | `accepted` | Client confirmation of an Accept payload. |
 | `CoWorldClient` | `[handshake]` | `declined reason={}` | Client confirmation of a Decline payload. |
 | `CoWorldServer` | `[sync]` | `execution files admitted player={}` | The client verified and published the offered execution-file revision. |
+| `CoWorldServer` | `[sync]` | `execution files admitted from cache player={}` | The client verified the existing revision without requesting transfers. |
 | `CoWorldServer` | `[sync]` | `admission declined player={} reason={}` | The client refused the revision; no bytes were published there. |
 | `CoWorldServer` | `[sync]` | `admission unavailable player={} reason={}` | No manifest could be offered: identity, root or artifact problem. |
 | `CoWorldServer` | `[sync]` | `admission aborted player={} reason={}` | The transfer stopped fail-closed; nothing is admitted. |
