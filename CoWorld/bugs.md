@@ -7,6 +7,13 @@
 - **Fix:** Accept only those two neutral values as equivalent to omitted fields. Keep rejecting configured reviewers, enabled extra approval, unknown rule parameters and mismatched safety rules.
 - **Test:** Local release tests cover both rule responses with the neutral fields and verify rejection of active, malformed or unknown settings. No release was run.
 
+## Snapshot preflight accepted the wrong transfer scope
+
+- **Bug:** Individually valid chunks could pass preflight even if the snapshot omitted a chunk in the required transfer unit, substituted another chunk, or included a chunk from a different dimension.
+- **Cause:** The validator checked the supplied chunks and their shared counter without comparing them against an independently declared expected unit.
+- **Fix:** Require one expected dimension and exact chunk membership before checking envelopes and the shared counter. This is validation only, not installation or ownership.
+- **Test:** The transfer tests cover a complete two-chunk unit, missing, substituted and extra members, a wrong dimension and mismatched counters. In-game handover is not exercised.
+
 ## Client file sync followed the wrong play listener
 
 - **Bug:** Queued file-sync work from an old play connection could still target the new connection; an old disconnect could clear the new connection's attempt. A same-socket move back to configuration could also leave the old attempt open without a play disconnect callback.
