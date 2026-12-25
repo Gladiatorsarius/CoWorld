@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class IdentityStore {
 	public static final String INSTALL_FILE = "server-id";
 	public static final String WORLD_FILE = "world-id";
+	private static final String INITIALIZED_PREFIX = "initialized-";
 
 	private static final ConcurrentHashMap<String, Object> LOCKS = new ConcurrentHashMap<>();
 
@@ -57,8 +58,16 @@ public final class IdentityStore {
 
 	private static UUID loadOrCreateLocked(Path dir, Path target, String name)
 		throws IOException, SyncFailure {
+		Path marker = dir.resolve(INITIALIZED_PREFIX + name);
 		if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-			return read(target, name);
+			UUID existing = read(target, name);
+			if (!Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) {
+				writeDurably(marker, "initialized");
+			}
+			return existing;
+		}
+		if (Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) {
+			throw SyncFailure.unsupported("identity record is missing after initialization: " + name);
 		}
 		UUID created = UUID.randomUUID();
 		Path temporary = Files.createTempFile(dir, name, ".tmp");
@@ -72,6 +81,7 @@ public final class IdentityStore {
 		} finally {
 			Files.deleteIfExists(temporary);
 		}
+		writeDurably(marker, "initialized");
 		return created;
 	}
 
@@ -98,8 +108,8 @@ public final class IdentityStore {
 
 	private static void writeDurably(Path file, String content) throws IOException {
 		byte[] bytes = (content + "\n").getBytes(StandardCharsets.UTF_8);
-		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.WRITE,
-			StandardOpenOption.TRUNCATE_EXISTING)) {
+		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE,
+			StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
 			ByteBuffer buffer = ByteBuffer.wrap(bytes);
 			while (buffer.hasRemaining()) {
 				channel.write(buffer);

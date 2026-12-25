@@ -43,7 +43,13 @@ public final class ClientSyncReceiver {
 		}
 		allowance.reserve(total);
 		reservedBytes = total;
-		publisher.beginRevision(incoming.revisionId());
+		try {
+			publisher.beginRevision(incoming.revisionId());
+		} catch (IOException | SyncFailure exception) {
+			allowance.release(total);
+			reservedBytes = 0;
+			throw exception;
+		}
 		manifest = incoming;
 		entryCount = incoming.manifest().size() + 1;
 		nextEntry = 0;

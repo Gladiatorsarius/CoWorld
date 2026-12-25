@@ -183,7 +183,7 @@ public final class SyncPackets {
 			if (sessionId == null || revisionId == null || revisionId.length != HASH_BYTES) {
 				throw new IllegalArgumentException("invalid session or revision");
 			}
-			if (entryIndex < 0 || entryIndex >= CoWorldPackets.MAX_MANIFEST_ENTRIES) {
+			if (entryIndex < 0 || entryIndex > CoWorldPackets.MAX_MANIFEST_ENTRIES) {
 				throw new IllegalArgumentException("invalid entry index");
 			}
 			if (offset < 0) {
@@ -207,6 +207,11 @@ public final class SyncPackets {
 		@Override
 		public byte[] data() {
 			return data.clone();
+		}
+
+		/** Declared payload size without copying the payload. */
+		public int length() {
+			return data.length;
 		}
 
 		@Override

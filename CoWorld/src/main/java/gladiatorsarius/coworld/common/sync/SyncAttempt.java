@@ -39,7 +39,11 @@ public final class SyncAttempt {
 	private final Executor callbackExecutor;
 	private final AtomicBoolean terminal = new AtomicBoolean();
 	private final AtomicBoolean resultSent = new AtomicBoolean();
+	private final AtomicBoolean closed = new AtomicBoolean();
+	private final AtomicBoolean rejected = new AtomicBoolean();
+	private final java.util.concurrent.atomic.AtomicInteger inFlight = new java.util.concurrent.atomic.AtomicInteger();
 	private volatile ClientSyncReceiver receiver;
+	private volatile SyncManifest offered;
 
 	public SyncAttempt(long generation, UUID sessionId, Path cacheRoot,
 					   java.util.function.Supplier<SyncAllowance> allowance,
@@ -69,7 +73,7 @@ public final class SyncAttempt {
 
 	/** Accepts the offered revision, or rejects it without touching disk. */
 	public void open(SyncManifest manifest) {
-		if (terminal.get() || !guard.stillCurrent(generation)) {
+		if (terminal.get() || closed.get() || !guard.stillCurrent(generation)) {
 			return;
 		}
 		if (!manifest.sessionId().equals(sessionId)) {
@@ -77,40 +81,81 @@ public final class SyncAttempt {
 				SyncPackets.REJECT_PROTOCOL_VIOLATION));
 			return;
 		}
-		submit(() -> openOnWriteThread(manifest), manifest.revisionId());
+		offered = manifest;
+		submit(() -> openOnWriteThread(manifest));
 	}
 
 	/** Queues one part; a rejected queue ends the attempt instead of writing on the caller's thread. */
 	public void part(SyncFilePart part) {
-		if (terminal.get() || !guard.stillCurrent(generation)) {
+		if (terminal.get() || closed.get() || !guard.stillCurrent(generation)) {
 			return;
 		}
-		submit(() -> partOnWriteThread(part), part.revisionId());
+		submit(() -> partOnWriteThread(part));
 	}
 
-	/** Retires the attempt; cleanup runs after any in-flight write or publish has finished. */
+	/**
+	 * Retires the attempt. Cleanup runs on the write thread when the last in-flight write finishes,
+	 * or immediately when nothing is in flight, so it can never race a write or a publish.
+	 */
 	public void close() {
-		if (!terminal.compareAndSet(false, true)) {
-			return;
-		}
-		try {
-			writeExecutor.execute(this::discard);
-		} catch (RejectedExecutionException exception) {
+		requestCleanup();
+	}
+
+	private void requestCleanup() {
+		closed.set(true);
+		if (inFlight.get() == 0) {
 			discard();
 		}
 	}
 
-	private void submit(Runnable task, byte[] revisionId) {
+	private void submit(Runnable task) {
+		inFlight.incrementAndGet();
 		try {
-			writeExecutor.execute(task);
+			writeExecutor.execute(() -> {
+				try {
+					task.run();
+				} finally {
+					settle();
+				}
+			});
 		} catch (RejectedExecutionException exception) {
-			complete(SyncAdmissionResult.reject(sessionId, revisionId,
-				SyncPackets.REJECT_WRITE_FAILURE));
+			inFlight.decrementAndGet();
+			rejected.set(true);
+			requestCleanup();
+			settle();
 		}
 	}
 
+	/**
+	 * Runs when a write task ends or the queue refuses one. An in-flight publish always wins over a
+	 * refused submission, so the result is only decided once nothing is writing.
+	 */
+	private void settle() {
+		if (inFlight.get() != 0) {
+			return;
+		}
+		if (rejected.get() && resultSent.compareAndSet(false, true)) {
+			terminal.set(true);
+			closed.set(true);
+			callbackExecutor.execute(() -> {
+				if (guard.stillCurrent(generation)) {
+					transport.send(SyncAdmissionResult.reject(sessionId, offeredRevisionId(),
+						SyncPackets.REJECT_WRITE_FAILURE));
+				}
+			});
+		}
+		if (closed.get()) {
+			discard();
+		}
+	}
+
+	private byte[] offeredRevisionId() {
+		SyncManifest current = offered;
+		return current == null ? new byte[32] : current.revisionId();
+	}
+
 	private void openOnWriteThread(SyncManifest manifest) {
-		if (terminal.get()) {
+		if (closed.get()) {
 			return;
 		}
 		try {
@@ -121,12 +166,15 @@ public final class SyncAttempt {
 		} catch (IOException exception) {
 			complete(SyncAdmissionResult.reject(sessionId, manifest.revisionId(),
 				SyncPackets.REJECT_WRITE_FAILURE));
+		} catch (RuntimeException exception) {
+			complete(SyncAdmissionResult.reject(sessionId, manifest.revisionId(),
+				SyncPackets.REJECT_UNSUPPORTED));
 		}
 	}
 
 	private void partOnWriteThread(SyncFilePart part) {
 		ClientSyncReceiver active = receiver;
-		if (terminal.get() || active == null) {
+		if (closed.get() || active == null) {
 			return;
 		}
 		try {
@@ -135,11 +183,11 @@ public final class SyncAttempt {
 				return;
 			}
 			active.finish();
-			complete(SyncAdmissionResult.accept(sessionId, part.revisionId()));
+			complete(SyncAdmissionResult.accept(sessionId, offeredRevisionId()));
 		} catch (SyncFailure failure) {
-			complete(SyncAdmissionResult.reject(sessionId, part.revisionId(), failure.reason()));
+			complete(SyncAdmissionResult.reject(sessionId, offeredRevisionId(), failure.reason()));
 		} catch (IOException exception) {
-			complete(SyncAdmissionResult.reject(sessionId, part.revisionId(),
+			complete(SyncAdmissionResult.reject(sessionId, offeredRevisionId(),
 				SyncPackets.REJECT_WRITE_FAILURE));
 		}
 	}
@@ -149,6 +197,7 @@ public final class SyncAttempt {
 			return;
 		}
 		terminal.set(true);
+		requestCleanup();
 		callbackExecutor.execute(() -> {
 			if (guard.stillCurrent(generation)) {
 				transport.send(result);
@@ -156,7 +205,7 @@ public final class SyncAttempt {
 		});
 	}
 
-	private void discard() {
+	private synchronized void discard() {
 		ClientSyncReceiver active = receiver;
 		receiver = null;
 		if (active == null) {

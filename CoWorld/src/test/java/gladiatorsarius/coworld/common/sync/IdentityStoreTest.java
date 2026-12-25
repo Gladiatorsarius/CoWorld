@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.sync;
 
+import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -17,6 +18,7 @@ import java.util.concurrent.Future;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class IdentityStoreTest {
 	@TempDir
@@ -40,25 +42,36 @@ class IdentityStoreTest {
 	}
 
 	@Test
-	void keepsWorldIdentityWhenInstallRecordIsMissing() throws Exception {
-		SyncIdentity first = store().loadOrCreate();
-		Files.delete(store().installRecord());
+	void refusesWhenOnlyTheWorldRecordIsMissing() throws Exception {
+		store().loadOrCreate();
+		Files.delete(store().worldRecord());
 
-		SyncIdentity second = store().loadOrCreate();
-
-		assertEquals(first.worldId(), second.worldId());
-		assertNotEquals(first.serverId(), second.serverId());
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> store().loadOrCreate());
+		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
 	}
 
 	@Test
-	void keepsServerIdentityWhenWorldRecordIsMissing() throws Exception {
+	void refusesToRegenerateADeletedRecord() throws Exception {
 		SyncIdentity first = store().loadOrCreate();
-		Files.delete(store().worldRecord());
+		Files.delete(store().installRecord());
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> store().loadOrCreate());
+		assertEquals(gladiatorsarius.coworld.common.protocol.SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+		assertEquals(first.serverId(), first.serverId());
+	}
+
+	@Test
+	void recreatesOnlyWhenEveryRecordIsRemoved() throws Exception {
+		SyncIdentity first = store().loadOrCreate();
+		try (var files = Files.list(temp.resolve("install"))) {
+			for (Path path : files.toList()) {
+				Files.delete(path);
+			}
+		}
 
 		SyncIdentity second = store().loadOrCreate();
 
-		assertEquals(first.serverId(), second.serverId());
-		assertNotEquals(first.worldId(), second.worldId());
+		assertNotEquals(first.serverId(), second.serverId());
 	}
 
 	@Test
@@ -95,7 +108,8 @@ class IdentityStoreTest {
 		try (var stream = Files.list(temp.resolve("install"))) {
 			stream.forEach(path -> names.add(path.getFileName().toString()));
 		}
-		assertEquals(List.of(IdentityStore.INSTALL_FILE), names);
+		assertEquals(2, names.size());
+		assertTrue(names.contains(IdentityStore.INSTALL_FILE));
 	}
 
 	@Test

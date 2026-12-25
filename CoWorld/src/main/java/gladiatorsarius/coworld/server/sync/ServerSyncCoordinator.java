@@ -74,7 +74,8 @@ public final class ServerSyncCoordinator {
 		private volatile SyncManifest manifest;
 		private volatile int failureReason;
 		private volatile boolean closed;
-		private volatile SyncAdmissionResult pendingResult;
+		private long sentBytes;
+		private long artifactLength;
 		private boolean manifestSent;
 		private boolean lastPartSent;
 		private int manifestBytes;
@@ -82,9 +83,12 @@ public final class ServerSyncCoordinator {
 		private volatile boolean producerDone;
 		private Future<?> readTask;
 
-		private Session(SyncAdmission admission, TokenBucket bucket) {
+		private final long limit;
+
+		private Session(SyncAdmission admission, TokenBucket bucket, long limit) {
 			this.admission = admission;
 			this.bucket = bucket;
+			this.limit = limit;
 		}
 	}
 
@@ -104,8 +108,10 @@ public final class ServerSyncCoordinator {
 				player.getGameProfile().name(), exception.getMessage());
 			return;
 		}
-		Session session = new Session(new SyncAdmission(sessionId, new ExecutionSource(roots)),
-			new TokenBucket(syncSpeedLimit, System::nanoTime));
+		int maxPart = syncSpeedLimit == 0 ? SyncPackets.MAX_PART_BYTES
+			: (int) Math.max(1, Math.min((long) SyncPackets.MAX_PART_BYTES, syncSpeedLimit));
+		Session session = new Session(new SyncAdmission(sessionId, new ExecutionSource(roots), maxPart),
+			new TokenBucket(syncSpeedLimit, System::nanoTime), syncSpeedLimit);
 		close(sessions.put(player, session));
 		try {
 			session.manifestTask = manifestExecutor.submit(
@@ -127,6 +133,7 @@ public final class ServerSyncCoordinator {
 				ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 				snapshot.artifact(), snapshot.manifest());
 			session.manifestBytes = encodedSize(manifest);
+			session.artifactLength = snapshot.artifact().storedLength();
 			session.manifest = manifest;
 		} catch (SyncFailure failure) {
 			session.failureReason = failure.reason();
@@ -146,6 +153,12 @@ public final class ServerSyncCoordinator {
 				return;
 			}
 			if (!session.manifestSent) {
+				if (session.limit > 0 && session.manifestBytes > session.limit) {
+					CoWorldLog.warn("[sync] manifest exceeds the sync limit player={} bytes={} limit={}",
+						player.getGameProfile().name(), session.manifestBytes, session.limit);
+					abort(player, session, SyncPackets.REJECT_UNSUPPORTED);
+					return;
+				}
 				if (!session.bucket.tryTake(session.manifestBytes)) {
 					return;
 				}
@@ -168,15 +181,11 @@ public final class ServerSyncCoordinator {
 				}
 				session.outbound.poll();
 				ServerPlayNetworking.send(player, part);
-				if (session.manifest != null
-					&& part.entryIndex() == session.manifest.manifest().size()) {
+				session.sentBytes += part.length();
+				if (session.manifest != null && session.producerDone && session.outbound.isEmpty()
+					&& session.sentBytes >= session.artifactLength) {
 					session.lastPartSent = true;
 				}
-			}
-			if (session.pendingResult != null && session.lastPartSent) {
-				SyncAdmissionResult pending = session.pendingResult;
-				session.pendingResult = null;
-				applyResult(player, session, pending);
 			}
 			if (session.outbound.size() < OUTBOUND_LOW_WATER && !session.producerDone
 				&& session.admission.phase() == SyncAdmission.Phase.SENDING) {
@@ -193,6 +202,16 @@ public final class ServerSyncCoordinator {
 		if (session.closed || !session.reading.compareAndSet(false, true)) {
 			return;
 		}
+		try {
+			startRead(session);
+		} catch (RejectedExecutionException exception) {
+			session.reading.set(false);
+			CoWorldLog.warn("[sync] read queue saturated; declining the session");
+			session.failureReason = SyncPackets.REJECT_WRITE_FAILURE;
+		}
+	}
+
+	private void startRead(Session session) {
 		session.readTask = readExecutor.submit(() -> {
 			try {
 				while (!session.closed && session.outbound.size() < OUTBOUND_HIGH_WATER) {
@@ -221,8 +240,10 @@ public final class ServerSyncCoordinator {
 		if (session == null) {
 			return;
 		}
-		if (!session.lastPartSent) {
-			session.pendingResult = result;
+		if (result.accepted() && !session.lastPartSent) {
+			CoWorldLog.warn("[sync] client accepted before the last part went out player={}",
+				player.getGameProfile().name());
+			abort(player, session, SyncPackets.REJECT_PROTOCOL_VIOLATION);
 			return;
 		}
 		applyResult(player, session, result);

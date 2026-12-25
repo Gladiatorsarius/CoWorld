@@ -29,17 +29,24 @@ public final class SyncAdmission {
 
 	private final UUID sessionId;
 	private final PartSource source;
+	private final int maxPartBytes;
 	private volatile Phase phase = Phase.AWAITING_MANIFEST;
 	private SyncManifest manifest;
 	private int entryIndex;
 	private long offset;
 
 	public SyncAdmission(UUID sessionId, PartSource source) {
-		if (sessionId == null || source == null) {
+		this(sessionId, source, SyncPackets.MAX_PART_BYTES);
+	}
+
+	public SyncAdmission(UUID sessionId, PartSource source, int maxPartBytes) {
+		if (sessionId == null || source == null || maxPartBytes < 1
+			|| maxPartBytes > SyncPackets.MAX_PART_BYTES) {
 			throw new IllegalArgumentException("invalid admission");
 		}
 		this.sessionId = sessionId;
 		this.source = source;
+		this.maxPartBytes = maxPartBytes;
 	}
 
 	public UUID sessionId() {
@@ -80,7 +87,7 @@ public final class SyncAdmission {
 				offset = 0;
 				continue;
 			}
-			int want = (int) Math.min(remaining, (long) SyncPackets.MAX_PART_BYTES);
+			int want = (int) Math.min(remaining, (long) maxPartBytes);
 			byte[] data = source.read(manifest, entryIndex, offset, want);
 			if (data.length != want) {
 				throw SyncFailure.revisionChanged("source returned a short part");

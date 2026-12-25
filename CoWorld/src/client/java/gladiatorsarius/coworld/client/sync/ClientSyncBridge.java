@@ -39,6 +39,7 @@ public final class ClientSyncBridge {
 	private UUID acceptedSession;
 	private long generation;
 	private long diskAllowance;
+	private long acceptedAllowance;
 
 	public void register() {
 		ClientPlayNetworking.registerGlobalReceiver(SyncManifest.TYPE, (payload, context) ->
@@ -61,6 +62,7 @@ public final class ClientSyncBridge {
 		retire();
 		generation++;
 		acceptedSession = sessionId;
+		acceptedAllowance = diskAllowance;
 	}
 
 	/** Ends the connection: the attempt is retired and its cleanup runs after any in-flight write. */
@@ -68,6 +70,7 @@ public final class ClientSyncBridge {
 		retire();
 		generation++;
 		acceptedSession = null;
+		acceptedAllowance = 0L;
 	}
 
 	private void onManifest(SyncManifest manifest) {
@@ -105,14 +108,17 @@ public final class ClientSyncBridge {
 		current.part(part);
 	}
 
+	/** Uses the declaration frozen when the connection was accepted, never a later disk reading. */
 	private SyncAllowance newAllowance() {
 		Path allCaches = FabricLoader.getInstance().getGameDir().resolve("coworld-cache");
+		long declared = acceptedAllowance;
 		try {
-			return new SyncAllowance(diskAllowance, Math.min(diskAllowance,
+			return new SyncAllowance(declared, Math.min(declared,
 				CacheUsage.committedBytes(allCaches)));
 		} catch (IOException exception) {
-			CoWorldLog.warn("[sync] cache usage unavailable detail={}", exception.getMessage());
-			return new SyncAllowance(diskAllowance);
+			CoWorldLog.warn("[sync] cache usage unavailable, refusing the offer detail={}",
+				exception.getMessage());
+			throw new IllegalStateException("cache usage unavailable", exception);
 		}
 	}
 

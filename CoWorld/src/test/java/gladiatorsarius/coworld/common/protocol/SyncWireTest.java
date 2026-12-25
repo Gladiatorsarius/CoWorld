@@ -40,7 +40,8 @@ class SyncWireTest {
 		Check.rejects(() -> new SyncFilePart(null, REVISION, 0, 0, 1, new byte[]{1}));
 		Check.rejects(() -> new SyncFilePart(SESSION, new byte[31], 0, 0, 1, new byte[]{1}));
 		Check.rejects(() -> new SyncFilePart(SESSION, REVISION, -1, 0, 1, new byte[]{1}));
-		Check.rejects(() -> new SyncFilePart(SESSION, REVISION, CoWorldPackets.MAX_MANIFEST_ENTRIES, 0, 1, new byte[]{1}));
+		Check.accepts(() -> new SyncFilePart(SESSION, REVISION, CoWorldPackets.MAX_MANIFEST_ENTRIES, 0, 1, new byte[]{1}));
+		Check.rejects(() -> new SyncFilePart(SESSION, REVISION, CoWorldPackets.MAX_MANIFEST_ENTRIES + 1, 0, 1, new byte[]{1}));
 		Check.rejects(() -> new SyncFilePart(SESSION, REVISION, 0, -1, 1, new byte[]{1}));
 		Check.rejects(() -> new SyncFilePart(SESSION, REVISION, 0, 0, -1, new byte[]{1}));
 		Check.rejects(() -> new SyncFilePart(SESSION, REVISION, 0, 0, 1, new byte[0]));
@@ -76,6 +77,13 @@ class SyncWireTest {
 		buffer.writeByte(0);
 
 		Check.rejects(() -> SyncFilePart.CODEC.decode(buffer));
+	}
+
+	@Test
+	void partReportsItsPayloadLengthWithoutCopying() {
+		SyncFilePart part = new SyncFilePart(SESSION, REVISION, 0, 0, 5, new byte[]{1, 2, 3, 4, 5});
+
+		assertEquals(5, part.length());
 	}
 
 	@Test

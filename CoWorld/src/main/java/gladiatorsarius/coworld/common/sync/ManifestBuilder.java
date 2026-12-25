@@ -49,6 +49,7 @@ public final class ManifestBuilder {
 		try {
 			for (ExecutionRoot root : roots.roots()) {
 				collect(root, entries, aliases, stamps);
+				checkEncodedSize(entries);
 			}
 		} catch (UnsupportedEntryException exception) {
 			throw SyncFailure.unsupported(exception.getMessage(), exception.getCause());
@@ -150,8 +151,8 @@ public final class ManifestBuilder {
 		long encoded = 0;
 		for (ManifestEntry entry : entries) {
 			encoded += 1L + 4L + entry.path().getBytes(StandardCharsets.UTF_8).length + 8L + 32L;
-			if (encoded > CoWorldPackets.CACHE_MANIFEST_LIMIT) {
-				throw SyncFailure.unsupported("manifest exceeds 32 MiB");
+			if (encoded > gladiatorsarius.coworld.common.protocol.SyncPackets.SYNC_MANIFEST_LIMIT) {
+				throw SyncFailure.unsupported("manifest exceeds the sync manifest limit");
 			}
 		}
 	}
