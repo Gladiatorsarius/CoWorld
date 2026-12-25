@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from dataclasses import asdict, dataclass
@@ -166,6 +167,20 @@ def main_tip(repository):
     return fields[0]
 
 
+def require_landed_first_parent(repository, sha):
+    if not SHA.fullmatch(sha):
+        raise ReleaseError('only an exact landed first-parent SHA can become a draft')
+    # The workflow script stays checked out at the triggering SHA. Fetch only data
+    # into FETCH_HEAD; do not switch HEAD, follow tags, update tracking refs or run
+    # anything sourced from the fetched live main.
+    git(repository, 'fetch', '--no-tags', '--no-recurse-submodules', '--refmap=', 'origin', 'refs/heads/main')
+    tip = git(repository, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}')
+    if not SHA.fullmatch(tip) or tip != main_tip(repository):
+        raise ReleaseError('main moved during draft verification; retry only with the same SHA')
+    if sha not in history(repository, tip):
+        raise ReleaseError('only an exact landed first-parent SHA can become a draft')
+
+
 def bump_subject(version):
     return f'chore(release): bump version to {version}'
 
@@ -202,12 +217,15 @@ def stage_build(repo, base, commit, *, pilot_branch=None):
     branch = pilot_branch or stage_ref(base)
     endpoint = f'repos/{repo}/actions'
     pages = api('--paginate', '--slurp', f'{endpoint}/workflows/build.yml/runs?head_sha={commit}&branch={branch}&event=push&per_page=100')
-    runs = [run for page in pages for run in page['workflow_runs'] if run.get('head_sha') == commit
-            and run.get('head_branch') == branch and run.get('event') == 'push'
-            and run.get('path') == '.github/workflows/build.yml'
-            and (run.get('head_repository') or {}).get('full_name') == repo
-            and (run.get('actor') or {}).get('id') == BOT_ID
-            and (run.get('actor') or {}).get('login') == BOT_LOGIN]
+    def matches(run):
+        return (run.get('head_sha') == commit and run.get('head_branch') == branch and run.get('event') == 'push'
+                and run.get('path') == '.github/workflows/build.yml'
+                and (run.get('head_repository') or {}).get('full_name') == repo
+                and (run.get('head_repository') or {}).get('id') == REPO_ID
+                and (run.get('actor') or {}).get('id') == BOT_ID
+                and (run.get('actor') or {}).get('login') == BOT_LOGIN)
+
+    runs = [run for page in pages for run in page['workflow_runs'] if matches(run)]
     if not runs:
         return None
     if len(runs) != 1:
@@ -218,11 +236,21 @@ def stage_build(repo, base, commit, *, pilot_branch=None):
     run_id, attempt = run.get('id'), run.get('run_attempt')
     if not (type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0 and run.get('conclusion') == 'success'):
         raise ReleaseError('the exact staged build has not succeeded; re-run all four jobs before retrying')
-    pages = api('--paginate', '--slurp', f'{endpoint}/runs/{run_id}/attempts/{attempt}/jobs?per_page=100')
+    attempt_endpoint = f'{endpoint}/runs/{run_id}/attempts/{attempt}'
+    attempt_run = api(attempt_endpoint)
+    if (not matches(attempt_run) or attempt_run.get('id') != run_id or attempt_run.get('run_attempt') != attempt
+        or attempt_run.get('status') != 'completed' or attempt_run.get('conclusion') != 'success'):
+        raise ReleaseError('the requested workflow attempt no longer matches the exact successful staged run')
+    # The attempt-specific jobs endpoint supplies the attempt. Some GitHub responses
+    # also include it in each job, but the documented job shape can omit it.
+    pages = api('--paginate', '--slurp', f'{attempt_endpoint}/jobs?per_page=100')
     jobs = [job for page in pages for job in page['jobs'] if job['name'] in REQUIRED_JOBS]
     if (len(jobs) != len(REQUIRED_JOBS) or {job['name'] for job in jobs} != REQUIRED_JOBS
-        or any(job.get('head_sha') != commit or job.get('run_id') != run_id or job.get('run_attempt') != attempt
-               or job.get('status') != 'completed' or job.get('conclusion') != 'success' for job in jobs)):
+        or any(job.get('head_sha') != commit or job.get('run_id') != run_id
+               or ('run_attempt' in job and job['run_attempt'] != attempt)
+               or type(job.get('id')) is not int or job['id'] <= 0
+               or job.get('status') != 'completed' or job.get('conclusion') != 'success' for job in jobs)
+        or len({job['id'] for job in jobs}) != len(REQUIRED_JOBS)):
         raise ReleaseError('all four required jobs must succeed on the staged commit in the same attempt')
     pages = api('--paginate', '--slurp', f'{endpoint}/runs/{run_id}/artifacts?per_page=100')
     expected_name = f'Release-candidate-{attempt}'
@@ -381,28 +409,52 @@ def existing_release(repo, tag):
     return dict(release, assets=[asset for page in asset_pages for asset in page])
 
 
-def publish(plan, repo, source, receipt):
-    if plan.commit not in history(source, 'refs/remotes/origin/main'):
-        raise ReleaseError('only a checked commit already on main may become a draft release')
-    path = Path(os.environ['RUNNER_TEMP']) / f'coworld-release-{plan.commit}'
-    path.mkdir()
+def sha256_digest(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as payload:
+        for chunk in iter(lambda: payload.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return 'sha256:' + digest.hexdigest()
+
+
+def checked_jar(plan, repo, receipt, path):
     archive = path / 'checked-artifact.zip'
     with archive.open('xb') as downloaded:
         subprocess.run(['gh', 'api', f'repos/{repo}/actions/artifacts/{receipt.artifact_id}/zip'], stdout=downloaded, check=True)
     if archive.stat().st_size != receipt.size:
         raise ReleaseError('downloaded artifact size differs from the checked receipt')
-    with archive.open('rb') as downloaded:
-        if 'sha256:' + hashlib.file_digest(downloaded, 'sha256').hexdigest() != receipt.digest:
-            raise ReleaseError('downloaded artifact digest differs from the checked receipt')
+    if sha256_digest(archive) != receipt.digest:
+        raise ReleaseError('downloaded artifact digest differs from the checked receipt')
     jar = path / plan.asset
     with zipfile.ZipFile(archive) as candidate:
         if candidate.namelist() != [plan.asset]:
             raise ReleaseError('checked artifact must have exactly the expected mod jar')
         with candidate.open(plan.asset) as contents, jar.open('xb') as target:
             shutil.copyfileobj(contents, target)
-    with jar.open('rb') as built:
-        fingerprint = 'sha256:' + hashlib.file_digest(built, 'sha256').hexdigest()
+    if not jar.stat().st_size:
+        raise ReleaseError('checked artifact contains an empty mod jar')
+    try:
+        with zipfile.ZipFile(jar) as mod:
+            manifests = [entry for entry in mod.infolist() if entry.filename == 'fabric.mod.json']
+            if len(manifests) != 1 or not 0 < manifests[0].file_size <= 64 * 1024:
+                raise ReleaseError('checked mod jar must contain one small fabric.mod.json')
+            info = json.loads(mod.read(manifests[0]))
+    except (zipfile.BadZipFile, UnicodeError, json.JSONDecodeError) as error:
+        raise ReleaseError('checked mod jar has no readable Fabric manifest') from error
+    if not isinstance(info, dict) or info.get('version') != plan.version:
+        raise ReleaseError('checked mod jar embedded version does not equal the planned version')
+    return jar
+
+
+def publish(plan, repo, source, receipt):
+    require_landed_first_parent(source, plan.commit)
+    path = Path(os.environ['RUNNER_TEMP']) / f'coworld-release-{plan.commit}'
+    path.mkdir()
+    jar = checked_jar(plan, repo, receipt, path)
+    fingerprint = sha256_digest(jar)
     actions = publish_action(plan, remote_tag(plan, source), existing_release(repo, plan.tag), fingerprint)
+    if actions:
+        require_landed_first_parent(source, plan.commit)
     if 'tag' in actions:
         ref = f'refs/tags/{plan.tag}'
         git(source, 'tag', plan.tag, plan.commit)
@@ -452,6 +504,8 @@ def main(args):
         receipt = stage_build(repo, base, sha)
         if receipt is None:
             raise ReleaseError('exact staged commit has not passed all four jobs')
+        with tempfile.TemporaryDirectory(prefix='coworld-checked-') as temp:
+            checked_jar(plan, repo, receipt, Path(temp))
         require_main_rules(repo, os.environ.get('REVIEWED_PR_RULESET_ID', ''))
         live = main_tip(root)
         if live not in (base, sha):
@@ -463,8 +517,7 @@ def main(args):
         send_output(receipt=json.dumps({'commit': sha, **asdict(receipt)}, separators=(',', ':')))
     elif mode in ('draft', 'resume-draft'):
         sha, = values
-        if not SHA.fullmatch(sha) or sha not in history(root, 'refs/remotes/origin/main'):
-            raise ReleaseError('only an exact landed first-parent SHA can become a draft')
+        require_landed_first_parent(root, sha)
         base = git(root, 'show', '-s', '--format=%P', sha)
         version = version_at(root, sha)
         plan = validate_candidate(root, repo, base, sha, version)
@@ -483,5 +536,5 @@ def main(args):
 if __name__ == '__main__':
     try:
         main(sys.argv[1:])
-    except (ReleaseError, OSError, subprocess.CalledProcessError) as error:
+    except (ReleaseError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
         sys.exit(str(error))

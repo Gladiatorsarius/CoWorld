@@ -1,8 +1,12 @@
 import copy
+import hashlib
+import io
+import json
 import os
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -57,26 +61,35 @@ class ReleaseAppTests(unittest.TestCase):
 
     def test_requires_same_stage_run_attempt_exact_sha_and_app_actor(self):
         run = {'id': 19, 'run_attempt': 2, 'conclusion': 'success', 'status': 'completed', 'head_sha': self.sha,
-               'head_branch': release.stage_ref(self.base), 'head_repository': {'full_name': REPO}, 'event': 'push',
+               'head_branch': release.stage_ref(self.base), 'head_repository': {'full_name': REPO, 'id': release.REPO_ID}, 'event': 'push',
                'path': '.github/workflows/build.yml', 'actor': {'login': release.BOT_LOGIN, 'id': release.BOT_ID}}
-        jobs = [{'name': job, 'head_sha': self.sha, 'run_id': 19, 'run_attempt': 2, 'status': 'completed',
-                 'conclusion': 'success'} for job in sorted(release.REQUIRED_JOBS)]
+        jobs = [{'id': i, 'name': job, 'head_sha': self.sha, 'run_id': 19, 'status': 'completed',
+                 'conclusion': 'success'} for i, job in enumerate(sorted(release.REQUIRED_JOBS), 1)]
 
         artifact = {'id': 17, 'name': 'Release-candidate-2', 'digest': 'sha256:' + 'b'*64, 'size_in_bytes': 42,
                     'expired': False, 'workflow_run': {'id': 19, 'repository_id': release.REPO_ID,
                     'head_repository_id': release.REPO_ID, 'head_branch': release.stage_ref(self.base), 'head_sha': self.sha}}
 
-        def invoke(runs, run_jobs, artifacts=None):
-            fixtures = [[{'workflow_runs': runs}], [{'jobs': run_jobs}], [{'artifacts': [artifact] if artifacts is None else artifacts}]]
+        def invoke(runs, run_jobs, artifacts=None, attempt_run=run):
+            fixtures = [[{'workflow_runs': runs}], attempt_run, [{'jobs': run_jobs}],
+                        [{'artifacts': [artifact] if artifacts is None else artifacts}]]
             with patch.object(release, 'api', side_effect=fixtures):
                 return release.stage_build(REPO, self.base, self.sha)
 
-        self.assertEqual(release.CheckedArtifact(19, 2, 17, artifact['digest'], 42), invoke([run], jobs))
+        expected = release.CheckedArtifact(19, 2, 17, artifact['digest'], 42)
+        self.assertEqual(expected, invoke([run], jobs))
+        self.assertEqual(expected, invoke([run], [dict(job, run_attempt=2) for job in jobs]))
+        for wrong in (dict(run, run_attempt=1), dict(run, event='workflow_dispatch'), dict(run, id=18),
+                      dict(run, status='in_progress'), dict(run, head_sha=self.base)):
+            with self.assertRaises(release.ReleaseError):
+                invoke([run], jobs, attempt_run=wrong)
+
         for wrong in (dict(run, actor={'login': 'other', 'id': 5}), dict(run, event='workflow_dispatch'),
                       dict(run, head_sha=self.base), dict(run, head_repository={'full_name': 'other/repo'})):
             self.assertIsNone(invoke([wrong], jobs))
         for wrong in (jobs[:-1], jobs + jobs[:1], [dict(jobs[0], run_attempt=1)] + jobs[1:],
-                      [dict(jobs[0], head_sha=self.base)] + jobs[1:], [dict(jobs[0], conclusion='skipped')] + jobs[1:]):
+                      [dict(jobs[0], head_sha=self.base)] + jobs[1:], [dict(jobs[0], conclusion='skipped')] + jobs[1:],
+                      [dict(jobs[0], id=jobs[1]['id'])] + jobs[1:]):
             with self.assertRaises(release.ReleaseError):
                 invoke([run], wrong)
 
@@ -92,7 +105,8 @@ class ReleaseAppTests(unittest.TestCase):
         args = ['land', REPO, self.base, self.sha, self.version]
         with patch.object(release.Path, 'cwd', return_value=self.root), patch.object(release, 'push') as push, \
              patch.object(release, 'stage_build', return_value=release.CheckedArtifact(1, 1, 1, 'sha256:' + 'a'*64, 42)), \
-             patch.object(release, 'require_main_rules'), patch.object(release, 'send_output'):
+             patch.object(release, 'checked_jar'), patch.object(release, 'require_main_rules'), \
+             patch.object(release, 'send_output'):
             with patch.object(release, 'main_tip', return_value='a'*40), self.assertRaisesRegex(release.ReleaseError, 'main changed'):
                 release.main(args)
             push.assert_not_called()
@@ -104,12 +118,124 @@ class ReleaseAppTests(unittest.TestCase):
                 release.main(args)
             push.assert_not_called()
 
+    def local_origin(self, sha):
+        origin = self.root / 'bare-origin.git'
+        self.git('init', '-q', '--bare', str(origin))
+        self.git('remote', 'add', 'origin', str(origin))
+        self.git('push', '-q', 'origin', f'{sha}:refs/heads/main')
+        return origin
+
+    def test_draft_reads_live_main_without_running_the_fetched_source(self):
+        origin = self.local_origin(self.sha)
+        self.git('checkout', '-q', '--detach', self.base)
+        self.git('update-ref', 'refs/remotes/origin/main', self.base)
+        receipt = release.CheckedArtifact(1, 1, 2, 'sha256:' + 'a'*64, 42)
+        with patch.object(release.Path, 'cwd', return_value=self.root), \
+             patch.object(release, 'stage_build', return_value=receipt), patch.object(release, 'publish') as draft:
+            release.main(['resume-draft', REPO, self.sha])
+            draft.assert_called_once_with(release.Plan(self.sha, self.version), REPO, self.root, receipt)
+            self.assertEqual(self.base, self.git('rev-parse', 'HEAD'))
+            self.assertEqual(self.base, self.git('rev-parse', 'refs/remotes/origin/main'))
+            self.assertEqual(self.sha, self.git('rev-parse', 'FETCH_HEAD'))
+            self.assertEqual('0.4.0-alpha', release.version_at(self.root, 'HEAD'))
+            draft.reset_mock()
+            subprocess.check_call(['git', '--git-dir', str(origin), 'update-ref', 'refs/heads/main', self.base])
+            self.git('update-ref', 'refs/remotes/origin/main', self.sha)  # stale in the opposite direction
+            with self.assertRaisesRegex(release.ReleaseError, 'landed first-parent'):
+                release.main(['resume-draft', REPO, self.sha])
+            draft.assert_not_called()
+
+    def fixture_download(self, payload):
+        real = subprocess.run
+
+        def download(argv, *args, **kw):
+            if list(argv[:1]) != ['gh']:
+                return real(argv, *args, **kw)
+            self.assertEqual(['gh', 'api', f'repos/{REPO}/actions/artifacts/2/zip'], argv)
+            self.assertTrue(kw['check'])
+            kw['stdout'].write(payload)
+
+        return download
+
+    @staticmethod
+    def archive(*entries):
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, 'w') as z:
+            for name, contents in entries:
+                z.writestr(name, contents)
+        return raw.getvalue()
+
+    def mod_jar(self, metadata):
+        return self.archive(('fabric.mod.json', json.dumps(metadata).encode('utf-8')),
+                            ('assets/coworld/lang/en_us.json', b'{}'))
+
+    def test_landing_checks_actual_archive_before_any_main_push(self):
+        plan = release.Plan(self.sha, self.version)
+        metadata = {'schemaVersion': 1, 'id': 'coworld', 'version': plan.version, 'name': 'CoWorld'}
+        valid = self.archive((plan.asset, self.mod_jar(metadata)))
+        cases = [(valid, hashlib.sha256(valid).hexdigest(), len(valid) + 1, 'size differs'),
+                 (valid, 'a'*64, len(valid), 'digest differs')]
+        for payload, failure in ((self.archive(('wrong.jar', b'a')), 'exactly the expected mod jar'),
+                                 (self.archive((plan.asset, b'a'), ('extra', b'b')), 'exactly the expected mod jar'),
+                                 (self.archive((plan.asset, b'')), 'empty mod jar'),
+                                 (self.archive((plan.asset, b'nonempty but not a JAR')), 'no readable Fabric manifest'),
+                                 (self.archive((plan.asset, self.archive(('some-other-file', b'{}')))), 'one small fabric.mod.json'),
+                                 (self.archive((plan.asset, self.mod_jar(dict(metadata, version='0.4.0-alpha')))), 'embedded version'),
+                                 (self.archive((plan.asset, self.mod_jar({'schemaVersion': 1, 'id': 'coworld'}))), 'embedded version'),
+                                 (b'not a zip', 'File is not a zip file')):
+            cases.append((payload, hashlib.sha256(payload).hexdigest(), len(payload), failure))
+        cases.append((valid, hashlib.sha256(valid).hexdigest(), len(valid), None))
+        for payload, digest, size, failure in cases:
+            with self.subTest(failure=failure):
+                receipt = release.CheckedArtifact(1, 1, 2, 'sha256:' + digest, size)
+                with patch.object(release.Path, 'cwd', return_value=self.root), \
+                     patch.object(release, 'stage_build', return_value=receipt), \
+                     patch.object(release.subprocess, 'run', side_effect=self.fixture_download(payload)), \
+                     patch.object(release, 'require_main_rules') as rules, patch.object(release, 'send_output') as output, \
+                     patch.object(release, 'main_tip', side_effect=[self.base, self.sha]), patch.object(release, 'push') as push:
+                    args = ['land', REPO, self.base, self.sha, self.version]
+                    if failure:
+                        with self.assertRaisesRegex((release.ReleaseError, zipfile.BadZipFile), failure):
+                            release.main(args)
+                        push.assert_not_called()
+                        output.assert_not_called()
+                        rules.assert_not_called()
+                    else:
+                        release.main(args)
+                        push.assert_called_once_with(self.root, self.sha, 'refs/heads/main')
+                        self.assertEqual({'commit': self.sha, **release.asdict(receipt)},
+                                         release.json.loads(output.call_args.kwargs['receipt']))
+
+    def test_publication_rereads_main_immediately_before_first_write(self):
+        origin = self.local_origin(self.sha)
+        self.git('checkout', '-q', '--detach', self.base)
+        self.git('update-ref', 'refs/remotes/origin/main', self.base)
+        plan = release.Plan(self.sha, self.version)
+        payload = self.archive((plan.asset, self.mod_jar({'schemaVersion': 1, 'id': 'coworld', 'version': plan.version})))
+        receipt = release.CheckedArtifact(1, 1, 2, 'sha256:' + hashlib.sha256(payload).hexdigest(), len(payload))
+
+        def lose_landed(*args):
+            subprocess.check_call(['git', '--git-dir', str(origin), 'update-ref', 'refs/heads/main', self.base])
+            return None
+
+        with patch.dict(os.environ, {'RUNNER_TEMP': str(self.root)}), \
+             patch.object(release.subprocess, 'run', side_effect=self.fixture_download(payload)) as calls, \
+             patch.object(release, 'remote_tag', return_value=None), \
+             patch.object(release, 'existing_release', side_effect=lose_landed):
+            with self.assertRaisesRegex(release.ReleaseError, 'landed first-parent'):
+                release.publish(plan, REPO, self.root, receipt)
+            self.assertEqual(1, sum(c.args[0][0] == 'gh' for c in calls.call_args_list))
+        self.assertEqual('', self.git('tag', '--list'))
+        self.assertEqual(self.base, self.git('rev-parse', 'HEAD'))
+
     def test_ordinary_draft_must_keep_landing_receipt_but_explicit_recovery_can_use_new_attempt(self):
-        self.git('update-ref', 'refs/remotes/origin/main', self.sha)
+        self.local_origin(self.sha)
+        self.git('update-ref', 'refs/remotes/origin/main', self.base)
         old = release.CheckedArtifact(1, 1, 2, 'sha256:' + 'a'*64, 42)
         new = release.CheckedArtifact(1, 2, 3, 'sha256:' + 'b'*64, 43)
         receipt = release.json.dumps({'commit': self.sha, **release.asdict(old)})
-        with patch.object(release.Path, 'cwd', return_value=self.root), patch.dict(os.environ, {'LANDING_RECEIPT': receipt}),              patch.object(release, 'publish') as draft:
+        with patch.object(release.Path, 'cwd', return_value=self.root), \
+             patch.dict(os.environ, {'LANDING_RECEIPT': receipt}), patch.object(release, 'publish') as draft:
             with patch.object(release, 'stage_build', return_value=new):
                 with self.assertRaisesRegex(release.ReleaseError, 'receipt differs'):
                     release.main(['draft', REPO, self.sha])
