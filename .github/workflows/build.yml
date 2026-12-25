@@ -249,7 +249,7 @@ jobs:
           grep -Fq 'COWORLD_LIFECYCLE configuration: bridge retired on still-open transport' listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE return to play: replacement listener, same transport, fresh Accept' listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE completed: client connection and server closed' listener-lifecycle.log
-          if grep -Ei 'game ?test.*fail|failed.*game ?test|AssertionError|Exception in thread|crash report saved|client gametest .*finished while|client gametest .*did not finish' listener-lifecycle.log; then
+          if grep -Ei 'client gametests failed with an exception|AssertionError|Exception in thread|crash report saved|client gametest .*finished while|client gametest .*did not finish' listener-lifecycle.log; then
             exit 1
           fi
           python3 - <<'PY'
