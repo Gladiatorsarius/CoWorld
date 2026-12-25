@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.client.sync;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -17,6 +18,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import gladiatorsarius.coworld.common.sync.CacheUsage;
+import gladiatorsarius.coworld.common.sync.ExecutionFileInspection;
 import gladiatorsarius.coworld.common.sync.SyncAdmission;
 import gladiatorsarius.coworld.common.sync.SyncAllowance;
 import gladiatorsarius.coworld.common.sync.SyncAttempt;
@@ -37,6 +39,14 @@ public final class ClientSyncBridge {
 	private record Play(Object listener, Object sender, BooleanSupplier live,
 						Consumer<CustomPacketPayload> send, Executor clientExecutor, long allowance) { }
 
+	private static final class Retention {
+		private volatile boolean active = true;
+
+		boolean isActive() { return active; }
+		void retire() { active = false; }
+	}
+
+	private final ExecutionFileInspection inspection = new ExecutionFileInspection();
 	private final SyncAttempt.WriteQueue writes;
 	private final Supplier<Path> caches;
 	private final LongSupplier clock;
@@ -44,6 +54,7 @@ public final class ClientSyncBridge {
 	private Object pendingListener;
 	private Play play;
 	private SyncAttempt attempt;
+	private Retention retention;
 	private UUID acceptedSession;
 	private long generation;
 	private long lastProgress;
@@ -163,6 +174,7 @@ public final class ClientSyncBridge {
 					writes, current.clientExecutor());
 				lastProgress = clock.getAsLong();
 				attempt = created;
+				retention = new Retention();
 			}
 		}
 		if (created != null) created.open(manifest);
@@ -184,6 +196,24 @@ public final class ClientSyncBridge {
 			}
 		}
 		current.part(part);
+	}
+
+	/** Client-thread inspection of the current attempt, with no runtime or ownership decision. */
+	void inspectExecutionFiles(Consumer<Optional<ExecutionFileInspection.Details>> completion) {
+		Play selectedPlay;
+		SyncAttempt selectedAttempt;
+		Retention selectedRetention;
+		synchronized (this) {
+			selectedPlay = play;
+			selectedAttempt = attempt;
+			selectedRetention = retention;
+		}
+		if (selectedAttempt == null) {
+			completion.accept(Optional.empty());
+			return;
+		}
+		inspection.inspect(selectedAttempt, selectedRetention::isActive,
+			() -> isCurrent(selectedPlay, selectedAttempt.generation()), completion);
 	}
 
 	/** Also observes play-to-config listener replacement, which need not fire a play DISCONNECT. */
@@ -224,8 +254,12 @@ public final class ClientSyncBridge {
 	}
 
 	private void clearSession() {
-		if (attempt != null) attempt.close();
+		if (attempt != null) {
+			retention.retire();
+			attempt.close();
+		}
 		attempt = null;
+		retention = null;
 		generation++;
 		acceptedSession = null;
 	}
