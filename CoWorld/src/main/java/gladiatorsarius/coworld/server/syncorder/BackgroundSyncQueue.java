@@ -1,0 +1,112 @@
+package gladiatorsarius.coworld.server.syncorder;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+
+/** Orders one session's pending snapshots. Owned by the server tick thread. */
+public final class BackgroundSyncQueue {
+	public record Chunk(Identifier dimension, ChunkPos position) {
+		public Chunk {
+			Objects.requireNonNull(dimension, "dimension");
+			Objects.requireNonNull(position, "position");
+		}
+	}
+
+	/** An authoritative completed-tick position; mark samples following a teleport or dimension change. */
+	public record PlayerSample(long tick, Identifier dimension, double x, double z, boolean discontinuous) {
+		public PlayerSample {
+			Objects.requireNonNull(dimension, "dimension");
+			if (tick < 0) throw new IllegalArgumentException("negative tick");
+			chunkCoordinate(x);
+			chunkCoordinate(z);
+		}
+	}
+
+	private static final Comparator<ChunkPos> BY_COORDINATES = Comparator.comparingInt(ChunkPos::x)
+		.thenComparingInt(ChunkPos::z);
+	private static final Comparator<Identifier> BY_DIMENSION = Comparator.comparing(
+		(Identifier dimension) -> dimension.toString().getBytes(StandardCharsets.UTF_8), Arrays::compareUnsigned);
+
+	private ArrayDeque<Chunk> pending = new ArrayDeque<>();
+	private Chunk inFlight;
+
+	/**
+	 * Replaces pending (never in-flight) work. The caller supplies still-needed ownership and view chunks
+	 * in the current dimension, and existing stored background chunks. This queue does not discover or
+	 * generate chunks, determine eligibility, account for disk/bandwidth or authorize a send or tick.
+	 */
+	public void replan(PlayerSample previous, PlayerSample current, Collection<ChunkPos> ownership,
+			Collection<ChunkPos> view, Map<Identifier, ? extends Collection<ChunkPos>> storedBackground) {
+		int centerX = chunkCoordinate(current.x());
+		int centerZ = chunkCoordinate(current.z());
+		boolean moving = previous != null && current.tick() > 0 && previous.tick() == current.tick() - 1
+			&& previous.dimension().equals(current.dimension()) && !previous.discontinuous() && !current.discontinuous();
+		double vx = moving ? current.x() - previous.x() : 0;
+		double vz = moving ? current.z() - previous.z() : 0;
+		Comparator<ChunkPos> nearPlayer = Comparator
+			.comparingLong((ChunkPos pos) -> Math.max(Math.abs((long) pos.x() - centerX), Math.abs((long) pos.z() - centerZ)))
+			.thenComparingDouble(pos -> facingPriority(pos, centerX, centerZ, vx, vz))
+			.thenComparing(BY_COORDINATES);
+		var ordered = new ArrayDeque<Chunk>();
+		var seen = new HashSet<Chunk>();
+		if (inFlight != null) seen.add(inFlight);
+		append(ordered, seen, current.dimension(), ownership, nearPlayer);
+		append(ordered, seen, current.dimension(), view, nearPlayer);
+		var currentBackground = storedBackground.get(current.dimension());
+		if (currentBackground != null) append(ordered, seen, current.dimension(), currentBackground, nearPlayer);
+		storedBackground.keySet().stream().filter(dimension -> !dimension.equals(current.dimension()))
+			.sorted(BY_DIMENSION).forEachOrdered(dimension ->
+				append(ordered, seen, dimension, storedBackground.get(dimension), BY_COORDINATES));
+		pending = ordered;
+	}
+
+	/** Takes the next snapshot only if no previous send is active. Use the returned instance to finish. */
+	public Optional<Chunk> beginNext() {
+		if (inFlight != null) return Optional.empty();
+		inFlight = pending.pollFirst();
+		return Optional.ofNullable(inFlight);
+	}
+
+	/** Ends this exact send. The caller decides whether a failed send should be pending on a later replan. */
+	public boolean finish(Chunk sent) {
+		if (sent == null || sent != inFlight) return false;
+		inFlight = null;
+		return true;
+	}
+
+	private static void append(ArrayDeque<Chunk> ordered, Set<Chunk> seen, Identifier dimension,
+			Collection<ChunkPos> positions, Comparator<ChunkPos> priority) {
+		var newChunks = new ArrayList<Chunk>();
+		for (var position : positions) {
+			var chunk = new Chunk(dimension, position);
+			if (seen.add(chunk)) newChunks.add(chunk);
+		}
+		newChunks.sort(Comparator.comparing(Chunk::position, priority));
+		ordered.addAll(newChunks);
+	}
+
+	private static double facingPriority(ChunkPos pos, int centerX, int centerZ, double vx, double vz) {
+		double dot = ((long) pos.x() - centerX) * vx + ((long) pos.z() - centerZ) * vz;
+		return dot == 0 ? 0 : -dot;
+	}
+
+	private static int chunkCoordinate(double blocks) {
+		double chunk = Math.floor(Math.floor(blocks) / 16.0);
+		if (!Double.isFinite(chunk) || chunk < Integer.MIN_VALUE || chunk > Integer.MAX_VALUE) {
+			throw new IllegalArgumentException("position outside chunk coordinate range");
+		}
+		return (int) chunk;
+	}
+}
