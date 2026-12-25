@@ -1,0 +1,429 @@
+package gladiatorsarius.coworld.common.protocol;
+
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
+
+/**
+ * Post-Accept execution-file admission exchange. These payloads only carry the execution-file
+ * manifest and its verified bytes; they never start a sub-server, transfer world or player data,
+ * or grant chunk ownership.
+ */
+public final class SyncPackets {
+	public static final int MAX_PART_BYTES = 32 * 1024;
+	public static final int SYNC_MANIFEST_LIMIT = 8 * 1024 * 1024;
+	public static final int RUNTIME_NAME_BYTES = 255;
+	public static final int HASH_BYTES = 32;
+
+	public static final int REJECT_HASH_MISMATCH = 1;
+	public static final int REJECT_INSUFFICIENT_ALLOWANCE = 2;
+	public static final int REJECT_WRITE_FAILURE = 3;
+	public static final int REJECT_UNSUPPORTED = 4;
+	public static final int REJECT_PROTOCOL_VIOLATION = 5;
+	public static final int REJECT_REVISION_CHANGED = 6;
+
+	private static final byte[] REVISION_SALT =
+		"coworld-sync-revision-1".getBytes(StandardCharsets.UTF_8);
+
+	private SyncPackets() {
+	}
+
+	public record RuntimeArtifact(String name, long storedLength, byte[] sha256) {
+		public RuntimeArtifact {
+			if (name == null || name.isEmpty()
+				|| name.getBytes(StandardCharsets.UTF_8).length > RUNTIME_NAME_BYTES
+				|| name.contains("/")) {
+				throw new IllegalArgumentException("invalid runtime artifact name");
+			}
+			CoWorldPackets.validateManifestPath(name);
+			if (storedLength < 0 || sha256 == null || sha256.length != HASH_BYTES) {
+				throw new IllegalArgumentException("invalid runtime artifact");
+			}
+			sha256 = sha256.clone();
+		}
+
+		@Override
+		public byte[] sha256() {
+			return sha256.clone();
+		}
+	}
+
+	public record SyncManifest(UUID sessionId, UUID serverUuid, UUID worldUuid, byte[] revisionId,
+							   String coworldVersion, String minecraftVersion,
+							   int cacheFormatVersion, int hashFormatVersion,
+							   String schemaId, int schemaVersion,
+							   RuntimeArtifact runtimeArtifact, List<ManifestEntry> manifest)
+		implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "sync_manifest");
+		public static final Type<SyncManifest> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, SyncManifest> CODEC =
+			StreamCodec.of(SyncManifest::encode, SyncManifest::decode);
+
+		public SyncManifest(UUID sessionId, UUID serverUuid, UUID worldUuid,
+							String coworldVersion, String minecraftVersion,
+							int cacheFormatVersion, int hashFormatVersion,
+							String schemaId, int schemaVersion,
+							RuntimeArtifact runtimeArtifact, List<ManifestEntry> manifest) {
+			this(sessionId, serverUuid, worldUuid,
+				revisionIdOf(serverUuid, worldUuid, coworldVersion, minecraftVersion,
+					cacheFormatVersion, hashFormatVersion, schemaId, schemaVersion,
+					runtimeArtifact, manifest),
+				coworldVersion, minecraftVersion, cacheFormatVersion, hashFormatVersion,
+				schemaId, schemaVersion, runtimeArtifact, manifest);
+		}
+
+		public SyncManifest {
+			if (sessionId == null || serverUuid == null || worldUuid == null) {
+				throw new IllegalArgumentException("session and cache identities are required");
+			}
+			if (revisionId == null || revisionId.length != HASH_BYTES) {
+				throw new IllegalArgumentException("invalid revision id");
+			}
+			CoWorldPackets.validateReleaseVersion(coworldVersion);
+			CoWorldPackets.validateReleaseVersion(minecraftVersion);
+			if (cacheFormatVersion < 0 || hashFormatVersion < 0) {
+				throw new IllegalArgumentException("invalid cache format version");
+			}
+			CoWorldPackets.validateSchema(schemaId, schemaVersion);
+			if (runtimeArtifact == null || manifest == null
+				|| manifest.size() > CoWorldPackets.MAX_MANIFEST_ENTRIES) {
+				throw new IllegalArgumentException("invalid manifest");
+			}
+			manifest = List.copyOf(manifest);
+			requireCanonicalOrder(manifest);
+			byte[] expected = revisionIdOf(serverUuid, worldUuid, coworldVersion, minecraftVersion,
+				cacheFormatVersion, hashFormatVersion, schemaId, schemaVersion, runtimeArtifact, manifest);
+			if (!Arrays.equals(expected, revisionId)) {
+				throw new IllegalArgumentException("revision id does not match manifest content");
+			}
+			revisionId = revisionId.clone();
+		}
+
+		@Override
+		public byte[] revisionId() {
+			return revisionId.clone();
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, SyncManifest value) {
+			buf.writeUUID(value.sessionId);
+			buf.writeUUID(value.serverUuid);
+			buf.writeUUID(value.worldUuid);
+			buf.writeBytes(value.revisionId);
+			CoWorldPackets.writeIntLengthUtf(buf, value.coworldVersion, 32);
+			CoWorldPackets.writeIntLengthUtf(buf, value.minecraftVersion, 32);
+			buf.writeInt(value.cacheFormatVersion);
+			buf.writeInt(value.hashFormatVersion);
+			CoWorldPackets.writeNullableUtf(buf, value.schemaId, 128);
+			buf.writeInt(value.schemaVersion);
+			writeArtifact(buf, value.runtimeArtifact);
+			writeManifest(buf, value.manifest);
+		}
+
+		private static SyncManifest decode(FriendlyByteBuf buf) {
+			try {
+				if (buf.readableBytes() > SYNC_MANIFEST_LIMIT) {
+					throw new IllegalArgumentException("sync manifest exceeds 8 MiB");
+				}
+				UUID sessionId = buf.readUUID();
+				UUID serverUuid = buf.readUUID();
+				UUID worldUuid = buf.readUUID();
+				byte[] revisionId = new byte[HASH_BYTES];
+				buf.readBytes(revisionId);
+				String coworldVersion = CoWorldPackets.readIntLengthUtf(buf, 32);
+				String minecraftVersion = CoWorldPackets.readIntLengthUtf(buf, 32);
+				int cacheFormatVersion = buf.readInt();
+				int hashFormatVersion = buf.readInt();
+				String schemaId = CoWorldPackets.readNullableUtf(buf, 128);
+				int schemaVersion = buf.readInt();
+				RuntimeArtifact artifact = readArtifact(buf);
+				List<ManifestEntry> manifest = readManifest(buf);
+				if (buf.isReadable()) {
+					throw new IllegalArgumentException("trailing sync manifest bytes");
+				}
+				return new SyncManifest(sessionId, serverUuid, worldUuid, revisionId,
+					coworldVersion, minecraftVersion, cacheFormatVersion, hashFormatVersion,
+					schemaId, schemaVersion, artifact, manifest);
+			} catch (CharacterCodingException exception) {
+				throw new IllegalArgumentException("invalid sync manifest encoding", exception);
+			}
+		}
+	}
+
+	public record SyncFilePart(UUID sessionId, byte[] revisionId, int entryIndex,
+							   long offset, long totalLength, byte[] data)
+		implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "sync_part");
+		public static final Type<SyncFilePart> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, SyncFilePart> CODEC =
+			StreamCodec.of(SyncFilePart::encode, SyncFilePart::decode);
+
+		public SyncFilePart {
+			if (sessionId == null || revisionId == null || revisionId.length != HASH_BYTES) {
+				throw new IllegalArgumentException("invalid session or revision");
+			}
+			if (entryIndex < 0 || entryIndex >= CoWorldPackets.MAX_MANIFEST_ENTRIES) {
+				throw new IllegalArgumentException("invalid entry index");
+			}
+			if (offset < 0 || totalLength < 0) {
+				throw new IllegalArgumentException("negative part bounds");
+			}
+			if (data == null || data.length == 0 || data.length > MAX_PART_BYTES) {
+				throw new IllegalArgumentException("invalid part size");
+			}
+			if (offset + data.length > totalLength) {
+				throw new IllegalArgumentException("part exceeds declared length");
+			}
+			revisionId = revisionId.clone();
+			data = data.clone();
+		}
+
+		@Override
+		public byte[] revisionId() {
+			return revisionId.clone();
+		}
+
+		@Override
+		public byte[] data() {
+			return data.clone();
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, SyncFilePart value) {
+			buf.writeUUID(value.sessionId);
+			buf.writeBytes(value.revisionId);
+			buf.writeInt(value.entryIndex);
+			buf.writeLong(value.offset);
+			buf.writeLong(value.totalLength);
+			buf.writeInt(value.data.length);
+			buf.writeBytes(value.data);
+		}
+
+		private static SyncFilePart decode(FriendlyByteBuf buf) {
+			UUID sessionId = buf.readUUID();
+			byte[] revisionId = new byte[HASH_BYTES];
+			buf.readBytes(revisionId);
+			int entryIndex = buf.readInt();
+			long offset = buf.readLong();
+			long totalLength = buf.readLong();
+			int length = buf.readInt();
+			if (length <= 0 || length > MAX_PART_BYTES || length > buf.readableBytes()) {
+				throw new IllegalArgumentException("invalid part length");
+			}
+			byte[] data = new byte[length];
+			buf.readBytes(data);
+			if (buf.isReadable()) {
+				throw new IllegalArgumentException("trailing sync part bytes");
+			}
+			return new SyncFilePart(sessionId, revisionId, entryIndex, offset, totalLength, data);
+		}
+	}
+
+	public record SyncAdmissionResult(UUID sessionId, byte[] revisionId, boolean accepted, int reason)
+		implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "sync_admission");
+		public static final Type<SyncAdmissionResult> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, SyncAdmissionResult> CODEC =
+			StreamCodec.of(SyncAdmissionResult::encode, SyncAdmissionResult::decode);
+
+		public SyncAdmissionResult {
+			if (sessionId == null || revisionId == null || revisionId.length != HASH_BYTES) {
+				throw new IllegalArgumentException("invalid session or revision");
+			}
+			if (accepted ? reason != 0 : reason < REJECT_HASH_MISMATCH || reason > REJECT_REVISION_CHANGED) {
+				throw new IllegalArgumentException("invalid admission reason");
+			}
+			revisionId = revisionId.clone();
+		}
+
+		public static SyncAdmissionResult accept(UUID sessionId, byte[] revisionId) {
+			return new SyncAdmissionResult(sessionId, revisionId, true, 0);
+		}
+
+		public static SyncAdmissionResult reject(UUID sessionId, byte[] revisionId, int reason) {
+			return new SyncAdmissionResult(sessionId, revisionId, false, reason);
+		}
+
+		@Override
+		public byte[] revisionId() {
+			return revisionId.clone();
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		public String reasonName() {
+			return switch (reason) {
+				case 0 -> "accepted";
+				case REJECT_HASH_MISMATCH -> "hash mismatch";
+				case REJECT_INSUFFICIENT_ALLOWANCE -> "insufficient allowance";
+				case REJECT_WRITE_FAILURE -> "write failure";
+				case REJECT_UNSUPPORTED -> "unsupported";
+				case REJECT_PROTOCOL_VIOLATION -> "protocol violation";
+				case REJECT_REVISION_CHANGED -> "revision changed";
+				default -> throw new IllegalStateException("invalid admission reason");
+			};
+		}
+
+		private static void encode(FriendlyByteBuf buf, SyncAdmissionResult value) {
+			buf.writeUUID(value.sessionId);
+			buf.writeBytes(value.revisionId);
+			buf.writeBoolean(value.accepted);
+			buf.writeByte(value.reason);
+		}
+
+		private static SyncAdmissionResult decode(FriendlyByteBuf buf) {
+			UUID sessionId = buf.readUUID();
+			byte[] revisionId = new byte[HASH_BYTES];
+			buf.readBytes(revisionId);
+			boolean accepted = buf.readBoolean();
+			int reason = buf.readUnsignedByte();
+			if (buf.isReadable()) {
+				throw new IllegalArgumentException("trailing sync admission bytes");
+			}
+			return new SyncAdmissionResult(sessionId, revisionId, accepted, reason);
+		}
+	}
+
+	static void requireCanonicalOrder(List<ManifestEntry> manifest) {
+		ManifestEntry previous = null;
+		for (ManifestEntry entry : manifest) {
+			if (previous != null) {
+				int comparedRoot = Integer.compare(previous.rootKind(), entry.rootKind());
+				if (comparedRoot > 0 || (comparedRoot == 0
+					&& CoWorldPackets.comparedBytes(previous.path(), entry.path()) >= 0)) {
+					throw new IllegalArgumentException("manifest entries are not canonical");
+				}
+			}
+			previous = entry;
+		}
+	}
+
+	static byte[] revisionIdOf(UUID serverUuid, UUID worldUuid, String coworldVersion,
+							   String minecraftVersion, int cacheFormatVersion, int hashFormatVersion,
+							   String schemaId, int schemaVersion, RuntimeArtifact artifact,
+							   List<ManifestEntry> manifest) {
+		try {
+			MessageDigest digest = MessageDigest.getInstance("SHA-256");
+			digest.update(REVISION_SALT);
+			ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+			DataOutputStream out = new DataOutputStream(bytes);
+			writeDigestUuid(out, serverUuid);
+			writeDigestUuid(out, worldUuid);
+			writeDigestString(out, coworldVersion);
+			writeDigestString(out, minecraftVersion);
+			out.writeInt(cacheFormatVersion);
+			out.writeInt(hashFormatVersion);
+			out.writeBoolean(schemaId != null);
+			if (schemaId != null) writeDigestString(out, schemaId);
+			out.writeInt(schemaVersion);
+			out.writeBoolean(artifact != null);
+			if (artifact != null) {
+				writeDigestString(out, artifact.name());
+				out.writeLong(artifact.storedLength());
+				out.write(artifact.sha256());
+			}
+			out.writeInt(manifest == null ? 0 : manifest.size());
+			for (ManifestEntry entry : manifest == null ? List.<ManifestEntry>of() : manifest) {
+				out.writeByte(entry.rootKind());
+				writeDigestString(out, entry.path());
+				out.writeLong(entry.storedLength());
+				out.write(entry.sha256());
+			}
+			digest.update(bytes.toByteArray());
+			return digest.digest();
+		} catch (IOException exception) {
+			throw new UncheckedIOException(exception);
+		} catch (NoSuchAlgorithmException exception) {
+			throw new IllegalStateException("SHA-256 is unavailable", exception);
+		}
+	}
+
+	private static void writeDigestUuid(DataOutputStream out, UUID value) throws IOException {
+		out.writeBoolean(value != null);
+		if (value != null) {
+			out.writeLong(value.getMostSignificantBits());
+			out.writeLong(value.getLeastSignificantBits());
+		}
+	}
+
+	private static void writeDigestString(DataOutputStream out, String value) throws IOException {
+		byte[] encoded = value.getBytes(StandardCharsets.UTF_8);
+		out.writeInt(encoded.length);
+		out.write(encoded);
+	}
+
+	private static void writeArtifact(FriendlyByteBuf buf, RuntimeArtifact artifact) {
+		CoWorldPackets.writeIntLengthUtf(buf, artifact.name(), RUNTIME_NAME_BYTES);
+		buf.writeLong(artifact.storedLength());
+		buf.writeBytes(artifact.sha256());
+	}
+
+	private static RuntimeArtifact readArtifact(FriendlyByteBuf buf) throws CharacterCodingException {
+		String name = CoWorldPackets.readIntLengthUtf(buf, RUNTIME_NAME_BYTES);
+		long storedLength = buf.readLong();
+		byte[] hash = new byte[HASH_BYTES];
+		buf.readBytes(hash);
+		return new RuntimeArtifact(name, storedLength, hash);
+	}
+
+	private static void writeManifest(FriendlyByteBuf buf, List<ManifestEntry> manifest) {
+		buf.writeInt(manifest.size());
+		int manifestBytes = 0;
+		for (ManifestEntry entry : manifest) {
+			buf.writeByte(entry.rootKind());
+			byte[] path = entry.path().getBytes(StandardCharsets.UTF_8);
+			buf.writeInt(path.length);
+			buf.writeBytes(path);
+			buf.writeLong(entry.storedLength());
+			buf.writeBytes(entry.sha256());
+			manifestBytes += 1 + 4 + path.length + 8 + HASH_BYTES;
+			if (manifestBytes > SYNC_MANIFEST_LIMIT) {
+				throw new IllegalArgumentException("manifest exceeds the sync manifest limit");
+			}
+		}
+	}
+
+	private static List<ManifestEntry> readManifest(FriendlyByteBuf buf) throws CharacterCodingException {
+		int count = buf.readInt();
+		if (count < 0 || count > CoWorldPackets.MAX_MANIFEST_ENTRIES) {
+			throw new IllegalArgumentException("invalid manifest count");
+		}
+		List<ManifestEntry> manifest = new ArrayList<>(count);
+		for (int i = 0; i < count; i++) {
+			int rootKind = buf.readUnsignedByte();
+			String path = CoWorldPackets.readIntLengthUtf(buf, 4096);
+			long storedLength = buf.readLong();
+			byte[] hash = new byte[HASH_BYTES];
+			buf.readBytes(hash);
+			manifest.add(new ManifestEntry(rootKind, path, storedLength, hash));
+		}
+		return manifest;
+	}
+}
