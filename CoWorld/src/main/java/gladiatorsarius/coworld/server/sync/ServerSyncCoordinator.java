@@ -71,6 +71,7 @@ public final class ServerSyncCoordinator {
 		private volatile SyncAdmissionResult pendingResult;
 		private boolean manifestSent;
 		private boolean lastPartSent;
+		private volatile boolean producerDone;
 		private Future<?> readTask;
 
 		private Session(SyncAdmission admission) {
@@ -96,7 +97,7 @@ public final class ServerSyncCoordinator {
 		}
 		Session session = new Session(new SyncAdmission(sessionId, new ExecutionSource(roots),
 			new TokenBucket(syncSpeedLimit, System::nanoTime)));
-		sessions.put(player, session);
+		close(sessions.put(player, session));
 		manifestExecutor.execute(() -> buildManifest(session, roots, identity, sessionId));
 	}
 
@@ -151,7 +152,7 @@ public final class ServerSyncCoordinator {
 				session.pendingResult = null;
 				applyResult(player, session, pending);
 			}
-			if (session.outbound.size() < OUTBOUND_LOW_WATER
+			if (session.outbound.size() < OUTBOUND_LOW_WATER && !session.producerDone
 				&& session.admission.phase() == SyncAdmission.Phase.SENDING) {
 				fillOutbound(session);
 			}
@@ -171,6 +172,10 @@ public final class ServerSyncCoordinator {
 				while (!session.closed && session.outbound.size() < OUTBOUND_HIGH_WATER) {
 					SyncFilePart part = session.admission.nextPart();
 					if (part == null) {
+						session.producerDone = true;
+						return;
+					}
+					if (session.closed) {
 						return;
 					}
 					session.outbound.add(part);
@@ -210,6 +215,7 @@ public final class ServerSyncCoordinator {
 		} else {
 			CoWorldLog.warn("[sync] admission declined player={} reason={}",
 				player.getGameProfile().name(), result.reasonName());
+			close(session);
 		}
 		sessions.remove(player);
 	}
