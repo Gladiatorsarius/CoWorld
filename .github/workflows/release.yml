@@ -110,6 +110,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      pull-requests: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: v${{ needs.plan.outputs.version }}
@@ -167,29 +168,47 @@ jobs:
           build_jar
 
           built_sha=$(git rev-parse HEAD)
-          pushed=0
-          for attempt in 1 2 3; do
-            if git push origin HEAD:main; then
-              pushed=1
+
+          # main requires the four status checks, so the version bump lands through a pull request
+          # instead of a direct push. The job waits for that PR to merge, then tags the merged commit.
+          branch="release/$TAG"
+          git push origin "HEAD:refs/heads/$branch"
+          pr_url=$(gh pr create --base main --head "$branch" \
+            --title "chore(release): bump version to $VERSION" \
+            --body "Automated version bump for $TAG. The release job tags this commit once the pull request is merged.")
+          echo "opened $pr_url" >> "$GITHUB_STEP_SUMMARY"
+          if ! gh pr merge --auto --merge "$pr_url"; then
+            echo "auto-merge is unavailable; merge the release pull request to continue" >&2
+          fi
+
+          merged=0
+          for attempt in $(seq 1 60); do
+            state=$(gh pr view "$pr_url" --json state --jq .state)
+            if [ "$state" = "MERGED" ]; then
+              merged=1
               break
             fi
-            if [ "$attempt" -eq 3 ]; then
-              break
+            if [ "$state" = "CLOSED" ]; then
+              echo "the release pull request was closed without merging" >&2
+              exit 1
             fi
-            git fetch origin main
-            git rebase origin/main
-            if [ "$(git rev-parse HEAD)" != "$built_sha" ]; then
-              build_jar
-              built_sha=$(git rev-parse HEAD)
-            fi
+            sleep 30
           done
-          if [ "$pushed" -ne 1 ]; then
-            echo "could not push the version bump" >&2
+          if [ "$merged" -ne 1 ]; then
+            echo "the release pull request did not merge within 30 minutes" >&2
             exit 1
           fi
 
+          git fetch origin main
+          merge_sha=$(git rev-parse origin/main)
+          git checkout --detach "$merge_sha"
+          if [ "$(sed -n 's/^version=//p' CoWorld/gradle.properties)" != "$VERSION" ]; then
+            echo "origin/main does not carry version $VERSION" >&2
+            exit 1
+          fi
+          build_jar
           jar="CoWorld/build/libs/coworld-$VERSION.jar"
           test -f "$jar"
-          git tag "$TAG"
+          git tag "$TAG" "$merge_sha"
           git push origin "$TAG"
           gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file /dev/null "$jar"
