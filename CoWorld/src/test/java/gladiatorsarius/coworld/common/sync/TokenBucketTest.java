@@ -1,11 +1,23 @@
 package gladiatorsarius.coworld.common.sync;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TokenBucketTest {
+	@TempDir
+	Path temp;
+
 	private final long[] clock = {0L};
 
 	@Test
@@ -53,6 +65,26 @@ class TokenBucketTest {
 		assertEquals(0, bucket.take(10));
 		clock[0] += 1_000_000L;
 		assertEquals(1, bucket.take(10));
+	}
+
+	@Test
+	void everyProducedPartFitsOneBucketCapacity() throws Exception {
+		long limit = 64;
+		TokenBucket bucket = new TokenBucket(limit, () -> clock[0]);
+		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
+		Fixtures.write(roots.root(1).base(), "a.jar", "a".repeat(200));
+		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots),
+			UUID.randomUUID());
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(),
+			new ExecutionSource(roots), (int) limit);
+		admission.begin(manifest);
+
+		clock[0] = TimeUnit.SECONDS.toNanos(1);
+		SyncFilePart part;
+		while ((part = admission.nextPart()) != null) {
+			assertTrue(bucket.tryTake(part.length()), "part larger than one bucket capacity");
+			clock[0] += TimeUnit.SECONDS.toNanos(1);
+		}
 	}
 
 	@Test

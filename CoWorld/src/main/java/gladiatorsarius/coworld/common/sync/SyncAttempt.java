@@ -115,6 +115,7 @@ public final class SyncAttempt {
 				try {
 					task.run();
 				} finally {
+					inFlight.decrementAndGet();
 					settle();
 				}
 			});

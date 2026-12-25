@@ -219,6 +219,38 @@ class SyncAttemptTest {
 	}
 
 	@Test
+	void retireDuringAHeldWriteCleansUpOnlyAfterTheWriteEnds() throws Exception {
+		CountDownLatch inWrite = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		SyncManifest manifest = manifest();
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
+			() -> {
+				inWrite.countDown();
+				try {
+					release.await(5, TimeUnit.SECONDS);
+				} catch (InterruptedException exception) {
+					Thread.currentThread().interrupt();
+				}
+				return new SyncAllowance(10_000);
+			},
+			value -> current[0], results::add, writes, Runnable::run);
+
+		attempt.open(manifest);
+		assertTrue(inWrite.await(5, TimeUnit.SECONDS));
+		attempt.close();
+
+		assertTrue(results.isEmpty());
+
+		release.countDown();
+		drain();
+
+		CachePublisher publisher = new CachePublisher(cache());
+		assertTrue(results.isEmpty());
+		assertFalse(Files.exists(publisher.stagingPath(manifest.revisionId())));
+		assertFalse(Files.exists(publisher.revisionPath(manifest.revisionId())));
+	}
+
+	@Test
 	void dropsAResultWhoseDeliveryIsDelayedPastAConnectionChange() throws Exception {
 		SyncManifest manifest = manifest();
 		List<Runnable> held = new ArrayList<>();
