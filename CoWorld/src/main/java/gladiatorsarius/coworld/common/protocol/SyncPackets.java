@@ -129,6 +129,7 @@ public final class SyncPackets {
 		}
 
 		private static void encode(FriendlyByteBuf buf, SyncManifest value) {
+			int start = buf.writerIndex();
 			buf.writeUUID(value.sessionId);
 			buf.writeUUID(value.serverUuid);
 			buf.writeUUID(value.worldUuid);
@@ -140,7 +141,7 @@ public final class SyncPackets {
 			CoWorldPackets.writeNullableUtf(buf, value.schemaId, 128);
 			buf.writeInt(value.schemaVersion);
 			writeArtifact(buf, value.runtimeArtifact);
-			writeManifest(buf, value.manifest);
+			writeManifest(buf, value.manifest, start);
 		}
 
 		private static SyncManifest decode(FriendlyByteBuf buf) {
@@ -496,9 +497,12 @@ public final class SyncPackets {
 		return new RuntimeArtifact(name, storedLength, hash);
 	}
 
-	private static void writeManifest(FriendlyByteBuf buf, List<ManifestEntry> manifest) {
+	public static int manifestEntryBytes(String path) {
+		return 1 + Integer.BYTES + CoWorldPackets.encodedLength(path) + Long.BYTES + HASH_BYTES;
+	}
+
+	private static void writeManifest(FriendlyByteBuf buf, List<ManifestEntry> manifest, int start) {
 		buf.writeInt(manifest.size());
-		int manifestBytes = 0;
 		for (ManifestEntry entry : manifest) {
 			buf.writeByte(entry.rootKind());
 			byte[] path = entry.path().getBytes(StandardCharsets.UTF_8);
@@ -506,8 +510,7 @@ public final class SyncPackets {
 			buf.writeBytes(path);
 			buf.writeLong(entry.storedLength());
 			buf.writeBytes(entry.sha256());
-			manifestBytes += 1 + 4 + path.length + 8 + HASH_BYTES;
-			if (manifestBytes > SYNC_MANIFEST_LIMIT) {
+			if (buf.writerIndex() - start > SYNC_MANIFEST_LIMIT) {
 				throw new IllegalArgumentException("manifest exceeds the sync manifest limit");
 			}
 		}

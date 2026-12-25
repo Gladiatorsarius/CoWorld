@@ -143,10 +143,18 @@ class SyncManifestTest {
 	@Test
 	void encodesManifestExactlyAtTheLimit() {
 		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+		buffer.writeByte(7);
 
 		SyncManifest.CODEC.encode(buffer, atLimit(0));
 
-		assertTrue(buffer.readableBytes() > 0);
+		assertEquals(7, buffer.readUnsignedByte());
+		assertEquals(SyncPackets.SYNC_MANIFEST_LIMIT, buffer.readableBytes());
+		assertArrayEquals(atLimit(0).revisionId(), SyncManifest.CODEC.decode(buffer).revisionId());
+	}
+
+	@Test
+	void countsUtf8BytesAndTheWholeEntryHeader() {
+		assertEquals(51, SyncPackets.manifestEntryBytes("ä.txt"));
 	}
 
 	@Test
@@ -167,7 +175,7 @@ class SyncManifestTest {
 		for (int i = 0; i < 2073; i++) {
 			entries.add(new ManifestEntry(1, String.format("%06d", i) + "a".repeat(3994), 0, hash(1)));
 		}
-		entries.add(new ManifestEntry(1, "zz" + "a".repeat(3276 + extra), 0, hash(1)));
+		entries.add(new ManifestEntry(1, "zz" + "a".repeat(3094 + extra), 0, hash(1)));
 		SyncManifest value = new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 1, 1,
 			"coworld-v1", 1, new RuntimeArtifact("server.jar", 7, hash(0x44)), entries);
 		if (extra == 0) {

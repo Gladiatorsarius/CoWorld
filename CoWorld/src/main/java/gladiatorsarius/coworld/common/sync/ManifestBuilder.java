@@ -20,6 +20,7 @@ import java.util.Map;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
+import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
 
 /**
@@ -38,18 +39,42 @@ public final class ManifestBuilder {
 	private record Stamp(long size, long modified) {
 	}
 
-	public ExecutionSnapshot build(SelectedRoots roots) throws IOException, SyncFailure {
-		return build(roots, () -> { });
+	@FunctionalInterface
+	interface FileHasher {
+		byte[] hash(Path file, long expectedSize) throws IOException;
+	}
+
+	private final FileHasher hasher;
+
+	public ManifestBuilder() {
+		this(ManifestBuilder::hash);
+	}
+
+	ManifestBuilder(FileHasher hasher) {
+		this.hasher = hasher;
+	}
+
+	ExecutionSnapshot build(SelectedRoots roots) throws IOException, SyncFailure {
+		return build(roots, SyncPackets.SYNC_MANIFEST_LIMIT);
+	}
+
+	public ExecutionSnapshot build(SelectedRoots roots, int entryBudget) throws IOException, SyncFailure {
+		return build(roots, entryBudget, () -> { });
 	}
 
 	ExecutionSnapshot build(SelectedRoots roots, Runnable afterHashing) throws IOException, SyncFailure {
+		return build(roots, SyncPackets.SYNC_MANIFEST_LIMIT, afterHashing);
+	}
+
+	private ExecutionSnapshot build(SelectedRoots roots, int entryBudget, Runnable afterHashing)
+		throws IOException, SyncFailure {
 		List<ManifestEntry> entries = new ArrayList<>();
 		Map<String, String> aliases = new HashMap<>();
 		Map<Path, Stamp> stamps = new HashMap<>();
+		EntryBudget budget = new EntryBudget(entryBudget);
 		try {
 			for (ExecutionRoot root : roots.roots()) {
-				collect(root, entries, aliases, stamps);
-				checkEncodedSize(entries);
+				collect(root, entries, aliases, stamps, budget);
 			}
 		} catch (UnsupportedEntryException exception) {
 			throw SyncFailure.unsupported(exception.getMessage(), exception.getCause());
@@ -62,14 +87,13 @@ public final class ManifestBuilder {
 		for (ManifestEntry entry : entries) {
 			total = Math.addExact(total, entry.storedLength());
 		}
-		checkEncodedSize(entries);
 		afterHashing.run();
 		verifyUnchanged(stamps);
 		return new ExecutionSnapshot(entries, artifact, total);
 	}
 
-	private static void collect(ExecutionRoot root, List<ManifestEntry> entries,
-								Map<String, String> aliases, Map<Path, Stamp> stamps)
+	private void collect(ExecutionRoot root, List<ManifestEntry> entries,
+						 Map<String, String> aliases, Map<Path, Stamp> stamps, EntryBudget budget)
 		throws IOException, SyncFailure {
 		Path base = root.base();
 		if (Files.isSymbolicLink(base) || !Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) {
@@ -86,11 +110,12 @@ public final class ManifestBuilder {
 				}
 				String path = base.relativize(file).toString().replace('\\', '/');
 				CoWorldPackets.validateManifestPath(path);
+				budget.add(path);
 				String key = root.rootKind() + ":" + CoWorldPackets.platformAliasKey(path);
 				if (aliases.putIfAbsent(key, path) != null) {
 					throw new UnsupportedEntryException("duplicate or platform-colliding path: " + path);
 				}
-				byte[] hash = hash(file, attributes.size());
+				byte[] hash = hasher.hash(file, attributes.size());
 				entries.add(new ManifestEntry(root.rootKind(), path, attributes.size(), hash));
 				stamps.put(file, new Stamp(attributes.size(), attributes.lastModifiedTime().toMillis()));
 				return FileVisitResult.CONTINUE;
@@ -144,16 +169,24 @@ public final class ManifestBuilder {
 		}
 	}
 
-	static void checkEncodedSize(List<ManifestEntry> entries) throws SyncFailure {
-		if (entries.size() > CoWorldPackets.MAX_MANIFEST_ENTRIES) {
-			throw SyncFailure.unsupported("manifest has too many entries");
+	private static final class EntryBudget {
+		private int remaining;
+		private int count;
+
+		private EntryBudget(int remaining) {
+			this.remaining = remaining;
 		}
-		long encoded = 0;
-		for (ManifestEntry entry : entries) {
-			encoded += 1L + 4L + entry.path().getBytes(StandardCharsets.UTF_8).length + 8L + 32L;
-			if (encoded > gladiatorsarius.coworld.common.protocol.SyncPackets.SYNC_MANIFEST_LIMIT) {
-				throw SyncFailure.unsupported("manifest exceeds the sync manifest limit");
+
+		private void add(String path) {
+			if (count == CoWorldPackets.MAX_MANIFEST_ENTRIES) {
+				throw new UnsupportedEntryException("manifest has too many entries");
 			}
+			int bytes = SyncPackets.manifestEntryBytes(path);
+			if (bytes > remaining) {
+				throw new UnsupportedEntryException("manifest exceeds the sync payload limit");
+			}
+			count++;
+			remaining -= bytes;
 		}
 	}
 

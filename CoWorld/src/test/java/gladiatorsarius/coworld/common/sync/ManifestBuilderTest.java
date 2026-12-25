@@ -141,15 +141,26 @@ class ManifestBuilderTest {
 	}
 
 	@Test
-	void rejectsManifestAboveEncodedLimit() {
-		List<ManifestEntry> entries = new ArrayList<>();
-		String longPath = "a".repeat(4000);
-		for (int i = 0; i < 9000; i++) {
-			entries.add(new ManifestEntry(1, longPath, 1, new byte[32]));
-		}
+	void rejectsAnEntryOutsideTheRemainingPayloadBudgetBeforeHashingIt() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp);
+		Fixtures.write(roots.root(1).base(), "a.txt", "fixture");
+		ManifestBuilder builder = new ManifestBuilder((file, size) -> {
+			throw new AssertionError("an entry outside the budget must not be hashed");
+		});
 
-		SyncFailure failure = assertThrows(SyncFailure.class, () -> ManifestBuilder.checkEncodedSize(entries));
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> builder.build(roots, 49));
+
 		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+	}
+
+	@Test
+	void allowsAnEntryThatExactlyFitsTheRemainingBudget() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp);
+		Fixtures.write(roots.root(1).base(), "a.txt", "fixture");
+
+		ExecutionSnapshot snapshot = new ManifestBuilder().build(roots, 50);
+
+		assertEquals(List.of("a.txt"), paths(snapshot));
 	}
 
 	@Test

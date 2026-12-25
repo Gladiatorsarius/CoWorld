@@ -251,7 +251,7 @@ class SyncAttemptTest {
 	}
 
 	@Test
-	void retireDuringAHeldWriteCleansUpOnlyAfterTheWriteEnds() throws Exception {
+	void retireDuringHeldOpenCleansUpAfterTheWorkerReturns() throws Exception {
 		CountDownLatch inWrite = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
 		SyncManifest manifest = manifest();

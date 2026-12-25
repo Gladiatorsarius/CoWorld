@@ -20,6 +20,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
@@ -150,14 +151,22 @@ public final class ServerSyncCoordinator {
 
 	private void buildManifest(Session session, SelectedRoots roots, SyncIdentity identity, UUID sessionId) {
 		try {
-			ExecutionSnapshot snapshot = new ManifestBuilder().build(roots);
-			SyncManifest manifest = new SyncManifest(sessionId, identity.serverId(), identity.worldId(),
-				CoWorldDefaults.releaseVersion(), minecraftVersion(),
-				ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
-				ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+			String release = CoWorldDefaults.releaseVersion();
+			String minecraft = minecraftVersion();
+			SyncPackets.RuntimeArtifact headerArtifact = new SyncPackets.RuntimeArtifact(
+				roots.runtimeArtifact().getFileName().toString(), 1L, new byte[SyncPackets.HASH_BYTES]);
+			int ceiling = (int) (session.limit > 0
+				? Math.min(session.limit, SyncPackets.SYNC_MANIFEST_LIMIT) : SyncPackets.SYNC_MANIFEST_LIMIT);
+			int headerBytes = encodedSize(manifest(sessionId, identity, release, minecraft, headerArtifact, List.of()));
+			if (headerBytes > ceiling) {
+				session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
+				return;
+			}
+			ExecutionSnapshot snapshot = new ManifestBuilder().build(roots, ceiling - headerBytes);
+			SyncManifest manifest = manifest(sessionId, identity, release, minecraft,
 				snapshot.artifact(), snapshot.manifest());
 			session.manifestBytes = encodedSize(manifest);
-			if (session.limit > 0 && session.manifestBytes > session.limit) {
+			if (session.manifestBytes > ceiling) {
 				session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 				return;
 			}
@@ -375,13 +384,23 @@ public final class ServerSyncCoordinator {
 		sessions.remove(player);
 	}
 
+	private static SyncManifest manifest(UUID sessionId, SyncIdentity identity, String release, String minecraft,
+										 SyncPackets.RuntimeArtifact artifact,
+										 List<ManifestEntry> entries) {
+		return new SyncManifest(sessionId, identity.serverId(), identity.worldId(), release, minecraft,
+			ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION, artifact, entries);
+	}
+
 	private static int encodedSize(SyncManifest manifest) {
-		io.netty.buffer.ByteBuf buffer = io.netty.buffer.Unpooled.buffer();
-		net.minecraft.network.FriendlyByteBuf friendly = new net.minecraft.network.FriendlyByteBuf(buffer);
-		SyncManifest.CODEC.encode(friendly, manifest);
-		int size = friendly.readableBytes();
-		friendly.release();
-		return size;
+		net.minecraft.network.FriendlyByteBuf buf = new net.minecraft.network.FriendlyByteBuf(
+			io.netty.buffer.Unpooled.buffer());
+		try {
+			SyncManifest.CODEC.encode(buf, manifest);
+			return buf.readableBytes();
+		} finally {
+			buf.release();
+		}
 	}
 
 	private static SelectedRoots selectedRoots(MinecraftServer server) throws SyncFailure {
