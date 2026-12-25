@@ -201,3 +201,46 @@ jobs:
           path: CoWorld/build/reports/pitest
           retention-days: 14
           if-no-files-found: ignore
+
+  listener-lifecycle-validation:
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'test/client-listener-lifecycle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify pinned production listener source
+        run: |
+          source=fda6f103b78e985534e50faa245f05d07d58e968
+          git merge-base --is-ancestor "$source" HEAD
+          git diff --exit-code "$source" HEAD -- CoWorld/src/main CoWorld/src/client CoWorld/gradle.properties .github/workflows/release.yml
+          echo "production source: $source; validation overlay: $(git rev-parse HEAD)"
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: microsoft
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+      - name: Install headless display libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libgl1 libgl1-mesa-dri libopenal1
+      - name: Check real socket reconnect and play configuration
+        working-directory: CoWorld
+        run: |
+          set -o pipefail
+          xvfb-run -a ./gradlew --console=plain runClientGameTest 2>&1 | tee listener-lifecycle.log
+          grep -Fq 'COWORLD_LIFECYCLE reconnect: old state retired, fresh transport and Accept' listener-lifecycle.log
+          grep -Fq 'COWORLD_LIFECYCLE configuration: bridge retired on still-open transport' listener-lifecycle.log
+          grep -Fq 'COWORLD_LIFECYCLE return to play: replacement listener, same transport, fresh Accept' listener-lifecycle.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: listener-lifecycle-validation
+          path: CoWorld/listener-lifecycle.log
+          retention-days: 14
+          if-no-files-found: ignore

@@ -107,3 +107,14 @@ pitest {
 	]
 	failWhenNoMutations = true
 }
+
+// Validation branch only. The fixture is a separate mod, never packaged in CoWorld.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'coworld_listener_validation'
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
