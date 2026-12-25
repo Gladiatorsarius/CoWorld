@@ -15,6 +15,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class AdapterManifestTest {
@@ -329,6 +330,86 @@ class AdapterManifestTest {
 		var roots = Map.of(WEST, snapshotEnvelope(), EAST, east);
 
 		assertThrows(IllegalArgumentException.class, () -> SnapshotAdapter.validateUnitEnvelopes(roots, BORDER));
+	}
+
+	@Test
+	void stagesAnExactUnitWithEachChunksOwnBoundary() {
+		var west = new SnapshotEnvelopeBatch.Envelope(WEST, 10, 4, 1, snapshotEnvelope());
+		var east = new SnapshotEnvelopeBatch.Envelope(EAST, 12, 8, 3, eastEnvelope());
+
+		var batch = SnapshotEnvelopeBatch.stage(BORDER, List.of(east, west));
+
+		assertEquals(BORDER, batch.unit());
+		assertEquals(west, batch.copyRecord(WEST).orElseThrow());
+		assertEquals(east, batch.copyRecord(EAST).orElseThrow());
+		assertTrue(batch.copyRecord(new ChunkPos(1, 2)).isEmpty());
+	}
+
+	@Test
+	void rejectsDuplicateRawCoordinatesEvenWhenTheInventoryCountMatches() {
+		var west = snapshotRecord(WEST, snapshotEnvelope());
+		var repeatedWest = new SnapshotEnvelopeBatch.Envelope(WEST, 15, 2, 0, snapshotEnvelope());
+
+		assertThrows(IllegalArgumentException.class,
+			() -> SnapshotEnvelopeBatch.stage(BORDER, List.of(west, repeatedWest)));
+	}
+
+	@Test
+	void rejectsMissingOrOutsideRawMembers() {
+		var west = snapshotRecord(WEST, snapshotEnvelope());
+		var outsider = snapshotRecord(new ChunkPos(1, 2), eastEnvelope());
+		var east = snapshotRecord(EAST, eastEnvelope());
+
+		assertThrows(IllegalArgumentException.class, () -> SnapshotEnvelopeBatch.stage(BORDER, List.of(west)));
+		assertThrows(IllegalArgumentException.class, () -> SnapshotEnvelopeBatch.stage(BORDER, List.of(west, outsider)));
+		assertThrows(IllegalArgumentException.class, () -> SnapshotEnvelopeBatch.stage(BORDER, List.of(west, east, outsider)));
+	}
+
+	@Test
+	void rejectsRootFromAnotherDimensionEvenWithAnExpectedCoordinate() {
+		var bad = eastEnvelope();
+		bad.putString("dimension", "minecraft:the_nether");
+
+		assertThrows(IllegalArgumentException.class, () -> SnapshotEnvelopeBatch.stage(BORDER,
+			List.of(snapshotRecord(WEST, snapshotEnvelope()), snapshotRecord(EAST, bad))));
+	}
+
+	@Test
+	void rejectsInconsistentCountersInOtherwiseWellFormedStagedRoots() {
+		var newer = eastEnvelope();
+		newer.getCompound("extra").orElseThrow().putLong("sub_tick_count", 33);
+
+		assertThrows(IllegalArgumentException.class, () -> SnapshotEnvelopeBatch.stage(BORDER,
+			List.of(snapshotRecord(WEST, snapshotEnvelope()), snapshotRecord(EAST, newer))));
+	}
+
+	@Test
+	void stagedRootsDoNotShareNestedStateWithTheInputOrReturnedCopies() {
+		var west = snapshotEnvelope();
+		var expected = west.copy();
+		var batch = SnapshotEnvelopeBatch.stage(BORDER,
+			List.of(snapshotRecord(WEST, west), snapshotRecord(EAST, eastEnvelope())));
+
+		west.putInt("chunk_x", 0);
+		west.getCompound("extra").orElseThrow().putLong("sub_tick_count", 33);
+		var copy = batch.copyRecord(WEST).orElseThrow().root();
+		assertEquals(expected, copy);
+		copy.getCompound("extra").orElseThrow().putLong("sub_tick_count", 34);
+
+		assertEquals(expected, batch.copyRecord(WEST).orElseThrow().root());
+	}
+
+	@Test
+	void rejectsNegativeBoundaryNumbers() {
+		var root = snapshotEnvelope();
+
+		assertThrows(IllegalArgumentException.class, () -> new SnapshotEnvelopeBatch.Envelope(WEST, -1, 0, 0, root));
+		assertThrows(IllegalArgumentException.class, () -> new SnapshotEnvelopeBatch.Envelope(WEST, 0, -1, 0, root));
+		assertThrows(IllegalArgumentException.class, () -> new SnapshotEnvelopeBatch.Envelope(WEST, 0, 0, -1, root));
+	}
+
+	private static SnapshotEnvelopeBatch.Envelope snapshotRecord(ChunkPos pos, CompoundTag root) {
+		return new SnapshotEnvelopeBatch.Envelope(pos, 10, 0, 0, root);
 	}
 
 	private static CompoundTag eastEnvelope() {
