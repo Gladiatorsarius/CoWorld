@@ -2,7 +2,9 @@ package gladiatorsarius.coworld.common.sync;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
@@ -50,6 +52,27 @@ public final class SyncAttempt {
 		public Path directory() { return directory; }
 	}
 
+	/** A prepared cache pin, not immutable files, permission to start, or ownership. */
+	final class PreparedRevision implements AutoCloseable {
+		private final VerifiedRevision receipt;
+		private final CachePins.Pin pin;
+
+		private PreparedRevision(VerifiedRevision receipt, CachePins.Pin pin) {
+			this.receipt = receipt;
+			this.pin = pin;
+		}
+
+		/** A point-in-time check. The holder must check again at use, even after a successful claim. */
+		Optional<VerifiedRevision> currentRevision() {
+			return pin.isOpen() && isCurrentReceipt(receipt) ? Optional.of(receipt) : Optional.empty();
+		}
+
+		@Override
+		public void close() {
+			pin.close();
+		}
+	}
+
 	private final long generation;
 	private final UUID sessionId;
 	private final Path cacheRoot;
@@ -69,6 +92,7 @@ public final class SyncAttempt {
 	private volatile SyncManifest offered;
 	private volatile VerifiedRevision verified;
 	private volatile boolean detached;
+	private final Set<PreparedRevision> pendingPreparations = new HashSet<>();
 
 	public SyncAttempt(long generation, UUID sessionId, Path cacheRoot,
 					   java.util.function.Supplier<SyncAllowance> allowance,
@@ -105,9 +129,89 @@ public final class SyncAttempt {
 		return terminal.get();
 	}
 
-	/** This attempt's file-admission receipt while its caller-supplied guard still accepts it. */
+	/** This attempt's file-admission receipt while its supplied generation guard accepts it. */
 	public Optional<VerifiedRevision> verifiedRevision() {
 		return detached || !guard.stillCurrent(generation) ? Optional.empty() : Optional.ofNullable(verified);
+	}
+
+	/**
+	 * Attempt-scoped preparation. Retirement before claim cancels the handoff. A claim transfers
+	 * retention only and does not verify play-listener identity. Retirement after claim can make
+	 * currentRevision empty before delivery. The holder closes the handle after normal delivery.
+	 */
+	void prepareRevision(VerifiedRevision expected, CachePins pins,
+								Consumer<Optional<PreparedRevision>> completion) {
+		if (!isCurrentReceipt(expected) || !writes.submit(() -> prepareOnWriteThread(expected, pins, completion))) {
+			completion.accept(Optional.empty());
+		}
+	}
+
+	private boolean isCurrentReceipt(VerifiedRevision expected) {
+		return expected != null && !detached && guard.stillCurrent(generation) && verified == expected;
+	}
+
+	private void prepareOnWriteThread(VerifiedRevision expected, CachePins pins,
+									   Consumer<Optional<PreparedRevision>> completion) {
+		if (!isCurrentReceipt(expected)) {
+			callbackExecutor.execute(() -> completion.accept(Optional.empty()));
+			return;
+		}
+		CachePins.Pin pin = pins.acquire(cacheRoot);
+		PreparedRevision prepared = null;
+		try {
+			CachePublisher publisher = new CachePublisher(cacheRoot);
+			SyncManifest manifest = expected.manifest();
+			if (publisher.revisionPath(manifest.revisionId()).equals(expected.directory())
+				&& publisher.verifyPublished(manifest.revisionId(), manifest.manifest(), manifest.runtimeArtifact())) {
+				prepared = new PreparedRevision(expected, pin);
+			}
+		} catch (IOException | SyncFailure failure) {
+			// The receipt is no longer usable for preparation. Never repair or mutate the cache here.
+		} finally {
+			if (prepared == null) pin.close();
+		}
+		deliverPrepared(prepared, completion);
+	}
+
+	private void deliverPrepared(PreparedRevision prepared, Consumer<Optional<PreparedRevision>> completion) {
+		if (prepared != null) {
+			synchronized (pendingPreparations) {
+				if (detached) prepared.close();
+				else pendingPreparations.add(prepared);
+			}
+		}
+		try {
+			callbackExecutor.execute(() -> completePreparation(prepared, completion));
+		} catch (RuntimeException | Error exception) {
+			synchronized (pendingPreparations) {
+				if (pendingPreparations.remove(prepared)) prepared.close();
+			}
+			throw exception;
+		}
+	}
+
+	private void completePreparation(PreparedRevision prepared, Consumer<Optional<PreparedRevision>> completion) {
+		if (prepared != null) {
+			boolean delivered = false;
+			try {
+				// The guard may take the client bridge lock, whose retirement calls close().
+				if (claimPreparation(prepared) && isCurrentReceipt(prepared.receipt)) {
+					completion.accept(Optional.of(prepared));
+					delivered = true;
+					return;
+				}
+			} finally {
+				if (!delivered) prepared.close();
+			}
+		}
+		completion.accept(Optional.empty());
+	}
+
+	private boolean claimPreparation(PreparedRevision prepared) {
+		synchronized (pendingPreparations) {
+			// Claim and detachment are ordered here. Never call the consumer under this lock.
+			return pendingPreparations.remove(prepared) && !detached && verified == prepared.receipt;
+		}
 	}
 
 	/** Accepts the offered revision, or rejects it without touching disk. */
@@ -134,8 +238,12 @@ public final class SyncAttempt {
 
 	/** Retires before publication if it has not been claimed; the worker owns all cleanup. */
 	public void close() {
-		detached = true;
-		verified = null;
+		synchronized (pendingPreparations) {
+			detached = true;
+			verified = null;
+			pendingPreparations.forEach(PreparedRevision::close);
+			pendingPreparations.clear();
+		}
 		if (retire()) {
 			writes.control(this::discard);
 		}

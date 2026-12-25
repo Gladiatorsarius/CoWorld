@@ -10,12 +10,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
@@ -26,6 +31,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -286,6 +292,241 @@ class SyncAttemptTest {
 	}
 
 	@Test
+	void preparedRevisionKeepsItsPinAfterTheConnectionRetires() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt attempt = attempt(manifest, 1L, true);
+		var pins = new CachePins();
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+		attempt.open(manifest);
+		finishTransfer(attempt, manifest);
+		var receipt = attempt.verifiedRevision().orElseThrow();
+		attempt.prepareRevision(receipt, pins, choices::add);
+		drain();
+		var prepared = choices.getFirst().orElseThrow();
+		assertSame(receipt, prepared.currentRevision().orElseThrow());
+
+		attempt.close();
+		drain();
+		assertTrue(prepared.currentRevision().isEmpty());
+		assertTrue(pins.isPinned(cache()));
+		prepared.close();
+		assertFalse(pins.isPinned(cache()));
+	}
+
+	@Test
+	void preparationCannotReuseAnOldAttemptsReceipt() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt old = attempt(manifest, 1L, true);
+		old.open(manifest);
+		finishTransfer(old, manifest);
+		var receipt = old.verifiedRevision().orElseThrow();
+		old.close();
+		SyncAttempt hit = attempt(manifest, 2L, true);
+		hit.open(manifest);
+		drain();
+		var pins = new CachePins();
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+
+		hit.prepareRevision(receipt, pins, choices::add);
+		drain();
+
+		assertEquals(List.of(Optional.empty()), choices);
+		assertFalse(pins.isPinned(cache()));
+	}
+
+	@Test
+	void preparationRevalidatesFilesAndReleasesItsPinOnFailure() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt attempt = attempt(manifest, 1L, true);
+		attempt.open(manifest);
+		finishTransfer(attempt, manifest);
+		var receipt = attempt.verifiedRevision().orElseThrow();
+		Files.writeString(receipt.directory().resolve(CachePublisher.RUNTIME).resolve(manifest.runtimeArtifact().name()), "no match");
+		var pins = new CachePins();
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+
+		attempt.prepareRevision(receipt, pins, choices::add);
+		drain();
+
+		assertEquals(List.of(Optional.empty()), choices);
+		assertFalse(pins.isPinned(cache()));
+	}
+
+	@Test
+	void staleDeliveryClosesTheUndeliveredPin() throws Exception {
+		SyncManifest manifest = manifest();
+		var callbacks = new ArrayList<Runnable>();
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> current[0], results::add, queue, callbacks::add);
+		attempt.open(manifest);
+		finishTransfer(attempt, manifest);
+		callbacks.removeFirst().run();
+		var pins = new CachePins();
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choices::add);
+		drain();
+		assertTrue(pins.isPinned(cache()));
+
+		current[0] = false;
+		callbacks.removeFirst().run();
+
+		assertEquals(List.of(Optional.empty()), choices);
+		assertFalse(pins.isPinned(cache()));
+	}
+
+	@Test
+	void closingTheConnectionReleasesAPinWithoutWaitingForCallbackDelivery() throws Exception {
+		SyncManifest manifest = manifest();
+		var callbacks = new ArrayList<Runnable>();
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> true, results::add, queue, callbacks::add);
+		attempt.open(manifest);
+		finishTransfer(attempt, manifest);
+		callbacks.removeFirst().run();
+		var pins = new CachePins();
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choices::add);
+		drain();
+		assertTrue(pins.isPinned(cache()));
+
+		attempt.close();
+
+		assertFalse(pins.isPinned(cache()));
+		assertTrue(choices.isEmpty());
+		callbacks.removeFirst().run();
+		assertEquals(List.of(Optional.empty()), choices);
+	}
+
+	@Test
+	void claimedPinRemainsWithTheCallbackIfTheAttemptClosesDuringDelivery() throws Exception {
+		var callbacks = new ArrayList<Runnable>();
+		var pins = new CachePins();
+		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> true);
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choice -> {
+			try (var pin = choice.orElseThrow()) {
+				assertDoesNotThrow(() -> writes.submit(attempt::close).get(5, TimeUnit.SECONDS));
+				assertTrue(pin.currentRevision().isEmpty());
+				assertTrue(pins.isPinned(cache()));
+			}
+		});
+		drain();
+
+		callbacks.removeFirst().run();
+
+		assertFalse(pins.isPinned(cache()));
+	}
+
+	@Test
+	void retirementCanFinishWhileTheFinalGuardIsRunning() throws Exception {
+		var callbacks = new ArrayList<Runnable>();
+		var pins = new CachePins();
+		var onValidation = new AtomicReference<Runnable>(() -> { });
+		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> {
+			onValidation.get().run();
+			return true;
+		});
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choices::add);
+		drain();
+		onValidation.set(() -> assertDoesNotThrow(() -> writes.submit(attempt::close).get(5, TimeUnit.SECONDS)));
+
+		callbacks.removeFirst().run();
+
+		assertEquals(List.of(Optional.empty()), choices);
+		assertFalse(pins.isPinned(cache()));
+	}
+
+	@Test
+	void thrownFinalGuardReleasesTheUndeliveredPin() throws Exception {
+		var callbacks = new ArrayList<Runnable>();
+		var pins = new CachePins();
+		var failGuard = new AtomicBoolean();
+		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> {
+			if (failGuard.get()) throw new IllegalStateException("guard failed");
+			return true;
+		});
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choices::add);
+		drain();
+		failGuard.set(true);
+
+		assertThrows(IllegalStateException.class, callbacks.removeFirst()::run);
+
+		assertFalse(pins.isPinned(cache()));
+		assertTrue(choices.isEmpty());
+	}
+
+	@Test
+	void thrownCompletionReleasesOnlyItsOwnPin() throws Exception {
+		var callbacks = new ArrayList<Runnable>();
+		var pins = new CachePins();
+		var peer = pins.acquire(cache());
+		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> true);
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choice -> {
+			assertTrue(choice.isPresent());
+			throw new IllegalStateException("completion failed");
+		});
+		drain();
+
+		assertThrows(IllegalStateException.class, callbacks.removeFirst()::run);
+
+		assertTrue(pins.isPinned(cache()));
+		peer.close();
+		assertFalse(pins.isPinned(cache()));
+	}
+
+	@Test
+	void rejectedCallbackSchedulingReleasesThePendingPin() throws Exception {
+		SyncManifest manifest = manifest();
+		var pins = new CachePins();
+		var disk = new ArrayList<Runnable>();
+		var callbacks = new ArrayList<Runnable>();
+		var reject = new AtomicBoolean();
+		Executor callbackExecutor = task -> {
+			if (reject.get()) throw new RejectedExecutionException("callback rejected");
+			callbacks.add(task);
+		};
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> true, results::add, new SyncAttempt.WriteQueue(disk::add, 256), callbackExecutor);
+		queueTransfer(attempt, manifest);
+		disk.forEach(Runnable::run);
+		disk.clear();
+		callbacks.removeFirst().run();
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+		reject.set(true);
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choices::add);
+
+		assertThrows(RejectedExecutionException.class, disk.removeFirst()::run);
+
+		assertFalse(pins.isPinned(cache()));
+		assertTrue(choices.isEmpty());
+	}
+
+	@Test
+	void revalidatedCacheHitCanHandOffItsOwnPin() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt fresh = attempt(manifest, 1L, true);
+		fresh.open(manifest);
+		finishTransfer(fresh, manifest);
+		fresh.close();
+		SyncAttempt hit = attempt(manifest, 2L, true);
+		hit.open(manifest);
+		drain();
+		var receipt = hit.verifiedRevision().orElseThrow();
+		var pins = new CachePins();
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+
+		hit.prepareRevision(receipt, pins, choices::add);
+		drain();
+
+		try (var prepared = choices.getFirst().orElseThrow()) {
+			assertSame(receipt, prepared.currentRevision().orElseThrow());
+			assertTrue(pins.isPinned(cache()));
+		}
+		assertFalse(pins.isPinned(cache()));
+	}
+
+	@Test
 	void closeBeforeOpenLeavesNothingBehind() throws Exception {
 		SyncManifest manifest = manifest();
 		SyncAttempt attempt = attempt(manifest, 1L, true);
@@ -510,11 +751,30 @@ class SyncAttemptTest {
 		assertFalse(Files.exists(cache()));
 	}
 
-	private void finishTransfer(SyncAttempt attempt, SyncManifest manifest) throws Exception {
+	private SyncAttempt freshWithQueuedCallbacks(List<Runnable> callbacks, SyncAttempt.Guard guard) throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			guard, results::add, queue, callbacks::add);
+		queueTransfer(attempt, manifest);
+		drain();
+		callbacks.removeFirst().run();
+		return attempt;
+	}
+
+	private void queueTransfer(SyncAttempt attempt, SyncManifest manifest) throws Exception {
+		attempt.open(manifest);
+		queueTransferParts(attempt, manifest);
+	}
+
+	private void queueTransferParts(SyncAttempt attempt, SyncManifest manifest) throws Exception {
 		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots()));
 		admission.begin(manifest);
 		SyncFilePart part;
 		while ((part = admission.nextPart()) != null) attempt.part(part);
+	}
+
+	private void finishTransfer(SyncAttempt attempt, SyncManifest manifest) throws Exception {
+		queueTransferParts(attempt, manifest);
 		drain();
 	}
 
