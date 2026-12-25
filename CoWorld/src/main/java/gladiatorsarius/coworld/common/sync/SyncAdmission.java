@@ -23,6 +23,10 @@ public final class SyncAdmission {
 	}
 
 	public interface PartSource {
+		/** Releases any resource a source holds for an entry, called when the session ends. */
+		default void close() {
+		}
+
 		byte[] read(SyncManifest manifest, int entryIndex, long offset, int length)
 			throws IOException, SyncFailure;
 	}
@@ -100,6 +104,7 @@ public final class SyncAdmission {
 			}
 			return part;
 		}
+		source.close();
 		return null;
 	}
 
@@ -122,6 +127,7 @@ public final class SyncAdmission {
 		if (phase != Phase.ADMITTED) {
 			phase = Phase.ABORTED;
 		}
+		source.close();
 	}
 
 	private long lengthOf(int index) {

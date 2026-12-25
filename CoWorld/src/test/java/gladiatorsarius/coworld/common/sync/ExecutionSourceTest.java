@@ -72,6 +72,32 @@ class ExecutionSourceTest {
 	}
 
 	@Test
+	void keepsSendingTheOriginalBytesWhenThePathIsReplaced() throws Exception {
+		Setup setup = setup();
+		Path file = setup.roots().root(1).base().resolve("a.jar");
+		setup.source().read(setup.manifest(), 0, 0, 1);
+
+		Files.delete(file);
+		Files.writeString(file, "bbb");
+
+		byte[] rest = setup.source().read(setup.manifest(), 0, 1, 2);
+		assertEquals("aa", new String(rest, StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void rejectsAnInPlaceOverwriteWhileTheEntryIsOpen() throws Exception {
+		Setup setup = setup();
+		Path file = setup.roots().root(1).base().resolve("a.jar");
+		setup.source().read(setup.manifest(), 0, 0, 1);
+
+		Files.writeString(file, "bbb");
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> setup.source().read(setup.manifest(), 0, 1, 2));
+		assertEquals(SyncPackets.REJECT_REVISION_CHANGED, failure.reason());
+	}
+
+	@Test
 	void rejectsArtifactThatIsNotTheSelectedFile() throws Exception {
 		Setup setup = setup();
 		SyncManifest other = new SyncManifest(setup.manifest().sessionId(), Fixtures.SERVER, Fixtures.WORLD,

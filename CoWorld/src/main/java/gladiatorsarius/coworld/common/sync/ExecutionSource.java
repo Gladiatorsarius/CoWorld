@@ -8,6 +8,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
@@ -19,33 +20,71 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
  */
 public final class ExecutionSource implements SyncAdmission.PartSource {
 	private final SelectedRoots roots;
+	private int openIndex = -1;
+	private FileChannel openChannel;
 
 	public ExecutionSource(SelectedRoots roots) {
 		this.roots = roots;
 	}
 
+	/**
+	 * Reads one part from a channel opened on the first part of the entry and kept until that entry is
+	 * complete. The open channel pins the file, so a path that is replaced mid-transfer keeps sending
+	 * the bytes the manifest described; an in-place overwrite is still caught by the hash check.
+	 */
 	@Override
 	public byte[] read(SyncManifest manifest, int entryIndex, long offset, int length)
 		throws IOException, SyncFailure {
-		Path file = resolve(manifest, entryIndex);
 		long total = lengthOf(manifest, entryIndex);
 		if (offset + length > total) {
 			throw SyncFailure.protocolViolation("read past the declared length");
 		}
+		FileChannel channel = channelFor(manifest, entryIndex);
 		byte[] data = new byte[length];
-		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
-			channel.position(offset);
-			ByteBuffer buffer = ByteBuffer.wrap(data);
-			while (buffer.hasRemaining()) {
-				if (channel.read(buffer) < 0) {
-					throw SyncFailure.revisionChanged("source file ended early");
-				}
+		channel.position(offset);
+		ByteBuffer buffer = ByteBuffer.wrap(data);
+		while (buffer.hasRemaining()) {
+			if (channel.read(buffer) < 0) {
+				throw SyncFailure.revisionChanged("source file ended early");
 			}
 		}
 		if (offset + length == total) {
-			verify(manifest, entryIndex, file);
+			verify(manifest, entryIndex, channel);
+			closeEntry();
 		}
 		return data;
+	}
+
+	private FileChannel channelFor(SyncManifest manifest, int entryIndex)
+		throws IOException, SyncFailure {
+		if (openIndex == entryIndex && openChannel != null) {
+			return openChannel;
+		}
+		closeEntry();
+		Path file = resolve(manifest, entryIndex);
+		openChannel = FileChannel.open(file, StandardOpenOption.READ);
+		openIndex = entryIndex;
+		return openChannel;
+	}
+
+	/** Releases the frozen entry, for example when the session is aborted mid-file. */
+	@Override
+	public void close() {
+		try {
+			closeEntry();
+		} catch (IOException exception) {
+			openChannel = null;
+			openIndex = -1;
+		}
+	}
+
+	private void closeEntry() throws IOException {
+		FileChannel channel = openChannel;
+		openChannel = null;
+		openIndex = -1;
+		if (channel != null) {
+			channel.close();
+		}
 	}
 
 	public Path resolve(SyncManifest manifest, int entryIndex) throws SyncFailure, IOException {
@@ -98,13 +137,30 @@ public final class ExecutionSource implements SyncAdmission.PartSource {
 		return manifest.runtimeArtifact().storedLength();
 	}
 
-	private static void verify(SyncManifest manifest, int entryIndex, Path file)
+	private static void verify(SyncManifest manifest, int entryIndex, FileChannel channel)
 		throws IOException, SyncFailure {
 		byte[] expected = entryIndex < manifest.manifest().size()
 			? manifest.manifest().get(entryIndex).sha256()
 			: manifest.runtimeArtifact().sha256();
-		if (!MessageDigest.isEqual(CachePublisher.digest(file), expected)) {
-			throw SyncFailure.revisionChanged("selected entry changed after the manifest: " + file);
+		MessageDigest digest;
+		try {
+			digest = MessageDigest.getInstance("SHA-256");
+		} catch (NoSuchAlgorithmException exception) {
+			throw new IllegalStateException("SHA-256 is unavailable", exception);
+		}
+		channel.position(0);
+		ByteBuffer buffer = ByteBuffer.allocate(64 * 1024);
+		int read;
+		while ((read = channel.read(buffer)) != -1) {
+			if (read == 0) {
+				continue;
+			}
+			buffer.flip();
+			digest.update(buffer);
+			buffer.clear();
+		}
+		if (!MessageDigest.isEqual(digest.digest(), expected)) {
+			throw SyncFailure.revisionChanged("selected entry changed after the manifest");
 		}
 	}
 }
