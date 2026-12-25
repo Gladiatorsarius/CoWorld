@@ -16,7 +16,14 @@ jobs:
         working-directory: CoWorld
     steps:
       - name: checkout repository
+        if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release/')
         uses: actions/checkout@v6
+      - name: check out release PR history
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: validate gradle wrapper
         uses: gradle/actions/wrapper-validation@v6
       - name: setup jdk
@@ -26,8 +33,21 @@ jobs:
           distribution: 'microsoft'
       - name: cache gradle
         uses: gradle/actions/setup-gradle@v5
+      - name: test release control flow without publishing
+        working-directory: .
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p test_release.py
       - name: build
         run: ./gradlew build
+      - name: verify CI version and fresh main base for a version PR
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 .github/scripts/release.py verify-pr "$GITHUB_REPOSITORY" "$HEAD_REPO" "$HEAD_REF" "$HEAD_SHA" "$BASE_SHA"
       - name: capture build artifacts
         uses: actions/upload-artifact@v7
         with:
