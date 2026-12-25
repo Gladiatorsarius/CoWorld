@@ -22,6 +22,12 @@ CoWorld is one mod with server and client sides. Together they are responsible f
 
 Preserve the same-process requirement. Before declaring a mod set supported, CoWorld must provide and validate its loading/isolation mechanism for that exact set, including server entrypoints, mixins, dependencies, registries, exact selected server runtime/libraries and separate configuration paths, without mutating the running player's own client environment. This document assigns that requirement to CoWorld's combined sides; it does not specify an already working alternate loader. Incompatible or unsupported sets decline offloading and keep normal play on the real server. A complete folder download is not a compatibility proof. See [Fabric metadata](https://docs.fabricmc.net/develop/loader/fabric-mod-json) and [Loader constraints](https://docs.fabricmc.net/develop/loader/).
 
+### Pinned vanilla boundary probe
+
+`CoWorld/src/test/probes/VanillaSubServerBoundaryProbe.java` is a manual probe, not the production loader. Run it with Java 25 in its own disposable JVM and pass Loom's original pinned `minecraft-client.jar` and `minecraft-server.jar` for 26.3, in that order. Do not run it in a player process or point it at the CoWorld cache. The probe checks the exact input files before loading classes.
+
+The dedicated and client entry points resolve under different class loaders; the dedicated loader cannot see the client entry-point class or resource. But initializing the stock vanilla registries on the dedicated side replaces both JVM-global output streams, even when loading the classes in a separate namespace. The probe deliberately observes this effect in isolation, reports the stock bootstrap unsupported as a host-safe path, and never invokes the server entry point. It does not demonstrate dedicated Fabric mod initialization, configuration isolation, full server boot, or cleanup of a running sub-server. None of this enables startup from an admitted revision.
+
 ## Lifecycle and networking
 
 The stages are negotiation, sync/revalidation, startup without ownership, handover, active simulation, then hand-back and shutdown. Accepted sessions do not tick until handover completes. In v1, player inputs and simulation results route through the real server, including other players visiting the owned chunks; it stores and relays results without ticking those chunks itself.
