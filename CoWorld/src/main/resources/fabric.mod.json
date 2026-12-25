@@ -26,6 +26,7 @@
 		]
 	},
 	"mixins": [
+		"coworld.adapter.mixins.json",
 		{
 			"config": "coworld.mixins.json",
 			"environment": "server"

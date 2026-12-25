@@ -5,6 +5,7 @@ import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -86,6 +87,7 @@ public final class HandshakeHandler {
 		if (!hello.valid()) return decline(Decline.FAILED_NEGOTIATION);
 		if (!config.offloadEnabled()) return decline(Decline.OFFLOADING_DISABLED);
 		if (!hello.offloading()) return decline(Decline.CLIENT_OPTED_OUT);
+		if (SnapshotAdapter.load().isEmpty()) return decline(Decline.OFFLOADING_DISABLED);
 		if (!ProtocolVersion.isSupported(hello.protocolVersion()) || hello.diskAllowance() <= 0) {
 			return decline(ProtocolVersion.isSupported(hello.protocolVersion())
 				? Decline.OFFLOADING_DISABLED : Decline.INCOMPATIBLE_VERSIONS);

@@ -61,8 +61,8 @@ jobs:
           timeout --kill-after=5s 180 ./gradlew runServer > server.log 2>&1 &
           echo $! > server.pid
           for i in $(seq 1 150); do
-            if grep -Fq '[CoWorldServer] Server loading' server.log \
-              && grep -Fq '[CoWorldCommon] Common loading' server.log \
+            if grep -Fq '(CoWorldServer) Server loading' server.log \
+              && grep -Fq '(CoWorldCommon) Common loading' server.log \
               && grep -Fq 'Done (' server.log; then
               echo 'server started with CoWorld loaded'
               exit 0
@@ -117,8 +117,8 @@ jobs:
           timeout --kill-after=5s 180 xvfb-run -a ./gradlew runClient > client.log 2>&1 &
           echo $! > client.pid
           for i in $(seq 1 120); do
-            if grep -Fq '[CoWorldClient] Client loading' client.log \
-              && grep -Fq '[CoWorldCommon] Common loading' client.log; then
+            if grep -Fq '(CoWorldClient) Client loading' client.log \
+              && grep -Fq '(CoWorldCommon) Common loading' client.log; then
               break
             fi
             if ! kill -0 "$(cat client.pid)" 2>/dev/null; then
@@ -128,8 +128,8 @@ jobs:
             fi
             sleep 1
           done
-          if ! grep -Fq '[CoWorldClient] Client loading' client.log \
-            || ! grep -Fq '[CoWorldCommon] Common loading' client.log; then
+          if ! grep -Fq '(CoWorldClient) Client loading' client.log \
+            || ! grep -Fq '(CoWorldCommon) Common loading' client.log; then
             echo 'client startup markers did not appear'
             cat client.log
             exit 1

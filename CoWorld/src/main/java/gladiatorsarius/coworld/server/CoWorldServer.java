@@ -11,6 +11,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 
 import net.minecraft.resources.Identifier;
+import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
@@ -29,9 +30,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 
 	@Override
 	public void onInitializeServer() {
-		CoWorldLog.info("[CoWorldServer] Server loading");
+		CoWorldLog.info("Server loading");
 		CoWorldConfig config = CoWorldConfig.load();
 		CoWorldLog.configure(config.logLevel());
+		SnapshotAdapter.load();
 		sessions = new SessionManager(config.maxSubServers());
 		ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> {
 			HandshakeHandler handler = new HandshakeHandler(config, sessions, listener,

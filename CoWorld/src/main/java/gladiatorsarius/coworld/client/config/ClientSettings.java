@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.client.config;
 
+import gladiatorsarius.coworld.client.log.CoWorldLog;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
@@ -8,11 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 public record ClientSettings(boolean offloading, long diskAllowance, int simulationDistance) {
-	private static final Logger LOGGER = LoggerFactory.getLogger("coworld");
 	private static final long DEFAULT_DISK_ALLOWANCE = 1L << 30;
 	public ClientSettings {
 		if (diskAllowance < 0 || simulationDistance < 0) {
@@ -29,20 +27,22 @@ public record ClientSettings(boolean offloading, long diskAllowance, int simulat
 			try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
 				properties.load(reader);
 			} catch (IOException | IllegalArgumentException | IllegalStateException exception) {
-				LOGGER.warn("[config] invalid CoWorld client config {}; offloading disabled", file);
+				CoWorldLog.configure("normal");
+				CoWorldLog.warn("[config] invalid CoWorld client config {}; offloading disabled", file);
 				return new ClientSettings(false, 0, simulationDistance);
 			}
 		} else {
 			try {
 				Files.createDirectories(file.getParent());
 				Files.writeString(file,
-					"offloading=true\ndisk_allowance=" + DEFAULT_DISK_ALLOWANCE + "\n",
+					"offloading=true\ndisk_allowance=" + DEFAULT_DISK_ALLOWANCE + "\nlog_level=normal\n",
 					StandardCharsets.UTF_8);
 			} catch (IOException exception) {
-				LOGGER.warn("[config] could not write CoWorld client config {}", file, exception);
+				CoWorldLog.warn("[config] could not write CoWorld client config {}", file, exception);
 			}
 			properties.setProperty("offloading", "true");
 			properties.setProperty("disk_allowance", Long.toString(DEFAULT_DISK_ALLOWANCE));
+			properties.setProperty("log_level", "normal");
 		}
 		String preference = properties.getProperty("offloading");
 		if (preference != null) {
@@ -61,6 +61,7 @@ public record ClientSettings(boolean offloading, long diskAllowance, int simulat
 				diskAllowance = 0;
 			}
 		}
+		CoWorldLog.configure(properties.getProperty("log_level", "normal").trim());
 		return new ClientSettings(offloading, diskAllowance, simulationDistance);
 	}
 }
