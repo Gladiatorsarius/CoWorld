@@ -1,0 +1,70 @@
+package gladiatorsarius.coworld.common.hash;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.level.ChunkPos;
+
+/** An exact-unit collection of owned envelope copies, not installed or fully validated chunk state. */
+public final class SnapshotEnvelopeBatch {
+	/** Boundary numbers describe the supplied root; they are not evidence of a current owner or attempt. */
+	public record Envelope(ChunkPos position, long completedTick, long version, long generation, CompoundTag root) {
+		public Envelope {
+			Objects.requireNonNull(position, "position");
+			Objects.requireNonNull(root, "root");
+			if (completedTick < 0 || version < 0 || generation < 0) {
+				throw new IllegalArgumentException("negative snapshot boundary");
+			}
+		}
+
+		private Envelope copy() {
+			return new Envelope(position, completedTick, version, generation, root.copy());
+		}
+	}
+
+	private final TransferUnit unit;
+	private final Map<ChunkPos, Envelope> envelopes;
+
+	private SnapshotEnvelopeBatch(TransferUnit unit, Map<ChunkPos, Envelope> envelopes) {
+		this.unit = unit;
+		this.envelopes = Map.copyOf(envelopes);
+	}
+
+	/**
+	 * Stage a list of already decoded and bounded roots against an independently supplied unit. The list
+	 * and roots must not be changed during staging. Check inventory before copying or indexing any roots.
+	 * The caller owns attempt identity, freshness, decode bounds and section validation before install.
+	 */
+	public static SnapshotEnvelopeBatch stage(TransferUnit expected, List<Envelope> records) {
+		if (records.size() != expected.chunks().size()) throw new IllegalArgumentException("snapshot member count mismatch");
+		var positions = new HashSet<ChunkPos>();
+		for (var record : records) {
+			if (!expected.chunks().contains(record.position())) throw new IllegalArgumentException("unexpected snapshot member");
+			if (!positions.add(record.position())) throw new IllegalArgumentException("duplicate snapshot member");
+		}
+		var copies = new HashMap<ChunkPos, Envelope>();
+		var roots = new HashMap<ChunkPos, CompoundTag>();
+		for (var record : records) {
+			var copy = record.copy();
+			copies.put(copy.position(), copy);
+			roots.put(copy.position(), copy.root());
+		}
+		SnapshotAdapter.validateUnitEnvelopes(roots, expected);
+		return new SnapshotEnvelopeBatch(expected, copies);
+	}
+
+	public TransferUnit unit() {
+		return unit;
+	}
+
+	/** The returned root may be changed without changing staged data. */
+	public Optional<Envelope> copyRecord(ChunkPos position) {
+		return Optional.ofNullable(envelopes.get(position)).map(Envelope::copy);
+	}
+}

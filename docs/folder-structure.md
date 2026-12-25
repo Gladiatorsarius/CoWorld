@@ -45,7 +45,8 @@ common/
 │   ├── VillagerBehaviorCapture.java  # exact native jump, trade, gift and farm continuation fields
 │   ├── VisibilityMemoryAccess.java    # access to the vanilla visibility cache retained by the mixin
 │   ├── VisibilityMemoryCapture.java   # nearby entities and evaluated visibility results
-│   └── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
+│   ├── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
+│   └── SnapshotEnvelopeBatch.java      # exact-unit envelope staging with private root copies
 ├── manifest/                           # sync.md execution manifests
 │   ├── ExecutionManifest.java          # root kind, path, byte length, SHA-256, canonical sort
 │   ├── ManifestCodec.java              # serialize/parse manifests
