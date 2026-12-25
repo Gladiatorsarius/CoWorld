@@ -67,7 +67,8 @@ public final class ServerSyncCoordinator {
 	}
 
 	private static final class Session {
-		private final SyncAdmission admission;
+		private volatile SyncAdmission admission;
+		private final int maxPart;
 		private final TokenBucket bucket;
 		private final Queue<SyncFilePart> outbound = new ConcurrentLinkedQueue<>();
 		private final AtomicBoolean reading = new AtomicBoolean();
@@ -83,14 +84,33 @@ public final class ServerSyncCoordinator {
 
 		private final long limit;
 
-		private Session(SyncAdmission admission, TokenBucket bucket, long limit) {
-			this.admission = admission;
+		private Session(TokenBucket bucket, long limit, int maxPart) {
 			this.bucket = bucket;
 			this.limit = limit;
+			this.maxPart = maxPart;
 		}
 	}
 
+	/**
+	 * Registers the session and does every filesystem read and identity write on the manifest
+	 * executor, so accepting a connection never blocks the server thread on disk or fsync.
+	 */
 	public void start(MinecraftServer server, ServerPlayer player, UUID sessionId, long syncSpeedLimit) {
+		Session session = new Session(new TokenBucket(syncSpeedLimit, System::nanoTime),
+			syncSpeedLimit, SyncSendLedger.maxPartBytes(syncSpeedLimit));
+		close(sessions.put(player, session));
+		try {
+			session.manifestTask = manifestExecutor.submit(
+				() -> prepare(session, server, player, sessionId));
+		} catch (RejectedExecutionException exception) {
+			CoWorldLog.warn("[sync] manifest queue is full player={}",
+				player.getGameProfile().name());
+			close(session);
+			sessions.remove(player);
+		}
+	}
+
+	private void prepare(Session session, MinecraftServer server, ServerPlayer player, UUID sessionId) {
 		SelectedRoots roots;
 		SyncIdentity identity;
 		try {
@@ -100,25 +120,19 @@ public final class ServerSyncCoordinator {
 		} catch (SyncFailure failure) {
 			CoWorldLog.warn("[sync] admission unavailable player={} reason={}",
 				player.getGameProfile().name(), failure.getMessage());
+			session.failureReason = failure.reason();
 			return;
 		} catch (IOException exception) {
 			CoWorldLog.warn("[sync] admission unavailable player={} reason={}",
 				player.getGameProfile().name(), exception.getMessage());
+			session.failureReason = SyncPackets.REJECT_WRITE_FAILURE;
 			return;
 		}
-		int maxPart = SyncSendLedger.maxPartBytes(syncSpeedLimit);
-		Session session = new Session(new SyncAdmission(sessionId, new ExecutionSource(roots), maxPart),
-			new TokenBucket(syncSpeedLimit, System::nanoTime), syncSpeedLimit);
-		close(sessions.put(player, session));
-		try {
-			session.manifestTask = manifestExecutor.submit(
-				() -> buildManifest(session, roots, identity, sessionId));
-		} catch (RejectedExecutionException exception) {
-			CoWorldLog.warn("[sync] manifest queue is full player={}",
-				player.getGameProfile().name());
-			close(session);
-			sessions.remove(player);
+		if (session.closed) {
+			return;
 		}
+		session.admission = new SyncAdmission(sessionId, new ExecutionSource(roots), session.maxPart);
+		buildManifest(session, roots, identity, sessionId);
 	}
 
 	private void buildManifest(Session session, SelectedRoots roots, SyncIdentity identity, UUID sessionId) {
@@ -247,8 +261,16 @@ public final class ServerSyncCoordinator {
 
 	/** Applies a result only after the tick actually handed the final part to the connection. */
 	private void applyResult(ServerPlayer player, Session session, SyncAdmissionResult result) {
+		SyncAdmission admission = session.admission;
+		if (admission == null) {
+			CoWorldLog.warn("[sync] result before the session prepared player={}",
+				player.getGameProfile().name());
+			close(session);
+			sessions.remove(player);
+			return;
+		}
 		try {
-			session.admission.onResult(result);
+			admission.onResult(result);
 		} catch (SyncFailure failure) {
 			abort(player, session, failure.reason());
 			return;
@@ -287,7 +309,10 @@ public final class ServerSyncCoordinator {
 			session.manifestTask.cancel(true);
 		}
 		session.outbound.clear();
-		session.admission.abort();
+		SyncAdmission admission = session.admission;
+		if (admission != null) {
+			admission.abort();
+		}
 	}
 
 	private void abort(ServerPlayer player, Session session, int reason) {
