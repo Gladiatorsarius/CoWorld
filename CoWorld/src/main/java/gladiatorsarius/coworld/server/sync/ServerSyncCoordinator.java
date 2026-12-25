@@ -74,10 +74,8 @@ public final class ServerSyncCoordinator {
 		private volatile SyncManifest manifest;
 		private volatile int failureReason;
 		private volatile boolean closed;
-		private long sentBytes;
-		private long artifactLength;
+		private final SyncSendLedger ledger = new SyncSendLedger();
 		private boolean manifestSent;
-		private boolean lastPartSent;
 		private int manifestBytes;
 		private Future<?> manifestTask;
 		private volatile boolean producerDone;
@@ -108,8 +106,7 @@ public final class ServerSyncCoordinator {
 				player.getGameProfile().name(), exception.getMessage());
 			return;
 		}
-		int maxPart = syncSpeedLimit == 0 ? SyncPackets.MAX_PART_BYTES
-			: (int) Math.max(1, Math.min((long) SyncPackets.MAX_PART_BYTES, syncSpeedLimit));
+		int maxPart = SyncSendLedger.maxPartBytes(syncSpeedLimit);
 		Session session = new Session(new SyncAdmission(sessionId, new ExecutionSource(roots), maxPart),
 			new TokenBucket(syncSpeedLimit, System::nanoTime), syncSpeedLimit);
 		close(sessions.put(player, session));
@@ -133,7 +130,7 @@ public final class ServerSyncCoordinator {
 				ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 				snapshot.artifact(), snapshot.manifest());
 			session.manifestBytes = encodedSize(manifest);
-			session.artifactLength = snapshot.artifact().storedLength();
+			session.ledger.artifactLength(snapshot.artifact().storedLength());
 			session.manifest = manifest;
 		} catch (SyncFailure failure) {
 			session.failureReason = failure.reason();
@@ -181,10 +178,9 @@ public final class ServerSyncCoordinator {
 				}
 				session.outbound.poll();
 				ServerPlayNetworking.send(player, part);
-				session.sentBytes += part.length();
-				if (session.manifest != null && session.producerDone && session.outbound.isEmpty()
-					&& session.sentBytes >= session.artifactLength) {
-					session.lastPartSent = true;
+				session.ledger.sent(part);
+				if (session.manifest != null) {
+					session.ledger.updateLastPartSent(session.producerDone, session.outbound.isEmpty());
 				}
 			}
 			if (session.outbound.size() < OUTBOUND_LOW_WATER && !session.producerDone
@@ -240,7 +236,7 @@ public final class ServerSyncCoordinator {
 		if (session == null) {
 			return;
 		}
-		if (result.accepted() && !session.lastPartSent) {
+		if (session.ledger.decide(result) == SyncSendLedger.Decision.ABORT_PROTOCOL_VIOLATION) {
 			CoWorldLog.warn("[sync] client accepted before the last part went out player={}",
 				player.getGameProfile().name());
 			abort(player, session, SyncPackets.REJECT_PROTOCOL_VIOLATION);
