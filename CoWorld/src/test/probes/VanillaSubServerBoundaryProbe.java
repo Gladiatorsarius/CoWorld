@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.zip.ZipFile;
+import javax.tools.ToolProvider;
 
 /** Manual, disposable JVM probe. Never run it inside the player's game JVM. */
 public final class VanillaSubServerBoundaryProbe {
@@ -19,8 +20,8 @@ public final class VanillaSubServerBoundaryProbe {
 	private static final String SHARED = "net.minecraft.SharedConstants";
 
 	public static void main(String[] args) throws Exception {
-		if (args.length != 2) {
-			throw new IllegalArgumentException("Supply Loom's official 26.3 minecraft-client.jar and minecraft-server.jar");
+		if (args.length != 3) {
+			throw new IllegalArgumentException("Supply Loom's original 26.3 client and server JARs and the checked-in VanillaWorldPreparation.java");
 		}
 		Path client = trustedInput(Path.of(args[0]), CLIENT_SHA);
 		Path wrapper = trustedInput(Path.of(args[1]), SERVER_SHA);
@@ -28,7 +29,7 @@ public final class VanillaSubServerBoundaryProbe {
 		try (var bundle = new ZipFile(wrapper.toFile())) {
 			Path server = extract(bundle, "versions", scratch).getFirst();
 			List<Path> libraries = extract(bundle, "libraries", scratch);
-			verifyNamespaceAndObserveBootstrap(client, server, libraries, scratch);
+			verifyNamespaceAndObserveBootstrap(client, server, libraries, scratch, Path.of(args[2]));
 		} finally {
 			List<Path> paths;
 			try (var descendants = Files.walk(scratch)) {
@@ -38,11 +39,22 @@ public final class VanillaSubServerBoundaryProbe {
 		}
 	}
 
-	private static void verifyNamespaceAndObserveBootstrap(Path client, Path server, List<Path> libraries, Path scratch)
-		throws Exception {
+	private static void verifyNamespaceAndObserveBootstrap(
+		Path client, Path server, List<Path> libraries, Path scratch, Path preparationSource
+	) throws Exception {
+		List<Path> classpath = new ArrayList<>();
+		classpath.add(server);
+		classpath.addAll(libraries);
+		Path classes = Files.createDirectory(scratch.resolve("probe-classes"));
+		String classpathOption = String.join(java.io.File.pathSeparator, classpath.stream().map(Path::toString).toList());
+		if (ToolProvider.getSystemJavaCompiler().run(null, null, null, "-proc:none", "-classpath", classpathOption,
+			"-d", classes.toString(), preparationSource.toString()) != 0) {
+			throw new IllegalStateException("Could not compile the world preparation fixture");
+		}
 		List<URL> serverUrls = new ArrayList<>();
 		serverUrls.add(server.toUri().toURL());
 		for (Path library : libraries) serverUrls.add(library.toUri().toURL());
+		serverUrls.add(classes.toUri().toURL());
 		ClassLoader platform = ClassLoader.getPlatformClassLoader();
 		try (var clientLoader = new URLClassLoader(new URL[]{client.toUri().toURL()}, platform);
 			 var serverLoader = new URLClassLoader(serverUrls.toArray(URL[]::new), platform)) {
@@ -81,7 +93,10 @@ public final class VanillaSubServerBoundaryProbe {
 				throw new IllegalStateException("Pinned vanilla bootstrap behavior changed; recheck the host boundary");
 			}
 			oldOut.println("UNSUPPORTED: vanilla registry bootstrap replaced both JVM-global output streams.");
-			oldOut.println("No server entry point, world loading, listener, simulation, or transferred file was used.");
+			Class.forName("VanillaWorldPreparation", true, server).getMethod("verify", Path.class)
+				.invoke(null, scratch.resolve("fixture-config/server.properties"));
+			oldOut.println("PASS: built and closed a vanilla world stem with the expected three dimensions.");
+			oldOut.println("No server entry point, world instance, listener, simulation, or transferred file was used.");
 		} finally {
 			System.setOut(oldOut);
 			System.setErr(oldErr);
