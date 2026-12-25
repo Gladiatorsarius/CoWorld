@@ -233,7 +233,7 @@ jobs:
         working-directory: CoWorld
         run: |
           set -o pipefail
-          xvfb-run -a ./gradlew --console=plain remapJar runClientGameTest 2>&1 | tee listener-lifecycle.log
+          xvfb-run -a ./gradlew --console=plain clientClasses jar runClientGameTest 2>&1 | tee listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE graceful reconnect: old state retired, fresh transport and Accept' listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE configuration: bridge retired on still-open transport' listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE return to play: replacement listener, same transport, fresh Accept' listener-lifecycle.log
@@ -249,6 +249,7 @@ jobs:
           assert len(jars) == 1, jars
           with ZipFile(jars[0]) as jar:
               assert json.loads(jar.read('fabric.mod.json'))['id'] == 'coworld'
+              assert 'gladiatorsarius/coworld/client/sync/ClientSyncBridge.class' in jar.namelist()
               assert all('gladiatorsarius/coworld/validation/' not in path
                          and 'listener-validation' not in path for path in jar.namelist())
               assert b'coworld_listener_validation' not in jar.read('fabric.mod.json')
