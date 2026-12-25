@@ -10,7 +10,7 @@ Exchange stable server/world identities, exact Minecraft/loader/runtime versions
 
 ## 2. Runtime first
 
-Sync the complete `versions/` and `libraries/` folders and the exact server artifact selected by that runtime. Verify their bytes before use. These folders come before sub-server boot because they supply the intended server runtime and dependencies. Downloading them alone does not select or isolate them inside a running client; [bootstrap](client-server-bootstrap.md) must establish that environment before declaring it supported.
+Sync the complete `versions/` and `libraries/` folders and the exact server artifact selected by that runtime. Verify their bytes before use. These folders come before sub-server boot because they supply the intended server runtime and dependencies. Downloading them alone does not select or isolate them inside a running client; [bootstrap](client-server-bootstrap.md) must establish that environment before declaring it supported. A verified cache hit and an atomically published transfer record the same local file-admission receipt on their sync attempt. It identifies the accepted manifest and revision directory while its caller-supplied guard accepts the attempt and the attempt has not been detached. There is no live client-connection accessor. The receipt does not pin the files, prove compatibility or grant startup or ownership; the later bootstrap must check the live connection, then revalidate and pin the selected files before use.
 
 ## 3. Server setup
 

@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.sync;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
@@ -32,6 +33,23 @@ public final class SyncAttempt {
 		boolean stillCurrent(long generation);
 	}
 
+	/** Verified file-admission data only. This does not pin files or authorize startup or ownership. */
+	public static final class VerifiedRevision {
+		private final long generation;
+		private final SyncManifest manifest;
+		private final Path directory;
+
+		private VerifiedRevision(long generation, SyncManifest manifest, Path directory) {
+			this.generation = generation;
+			this.manifest = manifest;
+			this.directory = directory;
+		}
+
+		public long generation() { return generation; }
+		public SyncManifest manifest() { return manifest; }
+		public Path directory() { return directory; }
+	}
+
 	private final long generation;
 	private final UUID sessionId;
 	private final Path cacheRoot;
@@ -49,6 +67,8 @@ public final class SyncAttempt {
 	private final AtomicBoolean closed = new AtomicBoolean();
 	private ClientSyncReceiver receiver;
 	private volatile SyncManifest offered;
+	private volatile VerifiedRevision verified;
+	private volatile boolean detached;
 
 	public SyncAttempt(long generation, UUID sessionId, Path cacheRoot,
 					   java.util.function.Supplier<SyncAllowance> allowance,
@@ -85,6 +105,11 @@ public final class SyncAttempt {
 		return terminal.get();
 	}
 
+	/** This attempt's file-admission receipt while its caller-supplied guard still accepts it. */
+	public Optional<VerifiedRevision> verifiedRevision() {
+		return detached || !guard.stillCurrent(generation) ? Optional.empty() : Optional.ofNullable(verified);
+	}
+
 	/** Accepts the offered revision, or rejects it without touching disk. */
 	public void open(SyncManifest manifest) {
 		if (terminal.get() || closed.get() || !guard.stillCurrent(generation)) {
@@ -109,6 +134,8 @@ public final class SyncAttempt {
 
 	/** Retires before publication if it has not been claimed; the worker owns all cleanup. */
 	public void close() {
+		detached = true;
+		verified = null;
 		if (retire()) {
 			writes.control(this::discard);
 		}
@@ -153,12 +180,17 @@ public final class SyncAttempt {
 				}
 				receiver.onManifest(manifest);
 			}
-			if (cacheStatus == NO_CACHE_STATUS) {
+			if (!cached && cacheStatus == NO_CACHE_STATUS) {
 				return;
 			}
+			VerifiedRevision hit = cached
+				? new VerifiedRevision(generation, manifest, publisher.revisionPath(manifest.revisionId())) : null;
 			callbackExecutor.execute(() -> {
 				if (!closed.get() && guard.stillCurrent(generation)) {
-					cacheStatus.accept(new SyncCacheStatus(sessionId, manifest.revisionId(), cached));
+					if (cacheStatus != NO_CACHE_STATUS) {
+						cacheStatus.accept(new SyncCacheStatus(sessionId, manifest.revisionId(), cached));
+					}
+					if (hit != null && !detached) verified = hit;
 				}
 			});
 		} catch (SyncFailure failure) {
@@ -182,8 +214,11 @@ public final class SyncAttempt {
 			if (!active.isComplete()) {
 				return;
 			}
-			if (active.finishIf(() -> publication.compareAndSet(Publication.ACTIVE, Publication.COMMITTING)) != null) {
-				complete(SyncAdmissionResult.accept(sessionId, offeredRevisionId()));
+			Path published = active.finishIf(() -> publication.compareAndSet(Publication.ACTIVE, Publication.COMMITTING));
+			if (published != null) {
+				SyncManifest manifest = active.manifest();
+				complete(SyncAdmissionResult.accept(sessionId, manifest.revisionId()),
+					new VerifiedRevision(generation, manifest, published));
 			}
 		} catch (SyncFailure failure) {
 			complete(SyncAdmissionResult.reject(sessionId, offeredRevisionId(), failure.reason()));
@@ -194,6 +229,10 @@ public final class SyncAttempt {
 	}
 
 	private void complete(SyncAdmissionResult result) {
+		complete(result, null);
+	}
+
+	private void complete(SyncAdmissionResult result, VerifiedRevision admitted) {
 		if (resultSent) {
 			return;
 		}
@@ -204,6 +243,7 @@ public final class SyncAttempt {
 		callbackExecutor.execute(() -> {
 			if (guard.stillCurrent(generation)) {
 				transport.send(result);
+				if (admitted != null && !detached) verified = admitted;
 			}
 		});
 	}
