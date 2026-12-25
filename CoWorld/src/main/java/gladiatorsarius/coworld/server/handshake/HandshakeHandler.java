@@ -34,6 +34,7 @@ public final class HandshakeHandler {
 	private long currentServerTick;
 	private boolean sessionAccepted;
 	private UUID activeSession;
+	private long acceptedDiskAllowance;
 
 	public HandshakeHandler(CoWorldConfig config, SessionManager sessions,
 							ServerGamePacketListenerImpl listener, String schemaId, int schemaVersion) {
@@ -99,6 +100,7 @@ public final class HandshakeHandler {
 				return decline(Decline.INCOMPATIBLE_VERSIONS);
 			}
 		}
+		acceptedDiskAllowance = hello.diskAllowance();
 		requestedRadius = Math.min(hello.simulationDistance(), config.maxOwnershipRadius());
 		if (requestedRadius <= 0) return decline(Decline.OFFLOADING_DISABLED);
 		CoWorldLog.debug("[handshake] hello accepted player={} radius={} schema={}:{} protocol={}",
@@ -154,6 +156,10 @@ public final class HandshakeHandler {
 
 	public UUID activeSession() {
 		return activeSession;
+	}
+
+	public long acceptedDiskAllowance() {
+		return acceptedDiskAllowance;
 	}
 
 	private Decline decline(int reason) {

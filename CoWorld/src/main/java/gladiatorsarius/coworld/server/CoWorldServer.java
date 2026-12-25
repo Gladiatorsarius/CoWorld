@@ -17,6 +17,8 @@ import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
+import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
+import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 
 import java.util.Map;
@@ -27,6 +29,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 
 	private static final Map<ServerPlayer, HandshakeHandler> HANDSHAKES = new ConcurrentHashMap<>();
 	private static SessionManager sessions;
+	private static ServerSyncCoordinator sync;
 
 	@Override
 	public void onInitializeServer() {
@@ -35,6 +38,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		CoWorldLog.configure(config.logLevel());
 		SnapshotAdapter.load();
 		sessions = new SessionManager(config.maxSubServers());
+		sync = new ServerSyncCoordinator();
 		ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> {
 			HandshakeHandler handler = new HandshakeHandler(config, sessions, listener,
 				ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION);
@@ -44,9 +48,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
 			if (handler != null) handler.disconnect();
+			sync.disconnect(listener.player);
 		});
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			long tick = server.getTickCount();
+			sync.tick();
 			HANDSHAKES.forEach((player, handler) -> {
 				if (handler.state() == HandshakeHandler.State.NORMAL_PLAY) return;
 				handler.tick(tick);
@@ -55,6 +61,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (decline != null) sendHandshakeResult(player, null, decline);
 			});
 		});
+		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncCacheStatus.TYPE,
+			(payload, context) -> sync.onCacheStatus(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncAdmissionResult.TYPE,
+			(payload, context) -> sync.onResult(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.Hello.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.computeIfAbsent(context.player(),
 				player -> new HandshakeHandler(config, sessions, player.connection,
@@ -76,6 +86,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static void sendAccepted(ServerPlayer player, PacketSender sender, CoWorldPackets.Accept accept) {
 		CoWorldLog.info("[handshake] accepted player={} radius={}", player.getGameProfile().name(), accept.requestedRadius());
 		sendPayload(player, sender, accept);
+		if (player.level().getServer() != null) {
+			sync.start(player.level().getServer(), player, accept.sessionId(), accept.syncSpeedLimit());
+		}
 	}
 
 	private static void sendDeclined(ServerPlayer player, PacketSender sender, CoWorldPackets.Decline decline) {
