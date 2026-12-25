@@ -29,6 +29,7 @@ import gladiatorsarius.coworld.common.sync.ExecutionSnapshot;
 import gladiatorsarius.coworld.common.sync.ExecutionSource;
 import gladiatorsarius.coworld.common.sync.IdentityStore;
 import gladiatorsarius.coworld.common.sync.ManifestBuilder;
+import gladiatorsarius.coworld.common.sync.RuntimeArtifactSelection;
 import gladiatorsarius.coworld.common.sync.SelectedRoots;
 import gladiatorsarius.coworld.common.sync.SyncAdmission;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
@@ -346,13 +347,15 @@ public final class ServerSyncCoordinator {
 		return new SelectedRoots(roots, runtimeArtifact());
 	}
 
+	/**
+	 * The runtime artifact is proven by metadata: the loader's version must match the jar's own
+	 * manifest, and an ambiguous or missing match declines admission instead of guessing.
+	 */
 	private static Path runtimeArtifact() throws SyncFailure {
 		ModContainer minecraft = FabricLoader.getInstance().getModContainer(RUNTIME_MOD_ID)
 			.orElseThrow(() -> new IllegalStateException("minecraft mod container is unavailable"));
-		return minecraft.getOrigin().getPaths().stream()
-			.filter(Files::isRegularFile)
-			.findFirst()
-			.orElseThrow(() -> new IllegalStateException("selected server artifact is unavailable"));
+		String version = minecraft.getMetadata().getVersion().getFriendlyString();
+		return RuntimeArtifactSelection.select(minecraft.getOrigin().getPaths(), version);
 	}
 
 	private static String minecraftVersion() {
