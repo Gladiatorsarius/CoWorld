@@ -113,7 +113,9 @@ public final class ClientSyncBridge {
 		Path allCaches = FabricLoader.getInstance().getGameDir().resolve("coworld-cache");
 		long declared = acceptedAllowance;
 		try {
-			return new SyncAllowance(declared, Math.min(declared,
+			long usable = CacheUsage.usableBytes(allCaches);
+			long capacity = Math.min(declared, usable);
+			return new SyncAllowance(capacity, Math.min(capacity,
 				CacheUsage.committedBytes(allCaches)));
 		} catch (IOException exception) {
 			CoWorldLog.warn("[sync] cache usage unavailable, refusing the offer detail={}",

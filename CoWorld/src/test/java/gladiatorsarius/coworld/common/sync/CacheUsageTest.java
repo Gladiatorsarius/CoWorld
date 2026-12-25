@@ -11,10 +11,26 @@ import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CacheUsageTest {
 	@TempDir
 	Path temp;
+
+	@Test
+	void reportsUsableSpaceForTheCacheFilesystem() throws Exception {
+		Path cache = temp.resolve("coworld-cache").resolve("server").resolve("world");
+
+		assertTrue(CacheUsage.usableBytes(cache) > 0);
+		assertTrue(Files.isDirectory(cache));
+	}
+
+	@Test
+	void refusesARelativeCacheRootForTheSpaceCheck() {
+		assertThrows(IllegalArgumentException.class,
+			() -> CacheUsage.usableBytes(Path.of("relative-cache")));
+	}
 
 	@Test
 	void countsPublishedRevisionBytes() throws Exception {

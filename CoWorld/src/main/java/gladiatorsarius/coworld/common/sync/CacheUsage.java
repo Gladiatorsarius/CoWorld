@@ -37,6 +37,19 @@ public final class CacheUsage {
 	}
 
 	/**
+	 * Usable bytes on the filesystem that holds the cache, so an admission can be refused before a
+	 * revision that cannot fit starts writing. A missing cache root is created first, because the
+	 * check has to look at the filesystem the writes will land on.
+	 */
+	public static long usableBytes(Path cacheRoot) throws IOException {
+		if (cacheRoot == null || !cacheRoot.isAbsolute()) {
+			throw new IllegalArgumentException("cache root must be absolute");
+		}
+		Files.createDirectories(cacheRoot);
+		return Files.getFileStore(cacheRoot).getUsableSpace();
+	}
+
+	/**
 	 * A store counts only where the cache layout puts it: directly under the cache root, or under one
 	 * server UUID and world UUID pair. Staging counts because abandoned bytes still occupy disk.
 	 */
