@@ -18,11 +18,15 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[sync]` | `admission declined player={} reason={}` | The client refused the revision; no bytes were published there. |
 | `CoWorldServer` | `[sync]` | `admission unavailable player={} reason={}` | No manifest could be offered: identity, root or artifact problem. |
 | `CoWorldServer` | `[sync]` | `admission aborted player={} reason={}` | The transfer stopped fail-closed; nothing is admitted. |
-| `CoWorldServer` | `[sync]` | `admission result rejected player={} reason={}` | The client's admission result did not match the offered session or revision. |
-| `CoWorldClient` | `[sync]` | `execution files admitted` | The revision was verified and published into the isolated cache. |
-| `CoWorldClient` | `[sync]` | `part without a manifest` | A file part arrived with no admitted revision. |
-| `CoWorldClient` | `[sync]` | `admission failed reason={} detail={}` | The revision failed verification or staging; staging was discarded. |
-| `CoWorldClient` | `[sync]` | `staging cleanup failed detail={}` | Discarding the staging revision also failed; nothing was published. |
+| `CoWorldServer` | `[sync]` | `manifest queue is full player={}` | The manifest worker could not take the new session. |
+| `CoWorldServer` | `[sync]` | `read queue saturated; declining the session` | The read worker could not queue another batch, so admission stops. |
+| `CoWorldServer` | `[sync]` | `client accepted before the last part went out player={}` | The result is premature and cannot be accepted. |
+| `CoWorldServer` | `[sync]` | `result before the session prepared player={}` | No prepared admission can apply the result. |
+| `CoWorldClient` | `[sync]` | `repeated Accept for the same session; keeping the current attempt` | An Accept repeat does not replace or restart the attempt. |
+| `CoWorldClient` | `[sync]` | `manifest for an unaccepted session; refusing it` | The offered revision is not bound to the accepted session. |
+| `CoWorldClient` | `[sync]` | `manifest while an attempt is open; ignoring it` | A second offer cannot replace the attempt. |
+| `CoWorldClient` | `[sync]` | `part without an open attempt` | A file part arrived without an active offer. |
+| `CoWorldClient` | `[sync]` | `cache usage unavailable, refusing the offer detail={}` | Existing cache usage or usable space could not be established. |
 | `CoWorldCommon` | `[adapter]` | `manifest invalid reason={}` | Manifest failed validation; the adapter declines every unit. |
 | `CoWorldCommon` | `[adapter]` | `accessor mismatch site={} target={} member={}` | A required accessor target or member is missing or incompatible. |
 | `CoWorldCommon` | `[adapter]` | `declined unit={} reason={}` | Terminal adapter decline for a unit, with the fail-closed reason. |

@@ -11,11 +11,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -32,6 +30,7 @@ class SyncAttemptTest {
 	Path temp;
 
 	private final ExecutorService writes = Executors.newSingleThreadExecutor();
+	private final SyncAttempt.WriteQueue queue = new SyncAttempt.WriteQueue(writes, 256);
 	private final List<SyncAdmissionResult> results = new ArrayList<>();
 	private final boolean[] current = {true};
 
@@ -109,8 +108,8 @@ class SyncAttemptTest {
 
 	@Test
 	void fullQueueEndsTheAttemptWithOneRejection() throws Exception {
-		ExecutorService bounded = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-			new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.AbortPolicy());
+		ExecutorService bounded = Executors.newSingleThreadExecutor();
+		SyncAttempt.WriteQueue limited = new SyncAttempt.WriteQueue(bounded, 1);
 		CountDownLatch blocked = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
 		try {
@@ -123,13 +122,15 @@ class SyncAttemptTest {
 				}
 			});
 			assertTrue(blocked.await(5, TimeUnit.SECONDS));
-			bounded.execute(() -> { });
+			assertTrue(limited.submit(() -> { }));
 			SyncManifest manifest = manifest();
 			SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
 				() -> new SyncAllowance(10_000), value -> current[0], results::add,
-				bounded, Runnable::run);
+				limited, Runnable::run);
 
 			attempt.open(manifest);
+			release.countDown();
+			bounded.submit(() -> { }).get(5, TimeUnit.SECONDS);
 
 			assertEquals(1, results.size());
 			assertFalse(results.getFirst().accepted());
@@ -160,7 +161,7 @@ class SyncAttemptTest {
 			admission.begin(manifest);
 			SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
 				() -> new SyncAllowance(10_000), value -> current[0], results::add,
-				held, Runnable::run);
+				new SyncAttempt.WriteQueue(held, 256), Runnable::run);
 
 			attempt.open(manifest);
 			SyncFilePart part;
@@ -180,12 +181,18 @@ class SyncAttemptTest {
 	}
 
 	@Test
-	void closeOnAFullQueueStillDeletesStaging() throws Exception {
-		ExecutorService bounded = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-			new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.AbortPolicy());
+	void retirementLeavesStagingForTheWorkerEvenWhenItsQueueIsFull() throws Exception {
+		ExecutorService bounded = Executors.newSingleThreadExecutor();
+		SyncAttempt.WriteQueue limited = new SyncAttempt.WriteQueue(bounded, 1);
 		CountDownLatch blocked = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
 		try {
+			SyncManifest manifest = manifest();
+			SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
+				() -> new SyncAllowance(10_000), value -> current[0], results::add,
+				limited, Runnable::run);
+			Path staging = new CachePublisher(cache()).stagingPath(manifest.revisionId());
+			attempt.open(manifest);
 			bounded.execute(() -> {
 				blocked.countDown();
 				try {
@@ -195,27 +202,52 @@ class SyncAttemptTest {
 				}
 			});
 			assertTrue(blocked.await(5, TimeUnit.SECONDS));
-			bounded.execute(() -> { });
-			SyncManifest manifest = manifest();
-			SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
-				() -> new SyncAllowance(10_000), value -> current[0], results::add,
-				bounded, Runnable::run);
+			assertTrue(limited.submit(() -> { }));
+			assertTrue(Files.isDirectory(staging));
 
-			attempt.open(manifest);
 			attempt.close();
-			release.countDown();
-			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-			while (results.isEmpty() && System.nanoTime() < deadline) {
-				Thread.sleep(10);
-			}
 
-			assertEquals(1, results.size());
-			assertFalse(results.getFirst().accepted());
-			assertFalse(Files.exists(new CachePublisher(cache()).stagingPath(manifest.revisionId())));
+			assertTrue(Files.isDirectory(staging), "retiring thread must not touch staging");
+			release.countDown();
+			bounded.shutdown();
+			assertTrue(bounded.awaitTermination(5, TimeUnit.SECONDS));
+			assertTrue(results.isEmpty());
+			assertFalse(Files.exists(staging));
 		} finally {
 			release.countDown();
 			bounded.shutdownNow();
 		}
+	}
+
+	@Test
+	void rejectingAPartCleansUpTheOpenChannelStagingAndReservation() throws Exception {
+		List<Runnable> pending = new ArrayList<>();
+		SyncAttempt.WriteQueue limited = new SyncAttempt.WriteQueue(pending::add, 1);
+		SyncManifest manifest = manifest();
+		SyncAllowance allowance = new SyncAllowance(10_000);
+		SyncAdmission sender = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots()), 1);
+		sender.begin(manifest);
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> allowance,
+			value -> current[0], results::add, limited, Runnable::run);
+		attempt.open(manifest);
+		pending.removeFirst().run();
+		attempt.part(sender.nextPart());
+		pending.removeFirst().run();
+		Path staging = new CachePublisher(cache()).stagingPath(manifest.revisionId());
+		assertTrue(Files.isDirectory(staging));
+		assertTrue(allowance.reserved() > 0);
+		assertTrue(limited.submit(() -> { }));
+
+		attempt.part(sender.nextPart());
+
+		assertTrue(Files.isDirectory(staging));
+		assertTrue(results.isEmpty());
+		pending.removeFirst().run();
+		pending.removeFirst().run();
+		assertEquals(0L, allowance.reserved());
+		assertFalse(Files.exists(staging));
+		assertEquals(1, results.size());
+		assertEquals(SyncPackets.REJECT_WRITE_FAILURE, results.getFirst().reason());
 	}
 
 	@Test
@@ -233,7 +265,7 @@ class SyncAttemptTest {
 				}
 				return new SyncAllowance(10_000);
 			},
-			value -> current[0], results::add, writes, Runnable::run);
+			value -> current[0], results::add, queue, Runnable::run);
 
 		attempt.open(manifest);
 		assertTrue(inWrite.await(5, TimeUnit.SECONDS));
@@ -256,7 +288,7 @@ class SyncAttemptTest {
 		List<Runnable> held = new ArrayList<>();
 		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
 			() -> new SyncAllowance(10_000), value -> current[0], results::add,
-			writes, held::add);
+			queue, held::add);
 
 		attempt.open(manifest);
 		SyncFilePart wrong = new SyncFilePart(manifest.sessionId(), manifest.revisionId(), 0, 0,
@@ -276,7 +308,7 @@ class SyncAttemptTest {
 		SyncManifest manifest = manifest();
 		SyncAttempt attempt = new SyncAttempt(1L, UUID.randomUUID(), cache(),
 			() -> new SyncAllowance(10_000), value -> current[0], results::add,
-			writes, Runnable::run);
+			queue, Runnable::run);
 
 		attempt.open(manifest);
 		drain();
@@ -289,7 +321,7 @@ class SyncAttemptTest {
 	private SyncAttempt attempt(SyncManifest manifest, long generation, boolean isCurrent) {
 		current[0] = isCurrent;
 		return new SyncAttempt(generation, manifest.sessionId(), cache(),
-			() -> new SyncAllowance(10_000), value -> current[0], results::add, writes, Runnable::run);
+			() -> new SyncAllowance(10_000), value -> current[0], results::add, queue, Runnable::run);
 	}
 
 	private SyncFilePart firstPart(SyncManifest manifest) {

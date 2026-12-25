@@ -4,7 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -40,30 +40,28 @@ public final class SyncAttempt {
 	private final Transport transport;
 	private final Consumer<SyncCacheStatus> cacheStatus;
 	private static final Consumer<SyncCacheStatus> NO_CACHE_STATUS = status -> { };
-	private final Executor writeExecutor;
+	private final WriteQueue writes;
 	private final Executor callbackExecutor;
 	private final AtomicBoolean terminal = new AtomicBoolean();
-	private final AtomicBoolean resultSent = new AtomicBoolean();
+	private boolean resultSent;
 	private enum Publication { ACTIVE, RETIRED, COMMITTING }
 	private final AtomicReference<Publication> publication = new AtomicReference<>(Publication.ACTIVE);
 	private final AtomicBoolean closed = new AtomicBoolean();
-	private final AtomicBoolean rejected = new AtomicBoolean();
-	private final java.util.concurrent.atomic.AtomicInteger inFlight = new java.util.concurrent.atomic.AtomicInteger();
-	private volatile ClientSyncReceiver receiver;
+	private ClientSyncReceiver receiver;
 	private volatile SyncManifest offered;
 
 	public SyncAttempt(long generation, UUID sessionId, Path cacheRoot,
 					   java.util.function.Supplier<SyncAllowance> allowance,
-					   Guard guard, Transport transport, Executor writeExecutor,
+					   Guard guard, Transport transport, WriteQueue writes,
 					   Executor callbackExecutor) {
 		this(generation, sessionId, cacheRoot, allowance, guard, transport, NO_CACHE_STATUS,
-			writeExecutor, callbackExecutor);
+			writes, callbackExecutor);
 	}
 
 	public SyncAttempt(long generation, UUID sessionId, Path cacheRoot,
 					   java.util.function.Supplier<SyncAllowance> allowance,
 					   Guard guard, Transport transport, Consumer<SyncCacheStatus> cacheStatus,
-					   Executor writeExecutor, Executor callbackExecutor) {
+					   WriteQueue writes, Executor callbackExecutor) {
 		this.generation = generation;
 		this.sessionId = sessionId;
 		this.cacheRoot = cacheRoot;
@@ -71,7 +69,7 @@ public final class SyncAttempt {
 		this.guard = guard;
 		this.transport = transport;
 		this.cacheStatus = cacheStatus;
-		this.writeExecutor = writeExecutor;
+		this.writes = writes;
 		this.callbackExecutor = callbackExecutor;
 	}
 
@@ -93,8 +91,8 @@ public final class SyncAttempt {
 			return;
 		}
 		if (!manifest.sessionId().equals(sessionId)) {
-			complete(SyncAdmissionResult.reject(sessionId, manifest.revisionId(),
-				SyncPackets.REJECT_PROTOCOL_VIOLATION));
+			writes.control(() -> complete(SyncAdmissionResult.reject(sessionId, manifest.revisionId(),
+				SyncPackets.REJECT_PROTOCOL_VIOLATION)));
 			return;
 		}
 		offered = manifest;
@@ -109,61 +107,23 @@ public final class SyncAttempt {
 		submit(() -> partOnWriteThread(part));
 	}
 
-	/**
-	 * Retires the attempt. Cleanup runs on the write thread when the last in-flight write finishes,
-	 * or immediately when nothing is in flight, so it can never race a write or a publish.
-	 */
+	/** Retires before publication if it has not been claimed; the worker owns all cleanup. */
 	public void close() {
-		requestCleanup();
+		if (retire()) {
+			writes.control(this::discard);
+		}
 	}
 
-	private void requestCleanup() {
+	private boolean retire() {
 		publication.compareAndSet(Publication.ACTIVE, Publication.RETIRED);
-		closed.set(true);
-		if (inFlight.get() == 0) {
-			discard();
-		}
+		return closed.compareAndSet(false, true);
 	}
 
 	private void submit(Runnable task) {
-		inFlight.incrementAndGet();
-		try {
-			writeExecutor.execute(() -> {
-				try {
-					task.run();
-				} finally {
-					inFlight.decrementAndGet();
-					settle();
-				}
-			});
-		} catch (RejectedExecutionException exception) {
-			inFlight.decrementAndGet();
-			rejected.set(true);
-			requestCleanup();
-			settle();
-		}
-	}
-
-	/**
-	 * Runs when a write task ends or the queue refuses one. An in-flight publish always wins over a
-	 * refused submission, so the result is only decided once nothing is writing.
-	 */
-	private void settle() {
-		if (inFlight.get() != 0) {
-			return;
-		}
-		if (rejected.get() && resultSent.compareAndSet(false, true)) {
-			terminal.set(true);
-			closed.set(true);
-			callbackExecutor.execute(() -> {
-				if (guard.stillCurrent(generation)) {
-					transport.send(SyncAdmissionResult.reject(sessionId, offeredRevisionId(),
-						SyncPackets.REJECT_WRITE_FAILURE));
-				}
-			});
-		}
-		if (closed.get()) {
-			discard();
+		if (!writes.submit(task) && retire()) {
+			// A publish that already claimed the commit point runs before this queued refusal.
+			writes.control(() -> complete(SyncAdmissionResult.reject(sessionId, offeredRevisionId(),
+				SyncPackets.REJECT_WRITE_FAILURE)));
 		}
 	}
 
@@ -216,11 +176,9 @@ public final class SyncAttempt {
 			if (!active.isComplete()) {
 				return;
 			}
-			if (!publication.compareAndSet(Publication.ACTIVE, Publication.COMMITTING)) {
-				return;
+			if (active.finishIf(() -> publication.compareAndSet(Publication.ACTIVE, Publication.COMMITTING)) != null) {
+				complete(SyncAdmissionResult.accept(sessionId, offeredRevisionId()));
 			}
-			active.finish();
-			complete(SyncAdmissionResult.accept(sessionId, offeredRevisionId()));
 		} catch (SyncFailure failure) {
 			complete(SyncAdmissionResult.reject(sessionId, offeredRevisionId(), failure.reason()));
 		} catch (IOException exception) {
@@ -230,11 +188,13 @@ public final class SyncAttempt {
 	}
 
 	private void complete(SyncAdmissionResult result) {
-		if (!resultSent.compareAndSet(false, true)) {
+		if (resultSent) {
 			return;
 		}
+		resultSent = true;
 		terminal.set(true);
-		requestCleanup();
+		retire();
+		discard();
 		callbackExecutor.execute(() -> {
 			if (guard.stillCurrent(generation)) {
 				transport.send(result);
@@ -242,7 +202,7 @@ public final class SyncAttempt {
 		});
 	}
 
-	private synchronized void discard() {
+	private void discard() {
 		ClientSyncReceiver active = receiver;
 		receiver = null;
 		if (active == null) {
@@ -255,4 +215,35 @@ public final class SyncAttempt {
 			terminal.set(true);
 		}
 	}
+
+	/** One FIFO worker shared across connections. Only pending payload jobs use the bounded quota. */
+	public static final class WriteQueue {
+		private final Executor worker;
+		private final Semaphore pending;
+
+		/** The serial executor is kept accepting for the life of the bridge. */
+		public WriteQueue(Executor worker, int maxPending) {
+			if (maxPending < 1) {
+				throw new IllegalArgumentException("maximum pending writes must be positive");
+			}
+			this.worker = worker;
+			this.pending = new Semaphore(maxPending);
+		}
+
+		boolean submit(Runnable task) {
+			if (!pending.tryAcquire()) {
+				return false;
+			}
+			worker.execute(() -> {
+				pending.release();
+				task.run();
+			});
+			return true;
+		}
+
+		private void control(Runnable task) {
+			worker.execute(task);
+		}
+	}
+
 }

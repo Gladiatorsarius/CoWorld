@@ -17,6 +17,7 @@ import java.util.HexFormat;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
@@ -111,6 +112,12 @@ public final class CachePublisher {
 
 	public Path publish(byte[] revisionId, List<ManifestEntry> manifest, RuntimeArtifact artifact)
 		throws IOException, SyncFailure {
+		return publishIf(revisionId, manifest, artifact, () -> true);
+	}
+
+	/** Returns null if the caller retired the verified staging before the publication point. */
+	Path publishIf(byte[] revisionId, List<ManifestEntry> manifest, RuntimeArtifact artifact,
+				   BooleanSupplier claimPublication) throws IOException, SyncFailure {
 		Path staging = stagingPath(revisionId);
 		Path target = revisionPath(revisionId);
 		if (!Files.isDirectory(staging, LinkOption.NOFOLLOW_LINKS)) {
@@ -125,8 +132,14 @@ public final class CachePublisher {
 			}
 			verifyEntryFiles(target, manifest, artifact);
 			verifyNoExtras(target, manifest, artifact);
+			if (!claimPublication.getAsBoolean()) {
+				return null;
+			}
 			deleteTree(staging);
 			return target;
+		}
+		if (!claimPublication.getAsBoolean()) {
+			return null;
 		}
 		try {
 			Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);

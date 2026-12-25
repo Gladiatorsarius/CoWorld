@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.function.BooleanSupplier;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
@@ -88,16 +89,22 @@ public final class ClientSyncReceiver {
 	}
 
 	public Path finish() throws IOException, SyncFailure {
+		return finishIf(() -> true);
+	}
+
+	Path finishIf(BooleanSupplier claimPublication) throws IOException, SyncFailure {
 		if (manifest == null) {
 			throw SyncFailure.protocolViolation("no admitted revision");
 		}
 		if (nextEntry != order.length) {
 			throw SyncFailure.protocolViolation("revision is incomplete");
 		}
-		Path published = publisher.publish(manifest.revisionId(), manifest.manifest(),
-			manifest.runtimeArtifact());
-		allowance.commit(reservedBytes);
-		reservedBytes = 0;
+		Path published = publisher.publishIf(manifest.revisionId(), manifest.manifest(),
+			manifest.runtimeArtifact(), claimPublication);
+		if (published != null) {
+			allowance.commit(reservedBytes);
+			reservedBytes = 0;
+		}
 		return published;
 	}
 

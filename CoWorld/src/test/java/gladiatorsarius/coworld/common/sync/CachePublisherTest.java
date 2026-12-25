@@ -15,6 +15,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -39,6 +40,42 @@ class CachePublisherTest {
 		assertEquals("aaa", Files.readString(published.resolve("mods/a.jar")));
 		assertEquals("artifact", Files.readString(published.resolve("runtime/server.jar")));
 		assertFalse(Files.exists(publisher.stagingPath(REVISION)));
+	}
+
+	@Test
+	void retirementAtTheCommitPointPreventsPublication() throws Exception {
+		CachePublisher publisher = publisher();
+		ManifestEntry entry = entry(1, "a.jar", "aaa");
+		RuntimeArtifact artifact = artifact("server.jar", "artifact");
+		publisher.beginRevision(REVISION);
+		write(publisher, entry, "aaa");
+		write(publisher, artifact, "artifact");
+
+		Path published = publisher.publishIf(REVISION, List.of(entry), artifact, () -> {
+			assertTrue(Files.isDirectory(publisher.stagingPath(REVISION)));
+			assertFalse(Files.exists(publisher.revisionPath(REVISION)));
+			return false;
+		});
+
+		assertNull(published);
+		assertFalse(Files.exists(publisher.revisionPath(REVISION)));
+	}
+
+	@Test
+	void verifiesStagingBeforeClaimingPublication() throws Exception {
+		CachePublisher publisher = publisher();
+		ManifestEntry entry = entry(1, "a.jar", "aaa");
+		RuntimeArtifact artifact = artifact("server.jar", "artifact");
+		publisher.beginRevision(REVISION);
+		write(publisher, entry, "bbb");
+		write(publisher, artifact, "artifact");
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> publisher.publishIf(REVISION, List.of(entry), artifact, () -> {
+				throw new AssertionError("unverified staging must not claim publication");
+			}));
+
+		assertEquals(SyncPackets.REJECT_HASH_MISMATCH, failure.reason());
 	}
 
 	@Test

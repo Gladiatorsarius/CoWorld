@@ -3,10 +3,7 @@ package gladiatorsarius.coworld.client.sync;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.UUID;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executors;
 
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -30,12 +27,12 @@ import net.minecraft.client.Minecraft;
 public final class ClientSyncBridge {
 	private static final int PENDING_PARTS = 256;
 
-	private final ExecutorService writeExecutor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-		new ArrayBlockingQueue<>(PENDING_PARTS), task -> {
+	private final SyncAttempt.WriteQueue writes = new SyncAttempt.WriteQueue(
+		Executors.newSingleThreadExecutor(task -> {
 			Thread thread = new Thread(task, "coworld-sync-io");
 			thread.setDaemon(true);
 			return thread;
-		}, new ThreadPoolExecutor.AbortPolicy());
+		}), PENDING_PARTS);
 
 	private volatile SyncAttempt attempt;
 	private UUID acceptedSession;
@@ -100,7 +97,7 @@ public final class ClientSyncBridge {
 			},
 			ClientPlayNetworking::send,
 			ClientPlayNetworking::send,
-			writeExecutor,
+			writes,
 			task -> Minecraft.getInstance().execute(task));
 		lastProgress = System.nanoTime();
 		attempt = created;
