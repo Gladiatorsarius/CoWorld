@@ -11,6 +11,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import gladiatorsarius.coworld.common.sync.CachePublisher;
+import gladiatorsarius.coworld.common.sync.CacheUsage;
 import gladiatorsarius.coworld.common.sync.ClientSyncReceiver;
 import gladiatorsarius.coworld.common.sync.SyncAllowance;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
@@ -20,9 +21,12 @@ import net.minecraft.client.Minecraft;
 
 /**
  * Receives the execution-file revision into an isolated per-server cache. It only stages, verifies
- * and publishes files; it never loads them or starts an integrated server.
+ * and publishes files; it never loads them or starts an integrated server. Everything it accepts is
+ * bound to the session the handshake accepted on this connection.
  */
 public final class ClientSyncBridge {
+	private UUID acceptedSession;
+	private SyncAllowance allowance;
 	private ClientSyncReceiver receiver;
 
 	public void register() {
@@ -32,14 +36,49 @@ public final class ClientSyncBridge {
 			context.client().execute(() -> onPart(payload)));
 	}
 
+	/** Records the session the handshake accepted; only that session may offer a revision. */
+	public void accept(UUID sessionId) {
+		acceptedSession = sessionId;
+		receiver = null;
+	}
+
+	/** Drops any staged revision when the connection ends. */
+	public void disconnect() {
+		if (receiver != null) {
+			try {
+				receiver.abort();
+			} catch (IOException exception) {
+				CoWorldLog.warn("[sync] staging cleanup failed detail={}", exception.getMessage());
+			}
+		}
+		receiver = null;
+		acceptedSession = null;
+		allowance = null;
+	}
+
 	private void onManifest(SyncManifest manifest) {
+		if (acceptedSession == null || !acceptedSession.equals(manifest.sessionId())) {
+			CoWorldLog.warn("[sync] manifest for an unaccepted session; refusing it");
+			ClientPlayNetworking.send(SyncAdmissionResult.reject(manifest.sessionId(),
+				manifest.revisionId(), SyncPackets.REJECT_PROTOCOL_VIOLATION));
+			return;
+		}
+		if (receiver != null) {
+			CoWorldLog.warn("[sync] manifest while a revision is in flight; ignoring it");
+			return;
+		}
 		try {
-			ClientSettings settings = ClientSettings.load(
-				Minecraft.getInstance().options.simulationDistance().get());
 			Path cacheRoot = FabricLoader.getInstance().getGameDir().resolve("coworld-cache")
 				.resolve(manifest.serverUuid().toString()).resolve(manifest.worldUuid().toString());
-			receiver = new ClientSyncReceiver(new CachePublisher(cacheRoot),
-				new SyncAllowance(settings.diskAllowance()));
+			CachePublisher publisher = new CachePublisher(cacheRoot);
+			if (allowance == null) {
+				ClientSettings settings = ClientSettings.load(
+					Minecraft.getInstance().options.simulationDistance().get());
+				Path allCaches = FabricLoader.getInstance().getGameDir().resolve("coworld-cache");
+				allowance = new SyncAllowance(settings.diskAllowance(),
+					Math.min(settings.diskAllowance(), CacheUsage.committedBytes(allCaches)));
+			}
+			receiver = new ClientSyncReceiver(publisher, allowance);
 			receiver.onManifest(manifest);
 			CoWorldLog.debug("[sync] manifest received session={} entries={}",
 				manifest.sessionId(), manifest.manifest().size());

@@ -317,9 +317,14 @@ public final class SyncPackets {
 		}
 	}
 
+	/** Enforces one canonical order and rejects duplicate or platform-colliding paths in one pass. */
 	static void requireCanonicalOrder(List<ManifestEntry> manifest) {
 		ManifestEntry previous = null;
+		java.util.HashSet<String> aliases = new java.util.HashSet<>();
 		for (ManifestEntry entry : manifest) {
+			if (!aliases.add(entry.rootKind() + ":" + CoWorldPackets.platformAliasKey(entry.path()))) {
+				throw new IllegalArgumentException("duplicate or platform-colliding manifest path");
+			}
 			if (previous != null) {
 				int comparedRoot = Integer.compare(previous.rootKind(), entry.rootKind());
 				if (comparedRoot > 0 || (comparedRoot == 0

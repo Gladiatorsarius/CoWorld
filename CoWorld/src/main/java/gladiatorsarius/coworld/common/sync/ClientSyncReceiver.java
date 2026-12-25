@@ -48,6 +48,7 @@ public final class ClientSyncReceiver {
 		entryCount = incoming.manifest().size() + 1;
 		nextEntry = 0;
 		nextOffset = 0;
+		advanceEmptyEntries();
 	}
 
 	public void onPart(SyncFilePart part) throws IOException, SyncFailure {
@@ -72,6 +73,7 @@ public final class ClientSyncReceiver {
 			closeChannel();
 			nextEntry++;
 			nextOffset = 0;
+			advanceEmptyEntries();
 		}
 	}
 
@@ -105,6 +107,17 @@ public final class ClientSyncReceiver {
 
 	public SyncManifest manifest() {
 		return manifest;
+	}
+
+	private void advanceEmptyEntries() throws IOException, SyncFailure {
+		while (nextEntry < entryCount && lengthOf(nextEntry) == 0) {
+			Path path = pathOf(nextEntry);
+			Files.createDirectories(path.getParent());
+			Files.write(path, new byte[0], StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+			verify(nextEntry);
+			nextEntry++;
+			nextOffset = 0;
+		}
 	}
 
 	private long lengthOf(int entryIndex) {

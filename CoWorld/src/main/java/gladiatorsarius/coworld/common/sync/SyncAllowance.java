@@ -10,10 +10,15 @@ public final class SyncAllowance {
 	private long committed;
 
 	public SyncAllowance(long capacity) {
-		if (capacity < 0) {
-			throw new IllegalArgumentException("negative allowance");
+		this(capacity, 0);
+	}
+
+	public SyncAllowance(long capacity, long committed) {
+		if (capacity < 0 || committed < 0 || committed > capacity) {
+			throw new IllegalArgumentException("invalid allowance");
 		}
 		this.capacity = capacity;
+		this.committed = committed;
 	}
 
 	public synchronized void reserve(long bytes) throws SyncFailure {

@@ -54,6 +54,28 @@ class ClientSyncReceiverTest {
 	}
 
 	@Test
+	void publishesZeroLengthFiles() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
+		Fixtures.write(roots.root(1).base(), "empty.jar", "");
+		Fixtures.write(roots.root(1).base(), "a.jar", "aaa");
+		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
+		ClientSyncReceiver receiver = new ClientSyncReceiver(publisher(), new SyncAllowance(10_000));
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots),
+			new TokenBucket(0, System::nanoTime));
+
+		receiver.onManifest(manifest);
+		admission.begin(manifest);
+		SyncFilePart part;
+		while ((part = admission.nextPart()) != null) {
+			receiver.onPart(part);
+		}
+		Path published = receiver.finish();
+
+		assertEquals(0, Files.size(published.resolve("mods/empty.jar")));
+		assertEquals("aaa", Files.readString(published.resolve("mods/a.jar")));
+	}
+
+	@Test
 	void rejectsManifestThatDoesNotFitTheAllowance() throws Exception {
 		SyncManifest manifest = smallManifest();
 		ClientSyncReceiver receiver = new ClientSyncReceiver(publisher(), new SyncAllowance(1));

@@ -107,11 +107,25 @@ class SyncAdmissionTest {
 	void recordsAcceptance() throws Exception {
 		Fixture fixture = fixture();
 		fixture.admission().begin(fixture.manifest());
+		while (fixture.admission().nextPart() != null) {
+			// send the whole revision before the client can admit it
+		}
 
 		fixture.admission().onResult(SyncAdmissionResult.accept(fixture.manifest().sessionId(),
 			fixture.manifest().revisionId()));
 
 		assertEquals(SyncAdmission.Phase.ADMITTED, fixture.admission().phase());
+	}
+
+	@Test
+	void rejectsAcceptanceBeforeTheRevisionIsSent() throws Exception {
+		Fixture fixture = fixture();
+		fixture.admission().begin(fixture.manifest());
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> fixture.admission()
+			.onResult(SyncAdmissionResult.accept(fixture.manifest().sessionId(),
+				fixture.manifest().revisionId())));
+		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, failure.reason());
 	}
 
 	@Test

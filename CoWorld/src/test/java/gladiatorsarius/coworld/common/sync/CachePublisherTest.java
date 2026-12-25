@@ -123,6 +123,41 @@ class CachePublisherTest {
 	}
 
 	@Test
+	void rejectsDamagedExistingRevision() throws Exception {
+		CachePublisher publisher = publisher();
+		ManifestEntry entry = entry(1, "a.jar", "aaa");
+		RuntimeArtifact artifact = artifact("server.jar", "artifact");
+		publisher.beginRevision(REVISION);
+		write(publisher, entry, "aaa");
+		write(publisher, artifact, "artifact");
+		Path published = publisher.publish(REVISION, List.of(entry), artifact);
+		Files.writeString(published.resolve("mods/a.jar"), "bbb");
+		publisher.beginRevision(REVISION);
+		write(publisher, entry, "aaa");
+		write(publisher, artifact, "artifact");
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> publisher.publish(REVISION, List.of(entry), artifact));
+		assertEquals(SyncPackets.REJECT_HASH_MISMATCH, failure.reason());
+	}
+
+	@Test
+	void rejectsSymlinkInsideStaging() throws Exception {
+		CachePublisher publisher = publisher();
+		ManifestEntry entry = entry(1, "a.jar", "aaa");
+		RuntimeArtifact artifact = artifact("server.jar", "artifact");
+		publisher.beginRevision(REVISION);
+		write(publisher, entry, "aaa");
+		write(publisher, artifact, "artifact");
+		Files.createSymbolicLink(publisher.stagingPath(REVISION).resolve("extra-link"),
+			publisher.stagingPath(REVISION).resolve("mods/a.jar"));
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> publisher.publish(REVISION, List.of(entry), artifact));
+		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, failure.reason());
+	}
+
+	@Test
 	void rejectsRelativeCacheRoot() {
 		assertThrows(IllegalArgumentException.class, () -> new CachePublisher(Path.of("relative")));
 	}

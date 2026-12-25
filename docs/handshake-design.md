@@ -6,7 +6,7 @@
 *   **Implementation note:** the Hello/Accept/Decline handshake below is unchanged, but the
     statements that Accept ends the exchange and that nothing follows it now describe only the
     handshake itself. An accepted session is followed by the execution-file admission exchange
-    (`coworld:sync_manifest`, `coworld:sync_file_part`, `coworld:sync_admission`) documented in
+    (`coworld:sync_manifest`, `coworld:sync_part`, `coworld:sync_admission`) documented in
     [handshake.md](handshake.md#execution-file-admission). That exchange still transfers no world
     or player data, starts no sub-server and grants no ownership.
 

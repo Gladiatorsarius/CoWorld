@@ -71,17 +71,23 @@ public final class CachePublisher {
 	}
 
 	public Path entryPath(byte[] revisionId, ManifestEntry entry) throws SyncFailure {
-		Path staging = stagingPath(revisionId);
-		Path resolved = staging.resolve(ExecutionRoot.name(entry.rootKind()));
-		for (String segment : entry.path().split("/")) {
-			resolved = resolved.resolve(segment);
-		}
-		return requireInside(staging, resolved);
+		return entryPathUnder(stagingPath(revisionId), entry);
 	}
 
 	public Path artifactPath(byte[] revisionId, RuntimeArtifact artifact) throws SyncFailure {
-		Path staging = stagingPath(revisionId);
-		return requireInside(staging, staging.resolve(RUNTIME).resolve(artifact.name()));
+		return artifactPathUnder(stagingPath(revisionId), artifact);
+	}
+
+	static Path entryPathUnder(Path base, ManifestEntry entry) throws SyncFailure {
+		Path resolved = base.resolve(ExecutionRoot.name(entry.rootKind()));
+		for (String segment : entry.path().split("/")) {
+			resolved = resolved.resolve(segment);
+		}
+		return requireInside(base, resolved);
+	}
+
+	static Path artifactPathUnder(Path base, RuntimeArtifact artifact) throws SyncFailure {
+		return requireInside(base, base.resolve(RUNTIME).resolve(artifact.name()));
 	}
 
 	public Path publish(byte[] revisionId, List<ManifestEntry> manifest, RuntimeArtifact artifact)
@@ -91,10 +97,15 @@ public final class CachePublisher {
 		if (!Files.isDirectory(staging, LinkOption.NOFOLLOW_LINKS)) {
 			throw SyncFailure.protocolViolation("no staging revision to publish");
 		}
-		verifyEntryFiles(staging, revisionId, manifest, artifact);
-		verifyNoExtras(staging, revisionId, manifest, artifact);
+		verifyEntryFiles(staging, manifest, artifact);
+		verifyNoExtras(staging, manifest, artifact);
 		Files.createDirectories(revisionsRoot());
 		if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+			if (!Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+				throw SyncFailure.writeFailure("published revision path is not a directory", null);
+			}
+			verifyEntryFiles(target, manifest, artifact);
+			verifyNoExtras(target, manifest, artifact);
 			deleteTree(staging);
 			return target;
 		}
@@ -118,16 +129,22 @@ public final class CachePublisher {
 		if (!normalized.startsWith(root)) {
 			throw SyncFailure.protocolViolation("entry path escapes the cache revision");
 		}
+		Path current = root;
+		for (Path segment : root.relativize(normalized)) {
+			current = current.resolve(segment);
+			if (Files.isSymbolicLink(current)) {
+				throw SyncFailure.protocolViolation("symlink in the cache revision path");
+			}
+		}
 		return normalized;
 	}
 
-	private void verifyEntryFiles(Path staging, byte[] revisionId, List<ManifestEntry> manifest,
-										 RuntimeArtifact artifact) throws IOException, SyncFailure {
+	private static void verifyEntryFiles(Path base, List<ManifestEntry> manifest,
+										RuntimeArtifact artifact) throws IOException, SyncFailure {
 		for (ManifestEntry entry : manifest) {
-			Path path = entryPath(revisionId, entry);
-			verifyFile(path, entry.storedLength(), entry.sha256());
+			verifyFile(entryPathUnder(base, entry), entry.storedLength(), entry.sha256());
 		}
-		verifyFile(artifactPath(revisionId, artifact), artifact.storedLength(), artifact.sha256());
+		verifyFile(artifactPathUnder(base, artifact), artifact.storedLength(), artifact.sha256());
 	}
 
 	private static void verifyFile(Path path, long length, byte[] hash) throws IOException, SyncFailure {
@@ -142,20 +159,18 @@ public final class CachePublisher {
 		}
 	}
 
-	private void verifyNoExtras(Path staging, byte[] revisionId, List<ManifestEntry> manifest,
+	private static void verifyNoExtras(Path base, List<ManifestEntry> manifest,
 									   RuntimeArtifact artifact) throws IOException, SyncFailure {
 		Set<String> expected = new HashSet<>();
 		for (ManifestEntry entry : manifest) {
-			expected.add(relative(staging, entryPath(revisionId, entry)));
+			expected.add(relative(base, entryPathUnder(base, entry)));
 		}
-		expected.add(relative(staging, artifactPath(revisionId, artifact)));
+		expected.add(relative(base, artifactPathUnder(base, artifact)));
 		List<String> found = new ArrayList<>();
-		Files.walkFileTree(staging, new SimpleFileVisitor<>() {
+		Files.walkFileTree(base, new SimpleFileVisitor<>() {
 			@Override
 			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
-				if (attributes.isRegularFile()) {
-					found.add(relative(staging, file));
-				}
+				found.add(relative(base, file));
 				return FileVisitResult.CONTINUE;
 			}
 		});

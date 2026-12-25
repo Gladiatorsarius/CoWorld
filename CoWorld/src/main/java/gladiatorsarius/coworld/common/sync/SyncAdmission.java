@@ -107,6 +107,9 @@ public final class SyncAdmission {
 			|| !Arrays.equals(result.revisionId(), manifest.revisionId())) {
 			throw SyncFailure.protocolViolation("sync admission result does not match the session");
 		}
+		if (result.accepted() && !sendingComplete()) {
+			throw SyncFailure.protocolViolation("sync admission accepted before the revision was sent");
+		}
 		phase = result.accepted() ? Phase.ADMITTED : Phase.ABORTED;
 	}
 
