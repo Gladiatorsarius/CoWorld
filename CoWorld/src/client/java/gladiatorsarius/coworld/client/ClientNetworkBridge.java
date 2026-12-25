@@ -2,8 +2,8 @@ package gladiatorsarius.coworld.client;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Accept;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
-import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.PacketSender;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.client.config.ClientSettings;
@@ -27,21 +27,17 @@ public final class ClientNetworkBridge {
 			if (SnapshotAdapter.load().isEmpty()) {
 				settings = new ClientSettings(false, 0, simulationDistance);
 			}
-			syncBridge.configure(settings.diskAllowance());
-			sendHello(new HelloSender(CoWorldDefaults.releaseVersion(),
-				ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION)
-				.build(settings));
+			if (syncBridge.join(listener, sender, client, settings.diskAllowance())) {
+				syncBridge.sendHello(listener, new HelloSender(CoWorldDefaults.releaseVersion(),
+					ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION).build(settings));
+			}
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Accept.TYPE, (payload, context) -> {
 			CoWorldLog.info("[handshake] accepted");
-			context.client().execute(() -> syncBridge.accept(payload.sessionId()));
+			PacketSender sender = context.responseSender();
+			context.client().execute(() -> syncBridge.accept(sender, payload.sessionId()));
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Decline.TYPE, (payload, context) ->
 			CoWorldLog.info("[handshake] declined reason={}", payload.reasonName()));
-		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> syncBridge.disconnect());
-	}
-
-	public void sendHello(Hello hello) {
-		ClientPlayNetworking.send(hello);
 	}
 }

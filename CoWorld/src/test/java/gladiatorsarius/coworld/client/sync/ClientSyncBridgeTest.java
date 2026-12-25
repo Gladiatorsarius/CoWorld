@@ -1,0 +1,230 @@
+package gladiatorsarius.coworld.client.sync;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+
+import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import gladiatorsarius.coworld.common.protocol.SyncPackets;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncCacheStatus;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
+import gladiatorsarius.coworld.common.sync.CachePublisher;
+import gladiatorsarius.coworld.common.sync.SyncAdmission;
+import gladiatorsarius.coworld.common.sync.SyncAttempt;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class ClientSyncBridgeTest {
+	private static final byte[] ARTIFACT = {1, 2, 3};
+	@TempDir Path cache;
+	private final AtomicLong clock = new AtomicLong();
+	private final ArrayDeque<Runnable> io = new ArrayDeque<>();
+	private final ArrayDeque<Runnable> client = new ArrayDeque<>();
+	private final ClientSyncBridge bridge = new ClientSyncBridge(new SyncAttempt.WriteQueue(io::add, 256),
+		() -> cache, clock::get);
+	private final Link a = new Link();
+	private final Link b = new Link();
+
+	@Test
+	void preJoinDisconnectCancelsBindingEvenIfTheLiveProbeStillPasses() throws Exception {
+		bridge.initialize(a.listener);
+		bridge.disconnect(a.listener);
+		assertTrue(a.live());
+		assertFalse(bind(a));
+		bridge.sendJoinPayload(a.listener, manifest());
+		assertTrue(a.sent.isEmpty());
+		join(b);
+		assertTrue(b.sent.isEmpty());
+	}
+
+	@Test
+	void joinChecksLiveBeforeInstallationAndAgainBeforeHello() throws Exception {
+		bridge.initialize(a.listener);
+		a.installedListener = new Object();
+		assertFalse(bind(a));
+		a.installedListener = a.listener;
+		bridge.initialize(a.listener);
+		assertTrue(bind(a));
+		a.connected = false;
+		bridge.sendJoinPayload(a.listener, manifest());
+		assertTrue(a.sent.isEmpty());
+	}
+
+	@Test
+	void lateOldDisconnectAndOldIngressCannotAffectNewListenerEvenWithSameSession() throws Exception {
+		SyncManifest manifest = manifest();
+		join(a);
+		bridge.acceptFrom(a.sender, manifest.sessionId());
+		bridge.onManifest(a.sender, manifest);
+		drain(io); // Cache status is queued but not delivered yet.
+		assertEquals(1, client.size());
+		join(b);
+		bridge.acceptFrom(b.sender, manifest.sessionId());
+		bridge.disconnect(a.listener);
+		bridge.acceptFrom(a.sender, UUID.randomUUID());
+		bridge.onManifest(a.sender, manifest()); // No rejection may be sent on B.
+		bridge.onManifest(a.sender, manifest);
+		bridge.onManifest(b.sender, manifest);
+		bridge.onPart(a.sender, part(manifest, new byte[] {9, 9, 9}));
+		drain(io);
+		drain(client);
+		assertTrue(a.sent.isEmpty());
+		assertEquals(1, b.sent.size());
+		assertFalse(assertInstanceOf(SyncCacheStatus.class, b.sent.getFirst()).cached());
+		bridge.onPart(b.sender, part(manifest, ARTIFACT));
+		drain(io);
+		drain(client);
+		assertTrue(assertInstanceOf(SyncAdmissionResult.class, b.sent.getLast()).accepted());
+		assertTrue(Files.isDirectory(publisher(manifest).revisionPath(manifest.revisionId())));
+		bridge.disconnect(b.listener);
+		Link next = new Link();
+		join(next);
+		bridge.acceptFrom(next.sender, manifest.sessionId());
+		bridge.onManifest(next.sender, manifest);
+		drain(io);
+		drain(client);
+		assertEquals(1, next.sent.size());
+		assertTrue(assertInstanceOf(SyncCacheStatus.class, next.sent.getFirst()).cached());
+	}
+
+	@Test
+	void sameSocketPlayToConfigWithoutDisconnectRetiresAndCleansUpOnTick() throws Exception {
+		SyncManifest manifest = manifest();
+		join(a);
+		bridge.acceptFrom(a.sender, manifest.sessionId());
+		bridge.onManifest(a.sender, manifest);
+		drain(io);
+		Path staging = publisher(manifest).stagingPath(manifest.revisionId());
+		assertTrue(Files.isDirectory(staging));
+		a.installedListener = new Object(); // The physical channel and ambient play listener are unchanged.
+		assertTrue(a.connected);
+		assertTrue(a.ambientCurrent);
+		drain(client); // Even before the tick, stale status cannot send.
+		bridge.tick();
+		drain(io);
+		assertFalse(Files.exists(staging));
+		assertTrue(a.sent.isEmpty());
+		bridge.onManifest(a.sender, manifest);
+		assertTrue(io.isEmpty());
+	}
+
+	@Test
+	void disconnectBeforeQueuedManifestAndAfterInstalledManifestBothFailClosed() throws Exception {
+		SyncManifest manifest = manifest();
+		join(a);
+		bridge.acceptFrom(a.sender, manifest.sessionId());
+		client.add(() -> bridge.onManifest(a.sender, manifest));
+		bridge.disconnect(a.listener);
+		drain(client);
+		assertTrue(io.isEmpty());
+		join(b);
+		bridge.acceptFrom(b.sender, manifest.sessionId());
+		bridge.onManifest(b.sender, manifest);
+		assertFalse(io.isEmpty());
+		bridge.disconnect(b.listener);
+		client.clear(); // Minecraft may drop queued tasks during disconnect.
+		drain(io);
+		assertFalse(Files.exists(publisher(manifest).stagingPath(manifest.revisionId())));
+		assertTrue(client.isEmpty());
+		assertTrue(a.sent.isEmpty());
+		assertTrue(b.sent.isEmpty());
+	}
+
+	@Test
+	void duplicateAcceptKeepsAttemptAndTimeoutKeepsJoinedListener() throws Exception {
+		SyncManifest first = manifest();
+		join(a);
+		bridge.acceptFrom(a.sender, first.sessionId());
+		bridge.onManifest(a.sender, first);
+		drain(io);
+		drain(client);
+		Path staging = publisher(first).stagingPath(first.revisionId());
+		assertTrue(Files.isDirectory(staging));
+		bridge.acceptFrom(a.sender, first.sessionId());
+		assertTrue(io.isEmpty());
+		clock.set(SyncAdmission.IDLE_TIMEOUT_NANOS);
+		bridge.tick();
+		drain(io);
+		assertFalse(Files.exists(staging));
+		bridge.onManifest(a.sender, first);
+		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION,
+			assertInstanceOf(SyncAdmissionResult.class, a.sent.getLast()).reason());
+		SyncManifest next = manifest();
+		bridge.acceptFrom(a.sender, next.sessionId());
+		bridge.onManifest(a.sender, next);
+		drain(io);
+		drain(client);
+		assertFalse(assertInstanceOf(SyncCacheStatus.class, a.sent.getLast()).cached());
+	}
+
+	@Test
+	void differentAcceptOnSameListenerRetiresTheOldAttemptAndDropsItsQueuedStatus() throws Exception {
+		SyncManifest first = manifest();
+		SyncManifest second = manifest();
+		join(a);
+		bridge.acceptFrom(a.sender, first.sessionId());
+		bridge.onManifest(a.sender, first);
+		drain(io);
+		Path firstStaging = publisher(first).stagingPath(first.revisionId());
+		assertTrue(Files.isDirectory(firstStaging));
+		bridge.acceptFrom(a.sender, second.sessionId());
+		bridge.onManifest(a.sender, second);
+		drain(io);
+		drain(client);
+		assertFalse(Files.exists(firstStaging));
+		assertEquals(1, a.sent.size());
+		assertEquals(second.sessionId(), assertInstanceOf(SyncCacheStatus.class, a.sent.getFirst()).sessionId());
+	}
+
+	private void join(Link link) {
+		bridge.initialize(link.listener);
+		assertTrue(bind(link));
+	}
+
+	private boolean bind(Link link) {
+		return bridge.bind(link.listener, link.sender, link::live, link.sent::add, client::add, 1_000);
+	}
+
+	private CachePublisher publisher(SyncManifest manifest) throws java.io.IOException {
+		return new CachePublisher(cache.resolve(manifest.serverUuid().toString()).resolve(manifest.worldUuid().toString()));
+	}
+
+	private static SyncManifest manifest() throws Exception {
+		return new SyncManifest(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "1.0.0", "26.3", 1, 1,
+			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+			new RuntimeArtifact("server.jar", ARTIFACT.length, MessageDigest.getInstance("SHA-256").digest(ARTIFACT)),
+			List.of());
+	}
+
+	private static SyncFilePart part(SyncManifest manifest, byte[] data) {
+		return new SyncFilePart(manifest.sessionId(), manifest.revisionId(), 0, 0, data.length, data);
+	}
+
+	private static void drain(ArrayDeque<Runnable> queue) {
+		for (Runnable task; (task = queue.poll()) != null;) task.run();
+	}
+
+	private static final class Link {
+		private final Object listener = new Object();
+		private final Object sender = new Object();
+		private final List<CustomPacketPayload> sent = new ArrayList<>();
+		private Object installedListener = listener;
+		private boolean ambientCurrent = true;
+		private boolean connected = true;
+
+		private boolean live() {
+			return ambientCurrent && installedListener == listener && connected;
+		}
+	}
+}
