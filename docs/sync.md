@@ -42,7 +42,7 @@ Store a separate cache directory under the game directory for each stable server
 
 The manifest records CoWorld, Minecraft and cache-format versions, hash format and the [snapshot-adapter/schema identity](rejoin.md#snapshot-adapter-schema-status), the server execution manifest, and completed verified content. Only atomically completed writes with matching hashes are reusable. Interrupted or unverified temporary data is not marked complete. Exact directory spelling is an implementation detail; neither the real server's live disk path nor another server's cache is the sub-server's data directory.
 
-The client's [disk allowance](handshake.md#disk-allowance) caps all cached storage, including temporary writes; it is not only a world-data limit. Apply the storage policy below across all server/world cache directories.
+The client's [disk allowance](handshake.md#disk-allowance) caps all cached storage, including temporary writes; it is not only a world-data limit. Apply the storage policy below across all server/world cache directories. CoWorld supports one running Minecraft client per game directory. The cache writer is serialized inside that client only; for concurrent clients, use separate game directories.
 
 ## Eviction and insufficient space
 

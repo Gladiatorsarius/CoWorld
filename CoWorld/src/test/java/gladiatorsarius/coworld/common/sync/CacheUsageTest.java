@@ -86,7 +86,7 @@ class CacheUsageTest {
 
 	@Test
 	void countsNothingWithoutPublishedRevisions() throws Exception {
-		new CachePublisher(temp.resolve("cache"));
+		Files.createDirectory(temp.resolve("cache"));
 
 		assertEquals(0, CacheUsage.committedBytes(temp.resolve("cache")));
 		assertEquals(0, CacheUsage.committedBytes(temp.resolve("missing")));

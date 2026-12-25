@@ -41,8 +41,6 @@ public final class CachePublisher {
 		requireNoSymlinkAncestors(this.cacheRoot);
 		requireNoSymlinkAncestors(stagingRoot());
 		requireNoSymlinkAncestors(revisionsRoot());
-		Files.createDirectories(stagingRoot());
-		Files.createDirectories(revisionsRoot());
 	}
 
 	public Path cacheRoot() {
