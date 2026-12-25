@@ -102,6 +102,8 @@ jobs:
     if: vars.COWORLD_RELEASE_ENABLED == 'true'
     runs-on: ubuntu-24.04
     environment: coworld-release-main
+    outputs:
+      receipt: ${{ steps.land.outputs.receipt }}
     permissions:
       contents: read
       actions: read
@@ -126,6 +128,7 @@ jobs:
           private-key: ${{ secrets.COWORLD_RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
       - name: Verify the checks and fast-forward only their tested SHA
+        id: land
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PUSH_TOKEN: ${{ steps.app.outputs.token }}
@@ -156,4 +159,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ inputs.resume_draft || needs.stage.outputs.commit }}
-        run: python3 .github/scripts/release_app.py draft "$GITHUB_REPOSITORY" "$SHA"
+          RESUME: ${{ inputs.resume_draft }}
+          LANDING_RECEIPT: ${{ needs.land.outputs.receipt }}
+        run: |
+          if [[ -n "$RESUME" ]]; then
+            python3 .github/scripts/release_app.py resume-draft "$GITHUB_REPOSITORY" "$SHA"
+          else
+            python3 .github/scripts/release_app.py draft "$GITHUB_REPOSITORY" "$SHA"
+          fi

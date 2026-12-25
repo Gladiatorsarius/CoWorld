@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 import zipfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 PROPERTIES = 'CoWorld/gradle.properties'
@@ -198,8 +198,8 @@ def api(*args, token=None):
     return json.loads(command('gh', 'api', *args, env=env))
 
 
-def stage_build(repo, base, commit):
-    branch = stage_ref(base)
+def stage_build(repo, base, commit, *, pilot_branch=None):
+    branch = pilot_branch or stage_ref(base)
     endpoint = f'repos/{repo}/actions'
     pages = api('--paginate', '--slurp', f'{endpoint}/workflows/build.yml/runs?head_sha={commit}&branch={branch}&event=push&per_page=100')
     runs = [run for page in pages for run in page['workflow_runs'] if run.get('head_sha') == commit
@@ -449,7 +449,8 @@ def main(args):
     elif mode == 'land':
         base, sha, version = values
         plan = validate_candidate(root, repo, base, sha, version)
-        if stage_build(repo, base, sha) is None:
+        receipt = stage_build(repo, base, sha)
+        if receipt is None:
             raise ReleaseError('exact staged commit has not passed all four jobs')
         require_main_rules(repo, os.environ.get('REVIEWED_PR_RULESET_ID', ''))
         live = main_tip(root)
@@ -459,7 +460,8 @@ def main(args):
             push(root, plan.commit, 'refs/heads/main')
         if main_tip(root) != plan.commit:
             raise ReleaseError('could not verify the exact landed commit')
-    elif mode == 'draft':
+        send_output(receipt=json.dumps({'commit': sha, **asdict(receipt)}, separators=(',', ':')))
+    elif mode in ('draft', 'resume-draft'):
         sha, = values
         if not SHA.fullmatch(sha) or sha not in history(root, 'refs/remotes/origin/main'):
             raise ReleaseError('only an exact landed first-parent SHA can become a draft')
@@ -469,6 +471,10 @@ def main(args):
         receipt = stage_build(repo, base, sha)
         if receipt is None:
             raise ReleaseError('exact staged run unavailable')
+        if mode == 'draft':
+            expected = json.loads(os.environ.get('LANDING_RECEIPT') or '{}')
+            if expected != {'commit': sha, **asdict(receipt)}:
+                raise ReleaseError('artifact receipt differs from what was checked at landing; use the explicit same-SHA draft recovery path')
         publish(plan, repo, root, receipt)
     else:
         raise ReleaseError('unknown release operation')

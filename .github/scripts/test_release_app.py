@@ -91,7 +91,8 @@ class ReleaseAppTests(unittest.TestCase):
     def test_landing_refuses_advanced_main_and_never_rebases_or_pushes_wrong_sha(self):
         args = ['land', REPO, self.base, self.sha, self.version]
         with patch.object(release.Path, 'cwd', return_value=self.root), patch.object(release, 'push') as push, \
-             patch.object(release, 'stage_build', return_value=(1, 1)), patch.object(release, 'require_main_rules'):
+             patch.object(release, 'stage_build', return_value=release.CheckedArtifact(1, 1, 1, 'sha256:' + 'a'*64, 42)), \
+             patch.object(release, 'require_main_rules'), patch.object(release, 'send_output'):
             with patch.object(release, 'main_tip', return_value='a'*40), self.assertRaisesRegex(release.ReleaseError, 'main changed'):
                 release.main(args)
             push.assert_not_called()
@@ -102,6 +103,22 @@ class ReleaseAppTests(unittest.TestCase):
             with patch.object(release, 'main_tip', return_value=self.sha):
                 release.main(args)
             push.assert_not_called()
+
+    def test_ordinary_draft_must_keep_landing_receipt_but_explicit_recovery_can_use_new_attempt(self):
+        self.git('update-ref', 'refs/remotes/origin/main', self.sha)
+        old = release.CheckedArtifact(1, 1, 2, 'sha256:' + 'a'*64, 42)
+        new = release.CheckedArtifact(1, 2, 3, 'sha256:' + 'b'*64, 43)
+        receipt = release.json.dumps({'commit': self.sha, **release.asdict(old)})
+        with patch.object(release.Path, 'cwd', return_value=self.root), patch.dict(os.environ, {'LANDING_RECEIPT': receipt}),              patch.object(release, 'publish') as draft:
+            with patch.object(release, 'stage_build', return_value=new):
+                with self.assertRaisesRegex(release.ReleaseError, 'receipt differs'):
+                    release.main(['draft', REPO, self.sha])
+                draft.assert_not_called()
+                release.main(['resume-draft', REPO, self.sha])
+                self.assertEqual(new, draft.call_args.args[-1])
+            with patch.object(release, 'stage_build', return_value=old):
+                release.main(['draft', REPO, self.sha])
+                self.assertEqual(old, draft.call_args.args[-1])
 
     def test_no_shared_token_fallback_and_no_force_or_unsafe_ref(self):
         with patch.dict(os.environ, {'RELEASE_PUSH_TOKEN': ''}), self.assertRaises(release.ReleaseError):
