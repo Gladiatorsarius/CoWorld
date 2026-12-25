@@ -6,9 +6,13 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
@@ -42,18 +46,30 @@ public final class ServerSyncCoordinator {
 	private static final int PARTS_PER_TICK = 4;
 	private static final String RUNTIME_MOD_ID = "minecraft";
 
+	private static final int OUTBOUND_LOW_WATER = 8;
+	private static final int OUTBOUND_HIGH_WATER = 64;
+
 	private final Map<ServerPlayer, Session> sessions = new ConcurrentHashMap<>();
-	private final ExecutorService manifestExecutor = Executors.newSingleThreadExecutor(task -> {
-		Thread thread = new Thread(task, "coworld-sync-manifest");
-		thread.setDaemon(true);
-		return thread;
-	});
+	private final ExecutorService manifestExecutor = daemonExecutor("coworld-sync-manifest");
+	private final ExecutorService readExecutor = daemonExecutor("coworld-sync-read");
+
+	private static ExecutorService daemonExecutor(String name) {
+		return Executors.newSingleThreadExecutor(task -> {
+			Thread thread = new Thread(task, name);
+			thread.setDaemon(true);
+			return thread;
+		});
+	}
 
 	private static final class Session {
 		private final SyncAdmission admission;
+		private final Queue<SyncFilePart> outbound = new ConcurrentLinkedQueue<>();
+		private final AtomicBoolean reading = new AtomicBoolean();
 		private volatile SyncManifest manifest;
 		private volatile int failureReason;
+		private volatile boolean closed;
 		private boolean manifestSent;
+		private Future<?> readTask;
 
 		private Session(SyncAdmission admission) {
 			this.admission = admission;
@@ -117,21 +133,43 @@ public final class ServerSyncCoordinator {
 				}
 				session.manifestSent = true;
 			}
+			for (int i = 0; i < PARTS_PER_TICK; i++) {
+				SyncFilePart part = session.outbound.poll();
+				if (part == null) {
+					break;
+				}
+				ServerPlayNetworking.send(player, part);
+			}
+			if (session.outbound.size() < OUTBOUND_LOW_WATER
+				&& session.admission.phase() == SyncAdmission.Phase.SENDING) {
+				fillOutbound(session);
+			}
+		});
+	}
+
+	/**
+	 * Reads and hashes the next parts on a background thread, so the server tick only hands already
+	 * prepared bytes to the connection. Reading stops as soon as the session closes.
+	 */
+	private void fillOutbound(Session session) {
+		if (session.closed || !session.reading.compareAndSet(false, true)) {
+			return;
+		}
+		session.readTask = readExecutor.submit(() -> {
 			try {
-				for (int i = 0; i < PARTS_PER_TICK; i++) {
+				while (!session.closed && session.outbound.size() < OUTBOUND_HIGH_WATER) {
 					SyncFilePart part = session.admission.nextPart();
 					if (part == null) {
 						return;
 					}
-					ServerPlayNetworking.send(player, part);
+					session.outbound.add(part);
 				}
 			} catch (SyncFailure failure) {
-				abort(player, session, failure.reason());
+				session.failureReason = failure.reason();
 			} catch (IOException exception) {
-				CoWorldLog.warn("[sync] admission aborted player={} reason={}",
-					player.getGameProfile().name(), exception.getMessage());
-				session.admission.abort();
-				sessions.remove(player);
+				session.failureReason = SyncPackets.REJECT_WRITE_FAILURE;
+			} finally {
+				session.reading.set(false);
 			}
 		});
 	}
@@ -158,21 +196,32 @@ public final class ServerSyncCoordinator {
 
 	public void disconnect(ServerPlayer player) {
 		Session session = sessions.remove(player);
-		if (session != null) {
-			session.admission.abort();
-		}
+		close(session);
 	}
 
 	public void stop() {
-		sessions.values().forEach(session -> session.admission.abort());
+		sessions.values().forEach(ServerSyncCoordinator::close);
 		sessions.clear();
 		manifestExecutor.shutdownNow();
+		readExecutor.shutdownNow();
+	}
+
+	private static void close(Session session) {
+		if (session == null) {
+			return;
+		}
+		session.closed = true;
+		if (session.readTask != null) {
+			session.readTask.cancel(true);
+		}
+		session.outbound.clear();
+		session.admission.abort();
 	}
 
 	private void abort(ServerPlayer player, Session session, int reason) {
 		CoWorldLog.warn("[sync] admission aborted player={} reason={}",
 			player.getGameProfile().name(), reason);
-		session.admission.abort();
+		close(session);
 		sessions.remove(player);
 	}
 

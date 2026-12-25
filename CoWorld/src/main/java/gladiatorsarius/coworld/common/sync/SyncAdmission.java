@@ -30,7 +30,7 @@ public final class SyncAdmission {
 	private final UUID sessionId;
 	private final PartSource source;
 	private final TokenBucket bucket;
-	private Phase phase = Phase.AWAITING_MANIFEST;
+	private volatile Phase phase = Phase.AWAITING_MANIFEST;
 	private SyncManifest manifest;
 	private int entryIndex;
 	private long offset;
