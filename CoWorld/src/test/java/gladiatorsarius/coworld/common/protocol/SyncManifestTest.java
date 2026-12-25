@@ -130,6 +130,17 @@ class SyncManifestTest {
 	}
 
 	@Test
+	void rejectsMoreThanTheMaximumEntryCount() {
+		List<ManifestEntry> entries = new ArrayList<>();
+		for (int i = 0; i <= CoWorldPackets.MAX_MANIFEST_ENTRIES; i++) {
+			entries.add(new ManifestEntry(1, String.format("e%07d", i), 0, hash(1)));
+		}
+
+		Check.rejects(() -> new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 1, 1,
+			"coworld-v1", 1, new RuntimeArtifact("server.jar", 7, hash(0x44)), entries));
+	}
+
+	@Test
 	void encodesManifestExactlyAtTheLimit() {
 		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
 
@@ -146,14 +157,23 @@ class SyncManifestTest {
 		Check.rejects(() -> SyncManifest.CODEC.encode(buffer, over));
 	}
 
+	private static SyncManifest AT_LIMIT;
+
 	private static SyncManifest atLimit(int extra) {
+		if (extra == 0 && AT_LIMIT != null) {
+			return AT_LIMIT;
+		}
 		List<ManifestEntry> entries = new ArrayList<>();
 		for (int i = 0; i < 2073; i++) {
 			entries.add(new ManifestEntry(1, String.format("%06d", i) + "a".repeat(3994), 0, hash(1)));
 		}
 		entries.add(new ManifestEntry(1, "zz" + "a".repeat(3276 + extra), 0, hash(1)));
-		return new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 1, 1, "coworld-v1", 1,
-			new RuntimeArtifact("server.jar", 7, hash(0x44)), entries);
+		SyncManifest value = new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 1, 1,
+			"coworld-v1", 1, new RuntimeArtifact("server.jar", 7, hash(0x44)), entries);
+		if (extra == 0) {
+			AT_LIMIT = value;
+		}
+		return value;
 	}
 
 	@Test
@@ -212,29 +232,23 @@ class SyncManifestTest {
 	}
 
 	@Test
-	void acceptsExactlyTheMaximumEntryCount() {
-		List<ManifestEntry> entries = entries(CoWorldPackets.MAX_MANIFEST_ENTRIES);
-
-		SyncManifest value = new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 1, 1,
-			"coworld-v1", 1, new RuntimeArtifact("server.jar", 7, hash(0x44)), entries);
-
-		assertEquals(CoWorldPackets.MAX_MANIFEST_ENTRIES, value.manifest().size());
+	void acceptsTheMaximumEntryCount() {
+		Check.accepts(() -> SyncPackets.checkEntryCount(CoWorldPackets.MAX_MANIFEST_ENTRIES));
 	}
 
 	@Test
-	void rejectsOneEntryOverTheMaximum() {
-		List<ManifestEntry> entries = entries(CoWorldPackets.MAX_MANIFEST_ENTRIES + 1);
-
-		Check.rejects(() -> new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 1, 1,
-			"coworld-v1", 1, new RuntimeArtifact("server.jar", 7, hash(0x44)), entries));
+	void rejectsEntryCountsOutsideTheBound() {
+		Check.rejects(() -> SyncPackets.checkEntryCount(CoWorldPackets.MAX_MANIFEST_ENTRIES + 1));
+		Check.rejects(() -> SyncPackets.checkEntryCount(-1));
 	}
 
-	private static List<ManifestEntry> entries(int count) {
-		List<ManifestEntry> entries = new ArrayList<>(count);
-		for (int i = 0; i < count; i++) {
-			entries.add(new ManifestEntry(1, String.format("e%07d", i), 0, hash(1)));
-		}
-		return entries;
+	@Test
+	void acceptsZeroFormatVersions() {
+		SyncManifest value = new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 0, 0,
+			"coworld-v1", 1, new RuntimeArtifact("server.jar", 7, hash(0x44)), entries());
+
+		assertEquals(0, value.cacheFormatVersion());
+		assertEquals(0, value.hashFormatVersion());
 	}
 
 	@Test

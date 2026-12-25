@@ -99,6 +99,10 @@ public final class ClientSyncReceiver {
 		}
 	}
 
+	public boolean isComplete() {
+		return manifest != null && nextEntry == entryCount;
+	}
+
 	public SyncManifest manifest() {
 		return manifest;
 	}

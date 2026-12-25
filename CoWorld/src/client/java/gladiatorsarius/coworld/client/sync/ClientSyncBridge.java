@@ -1,0 +1,87 @@
+package gladiatorsarius.coworld.client.sync;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.UUID;
+
+import gladiatorsarius.coworld.client.config.ClientSettings;
+import gladiatorsarius.coworld.client.log.CoWorldLog;
+import gladiatorsarius.coworld.common.protocol.SyncPackets;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
+import gladiatorsarius.coworld.common.sync.CachePublisher;
+import gladiatorsarius.coworld.common.sync.ClientSyncReceiver;
+import gladiatorsarius.coworld.common.sync.SyncAllowance;
+import gladiatorsarius.coworld.common.sync.SyncFailure;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+
+/**
+ * Receives the execution-file revision into an isolated per-server cache. It only stages, verifies
+ * and publishes files; it never loads them or starts an integrated server.
+ */
+public final class ClientSyncBridge {
+	private ClientSyncReceiver receiver;
+
+	public void register() {
+		ClientPlayNetworking.registerGlobalReceiver(SyncManifest.TYPE, (payload, context) ->
+			context.client().execute(() -> onManifest(payload)));
+		ClientPlayNetworking.registerGlobalReceiver(SyncFilePart.TYPE, (payload, context) ->
+			context.client().execute(() -> onPart(payload)));
+	}
+
+	private void onManifest(SyncManifest manifest) {
+		try {
+			ClientSettings settings = ClientSettings.load(
+				Minecraft.getInstance().options.simulationDistance().get());
+			Path cacheRoot = FabricLoader.getInstance().getGameDir().resolve("coworld-cache")
+				.resolve(manifest.serverUuid().toString()).resolve(manifest.worldUuid().toString());
+			receiver = new ClientSyncReceiver(new CachePublisher(cacheRoot),
+				new SyncAllowance(settings.diskAllowance()));
+			receiver.onManifest(manifest);
+			CoWorldLog.debug("[sync] manifest received session={} entries={}",
+				manifest.sessionId(), manifest.manifest().size());
+		} catch (SyncFailure failure) {
+			fail(manifest.sessionId(), manifest.revisionId(), failure.reason(), failure.getMessage());
+		} catch (IOException exception) {
+			fail(manifest.sessionId(), manifest.revisionId(), SyncPackets.REJECT_WRITE_FAILURE,
+				exception.getMessage());
+		}
+	}
+
+	private void onPart(SyncFilePart part) {
+		if (receiver == null) {
+			CoWorldLog.warn("[sync] part without a manifest");
+			return;
+		}
+		try {
+			receiver.onPart(part);
+			if (receiver.isComplete()) {
+				receiver.finish();
+				ClientPlayNetworking.send(SyncAdmissionResult.accept(part.sessionId(), part.revisionId()));
+				CoWorldLog.info("[sync] execution files admitted");
+				receiver = null;
+			}
+		} catch (SyncFailure failure) {
+			fail(part.sessionId(), part.revisionId(), failure.reason(), failure.getMessage());
+		} catch (IOException exception) {
+			fail(part.sessionId(), part.revisionId(), SyncPackets.REJECT_WRITE_FAILURE,
+				exception.getMessage());
+		}
+	}
+
+	private void fail(UUID sessionId, byte[] revisionId, int reason, String message) {
+		CoWorldLog.warn("[sync] admission failed reason={} detail={}", reason, message);
+		try {
+			if (receiver != null) {
+				receiver.abort();
+			}
+		} catch (IOException exception) {
+			CoWorldLog.warn("[sync] staging cleanup failed detail={}", exception.getMessage());
+		}
+		receiver = null;
+		ClientPlayNetworking.send(SyncAdmissionResult.reject(sessionId, revisionId, reason));
+	}
+}

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Immediately after normal login, negotiate CoWorld over custom packets on the existing Minecraft connection. This requires no separate account or connection. Declining CoWorld means normal play, not a kick, and does not bypass the server's other mod requirements. V1 ends with Accept or Decline; it does not start synchronization, ticking, or chunk ownership.
+Immediately after normal login, negotiate CoWorld over custom packets on the existing Minecraft connection. This requires no separate account or connection. Declining CoWorld means normal play, not a kick, and does not bypass the server's other mod requirements. Accept is followed by the execution-file admission exchange described below; neither Accept nor admission starts ticking, transfers world or player data, or grants chunk ownership.
 
 ## Exchange
 
@@ -42,3 +42,13 @@ The handshake only transmits and checks the allowance. This branch has no cache 
 Every join runs a fresh handshake. Pending probes and negotiation state are connection-scoped and discarded on disconnect. The accepted session ID is a random UUID for the live session; it is not a persistent cache key and is not resumed after reconnect. Accept's requested radius is only carried to the client; no candidate area is allocated and no ownership decision is made from it.
 
 Simulation distance is read once when the client joins and sent in Hello. The client does not report later changes, the server does not recompute the requested radius, and no [handover](handover.md) is started for a mid-session change. Future world/mod caches are intended to persist under stable server and world identities as described in [sync](sync.md); this branch does not create or validate them.
+
+## Execution-file admission
+
+After Accept the server offers exactly one execution-file revision on the same connection: a `coworld:sync_manifest` payload followed by `coworld:sync_file_part` payloads, and the client answers once with `coworld:sync_admission`. The manifest carries the stable server and world UUIDs, the CoWorld/Minecraft/cache/hash/schema versions, one separately identified server runtime artifact, and the bounded four-root manifest of `mods/`, `config/`, `versions/` and `libraries/`. Every payload is bound to the accepted session ID and the revision ID, and the revision ID is the SHA-256 of the manifest's canonical encoding, so a part or result that does not belong to this session and revision is refused.
+
+The server builds the manifest off the tick thread, from the real server directory and the artifact its version metadata selects. A missing selected root, an unsupported layout, a symlink, a special file, a path collision, or a file that changes while it is hashed fails closed: no manifest is sent and no bytes are transferred. Parts are bounded to 32 KiB and debited from one token bucket that applies the negotiated `sync_speed_limit` with fractional credit.
+
+The client reserves the whole revision against its declared disk allowance before accepting any byte, stages files inside an isolated `coworld-cache/<server UUID>/<world UUID>` directory, verifies every file against its declared length and SHA-256 as it completes, and publishes the revision with one atomic directory move only when the whole set matches and contains nothing extra. A rejection, a mismatch, an over-allowance revision or a write failure discards the staging directory, releases the reservation, and reports the reason; nothing is published, loaded or executed.
+
+This step does not boot a sub-server, copy world or player data, request chunks, or change ownership. The declared runtime artifact is verified on the server and published into the revision's `runtime/` directory; selecting and isolating it in a same-process loader remains [bootstrap](client-server-bootstrap.md) work. Whole-folder copy means the operator must treat these four roots as disclosed to every accepted client, because files inside them are transferred byte for byte and are not sanitized.

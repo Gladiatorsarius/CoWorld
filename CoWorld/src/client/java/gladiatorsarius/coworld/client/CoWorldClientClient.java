@@ -8,5 +8,6 @@ public class CoWorldClientClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		CoWorldLog.info("Client loading");
 		new ClientNetworkBridge().register();
+		new gladiatorsarius.coworld.client.sync.ClientSyncBridge().register();
 	}
 }

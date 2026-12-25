@@ -13,6 +13,15 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[handshake]` | `declined player={} reason={}` | Server terminal result for a declined handshake. |
 | `CoWorldClient` | `[handshake]` | `accepted` | Client confirmation of an Accept payload. |
 | `CoWorldClient` | `[handshake]` | `declined reason={}` | Client confirmation of a Decline payload. |
+| `CoWorldServer` | `[sync]` | `execution files admitted player={}` | The client verified and published the offered execution-file revision. |
+| `CoWorldServer` | `[sync]` | `admission declined player={} reason={}` | The client refused the revision; no bytes were published there. |
+| `CoWorldServer` | `[sync]` | `admission unavailable player={} reason={}` | No manifest could be offered: identity, root or artifact problem. |
+| `CoWorldServer` | `[sync]` | `admission aborted player={} reason={}` | The transfer stopped fail-closed; nothing is admitted. |
+| `CoWorldServer` | `[sync]` | `admission result rejected player={} reason={}` | The client's admission result did not match the offered session or revision. |
+| `CoWorldClient` | `[sync]` | `execution files admitted` | The revision was verified and published into the isolated cache. |
+| `CoWorldClient` | `[sync]` | `part without a manifest` | A file part arrived with no admitted revision. |
+| `CoWorldClient` | `[sync]` | `admission failed reason={} detail={}` | The revision failed verification or staging; staging was discarded. |
+| `CoWorldClient` | `[sync]` | `staging cleanup failed detail={}` | Discarding the staging revision also failed; nothing was published. |
 | `CoWorldCommon` | `[adapter]` | `manifest invalid reason={}` | Manifest failed validation; the adapter declines every unit. |
 | `CoWorldCommon` | `[adapter]` | `accessor mismatch site={} target={} member={}` | A required accessor target or member is missing or incompatible. |
 | `CoWorldCommon` | `[adapter]` | `declined unit={} reason={}` | Terminal adapter decline for a unit, with the fail-closed reason. |

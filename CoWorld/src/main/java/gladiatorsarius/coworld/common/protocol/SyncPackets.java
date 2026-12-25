@@ -101,10 +101,10 @@ public final class SyncPackets {
 				throw new IllegalArgumentException("invalid cache format version");
 			}
 			CoWorldPackets.validateSchema(schemaId, schemaVersion);
-			if (runtimeArtifact == null || manifest == null
-				|| manifest.size() > CoWorldPackets.MAX_MANIFEST_ENTRIES) {
+			if (runtimeArtifact == null || manifest == null) {
 				throw new IllegalArgumentException("invalid manifest");
 			}
+			checkEntryCount(manifest.size());
 			manifest = List.copyOf(manifest);
 			requireCanonicalOrder(manifest);
 			byte[] expected = revisionIdOf(serverUuid, worldUuid, coworldVersion, minecraftVersion,
@@ -185,8 +185,8 @@ public final class SyncPackets {
 			if (entryIndex < 0 || entryIndex >= CoWorldPackets.MAX_MANIFEST_ENTRIES) {
 				throw new IllegalArgumentException("invalid entry index");
 			}
-			if (offset < 0 || totalLength < 0) {
-				throw new IllegalArgumentException("negative part bounds");
+			if (offset < 0) {
+				throw new IllegalArgumentException("negative part offset");
 			}
 			if (data == null || data.length == 0 || data.length > MAX_PART_BYTES) {
 				throw new IllegalArgumentException("invalid part size");
@@ -311,6 +311,12 @@ public final class SyncPackets {
 		}
 	}
 
+	static void checkEntryCount(int count) {
+		if (count < 0 || count > CoWorldPackets.MAX_MANIFEST_ENTRIES) {
+			throw new IllegalArgumentException("invalid manifest count");
+		}
+	}
+
 	static void requireCanonicalOrder(List<ManifestEntry> manifest) {
 		ManifestEntry previous = null;
 		for (ManifestEntry entry : manifest) {
@@ -412,9 +418,7 @@ public final class SyncPackets {
 
 	private static List<ManifestEntry> readManifest(FriendlyByteBuf buf) throws CharacterCodingException {
 		int count = buf.readInt();
-		if (count < 0 || count > CoWorldPackets.MAX_MANIFEST_ENTRIES) {
-			throw new IllegalArgumentException("invalid manifest count");
-		}
+		checkEntryCount(count);
 		List<ManifestEntry> manifest = new ArrayList<>(count);
 		for (int i = 0; i < count; i++) {
 			int rootKind = buf.readUnsignedByte();
