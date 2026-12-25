@@ -158,6 +158,15 @@ class CachePublisherTest {
 	}
 
 	@Test
+	void rejectsSymlinkedCacheAncestor() throws Exception {
+		Path real = Files.createDirectories(temp.resolve("real"));
+		Path link = temp.resolve("linked");
+		Files.createSymbolicLink(link, real);
+
+		assertThrows(java.io.IOException.class, () -> new CachePublisher(link.resolve("cache")));
+	}
+
+	@Test
 	void rejectsRelativeCacheRoot() {
 		assertThrows(IllegalArgumentException.class, () -> new CachePublisher(Path.of("relative")));
 	}

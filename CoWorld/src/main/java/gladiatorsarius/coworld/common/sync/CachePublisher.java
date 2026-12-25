@@ -37,9 +37,7 @@ public final class CachePublisher {
 			throw new IllegalArgumentException("cache root must be absolute");
 		}
 		this.cacheRoot = cacheRoot.normalize();
-		if (Files.isSymbolicLink(this.cacheRoot)) {
-			throw new IOException("cache root is a symbolic link");
-		}
+		requireNoSymlinkAncestors(this.cacheRoot);
 		Files.createDirectories(stagingRoot());
 		Files.createDirectories(revisionsRoot());
 	}
@@ -124,6 +122,15 @@ public final class CachePublisher {
 		Path staging = stagingPath(revisionId);
 		if (Files.exists(staging, LinkOption.NOFOLLOW_LINKS)) {
 			deleteTree(staging);
+		}
+	}
+
+	/** No component of the cache path may be a symbolic link, including the ancestors above it. */
+	private static void requireNoSymlinkAncestors(Path root) throws IOException {
+		for (Path current = root; current != null; current = current.getParent()) {
+			if (Files.isSymbolicLink(current)) {
+				throw new IOException("cache path component is a symbolic link: " + current);
+			}
 		}
 	}
 

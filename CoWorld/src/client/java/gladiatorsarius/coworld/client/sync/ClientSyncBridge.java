@@ -42,7 +42,7 @@ public final class ClientSyncBridge {
 	private long diskAllowance;
 	private boolean attempted;
 	private SyncAllowance allowance;
-	private ClientSyncReceiver receiver;
+	private volatile ClientSyncReceiver receiver;
 
 	public void register() {
 		ClientPlayNetworking.registerGlobalReceiver(SyncManifest.TYPE, (payload, context) ->
@@ -116,7 +116,7 @@ public final class ClientSyncBridge {
 		try {
 			ioExecutor.execute(() -> handlePart(active, part));
 		} catch (RejectedExecutionException exception) {
-			fail(part.sessionId(), part.revisionId(), SyncPackets.REJECT_WRITE_FAILURE,
+			fail(active, part.sessionId(), part.revisionId(), SyncPackets.REJECT_WRITE_FAILURE,
 				"the sync write queue is full");
 		}
 	}
@@ -133,10 +133,10 @@ public final class ClientSyncBridge {
 			active.finish();
 			onClientThread(() -> admitted(active, part));
 		} catch (SyncFailure failure) {
-			onClientThread(() -> fail(part.sessionId(), part.revisionId(), failure.reason(),
+			onClientThread(() -> fail(active, part.sessionId(), part.revisionId(), failure.reason(),
 				failure.getMessage()));
 		} catch (IOException exception) {
-			onClientThread(() -> fail(part.sessionId(), part.revisionId(),
+			onClientThread(() -> fail(active, part.sessionId(), part.revisionId(),
 				SyncPackets.REJECT_WRITE_FAILURE, exception.getMessage()));
 		}
 	}
@@ -154,19 +154,37 @@ public final class ClientSyncBridge {
 		Minecraft.getInstance().execute(task);
 	}
 
+	/** Drops the current receiver; its cleanup runs on the write thread, after any in-flight work. */
 	private void abortReceiver() {
 		ClientSyncReceiver active = receiver;
 		receiver = null;
-		if (active != null) {
-			try {
-				active.abort();
-			} catch (IOException exception) {
-				CoWorldLog.warn("[sync] staging cleanup failed detail={}", exception.getMessage());
-			}
+		if (active == null) {
+			return;
+		}
+		try {
+			ioExecutor.execute(() -> discard(active));
+		} catch (RejectedExecutionException exception) {
+			discard(active);
+		}
+	}
+
+	private void discard(ClientSyncReceiver active) {
+		try {
+			active.abort();
+		} catch (IOException exception) {
+			CoWorldLog.warn("[sync] staging cleanup failed detail={}", exception.getMessage());
 		}
 	}
 
 	private void fail(UUID sessionId, byte[] revisionId, int reason, String message) {
+		fail(receiver, sessionId, revisionId, reason, message);
+	}
+
+	private void fail(ClientSyncReceiver active, UUID sessionId, byte[] revisionId, int reason,
+					  String message) {
+		if (active != null && receiver != active) {
+			return;
+		}
 		CoWorldLog.warn("[sync] admission failed reason={} detail={}", reason, message);
 		abortReceiver();
 		ClientPlayNetworking.send(SyncAdmissionResult.reject(sessionId, revisionId, reason));

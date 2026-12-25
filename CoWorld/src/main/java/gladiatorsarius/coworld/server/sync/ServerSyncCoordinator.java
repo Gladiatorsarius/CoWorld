@@ -68,7 +68,9 @@ public final class ServerSyncCoordinator {
 		private volatile SyncManifest manifest;
 		private volatile int failureReason;
 		private volatile boolean closed;
+		private volatile SyncAdmissionResult pendingResult;
 		private boolean manifestSent;
+		private boolean lastPartSent;
 		private Future<?> readTask;
 
 		private Session(SyncAdmission admission) {
@@ -139,6 +141,15 @@ public final class ServerSyncCoordinator {
 					break;
 				}
 				ServerPlayNetworking.send(player, part);
+				if (session.manifest != null
+					&& part.entryIndex() == session.manifest.manifest().size()) {
+					session.lastPartSent = true;
+				}
+			}
+			if (session.pendingResult != null && session.lastPartSent) {
+				SyncAdmissionResult pending = session.pendingResult;
+				session.pendingResult = null;
+				applyResult(player, session, pending);
 			}
 			if (session.outbound.size() < OUTBOUND_LOW_WATER
 				&& session.admission.phase() == SyncAdmission.Phase.SENDING) {
@@ -179,6 +190,15 @@ public final class ServerSyncCoordinator {
 		if (session == null) {
 			return;
 		}
+		if (!session.lastPartSent) {
+			session.pendingResult = result;
+			return;
+		}
+		applyResult(player, session, result);
+	}
+
+	/** Applies a result only after the tick actually handed the final part to the connection. */
+	private void applyResult(ServerPlayer player, Session session, SyncAdmissionResult result) {
 		try {
 			session.admission.onResult(result);
 		} catch (SyncFailure failure) {

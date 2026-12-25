@@ -341,24 +341,29 @@ public final class SyncPackets {
 	 */
 	static void requireNoAliasCollision(List<ManifestEntry> manifest) {
 		java.util.HashSet<String> files = new java.util.HashSet<>();
-		java.util.HashSet<String> directories = new java.util.HashSet<>();
+		java.util.HashMap<String, String> directories = new java.util.HashMap<>();
 		for (ManifestEntry entry : manifest) {
 			String key = entry.rootKind() + ":" + CoWorldPackets.platformAliasKey(entry.path());
 			if (!files.add(key)) {
 				throw new IllegalArgumentException("duplicate or platform-colliding manifest path");
 			}
-			if (directories.contains(key)) {
+			if (directories.containsKey(key)) {
 				throw new IllegalArgumentException("manifest path is also a directory");
 			}
 			String[] segments = entry.path().split("/");
 			StringBuilder prefix = new StringBuilder().append(entry.rootKind()).append(':');
+			StringBuilder spelling = new StringBuilder();
 			for (int i = 0; i < segments.length - 1; i++) {
 				prefix.append(CoWorldPackets.platformAliasKey(segments[i]));
 				String directory = prefix.toString();
 				if (files.contains(directory)) {
 					throw new IllegalArgumentException("manifest path is also a directory");
 				}
-				directories.add(directory);
+				spelling.append(segments[i]).append('/');
+				String previous = directories.putIfAbsent(directory, spelling.toString());
+				if (previous != null && !previous.equals(spelling.toString())) {
+					throw new IllegalArgumentException("two directory spellings share one platform alias");
+				}
 				prefix.append('/');
 			}
 		}
