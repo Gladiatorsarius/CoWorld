@@ -25,6 +25,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,6 +53,7 @@ class SyncAttemptTest {
 		drain();
 
 		assertTrue(results.isEmpty());
+		assertTrue(attempt.verifiedRevision().isEmpty());
 		assertFalse(Files.exists(cache()));
 	}
 
@@ -70,6 +72,7 @@ class SyncAttemptTest {
 		assertEquals(1, results.size());
 		assertFalse(results.getFirst().accepted());
 		assertTrue(attempt.isTerminal());
+		assertTrue(attempt.verifiedRevision().isEmpty());
 	}
 
 	@Test
@@ -94,6 +97,7 @@ class SyncAttemptTest {
 		assertTrue(results.getFirst().accepted());
 		assertTrue(Files.isDirectory(publisher.revisionPath(manifest.revisionId())));
 		assertFalse(Files.exists(publisher.stagingPath(manifest.revisionId())));
+		assertTrue(attempt.verifiedRevision().isEmpty());
 	}
 
 	@Test
@@ -151,6 +155,134 @@ class SyncAttemptTest {
 		assertTrue(Files.exists(stale), "a cache hit must not remove staging");
 		assertEquals(0, measurements.get());
 		assertTrue(results.isEmpty());
+	}
+
+	@Test
+	void bothVerifiedPathsExposeTheSameAcceptedRevision() throws Exception {
+		SyncManifest manifest = manifest();
+		var statuses = new ArrayList<SyncCacheStatus>();
+		SyncAttempt fresh = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> current[0], results::add, statuses::add, queue, Runnable::run);
+		SyncAttempt hit = new SyncAttempt(2L, manifest.sessionId(), cache(), () -> new SyncAllowance(0),
+			value -> current[0], results::add, statuses::add, queue, Runnable::run);
+		fresh.open(manifest);
+		finishTransfer(fresh, manifest);
+		var published = fresh.verifiedRevision().orElseThrow();
+		fresh.close();
+		hit.open(manifest);
+		drain();
+		var reused = hit.verifiedRevision().orElseThrow();
+
+		assertSame(manifest, published.manifest());
+		assertSame(manifest, reused.manifest());
+		assertEquals(new CachePublisher(cache()).revisionPath(manifest.revisionId()), published.directory());
+		assertEquals(published.directory(), reused.directory());
+		assertEquals(1L, published.generation());
+		assertEquals(2L, reused.generation());
+		assertEquals(List.of(false, true), statuses.stream().map(SyncCacheStatus::cached).toList());
+		assertEquals(1, results.size());
+		assertTrue(results.getFirst().accepted());
+	}
+
+	@Test
+	void partialStagingNeverMakesAVerifiedRevisionAvailable() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt attempt = attempt(manifest, 1L, true);
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots()));
+		admission.begin(manifest);
+		attempt.open(manifest);
+		attempt.part(admission.nextPart());
+		drain();
+
+		assertTrue(attempt.verifiedRevision().isEmpty());
+		assertFalse(attempt.isTerminal());
+	}
+
+	@Test
+	void corruptedPublishedCacheNeverMakesAVerifiedRevisionAvailable() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt fresh = attempt(manifest, 1L, true);
+		fresh.open(manifest);
+		finishTransfer(fresh, manifest);
+		Path published = fresh.verifiedRevision().orElseThrow().directory();
+		fresh.close();
+		Files.writeString(published.resolve(CachePublisher.RUNTIME).resolve(manifest.runtimeArtifact().name()), "incorrect");
+		SyncAttempt recheck = attempt(manifest, 2L, true);
+
+		recheck.open(manifest);
+		drain();
+
+		assertTrue(recheck.verifiedRevision().isEmpty());
+		assertFalse(results.getLast().accepted());
+	}
+
+	@Test
+	void freshCompletionCannotExposeAReceiptAfterGenerationChanges() throws Exception {
+		SyncManifest manifest = manifest();
+		var callbacks = new ArrayList<Runnable>();
+		SyncAttempt fresh = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> current[0], results::add, queue, callbacks::add);
+		fresh.open(manifest);
+		finishTransfer(fresh, manifest);
+		assertTrue(fresh.verifiedRevision().isEmpty());
+		assertEquals(1, callbacks.size());
+
+		current[0] = false;
+		callbacks.getFirst().run();
+
+		assertTrue(fresh.verifiedRevision().isEmpty());
+		assertTrue(results.isEmpty());
+	}
+
+	@Test
+	void closingAFreshlyPublishedAttemptBeforeDeliveryHidesItsReceipt() throws Exception {
+		SyncManifest manifest = manifest();
+		var callbacks = new ArrayList<Runnable>();
+		SyncAttempt fresh = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> true, results::add, queue, callbacks::add);
+		fresh.open(manifest);
+		finishTransfer(fresh, manifest);
+		assertEquals(1, callbacks.size());
+
+		fresh.close();
+		callbacks.getFirst().run();
+
+		assertTrue(fresh.verifiedRevision().isEmpty());
+	}
+
+	@Test
+	void aPreviouslyVerifiedRevisionIsNotAvailableUnderAStaleGeneration() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt fresh = attempt(manifest, 1L, true);
+		fresh.open(manifest);
+		finishTransfer(fresh, manifest);
+		assertTrue(fresh.verifiedRevision().isPresent());
+
+		current[0] = false;
+
+		assertTrue(fresh.verifiedRevision().isEmpty());
+	}
+
+	@Test
+	void closingACacheHitBeforeDeliveryCannotExposeAReceipt() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt fresh = attempt(manifest, 1L, true);
+		fresh.open(manifest);
+		finishTransfer(fresh, manifest);
+		fresh.close();
+		var callbacks = new ArrayList<Runnable>();
+		var statuses = new ArrayList<SyncCacheStatus>();
+		SyncAttempt hit = new SyncAttempt(2L, manifest.sessionId(), cache(), () -> new SyncAllowance(0),
+			value -> true, results::add, statuses::add, queue, callbacks::add);
+		hit.open(manifest);
+		drain();
+		assertEquals(1, callbacks.size());
+
+		hit.close();
+		callbacks.getFirst().run();
+
+		assertTrue(hit.verifiedRevision().isEmpty());
+		assertTrue(statuses.isEmpty());
 	}
 
 	@Test
@@ -376,6 +508,14 @@ class SyncAttemptTest {
 		assertEquals(1, results.size());
 		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, results.getFirst().reason());
 		assertFalse(Files.exists(cache()));
+	}
+
+	private void finishTransfer(SyncAttempt attempt, SyncManifest manifest) throws Exception {
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots()));
+		admission.begin(manifest);
+		SyncFilePart part;
+		while ((part = admission.nextPart()) != null) attempt.part(part);
+		drain();
 	}
 
 	private SyncAttempt attempt(SyncManifest manifest, long generation, boolean isCurrent) {
