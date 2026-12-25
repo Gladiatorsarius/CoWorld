@@ -26,6 +26,9 @@ jobs:
           distribution: 'microsoft'
       - name: cache gradle
         uses: gradle/actions/setup-gradle@v5
+      - name: test release control flow without publishing
+        working-directory: .
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p test_release.py
       - name: build
         run: ./gradlew build
       - name: capture build artifacts

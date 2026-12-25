@@ -2,7 +2,8 @@ name: graphify
 
 on:
   push:
-    branches: ['**']
+    # Version-only PRs use the ordinary pull_request build and stay version-only.
+    branches-ignore: ['release/**']
 
 permissions:
   contents: write

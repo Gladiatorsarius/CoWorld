@@ -6,7 +6,7 @@ Use this order for an accepted CoWorld session. A completed file download is nev
 
 ## 1. Manifest and validation
 
-Exchange stable server/world identities, exact Minecraft/loader/runtime versions, and file paths, stored lengths and hashes. Check execution-environment and required-state support before starting simulation. Verify matching cached files and reuse them; do not download unchanged runtime files again merely because the player rejoined. A matching filename or hostname is not proof of compatibility.
+Exchange stable server/world identities, exact Minecraft/loader/runtime versions, and file paths, stored lengths and hashes. Check execution-environment and required-state support before starting simulation. Verify matching cached files and reuse them; do not download unchanged runtime files again merely because the player rejoined. A matching filename or hostname is not proof of compatibility. Execution-file admission rechecks an exact published revision against the new offer. A verified hit needs no staging cleanup or new reservation. A corrupt revision fails closed. On a miss, the serialized client writer clears abandoned staging for the offered revision before measuring available allowance and free space; the server then sends the captured revision. This step does not reclaim completed revisions or other staging. Either endpoint expires an execution-file attempt after two minutes without progress; this does not end normal gameplay.
 
 ## 2. Runtime first
 

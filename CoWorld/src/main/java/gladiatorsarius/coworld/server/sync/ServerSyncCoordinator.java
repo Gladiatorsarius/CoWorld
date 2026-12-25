@@ -1,0 +1,441 @@
+package gladiatorsarius.coworld.server.sync;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
+import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import gladiatorsarius.coworld.common.protocol.SyncPackets;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncCacheStatus;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
+import gladiatorsarius.coworld.common.sync.ExecutionRoot;
+import gladiatorsarius.coworld.common.sync.ExecutionSnapshot;
+import gladiatorsarius.coworld.common.sync.FrozenExecutionSource;
+import gladiatorsarius.coworld.common.sync.IdentityStore;
+import gladiatorsarius.coworld.common.sync.ManifestBuilder;
+import gladiatorsarius.coworld.common.sync.RuntimeArtifactSelection;
+import gladiatorsarius.coworld.common.sync.SelectedRoots;
+import gladiatorsarius.coworld.common.sync.SyncAdmission;
+import gladiatorsarius.coworld.common.sync.SyncFailure;
+import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import gladiatorsarius.coworld.common.sync.TokenBucket;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.ModContainer;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.LevelResource;
+
+/**
+ * Drives execution-file admission for accepted sessions. It sends only the manifest and its
+ * verified bytes; it never boots a sub-server, transfers world or player data, or grants ownership.
+ */
+public final class ServerSyncCoordinator {
+	private static final int PARTS_PER_TICK = 4;
+	private static final String RUNTIME_MOD_ID = "minecraft";
+
+	private static final int OUTBOUND_LOW_WATER = 8;
+	private static final int OUTBOUND_HIGH_WATER = 64;
+
+	private final Map<ServerPlayer, Session> sessions = new ConcurrentHashMap<>();
+	private final ExecutorService manifestExecutor = boundedExecutor("coworld-sync-manifest", 16);
+	private final ExecutorService readExecutor = boundedExecutor("coworld-sync-read", 64);
+
+	private static ExecutorService boundedExecutor(String name, int queued) {
+		return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+			new ArrayBlockingQueue<>(queued), task -> {
+				Thread thread = new Thread(task, name);
+				thread.setDaemon(true);
+				return thread;
+			}, new ThreadPoolExecutor.AbortPolicy());
+	}
+
+	private static final class Session {
+		private volatile SyncAdmission admission;
+		private final int maxPart;
+		private final TokenBucket bucket;
+		private final Queue<SyncFilePart> outbound = new ConcurrentLinkedQueue<>();
+		private final AtomicBoolean reading = new AtomicBoolean();
+		private volatile SyncManifest manifest;
+		private volatile int failureReason;
+		private volatile boolean closed;
+		private final SyncSendLedger ledger = new SyncSendLedger();
+		private boolean manifestSent;
+		private boolean needsTransfer;
+		private long lastProgress = System.nanoTime();
+		private int manifestBytes;
+		private Future<?> manifestTask;
+		private volatile boolean producerDone;
+		private Future<?> readTask;
+
+		private final long limit;
+
+		private Session(TokenBucket bucket, long limit, int maxPart) {
+			this.bucket = bucket;
+			this.limit = limit;
+			this.maxPart = maxPart;
+		}
+	}
+
+	/**
+	 * Registers the session and does every filesystem read and identity write on the manifest
+	 * executor, so accepting a connection never blocks the server thread on disk or fsync.
+	 */
+	public void start(MinecraftServer server, ServerPlayer player, UUID sessionId, long syncSpeedLimit) {
+		Session session = new Session(new TokenBucket(syncSpeedLimit, System::nanoTime),
+			syncSpeedLimit, SyncSendLedger.maxPartBytes(syncSpeedLimit));
+		close(sessions.put(player, session));
+		try {
+			session.manifestTask = manifestExecutor.submit(
+				() -> prepare(session, server, player, sessionId));
+		} catch (RejectedExecutionException exception) {
+			CoWorldLog.warn("[sync] manifest queue is full player={}",
+				player.getGameProfile().name());
+			close(session);
+			sessions.remove(player);
+		}
+	}
+
+	private void prepare(Session session, MinecraftServer server, ServerPlayer player, UUID sessionId) {
+		SelectedRoots roots;
+		SyncIdentity identity;
+		try {
+			identity = new IdentityStore(server.getServerDirectory(),
+				server.getWorldPath(LevelResource.ROOT)).loadOrCreate();
+			roots = selectedRoots(server);
+		} catch (IllegalArgumentException | SecurityException exception) {
+			CoWorldLog.warn("[sync] admission unavailable player={} reason={}",
+				player.getGameProfile().name(), exception.getMessage());
+			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
+			return;
+		} catch (SyncFailure failure) {
+			CoWorldLog.warn("[sync] admission unavailable player={} reason={}",
+				player.getGameProfile().name(), failure.getMessage());
+			session.failureReason = failure.reason();
+			return;
+		} catch (IOException exception) {
+			CoWorldLog.warn("[sync] admission unavailable player={} reason={}",
+				player.getGameProfile().name(), exception.getMessage());
+			session.failureReason = SyncPackets.REJECT_WRITE_FAILURE;
+			return;
+		}
+		if (session.closed) {
+			return;
+		}
+		if (session.maxPart == 0) {
+			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
+			return;
+		}
+		buildManifest(session, roots, identity, sessionId);
+	}
+
+	private void buildManifest(Session session, SelectedRoots roots, SyncIdentity identity, UUID sessionId) {
+		try {
+			String release = CoWorldDefaults.releaseVersion();
+			String minecraft = minecraftVersion();
+			SyncPackets.RuntimeArtifact headerArtifact = new SyncPackets.RuntimeArtifact(
+				roots.runtimeArtifact().getFileName().toString(), 1L, new byte[SyncPackets.HASH_BYTES]);
+			int ceiling = (int) (session.limit > 0
+				? Math.min(session.limit, SyncPackets.SYNC_MANIFEST_LIMIT) : SyncPackets.SYNC_MANIFEST_LIMIT);
+			int headerBytes = encodedSize(manifest(sessionId, identity, release, minecraft, headerArtifact, List.of()));
+			if (headerBytes > ceiling) {
+				session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
+				return;
+			}
+			ExecutionSnapshot snapshot = new ManifestBuilder().build(roots, ceiling - headerBytes);
+			SyncManifest manifest = manifest(sessionId, identity, release, minecraft,
+				snapshot.artifact(), snapshot.manifest());
+			session.manifestBytes = encodedSize(manifest);
+			if (session.manifestBytes > ceiling) {
+				session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
+				return;
+			}
+			FrozenExecutionSource frozen = FrozenExecutionSource.capture(roots, manifest);
+			session.admission = new SyncAdmission(sessionId, frozen, session.maxPart);
+			if (session.closed) {
+				session.admission.abort();
+				return;
+			}
+			session.ledger.totalLength(snapshot.totalStoredBytes());
+			session.manifest = manifest;
+		} catch (SyncFailure failure) {
+			session.failureReason = failure.reason();
+		} catch (IOException exception) {
+			session.failureReason = SyncPackets.REJECT_WRITE_FAILURE;
+		} catch (IllegalArgumentException | ArithmeticException exception) {
+			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
+		}
+	}
+
+	public void tick() {
+		sessions.forEach((player, session) -> {
+			if (session.failureReason != 0) {
+				abort(player, session, session.failureReason);
+				return;
+			}
+			if (System.nanoTime() - session.lastProgress >= SyncAdmission.IDLE_TIMEOUT_NANOS) {
+				abort(player, session, SyncPackets.REJECT_WRITE_FAILURE);
+				return;
+			}
+			SyncManifest manifest = session.manifest;
+			if (manifest == null) {
+				return;
+			}
+			if (!session.manifestSent) {
+				if (!session.bucket.tryTake(session.manifestBytes)) {
+					return;
+				}
+				ServerPlayNetworking.send(player, manifest);
+				try {
+					session.admission.begin(manifest);
+				} catch (SyncFailure failure) {
+					abort(player, session, failure.reason());
+					return;
+				}
+				session.manifestSent = true;
+				session.lastProgress = System.nanoTime();
+			}
+			if (!session.needsTransfer) {
+				return;
+			}
+			for (int i = 0; i < PARTS_PER_TICK; i++) {
+				SyncFilePart part = session.outbound.peek();
+				if (part == null) {
+					break;
+				}
+				if (!session.bucket.tryTake(SyncPackets.PART_HEADER_BYTES + part.length())) {
+					break;
+				}
+				session.outbound.poll();
+				ServerPlayNetworking.send(player, part);
+				session.ledger.sent(part);
+				session.lastProgress = System.nanoTime();
+			}
+			if (session.outbound.size() < OUTBOUND_LOW_WATER && !session.producerDone
+				&& session.admission.phase() == SyncAdmission.Phase.SENDING) {
+				fillOutbound(session);
+			}
+		});
+	}
+
+	/**
+	 * Reads and hashes the next parts on a background thread, so the server tick only hands already
+	 * prepared bytes to the connection. Reading stops as soon as the session closes.
+	 */
+	private void fillOutbound(Session session) {
+		if (session.closed || !session.reading.compareAndSet(false, true)) {
+			return;
+		}
+		try {
+			startRead(session);
+		} catch (RejectedExecutionException exception) {
+			session.reading.set(false);
+			CoWorldLog.warn("[sync] read queue saturated; declining the session");
+			session.failureReason = SyncPackets.REJECT_WRITE_FAILURE;
+		}
+	}
+
+	private void startRead(Session session) {
+		session.readTask = readExecutor.submit(() -> {
+			try {
+				while (!session.closed && session.outbound.size() < OUTBOUND_HIGH_WATER) {
+					SyncFilePart part = session.admission.nextPart();
+					if (part == null) {
+						session.producerDone = true;
+						return;
+					}
+					if (session.closed) {
+						return;
+					}
+					session.outbound.add(part);
+				}
+			} catch (SyncFailure failure) {
+				session.failureReason = failure.reason();
+			} catch (IOException exception) {
+				session.failureReason = SyncPackets.REJECT_WRITE_FAILURE;
+			} finally {
+				session.reading.set(false);
+			}
+		});
+	}
+
+	public void onCacheStatus(ServerPlayer player, SyncCacheStatus status) {
+		Session session = sessions.get(player);
+		if (session == null) {
+			return;
+		}
+		if (!matchesOffer(session, status.sessionId(), status.revisionId()) || session.needsTransfer) {
+			abort(player, session, SyncPackets.REJECT_PROTOCOL_VIOLATION);
+			return;
+		}
+		if (!status.cached()) {
+			session.needsTransfer = true;
+			session.lastProgress = System.nanoTime();
+			return;
+		}
+		close(session);
+		sessions.remove(player, session);
+		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
+	}
+
+	private static boolean matchesOffer(Session session, UUID sessionId, byte[] revisionId) {
+		return session.manifestSent && session.manifest.sessionId().equals(sessionId)
+			&& Arrays.equals(session.manifest.revisionId(), revisionId);
+	}
+
+	public void onResult(ServerPlayer player, SyncAdmissionResult result) {
+		Session session = sessions.get(player);
+		if (session == null) {
+			return;
+		}
+		if (!matchesOffer(session, result.sessionId(), result.revisionId())) {
+			abort(player, session, SyncPackets.REJECT_PROTOCOL_VIOLATION);
+			return;
+		}
+		if (session.ledger.decide(result) == SyncSendLedger.Decision.ABORT_PROTOCOL_VIOLATION) {
+			CoWorldLog.warn("[sync] client accepted before the last part went out player={}",
+				player.getGameProfile().name());
+			abort(player, session, SyncPackets.REJECT_PROTOCOL_VIOLATION);
+			return;
+		}
+		applyResult(player, session, result);
+	}
+
+	/** Applies a result only after the tick actually handed the final part to the connection. */
+	private void applyResult(ServerPlayer player, Session session, SyncAdmissionResult result) {
+		SyncAdmission admission = session.admission;
+		if (admission == null) {
+			CoWorldLog.warn("[sync] result before the session prepared player={}",
+				player.getGameProfile().name());
+			close(session);
+			sessions.remove(player);
+			return;
+		}
+		try {
+			admission.onResult(result);
+		} catch (SyncFailure failure) {
+			abort(player, session, failure.reason());
+			return;
+		}
+		if (result.accepted()) {
+			CoWorldLog.info("[sync] execution files admitted player={}", player.getGameProfile().name());
+		} else {
+			CoWorldLog.warn("[sync] admission declined player={} reason={}",
+				player.getGameProfile().name(), result.reasonName());
+			close(session);
+		}
+		sessions.remove(player);
+	}
+
+	public void disconnect(ServerPlayer player) {
+		Session session = sessions.remove(player);
+		close(session);
+	}
+
+	public void stop() {
+		sessions.values().forEach(ServerSyncCoordinator::close);
+		sessions.clear();
+		manifestExecutor.shutdownNow();
+		readExecutor.shutdownNow();
+	}
+
+	private static void close(Session session) {
+		if (session == null) {
+			return;
+		}
+		session.closed = true;
+		if (session.readTask != null) {
+			session.readTask.cancel(true);
+		}
+		if (session.manifestTask != null) {
+			session.manifestTask.cancel(true);
+		}
+		session.outbound.clear();
+		SyncAdmission admission = session.admission;
+		if (admission != null) {
+			admission.abort();
+		}
+	}
+
+	private void abort(ServerPlayer player, Session session, int reason) {
+		CoWorldLog.warn("[sync] admission aborted player={} reason={}",
+			player.getGameProfile().name(), reason);
+		close(session);
+		sessions.remove(player);
+	}
+
+	private static SyncManifest manifest(UUID sessionId, SyncIdentity identity, String release, String minecraft,
+										 SyncPackets.RuntimeArtifact artifact,
+										 List<ManifestEntry> entries) {
+		return new SyncManifest(sessionId, identity.serverId(), identity.worldId(), release, minecraft,
+			ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION, artifact, entries);
+	}
+
+	private static int encodedSize(SyncManifest manifest) {
+		net.minecraft.network.FriendlyByteBuf buf = new net.minecraft.network.FriendlyByteBuf(
+			io.netty.buffer.Unpooled.buffer());
+		try {
+			SyncManifest.CODEC.encode(buf, manifest);
+			return buf.readableBytes();
+		} finally {
+			buf.release();
+		}
+	}
+
+	private static SelectedRoots selectedRoots(MinecraftServer server) throws SyncFailure {
+		return new SelectedRoots(executionRoots(server.getServerDirectory()), runtimeArtifact());
+	}
+
+	static List<ExecutionRoot> executionRoots(Path serverDirectory) throws SyncFailure {
+		Path install = serverDirectory.toAbsolutePath().normalize();
+		List<ExecutionRoot> roots = List.of(
+			new ExecutionRoot(ExecutionRoot.MODS, install.resolve("mods")),
+			new ExecutionRoot(ExecutionRoot.CONFIG, install.resolve("config")),
+			new ExecutionRoot(ExecutionRoot.VERSIONS, install.resolve("versions")),
+			new ExecutionRoot(ExecutionRoot.LIBRARIES, install.resolve("libraries")));
+		for (ExecutionRoot root : roots) {
+			if (!Files.isDirectory(root.base())) {
+				throw SyncFailure.unsupported("selected root is missing: " + root.base());
+			}
+		}
+		return roots;
+	}
+
+	/**
+	 * The runtime artifact is proven by the jar's own version metadata and dedicated entry point.
+	 * An ambiguous or missing match declines admission instead of guessing.
+	 */
+	private static Path runtimeArtifact() throws SyncFailure {
+		ModContainer minecraft = FabricLoader.getInstance().getModContainer(RUNTIME_MOD_ID)
+			.orElseThrow(() -> SyncFailure.unsupported("minecraft mod container is unavailable"));
+		String version = minecraft.getMetadata().getVersion().getFriendlyString();
+		return RuntimeArtifactSelection.select(minecraft.getOrigin().getPaths(), version);
+	}
+
+	private static String minecraftVersion() throws SyncFailure {
+		return FabricLoader.getInstance().getModContainer(RUNTIME_MOD_ID)
+			.map(container -> container.getMetadata().getVersion().getFriendlyString())
+			.orElseThrow(() -> SyncFailure.unsupported("minecraft mod container is unavailable"));
+	}
+}

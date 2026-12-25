@@ -242,6 +242,11 @@ public final class CoWorldPackets {
 		return String.join("/", segments);
 	}
 
+	/** Platform collision key: NFKC-normalized, lower-cased and stripped of trailing dots and spaces. */
+	public static String platformAliasKey(String path) {
+		return platformAlias(path);
+	}
+
 	public static void validateReleaseVersion(String version) {
 		if (version == null || version.isEmpty() || encodedLength(version) > 32) {
 			throw new IllegalArgumentException("invalid release version");
@@ -257,18 +262,18 @@ public final class CoWorldPackets {
 		}
 	}
 
-	private static int encodedLength(String value) {
+	static int encodedLength(String value) {
 		return value.getBytes(StandardCharsets.UTF_8).length;
 	}
 
-	private static void writeIntLengthUtf(FriendlyByteBuf buf, String value, int maxBytes) {
+	static void writeIntLengthUtf(FriendlyByteBuf buf, String value, int maxBytes) {
 		byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
 		if (bytes.length == 0 || bytes.length > maxBytes) throw new IllegalArgumentException("invalid UTF-8 string");
 		buf.writeInt(bytes.length);
 		buf.writeBytes(bytes);
 	}
 
-	private static String readIntLengthUtf(FriendlyByteBuf buf, int maxBytes) throws CharacterCodingException {
+	static String readIntLengthUtf(FriendlyByteBuf buf, int maxBytes) throws CharacterCodingException {
 		int length = buf.readInt();
 		if (isNonPositiveLength(length) || length > maxBytes || exceedsReadableBytes(length, buf.readableBytes())) {
 			throw new IllegalArgumentException("invalid UTF-8 length");
@@ -294,7 +299,7 @@ public final class CoWorldPackets {
 			.toString();
 	}
 
-	private static void writeNullableUtf(FriendlyByteBuf buf, String value, int maxBytes) {
+	static void writeNullableUtf(FriendlyByteBuf buf, String value, int maxBytes) {
 		if (value == null) {
 			buf.writeByte(0);
 		} else {
@@ -306,7 +311,7 @@ public final class CoWorldPackets {
 		}
 	}
 
-	private static String readNullableUtf(FriendlyByteBuf buf, int maxBytes) throws CharacterCodingException {
+	static String readNullableUtf(FriendlyByteBuf buf, int maxBytes) throws CharacterCodingException {
 		int presence = buf.readUnsignedByte();
 		if (presence == 0) return null;
 		if (presence != 1) throw new IllegalArgumentException("invalid nullable string presence");
@@ -385,7 +390,7 @@ public final class CoWorldPackets {
 			cacheFormatVersion, hashFormatVersion, schemaId, schemaVersion, manifest);
 	}
 
-	private static int comparedBytes(String left, String right) {
+	static int comparedBytes(String left, String right) {
 		return Arrays.compareUnsigned(left.getBytes(StandardCharsets.UTF_8),
 			right.getBytes(StandardCharsets.UTF_8));
 	}
