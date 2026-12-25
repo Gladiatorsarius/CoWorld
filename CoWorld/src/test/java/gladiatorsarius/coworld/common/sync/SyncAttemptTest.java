@@ -219,6 +219,27 @@ class SyncAttemptTest {
 	}
 
 	@Test
+	void dropsAResultWhoseDeliveryIsDelayedPastAConnectionChange() throws Exception {
+		SyncManifest manifest = manifest();
+		List<Runnable> held = new ArrayList<>();
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
+			() -> new SyncAllowance(10_000), value -> current[0], results::add,
+			writes, held::add);
+
+		attempt.open(manifest);
+		SyncFilePart wrong = new SyncFilePart(manifest.sessionId(), manifest.revisionId(), 0, 0,
+			manifest.manifest().getFirst().storedLength(), "bbb".getBytes(StandardCharsets.UTF_8));
+		attempt.part(wrong);
+		drain();
+
+		assertEquals(1, held.size());
+		current[0] = false;
+		held.forEach(Runnable::run);
+
+		assertTrue(results.isEmpty());
+	}
+
+	@Test
 	void rejectsAManifestForAnotherSession() throws Exception {
 		SyncManifest manifest = manifest();
 		SyncAttempt attempt = new SyncAttempt(1L, UUID.randomUUID(), cache(),
