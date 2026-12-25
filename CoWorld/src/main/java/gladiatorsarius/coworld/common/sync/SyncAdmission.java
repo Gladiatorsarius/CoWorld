@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.sync;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
@@ -15,6 +16,9 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
  * chunk ownership.
  */
 public final class SyncAdmission {
+	/** Maximum time without progress, whether waiting on preparation, an offer or file data. */
+	public static final long IDLE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(120);
+
 	public enum Phase {
 		AWAITING_MANIFEST,
 		SENDING,

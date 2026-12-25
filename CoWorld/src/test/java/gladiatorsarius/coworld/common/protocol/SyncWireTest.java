@@ -9,6 +9,7 @@ import java.util.UUID;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncCacheStatus;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,6 +17,43 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class SyncWireTest {
 	private static final UUID SESSION = new UUID(0L, 9L);
 	private static final byte[] REVISION = SyncManifestTest.hash(0x55);
+
+	@Test
+	void cacheStatusRoundTripsHitAndMiss() {
+		for (boolean cached : new boolean[]{true, false}) {
+			FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+			SyncCacheStatus.CODEC.encode(buffer, new SyncCacheStatus(SESSION, REVISION, cached));
+			SyncCacheStatus decoded = SyncCacheStatus.CODEC.decode(buffer);
+			assertEquals(SESSION, decoded.sessionId());
+			assertArrayEquals(REVISION, decoded.revisionId());
+			assertEquals(cached, decoded.cached());
+			assertEquals(SyncCacheStatus.TYPE, decoded.type());
+			assertEquals(0, buffer.readableBytes());
+		}
+	}
+
+	@Test
+	void cacheStatusRejectsTrailingBytesAndInvalidFlags() {
+		FriendlyByteBuf invalidFlag = new FriendlyByteBuf(Unpooled.buffer());
+		invalidFlag.writeUUID(SESSION).writeBytes(REVISION).writeByte(2);
+		Check.rejects(() -> SyncCacheStatus.CODEC.decode(invalidFlag));
+		FriendlyByteBuf trailing = new FriendlyByteBuf(Unpooled.buffer());
+		SyncCacheStatus.CODEC.encode(trailing, new SyncCacheStatus(SESSION, REVISION, true));
+		trailing.writeByte(0);
+		Check.rejects(() -> SyncCacheStatus.CODEC.decode(trailing));
+	}
+
+	@Test
+	void cacheStatusChecksItsScopeAndCopiesRevisionBytes() {
+		Check.rejects(() -> new SyncCacheStatus(null, REVISION, true));
+		Check.rejects(() -> new SyncCacheStatus(SESSION, null, true));
+		Check.rejects(() -> new SyncCacheStatus(SESSION, new byte[31], true));
+		byte[] input = REVISION.clone();
+		SyncCacheStatus status = new SyncCacheStatus(SESSION, input, true);
+		input[0] = 0;
+		status.revisionId()[1] = 0;
+		assertArrayEquals(REVISION, status.revisionId());
+	}
 
 	@Test
 	void partRoundTrips() {

@@ -23,6 +23,41 @@ class ClientSyncReceiverTest {
 	Path temp;
 
 	@Test
+	void verifiesExistingRevisionWithoutStagingOrAnotherReservation() throws Exception {
+		SyncManifest manifest = cachedRevision();
+		SyncAllowance allowance = new SyncAllowance(11, 11);
+		ClientSyncReceiver receiver = new ClientSyncReceiver(publisher(), allowance);
+
+		assertTrue(receiver.useCachedRevision(manifest));
+		assertEquals(11, allowance.committed());
+		assertEquals(0, allowance.reserved());
+		assertFalse(Files.exists(publisher().stagingPath(manifest.revisionId())));
+	}
+
+	@Test
+	void refusesARevisionWithTamperedCachedBytes() throws Exception {
+		SyncManifest manifest = cachedRevision();
+		Files.writeString(publisher().revisionPath(manifest.revisionId()).resolve("mods/a.jar"), "bad");
+		ClientSyncReceiver receiver = new ClientSyncReceiver(publisher(), new SyncAllowance(100));
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> receiver.useCachedRevision(manifest));
+		assertEquals(SyncPackets.REJECT_HASH_MISMATCH, failure.reason());
+	}
+
+	private SyncManifest cachedRevision() throws Exception {
+		SyncManifest manifest = smallManifest();
+		CachePublisher cache = publisher();
+		byte[] revision = manifest.revisionId();
+		cache.beginRevision(revision);
+		Files.createDirectories(cache.entryPath(revision, manifest.manifest().getFirst()).getParent());
+		Files.writeString(cache.entryPath(revision, manifest.manifest().getFirst()), "aaa");
+		Files.createDirectories(cache.artifactPath(revision, manifest.runtimeArtifact()).getParent());
+		Files.writeString(cache.artifactPath(revision, manifest.runtimeArtifact()), "artifact");
+		cache.publish(revision, manifest.manifest(), manifest.runtimeArtifact());
+		return manifest;
+	}
+
+	@Test
 	void transfersAndPublishesOneRevision() throws Exception {
 		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
 		String large = "x".repeat(SyncPackets.MAX_PART_BYTES + 100);

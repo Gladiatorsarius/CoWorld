@@ -38,6 +38,8 @@ public final class CachePublisher {
 		}
 		this.cacheRoot = cacheRoot.normalize();
 		requireNoSymlinkAncestors(this.cacheRoot);
+		requireNoSymlinkAncestors(stagingRoot());
+		requireNoSymlinkAncestors(revisionsRoot());
 		Files.createDirectories(stagingRoot());
 		Files.createDirectories(revisionsRoot());
 	}
@@ -89,6 +91,22 @@ public final class CachePublisher {
 
 	static Path artifactPathUnder(Path base, RuntimeArtifact artifact) throws SyncFailure {
 		return requireInside(base, base.resolve(RUNTIME).resolve(artifact.name()));
+	}
+
+	/** Rechecks an exact published revision against the new offer, including unexpected files. */
+	boolean verifyPublished(byte[] revisionId, List<ManifestEntry> manifest, RuntimeArtifact artifact)
+		throws IOException, SyncFailure {
+		Path target = revisionPath(revisionId);
+		if (Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
+			return false;
+		}
+		requireNoSymlinkAncestors(target);
+		if (!Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+			throw SyncFailure.writeFailure("published revision path is not a directory", null);
+		}
+		verifyEntryFiles(target, manifest, artifact);
+		verifyNoExtras(target, manifest, artifact);
+		return true;
 	}
 
 	public Path publish(byte[] revisionId, List<ManifestEntry> manifest, RuntimeArtifact artifact)

@@ -6,9 +6,12 @@ import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncCacheStatus;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
@@ -35,10 +38,14 @@ public final class SyncAttempt {
 	private final java.util.function.Supplier<SyncAllowance> allowance;
 	private final Guard guard;
 	private final Transport transport;
+	private final Consumer<SyncCacheStatus> cacheStatus;
+	private static final Consumer<SyncCacheStatus> NO_CACHE_STATUS = status -> { };
 	private final Executor writeExecutor;
 	private final Executor callbackExecutor;
 	private final AtomicBoolean terminal = new AtomicBoolean();
 	private final AtomicBoolean resultSent = new AtomicBoolean();
+	private enum Publication { ACTIVE, RETIRED, COMMITTING }
+	private final AtomicReference<Publication> publication = new AtomicReference<>(Publication.ACTIVE);
 	private final AtomicBoolean closed = new AtomicBoolean();
 	private final AtomicBoolean rejected = new AtomicBoolean();
 	private final java.util.concurrent.atomic.AtomicInteger inFlight = new java.util.concurrent.atomic.AtomicInteger();
@@ -49,12 +56,21 @@ public final class SyncAttempt {
 					   java.util.function.Supplier<SyncAllowance> allowance,
 					   Guard guard, Transport transport, Executor writeExecutor,
 					   Executor callbackExecutor) {
+		this(generation, sessionId, cacheRoot, allowance, guard, transport, NO_CACHE_STATUS,
+			writeExecutor, callbackExecutor);
+	}
+
+	public SyncAttempt(long generation, UUID sessionId, Path cacheRoot,
+					   java.util.function.Supplier<SyncAllowance> allowance,
+					   Guard guard, Transport transport, Consumer<SyncCacheStatus> cacheStatus,
+					   Executor writeExecutor, Executor callbackExecutor) {
 		this.generation = generation;
 		this.sessionId = sessionId;
 		this.cacheRoot = cacheRoot;
 		this.allowance = allowance;
 		this.guard = guard;
 		this.transport = transport;
+		this.cacheStatus = cacheStatus;
 		this.writeExecutor = writeExecutor;
 		this.callbackExecutor = callbackExecutor;
 	}
@@ -102,6 +118,7 @@ public final class SyncAttempt {
 	}
 
 	private void requestCleanup() {
+		publication.compareAndSet(Publication.ACTIVE, Publication.RETIRED);
 		closed.set(true);
 		if (inFlight.get() == 0) {
 			discard();
@@ -161,7 +178,23 @@ public final class SyncAttempt {
 		}
 		try {
 			receiver = new ClientSyncReceiver(new CachePublisher(cacheRoot), allowance.get());
-			receiver.onManifest(manifest);
+			boolean cached = receiver.useCachedRevision(manifest);
+			if (closed.get()) {
+				return;
+			}
+			if (cached) {
+				terminal.set(true);
+			} else {
+				receiver.onManifest(manifest);
+			}
+			if (cacheStatus == NO_CACHE_STATUS) {
+				return;
+			}
+			callbackExecutor.execute(() -> {
+				if (!closed.get() && guard.stillCurrent(generation)) {
+					cacheStatus.accept(new SyncCacheStatus(sessionId, manifest.revisionId(), cached));
+				}
+			});
 		} catch (SyncFailure failure) {
 			complete(SyncAdmissionResult.reject(sessionId, manifest.revisionId(), failure.reason()));
 		} catch (IOException exception) {
@@ -181,6 +214,9 @@ public final class SyncAttempt {
 		try {
 			active.onPart(part);
 			if (!active.isComplete()) {
+				return;
+			}
+			if (!publication.compareAndSet(Publication.ACTIVE, Publication.COMMITTING)) {
 				return;
 			}
 			active.finish();

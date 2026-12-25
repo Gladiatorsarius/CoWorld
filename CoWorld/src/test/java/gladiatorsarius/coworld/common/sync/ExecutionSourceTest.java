@@ -20,6 +20,29 @@ class ExecutionSourceTest {
 	Path temp;
 
 	@Test
+	void freezesTheWholeRevisionBeforeAnyPartIsRead() throws Exception {
+		Setup setup = setup();
+		SyncManifest manifest = setup.manifest();
+		try (FrozenExecutionSource frozen = FrozenExecutionSource.capture(setup.roots(), manifest)) {
+			Files.writeString(setup.roots().root(1).base().resolve("a.jar"), "bbb");
+			Files.delete(setup.roots().runtimeArtifact());
+
+			assertEquals("aaa", new String(frozen.read(manifest, 0, 0, 3), StandardCharsets.UTF_8));
+			assertEquals("artifact", new String(frozen.read(manifest, 1, 0, 8), StandardCharsets.UTF_8));
+		}
+	}
+
+	@Test
+	void refusesToFreezeBytesThatNoLongerMatchTheOffer() throws Exception {
+		Setup setup = setup();
+		Files.writeString(setup.roots().root(1).base().resolve("a.jar"), "bbb");
+
+		SyncFailure refusal = assertThrows(SyncFailure.class,
+			() -> FrozenExecutionSource.capture(setup.roots(), setup.manifest()));
+		assertEquals(SyncPackets.REJECT_REVISION_CHANGED, refusal.reason());
+	}
+
+	@Test
 	void readsTheDeclaredRange() throws Exception {
 		Setup setup = setup();
 

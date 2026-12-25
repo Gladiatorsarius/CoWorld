@@ -33,6 +33,10 @@ public final class ClientSyncReceiver {
 		this.allowance = allowance;
 	}
 
+	boolean useCachedRevision(SyncManifest incoming) throws IOException, SyncFailure {
+		return publisher.verifyPublished(incoming.revisionId(), incoming.manifest(), incoming.runtimeArtifact());
+	}
+
 	public void onManifest(SyncManifest incoming) throws IOException, SyncFailure {
 		if (manifest != null) {
 			throw SyncFailure.protocolViolation("duplicate sync manifest");

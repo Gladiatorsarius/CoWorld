@@ -61,6 +61,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (decline != null) sendHandshakeResult(player, null, decline);
 			});
 		});
+		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncCacheStatus.TYPE,
+			(payload, context) -> sync.onCacheStatus(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncAdmissionResult.TYPE,
 			(payload, context) -> sync.onResult(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.Hello.TYPE, (payload, context) -> {

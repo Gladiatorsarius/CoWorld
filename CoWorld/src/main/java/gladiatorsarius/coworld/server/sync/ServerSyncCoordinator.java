@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.sync;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,11 +23,12 @@ import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncCacheStatus;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
 import gladiatorsarius.coworld.common.sync.ExecutionSnapshot;
-import gladiatorsarius.coworld.common.sync.ExecutionSource;
+import gladiatorsarius.coworld.common.sync.FrozenExecutionSource;
 import gladiatorsarius.coworld.common.sync.IdentityStore;
 import gladiatorsarius.coworld.common.sync.ManifestBuilder;
 import gladiatorsarius.coworld.common.sync.RuntimeArtifactSelection;
@@ -78,6 +80,8 @@ public final class ServerSyncCoordinator {
 		private volatile boolean closed;
 		private final SyncSendLedger ledger = new SyncSendLedger();
 		private boolean manifestSent;
+		private boolean needsTransfer;
+		private long lastProgress = System.nanoTime();
 		private int manifestBytes;
 		private Future<?> manifestTask;
 		private volatile boolean producerDone;
@@ -136,7 +140,6 @@ public final class ServerSyncCoordinator {
 			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 			return;
 		}
-		session.admission = new SyncAdmission(sessionId, new ExecutionSource(roots), session.maxPart);
 		buildManifest(session, roots, identity, sessionId);
 	}
 
@@ -149,12 +152,24 @@ public final class ServerSyncCoordinator {
 				ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 				snapshot.artifact(), snapshot.manifest());
 			session.manifestBytes = encodedSize(manifest);
+			if (session.limit > 0 && session.manifestBytes > session.limit) {
+				session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
+				return;
+			}
+			FrozenExecutionSource frozen = FrozenExecutionSource.capture(roots, manifest);
+			session.admission = new SyncAdmission(sessionId, frozen, session.maxPart);
+			if (session.closed) {
+				session.admission.abort();
+				return;
+			}
 			session.ledger.totalLength(snapshot.totalStoredBytes());
 			session.manifest = manifest;
 		} catch (SyncFailure failure) {
 			session.failureReason = failure.reason();
 		} catch (IOException exception) {
 			session.failureReason = SyncPackets.REJECT_WRITE_FAILURE;
+		} catch (IllegalArgumentException | ArithmeticException exception) {
+			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 		}
 	}
 
@@ -164,17 +179,15 @@ public final class ServerSyncCoordinator {
 				abort(player, session, session.failureReason);
 				return;
 			}
+			if (System.nanoTime() - session.lastProgress >= SyncAdmission.IDLE_TIMEOUT_NANOS) {
+				abort(player, session, SyncPackets.REJECT_WRITE_FAILURE);
+				return;
+			}
 			SyncManifest manifest = session.manifest;
 			if (manifest == null) {
 				return;
 			}
 			if (!session.manifestSent) {
-				if (session.limit > 0 && session.manifestBytes > session.limit) {
-					CoWorldLog.warn("[sync] manifest exceeds the sync limit player={} bytes={} limit={}",
-						player.getGameProfile().name(), session.manifestBytes, session.limit);
-					abort(player, session, SyncPackets.REJECT_UNSUPPORTED);
-					return;
-				}
 				if (!session.bucket.tryTake(session.manifestBytes)) {
 					return;
 				}
@@ -186,6 +199,10 @@ public final class ServerSyncCoordinator {
 					return;
 				}
 				session.manifestSent = true;
+				session.lastProgress = System.nanoTime();
+			}
+			if (!session.needsTransfer) {
+				return;
 			}
 			for (int i = 0; i < PARTS_PER_TICK; i++) {
 				SyncFilePart part = session.outbound.peek();
@@ -198,6 +215,7 @@ public final class ServerSyncCoordinator {
 				session.outbound.poll();
 				ServerPlayNetworking.send(player, part);
 				session.ledger.sent(part);
+				session.lastProgress = System.nanoTime();
 			}
 			if (session.outbound.size() < OUTBOUND_LOW_WATER && !session.producerDone
 				&& session.admission.phase() == SyncAdmission.Phase.SENDING) {
@@ -247,9 +265,37 @@ public final class ServerSyncCoordinator {
 		});
 	}
 
+	public void onCacheStatus(ServerPlayer player, SyncCacheStatus status) {
+		Session session = sessions.get(player);
+		if (session == null) {
+			return;
+		}
+		if (!matchesOffer(session, status.sessionId(), status.revisionId()) || session.needsTransfer) {
+			abort(player, session, SyncPackets.REJECT_PROTOCOL_VIOLATION);
+			return;
+		}
+		if (!status.cached()) {
+			session.needsTransfer = true;
+			session.lastProgress = System.nanoTime();
+			return;
+		}
+		close(session);
+		sessions.remove(player, session);
+		CoWorldLog.info("[sync] execution files admitted player={}", player.getGameProfile().name());
+	}
+
+	private static boolean matchesOffer(Session session, UUID sessionId, byte[] revisionId) {
+		return session.manifestSent && session.manifest.sessionId().equals(sessionId)
+			&& Arrays.equals(session.manifest.revisionId(), revisionId);
+	}
+
 	public void onResult(ServerPlayer player, SyncAdmissionResult result) {
 		Session session = sessions.get(player);
 		if (session == null) {
+			return;
+		}
+		if (!matchesOffer(session, result.sessionId(), result.revisionId())) {
+			abort(player, session, SyncPackets.REJECT_PROTOCOL_VIOLATION);
 			return;
 		}
 		if (session.ledger.decide(result) == SyncSendLedger.Decision.ABORT_PROTOCOL_VIOLATION) {

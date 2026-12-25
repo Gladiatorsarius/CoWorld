@@ -251,6 +251,57 @@ public final class SyncPackets {
 		}
 	}
 
+	/** Client decision on a manifest, before any file bytes may be sent. */
+	public record SyncCacheStatus(UUID sessionId, byte[] revisionId, boolean cached)
+		implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "sync_cache_status");
+		public static final Type<SyncCacheStatus> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, SyncCacheStatus> CODEC =
+			StreamCodec.of(SyncCacheStatus::encode, SyncCacheStatus::decode);
+
+		public SyncCacheStatus {
+			if (sessionId == null || revisionId == null || revisionId.length != HASH_BYTES) {
+				throw new IllegalArgumentException("invalid cache status session or revision");
+			}
+			revisionId = revisionId.clone();
+		}
+
+		@Override
+		public byte[] revisionId() {
+			return revisionId.clone();
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, SyncCacheStatus status) {
+			buf.writeUUID(status.sessionId);
+			buf.writeBytes(status.revisionId);
+			buf.writeBoolean(status.cached);
+		}
+
+		private static SyncCacheStatus decode(FriendlyByteBuf buf) {
+			UUID session = buf.readUUID();
+			byte[] revision = new byte[HASH_BYTES];
+			buf.readBytes(revision);
+			return switch (buf.readUnsignedByte()) {
+				case 0 -> finish(buf, session, revision, false);
+				case 1 -> finish(buf, session, revision, true);
+				default -> throw new IllegalArgumentException("invalid cache status flag");
+			};
+		}
+
+		private static SyncCacheStatus finish(FriendlyByteBuf buf, UUID session, byte[] revision,
+										  boolean cached) {
+			if (buf.isReadable()) {
+				throw new IllegalArgumentException("trailing cache status bytes");
+			}
+			return new SyncCacheStatus(session, revision, cached);
+		}
+	}
+
 	public record SyncAdmissionResult(UUID sessionId, byte[] revisionId, boolean accepted, int reason)
 		implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "sync_admission");
