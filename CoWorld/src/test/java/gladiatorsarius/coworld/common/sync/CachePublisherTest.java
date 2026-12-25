@@ -26,6 +26,13 @@ class CachePublisherTest {
 	Path temp;
 
 	@Test
+	void openingForVerificationDoesNotCreateDirectories() throws Exception {
+		CachePublisher publisher = publisher();
+
+		assertFalse(Files.exists(publisher.cacheRoot()));
+	}
+
+	@Test
 	void publishesVerifiedRevisionAtomically() throws Exception {
 		CachePublisher publisher = publisher();
 		ManifestEntry entry = entry(1, "a.jar", "aaa");
@@ -157,6 +164,23 @@ class CachePublisherTest {
 
 		assertEquals(first, second);
 		assertFalse(Files.exists(publisher.stagingPath(REVISION)));
+	}
+
+	@Test
+	void verificationRejectsTamperedPublishedBytes() throws Exception {
+		CachePublisher publisher = publisher();
+		ManifestEntry entry = entry(1, "a.jar", "aaa");
+		RuntimeArtifact artifact = artifact("server.jar", "artifact");
+		publisher.beginRevision(REVISION);
+		write(publisher, entry, "aaa");
+		write(publisher, artifact, "artifact");
+		Path published = publisher.publish(REVISION, List.of(entry), artifact);
+		Files.writeString(published.resolve("mods/a.jar"), "bbb");
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> publisher.verifyPublished(REVISION, List.of(entry), artifact));
+
+		assertEquals(SyncPackets.REJECT_HASH_MISMATCH, failure.reason());
 	}
 
 	@Test

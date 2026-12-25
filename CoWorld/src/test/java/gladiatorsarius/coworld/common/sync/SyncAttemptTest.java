@@ -15,12 +15,15 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncCacheStatus;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -91,6 +94,63 @@ class SyncAttemptTest {
 		assertTrue(results.getFirst().accepted());
 		assertTrue(Files.isDirectory(publisher.revisionPath(manifest.revisionId())));
 		assertFalse(Files.exists(publisher.stagingPath(manifest.revisionId())));
+	}
+
+	@Test
+	void abandonedStagingDoesNotBlockAnExactFitRetry() throws Exception {
+		SyncManifest manifest = manifest();
+		CachePublisher publisher = new CachePublisher(cache());
+		Path staging = publisher.beginRevision(manifest.revisionId());
+		Files.writeString(staging.resolve("interrupted-part"), "a");
+		long required = manifest.runtimeArtifact().storedLength() + manifest.manifest().getFirst().storedLength();
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
+			() -> new SyncAllowance(required - assertDoesNotThrow(() -> CacheUsage.committedBytes(cache()))),
+			value -> current[0], results::add, queue, Runnable::run);
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots()));
+		admission.begin(manifest);
+
+		attempt.open(manifest);
+		SyncFilePart part;
+		while ((part = admission.nextPart()) != null) {
+			attempt.part(part);
+		}
+		drain();
+
+		assertEquals(1, results.size());
+		assertTrue(results.getFirst().accepted(), results.getFirst()::reasonName);
+		assertTrue(Files.isDirectory(publisher.revisionPath(manifest.revisionId())));
+		assertFalse(Files.exists(staging));
+	}
+
+	@Test
+	void verifiedCacheHitLeavesStagingAndSkipsAllowanceMeasurement() throws Exception {
+		SyncManifest manifest = manifest();
+		CachePublisher publisher = new CachePublisher(cache());
+		publisher.beginRevision(manifest.revisionId());
+		Path mod = publisher.entryPath(manifest.revisionId(), manifest.manifest().getFirst());
+		Path runtime = publisher.artifactPath(manifest.revisionId(), manifest.runtimeArtifact());
+		Files.createDirectories(mod.getParent());
+		Files.createDirectories(runtime.getParent());
+		Files.writeString(mod, "aaa");
+		Files.writeString(runtime, "artifact");
+		publisher.publish(manifest.revisionId(), manifest.manifest(), manifest.runtimeArtifact());
+		Path stale = publisher.beginRevision(manifest.revisionId()).resolve("interrupted-part");
+		Files.writeString(stale, "a");
+		AtomicInteger measurements = new AtomicInteger();
+		List<SyncCacheStatus> statuses = new ArrayList<>();
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> {
+			measurements.incrementAndGet();
+			return new SyncAllowance(0);
+		}, value -> current[0], results::add, statuses::add, queue, Runnable::run);
+
+		attempt.open(manifest);
+		drain();
+
+		assertEquals(1, statuses.size());
+		assertTrue(statuses.getFirst().cached());
+		assertTrue(Files.exists(stale), "a cache hit must not remove staging");
+		assertEquals(0, measurements.get());
+		assertTrue(results.isEmpty());
 	}
 
 	@Test
