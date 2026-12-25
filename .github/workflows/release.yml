@@ -33,78 +33,22 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: compute next version
+      - name: compute the version and patch from the workflow commit
         id: next
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --tags origin main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release.py plan "$GITHUB_REPOSITORY" "$GITHUB_SHA" release-plan
 
-          last_tag=$(git tag --list 'v*-alpha' --merged origin/main --sort=-v:refname | head -n 1)
-          if [ -z "$last_tag" ]; then
-            echo "no v*-alpha tag reachable from main" >&2
-            exit 1
-          fi
-
-          current=$(git show origin/main:CoWorld/gradle.properties | sed -n 's/^version=//p')
-          if [[ ! "$current" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-alpha)?$ ]]; then
-            echo "unexpected version '$current' in CoWorld/gradle.properties" >&2
-            exit 1
-          fi
-          if [ "v$current" != "$last_tag" ]; then
-            echo "Main has untagged version v$current; verify and resume its merged release PR before preparing another."
-            echo "Untagged version v$current; verify and resume its merged release PR." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          major=${BASH_REMATCH[1]}
-          minor=${BASH_REMATCH[2]}
-          patch=${BASH_REMATCH[3]}
-
-          bump=0
-          while IFS=$'\x1f' read -r sha subject _; do
-            title=$subject
-            if [[ "$subject" == 'Merge pull request #'* ]]; then
-              # GitHub writes the PR title as the first body line of a merge commit.
-              title=$(git log -1 --format=%b "$sha" | awk 'NF { print; exit }')
-            elif git log -1 --format=%b "$sha" | grep -Eq '^BREAKING[ -]CHANGE:'; then
-              bump=3
-            fi
-
-            entry=0
-            if [[ "$title" == *:* ]]; then
-              header=${title%%:*}
-              if [[ "$header" == *'!'* ]]; then
-                entry=3
-              else
-                type=${header%%(*}
-                type=${type,,}
-                case "$type" in
-                  feat) entry=2 ;;
-                  fix) entry=1 ;;
-                esac
-              fi
-            fi
-
-            if (( entry > bump )); then
-              bump=$entry
-            fi
-          done < <(git log "$last_tag..origin/main" --first-parent --format='%H%x1f%s%x1f')
-
-          if (( bump == 0 )); then
-            echo "no release: no feat, fix or breaking entry since $last_tag"
-            echo "next version: none since $last_tag" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          case $bump in
-            1) next="$major.$minor.$((patch + 1))-alpha" ;;
-            2) next="$major.$((minor + 1)).0-alpha" ;;
-            3) next="$((major + 1)).0.0-alpha" ;;
-          esac
-
-          echo "next version: v$next"
-          echo "### next version: v$next" >> "$GITHUB_STEP_SUMMARY"
+      - name: attach the CI-generated patch
+        if: steps.next.outputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-plan
+          path: release-plan/
+          if-no-files-found: error
+          retention-days: 14
 
   verify:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_pr != ''
@@ -112,6 +56,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
       commit: ${{ steps.release.outputs.commit }}
       version: ${{ steps.release.outputs.version }}
