@@ -23,6 +23,7 @@ class SyncWireTest {
 		SyncFilePart part = new SyncFilePart(SESSION, REVISION, 2, 4, 9, data);
 		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
 		SyncFilePart.CODEC.encode(buffer, part);
+		assertEquals(buffer.readableBytes(), SyncPackets.PART_HEADER_BYTES + part.length());
 
 		SyncFilePart decoded = SyncFilePart.CODEC.decode(buffer);
 

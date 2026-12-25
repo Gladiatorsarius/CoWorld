@@ -17,11 +17,10 @@ final class SyncSendLedger {
 	}
 
 	private long sentBytes;
-	private long artifactLength;
-	private boolean lastPartSent;
+	private long totalLength;
 
-	void artifactLength(long length) {
-		artifactLength = length;
+	void totalLength(long length) {
+		totalLength = length;
 	}
 
 	/** Counts a part the tick has just handed to the connection. */
@@ -29,17 +28,9 @@ final class SyncSendLedger {
 		sentBytes += part.length();
 	}
 
-	/**
-	 * The last part counts as sent only once production has finished, nothing is queued and the
-	 * bytes on the wire cover the artifact the manifest promised.
-	 */
-	boolean updateLastPartSent(boolean producerDone, boolean outboundEmpty) {
-		lastPartSent = producerDone && outboundEmpty && sentBytes >= artifactLength;
-		return lastPartSent;
-	}
-
+	/** Only bytes already handed to the connection count, including the final part. */
 	boolean lastPartSent() {
-		return lastPartSent;
+		return totalLength > 0 && sentBytes == totalLength;
 	}
 
 	long sentBytes() {
@@ -47,7 +38,7 @@ final class SyncSendLedger {
 	}
 
 	Decision decide(SyncAdmissionResult result) {
-		if (result.accepted() && !lastPartSent) {
+		if (result.accepted() && !lastPartSent()) {
 			return Decision.ABORT_PROTOCOL_VIOLATION;
 		}
 		return Decision.APPLY;
@@ -58,6 +49,7 @@ final class SyncSendLedger {
 		if (syncSpeedLimit <= 0) {
 			return SyncPackets.MAX_PART_BYTES;
 		}
-		return (int) Math.max(1, Math.min((long) SyncPackets.MAX_PART_BYTES, syncSpeedLimit));
+		return (int) Math.max(0, Math.min((long) SyncPackets.MAX_PART_BYTES,
+			syncSpeedLimit - SyncPackets.PART_HEADER_BYTES));
 	}
 }

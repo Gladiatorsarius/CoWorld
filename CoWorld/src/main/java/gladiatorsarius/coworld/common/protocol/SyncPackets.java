@@ -30,6 +30,8 @@ public final class SyncPackets {
 	public static final int SYNC_MANIFEST_LIMIT = 8 * 1024 * 1024;
 	public static final int RUNTIME_NAME_BYTES = 255;
 	public static final int HASH_BYTES = 32;
+	public static final int PART_HEADER_BYTES = 2 * Long.BYTES + HASH_BYTES
+		+ 2 * Integer.BYTES + 2 * Long.BYTES;
 
 	public static final int REJECT_HASH_MISMATCH = 1;
 	public static final int REJECT_INSUFFICIENT_ALLOWANCE = 2;

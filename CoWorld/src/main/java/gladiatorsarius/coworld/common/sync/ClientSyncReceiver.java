@@ -22,7 +22,7 @@ public final class ClientSyncReceiver {
 	private final CachePublisher publisher;
 	private final SyncAllowance allowance;
 	private SyncManifest manifest;
-	private int entryCount;
+	private int[] order;
 	private int nextEntry;
 	private long nextOffset;
 	private long reservedBytes;
@@ -51,7 +51,7 @@ public final class ClientSyncReceiver {
 			throw exception;
 		}
 		manifest = incoming;
-		entryCount = incoming.manifest().size() + 1;
+		order = ExecutionRoot.transferOrder(incoming.manifest());
 		nextEntry = 0;
 		nextOffset = 0;
 		advanceEmptyEntries();
@@ -65,7 +65,7 @@ public final class ClientSyncReceiver {
 			|| !Arrays.equals(part.revisionId(), manifest.revisionId())) {
 			throw SyncFailure.protocolViolation("sync part does not match the admitted revision");
 		}
-		if (part.entryIndex() != nextEntry || part.offset() != nextOffset) {
+		if (nextEntry == order.length || part.entryIndex() != order[nextEntry] || part.offset() != nextOffset) {
 			throw SyncFailure.protocolViolation("sync part is out of order");
 		}
 		long expected = lengthOf(part.entryIndex());
@@ -87,7 +87,7 @@ public final class ClientSyncReceiver {
 		if (manifest == null) {
 			throw SyncFailure.protocolViolation("no admitted revision");
 		}
-		if (nextEntry != entryCount) {
+		if (nextEntry != order.length) {
 			throw SyncFailure.protocolViolation("revision is incomplete");
 		}
 		Path published = publisher.publish(manifest.revisionId(), manifest.manifest(),
@@ -108,7 +108,7 @@ public final class ClientSyncReceiver {
 	}
 
 	public boolean isComplete() {
-		return manifest != null && nextEntry == entryCount;
+		return manifest != null && nextEntry == order.length;
 	}
 
 	public SyncManifest manifest() {
@@ -116,11 +116,11 @@ public final class ClientSyncReceiver {
 	}
 
 	private void advanceEmptyEntries() throws IOException, SyncFailure {
-		while (nextEntry < entryCount && lengthOf(nextEntry) == 0) {
-			Path path = pathOf(nextEntry);
+		while (nextEntry < order.length && lengthOf(order[nextEntry]) == 0) {
+			Path path = pathOf(order[nextEntry]);
 			Files.createDirectories(path.getParent());
 			Files.write(path, new byte[0], StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-			verify(nextEntry);
+			verify(order[nextEntry]);
 			nextEntry++;
 			nextOffset = 0;
 		}

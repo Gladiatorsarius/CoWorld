@@ -22,7 +22,7 @@ class RuntimeArtifactSelectionTest {
 	Path temp;
 
 	@Test
-	void selectsTheJarWhoseManifestDeclaresTheRuntimeVersion() throws Exception {
+	void selectsTheServerJarWhoseVersionJsonMatchesTheRuntime() throws Exception {
 		Path matching = jar("server.jar", "1.21.4");
 		Path other = jar("other.jar", "0.9");
 
@@ -68,12 +68,13 @@ class RuntimeArtifactSelectionTest {
 	private Path jar(String name, String version) throws Exception {
 		Manifest manifest = new Manifest();
 		manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
-		manifest.getMainAttributes().put(Attributes.Name.IMPLEMENTATION_VERSION, version);
 		Path path = temp.resolve(name);
 		try (OutputStream out = Files.newOutputStream(path);
 			 JarOutputStream jar = new JarOutputStream(out, manifest)) {
 			jar.putNextEntry(new JarEntry("version.json"));
-			jar.write("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			jar.write(("{\"id\":\"" + version + "\"}").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			jar.closeEntry();
+			jar.putNextEntry(new JarEntry("net/minecraft/server/Main.class"));
 			jar.closeEntry();
 		}
 		return path;

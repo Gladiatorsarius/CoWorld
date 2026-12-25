@@ -19,7 +19,7 @@ class SyncSendLedgerTest {
 	@Test
 	void refusesAnAcceptanceBeforeTheLastPartWentOut() {
 		SyncSendLedger ledger = new SyncSendLedger();
-		ledger.artifactLength(10);
+		ledger.totalLength(10);
 		ledger.sent(part(4));
 
 		assertEquals(SyncSendLedger.Decision.ABORT_PROTOCOL_VIOLATION,
@@ -29,7 +29,7 @@ class SyncSendLedgerTest {
 	@Test
 	void appliesADeclineImmediately() {
 		SyncSendLedger ledger = new SyncSendLedger();
-		ledger.artifactLength(10);
+		ledger.totalLength(10);
 
 		assertEquals(SyncSendLedger.Decision.APPLY,
 			ledger.decide(SyncAdmissionResult.reject(SESSION, REVISION,
@@ -39,26 +39,21 @@ class SyncSendLedgerTest {
 	@Test
 	void appliesAnAcceptanceOnceTheLastPartIsOut() {
 		SyncSendLedger ledger = new SyncSendLedger();
-		ledger.artifactLength(4);
+		ledger.totalLength(4);
 		ledger.sent(part(4));
-		assertTrue(ledger.updateLastPartSent(true, true));
 
 		assertEquals(SyncSendLedger.Decision.APPLY,
 			ledger.decide(SyncAdmissionResult.accept(SESSION, REVISION)));
 	}
 
 	@Test
-	void theLastPartNeedsFinishedProductionAnEmptyQueueAndEveryByte() {
+	void completionDependsOnBytesHandedToTheConnectionNotTheProducer() {
 		SyncSendLedger ledger = new SyncSendLedger();
-		ledger.artifactLength(8);
+		ledger.totalLength(8);
 		ledger.sent(part(4));
-
-		assertFalse(ledger.updateLastPartSent(false, true), "production still running");
-		assertFalse(ledger.updateLastPartSent(true, false), "parts still queued");
-		assertFalse(ledger.updateLastPartSent(true, true), "bytes short of the artifact");
+		assertFalse(ledger.lastPartSent());
 
 		ledger.sent(part(4));
-		assertTrue(ledger.updateLastPartSent(true, true));
 		assertTrue(ledger.lastPartSent());
 		assertEquals(8, ledger.sentBytes());
 	}
@@ -67,8 +62,9 @@ class SyncSendLedgerTest {
 	void partsNeverExceedTheBucketCapacity() {
 		assertEquals(SyncPackets.MAX_PART_BYTES, SyncSendLedger.maxPartBytes(0));
 		assertEquals(SyncPackets.MAX_PART_BYTES, SyncSendLedger.maxPartBytes(-5));
-		assertEquals(64, SyncSendLedger.maxPartBytes(64));
-		assertEquals(1, SyncSendLedger.maxPartBytes(1));
+		assertEquals(128 - SyncPackets.PART_HEADER_BYTES, SyncSendLedger.maxPartBytes(128));
+		assertEquals(0, SyncSendLedger.maxPartBytes(SyncPackets.PART_HEADER_BYTES));
+		assertEquals(1, SyncSendLedger.maxPartBytes(SyncPackets.PART_HEADER_BYTES + 1));
 		assertEquals(SyncPackets.MAX_PART_BYTES, SyncSendLedger.maxPartBytes(Long.MAX_VALUE));
 	}
 

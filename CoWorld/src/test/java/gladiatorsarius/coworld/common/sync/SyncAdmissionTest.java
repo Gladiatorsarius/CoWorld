@@ -50,19 +50,23 @@ class SyncAdmissionTest {
 	}
 
 	@Test
-	void sendsEveryEntryThenStops() throws Exception {
-		Fixture fixture = fixture();
-		fixture.admission().begin(fixture.manifest());
+	void sendsTheArtifactAndDependenciesBeforeModsAndConfig() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp.resolve("ordered"));
+		Fixtures.write(roots.root(ExecutionRoot.MODS).base(), "a.jar", "mod");
+		Fixtures.write(roots.root(ExecutionRoot.CONFIG).base(), "a.txt", "config");
+		Fixtures.write(roots.root(ExecutionRoot.VERSIONS).base(), "version.json", "version");
+		Fixtures.write(roots.root(ExecutionRoot.LIBRARIES).base(), "one.jar", "library");
+		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), Fixtures.SERVER);
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots));
+		admission.begin(manifest);
 
-		SyncFilePart entryPart = fixture.admission().nextPart();
-		SyncFilePart artifactPart = fixture.admission().nextPart();
-
-		assertEquals(0, entryPart.entryIndex());
-		assertEquals(3L, entryPart.totalLength());
-		assertEquals(1, artifactPart.entryIndex());
-		assertEquals(8L, artifactPart.totalLength());
-		assertNull(fixture.admission().nextPart());
-		assertTrue(fixture.admission().sendingComplete());
+		assertEquals(4, admission.nextPart().entryIndex());
+		assertEquals(2, admission.nextPart().entryIndex());
+		assertEquals(3, admission.nextPart().entryIndex());
+		assertEquals(0, admission.nextPart().entryIndex());
+		assertEquals(1, admission.nextPart().entryIndex());
+		assertTrue(admission.sendingComplete());
+		assertNull(admission.nextPart());
 	}
 
 	@Test
@@ -73,7 +77,7 @@ class SyncAdmissionTest {
 		fixture.admission().nextPart();
 		SyncFilePart last = fixture.admission().nextPart();
 
-		assertEquals(1, last.entryIndex());
+		assertEquals(0, last.entryIndex());
 		assertTrue(fixture.admission().sendingComplete());
 		fixture.admission().onResult(SyncAdmissionResult.accept(fixture.manifest().sessionId(),
 			fixture.manifest().revisionId()));

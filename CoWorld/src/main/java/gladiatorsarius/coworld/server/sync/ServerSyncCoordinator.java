@@ -132,6 +132,10 @@ public final class ServerSyncCoordinator {
 		if (session.closed) {
 			return;
 		}
+		if (session.maxPart == 0) {
+			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
+			return;
+		}
 		session.admission = new SyncAdmission(sessionId, new ExecutionSource(roots), session.maxPart);
 		buildManifest(session, roots, identity, sessionId);
 	}
@@ -145,7 +149,7 @@ public final class ServerSyncCoordinator {
 				ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 				snapshot.artifact(), snapshot.manifest());
 			session.manifestBytes = encodedSize(manifest);
-			session.ledger.artifactLength(snapshot.artifact().storedLength());
+			session.ledger.totalLength(snapshot.totalStoredBytes());
 			session.manifest = manifest;
 		} catch (SyncFailure failure) {
 			session.failureReason = failure.reason();
@@ -188,15 +192,12 @@ public final class ServerSyncCoordinator {
 				if (part == null) {
 					break;
 				}
-				if (!session.bucket.tryTake(part.data().length)) {
+				if (!session.bucket.tryTake(SyncPackets.PART_HEADER_BYTES + part.length())) {
 					break;
 				}
 				session.outbound.poll();
 				ServerPlayNetworking.send(player, part);
 				session.ledger.sent(part);
-				if (session.manifest != null) {
-					session.ledger.updateLastPartSent(session.producerDone, session.outbound.isEmpty());
-				}
 			}
 			if (session.outbound.size() < OUTBOUND_LOW_WATER && !session.producerDone
 				&& session.admission.phase() == SyncAdmission.Phase.SENDING) {
@@ -353,14 +354,14 @@ public final class ServerSyncCoordinator {
 	 */
 	private static Path runtimeArtifact() throws SyncFailure {
 		ModContainer minecraft = FabricLoader.getInstance().getModContainer(RUNTIME_MOD_ID)
-			.orElseThrow(() -> new IllegalStateException("minecraft mod container is unavailable"));
+			.orElseThrow(() -> SyncFailure.unsupported("minecraft mod container is unavailable"));
 		String version = minecraft.getMetadata().getVersion().getFriendlyString();
 		return RuntimeArtifactSelection.select(minecraft.getOrigin().getPaths(), version);
 	}
 
-	private static String minecraftVersion() {
+	private static String minecraftVersion() throws SyncFailure {
 		return FabricLoader.getInstance().getModContainer(RUNTIME_MOD_ID)
 			.map(container -> container.getMetadata().getVersion().getFriendlyString())
-			.orElseThrow(() -> new IllegalStateException("minecraft mod container is unavailable"));
+			.orElseThrow(() -> SyncFailure.unsupported("minecraft mod container is unavailable"));
 	}
 }

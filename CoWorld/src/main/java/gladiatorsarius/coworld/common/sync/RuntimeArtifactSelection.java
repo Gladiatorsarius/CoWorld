@@ -1,21 +1,27 @@
 package gladiatorsarius.coworld.common.sync;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.jar.Attributes;
 import java.util.jar.JarFile;
-import java.util.jar.Manifest;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 
 /**
  * Chooses the runtime artifact the manifest will describe. A candidate counts only when it is a plain
- * file, is readable as a jar, and its manifest version matches the runtime the loader reported. One
+ * file, has the server entry point, and its embedded version ID matches the runtime the loader reported. One
  * match is required: no match or several matches refuse admission instead of guessing.
  */
 public final class RuntimeArtifactSelection {
+	private static final int VERSION_METADATA_LIMIT = 4096;
+
 	private RuntimeArtifactSelection() {
 	}
 
@@ -42,19 +48,22 @@ public final class RuntimeArtifactSelection {
 	}
 
 	private static boolean declaresVersion(Path candidate, String expectedVersion) {
-		try (JarFile jar = new JarFile(candidate.toFile())) {
-			Manifest manifest = jar.getManifest();
-			if (manifest == null) {
+		try (JarFile jar = new JarFile(candidate.toFile(), false)) {
+			var metadata = jar.getJarEntry("version.json");
+			if (metadata == null || jar.getJarEntry("net/minecraft/server/Main.class") == null) {
 				return false;
 			}
-			Attributes attributes = manifest.getMainAttributes();
-			String implementation = attributes.getValue(Attributes.Name.IMPLEMENTATION_VERSION);
-			if (expectedVersion.equals(implementation)) {
-				return true;
+			try (InputStream input = jar.getInputStream(metadata)) {
+				byte[] data = input.readNBytes(VERSION_METADATA_LIMIT + 1);
+				if (data.length > VERSION_METADATA_LIMIT) {
+					return false;
+				}
+				JsonElement parsed = JsonParser.parseString(new String(data, StandardCharsets.UTF_8));
+				JsonElement id = parsed.isJsonObject() ? parsed.getAsJsonObject().get("id") : null;
+				return id != null && id.isJsonPrimitive() && id.getAsJsonPrimitive().isString()
+					&& expectedVersion.equals(id.getAsString());
 			}
-			String specification = attributes.getValue(Attributes.Name.SPECIFICATION_VERSION);
-			return expectedVersion.equals(specification);
-		} catch (IOException exception) {
+		} catch (IOException | JsonParseException | UnsupportedOperationException exception) {
 			return false;
 		}
 	}

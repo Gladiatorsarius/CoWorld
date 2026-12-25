@@ -36,7 +36,8 @@ public final class SyncAdmission {
 	private final int maxPartBytes;
 	private volatile Phase phase = Phase.AWAITING_MANIFEST;
 	private SyncManifest manifest;
-	private int entryIndex;
+	private int ordinal;
+	private int[] order;
 	private long offset;
 
 	public SyncAdmission(UUID sessionId, PartSource source) {
@@ -73,7 +74,8 @@ public final class SyncAdmission {
 			throw SyncFailure.protocolViolation("sync manifest belongs to another session");
 		}
 		manifest = incoming;
-		entryIndex = 0;
+		order = ExecutionRoot.transferOrder(incoming.manifest());
+		ordinal = 0;
 		offset = 0;
 		phase = Phase.SENDING;
 	}
@@ -82,34 +84,33 @@ public final class SyncAdmission {
 		if (phase != Phase.SENDING) {
 			return null;
 		}
-		int count = manifest.manifest().size() + 1;
-		while (entryIndex < count) {
-			long total = lengthOf(entryIndex);
-			long remaining = total - offset;
-			if (remaining == 0) {
-				entryIndex++;
-				offset = 0;
-				continue;
-			}
-			int want = (int) Math.min(remaining, (long) maxPartBytes);
-			byte[] data = source.read(manifest, entryIndex, offset, want);
-			if (data.length != want) {
-				throw SyncFailure.revisionChanged("source returned a short part");
-			}
-			SyncFilePart part = new SyncFilePart(sessionId, manifest.revisionId(), entryIndex, offset, total, data);
-			offset += data.length;
-			if (offset == total) {
-				entryIndex++;
-				offset = 0;
-			}
-			return part;
+		if (ordinal == order.length) {
+			return null;
 		}
-		source.close();
-		return null;
+		int entryIndex = order[ordinal];
+		long total = lengthOf(entryIndex);
+		int want = (int) Math.min(total - offset, (long) maxPartBytes);
+		byte[] data = source.read(manifest, entryIndex, offset, want);
+		if (data.length != want) {
+			throw SyncFailure.revisionChanged("source returned a short part");
+		}
+		SyncFilePart part = new SyncFilePart(sessionId, manifest.revisionId(), entryIndex, offset, total, data);
+		offset += data.length;
+		if (offset == total) {
+			ordinal++;
+			offset = 0;
+			while (ordinal < order.length && lengthOf(order[ordinal]) == 0) {
+				ordinal++;
+			}
+			if (ordinal == order.length) {
+				source.close();
+			}
+		}
+		return part;
 	}
 
 	public boolean sendingComplete() {
-		return phase == Phase.SENDING && manifest != null && entryIndex >= manifest.manifest().size() + 1;
+		return phase == Phase.SENDING && ordinal == order.length;
 	}
 
 	public void onResult(SyncAdmissionResult result) throws SyncFailure {

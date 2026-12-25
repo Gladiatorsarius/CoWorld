@@ -114,6 +114,17 @@ class ClientSyncReceiverTest {
 	}
 
 	@Test
+	void refusesModsBeforeTheRuntimeArtifact() throws Exception {
+		SyncManifest manifest = smallManifest();
+		ClientSyncReceiver receiver = receiverFor(manifest);
+		SyncFilePart mod = new SyncFilePart(manifest.sessionId(), manifest.revisionId(), 0, 0, 3,
+			"aaa".getBytes(StandardCharsets.UTF_8));
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> receiver.onPart(mod));
+		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, failure.reason());
+	}
+
+	@Test
 	void rejectsWrongDeclaredLength() throws Exception {
 		SyncManifest manifest = smallManifest();
 		ClientSyncReceiver receiver = receiverFor(manifest);
@@ -129,8 +140,8 @@ class ClientSyncReceiverTest {
 		SyncManifest manifest = smallManifest();
 		ClientSyncReceiver receiver = receiverFor(manifest);
 
-		SyncFilePart part = new SyncFilePart(manifest.sessionId(), manifest.revisionId(), 0, 0,
-			manifest.manifest().getFirst().storedLength(), "bbb".getBytes(StandardCharsets.UTF_8));
+		SyncFilePart part = new SyncFilePart(manifest.sessionId(), manifest.revisionId(), 1, 0,
+			manifest.runtimeArtifact().storedLength(), "badbytes".getBytes(StandardCharsets.UTF_8));
 		SyncFailure failure = assertThrows(SyncFailure.class, () -> receiver.onPart(part));
 		assertEquals(SyncPackets.REJECT_HASH_MISMATCH, failure.reason());
 	}
@@ -182,6 +193,8 @@ class ClientSyncReceiverTest {
 		SyncFilePart part = new SyncFilePart(manifest.sessionId(), manifest.revisionId(), 0, 0, 3,
 			"aaa".getBytes(StandardCharsets.UTF_8));
 
+		receiver.onPart(new SyncFilePart(manifest.sessionId(), manifest.revisionId(), 1, 0, 8,
+			"artifact".getBytes(StandardCharsets.UTF_8)));
 		receiver.onPart(part);
 
 		assertTrue(Files.exists(publisher().stagingPath(manifest.revisionId()).resolve("mods/a.jar")));
