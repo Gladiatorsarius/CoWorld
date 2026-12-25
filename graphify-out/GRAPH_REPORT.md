@@ -1,30 +1,30 @@
 # Graph Report - CoWorld  (2026-12-25)
 
 ## Corpus Check
-- 170 files · ~93,660 words
+- 174 files · ~98,632 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
 ## Summary
-- 2648 nodes · 8582 edges · 116 communities (60 shown, 56 thin omitted)
-- Extraction: 89% EXTRACTED · 11% INFERRED · 0% AMBIGUOUS · INFERRED: 905 edges (avg confidence: 0.85)
+- 2762 nodes · 8840 edges · 112 communities (63 shown, 49 thin omitted)
+- Extraction: 90% EXTRACTED · 10% INFERRED · 0% AMBIGUOUS · INFERRED: 911 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `a2479e1f`
+- Built from commit: `c0720bda`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- CanonicalWriterTest
-- .decode
+- org.junit.jupiter.api.Test
+- HelloTest
 - coremodel.md
 - CoWorldCommon
-- ExecutionSource
+- SyncAdmission
 - with
 - BlockEntityCapture
 - steps
-- net.minecraft.network.FriendlyByteBuf
+- CoWorldPackets
 - Single implementation list
 - Client server bootstrap
 - Snapshot adapter
@@ -37,22 +37,23 @@
 - Syncing order
 - Initial sync
 - net.minecraft.world.entity.Entity
-- release
+- dry_run
 - Border-only connection detection
-- CanonicalWriter
+- .put
 - Ownership handover
-- SensingCapture.java
+- SensingCapture
 - .rejects
-- PingProber
+- Decline
 - CoWorld
 - BrainCaptureTest
 - net.minecraft.world.entity.LivingEntity
-- net.minecraft.world.entity.ai.behavior.BehaviorControl
+- OneShotStateMixin
 - CompositeBehaviorMixin.java
-- HelloTest
-- CanonicalChunkHasher
+- release_app.py
+- CanonicalChunkHasherTest
 - Delta sync
 - testing.md
+- .revisionId
 - RngCaptureTest
 - SyncManifest
 - Multi-client arbitration
@@ -62,59 +63,63 @@
 - Disconnect
 - Server configuration
 - Entity handover
-- .end
+- CanonicalWriter
 - AdapterManifestTest
 - .reason
 - BrainCapture
-- .revisionId
-- .captureSelector
+- CachePublisher
+- .field
 - .prepare
+- BrainCapture.java
 - org.spongepowered.asm.mixin.Mixin
 - OneShotFixture
 - ExtraCapture
 - EntityCaptureTest
-- .field
+- net.minecraft.world.entity.ai.behavior.BehaviorControl
 - OneShotAccess
 - CompoundFrame
-- .set
+- net.minecraft.network.FriendlyByteBuf
+- ClientSyncBridge
 - .loadOrCreate
-- java.nio.file.FileVisitResult
+- list
 - .roots
-- ScheduledTickCapture
+- ScheduledTickCapture.java
 - ConnectionSendMixin.java
-- SyncAdmission
-- Decline
-- org.junit.jupiter.api.Test
+- with
+- Accept
+- SyncWireTest
 - CoWorldServer
 - ClientSyncReceiver
 - TokenBucketTest
 - .accept
 - CoWorldLog
-- ScheduledTickCapture.java
+- .capture
 - SyncAllowance
 - MovementBehaviorCapture
 - ManifestBuilder
 - SetEntityLookTargetSometimesMixin.java
 - SyncFilePart
-- net.minecraft.core.BlockPos
+- VillagerBehaviorCapture
 - NavigationCapture
 - CanonicalNbtTest
-- FieldAccessor
-- Goal
+- release.yml
+- .read
+- env
 - CoWorld Handshake
 - CoWorldPacketsValidationTest
-- ExecutionRoot
-- GoalCoverage
-- Handshake
+- check
+- .restoresCompositeChildStateAndShuffledOrder
+- CoWorld release App rollout
+- SetClosestHomeAsWalkTargetMixin.java
+- land
+- SyncPackets
 - .select
-- Technical Plan (Architecture)
+- plan
+- stage
 - SyncSendLedger
-- CoWorldConfig
-- `random` compound
-- `extra.block_events`
-- Root field mapping
-- Alternatives Considered
-- State
+- .capturesArmadilloMovementSinkSubclass
+- Publication
+- arraylist
 
 ## God Nodes (most connected - your core abstractions)
 1. `CanonicalWriter` - 97 edges
@@ -129,8 +134,6 @@
 10. `FieldAccessor` - 46 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Exchange` --references--> `CoWorldPackets`  [INFERRED]
-  docs/handshake.md → CoWorld/src/main/java/gladiatorsarius/coworld/common/protocol/CoWorldPackets.java
 - `Compatibility and cache validity` --references--> `CacheDeclaration`  [INFERRED]
   docs/handshake.md → CoWorld/src/main/java/gladiatorsarius/coworld/common/protocol/CoWorldPackets.java
 - `9. `CoWorld/src/main/java/gladiatorsarius/coworld/client/handshake/HelloSender.java` (Create)` --references--> `CacheDeclaration`  [INFERRED]
@@ -139,23 +142,25 @@
   docs/handshake-design.md → CoWorld/src/main/java/gladiatorsarius/coworld/common/protocol/CoWorldPackets.java
 - `Packet and component responsibilities` --references--> `CacheDeclaration`  [INFERRED]
   docs/handshake-design.md → CoWorld/src/main/java/gladiatorsarius/coworld/common/protocol/CoWorldPackets.java
+- `Server package` --references--> `CoWorldServer`  [INFERRED]
+  docs/folder-structure.md → CoWorld/src/main/java/gladiatorsarius/coworld/server/CoWorldServer.java
 
 ## Import Cycles
 - None detected.
 
-## Communities (116 total, 56 thin omitted)
+## Communities (112 total, 49 thin omitted)
 
 ### Community 3 - "CoWorldCommon"
-Cohesion: 0.10
+Cohesion: 0.09
 Nodes (15): CoWorldClientClient, CoWorldCommon, Logging plan, Client package, Common package, Folder structure, Notes, Server package (+7 more)
 
-### Community 4 - "ExecutionSource"
-Cohesion: 0.17
-Nodes (3): ExecutionSource, FrozenExecutionSource, SyncFailure
+### Community 4 - "SyncAdmission"
+Cohesion: 0.08
+Nodes (10): ExecutionSource, FrozenExecutionSource, SyncAdmission, PartSource, Phase, ABORTED, ADMITTED, AWAITING_MANIFEST (+2 more)
 
 ### Community 5 - "with"
 Cohesion: 0.07
-Nodes (38): defaults, runs-on, steps, defaults, runs-on, steps, run, jobs (+30 more)
+Nodes (39): defaults, runs-on, steps, defaults, runs-on, steps, run, jobs (+31 more)
 
 ### Community 6 - "BlockEntityCapture"
 Cohesion: 0.16
@@ -164,6 +169,10 @@ Nodes (3): BlockEntityCapture, PistonState, BlockEntityCaptureTest
 ### Community 7 - "steps"
 Cohesion: 0.07
 Nodes (29): concurrency, cancel-in-progress, group, BOT_SHA, BRANCH, GH_TOKEN, RUN_ID, jobs (+21 more)
+
+### Community 8 - "CoWorldPackets"
+Cohesion: 0.09
+Nodes (9): CoWorldPackets, Compatibility and cache validity, Disk allowance, Exchange, Execution-file admission, Handshake, Ping and deadlines, Purpose (+1 more)
 
 ### Community 9 - "Single implementation list"
 Cohesion: 0.09
@@ -174,16 +183,20 @@ Cohesion: 0.29
 Nodes (7): Client server bootstrap, Failure, Lifecycle and networking, Region and data, Same-process mod environment, Start conditions, TPS guard
 
 ### Community 11 - "Snapshot adapter"
-Cohesion: 0.12
-Nodes (16): Block entities and pistons, `extra` chunk metadata, Fail-closed rules, Identity and versioning, Labels used in this document, Manifest structure, Mapping principles, Neighbor updates (+8 more)
+Cohesion: 0.06
+Nodes (34): Goal, Accessors and mixins, Block entities and pistons, Block entities: canonical data hygiene, Boundary contract, Capture and restore, Encoding and restore, Entities and AI (+26 more)
 
 ### Community 12 - "Core model: live chunk simulation offloading"
 Cohesion: 0.29
 Nodes (7): Borders and explicit shadow exceptions, Core model: live chunk simulation offloading, Disconnect and cache, Joining, Networking and conflicts, Ownership, Simulation distance update
 
+### Community 13 - "ServerSyncCoordinator"
+Cohesion: 0.16
+Nodes (4): SyncIdentity, ServerSyncCoordinator, Session, ServerSyncCoordinatorTest
+
 ### Community 14 - "ServerSyncCoordinator.java"
-Cohesion: 0.09
-Nodes (3): CoWorldDefaults, ProtocolVersion, SyncIdentity
+Cohesion: 0.10
+Nodes (3): ClientSettings, CoWorldDefaults, ProtocolVersion
 
 ### Community 16 - "AGENTS.md"
 Cohesion: 0.17
@@ -201,9 +214,9 @@ Nodes (11): 1. Manifest and validation, 2. Runtime first, 3. Server setup, 4. Wo
 Cohesion: 0.20
 Nodes (10): Deterministic chunk order, Eviction and insufficient space, Failure and resume, Initial sync, Mod-state policy, Mods, config, runtime and world scope, Order, Purpose (+2 more)
 
-### Community 21 - "release"
-Cohesion: 0.05
-Nodes (43): concurrency, cancel-in-progress, group, default, description, type, GH_TOKEN, TAG (+35 more)
+### Community 21 - "dry_run"
+Cohesion: 0.15
+Nodes (13): default, description, type, dry_run, resume_draft, on, push, workflow_dispatch (+5 more)
 
 ### Community 22 - "Border-only connection detection"
 Cohesion: 0.22
@@ -214,47 +227,47 @@ Cohesion: 0.25
 Nodes (8): Complete-state scope, Optional verification, Ownership handover, Purpose, Role collapse, State and readiness, Transfer, Triggers
 
 ### Community 26 - ".rejects"
-Cohesion: 0.12
-Nodes (4): CacheDeclaration, ManifestEntry, CacheDeclarationTest, ManifestEntryTest
+Cohesion: 0.09
+Nodes (5): CacheDeclaration, ManifestEntry, CacheDeclarationTest, Check, ManifestEntryTest
 
-### Community 27 - "PingProber"
-Cohesion: 0.10
-Nodes (5): HandshakeHandler, PingProber, Echo, Pending, SessionManager
+### Community 27 - "Decline"
+Cohesion: 0.05
+Nodes (13): Decline, CoWorldConfig, HandshakeHandler, State, ACCEPTED, NORMAL_PLAY, PROBING, WAITING_FOR_HELLO (+5 more)
 
 ### Community 28 - "CoWorld"
 Cohesion: 0.50
 Nodes (3): CoWorld, License, Setup
 
 ### Community 32 - "BrainCaptureTest"
-Cohesion: 0.06
-Nodes (9): CompositeBehaviorCapture, TimedBehaviorCapture, Slot, Timing, BrainCaptureTest, DoNothing, Brain<net.minecraft.world.entity.monster.piglin.Piglin>, MovementBrain (+1 more)
+Cohesion: 0.16
+Nodes (3): BrainCaptureTest, Brain<net.minecraft.world.entity.monster.piglin.Piglin>, TestBrain
 
-### Community 33 - "net.minecraft.world.entity.LivingEntity"
-Cohesion: 0.22
-Nodes (4): VisibilityMemoryAccess, VisibilityMemoryCapture, VisibilityMemoryMixin, VisibilityMemoryCaptureTest
-
-### Community 34 - "net.minecraft.world.entity.ai.behavior.BehaviorControl"
-Cohesion: 0.14
-Nodes (5): AcquirePoiMixin, SetClosestHomeAsWalkTargetMixin, StrollAroundPoiMixin, StrollToPoiListMixin, StrollToPoiMixin
+### Community 34 - "OneShotStateMixin"
+Cohesion: 0.12
+Nodes (5): AcquirePoiMixin, OneShotStateMixin, StrollAroundPoiMixin, StrollToPoiListMixin, StrollToPoiMixin
 
 ### Community 35 - "CompositeBehaviorMixin.java"
-Cohesion: 0.14
-Nodes (4): CompositeBehaviorAccess, TriggerGateAccess, CompositeBehaviorMixin, TriggerGateMixin
+Cohesion: 0.15
+Nodes (3): CompositeBehaviorAccess, TriggerGateAccess, CompositeBehaviorMixin
 
-### Community 36 - "HelloTest"
-Cohesion: 0.16
-Nodes (3): Hello, Check, HelloTest
+### Community 36 - "release_app.py"
+Cohesion: 0.08
+Nodes (36): api(), bump_subject(), candidate_plan(), CheckedArtifact, command(), existing_release(), git(), history() (+28 more)
 
 ### Community 38 - "Delta sync"
 Cohesion: 0.25
 Nodes (8): Delta sync, Heartbeats and completed cycles, Inputs from outside, Latest applied state, Ordering and recovery, Other chunks and hash checks, Purpose, Results and batching
+
+### Community 40 - ".revisionId"
+Cohesion: 0.15
+Nodes (5): SyncAttempt, Guard, Transport, WriteQueue, SyncAttemptTest
 
 ### Community 41 - "RngCaptureTest"
 Cohesion: 0.05
 Nodes (10): RngCapture, Partition, Partitions, PartitionState, PositionRandom, State, RngCaptureTest, LegacyRandomSource (+2 more)
 
 ### Community 42 - "SyncManifest"
-Cohesion: 0.12
+Cohesion: 0.14
 Nodes (3): RuntimeArtifact, SyncManifest, SyncManifestTest
 
 ### Community 43 - "Multi-client arbitration"
@@ -285,48 +298,52 @@ Nodes (4): Entity handover, Ownership and trigger, Related entities and block re
 Cohesion: 0.06
 Nodes (8): AdapterManifest, DefaultValue, Entry, Field, AdapterManifestException, AdapterManifestLoader, SnapshotAdapter, AdapterManifestTest
 
-### Community 55 - ".revisionId"
+### Community 55 - "CachePublisher"
+Cohesion: 0.11
+Nodes (4): CachePublisher, SimpleFileVisitor<>, CachePublisherTest, CacheUsageTest
+
+### Community 56 - ".field"
 Cohesion: 0.05
-Nodes (17): ClientNetworkBridge, ClientSyncBridge, ClientSettings, HelloSender, CachePublisher, SimpleFileVisitor<>, SyncAttempt, Guard (+9 more)
+Nodes (8): AdapterAccessor, MethodAccessor, Mismatch, GoalCoverage, GoalField, AdapterAccessorTest, Fixture, GoalCoverageTest
 
 ### Community 59 - "org.spongepowered.asm.mixin.Mixin"
-Cohesion: 0.10
-Nodes (12): BabyFollowAdultMixin, GoToClosestVillageMixin, InsideBrownianWalkMixin, InteractWithMixin, RandomStrollMixin, SetEntityLookTargetMixin, SetHiddenStateMixin, SetWalkTargetFromBlockMemoryMixin (+4 more)
+Cohesion: 0.11
+Nodes (12): BabyFollowAdultMixin, GoToClosestVillageMixin, InsideBrownianWalkMixin, InteractWithMixin, RandomStrollMixin, SetEntityLookTargetMixin, SetWalkTargetFromBlockMemoryMixin, SetWalkTargetFromLookTargetMixin (+4 more)
 
 ### Community 61 - "ExtraCapture"
-Cohesion: 0.10
+Cohesion: 0.12
 Nodes (3): ExtraCapture, ExtraCaptureTest, HolderOwner<>
 
+### Community 63 - "net.minecraft.world.entity.ai.behavior.BehaviorControl"
+Cohesion: 0.20
+Nodes (3): CompositeBehaviorCapture, TimedBehaviorCapture, Slot
+
 ### Community 64 - "OneShotAccess"
-Cohesion: 0.14
-Nodes (4): OneShotAccess, DoorInteraction, InteractWithDoorMixin, OneShotStateMixin
+Cohesion: 0.18
+Nodes (3): OneShotAccess, DoorInteraction, InteractWithDoorMixin
 
 ### Community 65 - "CompoundFrame"
-Cohesion: 0.23
+Cohesion: 0.21
 Nodes (3): CompoundFrame, Frame, ListFrame
 
-### Community 67 - ".set"
-Cohesion: 0.16
-Nodes (3): MethodAccessor, AdapterAccessorTest, Fixture
+### Community 67 - "ClientSyncBridge"
+Cohesion: 0.22
+Nodes (3): ClientNetworkBridge, ClientSyncBridge, HelloSender
 
-### Community 69 - "java.nio.file.FileVisitResult"
-Cohesion: 0.21
+### Community 69 - "list"
+Cohesion: 0.09
 Nodes (4): SimpleFileVisitor<>, CacheUsage, SimpleFileVisitor<>, SimpleFileVisitor<>
 
 ### Community 70 - ".roots"
-Cohesion: 0.21
-Nodes (6): ExecutionSnapshot, SelectedRoots, Setup, Fixtures, ManifestBuilderTest, Fixture
+Cohesion: 0.16
+Nodes (7): ExecutionRoot, ExecutionSnapshot, SelectedRoots, Setup, Fixtures, ManifestBuilderTest, Fixture
 
-### Community 73 - "SyncAdmission"
-Cohesion: 0.17
-Nodes (7): SyncAdmission, PartSource, Phase, ABORTED, ADMITTED, AWAITING_MANIFEST, SENDING
-
-### Community 74 - "Decline"
-Cohesion: 0.12
-Nodes (4): Accept, Decline, AcceptTest, DeclineTest
+### Community 73 - "with"
+Cohesion: 0.22
+Nodes (17): steps, steps, steps, steps, steps, id, if, name (+9 more)
 
 ### Community 76 - "CoWorldServer"
-Cohesion: 0.36
+Cohesion: 0.32
 Nodes (5): CoWorldServer, Debug, Logging messages, Normal, Warnings and errors (always shown)
 
 ### Community 82 - "CoWorldLog"
@@ -338,72 +355,72 @@ Cohesion: 0.16
 Nodes (7): ManifestBuilder, ChangedDuringBuildException, SimpleFileVisitor<>, EntryBudget, FileHasher, Stamp, UnsupportedEntryException
 
 ### Community 88 - "SyncFilePart"
-Cohesion: 0.11
-Nodes (4): SyncPackets, SyncAdmissionResult, SyncCacheStatus, SyncFilePart
+Cohesion: 0.16
+Nodes (3): SyncAdmissionResult, SyncCacheStatus, SyncFilePart
 
-### Community 89 - "net.minecraft.core.BlockPos"
-Cohesion: 0.13
+### Community 89 - "VillagerBehaviorCapture"
+Cohesion: 0.16
 Nodes (9): VillagerBehaviorCapture, Kind, INT, ITEM_SET, LONG, OPTIONAL_POSITION, POSITION, POSITION_LIST (+1 more)
 
-### Community 94 - "Goal"
-Cohesion: 0.29
-Nodes (6): Goal, Accessors and mixins, Entities and AI, Goal-class coverage, Persisted vs transient, V1 mob coverage
+### Community 92 - "release.yml"
+Cohesion: 0.18
+Nodes (10): concurrency, cancel-in-progress, group, if, needs, runs-on, jobs, draft (+2 more)
+
+### Community 94 - "env"
+Cohesion: 0.20
+Nodes (10): BASE, GH_TOKEN, LANDING_RECEIPT, RELEASE_PUSH_TOKEN, RELEASE_READ_TOKEN, RESUME, REVIEWED_PR_RULESET_ID, SHA (+2 more)
 
 ### Community 95 - "CoWorld Handshake"
-Cohesion: 0.17
-Nodes (12): Additional Resources, CoWorld Handshake, Detailed Implementation Plan, Future Improvements, Goals, Non-Functional Requirements, Non-Goals, Open Questions (+4 more)
+Cohesion: 0.07
+Nodes (29): Accept and Decline behavior, Additional Resources, Alternative A: Use one ping sample, Alternative B: Reject when any probe has the maximum RTT, Alternative C: Make the handshake mandatory, Alternative D: Use a separate bootstrap connection, Alternative E: Add a persistent session during login, Alternatives Considered (+21 more)
 
-### Community 100 - "Handshake"
+### Community 97 - "check"
+Cohesion: 0.28
+Nodes (9): needs, permissions, runs-on, timeout-minutes, permissions, check, permissions, actions (+1 more)
+
+### Community 99 - "CoWorld release App rollout"
 Cohesion: 0.25
-Nodes (8): Compatibility and cache validity, Disk allowance, Exchange, Execution-file admission, Handshake, Ping and deadlines, Purpose, Session state
+Nodes (6): Before enabling production, CoWorld release App rollout, If a check or draft fails, Evidence to collect, Hosted release App pilot proposal, not started, Isolation before any write
 
-### Community 107 - "Technical Plan (Architecture)"
-Cohesion: 0.18
-Nodes (11): Accept and Decline behavior, Data flow, Hello validation and cache handoff, Logging, Packet and component responsibilities, Packet schema, Probe transport and thread behavior, Rejection routing (+3 more)
+### Community 103 - "land"
+Cohesion: 0.29
+Nodes (7): land, environment, if, needs, outputs, runs-on, receipt
+
+### Community 106 - "plan"
+Cohesion: 0.29
+Nodes (7): plan, base, version, environment, if, outputs, runs-on
+
+### Community 107 - "stage"
+Cohesion: 0.29
+Nodes (7): stage, commit, environment, if, needs, outputs, runs-on
 
 ### Community 108 - "SyncSendLedger"
 Cohesion: 0.27
 Nodes (5): SyncSendLedger, Decision, ABORT_PROTOCOL_VIOLATION, APPLY, SyncSendLedgerTest
 
-### Community 110 - "`random` compound"
-Cohesion: 0.40
-Nodes (5): Capture and restore, Exact encoding, Partition model, `random` compound, Tests
-
-### Community 111 - "`extra.block_events`"
+### Community 110 - "Publication"
 Cohesion: 0.50
-Nodes (4): Boundary contract, Encoding and restore, `extra.block_events`, Verified native shape
-
-### Community 112 - "Root field mapping"
-Cohesion: 0.67
-Nodes (3): Block entities: canonical data hygiene, Root field mapping, Scheduled ticks
-
-### Community 116 - "Alternatives Considered"
-Cohesion: 0.33
-Nodes (6): Alternative A: Use one ping sample, Alternative B: Reject when any probe has the maximum RTT, Alternative C: Make the handshake mandatory, Alternative D: Use a separate bootstrap connection, Alternative E: Add a persistent session during login, Alternatives Considered
-
-### Community 117 - "State"
-Cohesion: 0.40
-Nodes (5): State, ACCEPTED, NORMAL_PLAY, PROBING, WAITING_FOR_HELLO
+Nodes (4): Publication, ACTIVE, COMMITTING, RETIRED
 
 ## Knowledge Gaps
 - **19 isolated node(s):** `INT`, `LONG`, `POSITION`, `OPTIONAL_POSITION`, `POSITION_LIST` (+14 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 467 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **56 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 508 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **49 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Handshake` connect `Handshake` to `coremodel.md`?**
-  _High betweenness centrality (0.057) - this node is a cross-community bridge._
+- **Why does `CacheDeclaration` connect `.rejects` to `HelloTest`, `CoWorldPackets`, `Single implementation list`, `ServerSyncCoordinator.java`, `net.minecraft.network.FriendlyByteBuf`, `ClientSyncBridge`, `CoWorld Handshake`, `SyncPackets`?**
+  _High betweenness centrality (0.071) - this node is a cross-community bridge._
 - **Are the 16 inferred relationships involving `CanonicalWriter` (e.g. with `.writesBlockEntryGoldenBytes()` and `.writesBlockEntryWithEmptyProperties()`) actually correct?**
   _`CanonicalWriter` has 16 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `INT`, `LONG`, `POSITION` to the rest of the system?**
   _19 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `CanonicalWriterTest` be split into smaller, more focused modules?**
-  _Cohesion score 0.125 - nodes in this community are weakly interconnected._
-- **Why does `CacheDeclaration` connect `.rejects` to `net.minecraft.network.FriendlyByteBuf`, `Single implementation list`, `ServerSyncCoordinator.java`, `HelloTest`, `.revisionId`, `list`, `Handshake`, `Technical Plan (Architecture)`?**
-  _High betweenness centrality (0.055) - this node is a cross-community bridge._
+- **Should `HelloTest` be split into smaller, more focused modules?**
+  _Cohesion score 0.08771929824561403 - nodes in this community are weakly interconnected._
+- **Why does `Handshake` connect `CoWorldPackets` to `coremodel.md`?**
+  _High betweenness centrality (0.052) - this node is a cross-community bridge._
 - **Are the 21 inferred relationships involving `ManifestEntry` (e.g. with `.acceptsTwoDistinctPaths()` and `.copiesManifestList()`) actually correct?**
   _`ManifestEntry` has 21 INFERRED edges - model-reasoned connections that need verification._
-- **Should `.decode` be split into smaller, more focused modules?**
-  _Cohesion score 0.09898242368177614 - nodes in this community are weakly interconnected._
+- **Should `CoWorldCommon` be split into smaller, more focused modules?**
+  _Cohesion score 0.09486166007905138 - nodes in this community are weakly interconnected._
