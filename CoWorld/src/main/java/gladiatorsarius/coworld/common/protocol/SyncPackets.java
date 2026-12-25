@@ -335,12 +335,31 @@ public final class SyncPackets {
 		}
 	}
 
-	/** Duplicate and platform-colliding paths are refused before any entry can be written. */
+	/**
+	 * Refuses duplicate, platform-colliding and file-versus-directory paths before any entry can be
+	 * written, so two entries can never resolve to the same cache location.
+	 */
 	static void requireNoAliasCollision(List<ManifestEntry> manifest) {
-		java.util.HashSet<String> aliases = new java.util.HashSet<>();
+		java.util.HashSet<String> files = new java.util.HashSet<>();
+		java.util.HashSet<String> directories = new java.util.HashSet<>();
 		for (ManifestEntry entry : manifest) {
-			if (!aliases.add(entry.rootKind() + ":" + CoWorldPackets.platformAliasKey(entry.path()))) {
+			String key = entry.rootKind() + ":" + CoWorldPackets.platformAliasKey(entry.path());
+			if (!files.add(key)) {
 				throw new IllegalArgumentException("duplicate or platform-colliding manifest path");
+			}
+			if (directories.contains(key)) {
+				throw new IllegalArgumentException("manifest path is also a directory");
+			}
+			String[] segments = entry.path().split("/");
+			StringBuilder prefix = new StringBuilder().append(entry.rootKind()).append(':');
+			for (int i = 0; i < segments.length - 1; i++) {
+				prefix.append(CoWorldPackets.platformAliasKey(segments[i]));
+				String directory = prefix.toString();
+				if (files.contains(directory)) {
+					throw new IllegalArgumentException("manifest path is also a directory");
+				}
+				directories.add(directory);
+				prefix.append('/');
 			}
 		}
 	}

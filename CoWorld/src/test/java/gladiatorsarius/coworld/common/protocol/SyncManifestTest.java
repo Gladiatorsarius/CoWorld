@@ -265,6 +265,56 @@ class SyncManifestTest {
 	}
 
 	@Test
+	void rejectsAFileThatIsAlsoADirectory() {
+		List<ManifestEntry> entries = List.of(
+			new ManifestEntry(1, "a", 1, hash(0x11)),
+			new ManifestEntry(1, "a/b.jar", 1, hash(0x22)));
+
+		Check.rejects(() -> new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 1, 1,
+			"coworld-v1", 1, new RuntimeArtifact("server.jar", 7, hash(0x44)), entries));
+	}
+
+	@Test
+	void rejectsADirectoryThatIsAlsoAFile() {
+		List<ManifestEntry> entries = List.of(
+			new ManifestEntry(1, "a/b.jar", 1, hash(0x11)),
+			new ManifestEntry(1, "a", 1, hash(0x22)));
+
+		Check.rejects(() -> new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 1, 1,
+			"coworld-v1", 1, new RuntimeArtifact("server.jar", 7, hash(0x44)), entries));
+	}
+
+	@Test
+	void acceptsSiblingFilesInTheSameDirectory() {
+		List<ManifestEntry> entries = List.of(
+			new ManifestEntry(1, "a/b.jar", 1, hash(0x11)),
+			new ManifestEntry(1, "a/c.jar", 1, hash(0x22)));
+
+		Check.accepts(() -> new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 1, 1,
+			"coworld-v1", 1, new RuntimeArtifact("server.jar", 7, hash(0x44)), entries));
+	}
+
+	@Test
+	void rejectsDescendingPathsWithinOneRootKind() {
+		List<ManifestEntry> entries = List.of(
+			new ManifestEntry(1, "b.jar", 1, hash(0x11)),
+			new ManifestEntry(1, "a.jar", 1, hash(0x22)));
+
+		Check.rejects(() -> new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 1, 1,
+			"coworld-v1", 1, new RuntimeArtifact("server.jar", 7, hash(0x44)), entries));
+	}
+
+	@Test
+	void rejectsDescendingRootKindsWhenPathsAscend() {
+		List<ManifestEntry> entries = List.of(
+			new ManifestEntry(2, "a.jar", 1, hash(0x11)),
+			new ManifestEntry(1, "b.jar", 1, hash(0x22)));
+
+		Check.rejects(() -> new SyncManifest(SESSION, SERVER, WORLD, "0.1.0", "26.3", 1, 1,
+			"coworld-v1", 1, new RuntimeArtifact("server.jar", 7, hash(0x44)), entries));
+	}
+
+	@Test
 	void acceptsAscendingRootKindsWithDescendingPaths() {
 		List<ManifestEntry> entries = List.of(
 			new ManifestEntry(1, "z.jar", 1, hash(0x11)),

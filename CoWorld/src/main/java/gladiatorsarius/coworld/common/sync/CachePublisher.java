@@ -37,6 +37,9 @@ public final class CachePublisher {
 			throw new IllegalArgumentException("cache root must be absolute");
 		}
 		this.cacheRoot = cacheRoot.normalize();
+		if (Files.isSymbolicLink(this.cacheRoot)) {
+			throw new IOException("cache root is a symbolic link");
+		}
 		Files.createDirectories(stagingRoot());
 		Files.createDirectories(revisionsRoot());
 	}

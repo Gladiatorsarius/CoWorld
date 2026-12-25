@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.UUID;
 
-import gladiatorsarius.coworld.client.config.ClientSettings;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
@@ -17,7 +16,6 @@ import gladiatorsarius.coworld.common.sync.SyncAllowance;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.Minecraft;
 
 /**
  * Receives the execution-file revision into an isolated per-server cache. It only stages, verifies
@@ -26,6 +24,8 @@ import net.minecraft.client.Minecraft;
  */
 public final class ClientSyncBridge {
 	private UUID acceptedSession;
+	private long diskAllowance;
+	private boolean attempted;
 	private SyncAllowance allowance;
 	private ClientSyncReceiver receiver;
 
@@ -36,23 +36,23 @@ public final class ClientSyncBridge {
 			context.client().execute(() -> onPart(payload)));
 	}
 
-	/** Records the session the handshake accepted; only that session may offer a revision. */
+	/** Records the disk allowance this connection declared in Hello, before any revision arrives. */
+	public void configure(long declaredAllowance) {
+		diskAllowance = Math.max(0, declaredAllowance);
+	}
+
+	/** Records the session the handshake accepted; only that session may offer one revision. */
 	public void accept(UUID sessionId) {
+		abortReceiver();
 		acceptedSession = sessionId;
-		receiver = null;
+		attempted = false;
 	}
 
 	/** Drops any staged revision when the connection ends. */
 	public void disconnect() {
-		if (receiver != null) {
-			try {
-				receiver.abort();
-			} catch (IOException exception) {
-				CoWorldLog.warn("[sync] staging cleanup failed detail={}", exception.getMessage());
-			}
-		}
-		receiver = null;
+		abortReceiver();
 		acceptedSession = null;
+		attempted = false;
 		allowance = null;
 	}
 
@@ -63,20 +63,19 @@ public final class ClientSyncBridge {
 				manifest.revisionId(), SyncPackets.REJECT_PROTOCOL_VIOLATION));
 			return;
 		}
-		if (receiver != null) {
-			CoWorldLog.warn("[sync] manifest while a revision is in flight; ignoring it");
+		if (receiver != null || attempted) {
+			CoWorldLog.warn("[sync] manifest while a revision is in flight or done; ignoring it");
 			return;
 		}
+		attempted = true;
 		try {
 			Path cacheRoot = FabricLoader.getInstance().getGameDir().resolve("coworld-cache")
 				.resolve(manifest.serverUuid().toString()).resolve(manifest.worldUuid().toString());
 			CachePublisher publisher = new CachePublisher(cacheRoot);
 			if (allowance == null) {
-				ClientSettings settings = ClientSettings.load(
-					Minecraft.getInstance().options.simulationDistance().get());
 				Path allCaches = FabricLoader.getInstance().getGameDir().resolve("coworld-cache");
-				allowance = new SyncAllowance(settings.diskAllowance(),
-					Math.min(settings.diskAllowance(), CacheUsage.committedBytes(allCaches)));
+				allowance = new SyncAllowance(diskAllowance,
+					Math.min(diskAllowance, CacheUsage.committedBytes(allCaches)));
 			}
 			receiver = new ClientSyncReceiver(publisher, allowance);
 			receiver.onManifest(manifest);
@@ -109,6 +108,17 @@ public final class ClientSyncBridge {
 			fail(part.sessionId(), part.revisionId(), SyncPackets.REJECT_WRITE_FAILURE,
 				exception.getMessage());
 		}
+	}
+
+	private void abortReceiver() {
+		if (receiver != null) {
+			try {
+				receiver.abort();
+			} catch (IOException exception) {
+				CoWorldLog.warn("[sync] staging cleanup failed detail={}", exception.getMessage());
+			}
+		}
+		receiver = null;
 	}
 
 	private void fail(UUID sessionId, byte[] revisionId, int reason, String message) {
