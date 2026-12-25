@@ -93,6 +93,10 @@ public final class SyncAdmission {
 			}
 			SyncFilePart part = new SyncFilePart(sessionId, manifest.revisionId(), entryIndex, offset, total, data);
 			offset += data.length;
+			if (offset == total) {
+				entryIndex++;
+				offset = 0;
+			}
 			return part;
 		}
 		return null;

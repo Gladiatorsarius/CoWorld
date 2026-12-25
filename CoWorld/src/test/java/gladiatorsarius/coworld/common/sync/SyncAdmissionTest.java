@@ -67,6 +67,21 @@ class SyncAdmissionTest {
 	}
 
 	@Test
+	void completesAsSoonAsTheLastPartIsSent() throws Exception {
+		Fixture fixture = fixture();
+		fixture.admission().begin(fixture.manifest());
+
+		fixture.admission().nextPart();
+		SyncFilePart last = fixture.admission().nextPart();
+
+		assertEquals(1, last.entryIndex());
+		assertTrue(fixture.admission().sendingComplete());
+		fixture.admission().onResult(SyncAdmissionResult.accept(fixture.manifest().sessionId(),
+			fixture.manifest().revisionId()));
+		assertEquals(SyncAdmission.Phase.ADMITTED, fixture.admission().phase());
+	}
+
+	@Test
 	void waitsForBucketCredit() throws Exception {
 		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
 		Fixtures.write(roots.root(1).base(), "big.jar", "z".repeat(100));
