@@ -2,7 +2,8 @@ name: graphify
 
 on:
   push:
-    branches: ['**']
+    # Graph commits belong on PR branches; never mutate checked staging refs or main.
+    branches: ['**', '!main', '!release-stage/**']
 
 permissions:
   contents: write

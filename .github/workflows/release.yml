@@ -1,18 +1,18 @@
-# Release CoWorld from main. A feat, fix or breaking entry since the last
-# v*-alpha tag bumps the version; any other entry stops without a release.
-# A manual dispatch with dry_run prints the next version and changes nothing.
-
+# The version is selected by CI. Main only receives the exact commit tested on a stage ref.
 name: release
-
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Print the next version and change nothing
+        description: 'Read-only plan (always true until the rollout is enabled)'
         type: boolean
-        default: false
+        default: true
+      resume_draft:
+        description: 'Exact checked, landed SHA to resume after a partial draft (optional)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -23,173 +23,136 @@ concurrency:
 
 jobs:
   plan:
-    if: github.actor != 'github-actions[bot]'
+    if: github.repository == 'Gladiatorsarius/CoWorld' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.resume_draft == '')
     runs-on: ubuntu-24.04
+    environment: coworld-release-main
     outputs:
-      version: ${{ steps.next.outputs.version }}
-      release: ${{ steps.next.outputs.release }}
+      base: ${{ steps.plan.outputs.base }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
-      - name: checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Allow the enabled planner to read existing draft inventory
+        if: vars.COWORLD_RELEASE_ENABLED == 'true' && (github.event_name == 'push' || inputs.dry_run == false)
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        id: app
+        with:
+          client-id: ${{ vars.COWORLD_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COWORLD_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Plan from the immutable main workflow commit
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_READ_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 .github/scripts/release_app.py plan "$GITHUB_REPOSITORY" "$GITHUB_SHA"
 
-      - name: compute next version
-        id: next
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --tags origin main
-
-          last_tag=$(git tag --list 'v*-alpha' --merged origin/main --sort=-v:refname | head -n 1)
-          if [ -z "$last_tag" ]; then
-            echo "no v*-alpha tag reachable from main" >&2
-            exit 1
-          fi
-
-          current=$(git show origin/main:CoWorld/gradle.properties | sed -n 's/^version=//p')
-          if [[ ! "$current" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-alpha)?$ ]]; then
-            echo "unexpected version '$current' in CoWorld/gradle.properties" >&2
-            exit 1
-          fi
-          major=${BASH_REMATCH[1]}
-          minor=${BASH_REMATCH[2]}
-          patch=${BASH_REMATCH[3]}
-
-          bump=0
-          while IFS=$'\x1f' read -r sha subject _; do
-            title=$subject
-            if [[ "$subject" == 'Merge pull request #'* ]]; then
-              # GitHub writes the PR title as the first body line of a merge commit.
-              title=$(git log -1 --format=%b "$sha" | awk 'NF { print; exit }')
-            elif git log -1 --format=%b "$sha" | grep -Eq '^BREAKING[ -]CHANGE:'; then
-              bump=3
-            fi
-
-            entry=0
-            if [[ "$title" == *:* ]]; then
-              header=${title%%:*}
-              if [[ "$header" == *'!'* ]]; then
-                entry=3
-              else
-                type=${header%%(*}
-                type=${type,,}
-                case "$type" in
-                  feat) entry=2 ;;
-                  fix) entry=1 ;;
-                esac
-              fi
-            fi
-
-            if (( entry > bump )); then
-              bump=$entry
-            fi
-          done < <(git log "$last_tag..origin/main" --first-parent --format='%H%x1f%s%x1f')
-
-          if (( bump == 0 )); then
-            echo "no release: no feat, fix or breaking entry since $last_tag"
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            echo "next version: none since $last_tag" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          case $bump in
-            1) next="$major.$minor.$((patch + 1))-alpha" ;;
-            2) next="$major.$((minor + 1)).0-alpha" ;;
-            3) next="$((major + 1)).0.0-alpha" ;;
-          esac
-
-          echo "next version: v$next"
-          echo "### next version: v$next" >> "$GITHUB_STEP_SUMMARY"
-          echo "version=$next" >> "$GITHUB_OUTPUT"
-          echo "release=true" >> "$GITHUB_OUTPUT"
-
-  release:
+  stage:
     needs: plan
-    if: needs.plan.outputs.release == 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+    if: needs.plan.outputs.version != '' && vars.COWORLD_RELEASE_ENABLED == 'true' && (github.event_name == 'push' || inputs.dry_run == false)
+    runs-on: ubuntu-24.04
+    environment: coworld-release-main
+    outputs:
+      commit: ${{ steps.stage.outputs.commit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.plan.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Mint the repository-only release token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        id: app
+        with:
+          client-id: ${{ vars.COWORLD_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COWORLD_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Stage only the CI-selected version commit
+        id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PUSH_TOKEN: ${{ steps.app.outputs.token }}
+          RELEASE_READ_TOKEN: ${{ steps.app.outputs.token }}
+          BASE: ${{ needs.plan.outputs.base }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: python3 .github/scripts/release_app.py stage "$GITHUB_REPOSITORY" "$BASE" "$VERSION"
+
+  check:
+    needs: [plan, stage]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Wait for the four normal checks on the exact staging SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.plan.outputs.base }}
+          SHA: ${{ needs.stage.outputs.commit }}
+        run: python3 .github/scripts/release_app.py wait "$GITHUB_REPOSITORY" "$BASE" "$SHA"
+
+  land:
+    needs: [plan, stage, check]
+    if: vars.COWORLD_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: coworld-release-main
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the candidate only as Git data, never as workflow code
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+          SHA: ${{ needs.stage.outputs.commit }}
+        run: |
+          [[ $BASE =~ ^[0-9a-f]{40}$ && $SHA =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags origin "refs/heads/release-stage/$BASE"
+          test "$(git rev-parse FETCH_HEAD)" = "$SHA"
+      - name: Mint the repository-only release token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        id: app
+        with:
+          client-id: ${{ vars.COWORLD_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COWORLD_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Verify the checks and fast-forward only their tested SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PUSH_TOKEN: ${{ steps.app.outputs.token }}
+          RELEASE_READ_TOKEN: ${{ steps.app.outputs.token }}
+          BASE: ${{ needs.plan.outputs.base }}
+          SHA: ${{ needs.stage.outputs.commit }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: python3 .github/scripts/release_app.py land "$GITHUB_REPOSITORY" "$BASE" "$SHA" "$VERSION"
+
+  draft:
+    needs: [plan, stage, land]
+    if: >-
+      always() && github.repository == 'Gladiatorsarius/CoWorld' && github.ref == 'refs/heads/main'
+      && vars.COWORLD_RELEASE_DRAFT_ENABLED == 'true'
+      && (needs.land.result == 'success' || (github.event_name == 'workflow_dispatch'
+      && inputs.dry_run == false && inputs.resume_draft != ''))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    env:
-      VERSION: ${{ needs.plan.outputs.version }}
-      TAG: v${{ needs.plan.outputs.version }}
+      actions: read
     steps:
-      - name: checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
-
-      - name: validate gradle wrapper
-        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-
-      - name: setup jdk
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: '25'
-          distribution: 'microsoft'
-
-      - name: cache gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-
-      - name: bump version, build, tag and publish draft release
-        shell: bash
+          persist-credentials: false
+      - name: Draft the exact checked commit's artifact without publishing it
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git fetch --tags origin main
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "tag $TAG already exists" >&2
-            exit 1
-          fi
-
-          git checkout -B main origin/main
-          sed -i "s/^version=.*/version=$VERSION/" CoWorld/gradle.properties
-          changed=$(git diff --name-only)
-          if [ "$changed" != "CoWorld/gradle.properties" ]; then
-            echo "unexpected files changed: $changed" >&2
-            exit 1
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add CoWorld/gradle.properties
-          git commit -m "chore(release): bump version to $VERSION [skip ci]"
-
-          build_jar() {
-            (cd CoWorld && ./gradlew build -x sourcesJar)
-            if [ ! -f "CoWorld/build/libs/coworld-$VERSION.jar" ]; then
-              echo "CoWorld/build/libs/coworld-$VERSION.jar not found" >&2
-              ls -la CoWorld/build/libs >&2 || true
-              exit 1
-            fi
-          }
-          build_jar
-
-          built_sha=$(git rev-parse HEAD)
-          pushed=0
-          for attempt in 1 2 3; do
-            if git push origin HEAD:main; then
-              pushed=1
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              break
-            fi
-            git fetch origin main
-            git rebase origin/main
-            if [ "$(git rev-parse HEAD)" != "$built_sha" ]; then
-              build_jar
-              built_sha=$(git rev-parse HEAD)
-            fi
-          done
-          if [ "$pushed" -ne 1 ]; then
-            echo "could not push the version bump" >&2
-            exit 1
-          fi
-
-          jar="CoWorld/build/libs/coworld-$VERSION.jar"
-          test -f "$jar"
-          git tag "$TAG"
-          git push origin "$TAG"
-          gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file /dev/null "$jar"
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.resume_draft || needs.stage.outputs.commit }}
+        run: python3 .github/scripts/release_app.py draft "$GITHUB_REPOSITORY" "$SHA"
