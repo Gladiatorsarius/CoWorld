@@ -269,6 +269,29 @@ class ReleaseAppTests(unittest.TestCase):
             with patch.object(release, 'api', side_effect=[branch, old, new]):
                 release.require_main_rules(REPO, rule_id)
         check()
+        # The live rule has these two fields even though both review gates are off.
+        neutral = {'required_reviewers': [], 'require_extra_approval_for_unattributed_changes': False}
+        github_pr = copy.deepcopy(pr)
+        github_pr['rules'][0]['parameters'].update(neutral)
+        github_effective = copy.deepcopy(effective)
+        github_effective[-1]['parameters'].update(neutral)
+        check(branch=github_effective, new=github_pr)
+        for property_name, unexpected in (
+            ('required_reviewers', [{'reviewer': {'id': 42, 'type': 'Team'}}]),
+            ('required_reviewers', None),
+            ('require_extra_approval_for_unattributed_changes', True),
+            ('require_extra_approval_for_unattributed_changes', 0),
+            ('unexpected_review_gate', False),
+        ):
+            with self.subTest(property_name=property_name, unexpected=unexpected):
+                altered_pr = copy.deepcopy(github_pr)
+                altered_pr['rules'][0]['parameters'][property_name] = unexpected
+                with self.assertRaises(release.ReleaseError):
+                    check(branch=github_effective, new=altered_pr)
+                altered_effective = copy.deepcopy(github_effective)
+                altered_effective[-1]['parameters'][property_name] = unexpected
+                with self.assertRaises(release.ReleaseError):
+                    check(branch=altered_effective, new=github_pr)
         for omit in range(len(effective)):
             with self.assertRaises(release.ReleaseError):
                 check(branch=effective[:omit] + effective[omit+1:])

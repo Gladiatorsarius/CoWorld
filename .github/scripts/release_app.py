@@ -278,6 +278,11 @@ def normalize_rules(rules):
             params = dict(params, required_status_checks=sorted(params['required_status_checks'], key=lambda item: item['context']))
         if kind == 'pull_request':
             params = dict(params, allowed_merge_methods=sorted(params['allowed_merge_methods']))
+            # GitHub also emits these when no additional review rule is set.
+            if params.get('required_reviewers') == []:
+                del params['required_reviewers']
+            if params.get('require_extra_approval_for_unattributed_changes') is False:
+                del params['require_extra_approval_for_unattributed_changes']
         result[kind] = params
     return result
 
