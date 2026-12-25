@@ -3,9 +3,15 @@ package gladiatorsarius.coworld.client.sync;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import gladiatorsarius.coworld.client.log.CoWorldLog;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
@@ -15,118 +21,196 @@ import gladiatorsarius.coworld.common.sync.SyncAdmission;
 import gladiatorsarius.coworld.common.sync.SyncAllowance;
 import gladiatorsarius.coworld.common.sync.SyncAttempt;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.PacketSender;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-/**
- * Binds the execution-file admission exchange to one play connection. The client thread only accepts
- * payloads and sends the single result; one background thread owns all disk work for the current
- * attempt, and every callback carries the connection generation it belongs to.
- */
+/** Binds file admission and its replies to the play listener and addon that received the offer. */
 public final class ClientSyncBridge {
 	private static final int PENDING_PARTS = 256;
 
-	private final SyncAttempt.WriteQueue writes = new SyncAttempt.WriteQueue(
-		Executors.newSingleThreadExecutor(task -> {
+	// The liveness probe reads Minecraft's client-thread state. Netty retirement uses identity only.
+	private record Play(Object listener, Object sender, BooleanSupplier live,
+						Consumer<CustomPacketPayload> send, Executor clientExecutor, long allowance) { }
+
+	private final SyncAttempt.WriteQueue writes;
+	private final Supplier<Path> caches;
+	private final LongSupplier clock;
+	// The monitor serializes listener retirement (which can run on Netty) and attempt installation.
+	private Object pendingListener;
+	private Play play;
+	private SyncAttempt attempt;
+	private UUID acceptedSession;
+	private long generation;
+	private long lastProgress;
+
+	public ClientSyncBridge() {
+		this(new SyncAttempt.WriteQueue(Executors.newSingleThreadExecutor(task -> {
 			Thread thread = new Thread(task, "coworld-sync-io");
 			thread.setDaemon(true);
 			return thread;
-		}), PENDING_PARTS);
+		}), PENDING_PARTS), () -> FabricLoader.getInstance().getGameDir().resolve("coworld-cache"),
+			System::nanoTime);
+	}
 
-	private volatile SyncAttempt attempt;
-	private UUID acceptedSession;
-	private long generation;
-	private long diskAllowance;
-	private long acceptedAllowance;
-	private long lastProgress;
+	ClientSyncBridge(SyncAttempt.WriteQueue writes, Supplier<Path> caches, LongSupplier clock) {
+		this.writes = writes;
+		this.caches = caches;
+		this.clock = clock;
+	}
 
 	public void register() {
-		ClientTickEvents.END_CLIENT_TICK.register(client -> expireIdle());
-		ClientPlayNetworking.registerGlobalReceiver(SyncManifest.TYPE, (payload, context) ->
-			context.client().execute(() -> onManifest(payload)));
-		ClientPlayNetworking.registerGlobalReceiver(SyncFilePart.TYPE, (payload, context) ->
-			context.client().execute(() -> onPart(payload)));
+		ClientTickEvents.END_CLIENT_TICK.register(client -> tick());
+		ClientPlayConnectionEvents.INIT.register((listener, client) -> initialize(listener));
+		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> disconnect(listener));
+		ClientPlayNetworking.registerGlobalReceiver(SyncManifest.TYPE, (payload, context) -> {
+			PacketSender sender = context.responseSender();
+			context.client().execute(() -> onManifest(sender, payload));
+		});
+		ClientPlayNetworking.registerGlobalReceiver(SyncFilePart.TYPE, (payload, context) -> {
+			PacketSender sender = context.responseSender();
+			context.client().execute(() -> onPart(sender, payload));
+		});
 	}
 
-	/** Records the disk allowance this connection declared in Hello, before any revision arrives. */
-	public void configure(long declaredAllowance) {
-		diskAllowance = Math.max(0, declaredAllowance);
+	/** Fabric INIT precedes JOIN on this exact listener; a pre-JOIN disconnect cancels it. */
+	synchronized void initialize(Object listener) {
+		pendingListener = listener;
 	}
 
-	/** Binds the bridge to the session the handshake accepted; a repeat of it changes nothing. */
-	public void accept(UUID sessionId) {
+	public boolean join(ClientPacketListener listener, PacketSender sender, Minecraft client,
+						long declaredAllowance) {
+		return bind(listener, sender, () -> client.getConnection() == listener
+			&& listener.getConnection().getPacketListener() == listener
+			&& listener.getConnection().isConnected(), sender::sendPacket, client::execute, declaredAllowance);
+	}
+
+	synchronized boolean bind(Object listener, Object sender, BooleanSupplier live,
+							  Consumer<CustomPacketPayload> send, Executor clientExecutor, long declaredAllowance) {
+		if (pendingListener != listener) return false;
+		pendingListener = null;
+		if (!live.getAsBoolean()) return false;
+		clearSession();
+		play = new Play(listener, sender, live, send, clientExecutor, Math.max(0, declaredAllowance));
+		return true;
+	}
+
+	/** The JOIN identity is checked again just before Hello is sent. */
+	public void sendHello(ClientPacketListener listener, Hello hello) {
+		sendJoinPayload(listener, hello);
+	}
+
+	void sendJoinPayload(Object listener, CustomPacketPayload hello) {
+		Play current;
+		synchronized (this) {
+			current = play;
+			if (current == null || current.listener() != listener || !current.live().getAsBoolean()) return;
+		}
+		current.send().accept(hello);
+	}
+
+	/** Binds the accepted session to the exact Fabric addon that received Accept. */
+	public void accept(PacketSender sender, UUID sessionId) {
+		acceptFrom(sender, sessionId);
+	}
+
+	synchronized void acceptFrom(Object sender, UUID sessionId) {
+		if (activeSender(sender) == null) return;
 		if (sessionId != null && sessionId.equals(acceptedSession)) {
 			CoWorldLog.warn("[sync] repeated Accept for the same session; keeping the current attempt");
 			return;
 		}
-		retire();
-		generation++;
+		clearSession();
 		acceptedSession = sessionId;
-		acceptedAllowance = diskAllowance;
-		lastProgress = System.nanoTime();
+		lastProgress = clock.getAsLong();
 	}
 
-	/** Ends the connection: the attempt is retired and its cleanup runs after any in-flight write. */
-	public void disconnect() {
-		retire();
-		generation++;
-		acceptedSession = null;
-		acceptedAllowance = 0L;
+	/** Retire immediately, independent of client tasks that Minecraft may drop. */
+	synchronized void disconnect(Object listener) {
+		if (pendingListener == listener) pendingListener = null;
+		if (play != null && play.listener() == listener) {
+			clearSession();
+			play = null;
+		}
 	}
 
-	private void onManifest(SyncManifest manifest) {
-		if (acceptedSession == null || !acceptedSession.equals(manifest.sessionId())) {
-			CoWorldLog.warn("[sync] manifest for an unaccepted session; refusing it");
-			ClientPlayNetworking.send(SyncAdmissionResult.reject(manifest.sessionId(),
-				manifest.revisionId(), SyncPackets.REJECT_PROTOCOL_VIOLATION));
-			return;
+	void onManifest(Object sender, SyncManifest manifest) {
+		SyncAttempt created = null;
+		Play current;
+		long offeredGeneration;
+		synchronized (this) {
+			current = activeSender(sender);
+			if (current == null) return;
+			offeredGeneration = generation;
+			if (acceptedSession == null || !acceptedSession.equals(manifest.sessionId())) {
+				CoWorldLog.warn("[sync] manifest for an unaccepted session; refusing it");
+			} else if (attempt != null) {
+				CoWorldLog.warn("[sync] manifest while an attempt is open; ignoring it");
+				return;
+			} else {
+				Path allCaches = caches.get();
+				Path cacheRoot = allCaches.resolve(manifest.serverUuid().toString())
+					.resolve(manifest.worldUuid().toString());
+				created = new SyncAttempt(offeredGeneration, manifest.sessionId(), cacheRoot,
+					() -> newAllowance(allCaches, cacheRoot, current.allowance()),
+					value -> isCurrent(current, value),
+					result -> sendCurrent(current, offeredGeneration, result),
+					status -> sendCurrent(current, offeredGeneration, status),
+					writes, current.clientExecutor());
+				lastProgress = clock.getAsLong();
+				attempt = created;
+			}
 		}
-		if (attempt != null) {
-			CoWorldLog.warn("[sync] manifest while an attempt is open; ignoring it");
-			return;
-		}
-		Path cacheRoot = FabricLoader.getInstance().getGameDir().resolve("coworld-cache")
-			.resolve(manifest.serverUuid().toString()).resolve(manifest.worldUuid().toString());
-		long declaration = acceptedAllowance;
-		SyncAttempt created = new SyncAttempt(generation, manifest.sessionId(), cacheRoot,
-			() -> newAllowance(cacheRoot, declaration),
-			value -> {
-				SyncAttempt current = attempt;
-				return current != null && current.generation() == value;
-			},
-			ClientPlayNetworking::send,
-			ClientPlayNetworking::send,
-			writes,
-			task -> Minecraft.getInstance().execute(task));
-		lastProgress = System.nanoTime();
-		attempt = created;
-		created.open(manifest);
+		if (created != null) created.open(manifest);
+		else sendCurrent(current, offeredGeneration, SyncAdmissionResult.reject(manifest.sessionId(),
+			manifest.revisionId(), SyncPackets.REJECT_PROTOCOL_VIOLATION));
 	}
 
-	private void onPart(SyncFilePart part) {
-		SyncAttempt current = attempt;
-		if (current == null) {
-			CoWorldLog.warn("[sync] part without an open attempt");
-			return;
-		}
-		if (current.sessionId().equals(part.sessionId()) && !current.isTerminal()) {
-			lastProgress = System.nanoTime();
+	void onPart(Object sender, SyncFilePart part) {
+		SyncAttempt current;
+		synchronized (this) {
+			if (activeSender(sender) == null) return;
+			current = attempt;
+			if (current == null) {
+				CoWorldLog.warn("[sync] part without an open attempt");
+				return;
+			}
+			if (current.sessionId().equals(part.sessionId()) && !current.isTerminal()) {
+				lastProgress = clock.getAsLong();
+			}
 		}
 		current.part(part);
 	}
 
-	/** Uses the declaration frozen when the connection was accepted, never a later disk reading. */
-	private void expireIdle() {
-		SyncAttempt current = attempt;
-		if (acceptedSession != null && (current == null || !current.isTerminal())
-			&& System.nanoTime() - lastProgress >= SyncAdmission.IDLE_TIMEOUT_NANOS) {
-			disconnect();
+	/** Also observes play-to-config listener replacement, which need not fire a play DISCONNECT. */
+	synchronized void tick() {
+		if (play == null) return;
+		if (!play.live().getAsBoolean()) {
+			clearSession();
+			play = null;
+		} else if (acceptedSession != null && (attempt == null || !attempt.isTerminal())
+			&& clock.getAsLong() - lastProgress >= SyncAdmission.IDLE_TIMEOUT_NANOS) {
+			clearSession();
 		}
 	}
 
-	private SyncAllowance newAllowance(Path cacheRoot, long declared) {
-		Path allCaches = FabricLoader.getInstance().getGameDir().resolve("coworld-cache");
+	private Play activeSender(Object sender) {
+		return play != null && play.sender() == sender && play.live().getAsBoolean() ? play : null;
+	}
+
+	private synchronized boolean isCurrent(Play expected, long value) {
+		return play == expected && generation == value && expected.live().getAsBoolean();
+	}
+
+	private void sendCurrent(Play expected, long value, CustomPacketPayload payload) {
+		if (isCurrent(expected, value)) expected.send().accept(payload);
+	}
+
+	private SyncAllowance newAllowance(Path allCaches, Path cacheRoot, long declared) {
 		try {
 			long usable = CacheUsage.usableBytes(cacheRoot);
 			long committed = CacheUsage.committedBytes(allCaches);
@@ -139,11 +223,10 @@ public final class ClientSyncBridge {
 		}
 	}
 
-	private void retire() {
-		SyncAttempt current = attempt;
+	private void clearSession() {
+		if (attempt != null) attempt.close();
 		attempt = null;
-		if (current != null) {
-			current.close();
-		}
+		generation++;
+		acceptedSession = null;
 	}
 }
