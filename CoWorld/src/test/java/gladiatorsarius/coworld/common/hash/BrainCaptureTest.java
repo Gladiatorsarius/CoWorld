@@ -3,6 +3,8 @@ package gladiatorsarius.coworld.common.hash;
 import com.google.common.collect.ImmutableList;
 import com.mojang.datafixers.util.Pair;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.server.Bootstrap;
@@ -17,6 +19,7 @@ import net.minecraft.world.entity.ai.sensing.DummySensor;
 import net.minecraft.world.entity.ai.sensing.Sensor;
 import net.minecraft.world.entity.ai.sensing.SensorType;
 import net.minecraft.world.entity.schedule.Activity;
+import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -28,6 +31,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BrainCaptureTest {
 	@BeforeAll
@@ -81,6 +85,34 @@ class BrainCaptureTest {
 
 		assertEquals(true, restored.getMemory(MemoryModuleType.ATTACK_COOLING_DOWN).orElseThrow());
 		assertEquals(17, restored.getTimeUntilExpiry(MemoryModuleType.ATTACK_COOLING_DOWN));
+	}
+
+	@Test
+	void restoresSecondaryJobSitesInNativeOrderWithRemainingLifetime() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		var sites = List.of(GlobalPos.of(Level.NETHER, new BlockPos(-4, 64, 7)),
+			GlobalPos.of(Level.OVERWORLD, new BlockPos(5, -2, -9)));
+		source.setMemoryWithExpiry(MemoryModuleType.SECONDARY_JOB_SITE, sites, 23);
+		TestBrain restored = vanillaRoundTrip(source);
+		assertTrue(restored.getMemory(MemoryModuleType.SECONDARY_JOB_SITE).isEmpty());
+
+		restoreOverlay(source, restored);
+
+		assertEquals(sites, restored.getMemory(MemoryModuleType.SECONDARY_JOB_SITE).orElseThrow());
+		assertEquals(23, restored.getTimeUntilExpiry(MemoryModuleType.SECONDARY_JOB_SITE));
+	}
+
+	@Test
+	void rejectsNoncanonicalSecondaryJobDimensionBeforeReplacingMemory() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		var sites = List.of(GlobalPos.of(Level.OVERWORLD, BlockPos.ZERO));
+		source.setMemory(MemoryModuleType.SECONDARY_JOB_SITE, sites);
+		var overlay = BrainCapture.capture(source);
+		var entry = overlay.getCompound("secondary_job_site").orElseThrow();
+		var positions = (net.minecraft.nbt.ListTag) entry.get("value");
+		((CompoundTag) positions.getFirst()).putString("dimension", "overworld");
+		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(source, overlay, id -> null));
+		assertEquals(sites, source.getMemory(MemoryModuleType.SECONDARY_JOB_SITE).orElseThrow());
 	}
 
 	@Test
@@ -226,6 +258,44 @@ class BrainCaptureTest {
 		assertEquals(List.of(item), requested);
 	}
 
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(strings = {"nearby_adult_piglins", "nearest_visible_adult_piglins"})
+	void resolvesFirstPiglinInEachSensorListBeforeDecliningMissingReference(String key) {
+		var source = new TestBrain(MemoryMap.EMPTY);
+		var first = new java.util.UUID(0, 18);
+		var second = new java.util.UUID(0, 12);
+		var refs = new net.minecraft.nbt.ListTag();
+		refs.add(EntityCapture.uuidTag(first));
+		refs.add(EntityCapture.uuidTag(second));
+		var memory = new CompoundTag();
+		memory.put("value", refs);
+		memory.putLong("ttl", 7);
+		var memories = new CompoundTag();
+		memories.put("minecraft:" + key, memory);
+		var snapshot = BrainCapture.capture(source);
+		snapshot.put("entity_memories", memories);
+		var queried = new java.util.ArrayList<java.util.UUID>();
+
+		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(source, snapshot, id -> {
+			queried.add(id);
+			return null;
+		}));
+		assertEquals(List.of(first), queried);
+	}
+
+	@Test
+	void preservesPiglinRepellentPositionAndLifetime() {
+		var source = new TestBrain(MemoryMap.EMPTY);
+		var position = new net.minecraft.core.BlockPos(-31, 84, 253);
+		source.setMemoryWithExpiry(MemoryModuleType.NEAREST_REPELLENT, position, 17L);
+		var restored = vanillaRoundTrip(source);
+
+		restoreOverlay(source, restored);
+
+		assertEquals(position, restored.getMemory(MemoryModuleType.NEAREST_REPELLENT).orElseThrow());
+		assertEquals(17L, restored.getTimeUntilExpiry(MemoryModuleType.NEAREST_REPELLENT));
+	}
+
 	@Test
 	void preservesZeroPiglinSensorCount() {
 		TestBrain source = new TestBrain(MemoryMap.EMPTY);
@@ -306,6 +376,65 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void restoresStoppedHarvestCooldownAndCandidateOrder() throws Exception {
+		var source = new net.minecraft.world.entity.ai.behavior.HarvestFarmland();
+		var destination = new net.minecraft.world.entity.ai.behavior.HarvestFarmland();
+		var cooldown = field(source.getClass(), "nextOkStartTime");
+		cooldown.setLong(source, 531L);
+		var orderedPositions = List.of(new net.minecraft.core.BlockPos(6, 70, 0), new net.minecraft.core.BlockPos(-7, 85, 6));
+		var candidates = field(source.getClass(), "validFarmlandAroundVillager");
+		@SuppressWarnings("unchecked")
+		var sourceCandidates = (List<net.minecraft.core.BlockPos>) candidates.get(source);
+		sourceCandidates.addAll(orderedPositions);
+
+		TimedBehaviorCapture.preparePersistent(destination, TimedBehaviorCapture.capturePersistent(source)).run();
+
+		assertEquals(531L, cooldown.getLong(destination));
+		assertEquals(orderedPositions, candidates.get(destination));
+	}
+
+	@Test
+	void restoresVillagerJumpWithoutStartingIt() throws Exception {
+		var source = new net.minecraft.world.entity.ai.behavior.JumpOnBed(1);
+		var destination = new net.minecraft.world.entity.ai.behavior.JumpOnBed(1);
+		var bed = field(source.getClass(), "targetBed");
+		var expected = new net.minecraft.core.BlockPos(-8, 103, 25);
+		bed.set(source, expected);
+		field(Behavior.class, "status").set(source, Behavior.Status.RUNNING);
+
+		TimedBehaviorCapture.preparePersistent(destination, TimedBehaviorCapture.capturePersistent(source)).run();
+
+		assertEquals(Behavior.Status.RUNNING, destination.getStatus());
+		assertEquals(expected, bed.get(destination));
+	}
+
+	@Test
+	void restoresVillagerTradeItems() throws Exception {
+		var source = new net.minecraft.world.entity.ai.behavior.TradeWithVillager();
+		var destination = new net.minecraft.world.entity.ai.behavior.TradeWithVillager();
+		var trades = field(source.getClass(), "trades");
+		var items = Set.of(net.minecraft.world.item.Items.BREAD, net.minecraft.world.item.Items.WHEAT);
+		trades.set(source, items);
+
+		TimedBehaviorCapture.preparePersistent(destination, TimedBehaviorCapture.capturePersistent(source)).run();
+
+		assertEquals(items, trades.get(destination));
+	}
+
+	@Test
+	void restoresVillagerBonemealTarget() throws Exception {
+		var source = new net.minecraft.world.entity.ai.behavior.UseBonemeal();
+		var destination = new net.minecraft.world.entity.ai.behavior.UseBonemeal();
+		var crop = field(source.getClass(), "cropPos");
+		var expected = java.util.Optional.of(new net.minecraft.core.BlockPos(9, 55, -7));
+		crop.set(source, expected);
+
+		TimedBehaviorCapture.preparePersistent(destination, TimedBehaviorCapture.capturePersistent(source)).run();
+
+		assertEquals(expected, crop.get(destination));
+	}
+
+	@Test
 	void restoresVillagerBreedingDeadline() throws Exception {
 		var source = new net.minecraft.world.entity.ai.behavior.VillagerMakeLove();
 		var restored = new net.minecraft.world.entity.ai.behavior.VillagerMakeLove();
@@ -346,6 +475,81 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void restoresPiglinConditionalWalkWithoutRunningItsAction() throws Exception {
+		var source = new OneShotFixture("piglin_conditional_walk", null);
+		var destination = new OneShotFixture("piglin_conditional_walk", null);
+		field(net.minecraft.world.entity.ai.behavior.OneShot.class, "status").set(source, Behavior.Status.RUNNING);
+
+		OneShotCapture.prepare(destination, OneShotCapture.capture(source)).run();
+
+		assertEquals(Behavior.Status.RUNNING, destination.getStatus());
+	}
+
+	@Test
+	void acceptsPinnedPiglinConditionalWalkInsideAGate() {
+		var behavior = new OneShotFixture("piglin_conditional_walk", null);
+
+		assertTrue(OneShotCapture.supports(behavior));
+	}
+
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(strings = {"walk_from_block_memory", "village_random_stroll", "socialize_at_bell", "inside_brownian_walk", "go_to_closest_village"})
+	void acceptsPinnedStatelessVillagerFactories(String kind) {
+		assertTrue(OneShotCapture.supports(new OneShotFixture(kind, null)));
+	}
+
+	@Test
+	void restoresVillagerPoiListCooldownWhileStopped() {
+		var source = new OneShotFixture("stroll_to_poi_list", new org.apache.commons.lang3.mutable.MutableLong(123));
+		var destination = new OneShotFixture("stroll_to_poi_list", new org.apache.commons.lang3.mutable.MutableLong());
+
+		OneShotCapture.prepare(destination, OneShotCapture.capture(source)).run();
+
+		assertEquals(123L, destination.cooldown.longValue());
+	}
+
+	@Test
+	void restoresPoiAcquisitionClockWhileRetryMapIsEmpty() {
+		var source = new OneShotFixture("acquire_poi_home", new org.apache.commons.lang3.mutable.MutableLong(511));
+		var destination = new OneShotFixture("acquire_poi_home", new org.apache.commons.lang3.mutable.MutableLong());
+
+		OneShotCapture.prepare(destination, OneShotCapture.capture(source)).run();
+
+		assertEquals(511L, destination.cooldown.longValue());
+	}
+
+	@Test
+	void rejectsPoiAcquisitionWithAStoredRetry() {
+		var source = new OneShotFixture("acquire_poi_home", new org.apache.commons.lang3.mutable.MutableLong(511));
+		source.snapshotBoundary = false;
+
+		assertThrows(IllegalStateException.class, () -> OneShotCapture.capture(source));
+	}
+
+	@Test
+	void restoresHomeSearchCacheAndClockWhileStopped() {
+		var source = new OneShotFixture("home_search", new org.apache.commons.lang3.mutable.MutableLong(111));
+		var destination = new OneShotFixture("home_search", new org.apache.commons.lang3.mutable.MutableLong());
+		source.homeCache = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap(Map.of(33L, 55L, -4L, 39L));
+		destination.homeCache = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap(Map.of(7L, 8L));
+
+		OneShotCapture.prepare(destination, OneShotCapture.capture(source)).run();
+
+		assertEquals(111L, destination.cooldown.longValue());
+		assertEquals(source.homeCache, destination.homeCache);
+	}
+
+	@Test
+	void rejectsDuplicateHomeSearchPositionsBeforeRestore() {
+		var destination = new OneShotFixture("home_search", new org.apache.commons.lang3.mutable.MutableLong());
+		destination.homeCache = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
+		var snapshot = OneShotCapture.capture(destination);
+		snapshot.putLongArray("recent_homes", new long[]{1, 20, 1, 99});
+
+		assertThrows(IllegalStateException.class, () -> OneShotCapture.prepare(destination, snapshot));
+	}
+
+	@Test
 	void restoresLookTargetTickerWhileStopped() throws Exception {
 		var source = new OneShotFixture(null, null);
 		var destination = new OneShotFixture(null, null);
@@ -377,10 +581,102 @@ class BrainCaptureTest {
 		assertEquals(183L, destination.cooldown.longValue());
 	}
 
+	@Test
+	void preservesStoppedDoorClockAndNodeAndDeclinesMalformedNode() {
+		var initialNode = new net.minecraft.world.level.pathfinder.Node(-4, 64, 7);
+		var source = new OneShotFixture("interact_with_door", null);
+		source.door = new OneShotAccess.DoorInteraction(new org.apache.commons.lang3.mutable.MutableObject<>(initialNode),
+			new org.apache.commons.lang3.mutable.MutableInt(20));
+		var destination = new OneShotFixture("interact_with_door", null);
+		destination.door = new OneShotAccess.DoorInteraction(new org.apache.commons.lang3.mutable.MutableObject<>(),
+			new org.apache.commons.lang3.mutable.MutableInt());
+		var snapshot = OneShotCapture.capture(source);
+		OneShotCapture.prepare(destination, snapshot).run();
+		assertEquals(20, destination.door.cooldown().intValue());
+		assertEquals(initialNode, destination.door.lastNode().getValue());
+		assertEquals(Behavior.Status.STOPPED, destination.getStatus());
+
+		snapshot.putIntArray("last_checked_node", new int[]{3, 4});
+		snapshot.putInt("remaining_cooldown", 17);
+		assertThrows(IllegalStateException.class, () -> OneShotCapture.prepare(destination, snapshot));
+		assertEquals(20, destination.door.cooldown().intValue());
+	}
+
+	@Test
+	void preservesStoppedHeroGiftClockButDeclinesRunningGifts() throws ReflectiveOperationException {
+		var source = new net.minecraft.world.entity.ai.behavior.GiveGiftToHero(100);
+		var restored = new net.minecraft.world.entity.ai.behavior.GiveGiftToHero(100);
+		Field remaining = field(source.getClass(), "timeUntilNextGift");
+		remaining.setInt(source, 427);
+		var snapshot = TimedBehaviorCapture.capturePersistent(source);
+		TimedBehaviorCapture.preparePersistent(restored, snapshot).run();
+		assertEquals(427, remaining.getInt(restored));
+		assertEquals(Behavior.Status.STOPPED, restored.getStatus());
+
+		snapshot.putBoolean("running", true);
+		assertThrows(IllegalStateException.class, () -> TimedBehaviorCapture.preparePersistent(restored, snapshot));
+		field(Behavior.class, "status").set(source, Behavior.Status.RUNNING);
+		assertThrows(IllegalStateException.class, () -> TimedBehaviorCapture.capturePersistent(source));
+	}
+
+	@Test
+	void keepsStoppedHiddenTicksAcrossTemporaryAbsenceOfBellMemories() {
+		var source = new OneShotFixture("set_hidden_state", null);
+		source.ticksHidden = new org.apache.commons.lang3.mutable.MutableInt(299);
+		var destination = new OneShotFixture("set_hidden_state", null);
+		destination.ticksHidden = new org.apache.commons.lang3.mutable.MutableInt();
+		var snapshot = OneShotCapture.capture(source);
+		OneShotCapture.prepare(destination, snapshot).run();
+		assertEquals(299, destination.ticksHidden.intValue());
+		assertEquals(Behavior.Status.STOPPED, destination.getStatus());
+
+		snapshot.putLong("ticks_hidden", 300L);
+		assertThrows(IllegalStateException.class, () -> OneShotCapture.prepare(destination, snapshot));
+		assertEquals(299, destination.ticksHidden.intValue());
+	}
+
+	@Test
+	void declinesStoppedNondefaultCrossbowOnCaptureAndRestore() throws ReflectiveOperationException {
+		var source = new Brain<net.minecraft.world.entity.monster.piglin.Piglin>(List.of(), List.of(),
+			List.of(), MemoryMap.EMPTY, RandomSource.create(0)) {};
+		var attack = new net.minecraft.world.entity.ai.behavior.CrossbowAttack<net.minecraft.world.entity.monster.piglin.Piglin, LivingEntity>();
+		source.addActivity(Activity.FIGHT, ImmutableList.of(Pair.of(0, attack)), Set.of(), Set.of());
+		var clean = BrainCapture.capture(source);
+		BrainCapture.prepare(source, clean, id -> null).run();
+		Field state = field(attack.getClass(), "crossbowState");
+		Object charged = java.util.Arrays.stream(state.getType().getEnumConstants())
+			.filter(value -> ((Enum<?>) value).name().equals("CHARGED")).findFirst().orElseThrow();
+		state.set(attack, charged);
+		assertEquals(Behavior.Status.STOPPED, attack.getStatus());
+		assertThrows(IllegalStateException.class, () -> BrainCapture.capture(source));
+		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(source, clean, id -> null));
+	}
+
 	private static final class OneShotFixture extends net.minecraft.world.entity.ai.behavior.OneShot<LivingEntity>
 		implements OneShotAccess, TriggerGateAccess {
 		final org.apache.commons.lang3.mutable.MutableLong cooldown;
 		String kind;
+		DoorInteraction door;
+		org.apache.commons.lang3.mutable.MutableInt ticksHidden;
+
+		@Override
+		public org.apache.commons.lang3.mutable.MutableInt coworld$ticksHidden() {
+			return ticksHidden;
+		}
+
+		@Override
+		public DoorInteraction coworld$doorInteraction() {
+			return door;
+		}
+
+		it.unimi.dsi.fastutil.longs.Long2LongMap homeCache;
+		boolean snapshotBoundary = true;
+
+		@Override
+		public boolean coworld$canSnapshotOneShot() {
+			return snapshotBoundary;
+		}
+
 		private net.minecraft.world.entity.ai.behavior.SetEntityLookTargetSometimes.Ticker lookTicker;
 
 		private net.minecraft.world.entity.ai.behavior.ShufflingList<?> triggerGate;
@@ -409,6 +705,17 @@ class BrainCaptureTest {
 		OneShotFixture(String kind, org.apache.commons.lang3.mutable.MutableLong cooldown) {
 			this.kind = kind;
 			this.cooldown = cooldown;
+		}
+
+		@Override
+		public it.unimi.dsi.fastutil.longs.Long2LongMap coworld$homeCache() {
+			return homeCache;
+		}
+
+		@Override
+		public void coworld$bindHomeSearch(org.apache.commons.lang3.mutable.MutableLong clock,
+			it.unimi.dsi.fastutil.longs.Long2LongMap cache) {
+			throw new UnsupportedOperationException();
 		}
 
 		@Override
@@ -696,7 +1003,7 @@ class BrainCaptureTest {
 		}
 
 		TestBrain(MemoryMap memories, SensorType<DummySensor> sensor) {
-			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH, MemoryModuleType.LOOK_TARGET, MemoryModuleType.WALK_TARGET, MemoryModuleType.NEAREST_LIVING_ENTITIES, MemoryModuleType.BREED_TARGET, MemoryModuleType.VISIBLE_ADULT_PIGLIN_COUNT, MemoryModuleType.VISIBLE_ADULT_HOGLIN_COUNT, MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM), List.of(sensor), List.of(), memories, RandomSource.create(0));
+			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH, MemoryModuleType.LOOK_TARGET, MemoryModuleType.WALK_TARGET, MemoryModuleType.NEAREST_LIVING_ENTITIES, MemoryModuleType.BREED_TARGET, MemoryModuleType.VISIBLE_ADULT_PIGLIN_COUNT, MemoryModuleType.VISIBLE_ADULT_HOGLIN_COUNT, MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM, MemoryModuleType.NEARBY_ADULT_PIGLINS, MemoryModuleType.NEAREST_VISIBLE_ADULT_PIGLINS, MemoryModuleType.NEAREST_REPELLENT, MemoryModuleType.SECONDARY_JOB_SITE), List.of(sensor), List.of(), memories, RandomSource.create(0));
 		}
 	}
 }

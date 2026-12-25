@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,42 @@ class EntityCaptureTest {
 	private static EntityCapture.Overlay overlay() {
 		return new EntityCapture.Overlay(42, 0.5F, 0.25F, 3.5F, true, false, true, false, true,
 			new RngCapture.State(RngCapture.State.SINGLE_THREADED, 7L, true, 0.75));
+	}
+
+	@Test
+	void readsExactVanillaRotationAndDeclinesInvalidPitchOrYaw() {
+		var data = data();
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readSavedRotation(data));
+		var rotation = new ListTag();
+		rotation.add(FloatTag.valueOf(360.0F));
+		rotation.add(FloatTag.valueOf(-18.0F));
+		data.put("Rotation", rotation);
+		assertEquals(360.0F, EntityCapture.readSavedRotation(data).x);
+		assertEquals(-18.0F, EntityCapture.readSavedRotation(data).y);
+		rotation.set(1, FloatTag.valueOf(91.0F));
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readSavedRotation(data));
+		rotation.set(1, FloatTag.valueOf(-18.0F));
+		rotation.set(0, FloatTag.valueOf(Float.NaN));
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readSavedRotation(data));
+	}
+
+	@Test
+	void preservesVillagerGossipTimestampPastIntegerRange() {
+		var data = new CompoundTag();
+		long timestamp = (long) Integer.MAX_VALUE + 3;
+		data.putLong("last_gossip_time", timestamp);
+
+		assertEquals(timestamp, EntityCapture.readGossipTime(data));
+	}
+
+	@Test
+	void leavesBabyVillagersServerOwned() {
+		assertThrows(IllegalStateException.class, () -> EntityCapture.requireSupportedVillagerAge(true));
+	}
+
+	@Test
+	void rejectsMissingVillagerGossipTime() {
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readGossipTime(new CompoundTag()));
 	}
 
 	@Test
@@ -113,6 +150,41 @@ class EntityCaptureTest {
 		snapshot.putFloat("required_path_length", 16F);
 		snapshot.putFloat("max_visited_nodes_multiplier", 1.25F);
 		return snapshot;
+	}
+
+	@Test
+	void canonicalizesAttributeOrderFromVanillaSaves() {
+		var speed = attribute("minecraft:movement_speed", 0.4);
+		var attack = attribute("minecraft:attack_damage", 5.0);
+		var before = attributes(speed, attack);
+		var after = attributes(attack.copy(), speed.copy());
+
+		EntityCapture.normalizeSavedAttributes(before);
+
+		assertEquals(after, before);
+	}
+
+	@Test
+	void rejectsDuplicateAttributeIdsBeforeNormalizing() {
+		var before = attributes(attribute("minecraft:armor", 2.0), attribute("minecraft:armor", 4.0));
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.normalizeSavedAttributes(before));
+	}
+
+	private static CompoundTag attribute(String id, double base) {
+		var attr = new CompoundTag();
+		attr.putString("id", id);
+		attr.putDouble("base", base);
+		return attr;
+	}
+
+	private static CompoundTag attributes(CompoundTag first, CompoundTag second) {
+		var saved = new CompoundTag();
+		var attrs = new ListTag();
+		attrs.add(first);
+		attrs.add(second);
+		saved.put("attributes", attrs);
+		return saved;
 	}
 
 	@Test

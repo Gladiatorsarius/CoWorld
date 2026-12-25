@@ -1,19 +1,25 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.FloatTag;
+import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.ai.Brain;
 import net.minecraft.world.entity.ai.behavior.BlockPosTracker;
 import net.minecraft.world.entity.ai.behavior.EntityTracker;
@@ -28,6 +34,8 @@ import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -39,8 +47,10 @@ import static net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_COOLI
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_TARGET;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.LOOK_TARGET;
+import static net.minecraft.world.entity.ai.memory.MemoryModuleType.NEAREST_REPELLENT;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.PATH;
+import static net.minecraft.world.entity.ai.memory.MemoryModuleType.SECONDARY_JOB_SITE;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.VISIBLE_ADULT_HOGLIN_COUNT;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.VISIBLE_ADULT_PIGLIN_COUNT;
 import static net.minecraft.world.entity.ai.memory.MemoryModuleType.WALK_TARGET;
@@ -64,8 +74,10 @@ final class BrainCapture {
 	private static final String VISIBILITY = "visible_mobs";
 	private static final String HOGLIN_COUNT = "visible_adult_hoglin_count";
 	private static final String PIGLIN_COUNT = "visible_adult_piglin_count";
+	private static final String REPELLENT = "nearest_repellent";
+	private static final String SECONDARY_JOBS = "secondary_job_site";
 	private static final Set<String> OPTIONAL_FIELDS = Set.of(ATTACK_COOLDOWN, CANT_REACH_SINCE,
-		LOOK, WALK, PATH_MEMORY, ATTACK, MOVEMENT, TIMED, ENTITY_MEMORIES, VISIBILITY, HOGLIN_COUNT, PIGLIN_COUNT);
+		LOOK, WALK, PATH_MEMORY, ATTACK, MOVEMENT, TIMED, ENTITY_MEMORIES, VISIBILITY, HOGLIN_COUNT, PIGLIN_COUNT, REPELLENT, SECONDARY_JOBS);
 
 	record Prepared(Path path, Runnable apply) implements Runnable {
 		@Override
@@ -105,6 +117,18 @@ final class BrainCapture {
 				write(HOGLIN_COUNT, IntTag.valueOf((int) value), timeToLive);
 			} else if (type == VISIBLE_ADULT_PIGLIN_COUNT) {
 				write(PIGLIN_COUNT, IntTag.valueOf((int) value), timeToLive);
+			} else if (type == NEAREST_REPELLENT) {
+				write(REPELLENT, writeBlockPosition((BlockPos) value), timeToLive);
+			} else if (type == SECONDARY_JOB_SITE) {
+				var positions = new ListTag();
+				for (Object item : (List<?>) value) {
+					GlobalPos position = (GlobalPos) item;
+					var encoded = new CompoundTag();
+					encoded.putString("dimension", position.dimension().identifier().toString());
+					encoded.put("position", writeBlockPosition(position.pos()));
+					positions.add(encoded);
+				}
+				write(SECONDARY_JOBS, positions, timeToLive);
 			} else if (!type.canSerialize() && !EntityMemoryCapture.capture(entityMemories, type, value, timeToLive)) {
 				throw new IllegalStateException("unmapped live brain memory");
 			}
@@ -184,6 +208,9 @@ final class BrainCapture {
 				|| (previous != null && previous.compareTo(key) >= 0)) throw invalid();
 			Activity activity = BuiltInRegistries.ACTIVITY.getValue(id);
 			if (activity == null || !active.add(activity)) throw invalid();
+			if (owner instanceof Piglin && activity == Activity.RIDE) {
+				throw new IllegalStateException("piglin riding behavior is server-owned");
+			}
 			previous = key;
 		}
 
@@ -224,6 +251,12 @@ final class BrainCapture {
 		long visibilityTtl = memoryTtl(visibility);
 		Runnable restoreHoglinCount = prepareCount(brain, data, HOGLIN_COUNT, VISIBLE_ADULT_HOGLIN_COUNT);
 		Runnable restorePiglinCount = prepareCount(brain, data, PIGLIN_COUNT, VISIBLE_ADULT_PIGLIN_COUNT);
+		CompoundTag repellent = readMemory(brain, data, REPELLENT, NEAREST_REPELLENT);
+		BlockPos repellentPos = repellent == null ? null : readBlockPosition(repellent.get("value"));
+		long repellentTtl = memoryTtl(repellent);
+		CompoundTag jobs = readMemory(brain, data, SECONDARY_JOBS, SECONDARY_JOB_SITE);
+		List<GlobalPos> jobPositions = jobs == null ? null : readSecondaryJobs(jobs.get("value"));
+		long jobsTtl = memoryTtl(jobs);
 		return new Prepared(brainPath, () -> {
 			restoreMemory(brain, ATTACK_TARGET, attackTarget, attackTtl);
 			restoreMemory(brain, ATTACK_COOLING_DOWN, coolingDown, cooldownTtl);
@@ -240,6 +273,8 @@ final class BrainCapture {
 			restoreEntityMemories.run();
 			restoreHoglinCount.run();
 			restorePiglinCount.run();
+			restoreMemory(brain, NEAREST_REPELLENT, repellentPos, repellentTtl);
+			restoreMemory(brain, SECONDARY_JOB_SITE, jobPositions, jobsTtl);
 			restoreMemory(brain, NEAREST_VISIBLE_LIVING_ENTITIES, visibleMobs, visibilityTtl);
 		});
 	}
@@ -336,6 +371,29 @@ final class BrainCapture {
 		Integer restored = count;
 		long ttl = memoryTtl(entry);
 		return () -> restoreMemory(brain, type, restored, ttl);
+	}
+
+	private static List<GlobalPos> readSecondaryJobs(Tag tag) {
+		if (!(tag instanceof ListTag positions) || positions.isEmpty()) throw invalid();
+		var decoded = new ArrayList<GlobalPos>(positions.size());
+		for (Tag value : positions) {
+			if (!(value instanceof CompoundTag position) || position.size() != 2
+				|| !(position.get("dimension") instanceof StringTag dimension)) throw invalid();
+			Identifier id = Identifier.tryParse(dimension.value());
+			if (id == null || !id.toString().equals(dimension.value())) throw invalid();
+			decoded.add(GlobalPos.of(ResourceKey.create(Registries.DIMENSION, id), readBlockPosition(position.get("position"))));
+		}
+		return List.copyOf(decoded);
+	}
+
+	private static IntArrayTag writeBlockPosition(BlockPos pos) {
+		return new IntArrayTag(new int[]{pos.getX(), pos.getY(), pos.getZ()});
+	}
+
+	private static BlockPos readBlockPosition(Tag tag) {
+		if (!(tag instanceof IntArrayTag coordinates) || coordinates.size() != 3) throw invalid();
+		int[] xyz = coordinates.getAsIntArray();
+		return new BlockPos(xyz[0], xyz[1], xyz[2]);
 	}
 
 	private static long memoryTtl(CompoundTag entry) {

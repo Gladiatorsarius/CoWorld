@@ -13,13 +13,22 @@ public final class AdapterAccessor {
 
 	public static FieldAccessor field(int site, Class<?> owner, String name, Class<?> type)
 		throws Mismatch {
+		return field(site, owner, name, candidate -> candidate == type);
+	}
+
+	static FieldAccessor fieldNamedEnum(int site, Class<?> owner, String name, String enumName) throws Mismatch {
+		return field(site, owner, name, candidate -> candidate.isEnum() && candidate.getName().equals(enumName));
+	}
+
+	private static FieldAccessor field(int site, Class<?> owner, String name, java.util.function.Predicate<Class<?>> type)
+		throws Mismatch {
 		java.lang.reflect.Field member;
 		try {
 			member = owner.getDeclaredField(name);
 		} catch (NoSuchFieldException exception) {
 			throw new Mismatch(site, owner, name, "field missing");
 		}
-		if (member.getType() != type) throw new Mismatch(site, owner, name, "field type");
+		if (!type.test(member.getType())) throw new Mismatch(site, owner, name, "field type");
 		try {
 			member.setAccessible(true);
 		} catch (RuntimeException exception) {

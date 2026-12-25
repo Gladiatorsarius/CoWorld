@@ -42,6 +42,7 @@ common/
 │   ├── SensingCapture.java             # UUID-backed visibility cache, site 10
 │   ├── TimedBehaviorCapture.java       # running state for declared timed brain behaviors, site 10
 │   ├── TriggerGateAccess.java         # live shuffle list and original order from the TriggerGate factory
+│   ├── VillagerBehaviorCapture.java  # exact native jump, trade, gift and farm continuation fields
 │   ├── VisibilityMemoryAccess.java    # access to the vanilla visibility cache retained by the mixin
 │   ├── VisibilityMemoryCapture.java   # nearby entities and evaluated visibility results
 │   └── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md

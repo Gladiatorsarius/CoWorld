@@ -8,6 +8,9 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.hoglin.Hoglin;
+import net.minecraft.world.entity.monster.piglin.AbstractPiglin;
 import net.minecraft.world.entity.ai.Brain;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
@@ -39,6 +42,11 @@ final class EntityMemoryCapture {
 		new Binding(TEMPTING_PLAYER, Player.class, false),
 		new Binding(NEAREST_TARGETABLE_PLAYER_NOT_WEARING_GOLD, Player.class, false),
 		new Binding(NEAREST_VISIBLE_ZOMBIFIED, LivingEntity.class, false),
+		new Binding(NEAREST_VISIBLE_NEMESIS, Mob.class, false),
+		new Binding(NEAREST_VISIBLE_HUNTABLE_HOGLIN, Hoglin.class, false),
+		new Binding(NEAREST_VISIBLE_BABY_HOGLIN, Hoglin.class, false),
+		new Binding(NEARBY_ADULT_PIGLINS, AbstractPiglin.class, true),
+		new Binding(NEAREST_VISIBLE_ADULT_PIGLINS, AbstractPiglin.class, true),
 		new Binding(NEAREST_VISIBLE_WANTED_ITEM, ItemEntity.class, false),
 		new Binding(NEAREST_PLAYER_HOLDING_WANTED_ITEM, Player.class, false),
 		new Binding(ROAR_TARGET, LivingEntity.class, false));

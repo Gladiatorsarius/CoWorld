@@ -9,7 +9,9 @@ import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -19,9 +21,12 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.monster.piglin.Piglin;
+import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.entity.animal.armadillo.Armadillo;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.pathfinder.Path;
+import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
 import java.nio.ByteBuffer;
@@ -30,6 +35,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -52,6 +58,7 @@ public final class EntityCapture {
 	private static FieldAccessor mobTarget;
 	private static FieldAccessor creeperSwell;
 	private static FieldAccessor armadilloStateTicks;
+	private static FieldAccessor villagerGossipTime;
 	private static FieldAccessor creeperOldSwell;
 	private static volatile boolean verified;
 
@@ -68,6 +75,7 @@ public final class EntityCapture {
 		mobTarget = AdapterAccessor.field(GoalCoverage.SITE, Mob.class, "target", LivingEntity.class);
 		creeperSwell = AdapterAccessor.field(SITE, Creeper.class, "swell", int.class);
 		armadilloStateTicks = AdapterAccessor.field(SITE, Armadillo.class, "inStateTicks", long.class);
+		villagerGossipTime = AdapterAccessor.field(SITE, Villager.class, "lastGossipTime", long.class);
 		creeperOldSwell = AdapterAccessor.field(SITE, Creeper.class, "oldSwell", int.class);
 		speedModifier = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "speedModifier", double.class);
 		navigationPath = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "path", Path.class);
@@ -95,14 +103,24 @@ public final class EntityCapture {
 		}
 	}
 
-	private static void requireServerOwnedRaidBoundary(Entity entity) {
-		if (entity instanceof Villager villager && villager.level() instanceof ServerLevel level) {
-			requireServerOwnedRaidBoundary(level.getRaidAt(villager.blockPosition()));
+	static void requireSupportedVillagerAge(boolean baby) {
+		if (baby) throw new IllegalStateException("baby villager behavior is server-owned");
+	}
+
+	private static void requireEntityBoundary(Entity entity) {
+		if (entity instanceof Piglin piglin && (piglin.isBaby() || piglin.getBrain().isActive(Activity.RIDE))) {
+			throw new IllegalStateException("piglin riding behavior is server-owned");
+		}
+		if (entity instanceof Villager villager) {
+			requireSupportedVillagerAge(villager.isBaby());
+			if (villager.level() instanceof ServerLevel level) {
+				requireServerOwnedRaidBoundary(level.getRaidAt(villager.blockPosition()));
+			}
 		}
 	}
 
 	static CompoundTag save(Entity entity) {
-		requireServerOwnedRaidBoundary(entity);
+		requireEntityBoundary(entity);
 		ProblemReporter.Collector problems = new ProblemReporter.Collector();
 		TagValueOutput output = TagValueOutput.createWithContext(problems,
 			entity.level().registryAccess());
@@ -111,6 +129,7 @@ public final class EntityCapture {
 		}
 		if (!problems.isEmpty()) throw new IllegalStateException("entity save problems");
 		CompoundTag data = output.buildResult();
+		if (entity instanceof LivingEntity) normalizeSavedAttributes(data);
 		Entity vehicle = entity.getVehicle();
 		writeRelationships(data, entity.getPassengers().stream().map(Entity::getUUID).toList(),
 			vehicle == null ? null : vehicle.getUUID(), entity.position());
@@ -129,11 +148,33 @@ public final class EntityCapture {
 			}));
 		}
 		if (entity instanceof Armadillo) writeArmadilloStateTicks(data, (long) armadilloStateTicks.get(entity));
+		if (entity instanceof Villager) data.putLong("last_gossip_time", (long) villagerGossipTime.get(entity));
 		if (entity instanceof Creeper creeper) {
 			writeCreeperSwelling(data, new CreeperSwelling((int) creeperOldSwell.get(creeper),
 				(int) creeperSwell.get(creeper), creeper.getSwellDir()));
 		}
 		return data;
+	}
+
+	static void normalizeSavedAttributes(CompoundTag data) {
+		Tag raw = data.get("attributes");
+		if (raw == null) return;
+		if (!(raw instanceof ListTag attributes)) throw new IllegalStateException("invalid saved attributes");
+		var byId = new TreeMap<String, CompoundTag>();
+		for (Tag value : attributes) {
+			if (!(value instanceof CompoundTag attribute) || !(attribute.get("id") instanceof StringTag id)) {
+				throw new IllegalStateException("invalid saved attribute");
+			}
+			Identifier key = Identifier.tryParse(id.value());
+			if (key == null || !key.toString().equals(id.value()) || byId.putIfAbsent(id.value(), attribute) != null) {
+				throw new IllegalStateException("invalid or duplicate saved attribute ID");
+			}
+		}
+		if (attributes.size() > 1) {
+			var ordered = new ListTag();
+			byId.values().forEach(ordered::add);
+			data.put("attributes", ordered);
+		}
 	}
 
 	@SuppressWarnings("removal") // DoubleTag.valueOf folds negative zero.
@@ -162,6 +203,11 @@ public final class EntityCapture {
 
 	static void writeArmadilloStateTicks(CompoundTag data, long ticks) {
 		data.putLong("armadillo_state_ticks", ticks);
+	}
+
+	static long readGossipTime(CompoundTag data) {
+		if (data.get("last_gossip_time") instanceof LongTag ticks) return ticks.value();
+		throw missing("last_gossip_time");
 	}
 
 	static long readArmadilloStateTicks(CompoundTag data) {
@@ -298,10 +344,19 @@ public final class EntityCapture {
 		throw missing(key);
 	}
 
+	static Vec2 readSavedRotation(CompoundTag data) {
+		if (!(data.get("Rotation") instanceof ListTag rotation) || rotation.size() != 2
+			|| !(rotation.get(0) instanceof FloatTag yaw) || !Float.isFinite(yaw.value())
+			|| !(rotation.get(1) instanceof FloatTag pitch) || !Float.isFinite(pitch.value())
+			|| pitch.value() < -90.0F || pitch.value() > 90.0F) throw missing("Rotation");
+		return new Vec2(yaw.value(), pitch.value());
+	}
+
 	static void restoreOverlay(CompoundTag data, Entity entity, Function<UUID, ? extends Entity> lookup) {
 		ensureVerified();
-		requireServerOwnedRaidBoundary(entity);
+		requireEntityBoundary(entity);
 		Overlay overlay = readOverlay(data);
+		Vec2 rotation = readSavedRotation(data);
 		PathNavigation navigation = entity instanceof Mob mob ? mob.getNavigation() : null;
 		double speed = navigation == null ? 0.0 : readNavigationSpeed(data);
 		Runnable restoreSelectors = entity instanceof Mob mob ? GoalCoverage.prepareSelectors(mob, data, lookup) : null;
@@ -321,7 +376,11 @@ public final class EntityCapture {
 		LivingEntity target = entity instanceof Mob ? resolveMobTarget(data, lookup) : null;
 		CreeperSwelling swelling = entity instanceof Creeper ? readCreeperSwelling(data) : null;
 		long curlTicks = entity instanceof Armadillo ? readArmadilloStateTicks(data) : 0L;
+		long gossipTime = entity instanceof Villager ? readGossipTime(data) : 0L;
 		RngCapture.restore(entity.getRandom(), overlay.random());
+		// Entity.load invokes setRot, which reduces the saved yaw modulo 360.
+		entity.setYRot(rotation.x);
+		entity.setXRot(rotation.y);
 		entity.tickCount = overlay.tickCount();
 		entity.xRotO = overlay.xRotO();
 		entity.yRotO = overlay.yRotO();
@@ -341,6 +400,7 @@ public final class EntityCapture {
 			restoreNavigation.accept(navigation);
 		}
 		if (entity instanceof Armadillo) armadilloStateTicks.set(entity, curlTicks);
+		if (entity instanceof Villager) villagerGossipTime.set(entity, gossipTime);
 		if (entity instanceof Creeper creeper) {
 			creeperOldSwell.set(creeper, swelling.previous());
 			creeperSwell.set(creeper, swelling.current());
