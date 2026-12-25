@@ -56,6 +56,25 @@ class TokenBucketTest {
 	}
 
 	@Test
+	void tryTakeGrantsTheWholeRequestOrNothing() {
+		TokenBucket bucket = new TokenBucket(100, () -> clock[0]);
+
+		assertEquals(true, bucket.tryTake(100));
+		assertEquals(false, bucket.tryTake(1));
+		clock[0] += 500_000_000L;
+		assertEquals(false, bucket.tryTake(60));
+		assertEquals(true, bucket.tryTake(50));
+	}
+
+	@Test
+	void tryTakeIsUnlimitedWhenTheLimitIsZero() {
+		TokenBucket bucket = new TokenBucket(0, () -> clock[0]);
+
+		assertEquals(true, bucket.tryTake(32768));
+		assertThrows(IllegalArgumentException.class, () -> bucket.tryTake(-1));
+	}
+
+	@Test
 	void zeroLimitMeansNoThrottle() {
 		TokenBucket bucket = new TokenBucket(0, () -> clock[0]);
 

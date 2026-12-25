@@ -75,7 +75,7 @@ class SyncAttemptTest {
 		SyncManifest manifest = manifest();
 		SyncAttempt attempt = attempt(manifest, 1L, true);
 		SyncAdmission admission = new SyncAdmission(manifest.sessionId(),
-			new ExecutionSource(roots()), new TokenBucket(0, System::nanoTime));
+			new ExecutionSource(roots()));
 		admission.begin(manifest);
 		attempt.open(manifest);
 		SyncFilePart part;

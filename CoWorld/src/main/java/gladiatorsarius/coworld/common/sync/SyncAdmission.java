@@ -29,19 +29,17 @@ public final class SyncAdmission {
 
 	private final UUID sessionId;
 	private final PartSource source;
-	private final TokenBucket bucket;
 	private volatile Phase phase = Phase.AWAITING_MANIFEST;
 	private SyncManifest manifest;
 	private int entryIndex;
 	private long offset;
 
-	public SyncAdmission(UUID sessionId, PartSource source, TokenBucket bucket) {
-		if (sessionId == null || source == null || bucket == null) {
+	public SyncAdmission(UUID sessionId, PartSource source) {
+		if (sessionId == null || source == null) {
 			throw new IllegalArgumentException("invalid admission");
 		}
 		this.sessionId = sessionId;
 		this.source = source;
-		this.bucket = bucket;
 	}
 
 	public UUID sessionId() {
@@ -83,12 +81,8 @@ public final class SyncAdmission {
 				continue;
 			}
 			int want = (int) Math.min(remaining, (long) SyncPackets.MAX_PART_BYTES);
-			int granted = bucket.take(want);
-			if (granted <= 0) {
-				return null;
-			}
-			byte[] data = source.read(manifest, entryIndex, offset, granted);
-			if (data.length != granted) {
+			byte[] data = source.read(manifest, entryIndex, offset, want);
+			if (data.length != want) {
 				throw SyncFailure.revisionChanged("source returned a short part");
 			}
 			SyncFilePart part = new SyncFilePart(sessionId, manifest.revisionId(), entryIndex, offset, total, data);

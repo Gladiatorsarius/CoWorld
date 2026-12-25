@@ -43,8 +43,7 @@ class SyncAdmissionTest {
 	@Test
 	void refusesAManifestFromAnotherSession() throws Exception {
 		Fixture fixture = fixture();
-		SyncAdmission foreign = new SyncAdmission(UUID.randomUUID(), fixture.source(),
-			new TokenBucket(0, () -> clock[0]));
+		SyncAdmission foreign = new SyncAdmission(UUID.randomUUID(), fixture.source());
 
 		SyncFailure failure = assertThrows(SyncFailure.class, () -> foreign.begin(fixture.manifest()));
 		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, failure.reason());
@@ -79,23 +78,6 @@ class SyncAdmissionTest {
 		fixture.admission().onResult(SyncAdmissionResult.accept(fixture.manifest().sessionId(),
 			fixture.manifest().revisionId()));
 		assertEquals(SyncAdmission.Phase.ADMITTED, fixture.admission().phase());
-	}
-
-	@Test
-	void waitsForBucketCredit() throws Exception {
-		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
-		Fixtures.write(roots.root(1).base(), "big.jar", "z".repeat(100));
-		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
-		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots),
-			new TokenBucket(10, () -> clock[0]));
-		admission.begin(manifest);
-
-		assertEquals(10, admission.nextPart().data().length);
-		assertNull(admission.nextPart());
-
-		clock[0] += 1_000_000_000L;
-
-		assertEquals(10, admission.nextPart().data().length);
 	}
 
 	@Test
@@ -169,7 +151,7 @@ class SyncAdmissionTest {
 	void rejectsShortSourceRead() throws Exception {
 		Fixture fixture = fixture();
 		SyncAdmission admission = new SyncAdmission(fixture.manifest().sessionId(),
-			(manifest, index, offset, length) -> new byte[length - 1], new TokenBucket(0, () -> clock[0]));
+			(manifest, index, offset, length) -> new byte[length - 1]);
 		admission.begin(fixture.manifest());
 
 		SyncFailure failure = assertThrows(SyncFailure.class, admission::nextPart);
@@ -182,11 +164,9 @@ class SyncAdmissionTest {
 		SyncAdmission.PartSource source = (manifest, index, offset, length) -> new byte[length];
 
 		assertThrows(IllegalArgumentException.class,
-			() -> new SyncAdmission(null, source, new TokenBucket(0, () -> clock[0])));
+			() -> new SyncAdmission(null, source));
 		assertThrows(IllegalArgumentException.class,
-			() -> new SyncAdmission(fixture.manifest().sessionId(), null, new TokenBucket(0, () -> clock[0])));
-		assertThrows(IllegalArgumentException.class,
-			() -> new SyncAdmission(fixture.manifest().sessionId(), source, null));
+			() -> new SyncAdmission(fixture.manifest().sessionId(), null));
 	}
 
 	private record Fixture(SyncAdmission admission, SyncManifest manifest, ExecutionSource source) {
@@ -197,7 +177,6 @@ class SyncAdmissionTest {
 		Fixtures.write(roots.root(1).base(), "a.jar", "aaa");
 		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
 		ExecutionSource source = new ExecutionSource(roots);
-		return new Fixture(new SyncAdmission(manifest.sessionId(), source,
-			new TokenBucket(0, () -> clock[0])), manifest, source);
+		return new Fixture(new SyncAdmission(manifest.sessionId(), source), manifest, source);
 	}
 }

@@ -34,7 +34,7 @@ class ClientSyncReceiverTest {
 			+ manifest.manifest().stream().mapToLong(entry -> entry.storedLength()).sum());
 		ClientSyncReceiver receiver = new ClientSyncReceiver(publisher(), allowance);
 		SyncAdmission admission = new SyncAdmission(manifest.sessionId(),
-			new ExecutionSource(roots), new TokenBucket(0, System::nanoTime));
+			new ExecutionSource(roots));
 
 		receiver.onManifest(manifest);
 		admission.begin(manifest);
@@ -60,8 +60,7 @@ class ClientSyncReceiverTest {
 		Fixtures.write(roots.root(1).base(), "a.jar", "aaa");
 		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
 		ClientSyncReceiver receiver = new ClientSyncReceiver(publisher(), new SyncAllowance(10_000));
-		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots),
-			new TokenBucket(0, System::nanoTime));
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots));
 
 		receiver.onManifest(manifest);
 		admission.begin(manifest);
@@ -101,8 +100,7 @@ class ClientSyncReceiverTest {
 		Fixtures.write(roots.root(1).base(), "big.jar", "y".repeat(SyncPackets.MAX_PART_BYTES + 10));
 		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
 		ClientSyncReceiver receiver = receiverFor(manifest);
-		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots),
-			new TokenBucket(0, System::nanoTime));
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots));
 		admission.begin(manifest);
 		SyncFilePart first = admission.nextPart();
 		SyncFilePart second = admission.nextPart();

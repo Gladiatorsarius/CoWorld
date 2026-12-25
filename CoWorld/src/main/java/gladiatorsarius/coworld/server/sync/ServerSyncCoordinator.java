@@ -10,7 +10,11 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -50,19 +54,21 @@ public final class ServerSyncCoordinator {
 	private static final int OUTBOUND_HIGH_WATER = 64;
 
 	private final Map<ServerPlayer, Session> sessions = new ConcurrentHashMap<>();
-	private final ExecutorService manifestExecutor = daemonExecutor("coworld-sync-manifest");
-	private final ExecutorService readExecutor = daemonExecutor("coworld-sync-read");
+	private final ExecutorService manifestExecutor = boundedExecutor("coworld-sync-manifest", 16);
+	private final ExecutorService readExecutor = boundedExecutor("coworld-sync-read", 64);
 
-	private static ExecutorService daemonExecutor(String name) {
-		return Executors.newSingleThreadExecutor(task -> {
-			Thread thread = new Thread(task, name);
-			thread.setDaemon(true);
-			return thread;
-		});
+	private static ExecutorService boundedExecutor(String name, int queued) {
+		return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+			new ArrayBlockingQueue<>(queued), task -> {
+				Thread thread = new Thread(task, name);
+				thread.setDaemon(true);
+				return thread;
+			}, new ThreadPoolExecutor.AbortPolicy());
 	}
 
 	private static final class Session {
 		private final SyncAdmission admission;
+		private final TokenBucket bucket;
 		private final Queue<SyncFilePart> outbound = new ConcurrentLinkedQueue<>();
 		private final AtomicBoolean reading = new AtomicBoolean();
 		private volatile SyncManifest manifest;
@@ -71,11 +77,14 @@ public final class ServerSyncCoordinator {
 		private volatile SyncAdmissionResult pendingResult;
 		private boolean manifestSent;
 		private boolean lastPartSent;
+		private int manifestBytes;
+		private Future<?> manifestTask;
 		private volatile boolean producerDone;
 		private Future<?> readTask;
 
-		private Session(SyncAdmission admission) {
+		private Session(SyncAdmission admission, TokenBucket bucket) {
 			this.admission = admission;
+			this.bucket = bucket;
 		}
 	}
 
@@ -95,20 +104,30 @@ public final class ServerSyncCoordinator {
 				player.getGameProfile().name(), exception.getMessage());
 			return;
 		}
-		Session session = new Session(new SyncAdmission(sessionId, new ExecutionSource(roots),
-			new TokenBucket(syncSpeedLimit, System::nanoTime)));
+		Session session = new Session(new SyncAdmission(sessionId, new ExecutionSource(roots)),
+			new TokenBucket(syncSpeedLimit, System::nanoTime));
 		close(sessions.put(player, session));
-		manifestExecutor.execute(() -> buildManifest(session, roots, identity, sessionId));
+		try {
+			session.manifestTask = manifestExecutor.submit(
+				() -> buildManifest(session, roots, identity, sessionId));
+		} catch (RejectedExecutionException exception) {
+			CoWorldLog.warn("[sync] manifest queue is full player={}",
+				player.getGameProfile().name());
+			close(session);
+			sessions.remove(player);
+		}
 	}
 
 	private void buildManifest(Session session, SelectedRoots roots, SyncIdentity identity, UUID sessionId) {
 		try {
 			ExecutionSnapshot snapshot = new ManifestBuilder().build(roots);
-			session.manifest = new SyncManifest(sessionId, identity.serverId(), identity.worldId(),
+			SyncManifest manifest = new SyncManifest(sessionId, identity.serverId(), identity.worldId(),
 				CoWorldDefaults.releaseVersion(), minecraftVersion(),
 				ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
 				ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 				snapshot.artifact(), snapshot.manifest());
+			session.manifestBytes = encodedSize(manifest);
+			session.manifest = manifest;
 		} catch (SyncFailure failure) {
 			session.failureReason = failure.reason();
 		} catch (IOException exception) {
@@ -127,6 +146,9 @@ public final class ServerSyncCoordinator {
 				return;
 			}
 			if (!session.manifestSent) {
+				if (!session.bucket.tryTake(session.manifestBytes)) {
+					return;
+				}
 				ServerPlayNetworking.send(player, manifest);
 				try {
 					session.admission.begin(manifest);
@@ -137,10 +159,14 @@ public final class ServerSyncCoordinator {
 				session.manifestSent = true;
 			}
 			for (int i = 0; i < PARTS_PER_TICK; i++) {
-				SyncFilePart part = session.outbound.poll();
+				SyncFilePart part = session.outbound.peek();
 				if (part == null) {
 					break;
 				}
+				if (!session.bucket.tryTake(part.data().length)) {
+					break;
+				}
+				session.outbound.poll();
 				ServerPlayNetworking.send(player, part);
 				if (session.manifest != null
 					&& part.entryIndex() == session.manifest.manifest().size()) {
@@ -240,6 +266,9 @@ public final class ServerSyncCoordinator {
 		if (session.readTask != null) {
 			session.readTask.cancel(true);
 		}
+		if (session.manifestTask != null) {
+			session.manifestTask.cancel(true);
+		}
 		session.outbound.clear();
 		session.admission.abort();
 	}
@@ -249,6 +278,15 @@ public final class ServerSyncCoordinator {
 			player.getGameProfile().name(), reason);
 		close(session);
 		sessions.remove(player);
+	}
+
+	private static int encodedSize(SyncManifest manifest) {
+		io.netty.buffer.ByteBuf buffer = io.netty.buffer.Unpooled.buffer();
+		net.minecraft.network.FriendlyByteBuf friendly = new net.minecraft.network.FriendlyByteBuf(buffer);
+		SyncManifest.CODEC.encode(friendly, manifest);
+		int size = friendly.readableBytes();
+		friendly.release();
+		return size;
 	}
 
 	private static SelectedRoots selectedRoots(MinecraftServer server) throws SyncFailure {
