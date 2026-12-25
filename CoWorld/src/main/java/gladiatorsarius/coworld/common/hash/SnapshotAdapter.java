@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.log.CoWorldLog;
+import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
@@ -73,13 +74,12 @@ public final class SnapshotAdapter {
 		RngCapture.PartitionState.read(random);
 	}
 
-	/** Preflights all chunk envelopes and their shared scheduled-tick counter. */
-	public static void validateUnitEnvelopes(Map<ChunkPos, CompoundTag> roots, Identifier dimension) {
-		var chunks = new HashSet<ChunkPos>();
+	/** Checks exact coordinator-supplied scope, every chunk envelope and their shared sub-tick counter. */
+	public static void validateUnitEnvelopes(Map<ChunkPos, CompoundTag> roots, TransferUnit expected) {
+		if (!roots.keySet().equals(expected.chunks())) throw new IllegalArgumentException("snapshot transfer unit mismatch");
 		var extra = new ArrayList<CompoundTag>(roots.size());
 		for (var entry : roots.entrySet()) {
-			if (!chunks.add(entry.getKey())) throw new IllegalArgumentException("duplicate transfer chunk");
-			validateRootEnvelope(entry.getValue(), dimension, entry.getKey());
+			validateRootEnvelope(entry.getValue(), expected.dimension(), entry.getKey());
 			extra.add(entry.getValue().getCompound("extra").orElseThrow());
 		}
 		ExtraCapture.restoredSubTickCount(0, extra);

@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.resources.Identifier;
@@ -10,11 +11,18 @@ import org.junit.jupiter.api.Test;
 import java.io.StringReader;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class AdapterManifestTest {
+	private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
+	private static final ChunkPos WEST = new ChunkPos(-1, 2);
+	private static final ChunkPos EAST = new ChunkPos(0, 2);
+	private static final TransferUnit BORDER = new TransferUnit(OVERWORLD, Set.of(WEST, EAST));
+
 	private static AdapterManifest load(String entries) throws AdapterManifestException {
 		return AdapterManifestLoader.load(new StringReader("""
 			{"schema_id":"coworld-v1","schema_version":1,"entries":%s}
@@ -272,15 +280,61 @@ class AdapterManifestTest {
 	}
 
 	@Test
-	void rejectsTransferUnitWithDifferentSubTickCounters() {
-		CompoundTag west = snapshotEnvelope();
-		CompoundTag east = snapshotEnvelope();
-		east.putInt("chunk_x", 0);
-		east.getCompound("extra").orElseThrow().putLong("sub_tick_count", 33);
-		var roots = Map.of(new ChunkPos(-1, 2), west, new ChunkPos(0, 2), east);
+	void acceptsEveryMemberOfTheExpectedBorderUnit() {
+		var roots = Map.of(WEST, snapshotEnvelope(), EAST, eastEnvelope());
 
-		assertThrows(IllegalArgumentException.class, () ->
-			SnapshotAdapter.validateUnitEnvelopes(roots, Identifier.withDefaultNamespace("overworld")));
+		assertDoesNotThrow(() -> SnapshotAdapter.validateUnitEnvelopes(roots, BORDER));
+	}
+
+	@Test
+	void rejectsSourceOnlySnapshotForAnExpectedBorderUnit() {
+		var roots = Map.of(WEST, snapshotEnvelope());
+
+		assertThrows(IllegalArgumentException.class, () -> SnapshotAdapter.validateUnitEnvelopes(roots, BORDER));
+	}
+
+	@Test
+	void rejectsUnrelatedChunkInPlaceOfExpectedNeighbor() {
+		ChunkPos outside = new ChunkPos(1, 2);
+		CompoundTag outsideRoot = eastEnvelope();
+		outsideRoot.putInt("chunk_x", 1);
+		var roots = Map.of(WEST, snapshotEnvelope(), outside, outsideRoot);
+
+		assertThrows(IllegalArgumentException.class, () -> SnapshotAdapter.validateUnitEnvelopes(roots, BORDER));
+	}
+
+	@Test
+	void rejectsUnrelatedChunkAddedToExpectedUnit() {
+		ChunkPos outside = new ChunkPos(1, 2);
+		CompoundTag outsideRoot = eastEnvelope();
+		outsideRoot.putInt("chunk_x", 1);
+		var roots = Map.of(WEST, snapshotEnvelope(), EAST, eastEnvelope(), outside, outsideRoot);
+
+		assertThrows(IllegalArgumentException.class, () -> SnapshotAdapter.validateUnitEnvelopes(roots, BORDER));
+	}
+
+	@Test
+	void rejectsExpectedCoordinateUnderDifferentDimension() {
+		CompoundTag east = eastEnvelope();
+		east.putString("dimension", "minecraft:the_nether");
+		var roots = Map.of(WEST, snapshotEnvelope(), EAST, east);
+
+		assertThrows(IllegalArgumentException.class, () -> SnapshotAdapter.validateUnitEnvelopes(roots, BORDER));
+	}
+
+	@Test
+	void rejectsTransferUnitWithDifferentSubTickCounters() {
+		CompoundTag east = eastEnvelope();
+		east.getCompound("extra").orElseThrow().putLong("sub_tick_count", 33);
+		var roots = Map.of(WEST, snapshotEnvelope(), EAST, east);
+
+		assertThrows(IllegalArgumentException.class, () -> SnapshotAdapter.validateUnitEnvelopes(roots, BORDER));
+	}
+
+	private static CompoundTag eastEnvelope() {
+		CompoundTag east = snapshotEnvelope();
+		east.putInt("chunk_x", EAST.x());
+		return east;
 	}
 
 	private static CompoundTag snapshotEnvelope() {
