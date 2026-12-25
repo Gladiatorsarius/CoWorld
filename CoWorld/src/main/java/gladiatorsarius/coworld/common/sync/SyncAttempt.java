@@ -10,6 +10,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -56,15 +57,20 @@ public final class SyncAttempt {
 	final class PreparedRevision implements AutoCloseable {
 		private final VerifiedRevision receipt;
 		private final CachePins.Pin pin;
+		private final BooleanSupplier retained;
 
-		private PreparedRevision(VerifiedRevision receipt, CachePins.Pin pin) {
+		private PreparedRevision(VerifiedRevision receipt, CachePins.Pin pin, BooleanSupplier retained) {
 			this.receipt = receipt;
 			this.pin = pin;
+			this.retained = retained;
 		}
 
-		/** A point-in-time check. The holder must check again at use, even after a successful claim. */
+		/**
+		 * A point-in-time check of the open pin, receipt and caller's retention probe, not the
+		 * play listener. The holder must check again at use, even after a successful claim.
+		 */
 		Optional<VerifiedRevision> currentRevision() {
-			return pin.isOpen() && isCurrentReceipt(receipt) ? Optional.of(receipt) : Optional.empty();
+			return pin.isOpen() && isCurrentReceipt(receipt, retained) ? Optional.of(receipt) : Optional.empty();
 		}
 
 		@Override
@@ -138,21 +144,25 @@ public final class SyncAttempt {
 	 * Attempt-scoped preparation. Retirement before claim cancels the handoff. A claim transfers
 	 * retention only and does not verify play-listener identity. Retirement after claim can make
 	 * currentRevision empty before delivery. The holder closes the handle after normal delivery.
+	 * The caller must supply a retention probe that stays false once that session retires.
+	 * It may run on the writer and must not use the client or bridge monitor. The caller
+	 * must separately check the actual play listener when using the receipt.
 	 */
-	void prepareRevision(VerifiedRevision expected, CachePins pins,
+	void prepareRevision(VerifiedRevision expected, CachePins pins, BooleanSupplier retained,
 								Consumer<Optional<PreparedRevision>> completion) {
-		if (!isCurrentReceipt(expected) || !writes.submit(() -> prepareOnWriteThread(expected, pins, completion))) {
+		if (!isCurrentReceipt(expected, retained)
+			|| !writes.submit(() -> prepareOnWriteThread(expected, pins, retained, completion))) {
 			completion.accept(Optional.empty());
 		}
 	}
 
-	private boolean isCurrentReceipt(VerifiedRevision expected) {
-		return expected != null && !detached && guard.stillCurrent(generation) && verified == expected;
+	private boolean isCurrentReceipt(VerifiedRevision expected, BooleanSupplier retained) {
+		return expected != null && retained.getAsBoolean() && !detached && verified == expected;
 	}
 
-	private void prepareOnWriteThread(VerifiedRevision expected, CachePins pins,
+	private void prepareOnWriteThread(VerifiedRevision expected, CachePins pins, BooleanSupplier retained,
 									   Consumer<Optional<PreparedRevision>> completion) {
-		if (!isCurrentReceipt(expected)) {
+		if (!isCurrentReceipt(expected, retained)) {
 			callbackExecutor.execute(() -> completion.accept(Optional.empty()));
 			return;
 		}
@@ -163,7 +173,7 @@ public final class SyncAttempt {
 			SyncManifest manifest = expected.manifest();
 			if (publisher.revisionPath(manifest.revisionId()).equals(expected.directory())
 				&& publisher.verifyPublished(manifest.revisionId(), manifest.manifest(), manifest.runtimeArtifact())) {
-				prepared = new PreparedRevision(expected, pin);
+				prepared = new PreparedRevision(expected, pin, retained);
 			}
 		} catch (IOException | SyncFailure failure) {
 			// The receipt is no longer usable for preparation. Never repair or mutate the cache here.
@@ -194,8 +204,8 @@ public final class SyncAttempt {
 		if (prepared != null) {
 			boolean delivered = false;
 			try {
-				// The guard may take the client bridge lock, whose retirement calls close().
-				if (claimPreparation(prepared) && isCurrentReceipt(prepared.receipt)) {
+				// Recheck the retention probe outside the lock that retirement uses.
+				if (claimPreparation(prepared) && prepared.currentRevision().isPresent()) {
 					completion.accept(Optional.of(prepared));
 					delivered = true;
 					return;
@@ -209,7 +219,7 @@ public final class SyncAttempt {
 
 	private boolean claimPreparation(PreparedRevision prepared) {
 		synchronized (pendingPreparations) {
-			// Claim and detachment are ordered here. Never call the consumer under this lock.
+			// Claim and detachment are ordered here. All caller code runs outside this lock.
 			return pendingPreparations.remove(prepared) && !detached && verified == prepared.receipt;
 		}
 	}

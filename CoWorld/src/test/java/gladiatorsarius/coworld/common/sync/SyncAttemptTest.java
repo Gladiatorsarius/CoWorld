@@ -16,11 +16,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
@@ -300,7 +301,7 @@ class SyncAttemptTest {
 		attempt.open(manifest);
 		finishTransfer(attempt, manifest);
 		var receipt = attempt.verifiedRevision().orElseThrow();
-		attempt.prepareRevision(receipt, pins, choices::add);
+		attempt.prepareRevision(receipt, pins, () -> true, choices::add);
 		drain();
 		var prepared = choices.getFirst().orElseThrow();
 		assertSame(receipt, prepared.currentRevision().orElseThrow());
@@ -327,7 +328,7 @@ class SyncAttemptTest {
 		var pins = new CachePins();
 		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
 
-		hit.prepareRevision(receipt, pins, choices::add);
+		hit.prepareRevision(receipt, pins, () -> true, choices::add);
 		drain();
 
 		assertEquals(List.of(Optional.empty()), choices);
@@ -345,7 +346,7 @@ class SyncAttemptTest {
 		var pins = new CachePins();
 		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
 
-		attempt.prepareRevision(receipt, pins, choices::add);
+		attempt.prepareRevision(receipt, pins, () -> true, choices::add);
 		drain();
 
 		assertEquals(List.of(Optional.empty()), choices);
@@ -362,12 +363,13 @@ class SyncAttemptTest {
 		finishTransfer(attempt, manifest);
 		callbacks.removeFirst().run();
 		var pins = new CachePins();
+		var retained = new AtomicBoolean(true);
 		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
-		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choices::add);
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, retained::get, choices::add);
 		drain();
 		assertTrue(pins.isPinned(cache()));
 
-		current[0] = false;
+		retained.set(false);
 		callbacks.removeFirst().run();
 
 		assertEquals(List.of(Optional.empty()), choices);
@@ -385,7 +387,7 @@ class SyncAttemptTest {
 		callbacks.removeFirst().run();
 		var pins = new CachePins();
 		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
-		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choices::add);
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, () -> true, choices::add);
 		drain();
 		assertTrue(pins.isPinned(cache()));
 
@@ -402,7 +404,7 @@ class SyncAttemptTest {
 		var callbacks = new ArrayList<Runnable>();
 		var pins = new CachePins();
 		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> true);
-		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choice -> {
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, () -> true, choice -> {
 			try (var pin = choice.orElseThrow()) {
 				assertDoesNotThrow(() -> writes.submit(attempt::close).get(5, TimeUnit.SECONDS));
 				assertTrue(pin.currentRevision().isEmpty());
@@ -417,36 +419,115 @@ class SyncAttemptTest {
 	}
 
 	@Test
-	void retirementCanFinishWhileTheFinalGuardIsRunning() throws Exception {
+	void retirementCanFinishWhileTheHandoffRechecksItsToken() throws Exception {
 		var callbacks = new ArrayList<Runnable>();
 		var pins = new CachePins();
-		var onValidation = new AtomicReference<Runnable>(() -> { });
-		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> {
-			onValidation.get().run();
+		var details = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+		var checking = new CountDownLatch(1);
+		var unblock = new CountDownLatch(1);
+		var defer = new AtomicBoolean();
+		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> true);
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, () -> {
+			if (defer.get()) {
+				checking.countDown();
+				assertTrue(assertDoesNotThrow(() -> unblock.await(5, TimeUnit.SECONDS)));
+			}
 			return true;
-		});
-		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
-		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choices::add);
+		}, details::add);
 		drain();
-		onValidation.set(() -> assertDoesNotThrow(() -> writes.submit(attempt::close).get(5, TimeUnit.SECONDS)));
-
-		callbacks.removeFirst().run();
-
-		assertEquals(List.of(Optional.empty()), choices);
+		assertTrue(pins.isPinned(cache()));
+		defer.set(true);
+		var handoff = new FutureTask<Void>(callbacks.removeFirst(), null);
+		Thread.ofVirtual().start(handoff);
+		try {
+			assertTrue(checking.await(5, TimeUnit.SECONDS));
+			writes.submit(attempt::close).get(3, TimeUnit.SECONDS);
+		} finally {
+			unblock.countDown();
+		}
+		handoff.get(3, TimeUnit.SECONDS);
+		assertEquals(List.of(Optional.empty()), details);
 		assertFalse(pins.isPinned(cache()));
 	}
 
 	@Test
-	void thrownFinalGuardReleasesTheUndeliveredPin() throws Exception {
+	void metadataInspectionReleasesItsPinBeforeSharingDataAndRefusesAChangedArtifact() throws Exception {
+		var callbacks = new ArrayList<Runnable>();
+		var pins = new CachePins();
+		var calls = new ArrayList<Optional<ExecutionFileInspection.Details>>();
+		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> true);
+		var inspection = new ExecutionFileInspection(pins);
+		Consumer<Optional<ExecutionFileInspection.Details>> record = result -> {
+			assertFalse(pins.isPinned(cache()));
+			calls.add(result);
+		};
+		inspection.inspect(attempt, () -> true, () -> true, record);
+		drain();
+		assertTrue(pins.isPinned(cache()));
+		callbacks.removeFirst().run();
+		assertTrue(calls.getFirst().isPresent());
+
+		var verified = attempt.verifiedRevision().orElseThrow();
+		Path artifact = verified.directory().resolve(CachePublisher.RUNTIME)
+			.resolve(verified.manifest().runtimeArtifact().name());
+		Files.writeString(artifact, "no match");
+		inspection.inspect(attempt, () -> true, () -> true, record);
+		drain();
+		callbacks.removeFirst().run();
+		assertEquals(Optional.empty(), calls.getLast());
+	}
+
+	@Test
+	void metadataInspectionSuppressesDeliveryWhenLivenessDropsAfterDescribing() throws Exception {
+		var callbacks = new ArrayList<Runnable>();
+		var pins = new CachePins();
+		var liveChecks = new AtomicInteger();
+		var results = new ArrayList<Optional<ExecutionFileInspection.Details>>();
+		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> true);
+		new ExecutionFileInspection(pins).inspect(attempt, () -> true,
+			() -> liveChecks.incrementAndGet() < 3, result -> {
+				assertFalse(pins.isPinned(cache()));
+				results.add(result);
+			});
+		drain();
+		assertTrue(pins.isPinned(cache()));
+
+		callbacks.removeFirst().run();
+
+		assertEquals(3, liveChecks.get());
+		assertEquals(List.of(Optional.empty()), results);
+	}
+
+	@Test
+	void metadataInspectionReleasesItsPinEvenIfTheClientLivenessCheckThrows() throws Exception {
+		var callbacks = new ArrayList<Runnable>();
+		var pins = new CachePins();
+		var fail = new AtomicBoolean();
+		var calls = new ArrayList<Optional<ExecutionFileInspection.Details>>();
+		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> true);
+		new ExecutionFileInspection(pins).inspect(attempt, () -> true, () -> {
+			if (fail.get()) throw new IllegalStateException("test liveness failure");
+			return true;
+		}, calls::add);
+		drain();
+		assertTrue(pins.isPinned(cache()));
+		fail.set(true);
+		assertThrows(IllegalStateException.class, callbacks.removeFirst()::run);
+		assertTrue(calls.isEmpty());
+		assertFalse(pins.isPinned(cache()));
+	}
+
+	@Test
+	void thrownFinalRetentionCheckReleasesTheUndeliveredPin() throws Exception {
 		var callbacks = new ArrayList<Runnable>();
 		var pins = new CachePins();
 		var failGuard = new AtomicBoolean();
-		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> {
+		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> true);
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, () -> {
 			if (failGuard.get()) throw new IllegalStateException("guard failed");
 			return true;
-		});
-		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
-		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choices::add);
+		}, choices::add);
 		drain();
 		failGuard.set(true);
 
@@ -462,7 +543,7 @@ class SyncAttemptTest {
 		var pins = new CachePins();
 		var peer = pins.acquire(cache());
 		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> true);
-		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choice -> {
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, () -> true, choice -> {
 			assertTrue(choice.isPresent());
 			throw new IllegalStateException("completion failed");
 		});
@@ -494,7 +575,7 @@ class SyncAttemptTest {
 		callbacks.removeFirst().run();
 		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
 		reject.set(true);
-		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, choices::add);
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, () -> true, choices::add);
 
 		assertThrows(RejectedExecutionException.class, disk.removeFirst()::run);
 
@@ -516,7 +597,7 @@ class SyncAttemptTest {
 		var pins = new CachePins();
 		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
 
-		hit.prepareRevision(receipt, pins, choices::add);
+		hit.prepareRevision(receipt, pins, () -> true, choices::add);
 		drain();
 
 		try (var prepared = choices.getFirst().orElseThrow()) {
