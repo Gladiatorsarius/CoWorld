@@ -1,6 +1,6 @@
 {
   "required": true,
-  "package": "gladiatorsarius.coworld.validation",
+  "package": "gladiatorsarius.coworld.validation.mixin",
   "client": ["ObserveClientBridge"],
   "injectors": {"defaultRequire": 1}
 }

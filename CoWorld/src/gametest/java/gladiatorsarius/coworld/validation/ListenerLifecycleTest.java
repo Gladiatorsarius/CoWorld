@@ -23,7 +23,11 @@ import net.minecraft.server.network.ServerGamePacketListenerImpl;
 public final class ListenerLifecycleTest implements FabricClientGameTest {
 	private static final ConfigurationTask.Type HOLD = new ConfigurationTask.Type("coworld_validation:hold");
 	private static final int DEADLINE_TICKS = 200;
-	static volatile Object bridge;
+	private static volatile Object bridge;
+
+	public static void captureBridge(Object productionBridge) {
+		bridge = productionBridge;
+	}
 
 	private record State(Object play, UUID session) { }
 	private record HelloReply(ServerGamePacketListenerImpl listener, UUID session) { }
@@ -70,7 +74,7 @@ public final class ListenerLifecycleTest implements FabricClientGameTest {
 				if (transport == oldTransport) throw new AssertionError("reconnect reused closed transport");
 				System.out.println("COWORLD_LIFECYCLE reconnect: old state retired, fresh transport and Accept");
 
-				server.runOnServer(game -> serverPlay.switchToConfig());
+				server.runOnServer(game -> ServerPlayNetworking.reconfigure(serverPlay));
 				client.waitFor(game -> hold.get() != null && transport.isConnected()
 					&& transport.getPacketListener() instanceof ClientConfigurationPacketListenerImpl
 					&& retired(), DEADLINE_TICKS);
