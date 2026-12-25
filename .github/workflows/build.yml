@@ -215,7 +215,7 @@ jobs:
           persist-credentials: false
       - name: Verify pinned production listener source
         run: |
-          source=fda6f103b78e985534e50faa245f05d07d58e968
+          source=61608a4c2be4f686ff9d531265a0e365279a908b
           git merge-base --is-ancestor "$source" HEAD
           git diff --exit-code "$source" HEAD -- CoWorld/src/main CoWorld/src/client CoWorld/gradle.properties .github/workflows/release.yml
           echo "production source: $source; validation overlay: $(git rev-parse HEAD)"
@@ -233,7 +233,8 @@ jobs:
         working-directory: CoWorld
         run: |
           set -o pipefail
-          xvfb-run -a ./gradlew --console=plain clientClasses jar runClientGameTest 2>&1 | tee listener-lifecycle.log
+          timeout --kill-after=15s 240s ./gradlew --no-daemon --console=plain clientClasses jar 2>&1 | tee listener-lifecycle.log
+          timeout --signal=QUIT --kill-after=15s 210s xvfb-run -a ./gradlew --no-daemon --console=plain runClientGameTest 2>&1 | tee -a listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE graceful reconnect: old state retired, fresh transport and Accept' listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE configuration: bridge retired on still-open transport' listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE return to play: replacement listener, same transport, fresh Accept' listener-lifecycle.log
@@ -259,6 +260,9 @@ jobs:
         if: always()
         with:
           name: listener-lifecycle-validation
-          path: CoWorld/listener-lifecycle.log
+          path: |
+            CoWorld/listener-lifecycle.log
+            CoWorld/build/run/clientGameTest/logs/latest.log
+            CoWorld/build/run/clientGameTest/crash-reports/*.txt
           retention-days: 14
           if-no-files-found: ignore

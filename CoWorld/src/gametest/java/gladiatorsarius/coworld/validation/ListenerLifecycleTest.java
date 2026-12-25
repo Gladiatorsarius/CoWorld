@@ -46,7 +46,9 @@ public final class ListenerLifecycleTest implements FabricClientGameTest {
 			});
 		});
 
+		System.out.println("COWORLD_FIXTURE starting dedicated server");
 		try (var server = client.worldBuilder().createServer()) {
+			System.out.println("COWORLD_FIXTURE dedicated server ready");
 			// Fixture server answers each real CoWorld Hello with a distinct Accept, without the
 			// adapter, ping or disk sync. This test verifies the production client over a real socket.
 			server.runOnServer(ignored -> {
@@ -64,6 +66,7 @@ public final class ListenerLifecycleTest implements FabricClientGameTest {
 			});
 
 			Observation firstPlay;
+			System.out.println("COWORLD_FIXTURE opening first client connection");
 			try (var first = server.connect()) {
 				var serverPlay = server.computeOnServer(game -> first.getServerPlayer().connection);
 				firstPlay = awaitAccept(client, reply, serverPlay, null, null);
@@ -71,6 +74,7 @@ public final class ListenerLifecycleTest implements FabricClientGameTest {
 			client.waitFor(game -> !firstPlay.transport().isConnected() && retired(), DEADLINE_TICKS);
 			server.waitFor(game -> game.getPlayerList().getPlayers().isEmpty(), DEADLINE_TICKS);
 
+			System.out.println("COWORLD_FIXTURE opening second client connection");
 			try (var second = server.connect()) {
 				var serverPlay = server.computeOnServer(game -> second.getServerPlayer().connection);
 				Observation secondPlay = awaitAccept(client, reply, serverPlay, null, firstPlay);
