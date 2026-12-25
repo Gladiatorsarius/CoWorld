@@ -140,6 +140,85 @@ class SyncAttemptTest {
 	}
 
 	@Test
+	void closeWhileWritesAreQueuedLeavesNoStagingAndNoResult() throws Exception {
+		ExecutorService held = Executors.newSingleThreadExecutor();
+		CountDownLatch started = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		try {
+			held.execute(() -> {
+				started.countDown();
+				try {
+					release.await(5, TimeUnit.SECONDS);
+				} catch (InterruptedException exception) {
+					Thread.currentThread().interrupt();
+				}
+			});
+			assertTrue(started.await(5, TimeUnit.SECONDS));
+			SyncManifest manifest = manifest();
+			SyncAdmission admission = new SyncAdmission(manifest.sessionId(),
+				new ExecutionSource(roots()));
+			admission.begin(manifest);
+			SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
+				() -> new SyncAllowance(10_000), value -> current[0], results::add,
+				held, Runnable::run);
+
+			attempt.open(manifest);
+			SyncFilePart part;
+			while ((part = admission.nextPart()) != null) {
+				attempt.part(part);
+			}
+			attempt.close();
+			release.countDown();
+			held.submit(() -> { }).get(5, TimeUnit.SECONDS);
+
+			assertTrue(results.isEmpty());
+			assertFalse(Files.exists(new CachePublisher(cache()).stagingPath(manifest.revisionId())));
+		} finally {
+			release.countDown();
+			held.shutdownNow();
+		}
+	}
+
+	@Test
+	void closeOnAFullQueueStillDeletesStaging() throws Exception {
+		ExecutorService bounded = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+			new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.AbortPolicy());
+		CountDownLatch blocked = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		try {
+			bounded.execute(() -> {
+				blocked.countDown();
+				try {
+					release.await(5, TimeUnit.SECONDS);
+				} catch (InterruptedException exception) {
+					Thread.currentThread().interrupt();
+				}
+			});
+			assertTrue(blocked.await(5, TimeUnit.SECONDS));
+			bounded.execute(() -> { });
+			SyncManifest manifest = manifest();
+			SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
+				() -> new SyncAllowance(10_000), value -> current[0], results::add,
+				bounded, Runnable::run);
+
+			attempt.open(manifest);
+			attempt.close();
+			release.countDown();
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+			while (results.isEmpty() && System.nanoTime() < deadline) {
+				Thread.sleep(10);
+			}
+
+			assertEquals(1, results.size());
+			assertFalse(results.getFirst().accepted());
+			assertFalse(Files.exists(new CachePublisher(cache()).stagingPath(manifest.revisionId())));
+		} finally {
+			release.countDown();
+			bounded.shutdownNow();
+		}
+	}
+
+	@Test
 	void rejectsAManifestForAnotherSession() throws Exception {
 		SyncManifest manifest = manifest();
 		SyncAttempt attempt = new SyncAttempt(1L, UUID.randomUUID(), cache(),

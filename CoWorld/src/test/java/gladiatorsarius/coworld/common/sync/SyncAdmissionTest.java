@@ -159,6 +159,19 @@ class SyncAdmissionTest {
 	}
 
 	@Test
+	void neverProducesAPartBiggerThanItsBudget() throws Exception {
+		Fixture fixture = fixture();
+		SyncAdmission admission = new SyncAdmission(fixture.manifest().sessionId(),
+			fixture.source(), 2);
+		admission.begin(fixture.manifest());
+
+		SyncFilePart part;
+		while ((part = admission.nextPart()) != null) {
+			assertTrue(part.length() <= 2);
+		}
+	}
+
+	@Test
 	void rejectsMissingConstructorArguments() throws Exception {
 		Fixture fixture = fixture();
 		SyncAdmission.PartSource source = (manifest, index, offset, length) -> new byte[length];
