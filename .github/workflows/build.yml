@@ -228,13 +228,23 @@ jobs:
         with:
           cache-read-only: true
       - name: Install headless display libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth libgl1 libgl1-mesa-dri libopenal1
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth libgl1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils mesa-vulkan-drivers vulkan-tools libopenal1
       - name: Check real socket reconnect and play configuration
         working-directory: CoWorld
         run: |
           set -o pipefail
           timeout --kill-after=15s 240s ./gradlew --no-daemon --console=plain clientClasses jar 2>&1 | tee listener-lifecycle.log
-          timeout --signal=QUIT --kill-after=15s 210s xvfb-run -a ./gradlew --no-daemon --console=plain runClientGameTest 2>&1 | tee -a listener-lifecycle.log
+          export SDL_VIDEO_DRIVER=x11 LIBGL_ALWAYS_SOFTWARE=1
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/coworld-xdg"
+          install -d -m 700 "$XDG_RUNTIME_DIR"
+          VK_DRIVER_FILES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -r "$VK_DRIVER_FILES"
+          export VK_DRIVER_FILES
+          timeout --signal=QUIT --kill-after=15s 240s xvfb-run -a -s '-screen 0 960x540x24 +extension GLX -noreset' bash -ec '
+            timeout 12s glxinfo -B || true
+            timeout 12s vulkaninfo --summary || true
+            exec ./gradlew --no-daemon --console=plain runClientGameTest
+          ' 2>&1 | tee -a listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE graceful reconnect: old state retired, fresh transport and Accept' listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE configuration: bridge retired on still-open transport' listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE return to play: replacement listener, same transport, fresh Accept' listener-lifecycle.log

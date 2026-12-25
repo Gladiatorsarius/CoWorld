@@ -118,3 +118,9 @@ fabricApi {
 		eula = true
 	}
 }
+
+// The hosted job owns the only Xvfb session and supplies its software Vulkan driver.
+tasks.named('runClientGameTest') {
+	useXvfb.set(false)
+	systemProperty 'renderpearl.vulkan.allowcpudevice', 'true'
+}
