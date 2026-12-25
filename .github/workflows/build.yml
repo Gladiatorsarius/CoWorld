@@ -228,15 +228,32 @@ jobs:
         with:
           cache-read-only: true
       - name: Install headless display libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libgl1 libgl1-mesa-dri libopenal1
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth libgl1 libgl1-mesa-dri libopenal1
       - name: Check real socket reconnect and play configuration
         working-directory: CoWorld
         run: |
           set -o pipefail
-          xvfb-run -a ./gradlew --console=plain runClientGameTest 2>&1 | tee listener-lifecycle.log
-          grep -Fq 'COWORLD_LIFECYCLE reconnect: old state retired, fresh transport and Accept' listener-lifecycle.log
+          xvfb-run -a ./gradlew --console=plain remapJar runClientGameTest 2>&1 | tee listener-lifecycle.log
+          grep -Fq 'COWORLD_LIFECYCLE graceful reconnect: old state retired, fresh transport and Accept' listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE configuration: bridge retired on still-open transport' listener-lifecycle.log
           grep -Fq 'COWORLD_LIFECYCLE return to play: replacement listener, same transport, fresh Accept' listener-lifecycle.log
+          grep -Fq 'COWORLD_LIFECYCLE completed: client connection and server closed' listener-lifecycle.log
+          if grep -Ei 'game ?test.*fail|failed.*game ?test|AssertionError|Exception in thread|crash report saved|client gametest .*finished while|client gametest .*did not finish' listener-lifecycle.log; then
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from zipfile import ZipFile
+          jars = [p for p in Path('build/libs').glob('coworld-*.jar') if not p.stem.endswith(('-sources', '-dev'))]
+          assert len(jars) == 1, jars
+          with ZipFile(jars[0]) as jar:
+              assert json.loads(jar.read('fabric.mod.json'))['id'] == 'coworld'
+              assert all('gladiatorsarius/coworld/validation/' not in path
+                         and 'listener-validation' not in path for path in jar.namelist())
+              assert b'coworld_listener_validation' not in jar.read('fabric.mod.json')
+          print('COWORLD_LIFECYCLE package: production jar excludes validation fixture')
+          PY
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -29,7 +29,8 @@ public final class ListenerLifecycleTest implements FabricClientGameTest {
 		bridge = productionBridge;
 	}
 
-	private record State(Object play, UUID session) { }
+	private record State(Object listener, UUID session) { }
+	private record Observation(ClientPacketListener play, Connection transport, UUID session) { }
 	private record HelloReply(ServerGamePacketListenerImpl listener, UUID session) { }
 
 	@Override
@@ -51,28 +52,31 @@ public final class ListenerLifecycleTest implements FabricClientGameTest {
 			server.runOnServer(ignored -> {
 				ServerPlayNetworking.unregisterGlobalReceiver(Hello.TYPE.id());
 				if (!ServerPlayNetworking.registerGlobalReceiver(Hello.TYPE, (hello, context) -> {
+					if (!hello.valid() || hello.protocolVersion() != ProtocolVersion.CURRENT
+						|| !ProtocolVersion.V1_SCHEMA_ID.equals(hello.schemaId())
+						|| hello.schemaVersion() != ProtocolVersion.V1_SCHEMA_VERSION) {
+						throw new AssertionError("fixture received invalid CoWorld Hello");
+					}
 					UUID id = UUID.randomUUID();
 					reply.set(new HelloReply(context.player().connection, id));
 					context.responseSender().sendPacket(new Accept(ProtocolVersion.CURRENT, 0, 0, id));
 				})) throw new AssertionError("could not install fixture Hello responder");
 			});
 
-			Connection oldTransport;
-			UUID oldSession;
+			Observation firstPlay;
 			try (var first = server.connect()) {
-				oldSession = awaitAccept(client, reply, server.computeOnServer(game -> first.getServerPlayer().connection), null);
-				oldTransport = client.computeOnClient(game -> game.getConnection().getConnection());
+				var serverPlay = server.computeOnServer(game -> first.getServerPlayer().connection);
+				firstPlay = awaitAccept(client, reply, serverPlay, null, null);
 			}
-			client.waitFor(game -> !oldTransport.isConnected() && retired(), DEADLINE_TICKS);
+			client.waitFor(game -> !firstPlay.transport().isConnected() && retired(), DEADLINE_TICKS);
 			server.waitFor(game -> game.getPlayerList().getPlayers().isEmpty(), DEADLINE_TICKS);
 
 			try (var second = server.connect()) {
 				var serverPlay = server.computeOnServer(game -> second.getServerPlayer().connection);
-				UUID secondSession = awaitAccept(client, reply, serverPlay, oldSession);
-				ClientPacketListener secondListener = client.computeOnClient(game -> game.getConnection());
-				Connection transport = secondListener.getConnection();
-				if (transport == oldTransport) throw new AssertionError("reconnect reused closed transport");
-				System.out.println("COWORLD_LIFECYCLE reconnect: old state retired, fresh transport and Accept");
+				Observation secondPlay = awaitAccept(client, reply, serverPlay, null, firstPlay);
+				Connection transport = secondPlay.transport();
+				if (transport == firstPlay.transport()) throw new AssertionError("reconnect reused closed transport");
+				System.out.println("COWORLD_LIFECYCLE graceful reconnect: old state retired, fresh transport and Accept");
 
 				server.runOnServer(game -> ServerPlayNetworking.reconfigure(serverPlay));
 				client.waitFor(game -> hold.get() != null && transport.isConnected()
@@ -80,38 +84,44 @@ public final class ListenerLifecycleTest implements FabricClientGameTest {
 					&& retired(), DEADLINE_TICKS);
 				System.out.println("COWORLD_LIFECYCLE configuration: bridge retired on still-open transport");
 				server.runOnServer(game -> hold.get().completeTask(HOLD));
-				client.waitFor(game -> game.getConnection() != null && game.getConnection() != secondListener
-					&& game.getConnection().getConnection() == transport, DEADLINE_TICKS);
-				client.waitFor(game -> {
-					HelloReply current = reply.get();
-					return current != null && current.listener() != serverPlay
-						&& !secondSession.equals(current.session()) && current.session().equals(state().session());
-				}, DEADLINE_TICKS);
+				awaitAccept(client, reply, null, serverPlay, secondPlay);
 				System.out.println("COWORLD_LIFECYCLE return to play: replacement listener, same transport, fresh Accept");
 			}
 		}
+		System.out.println("COWORLD_LIFECYCLE completed: client connection and server closed");
 	}
 
-	private static UUID awaitAccept(ClientGameTestContext client, AtomicReference<HelloReply> reply,
-			ServerGamePacketListenerImpl expected, UUID previous) {
+	private static Observation awaitAccept(ClientGameTestContext client, AtomicReference<HelloReply> reply,
+			ServerGamePacketListenerImpl expected, ServerGamePacketListenerImpl replaced, Observation previous) {
+		var result = new AtomicReference<Observation>();
 		client.waitFor(game -> {
 			HelloReply current = reply.get();
-			return current != null && current.listener() == expected && !current.session().equals(previous)
-				&& current.session().equals(state().session());
+			ClientPacketListener play = game.getConnection();
+			if (current == null || play == null || (expected != null && current.listener() != expected)
+				|| (replaced != null && current.listener() == replaced)) return false;
+			Connection transport = play.getConnection();
+			State state = state();
+			if (!transport.isConnected() || transport.getPacketListener() != play || state.listener() != play
+				|| !current.session().equals(state.session())) return false;
+			if (previous != null && (current.session().equals(previous.session()) || play == previous.play())) return false;
+			if (replaced != null && transport != previous.transport()) return false;
+			result.set(new Observation(play, transport, current.session()));
+			return true;
 		}, DEADLINE_TICKS);
-		return reply.get().session();
+		return result.get();
 	}
 
 	private static boolean retired() {
 		State state = state();
-		return state.play() == null && state.session() == null;
+		return state.listener() == null && state.session() == null;
 	}
 
 	private static State state() {
 		Object instance = bridge;
 		if (instance == null) throw new AssertionError("production bridge was not captured");
 		synchronized (instance) {
-			return new State(read(instance, "play"), (UUID) read(instance, "acceptedSession"));
+			Object play = read(instance, "play");
+			return new State(play == null ? null : read(play, "listener"), (UUID) read(instance, "acceptedSession"));
 		}
 	}
 
