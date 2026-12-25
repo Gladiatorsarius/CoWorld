@@ -137,7 +137,10 @@ public final class SyncAttempt {
 			return;
 		}
 		try {
-			receiver = new ClientSyncReceiver(new CachePublisher(cacheRoot), allowance.get());
+			CachePublisher publisher = new CachePublisher(cacheRoot);
+			// Earlier attempts on this serial writer are retired before this one opens.
+			publisher.discard(manifest.revisionId());
+			receiver = new ClientSyncReceiver(publisher, allowance.get());
 			boolean cached = receiver.useCachedRevision(manifest);
 			if (closed.get()) {
 				return;

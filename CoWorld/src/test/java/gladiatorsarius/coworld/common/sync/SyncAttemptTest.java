@@ -21,6 +21,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -91,6 +92,32 @@ class SyncAttemptTest {
 		assertTrue(results.getFirst().accepted());
 		assertTrue(Files.isDirectory(publisher.revisionPath(manifest.revisionId())));
 		assertFalse(Files.exists(publisher.stagingPath(manifest.revisionId())));
+	}
+
+	@Test
+	void abandonedStagingDoesNotBlockAnExactFitRetry() throws Exception {
+		SyncManifest manifest = manifest();
+		CachePublisher publisher = new CachePublisher(cache());
+		Path staging = publisher.beginRevision(manifest.revisionId());
+		Files.writeString(staging.resolve("interrupted-part"), "a");
+		long required = manifest.runtimeArtifact().storedLength() + manifest.manifest().getFirst().storedLength();
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
+			() -> new SyncAllowance(required - assertDoesNotThrow(() -> CacheUsage.committedBytes(cache()))),
+			value -> current[0], results::add, queue, Runnable::run);
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots()));
+		admission.begin(manifest);
+
+		attempt.open(manifest);
+		SyncFilePart part;
+		while ((part = admission.nextPart()) != null) {
+			attempt.part(part);
+		}
+		drain();
+
+		assertEquals(1, results.size());
+		assertTrue(results.getFirst().accepted(), results.getFirst()::reasonName);
+		assertTrue(Files.isDirectory(publisher.revisionPath(manifest.revisionId())));
+		assertFalse(Files.exists(staging));
 	}
 
 	@Test
