@@ -155,15 +155,15 @@ class SyncWireTest {
 	void runtimeArtifactAcceptsTheLongestName() {
 		String name = "a".repeat(SyncPackets.RUNTIME_NAME_BYTES);
 
-		assertEquals(name, new RuntimeArtifact(name, 0, SyncManifestTest.hash(1)).name());
+		assertEquals(name, new RuntimeArtifact(name, 1, SyncManifestTest.hash(1)).name());
 		Check.rejects(() -> new RuntimeArtifact(name + "a", 0, SyncManifestTest.hash(1)));
 	}
 
 	@Test
 	void runtimeArtifactRejectsPathsAndReservedNames() {
-		Check.rejects(() -> new RuntimeArtifact("a:b", 0, SyncManifestTest.hash(1)));
-		Check.rejects(() -> new RuntimeArtifact("CON", 0, SyncManifestTest.hash(1)));
-		Check.rejects(() -> new RuntimeArtifact("a.", 0, SyncManifestTest.hash(1)));
+		Check.rejects(() -> new RuntimeArtifact("a:b", 1, SyncManifestTest.hash(1)));
+		Check.rejects(() -> new RuntimeArtifact("CON", 1, SyncManifestTest.hash(1)));
+		Check.rejects(() -> new RuntimeArtifact("a.", 1, SyncManifestTest.hash(1)));
 	}
 
 	@Test
@@ -175,6 +175,7 @@ class SyncWireTest {
 		Check.rejects(() -> new RuntimeArtifact("x".repeat(SyncPackets.RUNTIME_NAME_BYTES + 1), 1,
 			SyncManifestTest.hash(1)));
 		Check.rejects(() -> new RuntimeArtifact("server.jar", -1, SyncManifestTest.hash(1)));
+		Check.rejects(() -> new RuntimeArtifact("server.jar", 0, SyncManifestTest.hash(1)));
 		Check.rejects(() -> new RuntimeArtifact("server.jar", 1, new byte[31]));
 	}
 

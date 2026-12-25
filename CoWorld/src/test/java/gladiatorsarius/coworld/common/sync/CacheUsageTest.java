@@ -48,13 +48,22 @@ class CacheUsageTest {
 	}
 
 	@Test
-	void ignoresStagingBytes() throws Exception {
+	void countsAbandonedStagingBytes() throws Exception {
 		Path cache = temp.resolve("cache");
 		CachePublisher publisher = new CachePublisher(cache);
 		ManifestEntry entry = CachePublisherTest.entry(1, "a.jar", "aaa");
 		byte[] revision = new byte[32];
 		publisher.beginRevision(revision);
 		write(publisher.entryPath(revision, entry), "aaa");
+
+		assertEquals(3, CacheUsage.committedBytes(cache));
+	}
+
+	@Test
+	void ignoresDirectoriesOutsideTheCacheLayout() throws Exception {
+		Path cache = temp.resolve("cache");
+		Files.createDirectories(cache.resolve("other/revisions"));
+		Files.writeString(cache.resolve("other/revisions/loose.bin"), "junk");
 
 		assertEquals(0, CacheUsage.committedBytes(cache));
 	}

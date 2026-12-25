@@ -103,11 +103,7 @@ pitest {
 	excludedMethods = [
 		'isNonPositiveLength',
 		'exceedsReadableBytes',
-		'isNonNegativeComparison',
-		// The sync manifest rejects a duplicate path twice: once as a non-canonical order and once
-		// as a platform-alias collision. Either check alone rejects the same input, so the boundary
-		// mutant on the weaker comparison cannot be observed. Both rejections keep their tests.
-		'requireCanonicalOrder'
+		'isNonNegativeComparison'
 	]
 	failWhenNoMutations = true
 }

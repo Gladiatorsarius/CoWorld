@@ -52,7 +52,7 @@ public final class SyncPackets {
 				throw new IllegalArgumentException("invalid runtime artifact name");
 			}
 			CoWorldPackets.validateManifestPath(name);
-			if (storedLength < 0 || sha256 == null || sha256.length != HASH_BYTES) {
+			if (storedLength <= 0 || sha256 == null || sha256.length != HASH_BYTES) {
 				throw new IllegalArgumentException("invalid runtime artifact");
 			}
 			sha256 = sha256.clone();
@@ -107,6 +107,7 @@ public final class SyncPackets {
 			checkEntryCount(manifest.size());
 			manifest = List.copyOf(manifest);
 			requireCanonicalOrder(manifest);
+			requireNoAliasCollision(manifest);
 			byte[] expected = revisionIdOf(serverUuid, worldUuid, coworldVersion, minecraftVersion,
 				cacheFormatVersion, hashFormatVersion, schemaId, schemaVersion, runtimeArtifact, manifest);
 			if (!Arrays.equals(expected, revisionId)) {
@@ -317,24 +318,33 @@ public final class SyncPackets {
 		}
 	}
 
-	/** Enforces one canonical order and rejects duplicate or platform-colliding paths in one pass. */
+	private static final java.util.Comparator<ManifestEntry> CANONICAL_ORDER = (left, right) -> {
+		int root = Integer.compare(left.rootKind(), right.rootKind());
+		if (root != 0) {
+			return root;
+		}
+		return CoWorldPackets.comparedBytes(left.path(), right.path());
+	};
+
+	/** The manifest must already be in canonical order; a sorted copy is compared by value. */
 	static void requireCanonicalOrder(List<ManifestEntry> manifest) {
-		ManifestEntry previous = null;
+		List<ManifestEntry> sorted = new ArrayList<>(manifest);
+		sorted.sort(CANONICAL_ORDER);
+		if (!sorted.equals(manifest)) {
+			throw new IllegalArgumentException("manifest entries are not canonical");
+		}
+	}
+
+	/** Duplicate and platform-colliding paths are refused before any entry can be written. */
+	static void requireNoAliasCollision(List<ManifestEntry> manifest) {
 		java.util.HashSet<String> aliases = new java.util.HashSet<>();
 		for (ManifestEntry entry : manifest) {
 			if (!aliases.add(entry.rootKind() + ":" + CoWorldPackets.platformAliasKey(entry.path()))) {
 				throw new IllegalArgumentException("duplicate or platform-colliding manifest path");
 			}
-			if (previous != null) {
-				int comparedRoot = Integer.compare(previous.rootKind(), entry.rootKind());
-				if (comparedRoot > 0 || (comparedRoot == 0
-					&& CoWorldPackets.comparedBytes(previous.path(), entry.path()) >= 0)) {
-					throw new IllegalArgumentException("manifest entries are not canonical");
-				}
-			}
-			previous = entry;
 		}
 	}
+
 
 	static byte[] revisionIdOf(UUID serverUuid, UUID worldUuid, String coworldVersion,
 							   String minecraftVersion, int cacheFormatVersion, int hashFormatVersion,

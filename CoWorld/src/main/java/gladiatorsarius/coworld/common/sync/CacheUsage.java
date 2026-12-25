@@ -25,7 +25,7 @@ public final class CacheUsage {
 		Files.walkFileTree(cacheRoot, new SimpleFileVisitor<>() {
 			@Override
 			public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) throws IOException {
-				if (!dir.equals(cacheRoot) && dir.getFileName().toString().equals(CachePublisher.REVISIONS)) {
+				if (isCacheStore(cacheRoot, dir)) {
 					countTree(dir, total);
 					return FileVisitResult.SKIP_SUBTREE;
 				}
@@ -33,6 +33,19 @@ public final class CacheUsage {
 			}
 		});
 		return total[0];
+	}
+
+	/**
+	 * A store counts only where the cache layout puts it: directly under the cache root, or under one
+	 * server UUID and world UUID pair. Staging counts because abandoned bytes still occupy disk.
+	 */
+	private static boolean isCacheStore(Path cacheRoot, Path dir) {
+		String name = dir.getFileName().toString();
+		if (!name.equals(CachePublisher.REVISIONS) && !name.equals(CachePublisher.STAGING)) {
+			return false;
+		}
+		int depth = cacheRoot.relativize(dir).getNameCount();
+		return depth == 1 || depth == 3;
 	}
 
 	private static void countTree(Path revisions, long[] total) throws IOException {
