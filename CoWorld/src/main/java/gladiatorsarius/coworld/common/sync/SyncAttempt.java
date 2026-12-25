@@ -138,16 +138,19 @@ public final class SyncAttempt {
 		}
 		try {
 			CachePublisher publisher = new CachePublisher(cacheRoot);
-			// Earlier attempts on this serial writer are retired before this one opens.
-			publisher.discard(manifest.revisionId());
-			receiver = new ClientSyncReceiver(publisher, allowance.get());
-			boolean cached = receiver.useCachedRevision(manifest);
+			boolean cached = publisher.verifyPublished(manifest.revisionId(), manifest.manifest(), manifest.runtimeArtifact());
 			if (closed.get()) {
 				return;
 			}
 			if (cached) {
 				terminal.set(true);
 			} else {
+				// The one client writer serializes cleanup and staging in this game directory.
+				publisher.discard(manifest.revisionId());
+				receiver = new ClientSyncReceiver(publisher, allowance.get());
+				if (closed.get()) {
+					return;
+				}
 				receiver.onManifest(manifest);
 			}
 			if (cacheStatus == NO_CACHE_STATUS) {
