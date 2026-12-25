@@ -339,7 +339,7 @@ threshold. Disconnect is the only path that releases a reserved slot.
 ### Logging
 
 `log_level` in `coworld-server.properties` is `normal` or `debug`, default
-`normal`. Warnings and errors are always shown. Every CoWorld line starts with a
+`normal`. Warnings and errors are always shown. Component lines start with a
 component tag; handshake lines use `[handshake]`.
 
 At normal, one terminal line is emitted per connection:

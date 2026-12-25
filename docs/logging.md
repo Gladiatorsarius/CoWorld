@@ -1,6 +1,6 @@
 # Logging
 
-CoWorld has two log levels, set by `log_level` in the config.
+CoWorld has two log levels, set by `log_level` in the server and client configs.
 
 ## Levels
 
@@ -8,6 +8,10 @@ CoWorld has two log levels, set by `log_level` in the config.
 - `debug`: as much as possible. Meant for finding problems and for development.
 
 Warnings and errors are always shown.
+
+## One logger per module
+
+Each module logs through its own logger: `CoWorldCommon`, `CoWorldClient` and `CoWorldServer`. The three loggers share one debug switch in `common`, set from both configs, so they cannot desync when the client and server run in one JVM. The component tag stays in the message.
 
 ## What goes at normal
 
@@ -19,7 +23,7 @@ Everything useful for understanding what happened and why: timings, state change
 
 ## Rules
 
-- Every line starts with a tag for its component, so logs can be filtered.
+- Component messages start with a tag for their component, so logs can be filtered. The module loading line is identified by its logger name.
 - Never log secrets or tokens at any level.
 - Every log message is listed in loggingmessages.md.
 - Add a new message to loggingmessages.md in the same change that adds it.
