@@ -5,7 +5,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, 'release-stage/**']
   workflow_dispatch:
 
 jobs:
@@ -26,13 +26,28 @@ jobs:
           distribution: 'microsoft'
       - name: cache gradle
         uses: gradle/actions/setup-gradle@v5
+      - name: test release controls without publishing
+        working-directory: .
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p test_release_app.py
+      - name: compile client classes before packaging the checked candidate
+        if: startsWith(github.ref, 'refs/heads/release-stage/')
+        run: ./gradlew clientClasses
       - name: build
         run: ./gradlew build
       - name: capture build artifacts
+        if: ${{ !startsWith(github.ref, 'refs/heads/release-stage/') }}
         uses: actions/upload-artifact@v7
         with:
           name: Artifacts
           path: CoWorld/build/libs/
+          retention-days: 14
+      - name: capture checked release jar for this attempt
+        if: startsWith(github.ref, 'refs/heads/release-stage/')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Release-candidate-${{ github.run_attempt }}
+          path: CoWorld/build/libs/coworld-*-alpha.jar
+          if-no-files-found: error
           retention-days: 14
 
   server-smoke:
