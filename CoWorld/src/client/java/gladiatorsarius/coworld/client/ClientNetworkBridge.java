@@ -24,10 +24,10 @@ public final class ClientNetworkBridge {
 		ClientPlayConnectionEvents.JOIN.register((listener, sender, client) -> {
 			int simulationDistance = client.options.simulationDistance().get();
 			ClientSettings settings = ClientSettings.load(simulationDistance);
-			syncBridge.configure(settings.diskAllowance());
 			if (SnapshotAdapter.load().isEmpty()) {
 				settings = new ClientSettings(false, 0, simulationDistance);
 			}
+			syncBridge.configure(settings.diskAllowance());
 			sendHello(new HelloSender(CoWorldDefaults.releaseVersion(),
 				ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION)
 				.build(settings));

@@ -14,8 +14,9 @@ public final class CacheUsage {
 	}
 
 	/**
-	 * Sums every published revision under the given root, at any depth, so a top-level cache folder
-	 * and one server/world cache both work. Staging and temporary files never count.
+	 * Sums every cache store under the given root: published revisions and abandoned staging, because
+	 * bytes left behind by an interrupted revision still occupy disk. Only the two real cache depths
+	 * count, so an unrelated directory that happens to be named revisions is ignored.
 	 */
 	public static long committedBytes(Path cacheRoot) throws IOException {
 		if (!Files.isDirectory(cacheRoot, LinkOption.NOFOLLOW_LINKS)) {

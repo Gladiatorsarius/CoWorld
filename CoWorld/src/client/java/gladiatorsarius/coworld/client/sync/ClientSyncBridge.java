@@ -58,6 +58,10 @@ public final class ClientSyncBridge {
 
 	/** Records the session the handshake accepted; only that session may offer one revision. */
 	public void accept(UUID sessionId) {
+		if (sessionId != null && sessionId.equals(acceptedSession)) {
+			CoWorldLog.warn("[sync] repeated Accept for the same session; keeping the current attempt");
+			return;
+		}
 		abortReceiver();
 		acceptedSession = sessionId;
 		attempted = false;
