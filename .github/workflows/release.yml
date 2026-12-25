@@ -18,12 +18,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-main
+  group: ${{ github.event_name == 'push' && github.actor_id == '373504462' && format('release-app-noop-{0}', github.run_id) || 'release-main' }}
   cancel-in-progress: false
 
 jobs:
   plan:
-    if: github.repository == 'Gladiatorsarius/CoWorld' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.resume_draft == '')
+    if: github.repository == 'Gladiatorsarius/CoWorld' && (github.event_name != 'push' || github.actor_id != '373504462') && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.resume_draft == '')
     runs-on: ubuntu-24.04
     environment: coworld-release-main
     outputs:
@@ -133,6 +133,7 @@ jobs:
           BASE: ${{ needs.plan.outputs.base }}
           SHA: ${{ needs.stage.outputs.commit }}
           VERSION: ${{ needs.plan.outputs.version }}
+          REVIEWED_PR_RULESET_ID: ${{ vars.COWORLD_RELEASE_PR_RULE_ID }}
         run: python3 .github/scripts/release_app.py land "$GITHUB_REPOSITORY" "$BASE" "$SHA" "$VERSION"
 
   draft:

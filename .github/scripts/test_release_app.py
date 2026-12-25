@@ -1,3 +1,4 @@
+import copy
 import os
 import subprocess
 import tempfile
@@ -61,11 +62,16 @@ class ReleaseAppTests(unittest.TestCase):
         jobs = [{'name': job, 'head_sha': self.sha, 'run_id': 19, 'run_attempt': 2, 'status': 'completed',
                  'conclusion': 'success'} for job in sorted(release.REQUIRED_JOBS)]
 
-        def invoke(runs, run_jobs):
-            with patch.object(release, 'api', side_effect=[[{'workflow_runs': runs}], [{'jobs': run_jobs}]]):
+        artifact = {'id': 17, 'name': 'Release-candidate-2', 'digest': 'sha256:' + 'b'*64, 'size_in_bytes': 42,
+                    'expired': False, 'workflow_run': {'id': 19, 'repository_id': release.REPO_ID,
+                    'head_repository_id': release.REPO_ID, 'head_branch': release.stage_ref(self.base), 'head_sha': self.sha}}
+
+        def invoke(runs, run_jobs, artifacts=None):
+            fixtures = [[{'workflow_runs': runs}], [{'jobs': run_jobs}], [{'artifacts': [artifact] if artifacts is None else artifacts}]]
+            with patch.object(release, 'api', side_effect=fixtures):
                 return release.stage_build(REPO, self.base, self.sha)
 
-        self.assertEqual((19, 2), invoke([run], jobs))
+        self.assertEqual(release.CheckedArtifact(19, 2, 17, artifact['digest'], 42), invoke([run], jobs))
         for wrong in (dict(run, actor={'login': 'other', 'id': 5}), dict(run, event='workflow_dispatch'),
                       dict(run, head_sha=self.base), dict(run, head_repository={'full_name': 'other/repo'})):
             self.assertIsNone(invoke([wrong], jobs))
@@ -73,6 +79,14 @@ class ReleaseAppTests(unittest.TestCase):
                       [dict(jobs[0], head_sha=self.base)] + jobs[1:], [dict(jobs[0], conclusion='skipped')] + jobs[1:]):
             with self.assertRaises(release.ReleaseError):
                 invoke([run], wrong)
+
+        for wrong in ([], [artifact, artifact], [dict(artifact, name='Release-candidate-1')],
+                      [dict(artifact, expired=True)], [dict(artifact, digest=None)], [dict(artifact, size_in_bytes=0)],
+                      [dict(artifact, workflow_run=dict(artifact['workflow_run'], id=8))],
+                      [dict(artifact, workflow_run=dict(artifact['workflow_run'], head_sha=self.base))],
+                      [dict(artifact, workflow_run=dict(artifact['workflow_run'], head_repository_id=1))]):
+            with self.assertRaises(release.ReleaseError):
+                invoke([run], jobs, wrong)
 
     def test_landing_refuses_advanced_main_and_never_rebases_or_pushes_wrong_sha(self):
         args = ['land', REPO, self.base, self.sha, self.version]
@@ -99,15 +113,36 @@ class ReleaseAppTests(unittest.TestCase):
             with self.assertRaises(release.ReleaseError):
                 release.push(self.root, self.sha, 'refs/tags/no')
 
-    def test_active_pr_and_no_force_no_delete_and_four_checks_required(self):
-        rules = [{'type': rule} for rule in ('pull_request', 'deletion', 'non_fast_forward')]
-        rules += [{'type': 'required_status_checks', 'parameters':
-                   {'required_status_checks': [{'context': job} for job in release.REQUIRED_JOBS]}}]
-        with patch.object(release, 'api', return_value=rules):
-            release.require_main_rules(REPO)
-        for omit in range(len(rules)):
-            with patch.object(release, 'api', return_value=rules[:omit] + rules[omit+1:]), self.assertRaises(release.ReleaseError):
-                release.require_main_rules(REPO)
+    def test_main_protection_requires_exact_ids_full_settings_and_isolation(self):
+        def definition(rule_id, rules, ref):
+            return {'id': rule_id, 'source_type': 'Repository', 'source': REPO, 'enforcement': 'active', 'target': 'branch',
+                    'conditions': {'ref_name': {'include': [ref], 'exclude': []}},
+                    'rules': [{'type': rule, 'parameters': params} for rule, params in rules.items()]}
+        safety = definition(release.MAIN_SAFETY_RULESET, release.MAIN_SAFETY, '~DEFAULT_BRANCH')
+        pr = definition(321, release.MAIN_PR, 'refs/heads/main')
+        effective = [dict(rule, ruleset_id=ruleset['id'], ruleset_source=REPO, ruleset_source_type='Repository')
+                     for ruleset in (safety, pr) for rule in ruleset['rules']]
+        def check(branch=effective, old=safety, new=pr, rule_id='321'):
+            with patch.object(release, 'api', side_effect=[branch, old, new]):
+                release.require_main_rules(REPO, rule_id)
+        check()
+        for omit in range(len(effective)):
+            with self.assertRaises(release.ReleaseError):
+                check(branch=effective[:omit] + effective[omit+1:])
+        altered = copy.deepcopy(effective)
+        altered[-1]['ruleset_id'] = release.MAIN_SAFETY_RULESET
+        with self.assertRaises(release.ReleaseError):
+            check(branch=altered)
+        altered = copy.deepcopy(effective)
+        altered[2]['parameters']['strict_required_status_checks_policy'] = True
+        with self.assertRaises(release.ReleaseError):
+            check(branch=altered)
+        with self.assertRaises(release.ReleaseError):
+            check(new=dict(pr, conditions=safety['conditions']))
+        with self.assertRaises(release.ReleaseError):
+            check(new=dict(pr, enforcement='disabled'))
+        with self.assertRaises(release.ReleaseError):
+            check(rule_id=str(release.MAIN_SAFETY_RULESET))
 
     def test_new_tag_requires_complete_asset_and_real_direct_bump(self):
         plan = release.Plan(self.sha, self.version)

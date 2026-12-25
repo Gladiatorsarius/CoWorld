@@ -3,9 +3,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +16,26 @@ LEGACY = ('v0.4.0-alpha', '13ade707a6274d43f832a664e27484c090a5a99a')
 REQUIRED_JOBS = {'build', 'client-start', 'mutation', 'server-smoke'}
 BOT_ID = 373504462
 BOT_LOGIN = 'coworld-release[bot]'
+REPO_ID = 1466975169
+MAIN_SAFETY_RULESET = 28349203
+MAIN_SAFETY = {
+    'deletion': None,
+    'non_fast_forward': None,
+    'required_status_checks': {
+        'strict_required_status_checks_policy': False,
+        'do_not_enforce_on_create': False,
+        'required_status_checks': [{'context': job} for job in sorted(REQUIRED_JOBS)],
+    },
+}
+MAIN_PR = {'pull_request': {
+    'dismiss_stale_reviews_on_push': False,
+    'require_code_owner_review': False,
+    'require_last_push_approval': False,
+    'required_approving_review_count': 0,
+    'required_review_thread_resolution': False,
+    'allowed_merge_methods': ['merge', 'rebase', 'squash'],
+}}
+
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 VERSION = re.compile(rb'^version=((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-alpha)$', re.MULTILINE)
@@ -35,6 +57,15 @@ class Plan:
     @property
     def asset(self):
         return f'coworld-{self.version}.jar'
+
+
+@dataclass(frozen=True)
+class CheckedArtifact:
+    run_id: int
+    attempt: int
+    artifact_id: int
+    digest: str
+    size: int
 
 
 def command(*args, cwd=None, env=None):
@@ -193,16 +224,62 @@ def stage_build(repo, base, commit):
         or any(job.get('head_sha') != commit or job.get('run_id') != run_id or job.get('run_attempt') != attempt
                or job.get('status') != 'completed' or job.get('conclusion') != 'success' for job in jobs)):
         raise ReleaseError('all four required jobs must succeed on the staged commit in the same attempt')
-    return run_id, attempt
+    pages = api('--paginate', '--slurp', f'{endpoint}/runs/{run_id}/artifacts?per_page=100')
+    expected_name = f'Release-candidate-{attempt}'
+    artifacts = [artifact for page in pages for artifact in page['artifacts'] if artifact.get('name') == expected_name]
+    if len(artifacts) != 1:
+        raise ReleaseError('exact build-attempt artifact is missing or ambiguous; re-run all jobs on the same SHA')
+    artifact = artifacts[0]
+    upstream = artifact.get('workflow_run') or {}
+    artifact_id, digest, size = artifact.get('id'), artifact.get('digest'), artifact.get('size_in_bytes')
+    if (type(artifact_id) is not int or artifact_id <= 0 or type(size) is not int or size <= 0
+        or artifact.get('expired') is not False or not isinstance(digest, str) or DIGEST.fullmatch(digest) is None
+        or (upstream.get('id'), upstream.get('repository_id'), upstream.get('head_repository_id'),
+            upstream.get('head_branch'), upstream.get('head_sha')) != (run_id, REPO_ID, REPO_ID, branch, commit)):
+        raise ReleaseError('artifact is expired or not bound to the exact checked SHA and run')
+    return CheckedArtifact(run_id, attempt, artifact_id, digest, size)
 
 
-def require_main_rules(repo):
-    rules = api(f'repos/{repo}/rules/branches/main')
-    types = {rule['type'] for rule in rules}
-    checks = {check['context'] for rule in rules if rule['type'] == 'required_status_checks'
-              for check in rule['parameters']['required_status_checks']}
-    if not {'pull_request', 'deletion', 'non_fast_forward'} <= types or not REQUIRED_JOBS <= checks:
-        raise ReleaseError('separate PR rule and all existing main protections must be active before landing')
+def normalize_rules(rules):
+    result = {}
+    for rule in rules:
+        kind, params = rule['type'], rule.get('parameters')
+        if kind in result:
+            raise ReleaseError('duplicate rule in the main ruleset')
+        if kind == 'required_status_checks':
+            params = dict(params, required_status_checks=sorted(params['required_status_checks'], key=lambda item: item['context']))
+        if kind == 'pull_request':
+            params = dict(params, allowed_merge_methods=sorted(params['allowed_merge_methods']))
+        result[kind] = params
+    return result
+
+
+def require_main_rules(repo, reviewed_id):
+    if not re.fullmatch(r'[1-9][0-9]{0,11}', reviewed_id):
+        raise ReleaseError('reviewed main PR ruleset ID is not configured')
+    pr_id = int(reviewed_id)
+    if pr_id == MAIN_SAFETY_RULESET:
+        raise ReleaseError('the App exception must be isolated from the existing main safety ruleset')
+    expected = {
+        MAIN_SAFETY_RULESET: (MAIN_SAFETY, {'ref_name': {'include': ['~DEFAULT_BRANCH'], 'exclude': []}}),
+        pr_id: (MAIN_PR, {'ref_name': {'include': ['refs/heads/main'], 'exclude': []}}),
+    }
+    effective = api(f'repos/{repo}/rules/branches/main')
+    grouped = {}
+    for rule in effective:
+        if rule.get('ruleset_source_type') != 'Repository' or rule.get('ruleset_source') != repo:
+            raise ReleaseError('unexpected effective main ruleset source')
+        grouped.setdefault(rule.get('ruleset_id'), []).append(rule)
+    if set(grouped) != set(expected):
+        raise ReleaseError('unexpected effective ruleset IDs on main; inspect the protected branch before retrying')
+    for rule_id, (rules, conditions) in expected.items():
+        public = api(f'repos/{repo}/rulesets/{rule_id}')
+        if ((public.get('id'), public.get('source_type'), public.get('source'), public.get('enforcement'), public.get('target'))
+            != (rule_id, 'Repository', repo, 'active', 'branch') or public.get('conditions') != conditions
+            or normalize_rules(public.get('rules', [])) != rules or normalize_rules(grouped[rule_id]) != rules):
+            raise ReleaseError('main rule definitions or isolation no longer match the reviewed deployment')
+    # Read-only credentials may not see bypass_actors. An authorized owner must verify both
+    # complete authenticated definitions separately at cutover; no App admin permission.
 
 
 def send_output(**fields):
@@ -309,9 +386,20 @@ def publish(plan, repo, source, receipt):
         raise ReleaseError('only a checked commit already on main may become a draft release')
     path = Path(os.environ['RUNNER_TEMP']) / f'coworld-release-{plan.commit}'
     path.mkdir()
-    run_id, attempt = receipt
-    command('gh', 'run', 'download', str(run_id), '--repo', repo, '--name', f'Release-candidate-{attempt}', '--dir', str(path))
+    archive = path / 'checked-artifact.zip'
+    with archive.open('xb') as downloaded:
+        subprocess.run(['gh', 'api', f'repos/{repo}/actions/artifacts/{receipt.artifact_id}/zip'], stdout=downloaded, check=True)
+    if archive.stat().st_size != receipt.size:
+        raise ReleaseError('downloaded artifact size differs from the checked receipt')
+    with archive.open('rb') as downloaded:
+        if 'sha256:' + hashlib.file_digest(downloaded, 'sha256').hexdigest() != receipt.digest:
+            raise ReleaseError('downloaded artifact digest differs from the checked receipt')
     jar = path / plan.asset
+    with zipfile.ZipFile(archive) as candidate:
+        if candidate.namelist() != [plan.asset]:
+            raise ReleaseError('checked artifact must have exactly the expected mod jar')
+        with candidate.open(plan.asset) as contents, jar.open('xb') as target:
+            shutil.copyfileobj(contents, target)
     with jar.open('rb') as built:
         fingerprint = 'sha256:' + hashlib.file_digest(built, 'sha256').hexdigest()
     actions = publish_action(plan, remote_tag(plan, source), existing_release(repo, plan.tag), fingerprint)
@@ -363,7 +451,7 @@ def main(args):
         plan = validate_candidate(root, repo, base, sha, version)
         if stage_build(repo, base, sha) is None:
             raise ReleaseError('exact staged commit has not passed all four jobs')
-        require_main_rules(repo)
+        require_main_rules(repo, os.environ.get('REVIEWED_PR_RULESET_ID', ''))
         live = main_tip(root)
         if live not in (base, sha):
             raise ReleaseError('main changed; do not push or rebase a checked commit')
