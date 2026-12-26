@@ -20,10 +20,20 @@ import java.util.function.BooleanSupplier;
  *
  * <p>The track holds its previous complete canonical capture privately and compares it with the next complete
  * capture at the real completed tick tail. It reports either an exact consecutive tick that was checked and
- * unchanged, or one change whose only difference from the previous capture is the selected interior slot
- * between two supported plain block states. Everything else retires the track instead of reporting the tick as
- * unchanged: a missed tick, a change outside the selected slot, an unsupported slot state, a failed authority or
- * eligibility guard, and any capture failure. A retired track needs a fresh complete snapshot.
+ * unchanged apart from the level-global sub-tick counter, or one change whose only remaining difference from the
+ * previous capture is the selected interior slot between two supported plain block states. Everything else retires
+ * the track instead of reporting the tick as unchanged: a missed tick, a change outside the selected slot, an
+ * unsupported slot state, a sub-tick counter that does not advance, a failed authority or eligibility guard, and any
+ * capture failure. A retired track needs a fresh complete snapshot.
+ *
+ * <p>This restriction matters for which chunks the proof covers. A chunk whose own required state changes without a
+ * supported slot change retires the track; one example is the inhabited time that the server increments for chunks in
+ * its spawning path, which this class does not model. The proof therefore covers chunks outside that mutation path
+ * with otherwise stable non-slot state, not every actively ticking chunk.
+ *
+ * <p>A destination that verifies its own complete capture with only the slot replaced has to hold the producer's
+ * sub-tick counter value already. This class emits the counter as part of the captured root but cannot prove that
+ * alignment; a destination that differs refuses the change rather than installing it.
  *
  * <p>It captures the complete chunk on every tracked tick. That is acceptable for this restricted proof path and is
  * not a production performance design.
@@ -115,8 +125,8 @@ public final class ResidentChunkSourceTrack {
 
 	/**
 	 * Captures this exact consecutive completed tick on the source's server thread. An empty result means the tick
-	 * was checked and the complete capture is identical, so the version is kept and only the completed boundary
-	 * advances. Otherwise the one supported slot change is returned with the previous boundary's version as its base
+	 * was checked and the complete capture is identical apart from the level-global sub-tick counter, so the version
+	 * is kept and only the completed boundary advances. Otherwise the one supported slot change is returned with the previous boundary's version as its base
 	 * version; the boundary record itself is not carried. Any other difference, a missed or repeated tick, an
 	 * unusable argument, a refused guard or a capture failure retires the track and throws, and a later or repeated
 	 * call then reports the retired track instead of the tick as unchanged. A call on another thread is refused
@@ -141,17 +151,22 @@ public final class ResidentChunkSourceTrack {
 			if (!Arrays.equals(roundTrip.end().toByteArray(), previous)) {
 				throw new IllegalArgumentException("native source capture does not round-trip byte for byte");
 			}
-			// The level-global sub-tick counter advances with any level activity, including activity in other
-			// chunks, so it is not part of this chunk's change. Every other field in the root still has to match.
+			// The level-global sub-tick counter advances through Level.nextSubTickCount whenever the level assigns a
+			// sub-tick order, including for work in other chunks, so it is not part of this chunk's change. Every
+			// other field in the root still has to match, and a counter that does not advance is refused.
+			long previousSubTicks = oldRoot.getCompound("extra").orElseThrow().getLongOr("sub_tick_count", -1L);
 			long completedSubTicks = newRoot.getCompound("extra").orElseThrow().getLongOr("sub_tick_count", -1L);
-			if (completedSubTicks < 0) {
+			if (previousSubTicks < 0 || completedSubTicks < 0) {
 				throw new IllegalArgumentException("native source capture has no sub-tick count");
+			}
+			if (completedSubTicks < previousSubTicks) {
+				throw new IllegalArgumentException("native source sub-tick counter regressed");
 			}
 			oldRoot.getCompound("extra").orElseThrow().putLong("sub_tick_count", completedSubTicks);
 			CanonicalWriter unchanged = new CanonicalWriter().rootCompound();
 			CanonicalNbt.putAll(oldRoot, unchanged);
 			if (Arrays.equals(unchanged.end().toByteArray(), bytes)) {
-				previous = bytes;
+				this.previous = bytes;
 				boundary = new ChunkCatchUp.Boundary(completed, boundary.version());
 				return Optional.empty();
 			}
