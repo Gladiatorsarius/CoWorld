@@ -34,7 +34,7 @@ class ChunkCatchUpSessionTest {
 	void installingOpensAReceiverAtThatBoundary() {
 		var session = new ChunkCatchUpSession(ATTEMPT);
 
-		assertTrue(session.install(FIRST, SNAPSHOT));
+		assertTrue(session.noteInstalled(FIRST, SNAPSHOT));
 		assertEquals(ChunkCatchUpSession.State.INSTALLED, session.state());
 		assertEquals(SNAPSHOT, session.installed().orElseThrow());
 		assertEquals(SNAPSHOT, session.receiver().orElseThrow().applied());
@@ -43,19 +43,19 @@ class ChunkCatchUpSessionTest {
 	@Test
 	void aFirstInstallCannotBeRepeated() {
 		var session = new ChunkCatchUpSession(ATTEMPT);
-		assertTrue(session.install(FIRST, SNAPSHOT));
+		assertTrue(session.noteInstalled(FIRST, SNAPSHOT));
 
-		assertFalse(session.install(FIRST, REPLACEMENT));
+		assertFalse(session.noteInstalled(FIRST, REPLACEMENT));
 		assertEquals(SNAPSHOT, session.installed().orElseThrow());
 	}
 
 	@Test
 	void aReplacementNeedsAFreshBaselineAndTheSameChunk() {
 		var session = new ChunkCatchUpSession(ATTEMPT);
-		assertTrue(session.install(FIRST, SNAPSHOT));
+		assertTrue(session.noteInstalled(FIRST, SNAPSHOT));
 
-		assertThrows(IllegalArgumentException.class, () -> session.replace(FIRST, REPLACEMENT));
-		assertThrows(IllegalArgumentException.class, () -> session.replace(
+		assertThrows(IllegalArgumentException.class, () -> session.noteReplacementInstalled(FIRST, REPLACEMENT));
+		assertThrows(IllegalArgumentException.class, () -> session.noteReplacementInstalled(
 			new ChunkCatchUp.Scope(new UUID(0, 4), WORLD, new ChunkPos(0, 0), 4), REPLACEMENT));
 		assertEquals(SNAPSHOT, session.installed().orElseThrow());
 	}
@@ -63,11 +63,13 @@ class ChunkCatchUpSessionTest {
 	@Test
 	void aReplacementDropsTheOldReceiverAndOpensAFreshOne() {
 		var session = new ChunkCatchUpSession(ATTEMPT);
-		assertTrue(session.install(FIRST, SNAPSHOT));
+		assertTrue(session.noteInstalled(FIRST, SNAPSHOT));
 		var old = session.receiver().orElseThrow();
-		old.offer(new ChunkCatchUp.Delta(FIRST, 4, new ChunkCatchUp.Boundary(21, 5)), 10);
+		assertEquals(ChunkDeltaReceiver.Kind.BUFFERED,
+			old.offer(new ChunkCatchUp.Delta(FIRST, 5, new ChunkCatchUp.Boundary(22, 6)), 10).kind());
+		assertEquals(1, old.retainedRecords());
 
-		assertTrue(session.replace(SECOND, REPLACEMENT));
+		assertTrue(session.noteReplacementInstalled(SECOND, REPLACEMENT));
 		var fresh = session.receiver().orElseThrow();
 		assertNotSame(old, fresh);
 		assertEquals(REPLACEMENT, fresh.applied());
@@ -78,22 +80,45 @@ class ChunkCatchUpSessionTest {
 	@Test
 	void aReplacementCannotBeInstalledBeforeTheFirstSnapshot() {
 		var session = new ChunkCatchUpSession(ATTEMPT);
-		assertFalse(session.replace(SECOND, REPLACEMENT));
+		assertFalse(session.noteReplacementInstalled(SECOND, REPLACEMENT));
 		assertEquals(ChunkCatchUpSession.State.AWAITING_SNAPSHOT, session.state());
 	}
 
 	@Test
 	void retiringClosesTheSession() {
 		var session = new ChunkCatchUpSession(ATTEMPT);
-		assertTrue(session.install(FIRST, SNAPSHOT));
+		assertTrue(session.noteInstalled(FIRST, SNAPSHOT));
 
 		assertTrue(session.retire());
 		assertFalse(session.retire());
 		assertEquals(ChunkCatchUpSession.State.RETIRED, session.state());
 		assertTrue(session.receiver().isEmpty());
 		assertTrue(session.installed().isEmpty());
-		assertFalse(session.install(FIRST, SNAPSHOT));
-		assertFalse(session.replace(SECOND, REPLACEMENT));
+		assertFalse(session.noteInstalled(FIRST, SNAPSHOT));
+		assertFalse(session.noteReplacementInstalled(SECOND, REPLACEMENT));
+	}
+
+	@Test
+	void snapshotBaselineDoesNotMoveWithAppliedDeltas() {
+		var session = new ChunkCatchUpSession(ATTEMPT);
+		assertTrue(session.noteInstalled(FIRST, SNAPSHOT));
+		var receiver = session.receiver().orElseThrow();
+		var next = receiver.offer(new ChunkCatchUp.Delta(FIRST, 4, new ChunkCatchUp.Boundary(21, 5)), 10);
+
+		assertTrue(receiver.noteApplied(next.receipt()));
+		assertEquals(new ChunkCatchUp.Boundary(21, 5), receiver.applied());
+		assertEquals(SNAPSHOT, session.installed().orElseThrow());
+	}
+
+	@Test
+	void callerConfirmedRecoveryMayUseAnEarlierBoundary() {
+		var session = new ChunkCatchUpSession(ATTEMPT);
+		assertTrue(session.noteInstalled(FIRST, SNAPSHOT));
+		var confirmed = new ChunkCatchUp.Boundary(19, 3);
+
+		assertTrue(session.noteReplacementInstalled(SECOND, confirmed));
+		assertEquals(confirmed, session.installed().orElseThrow());
+		assertEquals(confirmed, session.receiver().orElseThrow().applied());
 	}
 
 	@Test
@@ -106,7 +131,7 @@ class ChunkCatchUpSessionTest {
 	@Test
 	void installArgumentsAreRequired() {
 		var session = new ChunkCatchUpSession(ATTEMPT);
-		assertThrows(NullPointerException.class, () -> session.install(null, SNAPSHOT));
-		assertThrows(NullPointerException.class, () -> session.install(FIRST, null));
+		assertThrows(NullPointerException.class, () -> session.noteInstalled(null, SNAPSHOT));
+		assertThrows(NullPointerException.class, () -> session.noteInstalled(FIRST, null));
 	}
 }

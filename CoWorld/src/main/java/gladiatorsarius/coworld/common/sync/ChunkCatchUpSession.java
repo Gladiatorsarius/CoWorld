@@ -5,34 +5,29 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * One chunk's catch-up session: the installed snapshot baseline plus the delta receiver that may only exist after
- * a snapshot is installed. Use on the serialized install thread. No live flow constructs one yet.
+ * Records caller-attested snapshot baselines for one caller-managed attempt and publishes a receiver only after
+ * an attestation. It does not capture, restore or install snapshots, validate ownership, or prove catch-up.
+ * Use on the serialized install thread; this class is not thread-safe. No live flow constructs one yet.
  *
- * <p>A session starts awaiting a snapshot and hands out no receiver until one is installed, so a delta can never
- * be admitted before the snapshot it continues. Installing a replacement snapshot at a new tick and version
- * retires the previous receiver and cursor and opens a fresh receiver under a new baseline ID, because records
- * buffered under the old baseline are never relabelled. The real server's confirmed boundary wins; a session
- * never adopts a boundary the caller did not install.
- *
- * <p>The ordering covers the accessors this class hands out. A caller that kept an older receiver or an older
- * {@link AdmittedDelta} can still drive that object directly, so retirement is the caller's to enforce on its own
- * state, and discarding a cache directory is the caller's to do. This class does not capture, restore or apply a
- * snapshot, validate ownership, or prove a chunk caught up: caught up needs the snapshot and every following
- * delta through an explicitly identified completed tick and version actually installed.
+ * <p>Before installation the caller checks the current attempt, expected producer generation and server-confirmed
+ * snapshot or recovery boundary. The caller serializes installation with publication and assigns never-reused local
+ * baseline IDs. Authoritative recovery may install an earlier confirmed boundary. The attempt and baseline IDs
+ * partition local work; neither proves remote lineage. Before replacement or retirement the caller must retire all
+ * escaped receivers and bindings and stop using them; dropping this session's reference does not revoke them.
  */
 public final class ChunkCatchUpSession {
 	/** Where the session stands. */
 	public enum State {
-		/** No snapshot is installed, so no delta may be admitted. */
+		/** No snapshot installation has been recorded; no receiver is published. */
 		AWAITING_SNAPSHOT,
-		/** A snapshot is installed and its receiver accepts deltas. */
+		/** An installation has been recorded and the session publishes its receiver. */
 		INSTALLED,
 		/** The session is closed; it hands out nothing further. */
 		RETIRED
 	}
 
 	private State state = State.AWAITING_SNAPSHOT;
-	private UUID attempt;
+	private final UUID attempt;
 	private ChunkCatchUp.Scope scope;
 	private ChunkCatchUp.Boundary installed;
 	private ChunkDeltaReceiver receiver;
@@ -51,7 +46,7 @@ public final class ChunkCatchUpSession {
 		return state;
 	}
 
-	/** The installed boundary, once a snapshot is installed. */
+	/** The attested snapshot baseline, not the moving applied position of its delta receiver. */
 	public Optional<ChunkCatchUp.Boundary> installed() {
 		return Optional.ofNullable(installed);
 	}
@@ -62,10 +57,10 @@ public final class ChunkCatchUpSession {
 	}
 
 	/**
-	 * Installs the first snapshot of this session. Refused when a snapshot is already installed or the session is
-	 * retired, so a first install cannot silently replace one; use {@link #replace} for a replacement.
+	 * Records the caller's first successful snapshot installation and publishes a receiver. Refused after the first
+	 * installation or after retirement; use {@link #noteReplacementInstalled} for a replacement.
 	 */
-	public boolean install(ChunkCatchUp.Scope snapshotScope, ChunkCatchUp.Boundary snapshot) {
+	public boolean noteInstalled(ChunkCatchUp.Scope snapshotScope, ChunkCatchUp.Boundary snapshot) {
 		Objects.requireNonNull(snapshotScope, "snapshotScope");
 		Objects.requireNonNull(snapshot, "snapshot");
 		if (state != State.AWAITING_SNAPSHOT) return false;
@@ -74,10 +69,11 @@ public final class ChunkCatchUpSession {
 	}
 
 	/**
-	 * Installs a replacement snapshot at a new tick and version under a new baseline ID. The previous receiver and
-	 * cursor are dropped, never relabelled, and the replacement must carry a different baseline ID.
+	 * Records a caller-attested replacement for the same chunk and publishes a fresh receiver, without moving any
+	 * retained records. Checks that the new baseline ID differs from the current one; the caller ensures the ID
+	 * has never been used and validates the authoritative boundary before installation.
 	 */
-	public boolean replace(ChunkCatchUp.Scope snapshotScope, ChunkCatchUp.Boundary snapshot) {
+	public boolean noteReplacementInstalled(ChunkCatchUp.Scope snapshotScope, ChunkCatchUp.Boundary snapshot) {
 		Objects.requireNonNull(snapshotScope, "snapshotScope");
 		Objects.requireNonNull(snapshot, "snapshot");
 		if (state != State.INSTALLED) return false;
@@ -91,7 +87,7 @@ public final class ChunkCatchUpSession {
 		return true;
 	}
 
-	/** Closes the session. It hands out no receiver and installs nothing afterwards. */
+	/** Closes this publication path. It does not revoke a receiver or binding already handed out. */
 	public boolean retire() {
 		if (state == State.RETIRED) return false;
 		state = State.RETIRED;
