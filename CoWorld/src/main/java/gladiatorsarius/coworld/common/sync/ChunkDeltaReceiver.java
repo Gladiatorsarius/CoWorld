@@ -6,71 +6,127 @@ import java.util.Optional;
 import java.util.TreeMap;
 
 /**
- * Holds one chunk baseline's out-of-order deltas inside documented bounds. Use on the serialized
- * install thread. It separates an accepted buffered record from the applied boundary: offering a
- * record never applies it, and only a caller-confirmed install advances that boundary.
+ * Holds one chunk baseline's out-of-order deltas behind gaps and admits exactly one record at a time
+ * for application. Use on the serialized install thread. Offering a record never applies it and never
+ * advances the applied boundary; only {@link #noteApplied} does, and only with the receipt the receiver
+ * issued for the record that currently continues that boundary.
  *
- * <p>Defaults mirror the producer's retained history, {@code resend_history_ticks} records and
- * {@code resend_history_bytes} bytes. A gap wider than that history cannot be filled from resends,
- * so exceeding either bound refuses the record instead of growing without limit. The caller then
- * requests a complete fresh snapshot at a known tick and version.
+ * <p>Retention is bounded by {@link #DEFAULT_RETAINED_RECORDS} records and
+ * {@link #DEFAULT_RETAINED_BYTES} bytes of retained payload. Those are memory caps, not a gap-distance
+ * guarantee: the producer retains {@code resend_history_ticks} ticks and {@code resend_history_bytes}
+ * bytes of resend history, so a gap wider than that history cannot be filled at all. Exceeding either
+ * cap refuses the record with no state change, and the caller requests a complete fresh snapshot at a
+ * known tick and version instead of skipping a version.
  *
  * <p>This class does not apply payloads, validate ownership, handle no-change markers, send resend
- * requests or declare a chunk caught up. Being ready to apply is not caught up: only an explicitly
- * identified completed tick and version establishes that, and handover still performs its own
- * catch-up at its later stop boundary. No live flow calls it yet.
+ * requests or declare a chunk caught up. Having a pending record is not caught up: only an explicitly
+ * identified completed tick and version establishes that, and handover still performs its own catch-up
+ * at its later stop boundary. No live flow calls it yet.
  */
 public final class ChunkDeltaReceiver {
-	/** Same bound as the producer's default {@code resend_history_ticks}. */
-	public static final int DEFAULT_BUFFERED_RECORDS = 200;
-	/** Same bound as the producer's default {@code resend_history_bytes}. */
-	public static final long DEFAULT_BUFFERED_BYTES = 64_000_000L;
+	/** Retained-record cap, in the same units as the producer's default {@code resend_history_ticks}. */
+	public static final int DEFAULT_RETAINED_RECORDS = 200;
+	/** Retained-byte cap, matching the producer's default {@code resend_history_bytes}. */
+	public static final long DEFAULT_RETAINED_BYTES = 64_000_000L;
 
 	/** What happened to an offered record. Nothing here applies it. */
-	public enum Admission {
-		/** The record continues the applied boundary and may be applied now. */
+	public enum Kind {
+		/** The record continues the applied boundary and is now the pending record. */
 		READY,
 		/** The record follows a gap and is retained until its predecessors arrive. */
 		BUFFERED,
-		/** An identical version is already retained; the duplicate payload is dropped. */
+		/** The same record is already retained or pending; the duplicate payload is dropped. */
 		ALREADY_BUFFERED,
 		/** The version is already applied; the duplicate payload is dropped. */
 		ALREADY_APPLIED,
-		/** Another baseline's scope; the record is refused and no state changes. */
+		/** The version is known with different metadata; refused, no state change, request a snapshot. */
+		CONFLICT,
+		/** Another baseline's scope; refused, no state change. */
 		WRONG_SCOPE,
-		/** The record's versions do not form one step; refused, no state changes. */
+		/** The record's versions do not form one step; refused, no state change. */
 		INVALID_BOUNDARY,
-		/** The bound is full; refused, no state changes, request a fresh snapshot. */
+		/** A retention cap is full; refused, no state change, request a fresh snapshot. */
 		OVERFLOW
 	}
 
-	private record Entry(ChunkCatchUp.Delta delta, int bytes) {
+	/**
+	 * The receiver's own admission identity for one record. It binds the exact metadata that was
+	 * admitted to this receiver instance, so another record for the same version cannot stand in.
+	 */
+	public static final class Receipt {
+		private final Object owner;
+		private final long completedTick;
+		private final long version;
+
+		private Receipt(Object owner, long completedTick, long version) {
+			this.owner = owner;
+			this.completedTick = completedTick;
+			this.version = version;
+		}
+
+		@Override
+		public boolean equals(Object other) {
+			return other instanceof Receipt receipt && receipt.owner == owner
+				&& receipt.completedTick == completedTick && receipt.version == version;
+		}
+
+		@Override
+		public int hashCode() {
+			return Objects.hash(System.identityHashCode(owner), completedTick, version);
+		}
+
+		@Override
+		public String toString() {
+			return "Receipt[tick=" + completedTick + ",version=" + version + "]";
+		}
+	}
+
+	/** The receiver's answer to one offer. {@code receipt} is present for READY, BUFFERED and ALREADY_BUFFERED. */
+	public record Decision(Kind kind, Receipt receipt) {
+		public Decision {
+			Objects.requireNonNull(kind, "kind");
+			if ((kind == Kind.READY || kind == Kind.BUFFERED || kind == Kind.ALREADY_BUFFERED) != (receipt != null)) {
+				throw new IllegalArgumentException("receipt presence does not match the decision");
+			}
+		}
+	}
+
+	/** The single record the caller may apply now, with the receipt that authorizes applying it. */
+	public record Pending(Receipt receipt, ChunkCatchUp.Delta delta) {
+		public Pending {
+			Objects.requireNonNull(receipt, "receipt");
+			Objects.requireNonNull(delta, "delta");
+		}
+	}
+
+	private record Entry(ChunkCatchUp.Delta delta, int bytes, Receipt receipt) {
 	}
 
 	private final ChunkCatchUp cursor;
-	private final int maxRecords;
-	private final long maxBytes;
-	private final TreeMap<Long, Entry> buffered = new TreeMap<>();
-	private long bufferedBytes;
+	private final int maxRetainedRecords;
+	private final long maxRetainedBytes;
+	private final TreeMap<Long, Entry> retained = new TreeMap<>();
+	private long retainedBytes;
+	private Entry pending;
 
-	/** Uses the documented default bounds. */
+	/** Uses the documented default caps. */
 	public ChunkDeltaReceiver(ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary installedSnapshot) {
-		this(scope, installedSnapshot, DEFAULT_BUFFERED_RECORDS, DEFAULT_BUFFERED_BYTES);
+		this(scope, installedSnapshot, DEFAULT_RETAINED_RECORDS, DEFAULT_RETAINED_BYTES);
 	}
 
 	/**
-	 * Create only after this snapshot is installed. A replacement snapshot needs a fresh baseline
-	 * ID; records buffered under the old baseline are never relabelled.
+	 * Create only after this snapshot is installed. A replacement snapshot needs a fresh baseline ID;
+	 * records and receipts from the previous receiver are never relabelled.
 	 */
 	public ChunkDeltaReceiver(ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary installedSnapshot,
-			int maxBufferedRecords, long maxBufferedBytes) {
+			int maxRetainedRecords, long maxRetainedBytes) {
 		Objects.requireNonNull(scope, "scope");
 		Objects.requireNonNull(installedSnapshot, "installedSnapshot");
-		if (maxBufferedRecords < 1) throw new IllegalArgumentException("buffer must hold at least one record");
-		if (maxBufferedBytes < 0) throw new IllegalArgumentException("negative byte bound");
+		if (maxRetainedRecords < 1) throw new IllegalArgumentException("retention must hold at least one record");
+		if (maxRetainedBytes < 0) throw new IllegalArgumentException("negative byte cap");
 		this.cursor = new ChunkCatchUp(scope, installedSnapshot);
-		this.maxRecords = maxBufferedRecords;
-		this.maxBytes = maxBufferedBytes;
+		this.maxRetainedRecords = maxRetainedRecords;
+		this.maxRetainedBytes = maxRetainedBytes;
 	}
 
 	/** The boundary the caller has confirmed as applied. Never advanced by {@link #offer}. */
@@ -79,73 +135,92 @@ public final class ChunkDeltaReceiver {
 	}
 
 	/**
-	 * Classifies and, when it follows a gap, retains the record. {@code bytes} is the retained payload
-	 * size for the bounds; it is not a protocol field. A refused record leaves every count unchanged.
+	 * Classifies the record and, when it follows a gap, retains it. {@code bytes} is the retained
+	 * payload size counted against the byte cap; it is not a protocol field. A refused or conflicting
+	 * record leaves the applied boundary, the pending record and every count unchanged.
 	 */
-	public Admission offer(ChunkCatchUp.Delta delta, int bytes) {
+	public Decision offer(ChunkCatchUp.Delta delta, int bytes) {
 		Objects.requireNonNull(delta, "delta");
 		if (bytes < 0) throw new IllegalArgumentException("negative record size");
 		switch (cursor.classify(delta)) {
 			case WRONG_SCOPE:
-				return Admission.WRONG_SCOPE;
+				return new Decision(Kind.WRONG_SCOPE, null);
 			case INVALID_BOUNDARY:
-				return Admission.INVALID_BOUNDARY;
+				return new Decision(Kind.INVALID_BOUNDARY, null);
 			case ALREADY_REPRESENTED:
-				return Admission.ALREADY_APPLIED;
+				return new Decision(Kind.ALREADY_APPLIED, null);
 			case NEXT:
-				return Admission.READY;
+				return admitNext(delta, bytes);
 			case GAP:
 				break;
 		}
 		long version = delta.result().version();
-		if (buffered.containsKey(version)) return Admission.ALREADY_BUFFERED;
-		if (buffered.size() >= maxRecords) return Admission.OVERFLOW;
-		if (bytes > maxBytes - bufferedBytes) return Admission.OVERFLOW;
-		buffered.put(version, new Entry(delta, bytes));
-		bufferedBytes += bytes;
-		return Admission.BUFFERED;
+		Entry known = retained.get(version);
+		if (known != null) return duplicate(known, delta);
+		if (retained.size() >= maxRetainedRecords) return new Decision(Kind.OVERFLOW, null);
+		if (bytes > maxRetainedBytes - retainedBytes) return new Decision(Kind.OVERFLOW, null);
+		Receipt receipt = new Receipt(this, delta.result().completedTick(), version);
+		retained.put(version, new Entry(delta, bytes, receipt));
+		retainedBytes += bytes;
+		return new Decision(Kind.BUFFERED, receipt);
+	}
+
+	private Decision admitNext(ChunkCatchUp.Delta delta, int bytes) {
+		long version = delta.result().version();
+		if (pending != null) {
+			if (pending.delta().result().completedTick() != delta.result().completedTick()) {
+				return new Decision(Kind.CONFLICT, null);
+			}
+			return new Decision(Kind.ALREADY_BUFFERED, pending.receipt());
+		}
+		pending = new Entry(delta, bytes, new Receipt(this, delta.result().completedTick(), version));
+		return new Decision(Kind.READY, pending.receipt());
+	}
+
+	private static Decision duplicate(Entry known, ChunkCatchUp.Delta delta) {
+		if (known.delta().result().completedTick() != delta.result().completedTick()) {
+			return new Decision(Kind.CONFLICT, null);
+		}
+		return new Decision(Kind.ALREADY_BUFFERED, known.receipt());
+	}
+
+	/** The single record the caller may apply now, if one continues the applied boundary. */
+	public Optional<Pending> pending() {
+		return pending == null ? Optional.empty()
+			: Optional.of(new Pending(pending.receipt(), pending.delta()));
 	}
 
 	/**
-	 * The single retained record that now continues the applied boundary because its predecessors were
-	 * applied. The caller applies its payload and then reports the install through {@link #noteApplied}.
-	 * Records offered as {@link Admission#READY} are never retained and are not returned here.
+	 * Record an externally successful install of the pending record. Only the receipt this receiver
+	 * issued for that record is accepted; any other receipt, including one for a different record with
+	 * the same version, is refused with no state change. The caller must serialize validation,
+	 * installation and this call.
 	 */
-	public Optional<ChunkCatchUp.Delta> nextReady() {
-		Map.Entry<Long, Entry> first = buffered.firstEntry();
-		if (first == null) return Optional.empty();
-		ChunkCatchUp.Delta delta = first.getValue().delta();
-		return cursor.classify(delta) == ChunkCatchUp.Decision.NEXT ? Optional.of(delta) : Optional.empty();
-	}
-
-	/**
-	 * Whether a record retained behind a gap became applicable because its predecessors were applied.
-	 * A record offered as {@link Admission#READY} is not retained, so this says nothing about it. This
-	 * is not a caught-up claim.
-	 */
-	public boolean ready() {
-		return nextReady().isPresent();
-	}
-
-	/**
-	 * Record an externally successful install of the next record and drop it from the buffer. The
-	 * caller must serialize validation, installation and this call. Any other record is refused and
-	 * the applied boundary is unchanged.
-	 */
-	public boolean noteApplied(ChunkCatchUp.Delta delta) {
-		if (!cursor.noteInstalled(delta)) return false;
-		Entry removed = buffered.remove(delta.result().version());
-		if (removed != null) bufferedBytes -= removed.bytes();
+	public boolean noteApplied(Receipt receipt) {
+		if (receipt == null || pending == null || !pending.receipt().equals(receipt)) return false;
+		if (!cursor.noteInstalled(pending.delta())) return false;
+		pending = null;
+		promote();
 		return true;
 	}
 
-	/** Retained records, applied or not. */
-	public int bufferedRecords() {
-		return buffered.size();
+	private void promote() {
+		Map.Entry<Long, Entry> first = retained.firstEntry();
+		if (first == null) return;
+		Entry next = first.getValue();
+		if (cursor.classify(next.delta()) != ChunkCatchUp.Decision.NEXT) return;
+		retained.remove(first.getKey());
+		retainedBytes -= next.bytes();
+		pending = next;
 	}
 
-	/** Retained payload bytes counted against the byte bound. */
-	public long bufferedBytes() {
-		return bufferedBytes;
+	/** Records retained behind a gap. The pending record is not retained. */
+	public int retainedRecords() {
+		return retained.size();
+	}
+
+	/** Retained payload bytes counted against the byte cap. The pending record is not counted. */
+	public long retainedBytes() {
+		return retainedBytes;
 	}
 }
