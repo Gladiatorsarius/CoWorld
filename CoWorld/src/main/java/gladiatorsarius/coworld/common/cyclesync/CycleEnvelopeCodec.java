@@ -2,11 +2,13 @@ package gladiatorsarius.coworld.common.cyclesync;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -29,12 +31,16 @@ import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Target;
 /**
  * Detached wire codec for one complete completed-cycle envelope: the {@link Header}, its opaque change
  * records and the explicit final marker. It is not a packet, a registration, a coordinator, a fragmenter
- * or an installer; the caller still feeds the decoded parts to {@link CompletedCycles}.
+ * or an installer; the caller still feeds the decoded parts to {@link CompletedCycles}, which keeps all
+ * session, frontier and install admission.
  *
  * <p>Layout: magic, format version, one header frame, one record frame per inventory target, then the
- * marker frame. Every count, dimension and opaque payload is bounded before it is allocated. The decoded
- * header accounts the exact bytes of the received header frame; a declared size is never read from the
- * wire. Independent histories keep their own ticks.
+ * marker frame. Encoding computes the exact envelope size, including every frame header and opaque
+ * payload, and refuses anything above the byte limit before an output buffer exists. Decoding reads
+ * bounded frame views instead of duplicating them, checks every count against both its cap and the
+ * minimum bytes it needs, and decodes dimension names as strict UTF-8. The decoded header accounts the
+ * exact bytes of the received header frame; a declared size is never read from the wire. Independent
+ * histories keep their own ticks.
  */
 public final class CycleEnvelopeCodec {
 	public static final int MAGIC = 0x43574345;
@@ -46,6 +52,12 @@ public final class CycleEnvelopeCodec {
 	public static final int FRAME_OVERHEAD = Byte.BYTES + Integer.BYTES;
 	public static final int CHUNK_TARGET = 1;
 	public static final int GROUP_TARGET = 2;
+
+	private static final int MIN_HISTORY_BYTES = Integer.BYTES + Byte.BYTES + 2 * Long.BYTES + 2 * Long.BYTES
+		+ 2 * Integer.BYTES;
+	private static final int MIN_CHUNK_BYTES = 2 * Integer.BYTES + 2 * Long.BYTES;
+	private static final int MIN_GROUP_BYTES = 2 * Long.BYTES;
+	private static final int MIN_TARGET_BYTES = Byte.BYTES + Integer.BYTES + Byte.BYTES;
 
 	public record Limits(int maxEnvelopeBytes, int maxHistories, int maxChunksPerHistory,
 						 int maxEntityGroupsPerHistory, int maxInventoryTargets, int maxDimensionBytes,
@@ -94,8 +106,13 @@ public final class CycleEnvelopeCodec {
 		if (!header.inventory().equals(records.keySet())) {
 			throw new IllegalArgumentException("records do not match the cycle inventory");
 		}
+		var owners = ownership(header.frontiers());
+		for (Target target : header.inventory()) {
+			if (!owners.containsKey(target)) throw new IllegalArgumentException("cycle inventory target is not owned");
+		}
 		byte[] headerPayload = encodeHeader(header);
-		var envelope = new ByteArrayOutputStream(Math.min(limits.maxEnvelopeBytes(), 256 + headerPayload.length));
+		int size = envelopeBytes(headerPayload.length, records.values());
+		var envelope = new ByteArrayOutputStream(size);
 		writeInt(envelope, MAGIC);
 		envelope.write(FORMAT_VERSION);
 		writeFrame(envelope, FRAME_HEADER, headerPayload);
@@ -104,7 +121,7 @@ public final class CycleEnvelopeCodec {
 		}
 		writeFrame(envelope, FRAME_MARKER, markerPayload(header.sequence()));
 		byte[] encoded = envelope.toByteArray();
-		if (encoded.length > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		if (encoded.length != size) throw new IllegalStateException("cycle envelope size mismatch");
 		return encoded;
 	}
 
@@ -127,15 +144,14 @@ public final class CycleEnvelopeCodec {
 			reader.require(FRAME_OVERHEAD);
 			int type = reader.readUnsignedByte();
 			int length = reader.readInt();
-			reader.require(length);
 			switch (type) {
 				case FRAME_HEADER -> {
 					if (header != null || !records.isEmpty()) throw new IllegalArgumentException("misplaced cycle header");
-					header = decodeHeader(new Reader(reader.readBytes(length)), (long) FRAME_OVERHEAD + length);
+					header = decodeHeader(reader.slice(length), (long) FRAME_OVERHEAD + length);
 				}
 				case FRAME_RECORD -> {
 					if (header == null) throw new IllegalArgumentException("record before cycle header");
-					Change change = decodeRecord(new Reader(reader.readBytes(length)));
+					Change change = decodeRecord(reader.slice(length));
 					if (!header.inventory().contains(change.target())) {
 						throw new IllegalArgumentException("record outside the cycle inventory");
 					}
@@ -146,7 +162,7 @@ public final class CycleEnvelopeCodec {
 				case FRAME_MARKER -> {
 					if (header == null) throw new IllegalArgumentException("marker before cycle header");
 					if (length != Long.BYTES) throw new IllegalArgumentException("invalid final marker");
-					long sequence = new Reader(reader.readBytes(length)).readLong();
+					long sequence = reader.slice(length).readLong();
 					if (sequence != header.sequence()) throw new IllegalArgumentException("marker does not match the cycle header");
 					marked = true;
 				}
@@ -163,6 +179,30 @@ public final class CycleEnvelopeCodec {
 	public int headerFrameBytes(Header header) {
 		Objects.requireNonNull(header);
 		return FRAME_OVERHEAD + encodeHeader(header).length;
+	}
+
+	/** Exact envelope size including every frame header and opaque payload, refused before any output buffer exists. */
+	private int envelopeBytes(int headerPayloadBytes, Collection<Change> records) {
+		long total = (long) Integer.BYTES + Byte.BYTES + FRAME_OVERHEAD + headerPayloadBytes;
+		for (Change change : records) {
+			total += FRAME_OVERHEAD + recordPayloadBytes(change);
+			if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		}
+		total += FRAME_OVERHEAD + Long.BYTES;
+		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		return (int) total;
+	}
+
+	private int recordPayloadBytes(Change change) {
+		int opaque = change.length();
+		if (opaque > limits.maxRecordBytes) throw new IllegalArgumentException("record payload exceeds limit");
+		int base = change.baseVersion().isPresent() ? Long.BYTES : 0;
+		return targetBytes(change.target()) + 2 * Long.BYTES + Byte.BYTES + base + Integer.BYTES + opaque;
+	}
+
+	private int targetBytes(Target target) {
+		int identity = target instanceof Chunk ? 2 * Integer.BYTES : 2 * Long.BYTES;
+		return Byte.BYTES + Integer.BYTES + dimensionBytes(dimensionOf(target)).length + identity;
 	}
 
 	private byte[] encodeHeader(Header header) {
@@ -203,8 +243,8 @@ public final class CycleEnvelopeCodec {
 	}
 
 	private byte[] encodeRecord(Change change) {
+		if (change.length() > limits.maxRecordBytes) throw new IllegalArgumentException("record payload exceeds limit");
 		byte[] opaque = change.encoded();
-		if (opaque.length > limits.maxRecordBytes) throw new IllegalArgumentException("record payload exceeds limit");
 		var payload = new ByteArrayOutputStream(FRAME_OVERHEAD + opaque.length + 32);
 		writeTarget(payload, change.target());
 		writeLong(payload, change.generation());
@@ -223,14 +263,14 @@ public final class CycleEnvelopeCodec {
 	private Header decodeHeader(Reader reader, long accountedBytes) {
 		long sequence = reader.readLong();
 		if (sequence < 1) throw new IllegalArgumentException("invalid cycle sequence");
-		int historyCount = reader.readCount(limits.maxHistories);
+		int historyCount = reader.readCount(limits.maxHistories, MIN_HISTORY_BYTES);
 		var frontiers = new HashMap<History, Frontier>(historyCount);
 		for (int index = 0; index < historyCount; index++) {
 			String dimension = reader.readDimension(limits.maxDimensionBytes);
 			History history = new History(dimension, reader.readUuid());
 			long generation = reader.readLong();
 			long tick = reader.readLong();
-			int chunkCount = reader.readCount(limits.maxChunksPerHistory);
+			int chunkCount = reader.readCount(limits.maxChunksPerHistory, MIN_CHUNK_BYTES);
 			var chunks = new HashMap<Chunk, Boundary>(chunkCount);
 			for (int chunk = 0; chunk < chunkCount; chunk++) {
 				int x = reader.readInt();
@@ -241,7 +281,7 @@ public final class CycleEnvelopeCodec {
 					throw new IllegalArgumentException("duplicate cycle chunk");
 				}
 			}
-			int groupCount = reader.readCount(limits.maxEntityGroupsPerHistory);
+			int groupCount = reader.readCount(limits.maxEntityGroupsPerHistory, MIN_GROUP_BYTES);
 			var groups = new HashSet<UUID>(groupCount);
 			for (int group = 0; group < groupCount; group++) {
 				if (!groups.add(reader.readUuid())) throw new IllegalArgumentException("duplicate cycle entity group");
@@ -250,7 +290,7 @@ public final class CycleEnvelopeCodec {
 				throw new IllegalArgumentException("duplicate cycle history");
 			}
 		}
-		int inventoryCount = reader.readCount(limits.maxInventoryTargets);
+		int inventoryCount = reader.readCount(limits.maxInventoryTargets, MIN_TARGET_BYTES);
 		var inventory = new HashSet<Target>(inventoryCount);
 		for (int index = 0; index < inventoryCount; index++) {
 			if (!inventory.add(reader.readTarget(limits.maxDimensionBytes))) {
@@ -258,25 +298,30 @@ public final class CycleEnvelopeCodec {
 			}
 		}
 		reader.requireFullyRead();
-		requireOwnedInventory(frontiers, inventory);
+		var owners = ownership(frontiers);
+		for (Target target : inventory) {
+			if (!owners.containsKey(target)) throw new IllegalArgumentException("cycle inventory target is not owned");
+		}
 		return new Header(sequence, frontiers, inventory, accountedBytes);
 	}
 
-	private static void requireOwnedInventory(Map<History, Frontier> frontiers, Set<Target> inventory) {
-		for (Target target : inventory) {
-			History owner = null;
-			for (var entry : frontiers.entrySet()) {
-				if (!entry.getKey().dimension().equals(dimensionOf(target))) continue;
-				Frontier frontier = entry.getValue();
-				boolean owned = target instanceof Chunk chunk
-					? frontier.chunks().containsKey(chunk)
-					: frontier.entityGroups().contains(((Group) target).id());
-				if (!owned) continue;
-				if (owner != null) throw new IllegalArgumentException("ambiguous cycle inventory target");
-				owner = entry.getKey();
+	/** One dimension-scoped owner per chunk and entity group; the same index serves encoding and decoding. */
+	private static Map<Target, History> ownership(Map<History, Frontier> frontiers) {
+		var owners = new HashMap<Target, History>();
+		for (var entry : frontiers.entrySet()) {
+			History history = entry.getKey();
+			Frontier frontier = entry.getValue();
+			for (Chunk chunk : frontier.chunks().keySet()) {
+				if (!history.dimension().equals(chunk.dimension())) throw new IllegalArgumentException("history dimension mismatch");
+				if (owners.putIfAbsent(chunk, history) != null) throw new IllegalArgumentException("ambiguous cycle ownership");
 			}
-			if (owner == null) throw new IllegalArgumentException("cycle inventory target is not owned");
+			for (UUID group : frontier.entityGroups()) {
+				if (owners.putIfAbsent(new Group(history.dimension(), group), history) != null) {
+					throw new IllegalArgumentException("ambiguous cycle ownership");
+				}
+			}
 		}
+		return owners;
 	}
 
 	private Change decodeRecord(Reader reader) {
@@ -313,17 +358,35 @@ public final class CycleEnvelopeCodec {
 	}
 
 	private void writeDimension(ByteArrayOutputStream out, String dimension) {
-		byte[] bytes = dimension.getBytes(StandardCharsets.UTF_8);
-		if (bytes.length < 1 || bytes.length > limits.maxDimensionBytes) throw new IllegalArgumentException("invalid dimension length");
+		byte[] bytes = dimensionBytes(dimension);
 		writeInt(out, bytes.length);
 		out.writeBytes(bytes);
+	}
+
+	/** Strict UTF-8: a malformed or unpaired UTF-16 dimension is refused before anything is written. */
+	private byte[] dimensionBytes(String dimension) {
+		if (dimension.isEmpty() || dimension.length() > limits.maxDimensionBytes) {
+			throw new IllegalArgumentException("invalid dimension length");
+		}
+		try {
+			ByteBuffer encoded = StandardCharsets.UTF_8.newEncoder()
+				.onMalformedInput(CodingErrorAction.REPORT)
+				.onUnmappableCharacter(CodingErrorAction.REPORT)
+				.encode(CharBuffer.wrap(dimension));
+			if (encoded.remaining() > limits.maxDimensionBytes) throw new IllegalArgumentException("invalid dimension length");
+			byte[] bytes = new byte[encoded.remaining()];
+			encoded.get(bytes);
+			return bytes;
+		} catch (CharacterCodingException exception) {
+			throw new IllegalArgumentException("invalid dimension encoding", exception);
+		}
 	}
 
 	private static String dimensionOf(Target target) {
 		return target instanceof Chunk chunk ? chunk.dimension() : ((Group) target).dimension();
 	}
 
-	private static List<Target> sortedTargets(java.util.Collection<? extends Target> targets) {
+	private static List<Target> sortedTargets(Collection<? extends Target> targets) {
 		var sorted = new ArrayList<Target>(targets);
 		sorted.sort(CycleEnvelopeCodec::compareTargets);
 		return sorted;
@@ -394,20 +457,35 @@ public final class CycleEnvelopeCodec {
 		writeLong(out, id.getLeastSignificantBits());
 	}
 
+	/** Bounded view over one envelope; slices share the received bytes instead of duplicating frames. */
 	private static final class Reader {
 		private final byte[] data;
+		private final int limit;
 		private int position;
 
 		Reader(byte[] data) {
+			this(data, 0, data.length);
+		}
+
+		private Reader(byte[] data, int offset, int length) {
 			this.data = data;
+			this.position = offset;
+			this.limit = offset + length;
 		}
 
 		int remaining() {
-			return data.length - position;
+			return limit - position;
 		}
 
 		void require(int length) {
 			if (length < 0 || length > remaining()) throw new IllegalArgumentException("truncated cycle envelope");
+		}
+
+		Reader slice(int length) {
+			require(length);
+			Reader view = new Reader(data, position, length);
+			position += length;
+			return view;
 		}
 
 		int readUnsignedByte() {
@@ -431,9 +509,11 @@ public final class CycleEnvelopeCodec {
 			return new UUID(readLong(), readLong());
 		}
 
-		int readCount(int max) {
+		int readCount(int max, int minBytes) {
 			int count = readInt();
-			if (count < 0 || count > max || count > remaining()) throw new IllegalArgumentException("invalid cycle count");
+			if (count < 0 || count > max || count > remaining() / minBytes) {
+				throw new IllegalArgumentException("invalid cycle count");
+			}
 			return count;
 		}
 
@@ -470,7 +550,7 @@ public final class CycleEnvelopeCodec {
 		}
 
 		void requireFullyRead() {
-			if (position != data.length) throw new IllegalArgumentException("trailing cycle frame bytes");
+			if (position != limit) throw new IllegalArgumentException("trailing cycle frame bytes");
 		}
 	}
 }

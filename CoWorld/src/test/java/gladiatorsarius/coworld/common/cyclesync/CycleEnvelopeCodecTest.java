@@ -67,11 +67,93 @@ class CycleEnvelopeCodecTest {
 	void preservesIndependentHistoryTicks() {
 		var frontiers = Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2))),
 			NETHER, frontier(8, 7, Map.of(C, new Boundary(2, 0))));
-		var decoded = codec.decode(codec.encode(header(5, frontiers, Set.of(A, C)), Map.<Target, Change>of()));
+		var records = Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1), C, chunkChange(C, 8, 7, 2, 2));
+		var decoded = codec.decode(codec.encode(header(5, frontiers, Set.of(A, C)), records));
 		assertEquals(41, decoded.header().frontiers().get(OVERWORLD).tick());
 		assertEquals(7, decoded.header().frontiers().get(NETHER).tick());
 		assertEquals(3, decoded.header().frontiers().get(OVERWORLD).generation());
 		assertEquals(8, decoded.header().frontiers().get(NETHER).generation());
+		assertEquals(41, decoded.records().get(A).tick());
+		assertEquals(7, decoded.records().get(C).tick());
+		assertEquals(8, decoded.records().get(C).generation());
+	}
+
+	@Test
+	void rejectsEnvelopeAboveTheByteLimitIncludingFrameOverhead() {
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		var emptyHeader = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of());
+		int headerAndMarker = PREFIX_BYTES + codec.headerFrameBytes(header) + MARKER_BYTES;
+		var limited = new CycleEnvelopeCodec(new Limits(headerAndMarker + 1, 8, 8, 8, 8, 64, 1_000));
+		assertNotNull(limited.encode(emptyHeader, Map.<Target, Change>of()));
+		assertThrows(IllegalArgumentException.class,
+			() -> limited.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1))));
+	}
+
+	@Test
+	void rejectsMissingRecordInAReceivedEnvelope() {
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)),
+			B, new Boundary(4, 0))), Set.of(A, B));
+		byte[] encoded = codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1),
+			B, chunkChange(B, 3, 41, 4, 2)));
+		int recordBytes = (encoded.length - PREFIX_BYTES - codec.headerFrameBytes(header) - MARKER_BYTES) / 2;
+		var spliced = new byte[encoded.length - recordBytes];
+		System.arraycopy(encoded, 0, spliced, 0, encoded.length - MARKER_BYTES - recordBytes);
+		System.arraycopy(encoded, encoded.length - MARKER_BYTES, spliced,
+			encoded.length - MARKER_BYTES - recordBytes, MARKER_BYTES);
+		assertThrows(IllegalArgumentException.class, () -> codec.decode(spliced));
+	}
+
+	@Test
+	void rejectsRecordOutsideTheInventoryInAReceivedEnvelope() {
+		var onlyA = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)),
+			B, new Boundary(4, 0))), Set.of(A));
+		byte[] encoded = codec.encode(onlyA, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1)));
+		var otherHeader = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(B, new Boundary(4, 0)))), Set.of(B));
+		byte[] other = codec.encode(otherHeader, Map.<Target, Change>of(B, chunkChange(B, 3, 41, 4, 2)));
+		int otherRecordBytes = other.length - PREFIX_BYTES - codec.headerFrameBytes(otherHeader) - MARKER_BYTES;
+		var spliced = new byte[encoded.length + otherRecordBytes];
+		System.arraycopy(encoded, 0, spliced, 0, encoded.length - MARKER_BYTES);
+		System.arraycopy(other, PREFIX_BYTES + codec.headerFrameBytes(otherHeader), spliced,
+			encoded.length - MARKER_BYTES, otherRecordBytes);
+		System.arraycopy(encoded, encoded.length - MARKER_BYTES, spliced, encoded.length, MARKER_BYTES);
+		assertThrows(IllegalArgumentException.class, () -> codec.decode(spliced));
+	}
+
+	@Test
+	void rejectsInventoryTargetFromAnotherDimension() {
+		var netherGroup = new Group("minecraft:the_nether", GROUP_ID);
+		var header = header(4, Map.of(OVERWORLD, frontier(5, 12, Map.of(A, new Boundary(1, 0)), GROUP_ID)),
+			Set.of(A, netherGroup));
+		assertThrows(IllegalArgumentException.class,
+			() -> codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 5, 12, 1, 4),
+				netherGroup, groupChange(netherGroup, 5, 12, 5))));
+	}
+
+	@Test
+	void rejectsMalformedDimensionBeforeEncoding() {
+		String brokenDimension = "minecraft:" + (char) 0xD800;
+		var broken = new Chunk(brokenDimension, 0, 0);
+		var header = header(1, Map.of(new History(brokenDimension, OVERWORLD_ID),
+			frontier(3, 41, Map.of(broken, new Boundary(9, 2)))), Set.of());
+		assertThrows(IllegalArgumentException.class, () -> codec.encode(header, Map.<Target, Change>of()));
+	}
+
+	@Test
+	void rejectsAmbiguousChunkOwnershipInAReceivedHeader() {
+		byte[] first = history(OVERWORLD.dimension(), OVERWORLD_ID, 3, 41, A.x(), A.z(), 9, 2).encoded();
+		byte[] second = history(OVERWORLD.dimension(), new UUID(0, 6), 4, 42, A.x(), A.z(), 10, 2).encoded();
+		byte[] payload = new Raw().i64(6).i32(2).bytes(first).bytes(second).i32(0).encoded();
+		assertThrows(IllegalArgumentException.class,
+			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_HEADER, payload),
+				Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
+	}
+
+	@Test
+	void rejectsHistoryCountBeyondTheFrame() {
+		byte[] payload = new Raw().i64(6).i32(64).i32(0).encoded();
+		assertThrows(IllegalArgumentException.class,
+			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_HEADER, payload),
+				Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
 	}
 
 	@Test
