@@ -59,6 +59,8 @@ public final class SnapshotArmorStandRestore {
 	}
 
 	static void checkStandaloneData(CompoundTag data, ChunkPos expected) {
+		// Entity.load can mutate destination scoreboard membership from this input-only field.
+		if (data.contains("Team")) throw new IllegalArgumentException("snapshot armor stand contains a load-only team field");
 		if (!(data.get("Pos") instanceof ListTag position) || position.size() != 3
 			|| !(position.get(0) instanceof DoubleTag x) || !(position.get(1) instanceof DoubleTag y)
 			|| !(position.get(2) instanceof DoubleTag z) || !Double.isFinite(x.value())

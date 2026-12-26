@@ -8,6 +8,7 @@ import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SnapshotArmorStandRestoreTest {
@@ -35,6 +36,15 @@ class SnapshotArmorStandRestoreTest {
 		var data = saved(-0.125, 12, 32);
 		data.getList("Pos").orElseThrow().set(1, FloatTag.valueOf(12.0F));
 		assertThrows(IllegalArgumentException.class, () -> SnapshotArmorStandRestore.checkStandaloneData(data, CAPTURED));
+	}
+
+	@Test
+	void declinesLoadOnlyScoreboardTeamBeforeNativeConstruction() {
+		var data = saved(-0.125, 12, 32);
+		data.putString("Team", "fixture_team");
+		var error = assertThrows(IllegalArgumentException.class,
+			() -> SnapshotArmorStandRestore.checkStandaloneData(data, CAPTURED));
+		assertEquals("snapshot armor stand contains a load-only team field", error.getMessage());
 	}
 
 	@Test
