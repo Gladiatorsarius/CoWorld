@@ -242,6 +242,8 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 
 `ChunkLightRestore.stage` validates `extra.light` and builds detached native `DataLayer`s for the present rows. It uses the destination engine's padded section range and supported layers, rejects wrong sizes, unaligned Y values, duplicates and out-of-order rows, and copies the packed bytes without interpreting missing rows as zero-filled. It does not queue any layer or set `light_correct`; installation is separate.
 
+`ChunkHeightmapRestore.stage` validates `extra.heightmaps` and copies each present map into detached native packed storage. The destination build height determines the number of bits per column, and every packed value must be a valid relative height. Only known distinct vanilla keys in canonical order are accepted; absent maps are not primed. Installing the maps or checking them against the staged blocks is separate.
+
 ## Neighbor updates
 
 **Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. Capture asserts this in tests and debug builds.
