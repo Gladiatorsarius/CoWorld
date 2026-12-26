@@ -85,6 +85,8 @@ The result is privately built native block-state palettes, one per section in bo
 4. Apply the same normalisation to capture, cache hashing, transfer and delta emission. The same native block entity must produce byte-identical `data` regardless of whether it came from a live block entity or a pending NBT entry.
 5. Golden-vector coverage must include block entities that set `keepPacked` and block entities that clear it in normal save paths, plus block entities whose source NBT contains `x`/`y`/`z`. Assert the canonical bytes are identical after normalisation and that the digest does not change between capture paths.
 
+`ChunkBlockEntityRestore.stage` creates detached vanilla block entities for the snapshot's present rows. It checks absolute sorted positions against the expected chunk and build height, resolves the native type against the staged block, rejects storage-only fields and reported loading problems, and reapplies the typed moving-piston overlay. A canonical re-save using the capture path must equal the supplied data. Omitted rows stay absent. This does not attach a `Level`, register a ticker, or make an unsupported chunk eligible for transfer.
+
 ### Scheduled ticks
 
 **Verified.** `ScheduledTick<T>` carries `type`, `pos`, `triggerTick`, `priority`, `subTickOrder`. `SavedTick<T>` carries only `type`, `pos`, `delay`, `priority`; it drops `subTickOrder`. `LevelChunkTicks.pack` therefore loses execution order, and `unpack` reassigns order from list position. The rejoin root requires `order: Long`, so the adapter must read the runtime queue, not saved NBT.
