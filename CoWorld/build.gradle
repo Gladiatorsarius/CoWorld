@@ -107,3 +107,38 @@ pitest {
 	]
 	failWhenNoMutations = true
 }
+
+// Only on the isolated validation ref. The fixture is a separate mod, not a production source set.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'coworld_native_capture_validation'
+		enableGameTests = true
+		enableClientGameTests = false
+		eula = true
+	}
+}
+
+tasks.named('runGameTest') {
+	def evidence = providers.environmentVariable('COWORLD_CAPTURE_DIR').getOrElse('')
+	if (!evidence.isEmpty()) systemProperty 'fabric-api.gametest.report-file', "${evidence}/report.xml"
+}
+
+// Validation ref only. The fixture is a separate mod and never part of the production artifact.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'coworld_native_capture_validation'
+		enableGameTests = true
+		enableClientGameTests = false
+		eula = true
+	}
+}
+
+// Loom leaves the GameTest XML report path to the run; the hosted job supplies the evidence directory.
+tasks.matching { it.name == 'runGameTest' }.configureEach {
+	if (it instanceof org.gradle.process.JavaForkOptions) {
+		def capture = providers.environmentVariable('COWORLD_CAPTURE_DIR')
+		if (capture.present) it.systemProperty 'fabric-api.gametest.report-file', "${capture.get()}/report.xml"
+	}
+}

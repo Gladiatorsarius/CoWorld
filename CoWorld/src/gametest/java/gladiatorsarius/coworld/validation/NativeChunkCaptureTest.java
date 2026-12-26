@@ -1,0 +1,161 @@
+package gladiatorsarius.coworld.validation;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Objects;
+
+import gladiatorsarius.coworld.common.hash.BlockCapture;
+import gladiatorsarius.coworld.common.hash.CanonicalWriter;
+import gladiatorsarius.coworld.common.hash.ScheduledTickCapture;
+import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RedstoneLampBlock;
+import net.minecraft.world.level.chunk.LevelChunk;
+
+/**
+ * Validation fixture only. It drives the production capture classes from real
+ * {@code ServerLevel} tick tails in a disposable game-test world. Production code does not reference
+ * this class, and nothing here is a snapshot assembly, transport, install or loader.
+ */
+public final class NativeChunkCaptureTest implements ModInitializer {
+	private static final int PRIMARY_DELAY = 2;
+	private static final int CONTROL_DELAY = 40;
+	private static volatile Run active;
+
+	@Override
+	public void onInitialize() {
+		ServerTickEvents.START_LEVEL_TICK.register(NativeChunkCaptureTest::startLevelTick);
+		ServerTickEvents.END_LEVEL_TICK.register(NativeChunkCaptureTest::endLevelTick);
+	}
+
+	@GameTest(maxTicks = 100, required = true)
+	public void recordsNativeBlocksAndPendingTicks(GameTestHelper test) {
+		require(active == null, "fixture already active");
+		require(SnapshotAdapter.load().isPresent(), "production snapshot adapter unavailable");
+		BlockPos primary = test.absolutePos(new BlockPos(3, 2, 3));
+		int dx = Math.floorMod(primary.getX(), 16) <= 13 ? 2 : -2;
+		active = new Run(test, primary, primary.offset(dx, 0, 0));
+	}
+
+	private static void startLevelTick(ServerLevel level) {
+		Run run = active;
+		if (run == null || run.test.getLevel() != level) return;
+		require(level.getServer().isSameThread() && level.isHandlingTick(), "not inside the expected level tick");
+		if (run.armedAt < 0) {
+			if (!run.forced) {
+				run.forced = true;
+				level.setChunkForced(Math.floorDiv(run.primary.getX(), 16), Math.floorDiv(run.primary.getZ(), 16), true);
+			}
+			if (!ticking(level, run.primary) || !ticking(level, run.control)) return;
+			var lit = Blocks.REDSTONE_LAMP.defaultBlockState().setValue(RedstoneLampBlock.LIT, true);
+			require(level.setBlock(run.primary, lit, Block.UPDATE_CLIENTS), "could not set the primary fixture lamp");
+			require(level.setBlock(run.control, lit, Block.UPDATE_CLIENTS), "could not set the control fixture lamp");
+			require(!level.hasNeighborSignal(run.primary) && !level.hasNeighborSignal(run.control), "fixture lamps have power");
+			run.armedAt = level.getGameTime();
+			level.scheduleTick(run.primary, Blocks.REDSTONE_LAMP, PRIMARY_DELAY);
+			level.scheduleTick(run.control, Blocks.REDSTONE_LAMP, CONTROL_DELAY);
+		}
+		run.startLevelTick = level.getGameTime();
+		run.startServerTick = level.getServer().getTickCount();
+		run.startPending = lit(level, run.primary) && scheduled(level, run.primary);
+	}
+
+	private static void endLevelTick(ServerLevel level) {
+		Run run = active;
+		if (run == null || run.test.getLevel() != level || run.armedAt < 0) return;
+		require(level.getServer().isSameThread() && !level.isHandlingTick(), "not at the expected level tick tail");
+		long now = level.getGameTime();
+		long serverTick = level.getServer().getTickCount();
+		long due = run.armedAt + PRIMARY_DELAY;
+		require(lit(level, run.control) && scheduled(level, run.control), "not-yet-due control changed");
+		if (now == due - 1) {
+			require(run.beforeServerTick < 0, "duplicate before capture");
+			require(lit(level, run.primary) && scheduled(level, run.primary), "missing pending primary lamp at tail");
+			run.beforeServerTick = serverTick;
+			writeCapture("before", level, run, -1, -1);
+		} else if (now == due) {
+			require(run.startServerTick == serverTick && run.startPending,
+				"the consuming tick did not start inside the same server tick with the primary still queued");
+			require(!lit(level, run.primary) && !scheduled(level, run.primary), "primary native tick was not consumed");
+			writeCapture("after", level, run, run.startServerTick, run.startLevelTick);
+			active = null;
+			System.out.println("COWORLD_NATIVE_CAPTURE two consecutive real ServerLevel tails verified");
+			run.test.succeed();
+		} else if (now > due) {
+			throw new AssertionError("fixture missed the exact native due tick");
+		}
+	}
+
+	private static boolean ticking(ServerLevel level, BlockPos pos) {
+		return level.isPositionTickingWithEntitiesLoaded(pos.asLong());
+	}
+
+	private static boolean lit(ServerLevel level, BlockPos pos) {
+		var state = level.getBlockState(pos);
+		require(state.is(Blocks.REDSTONE_LAMP), "fixture block replaced");
+		return state.getValue(RedstoneLampBlock.LIT);
+	}
+
+	private static boolean scheduled(ServerLevel level, BlockPos pos) {
+		return level.getBlockTicks().hasScheduledTick(pos, Blocks.REDSTONE_LAMP);
+	}
+
+	private static void writeCapture(String file, ServerLevel level, Run run, long dueStartServerTick, long dueStartLevelTick) {
+		LevelChunk chunk = level.getChunkAt(run.primary);
+		require(chunk.getPos().equals(level.getChunkAt(run.control).getPos()), "control is not in the captured chunk");
+		long tick = level.getGameTime();
+		var writer = new CanonicalWriter().rootCompound()
+			.putLong("level_tick", tick).putLong("server_tick", level.getServer().getTickCount())
+			.putLong("due_start_server_tick", dueStartServerTick).putLong("due_start_level_tick", dueStartLevelTick)
+			.putInt("chunk_x", chunk.getPos().x()).putInt("chunk_z", chunk.getPos().z())
+			.putInt("min_y", chunk.getMinY()).putInt("sections", chunk.getSections().length);
+		writePos(writer, "primary", run.primary, run.armedAt + PRIMARY_DELAY);
+		writePos(writer, "control", run.control, run.armedAt + CONTROL_DELAY);
+		BlockCapture.capture(chunk, writer);
+		ScheduledTickCapture.captureBlockTicks(chunk, tick, writer);
+		byte[] capture = writer.end().toByteArray();
+		Path directory = Path.of(Objects.requireNonNull(System.getenv("COWORLD_CAPTURE_DIR"), "missing fixture output directory"));
+		try {
+			Files.write(directory.resolve(file + ".canonical"), capture, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+		} catch (IOException failure) {
+			throw new UncheckedIOException(failure);
+		}
+	}
+
+	private static void writePos(CanonicalWriter writer, String key, BlockPos pos, long due) {
+		writer.beginCompound(key).putInt("x", pos.getX()).putInt("y", pos.getY()).putInt("z", pos.getZ())
+			.putLong("due_tick", due).end();
+	}
+
+	private static void require(boolean condition, String detail) {
+		if (!condition) throw new AssertionError(detail);
+	}
+
+	private static final class Run {
+		final GameTestHelper test;
+		final BlockPos primary;
+		final BlockPos control;
+		boolean forced;
+		long armedAt = -1;
+		long beforeServerTick = -1;
+		long startLevelTick = -1;
+		long startServerTick = -1;
+		boolean startPending;
+
+		Run(GameTestHelper test, BlockPos primary, BlockPos control) {
+			this.test = test;
+			this.primary = primary;
+			this.control = control;
+		}
+	}
+}
