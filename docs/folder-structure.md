@@ -170,6 +170,7 @@ server/
 ├── playerborder/                       # player-border-handover.md
 │   ├── PlayerAuthorityTracker.java     # which simulator owns each player
 │   ├── CrossingPredictor.java          # speed/direction prediction, warm standby trigger
+│   ├── LedgerOwnerLookup.java           # committed chunk owner and generation for player policy
 │   └── TeleportTransferHandler.java    # teleport boundary transfer
 ├── redstone/                           # redstone.md
 │   ├── BorderBandIndex.java            # versioned band summaries per boundary
