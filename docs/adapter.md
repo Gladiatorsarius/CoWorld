@@ -113,7 +113,7 @@ Live block entities save through the native full-metadata `ValueOutput` overload
 | # | Category | Why it is needed |
 |---|---|---|
 | 1 | `LegacyRandomSource` seed and `MarsagliaPolarGaussian` fields | Exact RNG capture/restore; `setSeed` XORs and `reset` leaves stale Gaussian state. |
-| 2 | `Level.subTickCount`; read-only `LightEngine.storage` and `LayerLightSectionStorage.visibleSectionData`/`queuedSections` | Future `subTickOrder` values after restore; distinguish published native light from pending layers at capture and before restoring `light_correct`; that pending-layer check is a point-in-time guard, so both callers exclude overlapping reconciliation of the shared light queues. |
+| 2 | `Level.subTickCount`; read-only `LightEngine.storage` and `LayerLightSectionStorage.visibleSectionData`/`queuedSections` | Future `subTickOrder` values after restore; distinguish published native light from pending layers at capture and before restoring `light_correct`; that pending-layer check is a point-in-time guard, so both callers exclude overlapping reconciliation of the shared light queues; queued entries for other columns that no reconciliation is processing are allowed. |
 | 3 | `ServerLevel.blockEvents` and `blockEventsToReschedule` | Boundary queue capture/restore. |
 | 4 | `LevelChunkTicks` `tickQueue`, `pendingTicks`, `ticksPerPosition` | Preserve scheduled-tick order. |
 | 5 | `LevelTicks` container maps and transient dispatch collections | Cross-check/consistency at capture; not authoritative content. |
