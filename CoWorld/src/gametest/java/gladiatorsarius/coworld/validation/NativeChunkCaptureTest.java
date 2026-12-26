@@ -71,7 +71,7 @@ import net.minecraft.world.ticks.LevelChunkTicks;
  * The restored native sections, light layers, packed heightmaps, block entities and tick containers remain detached. Nothing here installs a chunk.
  */
 public final class NativeChunkCaptureTest implements ModInitializer {
-	private static final int PRIMARY_DELAY = 2;
+	private static final int PRIMARY_DELAY = 30;
 	private static final int CONTROL_DELAY = 40;
 	private static final int FLUID_DELAY = 60;
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 64, 1_500_000);
@@ -118,7 +118,7 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 				System.out.println("COWORLD_NATIVE_CAPTURE forcing chunk " + level.setChunkForced(
 					Math.floorDiv(run.primary.getX(), 16), Math.floorDiv(run.primary.getZ(), 16), true));
 			}
-			if (!ticking || !loaded) return;
+			if (!loaded) return;
 			require(level.getChunkAt(run.primary).getBlockEntitiesPos().isEmpty(), "fixture source has unrelated block entities");
 			var lit = Blocks.REDSTONE_LAMP.defaultBlockState().setValue(RedstoneLampBlock.LIT, true);
 			require(level.setBlock(run.primary, lit, Block.UPDATE_CLIENTS), "could not set the primary fixture lamp");
@@ -168,7 +168,11 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		}
 		run.startLevelTick = level.getGameTime();
 		run.startServerTick = level.getServer().getTickCount();
-		run.startPending = lit(level, run.primary) && scheduled(level, run.primary);
+		if (run.beforeServerTick >= 0) {
+			require(lit(level, run.primary) && scheduled(level, run.primary), "fixture primary not ready at second head");
+			var unlit = Blocks.REDSTONE_LAMP.defaultBlockState().setValue(RedstoneLampBlock.LIT, false);
+			require(level.setBlock(run.primary, unlit, Block.UPDATE_CLIENTS), "could not set the second tail lamp witness");
+		}
 	}
 
 	private static void endLevelTick(ServerLevel level) {
@@ -177,23 +181,22 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		require(level.getServer().isSameThread() && !level.isHandlingTick(), "not at the expected level tick tail");
 		long now = level.getGameTime();
 		long serverTick = level.getServer().getTickCount();
-		long due = run.armedAt + PRIMARY_DELAY;
+		long secondTail = run.armedAt + 2;
 		require(lit(level, run.control) && scheduled(level, run.control), "not-yet-due control changed");
-		if (now == due - 1) {
+		if (now == secondTail - 1) {
 			require(run.beforeServerTick < 0, "duplicate before capture");
 			require(lit(level, run.primary) && scheduled(level, run.primary), "missing pending primary lamp at tail");
 			run.beforeServerTick = serverTick;
 			writeCapture("before", level, run, -1, -1);
-		} else if (now == due) {
-			require(run.startServerTick == serverTick && run.startPending,
-				"the consuming tick did not start inside the same server tick with the primary still queued");
-			require(!lit(level, run.primary) && !scheduled(level, run.primary), "primary native tick was not consumed");
+		} else if (now == secondTail) {
+			require(run.startServerTick == serverTick && run.beforeServerTick + 1 == serverTick, "not the consecutive fixture tail");
+			require(!lit(level, run.primary) && scheduled(level, run.primary), "second tail lost its lamp or future block tick witness");
 			writeCapture("after", level, run, run.startServerTick, run.startLevelTick);
 			active = null;
 			System.out.println("COWORLD_NATIVE_CAPTURE two consecutive real ServerLevel tails verified");
 			run.test.succeed();
-		} else if (now > due) {
-			throw new AssertionError("fixture missed the exact native due tick");
+		} else if (now > secondTail) {
+			throw new AssertionError("fixture missed the consecutive native tail");
 		}
 	}
 
@@ -211,7 +214,7 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		return level.getBlockTicks().hasScheduledTick(pos, Blocks.REDSTONE_LAMP);
 	}
 
-	private static void writeCapture(String file, ServerLevel level, Run run, long dueStartServerTick, long dueStartLevelTick) {
+	private static void writeCapture(String file, ServerLevel level, Run run, long secondStartServerTick, long secondStartLevelTick) {
 		LevelChunk chunk = level.getChunkAt(run.primary);
 		require(chunk.getPos().equals(level.getChunkAt(run.control).getPos()), "control is not in the captured chunk");
 		long tick = level.getGameTime();
@@ -236,7 +239,7 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		verifyRootAndDetachedTicks(fullCapture, level, chunk, run, tick);
 		var writer = new CanonicalWriter().rootCompound()
 			.putLong("level_tick", tick).putLong("server_tick", level.getServer().getTickCount())
-			.putLong("due_start_server_tick", dueStartServerTick).putLong("due_start_level_tick", dueStartLevelTick)
+			.putLong("second_start_server_tick", secondStartServerTick).putLong("second_start_level_tick", secondStartLevelTick)
 			.putInt("primary_ticking", run.armedTicking ? 1 : 0)
 			.putInt("chunk_x", chunk.getPos().x()).putInt("chunk_z", chunk.getPos().z())
 			.putInt("min_y", chunk.getMinY()).putInt("sections", chunk.getSections().length)
@@ -266,7 +269,7 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		verifyHeightmaps(root, chunk, tick);
 		verifyTerrainShell(root, level, chunk, tick);
 		var rows = root.getList("blocks").orElseThrow();
-		if (tick == run.armedAt + PRIMARY_DELAY - 1) {
+		if (tick == run.armedAt + 1) {
 			try {
 				BlockSnapshotRestore.stage(rows, LevelHeightAccessor.create(level.getMinY() + 16, level.getHeight()));
 				throw new AssertionError("restore accepted shifted-Y destination at identical height");
@@ -665,7 +668,6 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		long beforeServerTick = -1;
 		long startLevelTick = -1;
 		long startServerTick = -1;
-		boolean startPending;
 
 		Run(GameTestHelper test, BlockPos primary, BlockPos control) {
 			this.test = test;

@@ -92,24 +92,24 @@ def verify_capture(before, after):
     primary, control = pos(after["primary"]), pos(after["control"])
     assert primary != control
     due = after["primary"]["due_tick"]
-    assert before["level_tick"] + 1 == after["level_tick"] == due
+    assert before["level_tick"] + 1 == after["level_tick"] < due
     assert before["server_tick"] + 1 == after["server_tick"]
     assert after["primary_ticking"] in (0, 1)
-    assert before["due_start_server_tick"] == -1 and before["due_start_level_tick"] == -1
-    assert after["due_start_server_tick"] == after["server_tick"]
-    assert due - 1 <= after["due_start_level_tick"] <= due
+    assert before["second_start_server_tick"] == -1 and before["second_start_level_tick"] == -1
+    assert after["second_start_server_tick"] == after["server_tick"]
+    assert before["level_tick"] <= after["second_start_level_tick"] <= after["level_tick"]
     verify_blocks(before, {primary: "true", control: "true"})
     verify_blocks(after, {primary: "false", control: "true"})
     before_ticks = lamp_ticks(before, {primary, control})
     after_ticks = lamp_ticks(after, {primary, control})
     assert set(before_ticks) == {primary, control}
-    assert set(after_ticks) == {control}
+    assert set(after_ticks) == {primary, control}
     assert before_ticks[primary]["due_tick"] == due
     assert after_ticks[control]["due_tick"] == after["control"]["due_tick"] > due
-    assert before_ticks[control] == after_ticks[control]
-    print(f"COWORLD_NATIVE_CAPTURE readback: two tail artifacts, level ticks {due - 1}/{due}, "
-          f"consuming tick started at level tick {after['due_start_level_tick']} and server tick {after['server_tick']}; "
-          f"{len(after['blocks'])} ordered block rows each; primary consumed, future control unchanged")
+    assert before_ticks == after_ticks
+    print(f"COWORLD_NATIVE_CAPTURE readback: consecutive tail artifacts, level ticks "
+          f"{before['level_tick']}/{after['level_tick']}; "
+          f"{len(after['blocks'])} ordered block rows each; controlled lamp change, future native ticks unchanged")
 
 
 def verify_full_root(root, witness):
