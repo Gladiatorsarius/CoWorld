@@ -184,7 +184,8 @@ client/                                 # src/main
 │   └── BackgroundSyncManager.java      # view/background chunks, pauses on disk pressure
 ├── subserver/                          # client-server-bootstrap.md
 │   ├── SubServerBootstrap.java         # starts the in-process sub-server without ownership
-│   ├── IsolatedRuntimeLoader.java      # isolated server runtime/mod loading, mechanism open
+│   ├── IsolatedRuntimeLoader.java      # same-JVM bundled probe; rejects unproved dedicated runtimes
+│   ├── BundledBootstrapProbe.java      # inert proof of distinct class-static state and fixture config
 │   ├── SubServerLifecycle.java         # startup, active, hand-back, shutdown stages
 │   └── SubServerTpsMeter.java          # own completed ticks per elapsed second
 ├── simulation/                         # coremodel.md
