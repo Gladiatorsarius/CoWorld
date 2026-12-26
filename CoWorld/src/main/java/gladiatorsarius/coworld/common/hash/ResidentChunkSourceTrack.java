@@ -132,10 +132,6 @@ public final class ResidentChunkSourceTrack {
 				throw new IllegalArgumentException("native source missed the exact next completed tick");
 			}
 			byte[] bytes = capture(level, target, completed, entities, partitions, current);
-			if (Arrays.equals(previous, bytes)) {
-				boundary = new ChunkCatchUp.Boundary(completed, boundary.version());
-				return Optional.empty();
-			}
 			CompoundTag oldRoot = SnapshotAdapter.decodeRoot(previous, limits, scope.dimension(), scope.position());
 			CompoundTag newRoot = SnapshotAdapter.decodeRoot(bytes, limits, scope.dimension(), scope.position());
 			// A decode is not promised to be lossless for every native float payload, so the substitution proof
@@ -144,6 +140,20 @@ public final class ResidentChunkSourceTrack {
 			CanonicalNbt.putAll(oldRoot, roundTrip);
 			if (!Arrays.equals(roundTrip.end().toByteArray(), previous)) {
 				throw new IllegalArgumentException("native source capture does not round-trip byte for byte");
+			}
+			// The level-global sub-tick counter advances with any level activity, including activity in other
+			// chunks, so it is not part of this chunk's change. Every other field in the root still has to match.
+			long completedSubTicks = newRoot.getCompound("extra").orElseThrow().getLongOr("sub_tick_count", -1L);
+			if (completedSubTicks < 0) {
+				throw new IllegalArgumentException("native source capture has no sub-tick count");
+			}
+			oldRoot.getCompound("extra").orElseThrow().putLong("sub_tick_count", completedSubTicks);
+			CanonicalWriter unchanged = new CanonicalWriter().rootCompound();
+			CanonicalNbt.putAll(oldRoot, unchanged);
+			if (Arrays.equals(unchanged.end().toByteArray(), bytes)) {
+				previous = bytes;
+				boundary = new ChunkCatchUp.Boundary(completed, boundary.version());
+				return Optional.empty();
 			}
 			CompoundTag oldRow = row(oldRoot, target, selected);
 			ResidentChunkDeltaInstall.SlotState from = slotState(oldRow);
