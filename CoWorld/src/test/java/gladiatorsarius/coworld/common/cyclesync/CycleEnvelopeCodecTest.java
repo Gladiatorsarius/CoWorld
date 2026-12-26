@@ -91,7 +91,7 @@ class CycleEnvelopeCodecTest {
 
 	@Test
 	void rejectsMissingRecordInAReceivedEnvelope() {
-		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2), B, new Boundary(4, 0))), Set.of(A, B));
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2), B, new Boundary(4, 0)))), Set.of(A, B));
 		byte[] encoded = codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1),
 			B, chunkChange(B, 3, 41, 4, 2)));
 		int recordBytes = (encoded.length - PREFIX_BYTES - codec.headerFrameBytes(header) - MARKER_BYTES) / 2;
@@ -104,7 +104,7 @@ class CycleEnvelopeCodecTest {
 
 	@Test
 	void rejectsRecordOutsideTheInventoryInAReceivedEnvelope() {
-		var onlyA = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2), B, new Boundary(4, 0))), Set.of(A));
+		var onlyA = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2), B, new Boundary(4, 0)))), Set.of(A));
 		byte[] encoded = codec.encode(onlyA, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1)));
 		var otherHeader = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(B, new Boundary(4, 0)))), Set.of(B));
 		byte[] other = codec.encode(otherHeader, Map.<Target, Change>of(B, chunkChange(B, 3, 41, 4, 2)));
@@ -212,7 +212,7 @@ class CycleEnvelopeCodecTest {
 
 	@Test
 	void rejectsRecordsThatDoNotMatchTheInventory() {
-		var header = header(1, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2), B, new Boundary(4, 0))), Set.of(A));
+		var header = header(1, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2), B, new Boundary(4, 0)))), Set.of(A));
 		var records = Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1), B, chunkChange(B, 3, 41, 4, 2));
 		assertThrows(IllegalArgumentException.class, () -> codec.encode(header, records));
 	}
