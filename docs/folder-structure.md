@@ -58,6 +58,7 @@ common/
 │   ├── ResidentChunkSourceOutputStaging.java # return one valid resident output only after its own driver call succeeds
 │   ├── ResidentChunkSourceTrack.java  # restricted full-capture proof for one source slot
 │   ├── ResidentOutputCycleFacts.java  # validate one accepted output as candidate cycle facts
+│   ├── FixedChunkCycleFacts.java     # collect candidate frontiers for a fixed active chunk-only scope
 │   ├── ResidentChunkLightBoundary.java # exact published native layers before restoring the light flag
 │   ├── ResidentChunkMetadataRestore.java # packed heightmaps and inhabited time of a paused resident singleton
 │   ├── NativeScheduledQueueRestore.java # replace two native registered queues on a paused singleton
@@ -75,7 +76,7 @@ common/
 │   └── SnapshotEnvelopeBatch.java      # exact-unit envelope staging with private root copies
 ├── handover/                           # handover.md shared endpoint control
 │   └── control/
-│       └── SourceHandoverFence.java    # exact-attempt source stop/cancel bookkeeping
+│       └── SourceHandoverFence.java    # exact-attempt source stop/cancel bookkeeping and observed-stop receipts
 ├── simulation/                         # adapter.md native simulation observations
 │   └── NativeSchedulerEligibility.java # exact resident native scheduled-dispatch predicate (not pause authority)
 ├── sync/                               # sync.md shared snapshot and transfer behavior
@@ -137,7 +138,8 @@ server/
 ├── ownership/                          # coremodel.md
 │   ├── OwnershipLedger.java            # committed owner + generation per chunk
 │   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
-│   └── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
+│   ├── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
+│   └── ObservedStopProjection.java    # detached final-state value from the exact bound stop receipt
 ├── bootstrap/                          # client-server-bootstrap.md, server side
 │   ├── SubServerRegistry.java          # live sub-servers, max_sub_servers cap
 │   └── TpsGuard.java                   # windowed TPS check, radius reduction
