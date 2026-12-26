@@ -177,6 +177,8 @@ server/
 │   ├── VanillaObserverRule.java        # partial vanilla observer watched-face update rule
 │   ├── VanillaObserverRearNotificationRule.java # partial vanilla observer rear update paths
 │   ├── RedstoneSetGraph.java           # connected components, set membership, size cap
+│   ├── capture/
+│   │   └── ResidentBorderBandCapture.java # reads one completed resident chunk's two-column band
 │   └── ConsolidationCoordinator.java   # merge/split/oversize consolidation onto server
 ├── rejoin/                             # rejoin.md
 │   ├── CacheCompatibilityValidator.java # cache metadata vs versions/manifest hashes
