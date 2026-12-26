@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.client.subserver;
 
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -41,7 +42,7 @@ final class IsolatedRuntimeLoaderTest {
     }
 
     @Test
-    void leavesTheHostThreadContextLoaderInPlace() throws IOException {
+    void leavesTheHostThreadContextLoaderUnchangedAfterTheProbeCloses() throws IOException {
         ClassLoader before = Thread.currentThread().getContextClassLoader();
 
         try (var probe = prepare("first", 2)) {
@@ -52,13 +53,24 @@ final class IsolatedRuntimeLoaderTest {
     }
 
     @Test
-    void declinesAnUnprovenDedicatedRuntimeWithoutReadingItsRoot() throws IOException {
-        assertTrue(IsolatedRuntimeLoader.prepare(DEDICATED_SERVER, temp.resolve("missing")).isEmpty());
+    void declinesAnUnprovenDedicatedRuntimeWithoutUsingItsRoot() throws IOException {
+        var unusableRoot = (Path) Proxy.newProxyInstance(Path.class.getClassLoader(), new Class<?>[] {Path.class},
+                (proxy, method, args) -> { throw new AssertionError("Unexpected path access: " + method.getName()); });
+
+        assertTrue(IsolatedRuntimeLoader.prepare(DEDICATED_SERVER, unusableRoot).isEmpty());
     }
 
     @Test
     void doesNotPrepareABundledProbeWithMissingConfig() {
         assertThrows(IOException.class, () -> IsolatedRuntimeLoader.prepare(BUNDLED_PROBE_V1, temp));
+    }
+
+    @Test
+    void doesNotPrepareABundledProbeWithMalformedConfig() throws IOException {
+        Path root = config("probe", 2);
+        Files.writeString(root.resolve("config/bootstrap-probe.step"), "not an integer");
+
+        assertThrows(IOException.class, () -> IsolatedRuntimeLoader.prepare(BUNDLED_PROBE_V1, root));
     }
 
     @Test
@@ -68,6 +80,14 @@ final class IsolatedRuntimeLoaderTest {
         probe.close();
 
         assertThrows(IllegalStateException.class, probe::advanceProbeState);
+    }
+
+    @Test
+    void closedEnvironmentCannotReadProcessId() throws IOException {
+        var probe = prepare("probe", 2);
+        probe.close();
+
+        assertThrows(IllegalStateException.class, probe::processId);
     }
 
     @Test
