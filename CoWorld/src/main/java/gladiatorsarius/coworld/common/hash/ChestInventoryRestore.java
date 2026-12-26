@@ -2,12 +2,10 @@ package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.core.NonNullList;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
@@ -16,7 +14,6 @@ import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.storage.TagValueOutput;
 
 import java.util.Arrays;
 import java.util.List;
@@ -78,10 +75,10 @@ public final class ChestInventoryRestore {
 			throw new IllegalArgumentException("invalid snapshot chest inventory row");
 		}
 		var registries = level.registryAccess();
-		var original = savePlainChest(live, registries);
+		var original = BlockEntityCapture.savedCanonicalData(live, registries);
 		requireSamePlainMetadata(original, expected);
 		var staged = ChunkBlockEntityRestore.stage(snapshot.rows(), Arrays.asList(target.getSections()), chunk, level, registries).getFirst();
-		if (staged.getClass() != ChestBlockEntity.class || !sameSavedRows(expected, savePlainChest((ChestBlockEntity) staged, registries))) {
+		if (staged.getClass() != ChestBlockEntity.class) {
 			throw new IllegalArgumentException("snapshot is not an exact plain vanilla chest");
 		}
 		var field = inventoryField();
@@ -123,7 +120,7 @@ public final class ChestInventoryRestore {
 			ChestBlockEntity live, CompoundTag expected) {
 		if (target.getBlockEntities().get(pos) != live || live.isRemoved() || live.getLevel() != level
 			|| target.getBlockEntityNbt(pos) != null || target.getBlockState(pos) != live.getBlockState()
-			|| !sameSavedRows(expected, savePlainChest(live, level.registryAccess()))) {
+			|| !sameSavedRows(expected, BlockEntityCapture.savedCanonicalData(live, level.registryAccess()))) {
 			throw new IllegalStateException("native chest inventory did not match the saved rows");
 		}
 	}
@@ -139,15 +136,6 @@ public final class ChestInventoryRestore {
 			if (container == chest || container instanceof CompoundContainer pair && pair.contains(chest)) return true;
 		}
 		return false;
-	}
-
-	private static CompoundTag savePlainChest(ChestBlockEntity chest, HolderLookup.Provider registries) {
-		var problems = new ProblemReporter.Collector();
-		var output = TagValueOutput.createWithContext(problems, registries);
-		chest.saveWithFullMetadata(output);
-		var saved = output.buildResult();
-		if (!problems.isEmpty()) throw new IllegalStateException("native chest save reported an encode problem");
-		return BlockEntityCapture.normalize(saved);
 	}
 
 	private static boolean sameSavedRows(CompoundTag first, CompoundTag second) {

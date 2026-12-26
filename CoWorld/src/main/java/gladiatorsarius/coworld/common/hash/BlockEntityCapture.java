@@ -4,9 +4,11 @@ import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.storage.TagValueOutput;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -77,9 +79,18 @@ public final class BlockEntityCapture {
 	}
 
 	private static CompoundTag saveWithOverlay(BlockEntity entity, HolderLookup.Provider registries) {
-		CompoundTag data = entity.saveWithFullMetadata(registries);
+		var problems = new ProblemReporter.Collector();
+		var output = TagValueOutput.createWithContext(problems, registries);
+		entity.saveWithFullMetadata(output);
+		CompoundTag data = checkedSaveResult(output, problems);
 		if (entity instanceof PistonMovingBlockEntity piston) writePistonOverlay(data, capturePistonState(piston));
 		return data;
+	}
+
+	static CompoundTag checkedSaveResult(TagValueOutput output, ProblemReporter.Collector problems) {
+		var result = output.buildResult();
+		if (!problems.isEmpty()) throw new IllegalStateException("native block entity save reported an encode problem");
+		return result;
 	}
 
 	static CompoundTag normalize(CompoundTag source) {
