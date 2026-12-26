@@ -47,6 +47,8 @@ common/
 │   ├── VisibilityMemoryCapture.java   # nearby entities and evaluated visibility results
 │   ├── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
 │   └── SnapshotEnvelopeBatch.java      # exact-unit envelope staging with private root copies
+├── sync/                               # sync.md shared snapshot and transfer behavior
+│   └── ChunkCatchUp.java               # installed single-chunk changed-version cursor
 ├── manifest/                           # sync.md execution manifests
 │   ├── ExecutionManifest.java          # root kind, path, byte length, SHA-256, canonical sort
 │   ├── ManifestCodec.java              # serialize/parse manifests
