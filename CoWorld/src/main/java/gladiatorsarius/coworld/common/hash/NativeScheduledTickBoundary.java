@@ -38,6 +38,12 @@ final class NativeScheduledTickBoundary {
 		verified = true;
 	}
 
+	/** A dequeued callback needs its exact reschedule container, even while the scheduler is active. */
+	static boolean hasRegisteredBlockContainer(ServerLevel level, LevelChunk chunk) {
+		return verified && ((Long2ObjectMap<?>) allContainers.get(level.getBlockTicks())).get(chunk.getPos().pack())
+			== chunk.getBlockTicks();
+	}
+
 	/** Caller establishes the actual level tick tail; empty work queues do not prove a tail. */
 	static void requireScheduledTickBoundary(ServerLevel level, LevelChunk chunk) {
 		requireConsistent(chunk.getPos(), level.getBlockTicks(), (LevelChunkTicks<?>) chunk.getBlockTicks());
