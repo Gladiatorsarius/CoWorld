@@ -68,6 +68,8 @@ common/
 │   ├── SnapshotArmorStandRestore.java # native unregistered standalone armor-stand load and exact re-save
 │   ├── SnapshotEntityGraph.java        # detached closed non-player mount graph preflight
 │   └── SnapshotEnvelopeBatch.java      # exact-unit envelope staging with private root copies
+├── simulation/                         # adapter.md native simulation observations
+│   └── NativeSchedulerEligibility.java # exact resident native scheduled-dispatch predicate (not pause authority)
 ├── sync/                               # sync.md shared snapshot and transfer behavior
 │   └── ChunkCatchUp.java               # installed single-chunk changed-version cursor
 ├── manifest/                           # sync.md execution manifests
