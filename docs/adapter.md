@@ -410,6 +410,10 @@ Any of these declines offloading for the affected world or chunk and makes the a
 
 Validate the decoded format-1 root envelope against the expected dimension and chunk before interpreting its sections. The envelope check requires each root collection, the chunk RNG partition, the declared metadata types inside `extra`, and empty V1 `redstone` and `mod_data` compounds. Section contents still require their own validation before installation.
 
+`SnapshotAdapter.decodeRoot` reads one uncompressed canonical compound into detached NBT and runs that envelope check before returning it. Build and validate the caller's byte, depth and tagged-value policy before handling snapshots; invalid local policy is a setup error, not a bad snapshot. The root starts at depth one and the decoder has a hard ceiling of 128 levels. Valid writer output outside the receiver's limits declines. The caller still bounds decompression and aggregate in-flight state, verifies attempt and boundary metadata, and validates every section before installing.
+
+The reader bounds size prefixes before allocating payloads and rejects malformed UTF-8, duplicate or unordered compound keys, unknown tags, truncation and trailing bytes. It keeps primitive widths and reads float and double bit patterns directly into JVM primitives without text conversion. The pinned hosted JVM tests cover signed zero and quiet NaN payloads; signaling NaNs are subject to the JVM and tag representation, not guaranteed to round-trip bit-for-bit. Format-1 lists can hold different types. Such decoded `ListTag` values are not a promise that vanilla NBT serialization can write them as-is. Native restore must validate and translate each section to its required representation rather than routing the root through a vanilla NBT writer. No live flow calls this reader yet.
+
 A decline is a normal terminal outcome, not an error to retry blindly. Log it once at normal level per [logging](logging.md).
 
 ## Testing
