@@ -3,7 +3,7 @@ package gladiatorsarius.coworld.common.simulation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.LevelChunk;
 
-/** Read-only admission observation for the pinned vanilla block and fluid schedulers. */
+/** Simulation-state observation for the pinned vanilla block and fluid schedulers. */
 public enum NativeSchedulerEligibility {
 	WRONG_THREAD,
 	NOT_RESIDENT,
@@ -14,7 +14,9 @@ public enum NativeSchedulerEligibility {
 	/**
 	 * Observe whether the exact resident chunk is presently eligible for native scheduled dispatch.
 	 * Does not check whether a row is due or will win the native dispatch budget. This observation is
-	 * not a completed-tail proof, quiescence test, pause or tick authorization. It expires on return.
+	 * not a completed-tail proof, quiescence test, pause or tick authorization. The resident lookup
+	 * does not load a chunk or mutate simulation state, but it may update vanilla bookkeeping
+	 * (profiler and chunk lookup cache). Do not retain the observation as permission to act.
 	 */
 	public static NativeSchedulerEligibility inspect(ServerLevel level, LevelChunk chunk) {
 		var server = level.getServer();
