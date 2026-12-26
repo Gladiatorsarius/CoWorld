@@ -1,14 +1,14 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
+import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -46,8 +46,8 @@ public final class ResidentChunkTerrainInstall {
 	 * neighbor and queued work. Hold that boundary until the enclosing operation completes or recovers. Native
 	 * capture tries the light publication gate independently for each read. This does not drain lighting work.
 	 *
-	 * <p>Only interior stone/andesite exchanges, registered biome cells and corrections to already present packed
-	 * heightmaps are supported. Published light (including {@code light_correct}) and every non-terrain field must
+	 * <p>Only interior stone/andesite exchanges that do not grow a native palette, registered biome cells and
+	 * corrections to already present packed heightmaps are supported. Published light (including {@code light_correct}) and every non-terrain field must
 	 * already match exactly. No client or neighbor notifications, dirty marking, receiver publication or tick grant.
 	 * Returns true only if supported differences were written and the full native readback matched.
 	 */
@@ -81,8 +81,6 @@ public final class ResidentChunkTerrainInstall {
 			wantedExtra.getList("biomes").orElseThrow(), target, level.registryAccess().lookupOrThrow(Registries.BIOME));
 		var maps = ChunkHeightmapRestore.stage(wantedExtra.getList("heightmaps").orElseThrow(), target);
 		ChunkTerrainRestore.requireFullHeightmaps(maps);
-		// The whole-root comparison already required exact published inventory, packed data and light flag.
-		ChunkLightRestore.stage(wantedExtra.getList("light").orElseThrow(), level.getLightEngine());
 		var mutations = new ArrayList<Mutation>();
 		stageSections(level, target, sections, mutations);
 		stageHeightmaps(target, sections, maps, mutations);
@@ -142,6 +140,10 @@ public final class ResidentChunkTerrainInstall {
 					|| target.getBlockEntities().containsKey(pos) || target.getBlockEntityNbt(pos) != null) {
 					throw new IllegalArgumentException("unsupported native terrain block difference");
 				}
+				// Rollback must not leave a new palette entry, changed bit width, or changed maybeHas result.
+				if (!live.getStates().maybeHas(state -> state == after)) {
+					throw new IllegalArgumentException("native terrain block difference would grow the palette");
+				}
 				mutations.add(new Mutation(() -> live.setBlockState(x, y, z, after), () -> {
 					if (live.getBlockState(x, y, z) != before) live.setBlockState(x, y, z, before);
 				}));
@@ -152,14 +154,37 @@ public final class ResidentChunkTerrainInstall {
 			for (int cell = 0; cell < 64; cell++) {
 				int x = cell & 3, y = cell >>> 4, z = (cell >>> 2) & 3;
 				if (before.get(x, y, z) == after.get(x, y, z)) continue;
-				var originalCells = new ArrayList<Holder<Biome>>(64);
-				for (int i = 0; i < 64; i++) originalCells.add(before.get(i & 3, i >>> 4, (i >>> 2) & 3));
+				var originalPalette = biomePaletteBytes(live);
 				mutations.add(new Mutation(
 					() -> live.fillBiomesFromNoise((a, b, c) -> after.get(a - qx, b - qy, c - qz), qx, qy, qz),
-					() -> live.fillBiomesFromNoise((a, b, c) -> originalCells.get(((b - qy) << 4) | ((c - qz) << 2) | (a - qx)),
-						qx, qy, qz)));
+					() -> restoreBiomePalette(live, originalPalette)));
 				break;
 			}
+		}
+	}
+
+	private static byte[] biomePaletteBytes(LevelChunkSection section) {
+		var buffer = new FriendlyByteBuf(Unpooled.buffer());
+		try {
+			section.getBiomes().write(buffer);
+			var bytes = new byte[buffer.readableBytes()];
+			buffer.readBytes(bytes);
+			return bytes;
+		} finally {
+			buffer.release();
+		}
+	}
+
+	private static void restoreBiomePalette(LevelChunkSection section, byte[] original) {
+		// Only locally captured native bytes reach this decoder, never source/peer data.
+		var buffer = new FriendlyByteBuf(Unpooled.wrappedBuffer(original));
+		try {
+			section.readBiomes(buffer);
+			if (buffer.isReadable() || !Arrays.equals(original, biomePaletteBytes(section))) {
+				throw new IllegalStateException("native biome palette did not roll back exactly");
+			}
+		} finally {
+			buffer.release();
 		}
 	}
 
