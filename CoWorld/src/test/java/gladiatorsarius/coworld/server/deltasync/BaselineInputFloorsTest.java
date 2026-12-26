@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import static gladiatorsarius.coworld.server.deltasync.BaselineInputFloors.*;
 import static gladiatorsarius.coworld.common.cyclesync.CompletedCycles.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,7 +34,7 @@ class BaselineInputFloorsTest {
 			Map.of(A_TARGET, watermark(A_TARGET, SESSION, GENERATION, 0)));
 		var floors = assertInstanceOf(Projected.class, result).floors();
 		assertEquals(Map.of(A, 0L), floors);
-		assertDoesNotThrow(() -> receiver(baseline, floors));
+		assertEquals(baseline, receiver(baseline, floors).installed());
 	}
 
 	@Test
