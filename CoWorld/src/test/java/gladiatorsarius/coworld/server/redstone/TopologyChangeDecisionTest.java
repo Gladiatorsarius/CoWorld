@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.FinalState;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Frontier;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Reservation;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -192,7 +193,7 @@ class TopologyChangeDecisionTest {
 
         assertRefused(RESERVED, result);
         assertEquals(before, ledger.view(PAIR, 20));
-        assertEquals(offer, ledger.view(PAIR, 20).members().get(pos(B)).reservation().orElseThrow().offer());
+        assertEquals(offer, ((Reservation) ledger.view(PAIR, 20).members().get(pos(B)).reservation().orElseThrow()).offer());
     }
 
     @Test
