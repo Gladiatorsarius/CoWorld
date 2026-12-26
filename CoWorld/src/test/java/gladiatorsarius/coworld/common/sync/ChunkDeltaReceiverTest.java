@@ -119,25 +119,54 @@ class ChunkDeltaReceiverTest {
 	}
 
 	@Test
-	void conflictingMetadataForThePendingVersionIsRefused() {
+	void conflictingMetadataForThePendingVersionLatchesAndWithdrawsTheAdmission() {
 		var receiver = new ChunkDeltaReceiver(SCOPE, SNAPSHOT);
 		var admitted = receiver.offer(delta(21, 4, 5), 10).receipt();
 
 		assertEquals(CONFLICT, receiver.offer(delta(22, 4, 5), 10).kind());
-		assertEquals(admitted, receiver.pending().orElseThrow().receipt());
+		assertTrue(receiver.pending().isEmpty());
+		assertFalse(receiver.noteApplied(admitted));
 		assertEquals(SNAPSHOT, receiver.applied());
+		assertEquals(admitted, receiver.stalled().orElseThrow().receipt());
+		assertEquals(BLOCKED, receiver.offer(delta(21, 4, 5), 10).kind());
 	}
 
 	@Test
-	void conflictingMetadataForARetainedVersionIsRefused() {
+	void conflictingMetadataForARetainedVersionLatchesAndKeepsTheRecord() {
 		var receiver = new ChunkDeltaReceiver(SCOPE, SNAPSHOT);
 		var admitted = receiver.offer(delta(26, 5, 6), 10).receipt();
 
 		assertEquals(CONFLICT, receiver.offer(delta(27, 5, 6), 10).kind());
 		assertEquals(1, receiver.retainedRecords());
 		assertEquals(10, receiver.retainedBytes());
+		assertEquals(admitted, receiver.stalled().orElseThrow().receipt());
+		assertTrue(receiver.pending().isEmpty());
+		assertEquals(BLOCKED, receiver.offer(delta(21, 4, 5), 10).kind());
+	}
+
+	@Test
+	void appliedVersionsAndInvalidStepsAreNotConflictsAndDoNotLatch() {
+		var receiver = new ChunkDeltaReceiver(SCOPE, SNAPSHOT);
 		assertTrue(receiver.noteApplied(receiver.offer(delta(21, 4, 5), 10).receipt()));
-		assertEquals(admitted, receiver.pending().orElseThrow().receipt());
+
+		assertEquals(ALREADY_APPLIED, receiver.offer(delta(21, 4, 5), 10).kind());
+		assertEquals(INVALID_BOUNDARY, receiver.offer(delta(22, 3, 5), 10).kind());
+		assertTrue(receiver.stalled().isEmpty());
+		var next = receiver.offer(delta(23, 5, 6), 10);
+		assertEquals(READY, next.kind());
+		assertTrue(receiver.noteApplied(next.receipt()));
+	}
+
+	@Test
+	void aLaterPredecessorTickAlsoStallsTheRetainedRecord() {
+		var receiver = new ChunkDeltaReceiver(SCOPE, SNAPSHOT);
+		receiver.offer(delta(25, 5, 6), 10);
+
+		assertTrue(receiver.noteApplied(receiver.offer(delta(40, 4, 5), 10).receipt()));
+		assertEquals(new ChunkCatchUp.Boundary(40, 5), receiver.applied());
+		assertTrue(receiver.pending().isEmpty());
+		assertEquals(6, receiver.stalled().orElseThrow().delta().result().version());
+		assertEquals(1, receiver.retainedRecords());
 	}
 
 	@Test
