@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "compatibilityLevel": "JAVA_25",
+  "package": "gladiatorsarius.coworld.validation.mixin",
+  "mixins": ["BlockEventQueueProbe", "BlockEventQueueAccess", "ResidentMetadataSetterFault", "ResidentBiomeFillFault", "PublishedLightFlagFault", "NativeLightReconciliationProbe"],
+  "injectors": {"defaultRequire": 1}
+}
