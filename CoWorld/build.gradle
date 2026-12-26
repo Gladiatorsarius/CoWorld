@@ -107,3 +107,14 @@ pitest {
 	]
 	failWhenNoMutations = true
 }
+
+// Validation ref only: do not package the fixture in CoWorld.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'coworld_native_dispatch_witness'
+		enableGameTests = true
+		enableClientGameTests = false
+		eula = true
+	}
+}
