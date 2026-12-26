@@ -70,6 +70,8 @@ common/
 │   ├── SnapshotArmorStandRestore.java # native unregistered standalone armor-stand load and exact re-save
 │   ├── SnapshotEntityGraph.java        # detached closed non-player mount graph preflight
 │   └── SnapshotEnvelopeBatch.java      # exact-unit envelope staging with private root copies
+├── simulation/                         # adapter.md native simulation observations
+│   └── NativeSchedulerEligibility.java # exact resident native scheduled-dispatch predicate (not pause authority)
 ├── sync/                               # sync.md shared snapshot and transfer behavior
 │   └── ChunkCatchUp.java               # installed single-chunk changed-version cursor
 ├── manifest/                           # sync.md execution manifests
@@ -87,8 +89,8 @@ common/
 │   └── CoWorldLog.java                 # CoWorldCommon logger and shared debug switch
 ├── config/
 │   └── CoWorldDefaults.java            # every default from configs.md in one place
-├── entity/
-│   └── EntityGroupMath.java            # group membership, lead = lowest unsigned UUID
+├── entityhandover/
+│   └── EntityGroupMath.java            # group membership; lowest unsigned eligible lead, or lowest member if none
 └── redstone/
     └── BandSummary.java                # two-column border-band summary record + codec
 ```
