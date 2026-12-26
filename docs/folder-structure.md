@@ -166,7 +166,8 @@ server/
 │   └── HandBackTracker.java            # confirms clean hand-back after grace ticks
 └── arbitration/                        # multi-client-arbitration.md
     ├── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
-    └── LedgerBackedArbitration.java   # detached complete-unit claim ranking and exact-offer eligibility recheck
+    ├── LedgerBackedArbitration.java   # detached complete-unit claim ranking and exact-offer eligibility recheck
+    └── ArbitrationRoundReservations.java # detached end-of-tick ranking and ledger reservation
 ```
 
 `CoWorld/src/main/resources/coworld.mixins.json` registers the two server keepalive mixins. The mod's one `fabric.mod.json` lists it with `"environment": "server"`. The common `coworld.adapter.mixins.json` registers the visibility-cache, composite-order and declared behavior-factory mixins under `common.mixin` for site 10. The single adapter manifest is `CoWorld/src/main/resources/coworld/adapter-manifest.json`.
