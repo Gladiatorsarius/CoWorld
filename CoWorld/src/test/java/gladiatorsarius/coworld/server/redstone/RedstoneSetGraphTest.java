@@ -1,0 +1,239 @@
+package gladiatorsarius.coworld.server.redstone;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
+import static gladiatorsarius.coworld.server.redstone.BorderRuleFixtures.*;
+import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class RedstoneSetGraphTest {
+    private static final Boundary AB = new Boundary(A, B);
+    private static final Boundary BC = new Boundary(B, C);
+    private static final Boundary CD = new Boundary(D, C);
+    private static final Boundary DA = new Boundary(A, D);
+    private static final Set<Chunk> SQUARE = Set.of(A, B, C, D);
+
+    @Test
+    void removalKeepsAnAlternateRoute() {
+        var graph = square(Coverage.COMPLETE);
+        replace(graph, A, NEXT, Set.of(BC, CD, DA));
+
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, SQUARE), graph.component(A));
+    }
+
+    @Test
+    void removalSplitsTheRecomputedComponent() {
+        var graph = square(Coverage.COMPLETE);
+        replace(graph, A, NEXT, Set.of(BC, CD));
+
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, Set.of(A)), graph.component(A));
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, Set.of(B, C, D)), graph.component(B));
+    }
+
+    @Test
+    void staleFarBorderRefusesTheWholeKnownComponent() {
+        var graph = square(Coverage.COMPLETE);
+        graph.observe(C, NEW_OWNER);
+
+        assertEquals(new RedstoneSetGraph.Component(Status.STALE, SQUARE), graph.component(A));
+    }
+
+    @Test
+    void missingOtherBordersCannotProveAConnectedPairIsComplete() {
+        var graph = graph(Coverage.COMPLETE);
+        graph.observe(A, FIRST);
+        graph.observe(B, FIRST);
+        publish(graph, AB, FIRST, FIRST, Set.of(AB));
+
+        assertEquals(new RedstoneSetGraph.Component(Status.MISSING, Set.of(A, B)), graph.component(A));
+    }
+
+    @Test
+    void partialRegistryRefusesAnOtherwiseClosedComponent() {
+        var graph = square(Coverage.PARTIAL);
+
+        assertEquals(Status.UNSUPPORTED, graph.component(A).status());
+    }
+
+    @Test
+    void unboundedBehaviorRefusesTheDimensionEvenWithNoBandMetadata() {
+        var graph = graph(Coverage.UNBOUNDED);
+
+        assertEquals(Status.WORLD_UNSUPPORTED, graph.component(A).status());
+    }
+
+    @Test
+    void outOfOrderPublicationCannotReplaceNewerTopology() {
+        var graph = square(Coverage.COMPLETE);
+        replace(graph, A, NEXT, Set.of(BC, CD));
+        publish(graph, AB, FIRST, FIRST, Set.of(AB));
+
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, Set.of(A)), graph.component(A));
+    }
+
+    @Test
+    void conflictingSummaryAtSameStampRetainsKnownLinks() {
+        var graph = square(Coverage.COMPLETE);
+        publish(graph, AB, FIRST, FIRST, Set.of());
+
+        assertEquals(new RedstoneSetGraph.Component(Status.UNSUPPORTED, SQUARE), graph.component(A));
+    }
+
+    @Test
+    void otherSideAdvancingDoesNotPermitConflictingPayloadAtAnUnchangedStamp() {
+        var graph = square(Coverage.COMPLETE);
+        graph.observe(B, NEXT);
+        publish(graph, AB, FIRST, NEXT, Set.of());
+
+        assertEquals(Status.UNSUPPORTED, graph.component(A).status());
+    }
+
+    @Test
+    void conflictingVersionRemainsDisputedWhenOriginalSummaryReturns() {
+        var graph = square(Coverage.COMPLETE);
+        publish(graph, AB, FIRST, FIRST, Set.of());
+        publish(graph, AB, FIRST, FIRST, Set.of(AB));
+
+        assertEquals(Status.UNSUPPORTED, graph.component(A).status());
+    }
+
+    @Test
+    void currentSideConflictIsIngestedWhenThePeerIsStale() {
+        var graph = square(Coverage.COMPLETE);
+        graph.update(AB, band(AB, A, FIRST), band(AB, B, new Revision(2, 3)));
+        publish(graph, AB, FIRST, FIRST, Set.of(AB));
+
+        assertEquals(Status.UNSUPPORTED, graph.component(A).status());
+    }
+
+    @Test
+    void currentSideConflictIsIngestedWhenThePeerIsMissing() {
+        var graph = square(Coverage.COMPLETE);
+        graph.update(AB, band(AB, A, FIRST), null);
+        publish(graph, AB, FIRST, FIRST, Set.of(AB));
+
+        assertEquals(Status.UNSUPPORTED, graph.component(A).status());
+    }
+
+    @Test
+    void ruleRefusalDoesNotDiscardValidlyStampedEvidence() {
+        var graph = graph(Coverage.COMPLETE);
+        graph.observe(A, FIRST);
+        graph.observe(B, FIRST);
+        var cell = cross(AB).getFirst().path().getLast().position();
+        var unknown = new Summary(DIMENSION, AB, A, FIRST, ID, -64, 320, Map.of(cell, "test:unknown"));
+        graph.update(AB, unknown, band(AB, B, FIRST));
+        var replay = graph.update(AB, band(AB, A, FIRST), band(AB, B, FIRST));
+
+        assertEquals(Status.UNSUPPORTED, replay.status());
+    }
+
+    @Test
+    void malformedSideDoesNotReplacePreviouslyAcceptedEvidence() {
+        var graph = square(Coverage.COMPLETE);
+        var wrongDimension = new Summary("test:other", AB, A, FIRST, ID, -64, 320, Map.of());
+        graph.update(AB, wrongDimension, band(AB, B, FIRST));
+
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, SQUARE), graph.component(A));
+    }
+
+    @Test
+    void retiringAChunkInvalidatesPreviouslyCompleteComponents() {
+        var graph = square(Coverage.COMPLETE);
+        graph.retire(B);
+
+        assertEquals(new RedstoneSetGraph.Component(Status.MISSING, Set.of(A, C, D)), graph.component(A));
+    }
+
+    @Test
+    void retiringOtherSidePreservesLiveSideDisputes() {
+        var graph = square(Coverage.COMPLETE);
+        publish(graph, AB, FIRST, FIRST, Set.of());
+        graph.retire(B);
+        graph.observe(B, NEW_OWNER);
+        publish(graph, AB, FIRST, NEW_OWNER, Set.of(AB));
+
+        assertEquals(Status.UNSUPPORTED, graph.component(A).status());
+    }
+
+    @Test
+    void reevaluatesRulesOnlyWhenCurrentPairChanges() {
+        var evaluations = new AtomicInteger();
+        var index = new BorderBandIndex(DIMENSION, -64, 320, registry(Coverage.COMPLETE, bands -> {
+            evaluations.incrementAndGet();
+            return cross(bands.boundary());
+        }));
+        var graph = new RedstoneSetGraph(index);
+        graph.observe(A, FIRST);
+        graph.observe(B, FIRST);
+        var first = band(AB, A, FIRST);
+        var second = band(AB, B, FIRST);
+        var initial = graph.update(AB, first, second);
+        var duplicate = graph.update(AB, band(AB, A, FIRST), band(AB, B, FIRST));
+        var stale = graph.update(AB, band(AB, A, new Revision(2, 3)), null);
+        var missing = graph.update(AB, null, null);
+
+        assertEquals(initial, duplicate);
+        assertEquals(initial, stale);
+        assertEquals(initial, missing);
+        assertEquals(1, evaluations.get());
+
+        graph.observe(A, NEXT);
+        graph.update(AB, band(AB, A, NEXT), second);
+
+        assertEquals(2, evaluations.get());
+    }
+
+    @Test
+    void oldOwnerObservationCannotRollBackNewOwner() {
+        var graph = square(Coverage.COMPLETE);
+        graph.observe(A, NEW_OWNER);
+        graph.observe(A, NEXT);
+
+        assertEquals(Status.STALE, graph.component(A).status());
+    }
+
+    private static RedstoneSetGraph graph(Coverage coverage) {
+        return new RedstoneSetGraph(new BorderBandIndex(DIMENSION, -64, 320, registry(coverage, bands -> {
+            var dependencies = cross(bands.boundary());
+            var state = bands.stateAt(dependencies.getFirst().path().getLast().position());
+            return switch (state) {
+                case "test:link" -> dependencies;
+                case "test:unknown" -> throw bands.unsupported();
+                default -> List.of();
+            };
+        })));
+    }
+
+    private static RedstoneSetGraph square(Coverage coverage) {
+        var graph = graph(coverage);
+        var borders = SQUARE.stream().flatMap(chunk -> Boundary.around(chunk).stream()).distinct().toList();
+        borders.forEach(border -> {
+            graph.observe(border.first(), FIRST);
+            graph.observe(border.second(), FIRST);
+        });
+        borders.forEach(border -> publish(graph, border, FIRST, FIRST, Set.of(AB, BC, CD, DA)));
+        return graph;
+    }
+
+    private static void replace(RedstoneSetGraph graph, Chunk chunk, Revision revision, Set<Boundary> links) {
+        graph.observe(chunk, revision);
+        Boundary.around(chunk).forEach(boundary -> publish(graph, boundary,
+                boundary.first().equals(chunk) ? revision : FIRST,
+                boundary.second().equals(chunk) ? revision : FIRST, links));
+    }
+
+    private static void publish(RedstoneSetGraph graph, Boundary boundary, Revision first, Revision second,
+                                Set<Boundary> links) {
+        var cell = cross(boundary).getFirst().path().getLast().position();
+        var band = new Summary(DIMENSION, boundary, boundary.first(), first, ID, -64, 320,
+                links.contains(boundary) ? Map.of(cell, "test:link") : Map.of());
+        graph.update(boundary, band, band(boundary, boundary.second(), second));
+    }
+}
