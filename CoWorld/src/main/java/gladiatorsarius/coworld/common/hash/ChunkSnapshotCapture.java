@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-/** Assembles one format-1 chunk root. No production tick or sync flow calls this yet. */
+/** Assembles one format-1 chunk root; {@link NativeTailCapture} supplies the opt-in native tail entry point. */
 public final class ChunkSnapshotCapture {
 	private ChunkSnapshotCapture() {
 	}

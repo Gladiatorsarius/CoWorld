@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common;
 
+import gladiatorsarius.coworld.common.hash.NativeTailCapture;
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -25,6 +26,7 @@ public class CoWorldCommon implements ModInitializer {
 			SyncPackets.SyncCacheStatus.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncAdmissionResult.TYPE,
 			SyncPackets.SyncAdmissionResult.CODEC);
+		NativeTailCapture.register();
 		CoWorldLog.info("Common loading");
 	}
 
