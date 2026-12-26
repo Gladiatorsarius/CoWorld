@@ -9,6 +9,7 @@ import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import io.netty.buffer.Unpooled;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -17,6 +18,7 @@ import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ThreadedLevelLightEngine;
 import net.minecraft.util.Mth;
@@ -40,6 +42,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /** Test-only fixture. No production caller or injected hook is shipped on the feature branch. */
 public final class NativeTerrainWitness implements ModInitializer {
@@ -49,9 +52,11 @@ public final class NativeTerrainWitness implements ModInitializer {
 	private static long readyAt = Long.MAX_VALUE;
 	private static BlockPos first;
 	private static BlockPos second;
+	private static BlockPos resizeMarker;
 	private static LevelChunk faultTarget;
 	private static Runnable faultCheck;
 	private static int reads;
+	private static int failThroughRead;
 
 	@Override
 	public void onInitialize() {
@@ -67,6 +72,7 @@ public final class NativeTerrainWitness implements ModInitializer {
 		int z = Math.floorDiv(center.getZ(), 16) * 16;
 		first = new BlockPos(x + 6, center.getY(), z + 7);
 		second = new BlockPos(x + 8, center.getY(), z + 9);
+		resizeMarker = new BlockPos(x + 6, 200, z + 7);
 		test.getLevel().setChunkForced(Math.floorDiv(x, 16), Math.floorDiv(z, 16), true);
 		active = test;
 	}
@@ -75,7 +81,8 @@ public final class NativeTerrainWitness implements ModInitializer {
 		if (active == null || level != active.getLevel() || readyAt != Long.MAX_VALUE) return;
 		if (level.getChunkSource().getChunkNow(Math.floorDiv(first.getX(), 16), Math.floorDiv(first.getZ(), 16)) == null) return;
 		level.setBlock(first, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
-		level.setBlock(second, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+		level.setBlock(second, Blocks.ANDESITE.defaultBlockState(), Block.UPDATE_CLIENTS);
+		level.setBlock(resizeMarker, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
 		readyAt = level.getGameTime() + 16; // Let the fixture's two placements settle before the held tail.
 	}
 
@@ -107,9 +114,8 @@ public final class NativeTerrainWitness implements ModInitializer {
 	}
 
 	public static void beforeReadback(LevelChunk target) {
-		if (target != faultTarget || ++reads != 2) return;
-		faultTarget = null;
-		faultCheck.run();
+		if (target != faultTarget || ++reads < 2 || reads > failThroughRead) return;
+		if (reads == 2) faultCheck.run();
 		throw new IllegalStateException(FAULT);
 	}
 
@@ -135,14 +141,14 @@ public final class NativeTerrainWitness implements ModInitializer {
 		var otherBiome = originalBiome == desert ? registry.getOrThrow(Biomes.PLAINS) : desert;
 		var stone = Blocks.STONE.defaultBlockState();
 		var andesite = Blocks.ANDESITE.defaultBlockState();
-		require(level.getBlockState(first) == stone && level.getBlockState(second) == stone, "fixture marker state differs");
+		require(level.getBlockState(first) == stone && level.getBlockState(second) == andesite, "fixture marker state differs");
 		byte[] source = capture(level, chunk, tick, entities, partitions);
 		var wanted = SnapshotAdapter.decodeRoot(source, LIMITS, dimension, pos);
 		var light = wanted.getCompound("extra").orElseThrow().getList("light").orElseThrow();
 		require(!light.isEmpty(), "fixture does not have published light to verify");
 
 		setBlock(chunk, first, andesite);
-		setBlock(chunk, second, andesite);
+		setBlock(chunk, second, stone);
 		var oldBiomes = biomeSection.getBiomes();
 		int qx = QuartPos.fromBlock(pos.getMinBlockX()), qy = QuartPos.fromBlock(chunk.getMinY()), qz = QuartPos.fromBlock(pos.getMinBlockZ());
 		biomeSection.fillBiomesFromNoise((x, y, z) -> x == qx + 1 && y == qy + 2 && z == qz + 3
@@ -152,6 +158,9 @@ public final class NativeTerrainWitness implements ModInitializer {
 		wrongMap.set(mapCell, wrongMap.get(mapCell) == 0 ? 1 : wrongMap.get(mapCell) - 1);
 		chunk.setHeightmap(Heightmap.Types.WORLD_SURFACE, wrongMap.getRaw());
 		chunk.tryMarkSaved();
+		var changedBlockSection = chunk.getSection(chunk.getSectionIndex(first.getY()));
+		byte[] disturbedBlockWire = nativeBytes(changedBlockSection.getStates()::write);
+		byte[] disturbedBiomeWire = nativeBytes(biomeSection.getBiomes()::write);
 		byte[] disturbed = capture(level, chunk, tick, entities, partitions);
 		require(!Arrays.equals(source, disturbed) && !chunk.isUnsaved(), "fixture failed to disturb clean terrain");
 
@@ -161,6 +170,16 @@ public final class NativeTerrainWitness implements ModInitializer {
 		lightBytes[0] ^= 1;
 		lightRow.putByteArray("data", lightBytes);
 		reject(() -> install(level, chunk, unit, scope, boundary, 7, badLight, entities, partitions), "outside supported fields");
+		var palette = chunk.getSection(chunk.getSectionIndex(resizeMarker.getY())).getStates();
+		require(!palette.maybeHas(state -> state == andesite), "resize fixture unexpectedly contains andesite");
+		var resizeSource = wanted.copy();
+		int resizeIndex = (resizeMarker.getY() - chunk.getMinY()) * 256 + (resizeMarker.getZ() & 15) * 16 + (resizeMarker.getX() & 15);
+		resizeSource.getList("blocks").orElseThrow().getCompound(resizeIndex).orElseThrow().putString("state", "minecraft:andesite");
+		reject(() -> install(level, chunk, unit, scope, boundary, 7, resizeSource, entities, partitions), "would grow the palette");
+		require(!palette.maybeHas(state -> state == andesite) && level.getBlockState(resizeMarker) == stone,
+			"refusing palette growth changed the native palette");
+		var wrongScope = new ChunkCatchUp.Scope(scope.baselineId(), dimension, new net.minecraft.world.level.ChunkPos(pos.x() + 1, pos.z()), 7);
+		reject(() -> install(level, chunk, unit, wrongScope, boundary, 7, wanted, entities, partitions), "exact singleton unit");
 		var badBiome = wanted.copy();
 		badBiome.getCompound("extra").orElseThrow().getList("biomes").orElseThrow().getCompound(0).orElseThrow()
 			.putIntArray("data", new int[63]);
@@ -169,13 +188,12 @@ public final class NativeTerrainWitness implements ModInitializer {
 		byte[] refused = capture(level, chunk, tick, entities, partitions);
 		require(Arrays.equals(disturbed, refused) && !chunk.isUnsaved(), "a preflight refusal wrote state");
 
-		faultTarget = chunk;
-		reads = 0;
-		faultCheck = () -> {
-			require(level.getBlockState(first) == stone && level.getBlockState(second) == stone, "fault did not follow both block writes");
+		Runnable sawAllWrites = () -> {
+			require(level.getBlockState(first) == stone && level.getBlockState(second) == andesite, "fault did not follow both block writes");
 			require(biomeSection.getNoiseBiome(1, 2, 3) == originalBiome, "fault did not follow the biome write");
 			require(Arrays.equals(mapWords, nativeMap.getRawData()) && !chunk.isUnsaved(), "fault did not follow clean heightmap write");
 		};
+		armFault(chunk, sawAllWrites, 2);
 		try {
 			install(level, chunk, unit, scope, boundary, 7, wanted, entities, partitions);
 			throw new AssertionError("late native failure did not fire");
@@ -187,13 +205,27 @@ public final class NativeTerrainWitness implements ModInitializer {
 		}
 		byte[] rolledBack = capture(level, chunk, tick, entities, partitions);
 		require(Arrays.equals(disturbed, rolledBack) && !chunk.isUnsaved(), "rollback did not recover the whole clean root");
-		require(level.getBlockState(first) == andesite && level.getBlockState(second) == andesite
+		require(Arrays.equals(disturbedBlockWire, nativeBytes(changedBlockSection.getStates()::write))
+			&& Arrays.equals(disturbedBiomeWire, nativeBytes(biomeSection.getBiomes()::write)), "rollback changed a native palette encoding");
+		require(level.getBlockState(first) == andesite && level.getBlockState(second) == stone
 			&& biomeSection.getNoiseBiome(1, 2, 3) == otherBiome && Arrays.equals(nativeMap.getRawData(), wrongMap.getRaw()),
 			"independent native rollback reads differ");
+		armFault(chunk, sawAllWrites, 3);
+		try {
+			install(level, chunk, unit, scope, boundary, 7, wanted, entities, partitions);
+			throw new AssertionError("rollback readback failure was ignored");
+		} catch (ResidentChunkTerrainInstall.RecoveryRequired recovery) {
+			require(reads == 3 && recovery.getCause().getSuppressed().length == 1, "rollback readback failure not recorded");
+		} finally {
+			faultTarget = null;
+			faultCheck = null;
+		}
+		require(Arrays.equals(disturbed, capture(level, chunk, tick, entities, partitions)) && !chunk.isUnsaved(),
+			"fixture could not independently confirm restoration after an unverified rollback");
 		require(install(level, chunk, unit, scope, boundary, 7, wanted, entities, partitions), "retry did not install");
 		byte[] committed = capture(level, chunk, tick, entities, partitions);
 		require(Arrays.equals(source, committed) && !chunk.isUnsaved(), "retry did not reproduce the original clean root");
-		require(level.getBlockState(first) == stone && level.getBlockState(second) == stone
+		require(level.getBlockState(first) == stone && level.getBlockState(second) == andesite
 			&& biomeSection.getNoiseBiome(1, 2, 3) == originalBiome && Arrays.equals(nativeMap.getRawData(), mapWords),
 			"independent native success reads differ");
 		require(Arrays.equals(sections, chunk.getSections()) && !install(level, chunk, unit, scope, boundary, 7, wanted,
@@ -203,6 +235,13 @@ public final class NativeTerrainWitness implements ModInitializer {
 		write("refused", refused);
 		write("rolled-back", rolledBack);
 		write("committed", committed);
+	}
+
+	private static void armFault(LevelChunk chunk, Runnable check, int throughRead) {
+		faultTarget = chunk;
+		reads = 0;
+		failThroughRead = throughRead;
+		faultCheck = check;
 	}
 
 	private static byte[] capture(ServerLevel level, LevelChunk chunk, long tick, List<? extends Entity> entities,
@@ -237,6 +276,18 @@ public final class NativeTerrainWitness implements ModInitializer {
 		} catch (InterruptedException interrupted) {
 			Thread.currentThread().interrupt();
 			throw new IllegalStateException(interrupted);
+		}
+	}
+
+	private static byte[] nativeBytes(Consumer<FriendlyByteBuf> writer) {
+		var buffer = new FriendlyByteBuf(Unpooled.buffer());
+		try {
+			writer.accept(buffer);
+			var bytes = new byte[buffer.readableBytes()];
+			buffer.readBytes(bytes);
+			return bytes;
+		} finally {
+			buffer.release();
 		}
 	}
 
