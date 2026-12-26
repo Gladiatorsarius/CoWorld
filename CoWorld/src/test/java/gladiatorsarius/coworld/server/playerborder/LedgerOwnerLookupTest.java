@@ -90,11 +90,11 @@ class LedgerOwnerLookupTest {
     void predictionUsesCommittedBorderInsteadOfReservation() {
         var position = new Position(OVERWORLD, 0.5, 32);
         var offer = ledger.offer(UNIT, SERVER, FIRST_SESSION, 10).orElseThrow();
-        var predictedBefore = CrossingPredictor.destination(position, -1, 1, SERVER, lookup);
+        var predictedBefore = CrossingPredictor.destination(position, -1, 0, 1, SERVER, lookup);
 
         var stopped = stop(offer, 10);
         ledger.destinationInstalled(offer, FIRST_SESSION, stopped, 10).orElseThrow();
-        var predictedAfter = CrossingPredictor.destination(position, -1, 1, SERVER, lookup);
+        var predictedAfter = CrossingPredictor.destination(position, -1, 0, 1, SERVER, lookup);
 
         assertNull(predictedBefore);
         assertEquals(FIRST_SESSION, predictedAfter);
