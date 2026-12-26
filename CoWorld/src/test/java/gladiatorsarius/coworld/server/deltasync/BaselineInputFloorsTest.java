@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import static gladiatorsarius.coworld.common.cyclesync.BaselineInputFloors.*;
 import static gladiatorsarius.coworld.common.cyclesync.CompletedCycles.*;
 import static org.junit.jupiter.api.Assertions.*;
 
