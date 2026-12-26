@@ -105,19 +105,30 @@ public final class InputSnapshotCodec<T, P> {
 	 * decoding does not authorize installation, acknowledgement, retirement, rebinding, or replay.
 	 */
 	public Decoded<T, P> decode(byte[] bytes, InputWatermark<T> expectedFloor) throws IOException {
+		return decode(bytes, expectedFloor, false);
+	}
+
+	Decoded<T, P> decodeExact(byte[] bytes, InputWatermark<T> expected) throws IOException {
+		return decode(bytes, expected, true);
+	}
+
+	private Decoded<T, P> decode(byte[] bytes, InputWatermark<T> expectedWatermark, boolean exact) throws IOException {
 		if (bytes.length < FIXED_BYTES || bytes.length > limits.totalBytes()) {
 			throw new IOException("invalid input snapshot size");
 		}
 		var in = new DataInputStream(new ByteArrayInputStream(bytes));
 		if (in.readInt() != VERSION) throw new IOException("unsupported input snapshot version");
-		var expected = expectedFloor.scope();
+		var expected = expectedWatermark.scope();
 		UUID session = readUuid(in);
 		long generation = in.readLong();
 		long applied = in.readLong();
 		if (!expected.ownerSession().equals(session) || expected.generation() != generation) {
 			throw new IOException("wrong input snapshot session or generation");
 		}
-		if (applied < expectedFloor.lastAppliedSequence() || applied > limits.appliedCount()) {
+		if (exact && applied != expectedWatermark.lastAppliedSequence()) {
+			throw new IOException("input snapshot watermark does not match the completed boundary");
+		}
+		if (applied < expectedWatermark.lastAppliedSequence() || applied > limits.appliedCount()) {
 			throw new IOException("input snapshot watermark outside limits or below floor");
 		}
 		T target = readValue(in, targetCodec);
