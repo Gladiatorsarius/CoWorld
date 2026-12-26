@@ -2,13 +2,11 @@ package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.Holder;
-import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.StringTag;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.chunk.DataLayer;
@@ -16,8 +14,6 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.level.lighting.LayerLightEventListener;
-import net.minecraft.world.level.lighting.LevelLightEngine;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -58,7 +54,7 @@ public final class ExtraCapture {
 			chunk.isLightCorrect(), (long) subTickCount.get(chunk.getLevel()));
 		BlockEventCapture.capture(chunk.getLevel(), chunk.getPos(), writer);
 		captureBiomes(chunk, writer);
-		captureLight(chunk, writer);
+		ResidentChunkLightBoundary.capturePublishedLayers(chunk.getLevel().getLightEngine(), chunk.getPos(), writer);
 		captureHeightmaps(chunk, writer);
 		writer.end();
 	}
@@ -190,23 +186,6 @@ public final class ExtraCapture {
 				}
 			}
 		}
-	}
-
-	private static void captureLight(LevelChunk chunk, CanonicalWriter writer) {
-		LevelLightEngine engine = chunk.getLevel().getLightEngine();
-		LayerLightEventListener block = engine.getLayerListener(net.minecraft.world.level.LightLayer.BLOCK);
-		LayerLightEventListener sky = engine.getLayerListener(net.minecraft.world.level.LightLayer.SKY);
-		ChunkPos pos = chunk.getPos();
-		writer.beginList("light");
-		int maxSection = engine.getMaxLightSection();
-		for (int sectionY = engine.getMinLightSection(); sectionY < maxSection; sectionY++) {
-			SectionPos section = SectionPos.of(pos, sectionY);
-			DataLayer blockLayer = block.getDataLayerData(section);
-			if (blockLayer != null) writeLightLayer(writer, sectionY * 16, "block", blockLayer);
-			DataLayer skyLayer = sky.getDataLayerData(section);
-			if (skyLayer != null) writeLightLayer(writer, sectionY * 16, "sky", skyLayer);
-		}
-		writer.end();
 	}
 
 	private static void captureHeightmaps(LevelChunk chunk, CanonicalWriter writer) {

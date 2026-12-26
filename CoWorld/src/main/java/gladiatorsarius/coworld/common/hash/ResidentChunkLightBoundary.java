@@ -36,7 +36,10 @@ public final class ResidentChunkLightBoundary {
 	/**
 	 * The caller owns the true completed tail, current attempt, matching terrain, and an exclusive destination light
 	 * boundary. In particular there must be no relevant dispatcher or border work that can arrive before install
-	 * finishes. This checks native storage, not dispatcher quiescence. No layer is queued or propagated by this call.
+	 * finishes. This checks native storage, not dispatcher quiescence: the exclusion must also cover reconciliation of
+	 * the shared light storage queues for other columns, because that removes queued entries without holding the
+	 * storage monitor and can hide a queued target row from the check. Queued rows nothing is reconciling are
+	 * supported. No layer is queued or propagated by this call.
 	 */
 	public static void restoreFlagAtPausedTickTail(ServerLevel level, LevelChunk target, SnapshotEnvelopeBatch batch) {
 		var pos = target.getPos();
@@ -73,6 +76,27 @@ public final class ResidentChunkLightBoundary {
 		}
 	}
 
+	/**
+	 * Writes only the currently published native rows; a queued target row invalidates the whole root. The queued-row
+	 * and publication checks are point-in-time guards, so the caller must exclude overlapping reconciliation of the
+	 * shared light storage queues.
+	 */
+	static void capturePublishedLayers(LevelLightEngine engine, ChunkPos pos, CanonicalWriter writer) {
+		var views = publication(engine);
+		writer.beginList("light");
+		int maxSection = engine.getMaxLightSection();
+		for (int y = engine.getMinLightSection(); y < maxSection; y++) {
+			long key = SectionPos.of(pos, y).asLong();
+			for (var view : views) {
+				DataLayer live = publishedLayer(view, key);
+				if (live != null) ExtraCapture.writeLightLayer(writer, y * 16,
+					view.light() == LightLayer.BLOCK ? "block" : "sky", live);
+			}
+		}
+		requireCurrentPublication(views);
+		writer.end();
+	}
+
 	static void requirePublishedLayers(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers) {
 		requirePublishedLayers(engine, pos, layers, publication(engine));
 	}
@@ -83,9 +107,8 @@ public final class ResidentChunkLightBoundary {
 		for (int y = engine.getMinLightSection(); y < engine.getMaxLightSection(); y++) {
 			long key = SectionPos.of(pos, y).asLong();
 			for (var view : views) {
-				if (view.queued().containsKey(key)) throw new IllegalStateException("native target light still has queued layers");
 				var expected = i < layers.size() ? layers.get(i) : null;
-				DataLayer live = view.published().getLayer(key);
+				DataLayer live = publishedLayer(view, key);
 				if (expected == null || expected.light() != view.light() || expected.sectionY() != y) {
 					if (live != null) throw new IllegalStateException("published native light inventory differs from snapshot");
 					continue;
@@ -97,6 +120,15 @@ public final class ResidentChunkLightBoundary {
 			}
 		}
 		if (i != layers.size()) throw new IllegalStateException("published native light inventory differs from snapshot");
+		requireCurrentPublication(views);
+	}
+
+	private static DataLayer publishedLayer(View view, long key) {
+		if (view.queued().containsKey(key)) throw new IllegalStateException("native target light still has queued layers");
+		return view.published().getLayer(key);
+	}
+
+	private static void requireCurrentPublication(List<View> views) {
 		for (var view : views) {
 			if (access.visible().get(view.storage()) != view.published()) throw new IllegalStateException("native light publication changed during verification");
 		}
