@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-26)
 
 ## Corpus Check
-- 241 files · ~141,822 words
+- 241 files · ~141,840 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0de755f3`
+- Built from commit: `ac2bc0a9`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -586,7 +586,7 @@ Nodes (4): Publication, ACTIVE, COMMITTING, RETIRED
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `CanonicalWriter` connect `CanonicalWriter` to `org.junit.jupiter.api.Test`, `ExtraCapture`, `RngCaptureTest`, `net.minecraft.core.BlockPos`, `Limits`, `set`, `.putInt`, `ResidentChunkLightBoundary.java`, `CompoundFrame`, `BlockEventCapture`, `ScheduledTickCapture`, `.end`?**
-  _High betweenness centrality (0.029) - this node is a cross-community bridge._
+  _High betweenness centrality (0.028) - this node is a cross-community bridge._
 - **Are the 30 inferred relationships involving `CanonicalWriter` (e.g. with `.canonical()` and `.applyNextAtPausedTickTail()`) actually correct?**
   _`CanonicalWriter` has 30 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `IGNORED`, `FENCED_BEFORE_ARM`, `NEEDS_NATIVE` to the rest of the system?**
@@ -598,4 +598,4 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `TransferUnit` be split into smaller, more focused modules?**
   _Cohesion score 0.13333333333333333 - nodes in this community are weakly interconnected._
 - **Why does `Initial sync` connect `Initial sync` to `coremodel.md`?**
-  _High betweenness centrality (0.023) - this node is a cross-community bridge._
+  _High betweenness centrality (0.022) - this node is a cross-community bridge._
