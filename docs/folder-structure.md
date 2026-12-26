@@ -51,6 +51,7 @@ common/
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ResidentChunkBiomeRestore.java # native biome quart cells of a paused resident singleton
 │   ├── ResidentChunkBlockRestore.java # one supported native block slot in a paused resident singleton
+│   ├── ResidentChunkDeltaBinding.java # keep the exact resident payload admitted by each receipt
 │   ├── ResidentChunkDeltaInstall.java # replay one admitted native block result and acknowledge after verification
 │   ├── ResidentChunkSnapshotInstall.java # verify/install a restricted resident baseline before receiver publication
 │   ├── ResidentChunkLightBoundary.java # exact published native layers before restoring the light flag
