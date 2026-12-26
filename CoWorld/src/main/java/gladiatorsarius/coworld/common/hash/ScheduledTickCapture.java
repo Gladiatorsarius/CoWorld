@@ -21,8 +21,10 @@ import net.minecraft.world.ticks.ScheduledTick;
 import net.minecraft.world.ticks.TickPriority;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Queue;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -34,6 +36,7 @@ public final class ScheduledTickCapture {
 
 	private static FieldAccessor tickQueue;
 	private static FieldAccessor pendingTicks;
+	private static FieldAccessor ticksPerPosition;
 	private static volatile boolean verified;
 
 	private ScheduledTickCapture() {
@@ -43,6 +46,7 @@ public final class ScheduledTickCapture {
 		if (verified) return;
 		tickQueue = AdapterAccessor.field(SITE, LevelChunkTicks.class, "tickQueue", Queue.class);
 		pendingTicks = AdapterAccessor.field(SITE, LevelChunkTicks.class, "pendingTicks", List.class);
+		ticksPerPosition = AdapterAccessor.field(SITE, LevelChunkTicks.class, "ticksPerPosition", Set.class);
 		verified = true;
 	}
 
@@ -114,6 +118,22 @@ public final class ScheduledTickCapture {
 		var pending = (List<?>) pendingTicks.get(container);
 		if (pending != null && !pending.isEmpty()) {
 			throw new IllegalStateException("native scheduled queue has packed ticks not yet unpacked");
+		}
+	}
+
+	private record TickIdentity(BlockPos position, Object target) {}
+
+	/** Resident, unpacked queues need a one-to-one match between active rows and the native dedup index. */
+	static <T> void requireDedupIndex(LevelChunkTicks<T> container, List<ScheduledTick<T>> rows) {
+		ensureVerified();
+		if (((Set<?>) ticksPerPosition.get(container)).size() != rows.size()) {
+			throw new IllegalStateException("native scheduled dedup index size does not match active queue");
+		}
+		var keys = new HashSet<TickIdentity>();
+		for (var tick : rows) {
+			if (!keys.add(new TickIdentity(tick.pos(), tick.type())) || !container.hasScheduledTick(tick.pos(), tick.type())) {
+				throw new IllegalStateException("native scheduled dedup index does not match active queue");
+			}
 		}
 	}
 
