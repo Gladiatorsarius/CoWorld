@@ -86,6 +86,15 @@ public final class SnapshotEnvelopeBatch {
 			envelope.root().getCompound("extra").orElseThrow().getList("block_events").orElseThrow().copy());
 	}
 
+	record LightRows(long completedTick, boolean correct, ListTag layers) {}
+
+	LightRows copyLightRows(ChunkPos position) {
+		var envelope = envelopes.get(position);
+		var extra = envelope.root().getCompound("extra").orElseThrow();
+		return new LightRows(envelope.completedTick(), extra.getBoolean("light_correct").orElseThrow(),
+			extra.getList("light").orElseThrow().copy());
+	}
+
 	record BiomeRows(long completedTick, ListTag biomes) {}
 
 	BiomeRows copyBiomeRows(ChunkPos position) {

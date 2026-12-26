@@ -101,6 +101,7 @@ public final class SnapshotAdapter {
 			GoalCoverage.verify(manifest);
 			RngCapture.verify();
 			ExtraCapture.verify();
+			ResidentChunkLightBoundary.verify();
 			BlockEventCapture.verify();
 			ScheduledTickCapture.verify();
 			NativeScheduledTickBoundary.verify();

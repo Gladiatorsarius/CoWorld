@@ -1,6 +1,9 @@
 package gladiatorsarius.coworld.common.hash;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.LightLayer;
@@ -10,9 +13,12 @@ import net.minecraft.world.level.chunk.LightChunkGetter;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -36,6 +42,38 @@ class ChunkLightRestoreTest {
 		assertThrows(IllegalArgumentException.class, () -> ChunkLightRestore.stage(
 			rows(row(y, "sky", new byte[DataLayer.SIZE])), engine));
 		assertFalse(engine.hasLightWork());
+	}
+
+	@Test
+	void refusesQueuedDataThatMatchesTheSnapshotButIsNotPublished() {
+		var engine = new LevelLightEngine(new LightChunkGetter() {
+			@Override
+			public LightChunk getChunkForLighting(int x, int z) {
+				throw new AssertionError("light publication verification consulted a live chunk");
+			}
+
+			@Override
+			public EmptyBlockGetter getLevel() {
+				return EmptyBlockGetter.INSTANCE;
+			}
+		}, true, false);
+		var chunk = new ChunkPos(-2, 3);
+		int y = engine.getMinLightSection();
+		var section = SectionPos.of(chunk, y);
+		var point = new BlockPos(chunk.getMinBlockX() + 5, y * 16 + 7, chunk.getMinBlockZ() + 12);
+		var queued = new DataLayer();
+		queued.set(5, 7, 12, 13);
+		engine.queueSectionData(LightLayer.BLOCK, section, queued);
+		var block = engine.getLayerListener(LightLayer.BLOCK);
+		assertSame(queued, block.getDataLayerData(section));
+		assertEquals(0, block.getLightValue(point));
+		var staged = ChunkLightRestore.stage(rows(row(y * 16, "block", queued.getData())), engine);
+		assertEquals("native target light still has queued layers", assertThrows(IllegalStateException.class,
+			() -> ResidentChunkLightBoundary.requirePublishedLayers(engine, chunk, staged)).getMessage());
+		ResidentChunkLightBoundary.requirePublishedLayers(engine, new ChunkPos(-1, 3), List.of());
+		engine.queueSectionData(LightLayer.BLOCK, section, null);
+		assertEquals("published native light inventory differs from snapshot", assertThrows(IllegalStateException.class,
+			() -> ResidentChunkLightBoundary.requirePublishedLayers(engine, chunk, staged)).getMessage());
 	}
 
 	@Test
