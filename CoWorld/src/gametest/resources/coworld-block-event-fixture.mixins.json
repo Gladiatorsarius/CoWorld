@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "compatibilityLevel": "JAVA_25",
+  "package": "gladiatorsarius.coworld.validation.mixin",
+  "mixins": ["BlockEventQueueProbe", "BlockEventQueueAccess", "BlockEntitySaveFault"],
+  "injectors": {"defaultRequire": 1}
+}
