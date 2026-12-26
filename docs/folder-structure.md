@@ -58,6 +58,7 @@ common/
 │   ├── ResidentChunkSourceOutputStaging.java # return one valid resident output only after its own driver call succeeds
 │   ├── ResidentChunkSourceTrack.java  # restricted full-capture proof for one source slot
 │   ├── ResidentOutputCycleFacts.java  # validate one accepted output as candidate cycle facts
+│   ├── FixedChunkCycleFacts.java     # collect candidate frontiers for a fixed active chunk-only scope
 │   ├── ResidentChunkLightBoundary.java # exact published native layers before restoring the light flag
 │   ├── ResidentChunkMetadataRestore.java # packed heightmaps and inhabited time of a paused resident singleton
 │   ├── NativeScheduledQueueRestore.java # replace two native registered queues on a paused singleton
