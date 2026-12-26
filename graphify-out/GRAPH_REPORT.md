@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-26)
 
 ## Corpus Check
-- 257 files · ~150,055 words
+- 257 files · ~150,122 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `c27a8668`
+- Built from commit: `d07fe011`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -623,16 +623,16 @@ Nodes (4): Coverage, COMPLETE, PARTIAL, UNBOUNDED
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `SyncManifest` connect `SyncManifest` to `SyncAttempt`, `net.minecraft.network.FriendlyByteBuf`, `CoWorldPackets`, `SyncAttemptTest`, `ClientSyncBridge`, `SyncPackets.java`, `.reason`, `SyncFilePart`, `.rejects`, `.roots`, `ServerSyncCoordinator`, `ExecutionSource`, `ClientSyncReceiver`, `net.minecraft.resources.Identifier`, `ClientSyncBridgeTest`, `CachePins`, `ServerSyncCoordinator.java`, `uuid`?**
-  _High betweenness centrality (0.028) - this node is a cross-community bridge._
+  _High betweenness centrality (0.029) - this node is a cross-community bridge._
 - **Are the 30 inferred relationships involving `CanonicalWriter` (e.g. with `.canonical()` and `.applyNextAtPausedTickTail()`) actually correct?**
   _`CanonicalWriter` has 30 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `INT`, `LONG`, `POSITION` to the rest of the system?**
   _61 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `org.junit.jupiter.api.Test` be split into smaller, more focused modules?**
   _Cohesion score 0.074034902168165 - nodes in this community are weakly interconnected._
-- **Why does `Snapshot adapter` connect `Snapshot adapter` to `coremodel.md`, `CoWorldServer`, `net.minecraft.world.level.ChunkPos`, `.configuringEitherModuleSetsTheSharedDebugSwitch`, `SnapshotEntityGraph`?**
+- **Why does `CacheDeclaration` connect `.rejects` to `net.minecraft.network.FriendlyByteBuf`, `CoWorldServer.java`, `CoWorldPackets`, `ClientSyncBridge`, `SyncPackets.java`, `HelloTest`, `Handshake`, `Technical Plan (Architecture)`?**
   _High betweenness centrality (0.026) - this node is a cross-community bridge._
 - **Should `TransferUnit` be split into smaller, more focused modules?**
   _Cohesion score 0.10782241014799154 - nodes in this community are weakly interconnected._
-- **Why does `CacheDeclaration` connect `.rejects` to `net.minecraft.network.FriendlyByteBuf`, `CoWorldServer.java`, `CoWorldPackets`, `ClientSyncBridge`, `SyncPackets.java`, `HelloTest`, `Handshake`, `Technical Plan (Architecture)`?**
+- **Why does `Snapshot adapter` connect `Snapshot adapter` to `coremodel.md`, `CoWorldServer`, `net.minecraft.world.level.ChunkPos`, `.configuringEitherModuleSetsTheSharedDebugSwitch`, `SnapshotEntityGraph`?**
   _High betweenness centrality (0.026) - this node is a cross-community bridge._
