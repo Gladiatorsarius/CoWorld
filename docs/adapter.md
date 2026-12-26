@@ -143,6 +143,24 @@ Rules for every site:
 
 This event is a native `ServerLevel.tick` boundary, not independent proof that an unfrozen simulation tick advanced. The caller must still ensure the correct attempt, independently complete entity and RNG inputs, and exclude relevant dispatcher and border work. The source light read can decline during shared reconciliation and publication even if the worker is processing a different column. The hook does not establish ownership, pause, or atomic snapshot/delta start. No production caller arms a request yet. The low-level `ChunkSnapshotCapture` still requires its direct caller to supply the real tail and the other invariants.
 
+## Native scheduler and dispatcher eligibility
+
+`NativeSchedulerEligibility.inspect` reads the pinned 26.3 scheduled-dispatch conditions for an exact resident `LevelChunk` on its server thread. The non-loading resident lookup updates the native profiler counter and can update the native chunk lookup cache, but it does not write simulation state. The observation uses the level's normal-tick and non-debug checks and the same `ServerLevel.isPositionTickingWithEntitiesLoaded` predicate passed to both `LevelTicks` instances. This only answers whether that native scheduler currently considers the resident chunk eligible. Due time, each scheduler's own dispatch budget and future eligibility can change the actual outcome. The check runs only on request. It does not check for an empty queue, establish a completed tail or reject work arriving before the next boundary.
+
+There is no supported exclusive scoped pause for this path. In 26.3, `ChunkTaskDispatcher` can pop a keyed batch and submit it to its executor before that batch executes. `hasWork()` checks the dispatcher's queue and priority queue, not the submitted batch. The threaded light engine then buffers native pre/post callbacks without a column key in the buffered entries, and a shared light update runs between those phases. The light publication gate protects storage readback, not callback intake or execution. A column key alone does not establish that lighting or neighbor work cannot reach the target from elsewhere. These paths cannot be certified idle or disjoint by polling the queue, looking at storage, or checking live scheduler eligibility.
+
+Vanilla scheduled dispatch runs against the level's game time. Making the target ineligible for dispatch would still allow new rows to be scheduled and would leave due rows behind as shared game time advanced. It would not stop block events, neighbor updates, entity work, block-entity ticks or per-chunk random, weather and spawning paths, each of which has its own entry point. Until the runtime closes these paths and proves the exact logical continuation, treat native singleton pause eligibility as unsupported: no live hold, no final-stop acknowledgement and no tick grant. Do not drop work to force a quiet tail or use a whole-level freeze to claim a scoped pause.
+
+Manual runtime checks for `inspect` (all are point-in-time observations, not hold tests):
+
+| Fixture condition at inspection | Expected result |
+|---|---|
+| Exact resident chunk on its server thread, normal non-debug level, block-ticking holder and loaded entities | `ELIGIBLE_FOR_SCHEDULED_DISPATCH`, whether or not a row is pending. |
+| Detached, replaced, or wrong-level chunk object on the server thread | `NOT_RESIDENT`, without loading a chunk. |
+| Exact resident chunk on its server thread, but outside native block-ticking range or with entities not yet loaded | `CHUNK_NOT_TICKING_WITH_ENTITIES_LOADED`. |
+| Exact resident chunk on its server thread, debug world or frozen with no step running | `LEVEL_NOT_RUNNING_SCHEDULED_TICKS`. |
+| Inspection from another thread | `WRONG_THREAD`, before looking up the resident chunk. |
+
 ## `random` compound
 
 ### Verified native shape

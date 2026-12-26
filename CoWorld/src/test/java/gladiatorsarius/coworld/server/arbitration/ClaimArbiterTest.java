@@ -1,0 +1,248 @@
+package gladiatorsarius.coworld.server.arbitration;
+
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Claimant;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.HandBackReason;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Owner;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Position;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Proposal;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.State;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.View;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ClaimArbiterTest {
+	private static final Identifier WORLD = Identifier.withDefaultNamespace("overworld");
+	private static final Identifier NETHER = Identifier.withDefaultNamespace("the_nether");
+	private static final ChunkPos CENTER = new ChunkPos(0, 0);
+	private static final ChunkPos EAST = new ChunkPos(1, 0);
+	private static final TransferUnit SINGLE = new TransferUnit(WORLD, Set.of(CENTER));
+	private static final TransferUnit SET = new TransferUnit(WORLD, Set.of(CENTER, EAST));
+	private static final UUID FIRST = new UUID(0, 1);
+	private static final UUID SECOND = new UUID(0, 2);
+	private static final UUID OLD = new UUID(0, 3);
+	private static final State FREE = new State(Owner.REAL_SERVER, false, false);
+	private static final State OCCUPIED = new State(Owner.REAL_SERVER, false, true);
+	private static final State OLD_CLAIM = new State(new Owner(OLD), false, false);
+	private static final State OLD_OCCUPIED = new State(new Owner(OLD), false, true);
+	private static final ClaimArbiter POLICY = new ClaimArbiter(2, 12);
+
+	@Test
+	void ranksBySquaredBlockDistanceNotChunkOrAxisDistance() {
+		var diagonal = claimant(FIRST, FIRST, 11, 11);
+		var axis = claimant(SECOND, SECOND, 12, 8);
+
+		assertEquals(List.of(SECOND, FIRST), ranked(freeView(), diagonal, axis));
+	}
+
+	@Test
+	void breaksAnExactTieByUnsignedUuidHighBitsThenLowBits() {
+		var highSignBit = claimant(FIRST, new UUID(Long.MIN_VALUE, 0), 8, 9);
+		var lowSignBit = claimant(SECOND, new UUID(0, Long.MIN_VALUE), 7, 8);
+		var lowPositive = claimant(OLD, new UUID(0, Long.MAX_VALUE), 9, 8);
+
+		assertEquals(List.of(OLD, SECOND, FIRST), ranked(freeView(), highSignBit, lowSignBit, lowPositive));
+	}
+
+	@Test
+	void closeButUnequalDistancesDoNotUseUuidEvenIfDoubleScoresTie() {
+		var farther = claimant(FIRST, FIRST, Math.nextUp(8.0), 9);
+		var closer = claimant(SECOND, SECOND, 8, 9);
+
+		assertEquals(List.of(SECOND, FIRST), ranked(freeView(), farther, closer));
+	}
+
+	@Test
+	void aLiveReservationFromTheFirstRoundBlocksALaterCloserClaim() {
+		var first = claimant(FIRST, FIRST, 0, 0);
+		var later = claimant(SECOND, SECOND, 8, 8);
+		var reserved = view(SINGLE, Map.of(CENTER, new State(Owner.REAL_SERVER, true, false)), null);
+
+		assertEquals(List.of(FIRST), ranked(freeView(), first));
+		assertEquals(List.of(), ranked(reserved, later));
+	}
+
+	@Test
+	void aCommittedClaimIsNotReleasedByMovementOrAnAbortedReturn() {
+		var oldMoved = view(SINGLE, Map.of(CENTER, OLD_CLAIM), new Position(WORLD, 400, 0));
+
+		assertEquals(List.of(), ranked(oldMoved, claimant(FIRST, FIRST, 8, 8)));
+	}
+
+	@Test
+	void aChunkIsClaimableAgainAfterTheLedgerRecordsHandBack() {
+		var contender = claimant(FIRST, FIRST, 8, 8);
+		var old = view(SINGLE, Map.of(CENTER, OLD_CLAIM), null);
+
+		assertTrue(POLICY.allowsHandBack(WORLD, CENTER, old, HandBackReason.ROUTINE));
+		assertEquals(List.of(), ranked(old, contender));
+		assertEquals(List.of(FIRST), ranked(freeView(), contender));
+	}
+
+	@Test
+	void clippingAnExistingClaimNeverOffersTheFreeFragment() {
+		var mixed = view(SET, Map.of(CENTER, FREE, EAST, OLD_CLAIM), null);
+
+		assertEquals(List.of(), ranked(mixed, claimant(FIRST, FIRST, 8, 8)));
+	}
+
+	@Test
+	void anyReservedMemberBlocksTheCompleteSet() {
+		var reserved = view(SET, Map.of(CENTER, FREE, EAST, new State(Owner.REAL_SERVER, true, false)), null);
+
+		assertEquals(List.of(), ranked(reserved, claimant(FIRST, FIRST, 8, 8)));
+	}
+
+	@Test
+	void offersWholeSetOutsideSquareAndRanksAgainstNearestMember() {
+		var set = view(SET, Map.of(CENTER, FREE, EAST, FREE), null);
+		var nearEast = claimant(FIRST, FIRST, 24, 8);
+		var nearWest = claimant(SECOND, SECOND, -0.25, 8);
+
+		assertEquals(List.of(new Proposal(SET, Owner.REAL_SERVER, FIRST), new Proposal(SET, Owner.REAL_SERVER, SECOND)),
+			POLICY.rank(WORLD, CENTER, set, List.of(nearWest, nearEast)));
+	}
+
+	@Test
+	void refusesSetsOverTheCap() {
+		var set = view(SET, Map.of(CENTER, FREE, EAST, FREE), null);
+
+		assertEquals(List.of(), new ClaimArbiter(1, 12).rank(WORLD, CENTER, set, List.of(claimant(FIRST, FIRST, 8, 8))));
+	}
+
+	@Test
+	void rejectsIncompleteTopologyRatherThanAssumingAnIsolatedChunk() {
+		assertEquals(List.of(), ranked(view(null, Map.of(CENTER, FREE), null), claimant(FIRST, FIRST, 8, 8)));
+	}
+
+	@Test
+	void rejectsMissingCommittedOwnerRatherThanAssumingRealServer() {
+		assertEquals(List.of(), ranked(view(SINGLE, Map.of(), null), claimant(FIRST, FIRST, 8, 8)));
+	}
+
+	@Test
+	void clipsByFloorChunkCoordinatesAndIncludesTheSquareCorner() {
+		var centeredOneChunkNorthWest = new Position(WORLD, -0.01, -0.01);
+		var twoChunksWest = new Position(WORLD, -16.01, 0);
+
+		assertTrue(ClaimArbiter.requests(SINGLE, centeredOneChunkNorthWest, 1));
+		assertFalse(ClaimArbiter.requests(SINGLE, twoChunksWest, 1));
+	}
+
+	@Test
+	void shrinkKeepsAWholeSetWhileItStillTouchesButZeroRequestsNothing() {
+		var player = new Position(WORLD, -0.01, 8);
+
+		assertTrue(ClaimArbiter.requests(SET, player, 1));
+		assertFalse(ClaimArbiter.requests(SET, player, 0));
+	}
+
+	@Test
+	void rejectsCandidatesWithoutLiveSessionRunningDestinationAndVerifiedCatchUp() {
+		var position = new Position(WORLD, 8, 8);
+		var inactive = new Claimant(FIRST, FIRST, position, 1, false, true);
+		var stopped = new Claimant(SECOND, SECOND, position, 1, true, false);
+		var unready = claimant(OLD, OLD, 8, 8);
+		var view = new Fixture(SINGLE, Map.of(CENTER, FREE), null, Set.of(FIRST, SECOND));
+
+		assertEquals(List.of(), ranked(view, inactive, stopped, unready));
+	}
+
+	@Test
+	void rejectsCandidatesInOtherDimensions() {
+		var differentDimension = new Claimant(FIRST, FIRST, new Position(NETHER, 8, 8), 8, true, true);
+
+		assertEquals(List.of(), ranked(freeView(), differentDimension));
+	}
+
+	@Test
+	void occupiedRealServerChunkNeverQualifiesThroughOldPlayerDistance() {
+		var occupied = view(SINGLE, Map.of(CENTER, OCCUPIED), new Position(WORLD, 400, 0));
+
+		assertEquals(List.of(), ranked(occupied, claimant(FIRST, FIRST, 8, 8)));
+	}
+
+	@Test
+	void distanceOfExactlyTwelveKeepsOccupiedOldClaimButThirteenPermitsIt() {
+		var twelve = view(SINGLE, Map.of(CENTER, OLD_OCCUPIED), new Position(WORLD, 12 * 16, 12 * 16));
+		var thirteen = view(SINGLE, Map.of(CENTER, OLD_OCCUPIED), new Position(WORLD, 13 * 16, 12 * 16));
+		var contender = claimant(FIRST, FIRST, 8, 8);
+
+		assertEquals(List.of(), ranked(twelve, contender));
+		assertEquals(List.of(FIRST), ranked(thirteen, contender));
+		assertFalse(POLICY.allowsHandBack(WORLD, CENTER, twelve, HandBackReason.ROUTINE));
+		assertTrue(POLICY.allowsHandBack(WORLD, CENTER, thirteen, HandBackReason.ROUTINE));
+	}
+
+	@Test
+	void oldOwnerInAnotherDimensionDoesNotProveDistanceRelease() {
+		var occupied = view(SINGLE, Map.of(CENTER, OLD_OCCUPIED), new Position(NETHER, 400, 0));
+
+		assertEquals(List.of(), ranked(occupied, claimant(FIRST, FIRST, 8, 8)));
+	}
+
+	@Test
+	void distanceMustReleaseEveryOccupiedMemberOfTheSet() {
+		var occupied = view(SET, Map.of(CENTER, OLD_OCCUPIED, EAST, OLD_OCCUPIED), new Position(WORLD, 13 * 16, 0));
+
+		assertEquals(List.of(), ranked(occupied, claimant(FIRST, FIRST, 8, 8)));
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = HandBackReason.class, names = "ROUTINE", mode = EnumSource.Mode.EXCLUDE)
+	void requiredHandBackBypassesVanillaOccupancy(HandBackReason reason) {
+		var occupied = view(SINGLE, Map.of(CENTER, OLD_OCCUPIED), null);
+
+		assertTrue(POLICY.allowsHandBack(WORLD, CENTER, occupied, reason));
+	}
+
+	@Test
+	void requiredConsolidationIncludesMixedOwnersEvenAboveSubServerCap() {
+		var mixed = view(SET, Map.of(CENTER, OCCUPIED, EAST, OLD_OCCUPIED), null);
+
+		assertTrue(new ClaimArbiter(1, 12).allowsHandBack(WORLD, CENTER, mixed, HandBackReason.CONSOLIDATION));
+		assertFalse(POLICY.allowsHandBack(WORLD, CENTER, mixed, HandBackReason.CLEAN_SHUTDOWN));
+	}
+
+	private static Claimant claimant(UUID session, UUID player, double x, double z) {
+		return new Claimant(session, player, new Position(WORLD, x, z), 1, true, true);
+	}
+
+	private static View freeView() {
+		return view(SINGLE, Map.of(CENTER, FREE), null);
+	}
+
+	private static View view(TransferUnit unit, Map<ChunkPos, State> states, Position oldPosition) {
+		return new Fixture(unit, states, oldPosition, Set.of(FIRST, SECOND, OLD));
+	}
+
+	private static List<UUID> ranked(View view, Claimant... candidates) {
+		return POLICY.rank(WORLD, CENTER, view, List.of(candidates)).stream().map(Proposal::destinationSessionId).toList();
+	}
+
+	private record Fixture(TransferUnit unit, Map<ChunkPos, State> states, Position oldPosition, Set<UUID> ready) implements View {
+		@Override
+		public TransferUnit completeUnit(Identifier dimension, ChunkPos member) { return unit; }
+
+		@Override
+		public State state(Identifier dimension, ChunkPos chunk) { return states.get(chunk); }
+
+		@Override
+		public Position ownerPosition(UUID sessionId) { return oldPosition; }
+
+		@Override
+		public boolean caughtUp(UUID sessionId, TransferUnit unit) { return ready.contains(sessionId); }
+	}
+}
