@@ -14,6 +14,14 @@ common/
 ├── protocol/                           # wire format, one definition for both sides
 │   ├── CoWorldPackets.java             # every packet: handshake, sync, deltas, handover, claims
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
+├── inputsync/                          # outside-input sequencing and replay (delta-sync.md)
+│   ├── InputDelivery.java              # sequenced scoped action and payload
+│   ├── InputFrontierBinding.java       # detached input bookkeeping paired with one completed chunk observation
+│   ├── InputReplayWindow.java          # ordered apply buffer and exact cause deduplication
+│   ├── InputScope.java                 # target, owner session and generation
+│   ├── InputSequencer.java             # target-local assignment and retained unacknowledged actions
+│   ├── InputSnapshotCodec.java         # bounded detached snapshot of scoped input bookkeeping
+│   └── InputWatermark.java             # last applied sequence for one scope
 ├── hash/                               # rejoin.md format 1, adapter.md
 │   ├── AdapterAccessor.java            # narrow startup-verified field/method accessor
 │   ├── AdapterManifest.java            # parsed adapter manifest model
@@ -51,8 +59,14 @@ common/
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ResidentChunkBiomeRestore.java # native biome quart cells of a paused resident singleton
 │   ├── ResidentChunkBlockRestore.java # one supported native block slot in a paused resident singleton
+│   ├── ResidentChunkDeltaBinding.java # keep the exact resident payload admitted by each receipt
 │   ├── ResidentChunkDeltaInstall.java # replay one admitted native block result and acknowledge after verification
 │   ├── ResidentChunkSnapshotInstall.java # verify/install a restricted resident baseline before receiver publication
+│   ├── ResidentChunkSourceDriver.java # pair a resident baseline and tracked tail results within one source attempt
+│   ├── ResidentChunkSourceOutputStaging.java # return one valid resident output only after its own driver call succeeds
+│   ├── ResidentChunkSourceTrack.java  # restricted full-capture proof for one source slot
+│   ├── ResidentOutputCycleFacts.java  # validate one accepted output as candidate cycle facts
+│   ├── FixedChunkCycleFacts.java     # collect candidate frontiers for a fixed active chunk-only scope
 │   ├── ResidentChunkLightBoundary.java # exact published native layers before restoring the light flag
 │   ├── ResidentChunkMetadataRestore.java # packed heightmaps and inhabited time of a paused resident singleton
 │   ├── NativeScheduledQueueRestore.java # replace two native registered queues on a paused singleton
@@ -68,6 +82,9 @@ common/
 │   ├── SnapshotArmorStandRestore.java # native unregistered standalone armor-stand load and exact re-save
 │   ├── SnapshotEntityGraph.java        # detached closed non-player mount graph preflight
 │   └── SnapshotEnvelopeBatch.java      # exact-unit envelope staging with private root copies
+├── handover/                           # handover.md shared endpoint control
+│   └── control/
+│       └── SourceHandoverFence.java    # exact-attempt source stop/cancel bookkeeping and observed-stop receipts
 ├── simulation/                         # adapter.md native simulation observations
 │   └── NativeSchedulerEligibility.java # exact resident native scheduled-dispatch predicate (not pause authority)
 ├── sync/                               # sync.md shared snapshot and transfer behavior
@@ -83,6 +100,12 @@ common/
 │   ├── TransferUnit.java               # chunk or whole redstone set identity
 │   ├── SessionId.java                  # accepted offloading session identity
 │   └── CycleFrontier.java              # per-unit completed-tick/version progress
+├── cyclesync/                          # completed-cycle admission, retained batches and envelope framing
+│   ├── CompletedCycles.java            # per-session header admission and exact-install receipts
+│   ├── CycleResendHistory.java         # one producing session's retained complete batches
+│   ├── CycleEnvelopeCodec.java         # detached bounded header/record/marker envelope codec
+│   ├── FixedChunkCycleEnvelope.java    # assemble bounded envelope bytes from fixed chunk facts and opaque records
+│   └── FixedChunkCycleRetention.java   # assemble one fixed chunk cycle and retain its exact bytes for resend
 ├── log/
 │   └── CoWorldLog.java                 # CoWorldCommon logger and shared debug switch
 ├── config/
@@ -124,12 +147,15 @@ server/
 │   └── BackgroundSyncQueue.java        # deterministic ring/movement chunk order
 ├── ownership/                          # coremodel.md
 │   ├── OwnershipLedger.java            # committed owner + generation per chunk
-│   └── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
+│   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
+│   ├── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
+│   └── ObservedStopProjection.java    # detached final-state value from the exact bound stop receipt
 ├── bootstrap/                          # client-server-bootstrap.md, server side
 │   ├── SubServerRegistry.java          # live sub-servers, max_sub_servers cap
 │   └── TpsGuard.java                   # windowed TPS check, radius reduction
 ├── deltasync/                          # delta-sync.md
 │   ├── InputSequencer.java             # per-chunk input sequences, action IDs, dedup
+│   ├── BaselineInputFloors.java        # project acknowledged input floors for a baseline
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
 │   ├── HeartbeatValidator.java         # only advancing per-cycle heartbeats count
 │   └── ResultBroadcaster.java          # relays owner results to other players
@@ -148,6 +174,8 @@ server/
 ├── redstone/                           # redstone.md
 │   ├── BorderBandIndex.java            # versioned band summaries per boundary
 │   ├── DependencyRuleRegistry.java     # versioned rule families per MC/mod set
+│   ├── VanillaObserverRule.java        # partial vanilla observer watched-face update rule
+│   ├── VanillaObserverRearNotificationRule.java # partial vanilla observer rear update paths
 │   ├── RedstoneSetGraph.java           # connected components, set membership, size cap
 │   ├── capture/
 │   │   └── ResidentBorderBandCapture.java # reads one completed resident chunk's two-column band
@@ -160,7 +188,9 @@ server/
 │   ├── OwnershipReclaimer.java         # reclaims a vanished owner's chunks
 │   └── HandBackTracker.java            # confirms clean hand-back after grace ticks
 └── arbitration/                        # multi-client-arbitration.md
-    └── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
+    ├── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
+    ├── LedgerBackedArbitration.java   # detached complete-unit claim ranking and exact-offer eligibility recheck
+    └── ArbitrationRoundReservations.java # detached end-of-tick ranking and ledger reservation
 ```
 
 `CoWorld/src/main/resources/coworld.mixins.json` registers the two server keepalive mixins. The mod's one `fabric.mod.json` lists it with `"environment": "server"`. The common `coworld.adapter.mixins.json` registers the visibility-cache, composite-order and declared behavior-factory mixins under `common.mixin` for site 10. The single adapter manifest is `CoWorld/src/main/resources/coworld/adapter-manifest.json`.
