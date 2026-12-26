@@ -82,13 +82,14 @@ def lamp_ticks(capture, selected):
 
 
 def verify_capture(before, after):
-    for key in ("chunk_x", "chunk_z", "min_y", "sections", "primary", "control"):
+    for key in ("chunk_x", "chunk_z", "min_y", "sections", "primary", "control", "primary_ticking"):
         assert before[key] == after[key], key
     primary, control = pos(after["primary"]), pos(after["control"])
     assert primary != control
     due = after["primary"]["due_tick"]
     assert before["level_tick"] + 1 == after["level_tick"] == due
     assert before["server_tick"] + 1 == after["server_tick"]
+    assert after["primary_ticking"] == 1
     assert before["due_start_server_tick"] == -1 and before["due_start_level_tick"] == -1
     assert after["due_start_server_tick"] == after["server_tick"]
     assert due - 1 <= after["due_start_level_tick"] <= due

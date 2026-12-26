@@ -45,6 +45,8 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		BlockPos primary = test.absolutePos(new BlockPos(3, 2, 3));
 		int dx = Math.floorMod(primary.getX(), 16) <= 13 ? 2 : -2;
 		active = new Run(test, primary, primary.offset(dx, 0, 0));
+		System.out.println("COWORLD_NATIVE_CAPTURE fixture started at " + primary + " control " + active.control
+			+ " level " + test.getLevel().dimension().identifier() + " gameTime " + test.getLevel().getGameTime());
 	}
 
 	private static void startLevelTick(ServerLevel level) {
@@ -52,18 +54,31 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		if (run == null || run.test.getLevel() != level) return;
 		require(level.getServer().isSameThread() && level.isHandlingTick(), "not inside the expected level tick");
 		if (run.armedAt < 0) {
+			boolean ticking = ticking(level, run.primary) && ticking(level, run.control);
+			boolean loaded = level.getChunkSource().getChunkNow(Math.floorDiv(run.primary.getX(), 16),
+				Math.floorDiv(run.primary.getZ(), 16)) != null;
+			if (run.waited++ % 10 == 0) {
+				System.out.println("COWORLD_NATIVE_CAPTURE waiting tick " + run.waited + " gameTime " + level.getGameTime()
+					+ " handling " + level.isHandlingTick() + " ticking " + ticking + " loaded " + loaded
+					+ " dimension " + level.dimension().identifier());
+			}
 			if (!run.forced) {
 				run.forced = true;
-				level.setChunkForced(Math.floorDiv(run.primary.getX(), 16), Math.floorDiv(run.primary.getZ(), 16), true);
+				System.out.println("COWORLD_NATIVE_CAPTURE forcing chunk " + level.setChunkForced(
+					Math.floorDiv(run.primary.getX(), 16), Math.floorDiv(run.primary.getZ(), 16), true));
 			}
-			if (!ticking(level, run.primary) || !ticking(level, run.control)) return;
+			if (!ticking && !loaded) return;
 			var lit = Blocks.REDSTONE_LAMP.defaultBlockState().setValue(RedstoneLampBlock.LIT, true);
 			require(level.setBlock(run.primary, lit, Block.UPDATE_CLIENTS), "could not set the primary fixture lamp");
 			require(level.setBlock(run.control, lit, Block.UPDATE_CLIENTS), "could not set the control fixture lamp");
 			require(!level.hasNeighborSignal(run.primary) && !level.hasNeighborSignal(run.control), "fixture lamps have power");
 			run.armedAt = level.getGameTime();
+			run.armedTicking = ticking;
 			level.scheduleTick(run.primary, Blocks.REDSTONE_LAMP, PRIMARY_DELAY);
 			level.scheduleTick(run.control, Blocks.REDSTONE_LAMP, CONTROL_DELAY);
+			System.out.println("COWORLD_NATIVE_CAPTURE armed at gameTime " + run.armedAt + " entityTicking " + ticking
+				+ " after " + run.waited + " ticks; primary due " + (run.armedAt + PRIMARY_DELAY)
+				+ " control due " + (run.armedAt + CONTROL_DELAY));
 		}
 		run.startLevelTick = level.getGameTime();
 		run.startServerTick = level.getServer().getTickCount();
@@ -117,6 +132,7 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		var writer = new CanonicalWriter().rootCompound()
 			.putLong("level_tick", tick).putLong("server_tick", level.getServer().getTickCount())
 			.putLong("due_start_server_tick", dueStartServerTick).putLong("due_start_level_tick", dueStartLevelTick)
+			.putInt("primary_ticking", run.armedTicking ? 1 : 0)
 			.putInt("chunk_x", chunk.getPos().x()).putInt("chunk_z", chunk.getPos().z())
 			.putInt("min_y", chunk.getMinY()).putInt("sections", chunk.getSections().length);
 		writePos(writer, "primary", run.primary, run.armedAt + PRIMARY_DELAY);
@@ -146,6 +162,8 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		final BlockPos primary;
 		final BlockPos control;
 		boolean forced;
+		boolean armedTicking;
+		int waited;
 		long armedAt = -1;
 		long beforeServerTick = -1;
 		long startLevelTick = -1;
