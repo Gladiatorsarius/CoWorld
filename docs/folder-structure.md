@@ -57,6 +57,7 @@ common/
 │   ├── ResidentChunkSourceDriver.java # pair a resident baseline and tracked tail results within one source attempt
 │   ├── ResidentChunkSourceOutputStaging.java # return one valid resident output only after its own driver call succeeds
 │   ├── ResidentChunkSourceTrack.java  # restricted full-capture proof for one source slot
+│   ├── ResidentOutputCycleFacts.java  # validate one accepted output as candidate cycle facts
 │   ├── ResidentChunkLightBoundary.java # exact published native layers before restoring the light flag
 │   ├── ResidentChunkMetadataRestore.java # packed heightmaps and inhabited time of a paused resident singleton
 │   ├── NativeScheduledQueueRestore.java # replace two native registered queues on a paused singleton
@@ -131,12 +132,14 @@ server/
 │   └── BackgroundSyncQueue.java        # deterministic ring/movement chunk order
 ├── ownership/                          # coremodel.md
 │   ├── OwnershipLedger.java            # committed owner + generation per chunk
-│   └── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
+│   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
+│   └── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
 ├── bootstrap/                          # client-server-bootstrap.md, server side
 │   ├── SubServerRegistry.java          # live sub-servers, max_sub_servers cap
 │   └── TpsGuard.java                   # windowed TPS check, radius reduction
 ├── deltasync/                          # delta-sync.md
 │   ├── InputSequencer.java             # per-chunk input sequences, action IDs, dedup
+│   ├── BaselineInputFloors.java        # project acknowledged input floors for a baseline
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
 │   ├── HeartbeatValidator.java         # only advancing per-cycle heartbeats count
 │   └── ResultBroadcaster.java          # relays owner results to other players
