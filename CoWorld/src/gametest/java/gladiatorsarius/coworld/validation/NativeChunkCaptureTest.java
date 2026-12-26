@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Function;
 
 import gladiatorsarius.coworld.common.hash.BlockCapture;
@@ -48,6 +49,12 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import com.mojang.authlib.GameProfile;
+import io.netty.channel.embedded.EmbeddedChannel;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -691,7 +698,7 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 			require("not a plain vanilla chest inventory snapshot".equals(expected.getMessage()), "unexpected component refusal " + expected);
 		}
 		var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(pos, tick, 0, 0, root)));
-		var viewer = run.test.makeMockServerPlayerInLevel();
+		var viewer = registerFixturePlayer(level);
 		try {
 			require(viewer.setGameMode(GameType.SPECTATOR) && viewer.isSpectator(), "fixture could not set spectator mode");
 			require(viewer.openMenu(chest).isPresent() && viewer.containerMenu instanceof ChestMenu menu && menu.getContainer() == chest
@@ -718,6 +725,18 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		run.installedChest = chest;
 		System.out.println("COWORLD_NATIVE_CHEST_INVENTORY fresh " + tick
 			+ " aligned exact inventory and retained both resident entities; wrong tick, name, components and zero-opener spectator refused; schedules and events unchanged");
+	}
+
+	private static ServerPlayer registerFixturePlayer(ServerLevel level) {
+		// GameTest's in-level helper pins gameMode() to CREATIVE. Use the same embedded connection
+		// with a normal player so vanilla actually sees the transition to spectator mode.
+		var profile = new GameProfile(UUID.randomUUID(), "coworld-spectator");
+		var cookie = CommonListenerCookie.createInitial(profile, false);
+		var viewer = new ServerPlayer(level.getServer(), level, profile, cookie.clientInformation());
+		var connection = new Connection(PacketFlow.SERVERBOUND);
+		new EmbeddedChannel(connection);
+		level.getServer().getPlayerList().placeNewPlayer(connection, viewer, cookie);
+		return viewer;
 	}
 
 	private static ListTag savedChestRows(LevelChunk chunk) {
