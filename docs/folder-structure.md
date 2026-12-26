@@ -53,6 +53,7 @@ common/
 │   ├── ResidentChunkBlockRestore.java # one supported native block slot in a paused resident singleton
 │   ├── ResidentChunkDeltaInstall.java # replay one admitted native block result and acknowledge after verification
 │   ├── ResidentChunkSnapshotInstall.java # verify/install a restricted resident baseline before receiver publication
+│   ├── ResidentChunkTerrainInstall.java # verified multi-field terrain transaction without dirtying or publishing
 │   ├── ResidentChunkLightBoundary.java # exact published native layers before restoring the light flag
 │   ├── ResidentChunkMetadataRestore.java # packed heightmaps and inhabited time of a paused resident singleton
 │   ├── NativeScheduledQueueRestore.java # replace two native registered queues on a paused singleton
