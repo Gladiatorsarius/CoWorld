@@ -115,6 +115,7 @@ public final class ExtraCapture {
 	static void writeMetadata(CanonicalWriter writer, String status, long inhabitedTime,
 							  boolean lightCorrect, long subTickCount) {
 		if (!FULL_STATUS.equals(status)) throw new IllegalStateException("chunk status " + status);
+		if (subTickCount == Long.MAX_VALUE) throw new IllegalStateException("exhausted sub tick count");
 		writer.putString("chunk_status", status)
 			.putLong("inhabited_time", inhabitedTime)
 			.putByte("light_correct", (byte) (lightCorrect ? 1 : 0))
