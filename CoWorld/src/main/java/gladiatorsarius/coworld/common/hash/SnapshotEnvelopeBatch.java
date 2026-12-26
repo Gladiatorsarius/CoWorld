@@ -13,6 +13,9 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.PalettedContainer;
 
 /** An exact-unit collection of owned envelope copies, not installed or fully validated chunk state. */
 public final class SnapshotEnvelopeBatch {
@@ -93,6 +96,22 @@ public final class SnapshotEnvelopeBatch {
 		var extra = envelope.root().getCompound("extra").orElseThrow();
 		return new LightRows(envelope.completedTick(), extra.getBoolean("light_correct").orElseThrow(),
 			extra.getList("light").orElseThrow().copy());
+	}
+
+	long blockRowsTick(ChunkPos position) {
+		return envelopes.get(position).completedTick();
+	}
+
+	/** Checks just the selected block-entity position; the caller validates the complete block_entities field. */
+	List<PalettedContainer<BlockState>> stageBlockPalettes(ChunkPos position, BlockPos selected, LevelHeightAccessor target) {
+		var root = envelopes.get(position).root();
+		for (var node : root.getList("block_entities").orElseThrow()) {
+			if (node instanceof CompoundTag row && IntTag.valueOf(selected.getX()).equals(row.get("x"))
+				&& IntTag.valueOf(selected.getY()).equals(row.get("y")) && IntTag.valueOf(selected.getZ()).equals(row.get("z"))) {
+				throw new IllegalArgumentException("native block restore source slot has a snapshot block entity");
+			}
+		}
+		return BlockSnapshotRestore.stage(root.getList("blocks").orElseThrow(), target);
 	}
 
 	record BiomeRows(long completedTick, ListTag biomes) {}
