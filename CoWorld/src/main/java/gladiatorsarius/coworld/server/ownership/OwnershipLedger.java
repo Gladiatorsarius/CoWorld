@@ -54,17 +54,35 @@ public final class OwnershipLedger {
 	/** Read-only occupancy, never a token that can release a hold. */
 	public enum ConsolidationOccupancy implements ReservationView { HELD }
 
-	/** Identity token for retiring an exact local hold. It cannot enter the ordinary handover phases. */
+	/** Identity token for one exact local hold. It cannot enter the ordinary handover phases. */
 	public static final class ConsolidationHold implements Fence {
 		private final TransferUnit unit;
+		private final Map<ChunkPos, HeldMember> members;
+		private ConsolidationReadiness readiness;
 
-		private ConsolidationHold(TransferUnit unit) {
+		private ConsolidationHold(TransferUnit unit, Map<ChunkPos, HeldMember> members) {
 			this.unit = unit;
+			this.members = Map.copyOf(members);
 		}
 
 		TransferUnit unit() {
 			return unit;
 		}
+	}
+
+	/** Actual committed facts captured by the all-members reservation check. A new chunk has no floor. */
+	record HeldMember(Ownership ownership, Frontier floor) {}
+
+	/** Created only by this ledger after checking the original hold against its reservation index. */
+	static final class ReadinessBinding {
+		private final ConsolidationHold hold;
+
+		private ReadinessBinding(ConsolidationHold hold) {
+			this.hold = hold;
+		}
+
+		ConsolidationHold hold() { return hold; }
+		Map<ChunkPos, HeldMember> members() { return hold.members; }
 	}
 
 	public record MemberView(Ownership ownership, Optional<ReservationView> reservation) {}
@@ -81,7 +99,7 @@ public final class OwnershipLedger {
 			if (completedTick < 0 || version < 0) throw new IllegalArgumentException("negative chunk frontier");
 		}
 
-		private boolean atOrAfter(Frontier prior) {
+		boolean atOrAfter(Frontier prior) {
 			return completedTick == prior.completedTick ? version == prior.version
 				: completedTick > prior.completedTick && version >= prior.version;
 		}
@@ -232,23 +250,41 @@ public final class OwnershipLedger {
 	// Only call from the synchronous, successfully reclassified consolidation path, never from a Plan API.
 	Optional<ConsolidationHold> reserveConsolidation(TransferUnit unit, Map<ChunkPos, Ownership> expected) {
 		if (!unit.chunks().equals(expected.keySet())) return Optional.empty();
+		var members = new HashMap<ChunkPos, HeldMember>();
 		for (var entry : expected.entrySet()) {
 			var chunk = new Chunk(unit.dimension(), entry.getKey());
 			var previous = committed.get(chunk);
 			var current = previous == null ? INITIAL : previous.ownership();
 			if (reserved.containsKey(chunk) || !current.equals(entry.getValue())) return Optional.empty();
+			members.put(entry.getKey(), new HeldMember(current, previous == null ? null : previous.frontier()));
 		}
-		var hold = new ConsolidationHold(unit);
+		var hold = new ConsolidationHold(unit, members);
 		for (var position : unit.chunks()) reserved.put(new Chunk(unit.dimension(), position), hold);
 		return Optional.of(hold);
 	}
 
+	/** Bind detached preparation evidence for this exact hold, on the serialized ledger thread. */
+	Optional<ConsolidationReadiness> bindConsolidationReadiness(ConsolidationHold hold) {
+		if (!holdsEveryMember(hold)) return Optional.empty();
+		if (hold.readiness == null) hold.readiness = new ConsolidationReadiness(new ReadinessBinding(hold));
+		return Optional.of(hold.readiness);
+	}
+
 	boolean retireConsolidation(ConsolidationHold hold) {
-		var unit = hold.unit;
-		for (var position : unit.chunks()) {
-			if (reserved.get(new Chunk(unit.dimension(), position)) != hold) return false;
+		if (!holdsEveryMember(hold)) return false;
+		for (var position : hold.unit.chunks()) reserved.remove(new Chunk(hold.unit.dimension(), position));
+		if (hold.readiness != null) {
+			hold.readiness.retire();
+			hold.readiness = null;
 		}
-		for (var position : unit.chunks()) reserved.remove(new Chunk(unit.dimension(), position));
+		return true;
+	}
+
+	private boolean holdsEveryMember(ConsolidationHold hold) {
+		if (hold == null) return false;
+		for (var position : hold.unit.chunks()) {
+			if (reserved.get(new Chunk(hold.unit.dimension(), position)) != hold) return false;
+		}
 		return true;
 	}
 
