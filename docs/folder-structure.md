@@ -55,7 +55,9 @@ common/
 │   ├── ResidentChunkDeltaInstall.java # replay one admitted native block result and acknowledge after verification
 │   ├── ResidentChunkSnapshotInstall.java # verify/install a restricted resident baseline before receiver publication
 │   ├── ResidentChunkSourceDriver.java # pair a resident baseline and tracked tail results within one source attempt
+│   ├── ResidentChunkSourceOutputStaging.java # return one valid resident output only after its own driver call succeeds
 │   ├── ResidentChunkSourceTrack.java  # restricted full-capture proof for one source slot
+│   ├── ResidentOutputCycleFacts.java  # validate one accepted output as candidate cycle facts
 │   ├── ResidentChunkLightBoundary.java # exact published native layers before restoring the light flag
 │   ├── ResidentChunkMetadataRestore.java # packed heightmaps and inhabited time of a paused resident singleton
 │   ├── NativeScheduledQueueRestore.java # replace two native registered queues on a paused singleton
@@ -71,6 +73,9 @@ common/
 │   ├── SnapshotArmorStandRestore.java # native unregistered standalone armor-stand load and exact re-save
 │   ├── SnapshotEntityGraph.java        # detached closed non-player mount graph preflight
 │   └── SnapshotEnvelopeBatch.java      # exact-unit envelope staging with private root copies
+├── handover/                           # handover.md shared endpoint control
+│   └── control/
+│       └── SourceHandoverFence.java    # exact-attempt source stop/cancel bookkeeping
 ├── simulation/                         # adapter.md native simulation observations
 │   └── NativeSchedulerEligibility.java # exact resident native scheduled-dispatch predicate (not pause authority)
 ├── sync/                               # sync.md shared snapshot and transfer behavior
@@ -131,12 +136,14 @@ server/
 │   └── BackgroundSyncQueue.java        # deterministic ring/movement chunk order
 ├── ownership/                          # coremodel.md
 │   ├── OwnershipLedger.java            # committed owner + generation per chunk
-│   └── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
+│   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
+│   └── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
 ├── bootstrap/                          # client-server-bootstrap.md, server side
 │   ├── SubServerRegistry.java          # live sub-servers, max_sub_servers cap
 │   └── TpsGuard.java                   # windowed TPS check, radius reduction
 ├── deltasync/                          # delta-sync.md
 │   ├── InputSequencer.java             # per-chunk input sequences, action IDs, dedup
+│   ├── BaselineInputFloors.java        # project acknowledged input floors for a baseline
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
 │   ├── HeartbeatValidator.java         # only advancing per-cycle heartbeats count
 │   └── ResultBroadcaster.java          # relays owner results to other players
@@ -165,7 +172,9 @@ server/
 │   ├── OwnershipReclaimer.java         # reclaims a vanished owner's chunks
 │   └── HandBackTracker.java            # confirms clean hand-back after grace ticks
 └── arbitration/                        # multi-client-arbitration.md
-    └── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
+    ├── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
+    ├── LedgerBackedArbitration.java   # detached complete-unit claim ranking and exact-offer eligibility recheck
+    └── ArbitrationRoundReservations.java # detached end-of-tick ranking and ledger reservation
 ```
 
 `CoWorld/src/main/resources/coworld.mixins.json` registers the two server keepalive mixins. The mod's one `fabric.mod.json` lists it with `"environment": "server"`. The common `coworld.adapter.mixins.json` registers the visibility-cache, composite-order and declared behavior-factory mixins under `common.mixin` for site 10. The single adapter manifest is `CoWorld/src/main/resources/coworld/adapter-manifest.json`.
