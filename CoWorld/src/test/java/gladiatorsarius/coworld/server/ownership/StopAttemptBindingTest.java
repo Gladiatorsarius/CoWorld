@@ -41,6 +41,11 @@ class StopAttemptBindingTest {
 	}
 
 	@Test
+	void refusesAnOfferWithoutAUnit() {
+		assertTrue(StopAttemptBinding.bind(new Offer(3, null, INSTANCE, ALICE, GENERATIONS, 100), EPOCH).isEmpty());
+	}
+
+	@Test
 	void refusesANegativeEpoch() {
 		assertTrue(StopAttemptBinding.bind(OFFER, -1).isEmpty());
 	}

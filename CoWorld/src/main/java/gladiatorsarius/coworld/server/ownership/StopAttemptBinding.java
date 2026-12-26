@@ -16,11 +16,12 @@ import java.util.Optional;
  * ID, a negative generation or a negative epoch is refused.
  *
  * <p>That translation is the whole scope. No stopped boundary is projected back into a ledger
- * final-state value: the existing contract has no passive receipt that binds an accepted typed
- * attempt, its accepted per-member stop base and the observed boundary together, and the ledger's
- * final state needs exactly those three. A caller-supplied base would only restate what the caller
- * claims, so projecting one here would assert evidence this class cannot check. That receipt is
- * future work and needs its own change.
+ * final-state value: the ledger's final state holds the per-member stop-base ticks, the stopped
+ * boundary and the state ID, and it has no field for the offer or for this attempt. The exact offer
+ * and this typed attempt are separate receipt provenance. The existing contract has no passive
+ * receipt that binds that provenance to the accepted stop base and the observed boundary, and a
+ * caller-supplied base would only restate what the caller claims, so projecting one here would
+ * assert evidence this class cannot check. That receipt is future work and needs its own change.
  */
 public final class StopAttemptBinding {
 	private final OwnershipLedger.Offer offer;
