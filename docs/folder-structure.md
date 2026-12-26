@@ -48,6 +48,7 @@ common/
 │   ├── OneShotCapture.java             # status and cooldown for declared one-shot factories
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ResidentChunkBiomeRestore.java # native biome quart cells of a paused resident singleton
+│   ├── ResidentChunkLightBoundary.java # exact published native layers before restoring the light flag
 │   ├── ResidentChunkMetadataRestore.java # packed heightmaps and inhabited time of a paused resident singleton
 │   ├── NativeScheduledQueueRestore.java # replace two native registered queues on a paused singleton
 │   ├── NativeScheduledTickBoundary.java # read-only native scheduler consistency gate, site 5
