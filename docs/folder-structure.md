@@ -16,6 +16,7 @@ common/
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
 ├── inputsync/                          # outside-input sequencing and replay (delta-sync.md)
 │   ├── InputDelivery.java              # sequenced scoped action and payload
+│   ├── InputFrontierBinding.java       # detached input bookkeeping paired with one completed chunk observation
 │   ├── InputReplayWindow.java          # ordered apply buffer and exact cause deduplication
 │   ├── InputScope.java                 # target, owner session and generation
 │   ├── InputSequencer.java             # target-local assignment and retained unacknowledged actions
