@@ -1,0 +1,65 @@
+name: staged native output and resident replay witness
+on:
+  push:
+    branches: ['test/staged-native-output-replay-composition']
+permissions:
+  contents: read
+jobs:
+  staged-native-output-replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COWORLD_STAGED_REPLAY_EVIDENCE: ${{ github.workspace }}/CoWorld/build/replay-composition-evidence
+      BASE_SHA: e3d7675ee169fc4bc9044f1ce9d4f03062c3d6ad
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact release ancestry and fixture-only diff
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          first=$(git rev-list --ancestry-path --reverse "$BASE_SHA"..HEAD | head -1)
+          test "$(git show -s --format=%P "$first")" = "$BASE_SHA"
+          git merge-base --is-ancestor "$BASE_SHA" HEAD
+          git diff --exit-code "$BASE_SHA" HEAD -- . \
+            ':(exclude).github/workflows/staged-native-output-replay-composition.yml' \
+            ':(exclude)CoWorld/src/gametest/java/gladiatorsarius/coworld/validation/StagedNativeOutputReplayWitness.java' \
+            ':(exclude)CoWorld/src/gametest/resources/fabric.mod.json' ':(exclude)CoWorld/build.gradle' \
+            ':(exclude)graphify-out/GRAPH_REPORT.md' ':(exclude)graphify-out/graph.html' ':(exclude)graphify-out/graph.json'
+          git show "$BASE_SHA:CoWorld/build.gradle" > "$RUNNER_TEMP/base.gradle"
+          head -n "$(wc -l < "$RUNNER_TEMP/base.gradle")" CoWorld/build.gradle | cmp "$RUNNER_TEMP/base.gradle" -
+          test ! -e CoWorld/run
+          test ! -e CoWorld/build/run/gameTest
+          mkdir -p "$COWORLD_STAGED_REPLAY_EVIDENCE"
+          {
+            printf 'base_sha=%s\nwitness_sha=%s\nprior_fixture_sha=%s\n' "$BASE_SHA" "$GITHUB_SHA" d07fe0115e36ded6c217217bd9ffaee00b4490e8
+            git log --format='%H %P %an' "$BASE_SHA"..HEAD
+            git diff --name-status "$BASE_SHA" HEAD
+            git ls-tree "$BASE_SHA" -- CoWorld/src/main CoWorld/src/client CoWorld/src/test CoWorld/gradle.properties
+            git ls-tree -r "$BASE_SHA" -- CoWorld/src/main/java/gladiatorsarius/coworld/common/hash/{ResidentChunkSourceOutputStaging,ResidentChunkSourceDriver,ResidentChunkSourceTrack,ResidentChunkSnapshotInstall,ResidentChunkDeltaBinding,ResidentChunkDeltaInstall,ResidentChunkBlockRestore,ChunkSnapshotCapture}.java CoWorld/src/main/java/gladiatorsarius/coworld/common/sync/{ChunkCatchUpSession,ChunkDeltaReceiver}.java
+          } | tee "$COWORLD_STAGED_REPLAY_EVIDENCE/pin.txt"
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: microsoft
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+      - name: Run the isolated native composition at real level tails
+        working-directory: CoWorld
+        run: |
+          set -euo pipefail
+          timeout --kill-after=20s 480s ./gradlew --no-daemon --console=plain runGameTest 2>&1 | tee "$COWORLD_STAGED_REPLAY_EVIDENCE/game.log"
+          for check in isolated_native_baseline post_staging_refusal post_staging_throw aligned_before_replay aligned_applied 'all assertions passed'; do
+            grep -F "COWORLD_STAGED_NATIVE_OUTPUT_REPLAY $check" "$COWORLD_STAGED_REPLAY_EVIDENCE/game.log" | grep -F '[Server thread/'
+          done
+          test -s "$COWORLD_STAGED_REPLAY_EVIDENCE/report.xml"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: staged-native-output-replay-evidence
+          path: CoWorld/build/replay-composition-evidence/
+          retention-days: 7
