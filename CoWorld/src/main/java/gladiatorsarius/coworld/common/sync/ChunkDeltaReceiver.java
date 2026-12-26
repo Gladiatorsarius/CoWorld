@@ -107,8 +107,9 @@ public final class ChunkDeltaReceiver {
 	}
 
 	/**
-	 * The single retained record that continues the applied boundary, if one arrived early. The caller
-	 * applies its payload and then reports the install through {@link #noteApplied}.
+	 * The single retained record that now continues the applied boundary because its predecessors were
+	 * applied. The caller applies its payload and then reports the install through {@link #noteApplied}.
+	 * Records offered as {@link Admission#READY} are never retained and are not returned here.
 	 */
 	public Optional<ChunkCatchUp.Delta> nextReady() {
 		Map.Entry<Long, Entry> first = buffered.firstEntry();
@@ -117,7 +118,11 @@ public final class ChunkDeltaReceiver {
 		return cursor.classify(delta) == ChunkCatchUp.Decision.NEXT ? Optional.of(delta) : Optional.empty();
 	}
 
-	/** Whether one retained record can be applied now. This is not a caught-up claim. */
+	/**
+	 * Whether a record retained behind a gap became applicable because its predecessors were applied.
+	 * A record offered as {@link Admission#READY} is not retained, so this says nothing about it. This
+	 * is not a caught-up claim.
+	 */
 	public boolean ready() {
 		return nextReady().isPresent();
 	}

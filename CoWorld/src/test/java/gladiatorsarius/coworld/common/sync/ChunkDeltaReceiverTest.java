@@ -53,9 +53,10 @@ class ChunkDeltaReceiverTest {
 
 		assertEquals(READY, receiver.offer(next, 10));
 		assertEquals(SNAPSHOT, receiver.applied());
+		// A record that continues the boundary is applied now, not retained behind a gap.
 		assertEquals(0, receiver.bufferedRecords());
-		assertTrue(receiver.ready());
-		assertEquals(next, receiver.nextReady().orElseThrow());
+		assertFalse(receiver.ready());
+		assertTrue(receiver.nextReady().isEmpty());
 		assertTrue(receiver.noteApplied(next));
 		assertEquals(new ChunkCatchUp.Boundary(21, 5), receiver.applied());
 		assertFalse(receiver.ready());
