@@ -21,11 +21,17 @@ import java.nio.charset.CharsetDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
-/** Reads one uncompressed format-1 compound. It does not validate or install chunk state. */
+/**
+ * Reads one uncompressed format-1 compound. Mixed-tag lists are canonical input, not a promise
+ * of vanilla NBT serialization compatibility. It does not validate or install chunk state.
+ */
 public final class CanonicalReader {
 	private static final int MAX_RECURSIVE_DEPTH = 128;
 
-	/** Per-input decode budget. The root counts as one value and starts at depth one. */
+	/**
+	 * Per-input decode budget. The root counts as one value and starts at depth one; the reader's
+	 * hard depth ceiling is 128. Validate the local policy at setup, outside bad-snapshot handling.
+	 */
 	public record Limits(int bytes, int depth, int values) {
 		public Limits {
 			if (bytes < 1 || depth < 1 || depth > MAX_RECURSIVE_DEPTH || values < 1) {
@@ -47,7 +53,11 @@ public final class CanonicalReader {
 		this.valuesLeft = limits.values();
 	}
 
-	/** The caller owns stable input bytes and separately bounds decompression and all in-flight inputs. */
+	/**
+	 * The caller owns stable input bytes and separately bounds decompression and all in-flight inputs.
+	 * Canonical writer output outside these limits is declined. Float/double bits are read directly
+	 * into JVM primitives without text conversion; signaling NaNs are subject to JVM representation.
+	 */
 	public static CompoundTag decodeRoot(byte[] encoded, Limits limits) {
 		if (encoded.length == 0 || encoded.length > limits.bytes() || encoded[0] != Tag.TAG_COMPOUND) {
 			throw new IllegalArgumentException("invalid canonical root tag or length");

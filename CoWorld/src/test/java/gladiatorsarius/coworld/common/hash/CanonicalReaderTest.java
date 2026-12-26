@@ -13,10 +13,11 @@ class CanonicalReaderTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(4096, 64, 128);
 
 	@Test
-	void roundTripsEveryTagAndRawFloatBits() {
+	void roundTripsEveryTagAndPinnedJvmQuietNanAndSignedZeroBits() {
 		var source = new CanonicalWriter().rootCompound().putByte("b", (byte) -3).putShort("s", (short) -19)
 			.putInt("i", -29).putLong("l", Long.MIN_VALUE).putFloat("f", Float.intBitsToFloat(0xffc10203))
-			.putDouble("d", -0.0).putDouble("nan", Double.longBitsToDouble(0x7ff800000001230aL))
+			.putFloat("float_zero", -0.0f).putDouble("d", -0.0)
+			.putDouble("nan", Double.longBitsToDouble(0x7ff800000001230aL))
 			.putString("str", "é😀").putByteArray("ba", new byte[] {0, -1})
 			.putIntArray("ia", new int[] {0, Integer.MIN_VALUE}).putLongArray("la", new long[] {Long.MAX_VALUE});
 		source.beginList("mixed").addInt(12).addString("text").addCompound().end().end();
@@ -84,6 +85,12 @@ class CanonicalReaderTest {
 		assertThrows(IllegalArgumentException.class,
 			() -> CanonicalReader.decodeRoot(hex("0a0000000100000001610a00000000"),
 				new CanonicalReader.Limits(128, 1, 3)));
+	}
+
+	@Test
+	void enforcesTheHardDepthCeilingWhenCreatingPolicy() {
+		assertEquals(128, new CanonicalReader.Limits(8192, 128, 1024).depth());
+		assertThrows(IllegalArgumentException.class, () -> new CanonicalReader.Limits(8192, 129, 1024));
 	}
 
 	@Test
