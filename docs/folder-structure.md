@@ -138,6 +138,7 @@ server/
 │   └── TpsGuard.java                   # windowed TPS check, radius reduction
 ├── deltasync/                          # delta-sync.md
 │   ├── InputSequencer.java             # per-chunk input sequences, action IDs, dedup
+│   ├── BaselineInputFloors.java        # project acknowledged input floors for a baseline
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
 │   ├── HeartbeatValidator.java         # only advancing per-cycle heartbeats count
 │   └── ResultBroadcaster.java          # relays owner results to other players
@@ -166,7 +167,8 @@ server/
 │   ├── OwnershipReclaimer.java         # reclaims a vanished owner's chunks
 │   └── HandBackTracker.java            # confirms clean hand-back after grace ticks
 └── arbitration/                        # multi-client-arbitration.md
-    └── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
+    ├── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
+    └── LedgerBackedArbitration.java   # detached complete-unit claim ranking and exact-offer eligibility recheck
 ```
 
 `CoWorld/src/main/resources/coworld.mixins.json` registers the two server keepalive mixins. The mod's one `fabric.mod.json` lists it with `"environment": "server"`. The common `coworld.adapter.mixins.json` registers the visibility-cache, composite-order and declared behavior-factory mixins under `common.mixin` for site 10. The single adapter manifest is `CoWorld/src/main/resources/coworld/adapter-manifest.json`.
