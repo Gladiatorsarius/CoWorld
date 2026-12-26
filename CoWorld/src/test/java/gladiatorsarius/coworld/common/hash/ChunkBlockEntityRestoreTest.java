@@ -5,11 +5,14 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.IdMapper;
+import net.minecraft.core.NonNullList;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -25,6 +28,7 @@ import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.Strategy;
+import net.minecraft.world.level.storage.TagValueOutput;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ChunkBlockEntityRestoreTest {
 	private static final ChunkPos CHUNK = new ChunkPos(-1, 2);
 	private static final BlockPos CHEST = new BlockPos(-11, -9, 44);
+	private static final BlockPos SECOND_CHEST = new BlockPos(-7, -7, 38);
 	private static final BlockPos PISTON = new BlockPos(-12, -8, 35);
 	private static final LevelHeightAccessor HEIGHT = LevelHeightAccessor.create(-16, 16);
 	private static RegistryAccess registries;
@@ -110,6 +115,25 @@ class ChunkBlockEntityRestoreTest {
 	}
 
 	@Test
+	void refusesDistinctOutOfOrderRows() {
+		var first = row(CHEST, chest());
+		var second = row(SECOND_CHEST, chest());
+		assertEquals(2, ChunkBlockEntityRestore.stage(rows(first, second), sections(), CHUNK, HEIGHT, registries).size());
+		var failure = assertThrows(IllegalArgumentException.class, () -> ChunkBlockEntityRestore.stage(
+			rows(second, first), sections(), CHUNK, HEIGHT, registries));
+		assertEquals("outside, duplicate or unordered snapshot block entity position", failure.getMessage());
+	}
+
+	@Test
+	void refusesAProblemReportedByNativeLoadBeforeResaving() {
+		var data = chest();
+		data.putIntArray("CustomName", new int[] {1, 2});
+		var failure = assertThrows(IllegalArgumentException.class, () -> ChunkBlockEntityRestore.stage(
+			rows(row(CHEST, data)), sections(), CHUNK, HEIGHT, registries));
+		assertEquals("could not read detached snapshot block entity data", failure.getMessage());
+	}
+
+	@Test
 	void doesNotInventAnAbsentBlockEntity() {
 		assertTrue(ChunkBlockEntityRestore.stage(new ListTag(), sections(), CHUNK, HEIGHT, registries).isEmpty());
 	}
@@ -119,9 +143,15 @@ class ChunkBlockEntityRestoreTest {
 	}
 
 	private static CompoundTag chest() {
-		var source = new ChestBlockEntity(CHEST, Blocks.CHEST.defaultBlockState());
-		source.setItem(4, new ItemStack(Items.DIAMOND, 3));
-		return BlockEntityCapture.savedCanonicalData(source, registries);
+		var items = NonNullList.withSize(27, ItemStack.EMPTY);
+		items.set(4, new ItemStack(Items.DIAMOND, 3));
+		var problems = new ProblemReporter.Collector();
+		var out = TagValueOutput.createWithContext(problems, registries);
+		ContainerHelper.saveAllItems(out, items);
+		assertTrue(problems.isEmpty());
+		var data = out.buildResult();
+		data.putString("id", "minecraft:chest");
+		return data;
 	}
 
 	private static List<LevelChunkSection> sections() {
@@ -134,6 +164,7 @@ class ChunkBlockEntityRestoreTest {
 		holders.add(holder);
 		var section = new LevelChunkSection(block, new PalettedContainer<>(holder, Strategy.createForBiomes(holders)));
 		section.setBlockState(CHEST.getX() & 15, CHEST.getY() & 15, CHEST.getZ() & 15, Blocks.CHEST.defaultBlockState());
+		section.setBlockState(SECOND_CHEST.getX() & 15, SECOND_CHEST.getY() & 15, SECOND_CHEST.getZ() & 15, Blocks.CHEST.defaultBlockState());
 		section.setBlockState(PISTON.getX() & 15, PISTON.getY() & 15, PISTON.getZ() & 15, Blocks.MOVING_PISTON.defaultBlockState());
 		return List.of(section);
 	}
