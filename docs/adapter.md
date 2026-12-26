@@ -113,7 +113,7 @@ Live block entities save through the native full-metadata `ValueOutput` overload
 | # | Category | Why it is needed |
 |---|---|---|
 | 1 | `LegacyRandomSource` seed and `MarsagliaPolarGaussian` fields | Exact RNG capture/restore; `setSeed` XORs and `reset` leaves stale Gaussian state. |
-| 2 | `Level.subTickCount` | Future `subTickOrder` values after restore. |
+| 2 | `Level.subTickCount`; read-only `LightEngine.storage` and `LayerLightSectionStorage.visibleSectionData`/`queuedSections` | Future `subTickOrder` values after restore; distinguish published native light from pending layers before restoring `light_correct`. |
 | 3 | `ServerLevel.blockEvents` and `blockEventsToReschedule` | Boundary queue capture/restore. |
 | 4 | `LevelChunkTicks` `tickQueue`, `pendingTicks`, `ticksPerPosition` | Preserve scheduled-tick order. |
 | 5 | `LevelTicks` container maps and transient dispatch collections | Cross-check/consistency at capture; not authoritative content. |
@@ -252,6 +252,8 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 `ResidentChunkBiomeRestore.replaceAtPausedTickTail` uses the same biome-row validation without restaging blocks. At an aligned singleton tail it uses vanilla's biome fill on only those live sections whose quart cells differ. No section or block palette is replaced. The caller owns the real completed tail, current attempt and an exclusive destination pause through install or failure; no concurrent reader or writer may use the chunk during the update. The primitive checks native quart values, marks a changed chunk unsaved, and attempts rollback on a runtime failure. Biome palette object identity and exact dirty bookkeeping are not promised. There is no client notification, block or lighting update, production caller, or tick grant.
 
 `ChunkLightRestore.stage` validates `extra.light` and builds detached native `DataLayer`s for the present rows. It uses the destination engine's padded section range and supported layers, rejects wrong sizes, unaligned Y values, duplicates and out-of-order rows, and copies the packed bytes without interpreting missing rows as zero-filled. It does not queue any layer or set `light_correct`; installation is separate.
+
+`ResidentChunkLightBoundary.restoreFlagAtPausedTickTail` restores only `light_correct`, and only if the resident light engine already publishes the same complete layer inventory and packed nibble data. It rejects any pending storage row for the padded target column. The public layer getter can return a queued override, so the check reads the pinned published map separately and refuses a publication change during verification. The caller independently holds the current attempt, actual completed tail and an exclusive terrain and lighting boundary, including no relevant earlier or in-flight work in the light dispatcher. The storage check is not a task-queue drain or proof of that exclusion. No layer is queued or changed, no light propagation is requested, and there is no production caller or tick grant.
 
 `ChunkHeightmapRestore.stage` validates `extra.heightmaps` and copies each present map into detached native packed storage. The destination build height determines the number of bits per column, and every packed value must be a valid relative height. Only known distinct vanilla keys in canonical order are accepted; absent maps are not primed. Installing the maps or checking them against the staged blocks is separate.
 
