@@ -1,0 +1,311 @@
+package gladiatorsarius.coworld.common.cyclesync;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static gladiatorsarius.coworld.common.cyclesync.CompletedCycles.*;
+import static gladiatorsarius.coworld.common.cyclesync.CycleEnvelopeCodec.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class CycleEnvelopeCodecTest {
+	private static final UUID OVERWORLD_ID = new UUID(0, 3);
+	private static final UUID NETHER_ID = new UUID(0, 4);
+	private static final UUID GROUP_ID = new UUID(0, 5);
+	private static final History OVERWORLD = new History("minecraft:overworld", OVERWORLD_ID);
+	private static final History NETHER = new History("minecraft:the_nether", NETHER_ID);
+	private static final Chunk A = new Chunk("minecraft:overworld", 0, 0);
+	private static final Chunk B = new Chunk("minecraft:overworld", 1, 0);
+	private static final Chunk C = new Chunk("minecraft:the_nether", 0, 0);
+	private static final Group GROUP = new Group("minecraft:overworld", GROUP_ID);
+	private static final int PREFIX_BYTES = Integer.BYTES + Byte.BYTES;
+	private static final int MARKER_BYTES = FRAME_OVERHEAD + Long.BYTES;
+
+	private final CycleEnvelopeCodec codec = new CycleEnvelopeCodec();
+
+	@Test
+	void roundTripsHeaderRecordsAndMarker() {
+		var header = header(7, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		var decoded = codec.decode(codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1))));
+		assertEquals(7, decoded.header().sequence());
+		assertEquals(header.frontiers(), decoded.header().frontiers());
+		assertEquals(Set.of(A), decoded.header().inventory());
+		assertEquals(1, decoded.records().size());
+		assertArrayEquals(new byte[]{1}, decoded.records().get(A).encoded());
+		assertEquals(9, decoded.records().get(A).baseVersion().orElseThrow());
+		assertEquals(3, decoded.records().get(A).generation());
+	}
+
+	@Test
+	void roundTripsEmptyChangeSet() {
+		var header = header(2, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of());
+		var decoded = codec.decode(codec.encode(header, Map.<Target, Change>of()));
+		assertTrue(decoded.records().isEmpty());
+		assertEquals(41, decoded.header().frontiers().get(OVERWORLD).tick());
+		assertEquals(9, decoded.header().frontiers().get(OVERWORLD).chunks().get(A).version());
+	}
+
+	@Test
+	void roundTripsMixedChunkAndGroupInventory() {
+		var header = header(4, Map.of(OVERWORLD, frontier(5, 12, Map.of(A, new Boundary(1, 0)), GROUP_ID)),
+			Set.of(A, GROUP));
+		var records = Map.<Target, Change>of(A, chunkChange(A, 5, 12, 1, 4), GROUP, groupChange(GROUP, 5, 12, 5));
+		var decoded = codec.decode(codec.encode(header, records));
+		assertEquals(Set.of(A, GROUP), decoded.header().inventory());
+		assertEquals(2, decoded.records().size());
+		assertArrayEquals(new byte[]{5}, decoded.records().get(GROUP).encoded());
+		assertTrue(decoded.records().get(GROUP).baseVersion().isEmpty());
+		assertEquals(Set.of(GROUP_ID), decoded.header().frontiers().get(OVERWORLD).entityGroups());
+	}
+
+	@Test
+	void preservesIndependentHistoryTicks() {
+		var frontiers = Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2))),
+			NETHER, frontier(8, 7, Map.of(C, new Boundary(2, 0))));
+		var decoded = codec.decode(codec.encode(header(5, frontiers, Set.of(A, C)), Map.<Target, Change>of()));
+		assertEquals(41, decoded.header().frontiers().get(OVERWORLD).tick());
+		assertEquals(7, decoded.header().frontiers().get(NETHER).tick());
+		assertEquals(3, decoded.header().frontiers().get(OVERWORLD).generation());
+		assertEquals(8, decoded.header().frontiers().get(NETHER).generation());
+	}
+
+	@Test
+	void derivesAccountedBytesFromTheReceivedHeaderFrame() {
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		var decoded = codec.decode(codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1))));
+		assertEquals(codec.headerFrameBytes(header), decoded.header().accountedBytes());
+		assertTrue(decoded.header().accountedBytes() > 1);
+	}
+
+	@Test
+	void encodesCanonicallyRegardlessOfRecordOrder() {
+		var header = header(4, Map.of(OVERWORLD, frontier(5, 12, Map.of(A, new Boundary(1, 0)), GROUP_ID)),
+			Set.of(A, GROUP));
+		var first = new LinkedHashMap<Target, Change>();
+		first.put(A, chunkChange(A, 5, 12, 1, 4));
+		first.put(GROUP, groupChange(GROUP, 5, 12, 5));
+		var second = new LinkedHashMap<Target, Change>();
+		second.put(GROUP, groupChange(GROUP, 5, 12, 5));
+		second.put(A, chunkChange(A, 5, 12, 1, 4));
+		assertArrayEquals(codec.encode(header, first), codec.encode(header, second));
+	}
+
+	@Test
+	void rejectsRecordKeyThatDoesNotMatchItsTarget() {
+		var header = header(1, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		var records = Map.<Target, Change>of(A, chunkChange(B, 3, 41, 9, 1));
+		assertThrows(IllegalArgumentException.class, () -> codec.encode(header, records));
+	}
+
+	@Test
+	void rejectsRecordsThatDoNotMatchTheInventory() {
+		var header = header(1, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)),
+			B, new Boundary(4, 0))), Set.of(A));
+		var records = Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1), B, chunkChange(B, 3, 41, 4, 2));
+		assertThrows(IllegalArgumentException.class, () -> codec.encode(header, records));
+	}
+
+	@Test
+	void rejectsOversizedRecordPayload() {
+		var limited = new CycleEnvelopeCodec(new Limits(100_000, 8, 8, 8, 8, 64, 4));
+		var header = header(1, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		var change = new Change(A, 3, 41, 9, new byte[]{1, 2, 3, 4, 5});
+		assertThrows(IllegalArgumentException.class, () -> limited.encode(header, Map.<Target, Change>of(A, change)));
+	}
+
+	@Test
+	void rejectsDuplicateRecordFrame() {
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		byte[] encoded = codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1)));
+		int headerBytes = codec.headerFrameBytes(header);
+		int recordBytes = encoded.length - PREFIX_BYTES - headerBytes - MARKER_BYTES;
+		var spliced = new byte[encoded.length + recordBytes];
+		System.arraycopy(encoded, 0, spliced, 0, encoded.length - MARKER_BYTES);
+		System.arraycopy(encoded, PREFIX_BYTES + headerBytes, spliced, encoded.length - MARKER_BYTES, recordBytes);
+		System.arraycopy(encoded, encoded.length - MARKER_BYTES, spliced, encoded.length, MARKER_BYTES);
+		assertThrows(IllegalArgumentException.class, () -> codec.decode(spliced));
+	}
+
+	@Test
+	void rejectsTrailingBytesAfterMarker() {
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		byte[] encoded = codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1)));
+		var padded = new byte[encoded.length + 1];
+		System.arraycopy(encoded, 0, padded, 0, encoded.length);
+		assertThrows(IllegalArgumentException.class, () -> codec.decode(padded));
+	}
+
+	@Test
+	void rejectsMissingFinalMarker() {
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		byte[] encoded = codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1)));
+		byte[] withoutMarker = java.util.Arrays.copyOf(encoded, encoded.length - MARKER_BYTES);
+		assertThrows(IllegalArgumentException.class, () -> codec.decode(withoutMarker));
+	}
+
+	@Test
+	void rejectsTruncatedEnvelope() {
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		byte[] encoded = codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1)));
+		byte[] truncated = java.util.Arrays.copyOf(encoded, encoded.length - 2);
+		assertThrows(IllegalArgumentException.class, () -> codec.decode(truncated));
+	}
+
+	@Test
+	void rejectsMarkerThatDoesNotMatchTheHeader() {
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		byte[] encoded = codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1)));
+		byte[] tampered = encoded.clone();
+		tampered[tampered.length - 1] ^= 1;
+		assertThrows(IllegalArgumentException.class, () -> codec.decode(tampered));
+	}
+
+	@Test
+	void rejectsUnknownFrameType() {
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		byte[] encoded = codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1)));
+		byte[] tampered = encoded.clone();
+		tampered[PREFIX_BYTES] = 9;
+		assertThrows(IllegalArgumentException.class, () -> codec.decode(tampered));
+	}
+
+	@Test
+	void acceptsHandBuiltEnvelope() {
+		byte[] payload = new Raw().i64(6).i32(1)
+			.bytes(history(OVERWORLD.dimension(), OVERWORLD_ID, 3, 41, A.x(), A.z(), 9, 2).encoded())
+			.i32(1).bytes(chunkTarget(A)).encoded();
+		var decoded = codec.decode(Raw.envelope(Raw.frame(FRAME_HEADER, payload),
+			Raw.frame(FRAME_RECORD, recordPayload(A, 3, 41, 9, new byte[]{1})),
+			Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded())));
+		assertEquals(6, decoded.header().sequence());
+		assertEquals(41, decoded.header().frontiers().get(OVERWORLD).tick());
+		assertEquals(FRAME_OVERHEAD + payload.length, decoded.header().accountedBytes());
+	}
+
+	@Test
+	void rejectsDuplicateHistoryInAReceivedHeader() {
+		byte[] history = history(OVERWORLD.dimension(), OVERWORLD_ID, 3, 41, A.x(), A.z(), 9, 2).encoded();
+		byte[] payload = new Raw().i64(6).i32(2).bytes(history).bytes(history).i32(0).encoded();
+		assertThrows(IllegalArgumentException.class,
+			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_HEADER, payload), Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
+	}
+
+	@Test
+	void rejectsDuplicateInventoryTargetInAReceivedHeader() {
+		byte[] history = history(OVERWORLD.dimension(), OVERWORLD_ID, 3, 41, A.x(), A.z(), 9, 2).encoded();
+		byte[] payload = new Raw().i64(6).i32(1).bytes(history).i32(2)
+			.bytes(chunkTarget(A)).bytes(chunkTarget(A)).encoded();
+		assertThrows(IllegalArgumentException.class,
+			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_HEADER, payload), Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
+	}
+
+	@Test
+	void rejectsInventoryTargetThatNoHistoryOwns() {
+		byte[] history = history(OVERWORLD.dimension(), OVERWORLD_ID, 3, 41, A.x(), A.z(), 9, 2).encoded();
+		byte[] payload = new Raw().i64(6).i32(1).bytes(history).i32(1).bytes(chunkTarget(B)).encoded();
+		assertThrows(IllegalArgumentException.class,
+			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_HEADER, payload), Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
+	}
+
+	@Test
+	void rejectsRecordBeforeHeader() {
+		byte[] payload = new Raw().i64(6).i32(1)
+			.bytes(history(OVERWORLD.dimension(), OVERWORLD_ID, 3, 41, A.x(), A.z(), 9, 2).encoded())
+			.i32(1).bytes(chunkTarget(A)).encoded();
+		assertThrows(IllegalArgumentException.class,
+			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_RECORD, recordPayload(A, 3, 41, 9, new byte[]{1})),
+				Raw.frame(FRAME_HEADER, payload), Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
+	}
+
+	@Test
+	void rejectsMissingHeader() {
+		assertThrows(IllegalArgumentException.class,
+			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
+	}
+
+	private static Header header(long sequence, Map<History, Frontier> frontiers, Set<? extends Target> inventory) {
+		return new Header(sequence, frontiers, inventory, 1);
+	}
+
+	private static Frontier frontier(long generation, long tick, Map<Chunk, Boundary> chunks, UUID... groups) {
+		return new Frontier(generation, tick, chunks, Set.of(groups));
+	}
+
+	private static Change chunkChange(Chunk chunk, long generation, long tick, long baseVersion, int payload) {
+		return new Change(chunk, generation, tick, baseVersion, new byte[]{(byte) payload});
+	}
+
+	private static Change groupChange(Group group, long generation, long tick, int payload) {
+		return Change.group(group, generation, tick, new byte[]{(byte) payload});
+	}
+
+	private static Raw history(String dimension, UUID id, long generation, long tick, int x, int z,
+							   long version, long lastAppliedInput) {
+		return new Raw().utf(dimension).uuid(id).i64(generation).i64(tick)
+			.i32(1).i32(x).i32(z).i64(version).i64(lastAppliedInput).i32(0);
+	}
+
+	private static Raw chunkTarget(Chunk chunk) {
+		return new Raw().u8(CHUNK_TARGET).utf(chunk.dimension()).i32(chunk.x()).i32(chunk.z());
+	}
+
+	private static byte[] recordPayload(Chunk chunk, long generation, long tick, long baseVersion, byte[] opaque) {
+		return chunkTarget(chunk).i64(generation).i64(tick).u8(1).i64(baseVersion)
+			.i32(opaque.length).bytes(opaque).encoded();
+	}
+
+	/** Minimal byte builder for received envelopes that production encoding cannot produce. */
+	private static final class Raw {
+		private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+		Raw u8(int value) {
+			out.write(value);
+			return this;
+		}
+
+		Raw i32(int value) {
+			out.write(value >>> 24);
+			out.write(value >>> 16);
+			out.write(value >>> 8);
+			out.write(value);
+			return this;
+		}
+
+		Raw i64(long value) {
+			return i32((int) (value >>> 32)).i32((int) value);
+		}
+
+		Raw uuid(UUID id) {
+			return i64(id.getMostSignificantBits()).i64(id.getLeastSignificantBits());
+		}
+
+		Raw utf(String value) {
+			byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+			return i32(bytes.length).bytes(bytes);
+		}
+
+		Raw bytes(byte[] value) {
+			out.writeBytes(value);
+			return this;
+		}
+
+		byte[] encoded() {
+			return out.toByteArray();
+		}
+
+		static byte[] frame(int type, byte[] payload) {
+			return new Raw().u8(type).i32(payload.length).bytes(payload).encoded();
+		}
+
+		static byte[] envelope(byte[]... frames) {
+			var envelope = new Raw().i32(MAGIC).u8(FORMAT_VERSION);
+			for (byte[] frame : frames) envelope.bytes(frame);
+			return envelope.encoded();
+		}
+	}
+}
