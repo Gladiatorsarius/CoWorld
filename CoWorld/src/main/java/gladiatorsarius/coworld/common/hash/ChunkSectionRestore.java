@@ -30,15 +30,28 @@ public final class ChunkSectionRestore {
 	public static List<LevelChunkSection> stage(ListTag blocks, ListTag biomes, LevelHeightAccessor destination,
 			Registry<Biome> registry) {
 		var blockPalettes = BlockSnapshotRestore.stage(blocks, destination);
-		if (biomes.size() != blockPalettes.size()) throw new IllegalArgumentException("snapshot biome section count mismatch");
-		var strategy = Strategy.createForBiomes(registry.asHolderIdMap());
-		var sections = new ArrayList<LevelChunkSection>(biomes.size());
-		for (int section = 0; section < biomes.size(); section++) {
-			int sectionY = destination.getMinY() + section * 16;
-			var biomePalette = readBiomes(biomes, section, sectionY, registry, strategy);
-			sections.add(new LevelChunkSection(blockPalettes.get(section), biomePalette));
+		var biomePalettes = stageBiomePalettes(biomes, destination, registry);
+		var sections = new ArrayList<LevelChunkSection>(biomePalettes.size());
+		for (int section = 0; section < biomePalettes.size(); section++) {
+			sections.add(new LevelChunkSection(blockPalettes.get(section), biomePalettes.get(section)));
 		}
 		return List.copyOf(sections);
+	}
+
+	static List<PalettedContainer<Holder<Biome>>> stageBiomePalettes(ListTag rows, LevelHeightAccessor destination,
+			Registry<Biome> registry) {
+		int minY = destination.getMinY();
+		int height = destination.getHeight();
+		if (height <= 0 || (height & 15) != 0 || (minY & 15) != 0 || (long) minY + height - 1 > Integer.MAX_VALUE
+			|| rows.size() != height / 16) {
+			throw new IllegalArgumentException("snapshot biome section count or destination height mismatch");
+		}
+		var strategy = Strategy.createForBiomes(registry.asHolderIdMap());
+		var palettes = new ArrayList<PalettedContainer<Holder<Biome>>>(rows.size());
+		for (int section = 0; section < rows.size(); section++) {
+			palettes.add(readBiomes(rows, section, minY + section * 16, registry, strategy));
+		}
+		return List.copyOf(palettes);
 	}
 
 	private static PalettedContainer<Holder<Biome>> readBiomes(ListTag rows, int index, int sectionY,
