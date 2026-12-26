@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-26)
 
 ## Corpus Check
-- 227 files · ~129,609 words
+- 227 files · ~129,742 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `002d44c9`
+- Built from commit: `0463a3f6`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -568,7 +568,7 @@ Nodes (6): Alternative A: Use one ping sample, Alternative B: Reject when any pr
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Initial sync` connect `BackgroundSyncQueueTest` to `coremodel.md`, `Boundary`?**
-  _High betweenness centrality (0.042) - this node is a cross-community bridge._
+  _High betweenness centrality (0.041) - this node is a cross-community bridge._
 - **Are the 27 inferred relationships involving `CanonicalWriter` (e.g. with `.canonical()` and `.canonical()`) actually correct?**
   _`CanonicalWriter` has 27 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `INT`, `LONG`, `POSITION` to the rest of the system?**
