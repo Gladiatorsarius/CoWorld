@@ -16,8 +16,10 @@ import net.minecraft.world.level.BlockEventData;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
@@ -58,21 +60,53 @@ public final class BlockEventCapture {
 			event -> blockId(event.block()), writer);
 	}
 
-	/** Installs a decoded chunk queue at a completed simulation boundary. */
+	/**
+	 * Replaces the native ordered block events of one resident singleton at the caller-owned pause and completed
+	 * tail. The caller must establish the current attempt and keep simulation paused if replacement fails.
+	 * Other chunks retain their relative event order; the wire field does not preserve interleaving with them.
+	 * This neither installs other snapshot state nor grants permission to tick.
+	 */
 	@SuppressWarnings("unchecked")
-	public static void restore(ServerLevel level, ChunkPos chunk, List<BlockEventData> snapshot) {
-		ensureVerified();
-		requireEmptyReschedule((List<BlockEventData>) blockEventsToReschedule.get(level));
-		for (BlockEventData event : snapshot) {
-			if (event.block() == null || blockId(event.block()) == null) {
-				throw new IllegalArgumentException("block event block not registered");
-			}
+	public static void replaceAtPausedTickTail(ServerLevel level, LevelChunk target, SnapshotEnvelopeBatch batch) {
+		var position = target.getPos();
+		if (!level.getServer().isSameThread() || level.isHandlingTick() || target.getLevel() != level
+			|| level.getChunkSource().getChunkNow(position.x(), position.z()) != target) {
+			throw new IllegalStateException("not the resident destination chunk at its paused block-event boundary");
 		}
-		replaceChunkEvents((Set<BlockEventData>) blockEvents.get(level), chunk, snapshot);
+		if (!batch.unit().dimension().equals(level.dimension().identifier()) || !batch.unit().chunks().equals(Set.of(position))) {
+			throw new IllegalArgumentException("native block event restore requires the exact singleton unit");
+		}
+		var snapshot = batch.copyBlockEventRows(position);
+		if (snapshot.completedTick() != level.getGameTime()) throw new IllegalArgumentException("native block event restore tick mismatch");
+		if (SnapshotAdapter.load().isEmpty()) throw new IllegalStateException("snapshot adapter unavailable");
+		var reschedule = (List<BlockEventData>) blockEventsToReschedule.get(level);
+		requireEmptyReschedule(reschedule);
+		var queue = (ObjectLinkedOpenHashSet<BlockEventData>) blockEvents.get(level);
+		var incoming = decode(snapshot.events(), id -> BuiltInRegistries.BLOCK.getOptional(id).orElse(null));
+		var original = List.copyOf(queue);
+		var expected = replacementOrder(original, position, incoming);
+		if (original.equals(expected)) return;
+		try {
+			queue.removeIf(event -> inChunk(event.pos(), position.x(), position.z()));
+			for (var event : incoming) level.blockEvent(event.pos(), event.block(), event.paramA(), event.paramB());
+			requireQueue(queue, reschedule, expected);
+		} catch (RuntimeException failure) {
+			try {
+				queue.clear();
+				queue.addAll(original);
+				requireQueue(queue, reschedule, original);
+			} catch (RuntimeException rollback) {
+				failure.addSuppressed(rollback);
+				throw new IllegalStateException("native block event rollback failed; keep the destination paused", failure);
+			}
+			throw new IllegalStateException("native block event replacement failed and was rolled back", failure);
+		}
 	}
 
-	public static void restore(ServerLevel level, ChunkPos chunk, ListTag snapshot) {
-		restore(level, chunk, decode(snapshot, id -> BuiltInRegistries.BLOCK.getOptional(id).orElse(null)));
+	private static void requireQueue(ObjectLinkedOpenHashSet<BlockEventData> queue, List<BlockEventData> reschedule,
+			List<BlockEventData> expected) {
+		requireEmptyReschedule(reschedule);
+		if (!List.copyOf(queue).equals(expected)) throw new IllegalStateException("native block event queue does not match expected order");
 	}
 
 	static void requireEmptyReschedule(List<BlockEventData> reschedule) {
@@ -102,14 +136,20 @@ public final class BlockEventCapture {
 		return events;
 	}
 
-	static void replaceChunkEvents(Set<BlockEventData> queue, ChunkPos chunk, List<BlockEventData> snapshot) {
-		for (BlockEventData event : snapshot) {
+	static List<BlockEventData> replacementOrder(List<BlockEventData> original, ChunkPos chunk, List<BlockEventData> incoming) {
+		var keys = new HashSet<BlockEventData>();
+		for (var event : incoming) {
 			if (!inChunk(event.pos(), chunk.x(), chunk.z())) {
 				throw new IllegalArgumentException("block event outside destination chunk");
 			}
+			if (!keys.add(event)) throw new IllegalArgumentException("duplicate captured block event");
 		}
-		queue.removeIf(event -> inChunk(event.pos(), chunk.x(), chunk.z()));
-		queue.addAll(snapshot);
+		var expected = new ArrayList<BlockEventData>();
+		for (var event : original) {
+			if (!inChunk(event.pos(), chunk.x(), chunk.z())) expected.add(event);
+		}
+		expected.addAll(incoming);
+		return expected;
 	}
 
 	static void write(Iterable<BlockEventData> events, int chunkX, int chunkZ,

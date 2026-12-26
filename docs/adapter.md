@@ -219,7 +219,8 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 
 - Capture only events whose position is in the transfer unit, in `blockEvents` iteration order.
 - A level that is not a `ServerLevel` has no boundary queue, so capture emits an empty list.
-- Decode the exact field types and resolve the block registry key before installation. Validate that the destination reschedule queue is empty and that every restored event belongs to the destination chunk. Replace that chunk’s events in `blockEvents` with the captured events in order. Other chunks’ events retain their relative order, and the set’s deduplication semantics are preserved.
+- `BlockEventCapture.replaceAtPausedTickTail` uses a staged exact-unit envelope at the caller-owned paused tail on the server thread. This slice requires a resident singleton in the same dimension and at the same completed logical tick. It decodes the exact fields and registry keys, checks the reschedule list is empty, and rejects out-of-chunk and repeated identical input rows before effects. Distinct parameter pairs at one position remain distinct.
+- Replace only that chunk’s events in `blockEvents` in captured order. Other chunks’ events retain their relative order. On a runtime error, attempt to restore the exact original native queue order, and keep the pause through failure. The primitive installs no other state and has no production caller.
 - An empty list is valid and is the common case.
 - Cross-chunk ordering is not preserved by this field. The existing [sync ordering](sync.md) and whole-set rules decide which unit runs first.
 
