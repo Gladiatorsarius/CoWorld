@@ -35,6 +35,8 @@ common/
 │   ├── ChunkSectionRestore.java        # native sections from staged blocks and exact biome palettes
 │   ├── ChunkTerrainRestore.java        # unregistered native chunk shell from staged terrain and tick queues
 │   ├── ChunkSnapshotCapture.java       # format-1 root bytes from one loaded chunk at a caller-established tick tail
+│   ├── NativeSingletonPause.java      # one-shot native singleton pause refusal, no stop authority
+│   ├── NativeSingletonPauseHook.java  # opt-in level tail and unload observers for that refusal
 │   ├── NativeTailCapture.java          # one-shot loaded chunk capture at the exact Fabric level tail
 │   ├── PublishedLightGate.java         # nonblocking source read vs. native block/sky publication
 │   ├── CompositeBehaviorAccess.java   # vanilla child order retained by the composite mixin
