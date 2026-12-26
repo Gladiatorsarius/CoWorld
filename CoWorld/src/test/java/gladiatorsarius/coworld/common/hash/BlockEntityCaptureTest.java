@@ -1,7 +1,10 @@
 package gladiatorsarius.coworld.common.hash;
 
+import com.mojang.serialization.Codec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.level.storage.TagValueOutput;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -32,6 +35,25 @@ class BlockEntityCaptureTest {
 		CanonicalNbt.put("data", tag, writer);
 		writer.end();
 		return writer.toByteArray();
+	}
+
+	@Test
+	void acceptsNativeOutputWithNoEncodeProblems() {
+		var problems = new ProblemReporter.Collector();
+		var out = TagValueOutput.createWithoutContext(problems);
+		out.store("valid", Codec.intRange(0, 1), 1);
+
+		assertEquals(1, BlockEntityCapture.checkedSaveResult(out, problems).getInt("valid").orElseThrow().intValue());
+	}
+
+	@Test
+	void refusesPartialNativeOutputAfterARealCodecEncodeProblem() {
+		var problems = new ProblemReporter.Collector();
+		var out = TagValueOutput.createWithoutContext(problems);
+		out.putInt("already_encoded", 11);
+		out.store("invalid", Codec.intRange(0, 1), 42);
+
+		assertThrows(IllegalStateException.class, () -> BlockEntityCapture.checkedSaveResult(out, problems));
 	}
 
 	@Test
