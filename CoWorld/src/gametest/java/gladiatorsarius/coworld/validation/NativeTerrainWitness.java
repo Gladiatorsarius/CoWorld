@@ -1,0 +1,254 @@
+package gladiatorsarius.coworld.validation;
+
+import gladiatorsarius.coworld.common.hash.AdapterAccessor;
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.ResidentChunkTerrainInstall;
+import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
+import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
+import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.QuartPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ThreadedLevelLightEngine;
+import net.minecraft.util.Mth;
+import net.minecraft.util.SimpleBitStorage;
+import net.minecraft.util.thread.ConsecutiveExecutor;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/** Test-only fixture. No production caller or injected hook is shipped on the feature branch. */
+public final class NativeTerrainWitness implements ModInitializer {
+	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 64, 1_500_000);
+	private static final String FAULT = "injected native terrain readback failure";
+	private static GameTestHelper active;
+	private static long readyAt = Long.MAX_VALUE;
+	private static BlockPos first;
+	private static BlockPos second;
+	private static LevelChunk faultTarget;
+	private static Runnable faultCheck;
+	private static int reads;
+
+	@Override
+	public void onInitialize() {
+		ServerTickEvents.START_LEVEL_TICK.register(NativeTerrainWitness::start);
+		ServerTickEvents.END_LEVEL_TICK.register(NativeTerrainWitness::finish);
+	}
+
+	@GameTest(maxTicks = 120, required = true)
+	public void installsOrRollsBackWholeTerrainAtRealTickTail(GameTestHelper test) {
+		require(active == null, "fixture already active");
+		var center = test.absolutePos(new BlockPos(2, 2, 2));
+		int x = Math.floorDiv(center.getX(), 16) * 16;
+		int z = Math.floorDiv(center.getZ(), 16) * 16;
+		first = new BlockPos(x + 6, center.getY(), z + 7);
+		second = new BlockPos(x + 8, center.getY(), z + 9);
+		test.getLevel().setChunkForced(Math.floorDiv(x, 16), Math.floorDiv(z, 16), true);
+		active = test;
+	}
+
+	private static void start(ServerLevel level) {
+		if (active == null || level != active.getLevel() || readyAt != Long.MAX_VALUE) return;
+		if (level.getChunkSource().getChunkNow(Math.floorDiv(first.getX(), 16), Math.floorDiv(first.getZ(), 16)) == null) return;
+		level.setBlock(first, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+		level.setBlock(second, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+		readyAt = level.getGameTime() + 16; // Let the fixture's two placements settle before the held tail.
+	}
+
+	private static void finish(ServerLevel level) {
+		if (active == null || level != active.getLevel() || level.getGameTime() < readyAt) return;
+		require(level.getServer().isSameThread() && !level.isHandlingTick(), "fixture missed the native level tail");
+		var test = active;
+		active = null;
+		var resume = new CountDownLatch(1);
+		var parked = new CountDownLatch(1);
+		var timedOut = new java.util.concurrent.atomic.AtomicBoolean();
+		try {
+			var worker = (ConsecutiveExecutor) AdapterAccessor.field(2, ThreadedLevelLightEngine.class,
+				"consecutiveExecutor", ConsecutiveExecutor.class).get(level.getLightEngine());
+			worker.schedule(() -> {
+				parked.countDown();
+				timedOut.set(!await(resume, 45));
+			});
+			require(await(parked, 5), "light worker not held");
+			verify(level, level.getChunkAt(first));
+			require(!timedOut.get(), "light worker resumed early");
+			System.out.println("COWORLD_TERRAIN_WITNESS all assertions passed");
+			test.succeed();
+		} catch (AdapterAccessor.Mismatch failure) {
+			throw new AssertionError(failure);
+		} finally {
+			resume.countDown();
+		}
+	}
+
+	public static void beforeReadback(LevelChunk target) {
+		if (target != faultTarget || ++reads != 2) return;
+		faultTarget = null;
+		faultCheck.run();
+		throw new IllegalStateException(FAULT);
+	}
+
+	private static void verify(ServerLevel level, LevelChunk chunk) {
+		long tick = level.getGameTime();
+		var dimension = level.dimension().identifier();
+		var pos = chunk.getPos();
+		var unit = new TransferUnit(dimension, Set.of(pos));
+		var scope = new ChunkCatchUp.Scope(new UUID(1, 2), dimension, pos, 7);
+		var boundary = new ChunkCatchUp.Boundary(tick, 13);
+		var entities = new ArrayList<Entity>();
+		for (var entity : level.getAllEntities()) if (entity.chunkPosition().equals(pos)) entities.add(entity);
+		var partitions = new RngCapture.Partitions();
+		partitions.install(pos, new RngCapture.PartitionState(new RngCapture.State(RngCapture.State.LEGACY, 41, false, -0.0), -17));
+		var sections = chunk.getSections().clone();
+		var biomeSection = sections[0];
+		var nativeMap = chunk.getHeightmaps().stream().filter(e -> e.getKey() == Heightmap.Types.WORLD_SURFACE)
+			.findFirst().orElseThrow().getValue();
+		var mapWords = nativeMap.getRawData().clone();
+		var originalBiome = biomeSection.getNoiseBiome(1, 2, 3);
+		var registry = level.registryAccess().lookupOrThrow(Registries.BIOME);
+		var desert = registry.getOrThrow(Biomes.DESERT);
+		var otherBiome = originalBiome == desert ? registry.getOrThrow(Biomes.PLAINS) : desert;
+		var stone = Blocks.STONE.defaultBlockState();
+		var andesite = Blocks.ANDESITE.defaultBlockState();
+		require(level.getBlockState(first) == stone && level.getBlockState(second) == stone, "fixture marker state differs");
+		byte[] source = capture(level, chunk, tick, entities, partitions);
+		var wanted = SnapshotAdapter.decodeRoot(source, LIMITS, dimension, pos);
+		var light = wanted.getCompound("extra").orElseThrow().getList("light").orElseThrow();
+		require(!light.isEmpty(), "fixture does not have published light to verify");
+
+		setBlock(chunk, first, andesite);
+		setBlock(chunk, second, andesite);
+		var oldBiomes = biomeSection.getBiomes();
+		int qx = QuartPos.fromBlock(pos.getMinBlockX()), qy = QuartPos.fromBlock(chunk.getMinY()), qz = QuartPos.fromBlock(pos.getMinBlockZ());
+		biomeSection.fillBiomesFromNoise((x, y, z) -> x == qx + 1 && y == qy + 2 && z == qz + 3
+			? otherBiome : oldBiomes.get(x - qx, y - qy, z - qz), qx, qy, qz);
+		var wrongMap = new SimpleBitStorage(Mth.ceillog2(chunk.getHeight() + 1), 256, mapWords.clone());
+		int mapCell = (first.getZ() & 15) * 16 + (first.getX() & 15);
+		wrongMap.set(mapCell, wrongMap.get(mapCell) == 0 ? 1 : wrongMap.get(mapCell) - 1);
+		chunk.setHeightmap(Heightmap.Types.WORLD_SURFACE, wrongMap.getRaw());
+		chunk.tryMarkSaved();
+		byte[] disturbed = capture(level, chunk, tick, entities, partitions);
+		require(!Arrays.equals(source, disturbed) && !chunk.isUnsaved(), "fixture failed to disturb clean terrain");
+
+		var badLight = wanted.copy();
+		var lightRow = badLight.getCompound("extra").orElseThrow().getList("light").orElseThrow().getCompound(0).orElseThrow();
+		var lightBytes = ((net.minecraft.nbt.ByteArrayTag) lightRow.get("data")).getAsByteArray();
+		lightBytes[0] ^= 1;
+		lightRow.putByteArray("data", lightBytes);
+		reject(() -> install(level, chunk, unit, scope, boundary, 7, badLight, entities, partitions), "outside supported fields");
+		var badBiome = wanted.copy();
+		badBiome.getCompound("extra").orElseThrow().getList("biomes").orElseThrow().getCompound(0).orElseThrow()
+			.putIntArray("data", new int[63]);
+		reject(() -> install(level, chunk, unit, scope, boundary, 7, badBiome, entities, partitions), "invalid snapshot biome section");
+		reject(() -> install(level, chunk, unit, scope, boundary, 6, wanted, entities, partitions), "source boundary mismatch");
+		byte[] refused = capture(level, chunk, tick, entities, partitions);
+		require(Arrays.equals(disturbed, refused) && !chunk.isUnsaved(), "a preflight refusal wrote state");
+
+		faultTarget = chunk;
+		reads = 0;
+		faultCheck = () -> {
+			require(level.getBlockState(first) == stone && level.getBlockState(second) == stone, "fault did not follow both block writes");
+			require(biomeSection.getNoiseBiome(1, 2, 3) == originalBiome, "fault did not follow the biome write");
+			require(Arrays.equals(mapWords, nativeMap.getRawData()) && !chunk.isUnsaved(), "fault did not follow clean heightmap write");
+		};
+		try {
+			install(level, chunk, unit, scope, boundary, 7, wanted, entities, partitions);
+			throw new AssertionError("late native failure did not fire");
+		} catch (ResidentChunkTerrainInstall.RolledBack rollback) {
+			require(FAULT.equals(rollback.getCause().getMessage()), "unexpected rollback error " + rollback.getCause());
+		} finally {
+			faultTarget = null;
+			faultCheck = null;
+		}
+		byte[] rolledBack = capture(level, chunk, tick, entities, partitions);
+		require(Arrays.equals(disturbed, rolledBack) && !chunk.isUnsaved(), "rollback did not recover the whole clean root");
+		require(level.getBlockState(first) == andesite && level.getBlockState(second) == andesite
+			&& biomeSection.getNoiseBiome(1, 2, 3) == otherBiome && Arrays.equals(nativeMap.getRawData(), wrongMap.getRaw()),
+			"independent native rollback reads differ");
+		require(install(level, chunk, unit, scope, boundary, 7, wanted, entities, partitions), "retry did not install");
+		byte[] committed = capture(level, chunk, tick, entities, partitions);
+		require(Arrays.equals(source, committed) && !chunk.isUnsaved(), "retry did not reproduce the original clean root");
+		require(level.getBlockState(first) == stone && level.getBlockState(second) == stone
+			&& biomeSection.getNoiseBiome(1, 2, 3) == originalBiome && Arrays.equals(nativeMap.getRawData(), mapWords),
+			"independent native success reads differ");
+		require(Arrays.equals(sections, chunk.getSections()) && !install(level, chunk, unit, scope, boundary, 7, wanted,
+			entities, partitions), "section identity or exact no-op mismatch");
+		write("source", source);
+		write("disturbed", disturbed);
+		write("refused", refused);
+		write("rolled-back", rolledBack);
+		write("committed", committed);
+	}
+
+	private static byte[] capture(ServerLevel level, LevelChunk chunk, long tick, List<? extends Entity> entities,
+			RngCapture.Partitions partitions) {
+		return ChunkSnapshotCapture.captureAtTickTail(level, chunk, tick, entities, partitions);
+	}
+
+	private static boolean install(ServerLevel level, LevelChunk chunk, TransferUnit unit, ChunkCatchUp.Scope scope,
+			ChunkCatchUp.Boundary boundary, long generation, CompoundTag root, List<? extends Entity> entities,
+			RngCapture.Partitions partitions) {
+		return ResidentChunkTerrainInstall.installAtPausedTickTail(level, chunk, SnapshotEnvelopeBatch.stage(unit,
+			List.of(new SnapshotEnvelopeBatch.Envelope(chunk.getPos(), boundary.completedTick(), boundary.version(), generation, root))),
+			scope, boundary, LIMITS, entities, partitions);
+	}
+
+	private static void setBlock(LevelChunk chunk, BlockPos pos, net.minecraft.world.level.block.state.BlockState block) {
+		chunk.getSection(chunk.getSectionIndex(pos.getY())).setBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, block);
+	}
+
+	private static void reject(Runnable action, String reason) {
+		try {
+			action.run();
+			throw new AssertionError("invalid terrain accepted: " + reason);
+		} catch (IllegalArgumentException expected) {
+			require(expected.getMessage().contains(reason), "unexpected refusal " + expected);
+		}
+	}
+
+	private static boolean await(CountDownLatch latch, int seconds) {
+		try {
+			return latch.await(seconds, TimeUnit.SECONDS);
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException(interrupted);
+		}
+	}
+
+	private static void write(String name, byte[] bytes) {
+		try {
+			Files.write(Path.of(System.getenv("COWORLD_TERRAIN_EVIDENCE")).resolve(name + ".canon"), bytes);
+		} catch (IOException failure) {
+			throw new UncheckedIOException(failure);
+		}
+	}
+
+	private static void require(boolean condition, String message) {
+		if (!condition) throw new AssertionError(message);
+	}
+}
