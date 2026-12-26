@@ -13,7 +13,11 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Bands;
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 
-/** Minecraft 26.3 observer watched faces only. This is partial coverage, never a complete registry. */
+/**
+ * Minecraft 26.3 observer watched-face updates only. An empty result means no cross-border
+ * watched-face edge was found, not that the boundary is disconnected. A separate signal rule
+ * must cover the observer's rear output before the registry can be marked complete.
+ */
 public final class VanillaObserverRule implements Rule {
     @FunctionalInterface
     public interface StateResolver {
