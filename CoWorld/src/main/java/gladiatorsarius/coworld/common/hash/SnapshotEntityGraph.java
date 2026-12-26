@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.hash;
 
+import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntArrayTag;
@@ -30,10 +31,12 @@ public final class SnapshotEntityGraph {
 
 	private record Row(Member member, CompoundTag data) {}
 
+	private final TransferUnit unit;
 	private final Map<UUID, Row> rows;
 	private final Map<ChunkPos, List<Member>> byChunk;
 
-	private SnapshotEntityGraph(Map<UUID, Row> rows, Map<ChunkPos, List<Member>> byChunk) {
+	private SnapshotEntityGraph(TransferUnit unit, Map<UUID, Row> rows, Map<ChunkPos, List<Member>> byChunk) {
+		this.unit = unit;
 		this.rows = Map.copyOf(rows);
 		this.byChunk = Map.copyOf(byChunk);
 	}
@@ -48,11 +51,11 @@ public final class SnapshotEntityGraph {
 	public static SnapshotEntityGraph stage(SnapshotEnvelopeBatch batch) {
 		var members = new HashMap<ChunkPos, ListTag>();
 		for (ChunkPos position : batch.unit().chunks()) members.put(position, batch.entityRowsCopy(position));
-		return stageOwnedRows(members);
+		return stageOwnedRows(batch.unit(), members);
 	}
 
 	/** Takes ownership of the detached lists and their private compounds. */
-	private static SnapshotEntityGraph stageOwnedRows(Map<ChunkPos, ListTag> members) {
+	private static SnapshotEntityGraph stageOwnedRows(TransferUnit unit, Map<ChunkPos, ListTag> members) {
 		var rows = new HashMap<UUID, Row>();
 		var byChunk = new HashMap<ChunkPos, List<Member>>();
 		var claimedVehicle = new HashMap<UUID, UUID>();
@@ -122,7 +125,15 @@ public final class SnapshotEntityGraph {
 			visited++;
 		}
 		if (visited != rows.size()) throw new IllegalArgumentException("cycle in snapshot passenger graph");
-		return new SnapshotEntityGraph(rows, byChunk);
+		return new SnapshotEntityGraph(unit, rows, byChunk);
+	}
+
+	public TransferUnit unit() {
+		return unit;
+	}
+
+	public Optional<Member> member(UUID uuid) {
+		return Optional.ofNullable(rows.get(uuid)).map(Row::member);
 	}
 
 	/** Returns captured row order, not a spawn or tick order. */
