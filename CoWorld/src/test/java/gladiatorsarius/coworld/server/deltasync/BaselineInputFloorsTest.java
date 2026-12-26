@@ -1,5 +1,6 @@
-package gladiatorsarius.coworld.common.cyclesync;
+package gladiatorsarius.coworld.server.deltasync;
 
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.inputsync.InputScope;
 import gladiatorsarius.coworld.common.inputsync.InputSequencer;
 import gladiatorsarius.coworld.common.inputsync.InputWatermark;
@@ -64,6 +65,13 @@ class BaselineInputFloorsTest {
 	}
 
 	@Test
+	void refusesOneTargetForTwoBaselineChunks() {
+		var result = BaselineInputFloors.project(twoChunks(0, 0), List.of(expect(A, A_TARGET), expect(B, A_TARGET)),
+			Map.of(A_TARGET, watermark(A_TARGET, SESSION, GENERATION, 0)));
+		assertEquals(Refusal.REUSED_TARGET, assertInstanceOf(Refused.class, result).refusal());
+	}
+
+	@Test
 	void refusesAWatermarkForAnotherTarget() {
 		var result = BaselineInputFloors.project(oneChunk(0), List.of(expect(A, A_TARGET)),
 			Map.of(A_TARGET, watermark(B_TARGET, SESSION, GENERATION, 0)));
@@ -98,6 +106,20 @@ class BaselineInputFloorsTest {
 		var result = BaselineInputFloors.project(baseline, List.of(prior),
 			Map.of(A_TARGET, watermark(A_TARGET, SESSION, GENERATION - 1, 2)));
 		assertEquals(Map.of(A, 2L), assertInstanceOf(Projected.class, result).floors());
+	}
+
+	@Test
+	void priorAndNextSessionScopesAreValidatedAgainstTheirOwnWatermarks() {
+		var baseline = oneChunk(2);
+		var prior = new Expectation<>(A, A_TARGET, SESSION, GENERATION - 1);
+		assertEquals(Map.of(A, 2L), assertInstanceOf(Projected.class, BaselineInputFloors.project(baseline, List.of(prior),
+			Map.of(A_TARGET, watermark(A_TARGET, SESSION, GENERATION - 1, 2)))).floors());
+		assertEquals(Refusal.FOREIGN_SESSION, assertInstanceOf(Refused.class, BaselineInputFloors.project(baseline, List.of(prior),
+			Map.of(A_TARGET, watermark(A_TARGET, NEXT_SESSION, GENERATION, 2)))).refusal());
+
+		var next = new Expectation<>(A, A_TARGET, NEXT_SESSION, GENERATION);
+		assertEquals(Map.of(A, 2L), assertInstanceOf(Projected.class, BaselineInputFloors.project(baseline, List.of(next),
+			Map.of(A_TARGET, watermark(A_TARGET, NEXT_SESSION, GENERATION, 2)))).floors());
 	}
 
 	@Test
