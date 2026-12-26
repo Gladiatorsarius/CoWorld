@@ -14,11 +14,17 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.world.level.levelgen.WorldGenSettings;
 
 /** One private, byte-exact copy of the mandatory world bootstrap files. No game runtime is started. */
 public final class WorldBootstrapBundle implements AutoCloseable {
@@ -33,7 +39,7 @@ public final class WorldBootstrapBundle implements AutoCloseable {
 
 	@FunctionalInterface
 	public interface EntrySource {
-		/** Opens exactly the offered file, with EOF at its declared end. The caller owns the stream. */
+		/** Opens exactly the offered file, with EOF at its declared end. The apply operation closes the stream. */
 		InputStream open(String relativePath) throws IOException;
 	}
 
@@ -51,30 +57,41 @@ public final class WorldBootstrapBundle implements AutoCloseable {
 	 */
 	public static WorldBootstrapBundle capture(Path world, SyncIdentity identity, SaveBoundary boundary,
 		Path bundleRoot, long allowanceBytes) throws IOException {
+		return capture(world, identity, boundary, Set.of(), bundleRoot, allowanceBytes);
+	}
+
+	/** In addition to saved dimensions, include the supplied active registry dimensions. */
+	public static WorldBootstrapBundle capture(Path world, SyncIdentity identity, SaveBoundary boundary,
+		Set<String> loadedDimensions, Path bundleRoot, long allowanceBytes) throws IOException {
 		world = world.toAbsolutePath().normalize();
 		bundleRoot = bundleRoot.toAbsolutePath().normalize();
 		if (bundleRoot.startsWith(world)) throw new IOException("cannot stage a bundle in the live world");
 		long generation = boundary.generation();
 		if (generation < 0) throw new IOException("world bootstrap source is not at a completed save");
-		var before = BootstrapLayout.scan(world);
+		var savedDimensions = BootstrapLayout.readDimensions(world);
+		var dimensions = new HashSet<>(loadedDimensions);
+		dimensions.addAll(savedDimensions);
+		if (dimensions.size() > BootstrapManifest.MAX_ENTRIES) throw new IOException("too many world dimensions");
+		var before = BootstrapLayout.scan(world, dimensions);
 		long remaining = allowanceBytes;
 		for (var file : before.values()) remaining = reserve(remaining, file.size());
 		byte[] buffer = new byte[BUFFER_BYTES];
 		var entries = new ArrayList<BootstrapManifest.Entry>(before.size());
 		try (var stage = new Stage(bundleRoot, allowanceBytes - remaining)) {
+			var checkedParents = new HashSet<Path>();
 			for (var file : before.entrySet()) {
 				String name = file.getKey();
 				long length = file.getValue().size();
 				Path input = world.resolve(name);
-				BootstrapLayout.requirePlainAncestors(input.getParent());
+				if (checkedParents.add(input.getParent())) BootstrapLayout.requirePlainAncestors(input.getParent());
 				try (var stream = Files.newInputStream(input, LinkOption.NOFOLLOW_LINKS)) {
 					String hash = copy(stream, stage.pending.resolve(name), length, buffer);
 					entries.add(new BootstrapManifest.Entry(name, length, hash));
 				}
 			}
 			var manifest = new BootstrapManifest(identity, generation, entries);
-			BootstrapLayout.validateRequiredMetadata(stage.pending);
-			if (!unchanged(before, BootstrapLayout.scan(world)) || boundary.generation() != generation) {
+			if (!BootstrapLayout.validateRequiredMetadata(stage.pending).equals(savedDimensions)
+				|| !unchanged(before, BootstrapLayout.scan(world, dimensions)) || boundary.generation() != generation) {
 				throw new IOException("world bootstrap save changed during capture");
 			}
 			return new WorldBootstrapBundle(manifest, stage.publish());
@@ -102,7 +119,6 @@ public final class WorldBootstrapBundle implements AutoCloseable {
 		throw new IOException("world bootstrap file is not in the frozen offer");
 	}
 
-
 	/**
 	 * Apply an offer for the caller's current attempt to a dedicated private store. The caller
 	 * reserves allowance across cache writers and checks that the attempt is current at use.
@@ -125,6 +141,18 @@ public final class WorldBootstrapBundle implements AutoCloseable {
 			BootstrapLayout.validateRequiredMetadata(stage.pending);
 			return stage.publish();
 		}
+	}
+
+	/**
+	 * The future boot flow must call this with the selected runtime and datapack registries before
+	 * opening the world. Unlike vanilla's world-open helper, this never substitutes default settings
+	 * or a new seed on a registry, codec or world generation error.
+	 */
+	public static WorldGenSettings loadWorldGenerationStrict(Path publishedWorld, HolderLookup.Provider registries)
+		throws IOException {
+		var result = WorldGenSettings.CODEC.parse(RegistryOps.create(NbtOps.INSTANCE, registries),
+			BootstrapLayout.readWorldGeneration(publishedWorld));
+		return result.result().orElseThrow(() -> new IOException("world generation is incompatible with the selected registries"));
 	}
 
 	@Override

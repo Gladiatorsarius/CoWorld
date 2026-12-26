@@ -26,9 +26,14 @@ public record BootstrapManifest(SyncIdentity identity, long generation, List<Ent
 		entries = entries.stream().sorted(Comparator.comparing(Entry::path)).toList();
 		Map<String, String> spellings = new HashMap<>();
 		Set<String> files = new HashSet<>();
+		Set<String> directoryPackMetadata = new HashSet<>();
 		int indexChars = 0;
 		for (Entry entry : entries) {
 			String path = entry.path();
+			if (path.startsWith("datapacks/")) {
+				int packEnd = path.indexOf('/', "datapacks/".length());
+				if (packEnd != -1) directoryPackMetadata.add(path.substring(0, packEnd) + "/pack.mcmeta");
+			}
 			if (!files.add(path)) {
 				throw new IllegalArgumentException("duplicate world bootstrap path");
 			}
@@ -40,6 +45,9 @@ public record BootstrapManifest(SyncIdentity identity, long generation, List<Ent
 				indexChars = checkAlias(spellings, parent, indexChars);
 			}
 			indexChars = checkAlias(spellings, path, indexChars);
+		}
+		if (!files.containsAll(directoryPackMetadata)) {
+			throw new IllegalArgumentException("world bootstrap directory pack is missing pack.mcmeta");
 		}
 		if (!files.containsAll(BootstrapLayout.REQUIRED)) {
 			throw new IllegalArgumentException("world bootstrap offer has no level metadata");

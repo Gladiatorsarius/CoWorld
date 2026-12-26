@@ -7,6 +7,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.text.Normalizer;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -14,10 +15,14 @@ import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtAccounterException;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.ReportedNbtException;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 
 /** Vanilla 26.3 bootstrap inputs, never region files, backups, locks, or mod databases. */
 final class BootstrapLayout {
@@ -25,17 +30,21 @@ final class BootstrapLayout {
 	private static final Map<String, String> PLAYER_DIRS = Map.of(
 		"players/data", ".dat", "players/advancements", ".json", "players/stats", ".json");
 	private static final Set<String> LEGACY = Set.of("playerdata", "advancements", "stats");
-	static final Set<String> REQUIRED = Set.of("level.dat", "data/minecraft/world_gen_settings.dat");
+	static final String WORLD_GEN = "data/minecraft/world_gen_settings.dat";
+	private static final String BORDER = "/data/minecraft/world_border.dat";
+	private static final Pattern DIMENSION = Pattern.compile("([a-z0-9_.-]+):([a-z0-9_.-]+(?:/[a-z0-9_.-]+)*)");
+	private static final Pattern BORDER_PATH = Pattern.compile("dimensions/[a-z0-9_.-]+(?:/[a-z0-9_.-]+)+"
+		+ "/data/minecraft/world_border\\.dat");
+	static final Set<String> REQUIRED = Set.of("level.dat", WORLD_GEN);
 	private static final Set<String> OPTIONAL = Set.of("data/minecraft/game_rules.dat",
-		"data/minecraft/world_clocks.dat", "data/minecraft/weather.dat",
-		"dimensions/minecraft/overworld/data/minecraft/world_border.dat");
+		"data/minecraft/world_clocks.dat", "data/minecraft/weather.dat");
 
 	private BootstrapLayout() {
 	}
 
 	static void validateFile(String path) {
 		validatePath(path);
-		if (REQUIRED.contains(path) || OPTIONAL.contains(path)) return;
+		if (REQUIRED.contains(path) || OPTIONAL.contains(path) || BORDER_PATH.matcher(path).matches()) return;
 		int slash = path.lastIndexOf('/');
 		if (slash >= 0 && playerFile(path.substring(slash + 1), PLAYER_DIRS.get(path.substring(0, slash)))) return;
 		if (path.startsWith("datapacks/") && (slash > "datapacks".length() || path.endsWith(".zip"))) return;
@@ -61,9 +70,10 @@ final class BootstrapLayout {
 			&& UUID.matcher(filename.substring(0, filename.length() - extension.length())).matches();
 	}
 
-	static Map<String, BasicFileAttributes> scan(Path world) throws IOException {
+	static Map<String, BasicFileAttributes> scan(Path world, Set<String> dimensions) throws IOException {
 		requirePlainAncestors(world);
 		Map<String, BasicFileAttributes> files = new TreeMap<>();
+		var budget = new ScanBudget();
 		try {
 			for (String dir : LEGACY) {
 				if (!Files.notExists(world.resolve(dir), LinkOption.NOFOLLOW_LINKS)) {
@@ -75,7 +85,9 @@ final class BootstrapLayout {
 				requirePlainAncestors(file.getParent());
 				add(files, name, file);
 			}
-			for (String name : OPTIONAL) {
+			var optional = new HashSet<>(OPTIONAL);
+			for (String dimension : dimensions) optional.add(borderPath(dimension));
+			for (String name : optional) {
 				Path file = world.resolve(name);
 				requirePlainAncestors(file.getParent());
 				if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
@@ -88,36 +100,53 @@ final class BootstrapLayout {
 				if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) continue;
 				try (var stream = Files.newDirectoryStream(dir)) {
 					for (Path child : stream) {
+						budget.visit();
 						String name = child.getFileName().toString();
 						if (playerFile(name, directory.getValue())) add(files, directory.getKey() + '/' + name, child);
 					}
 				}
 			}
 			Path packs = world.resolve("datapacks");
-			if (!Files.notExists(packs, LinkOption.NOFOLLOW_LINKS)) scanPacks(files, packs, "datapacks", 0);
+			if (!Files.notExists(packs, LinkOption.NOFOLLOW_LINKS)) scanPacks(files, packs, "datapacks", 0, budget);
 		} catch (IllegalArgumentException invalidPath) {
 			throw new IOException("unsafe world bootstrap source path", invalidPath);
 		}
 		return files;
 	}
 
-	private static void scanPacks(Map<String, BasicFileAttributes> files, Path dir, String relative, int depth)
+	private static void scanPacks(Map<String, BasicFileAttributes> files, Path dir, String relative, int depth, ScanBudget budget)
 		throws IOException {
 		if (depth > 64) throw new IOException("world datapack directory is too deep");
 		requirePlainDirectory(dir);
 		try (var stream = Files.newDirectoryStream(dir)) {
 			for (Path child : stream) {
+				budget.visit();
 				String name = relative + '/' + child.getFileName();
 				validatePath(name);
 				var attributes = Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
 				if (attributes.isDirectory()) {
-					scanPacks(files, child, name, depth + 1);
-				} else if (depth != 0 || name.endsWith(".zip")) {
+					if (depth != 0 || hasPackMetadata(child)) scanPacks(files, child, name, depth + 1, budget);
+				} else if (depth != 0 || name.endsWith(".zip") || attributes.isSymbolicLink()) {
 					add(files, name, attributes);
-				} else if (!attributes.isRegularFile()) {
-					throw new IOException("non-regular file in world datapacks");
 				}
 			}
+		}
+	}
+
+	private static boolean hasPackMetadata(Path directory) throws IOException {
+		Path metadata = directory.resolve("pack.mcmeta");
+		if (Files.notExists(metadata, LinkOption.NOFOLLOW_LINKS)) return false;
+		if (!Files.isRegularFile(metadata, LinkOption.NOFOLLOW_LINKS)) {
+			throw new IOException("directory datapack metadata is not a plain file");
+		}
+		return true;
+	}
+
+	private static final class ScanBudget {
+		private int remaining = 2 * BootstrapManifest.MAX_ENTRIES;
+
+		void visit() throws IOException {
+			if (--remaining < 0) throw new IOException("world bootstrap scan visits too many entries");
 		}
 	}
 
@@ -134,18 +163,71 @@ final class BootstrapLayout {
 		files.put(name, attrs);
 	}
 
-	static void validateRequiredMetadata(Path tree) throws IOException {
-		for (String name : REQUIRED) {
-			try (var file = Files.newInputStream(tree.resolve(name), LinkOption.NOFOLLOW_LINKS);
-				 var input = new DataInputStream(new GZIPInputStream(file))) {
-				var tag = NbtIo.read(input, NbtAccounter.create(16L * 1024 * 1024));
-				String dataKey = name.equals("level.dat") ? "Data" : "data";
-				if (tag.getCompound(dataKey).isEmpty() || input.read() != -1) {
-					throw new IOException("invalid required world bootstrap metadata");
-				}
-			} catch (NbtAccounterException | ReportedNbtException invalid) {
-				throw new IOException("invalid or oversized required world bootstrap metadata", invalid);
+	static String borderPath(String dimension) {
+		var components = DIMENSION.matcher(dimension);
+		if (!components.matches()) throw new IllegalArgumentException("invalid dimension identifier");
+		String path = "dimensions/" + components.group(1) + '/' + components.group(2) + BORDER;
+		validateFile(path);
+		return path;
+	}
+
+	static Set<String> readDimensions(Path tree) throws IOException {
+		var settings = readWorldGeneration(tree);
+		var dimensions = settings.getCompound("dimensions")
+			.orElseThrow(() -> new IOException("world generation is missing its dimensions"));
+		if (!(settings.get("seed") instanceof LongTag) || !dimensions.contains("minecraft:overworld")) {
+			throw new IOException("world generation is missing its seed or Overworld");
+		}
+		for (String id : dimensions.keySet()) {
+			try {
+				borderPath(id);
+			} catch (IllegalArgumentException invalid) {
+				throw new IOException("world generation contains an unsupported dimension path", invalid);
 			}
+			var stem = dimensions.getCompound(id).orElseThrow(() -> new IOException("invalid world dimension"));
+			var type = stem.get("type");
+			var generator = stem.getCompound("generator")
+				.orElseThrow(() -> new IOException("world dimension is missing its generator"));
+			String generatorType = generator.getStringOr("type", "");
+			if (!referenceOrInline(type) || generatorType.isEmpty()) {
+				throw new IOException("world dimension is missing its type or generator type");
+			}
+			if (generatorType.equals("minecraft:noise") && (!referenceOrInline(generator.get("settings"))
+				|| generator.getCompoundOrEmpty("biome_source").getStringOr("type", "").isEmpty())) {
+				throw new IOException("noise generator is missing its settings or biome source");
+			}
+			if (generatorType.equals("minecraft:flat") && generator.getCompound("settings").isEmpty()) {
+				throw new IOException("flat generator is missing its settings");
+			}
+		}
+		return Set.copyOf(dimensions.keySet());
+	}
+
+	private static boolean referenceOrInline(Tag value) {
+		return value instanceof CompoundTag || value instanceof StringTag text && !text.value().isEmpty();
+	}
+
+	static CompoundTag readWorldGeneration(Path tree) throws IOException {
+		return readCompound(tree.resolve(WORLD_GEN), "data");
+	}
+
+	static Set<String> validateRequiredMetadata(Path tree) throws IOException {
+		readCompound(tree.resolve("level.dat"), "Data");
+		return readDimensions(tree);
+	}
+
+	private static CompoundTag readCompound(Path file, String key) throws IOException {
+		requirePlainAncestors(file.getParent());
+		if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+			throw new IOException("required world bootstrap metadata is missing or not a plain file");
+		}
+		try (var stream = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS);
+			 var input = new DataInputStream(new GZIPInputStream(stream))) {
+			var tag = NbtIo.read(input, NbtAccounter.create(16L * 1024 * 1024));
+			if (input.read() != -1) throw new IOException("required world bootstrap metadata has trailing data");
+			return tag.getCompound(key).orElseThrow(() -> new IOException("invalid required world bootstrap metadata"));
+		} catch (NbtAccounterException | ReportedNbtException invalid) {
+			throw new IOException("invalid or oversized required world bootstrap metadata", invalid);
 		}
 	}
 

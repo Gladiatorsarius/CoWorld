@@ -6,11 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -41,20 +45,45 @@ class WorldBootstrapBundleTest {
 		put(world, "players/data/" + SECOND + ".dat", "player two");
 		put(world, "players/advancements/" + FIRST + ".json", "advancements");
 		put(world, STATS, "statistics");
+		put(world, "datapacks/example/pack.mcmeta", "{\"pack\":{\"description\":\"example\"}}");
 		put(world, "datapacks/example/data/example/dimension/testing.json", "dimension");
+		put(world, "datapacks/notes/private.txt", "not a directory datapack");
 		put(world, "region/r.0.0.mca", "not part of bootstrap");
 		put(world, "data/example/private.dat", "not part of bootstrap");
 		put(world, "level.dat_old", "not part of bootstrap");
 		try (WorldBootstrapBundle source = capture(world)) {
 			Path published = apply(source);
 			assertEquals(List.of("data/minecraft/game_rules.dat", "data/minecraft/world_gen_settings.dat",
-				"datapacks/example/data/example/dimension/testing.json",
+				"datapacks/example/data/example/dimension/testing.json", "datapacks/example/pack.mcmeta",
 				"dimensions/minecraft/overworld/data/minecraft/world_border.dat", "level.dat",
 				"players/advancements/" + FIRST + ".json", "players/data/" + FIRST + ".dat",
 				"players/data/" + SECOND + ".dat", STATS), files(published));
 			assertEquals("player two", readMetadata(published.resolve("players/data/" + SECOND + ".dat")));
 			assertEquals("statistics", Files.readString(published.resolve(STATS)));
 		}
+	}
+
+	@Test
+	void preservesExactBorderLeavesForSavedAndActiveNestedDimensions() throws IOException {
+		Path world = world();
+		put(world, "dimensions/minecraft/the_nether/data/minecraft/world_border.dat", "Nether border");
+		put(world, "dimensions/example/deep/caves/data/minecraft/world_border.dat", "custom border");
+		put(world, "dimensions/example/deep/caves/data/example/private.dat", "not a border");
+		try (WorldBootstrapBundle source = WorldBootstrapBundle.capture(world, ID, () -> 42L,
+			Set.of("example:deep/caves"), temporary.resolve("bundles"), LIMIT)) {
+			Path published = apply(source);
+			assertEquals("Nether border", readMetadata(published.resolve(
+				"dimensions/minecraft/the_nether/data/minecraft/world_border.dat")));
+			assertEquals("custom border", readMetadata(published.resolve(
+				"dimensions/example/deep/caves/data/minecraft/world_border.dat")));
+			assertFalse(Files.exists(published.resolve("dimensions/example/deep/caves/data/example/private.dat")));
+		}
+	}
+
+	@Test
+	void rejectsADirectoryPackOfferWithoutItsMetadata() {
+		assertThrows(IllegalArgumentException.class, () -> new BootstrapManifest(ID, 42L, List.of(entry("level.dat"),
+			entry("data/minecraft/world_gen_settings.dat"), entry("datapacks/notes/private.txt"))));
 	}
 
 	@Test
@@ -100,6 +129,25 @@ class WorldBootstrapBundleTest {
 		Path world = world();
 		Files.writeString(world.resolve("level.dat"), "not an NBT save");
 		assertThrows(IOException.class, () -> capture(world));
+	}
+
+	@Test
+	void refusesWorldGenerationWithoutASeedOrDimensionsEvenWithMatchingDigest() throws Exception {
+		try (WorldBootstrapBundle source = capture(world())) {
+			CompoundTag root = new CompoundTag();
+			root.put("data", new CompoundTag());
+			var output = new ByteArrayOutputStream();
+			NbtIo.writeCompressed(root, output);
+			byte[] invalid = output.toByteArray();
+			String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(invalid));
+			String settings = "data/minecraft/world_gen_settings.dat";
+			var manifest = new BootstrapManifest(ID, 42L, List.of(source.manifest().entries().getLast(),
+				new BootstrapManifest.Entry(settings, invalid.length, hash)));
+			Path destination = Files.createDirectory(temporary.resolve("applied"));
+			assertThrows(IOException.class, () -> WorldBootstrapBundle.apply(manifest, ID, destination, LIMIT,
+				path -> path.equals(settings) ? new ByteArrayInputStream(invalid) : source.open(path)));
+			assertEquals(List.of(), files(destination));
+		}
 	}
 
 	@Test
@@ -202,12 +250,34 @@ class WorldBootstrapBundleTest {
 		if (name.endsWith(".dat")) {
 			CompoundTag rootTag = new CompoundTag();
 			CompoundTag data = new CompoundTag();
-			data.putString("fixture", text);
+			if (name.equals("data/minecraft/world_gen_settings.dat")) {
+				data.putLong("seed", 42L);
+				CompoundTag dimensions = new CompoundTag();
+				dimensions.put("minecraft:overworld", noiseDimension("overworld", "overworld", "overworld"));
+				dimensions.put("minecraft:the_nether", noiseDimension("the_nether", "nether", "nether"));
+				data.put("dimensions", dimensions);
+			} else {
+				data.putString("fixture", text);
+			}
 			rootTag.put(name.equals("level.dat") ? "Data" : "data", data);
 			NbtIo.writeCompressed(rootTag, path);
 		} else {
 			Files.writeString(path, text);
 		}
+	}
+
+	private static CompoundTag noiseDimension(String dimensionType, String settings, String preset) {
+		CompoundTag biomes = new CompoundTag();
+		biomes.putString("type", "minecraft:multi_noise");
+		biomes.putString("preset", "minecraft:" + preset);
+		CompoundTag generator = new CompoundTag();
+		generator.putString("type", "minecraft:noise");
+		generator.putString("settings", "minecraft:" + settings);
+		generator.put("biome_source", biomes);
+		CompoundTag dimension = new CompoundTag();
+		dimension.putString("type", "minecraft:" + dimensionType);
+		dimension.put("generator", generator);
+		return dimension;
 	}
 
 	private static String readMetadata(Path path) throws IOException {
