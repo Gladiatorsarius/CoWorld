@@ -1,0 +1,60 @@
+name: resident source and replay composition witness
+on:
+  push:
+    branches: ['test/resident-source-replay-composition']
+permissions:
+  contents: read
+jobs:
+  native-replay-composition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COWORLD_REPLAY_EVIDENCE: ${{ github.workspace }}/CoWorld/build/replay-composition-evidence
+      BASE_SHA: 8ad0632a16aa8f8693dd43e967f3d45e0d2c5e79
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact release parent and fixture-only diff
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$BASE_SHA"
+          git diff --exit-code "$BASE_SHA" HEAD -- . \
+            ':(exclude).github/workflows/resident-replay-composition-witness.yml' \
+            ':(exclude)CoWorld/src/gametest/java/gladiatorsarius/coworld/validation/ResidentReplayCompositionWitness.java' \
+            ':(exclude)CoWorld/src/gametest/resources/fabric.mod.json' ':(exclude)CoWorld/build.gradle'
+          git show "$BASE_SHA:CoWorld/build.gradle" > "$RUNNER_TEMP/base.gradle"
+          head -n "$(wc -l < "$RUNNER_TEMP/base.gradle")" CoWorld/build.gradle | cmp "$RUNNER_TEMP/base.gradle" -
+          test ! -e CoWorld/run
+          mkdir -p "$COWORLD_REPLAY_EVIDENCE"
+          {
+            printf 'base_sha=%s\nwitness_sha=%s\n' "$BASE_SHA" "$GITHUB_SHA"
+            git diff --name-status "$BASE_SHA" HEAD
+            git ls-tree "$BASE_SHA" -- CoWorld/src/main CoWorld/src/client CoWorld/src/test CoWorld/gradle.properties
+            git ls-tree -r "$BASE_SHA" -- CoWorld/src/main/java/gladiatorsarius/coworld/common/hash/{ResidentChunkSourceDriver,ResidentChunkSnapshotInstall,ResidentChunkDeltaBinding,ResidentChunkDeltaInstall,ResidentChunkBlockRestore,ChunkSnapshotCapture}.java CoWorld/src/main/java/gladiatorsarius/coworld/common/sync/{ChunkCatchUpSession,ChunkDeltaReceiver}.java
+          } | tee "$COWORLD_REPLAY_EVIDENCE/pin.txt"
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: microsoft
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+      - name: Run the isolated native composition at real level tails
+        working-directory: CoWorld
+        run: |
+          set -euo pipefail
+          timeout --kill-after=20s 480s ./gradlew --no-daemon --console=plain runGameTest 2>&1 | tee "$COWORLD_REPLAY_EVIDENCE/game.log"
+          for check in isolated_native_baseline aligned_before_replay substituted_receipt_refused aligned_applied consumed_receipt_refused wrong_counter_refused 'all assertions passed'; do
+            grep -F "COWORLD_RESIDENT_REPLAY_COMPOSITION $check" "$COWORLD_REPLAY_EVIDENCE/game.log" | grep -F '[Server thread/'
+          done
+          test -s "$COWORLD_REPLAY_EVIDENCE/report.xml"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: resident-replay-composition-evidence
+          path: CoWorld/build/replay-composition-evidence/
+          retention-days: 7
