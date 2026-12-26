@@ -20,7 +20,8 @@ public final class ChunkSnapshotCapture {
 	 * thread, handling flag, level time and loaded chunk checks are guards, not proof of that call site.
 	 * The caller first establishes eligibility: the exact entity set assigned to this chunk (including
 	 * cross-chunk groups and separate player authority), no unsupported mod attachments, empty neighbor
-	 * updates, and agreement of native scheduled-tick containers. It supplies the authoritative partition
+	 * updates, and the other supported simulation boundaries. Capture cross-checks both registered native
+	 * scheduled-tick containers and their due indexes before writing. The caller supplies the authoritative partition
 	 * store for this same dimension and boundary. Keep those inputs stable through capture. No missing
 	 * partition is seeded or replaced by the level-global random stream.
 	 *
@@ -39,6 +40,7 @@ public final class ChunkSnapshotCapture {
 			throw new IllegalStateException("not the loaded chunk for the capture level");
 		}
 		if (SnapshotAdapter.load().isEmpty()) throw new IllegalStateException("snapshot adapter unavailable");
+		NativeScheduledTickBoundary.requireScheduledTickBoundary(level, chunk);
 		var partition = partitions.require(position).capture();
 		for (Entity entity : entities) {
 			if (entity.level() != level) throw new IllegalStateException("entity from another level");

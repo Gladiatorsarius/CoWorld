@@ -21,7 +21,8 @@ public final class SnapshotAdapter {
 	private static final List<String> SNAPSHOT_LISTS = List.of(
 		"blocks", "block_entities", "entities", "block_ticks", "fluid_ticks");
 	private static final int[] ACCESSOR_SITES = {RngCapture.SITES, ExtraCapture.SITE,
-		BlockEventCapture.SITE, ScheduledTickCapture.SITE, BlockEntityCapture.SITE, EntityCapture.SITE,
+		BlockEventCapture.SITE, ScheduledTickCapture.SITE, NativeScheduledTickBoundary.SITE,
+		BlockEntityCapture.SITE, EntityCapture.SITE,
 		GoalCoverage.SITE, EntityCapture.NAVIGATION_SITE};
 	private static SnapshotAdapter instance;
 	private static boolean attempted;
@@ -102,6 +103,7 @@ public final class SnapshotAdapter {
 			ExtraCapture.verify();
 			BlockEventCapture.verify();
 			ScheduledTickCapture.verify();
+			NativeScheduledTickBoundary.verify();
 			BlockEntityCapture.verify();
 			EntityCapture.verify();
 			CoWorldLog.debug("[adapter] manifest loaded schema={}:{} entries={}",
