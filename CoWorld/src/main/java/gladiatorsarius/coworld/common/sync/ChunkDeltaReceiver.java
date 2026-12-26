@@ -37,7 +37,10 @@ import java.util.TreeMap;
  * the target, and handover still performs its own catch-up at its later stop boundary. No live flow calls it yet.
  */
 public final class ChunkDeltaReceiver {
-	/** Retained-record cap, in the same units as the producer's default {@code resend_history_ticks}. */
+	/**
+	 * Retained-entry cap. The number is borrowed from the producer's default {@code resend_history_ticks}, which
+	 * limits tick age rather than entries, so the two are not the same unit.
+	 */
 	public static final int DEFAULT_RETAINED_RECORDS = 200;
 	/** Retained-byte cap, matching the producer's default {@code resend_history_bytes}. */
 	public static final long DEFAULT_RETAINED_BYTES = 64_000_000L;
@@ -154,8 +157,9 @@ public final class ChunkDeltaReceiver {
 
 	/**
 	 * Classifies the record and, when it follows a gap, retains it. {@code bytes} is the retained
-	 * payload size counted against the byte cap; it is not a protocol field. A refused or conflicting
-	 * record leaves the applied boundary, the pending record and every count unchanged.
+	 * payload size counted against the byte cap; it is not a protocol field. A refused record does not advance
+	 * the applied boundary and does not change the retention counts. A conflict latches the receiver and
+	 * withdraws any pending receipt.
 	 */
 	public Decision offer(ChunkCatchUp.Delta delta, int bytes) {
 		Objects.requireNonNull(delta, "delta");
