@@ -107,3 +107,21 @@ pitest {
 	]
 	failWhenNoMutations = true
 }
+
+// Disposable hosted witness only; it is not included in the production mod.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'coworld_resident_source_driver_witness'
+		enableGameTests = true
+		enableClientGameTests = false
+		eula = true
+	}
+}
+
+tasks.matching { it.name == 'runGameTest' }.configureEach {
+	if (it instanceof org.gradle.process.JavaForkOptions) {
+		def evidence = providers.environmentVariable('COWORLD_SOURCE_DRIVER_EVIDENCE')
+		if (evidence.present) it.systemProperty 'fabric-api.gametest.report-file', "${evidence.get()}/report.xml"
+	}
+}
