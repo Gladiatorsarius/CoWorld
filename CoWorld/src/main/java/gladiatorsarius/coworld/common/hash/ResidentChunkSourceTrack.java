@@ -25,6 +25,9 @@ import java.util.function.BooleanSupplier;
  * unchanged: a missed tick, a change outside the selected slot, an unsupported slot state, a failed authority or
  * eligibility guard, and any capture failure. A retired track needs a fresh complete snapshot.
  *
+ * <p>It captures the complete chunk on every tracked tick. That is acceptable for this restricted proof path and is
+ * not a production performance design.
+ *
  * <p>This class is not a tick subscriber, a history, a transport, a pause or an ownership proof, and it does not
  * install, acknowledge, deliver or prove catch-up. The caller owns the real tail call site, producer and attempt
  * authority, the complete eligible native entity and RNG inputs, exclusion of relevant queued, border and light
@@ -75,8 +78,9 @@ public final class ResidentChunkSourceTrack {
 	 * owns current producer and attempt authority, the complete eligible native entities and RNG partitions, and
 	 * exclusion of relevant queued, border and light work for this exact boundary. The supplied guard must be stable
 	 * and non-reentrant, must represent that authority and eligibility, and is read before and after every capture.
-	 * The baseline bytes are handed over only together with the initialized track, so the caller cannot install a
-	 * baseline without continuing to capture every following completed tick until retirement.
+	 * The baseline bytes are handed over together with the initialized track so the two stay paired at this API.
+	 * Nothing here prevents a caller from discarding the track afterwards, and that caller then needs a fresh
+	 * complete snapshot.
 	 */
 	public static Started startAtTickTail(ServerLevel level, LevelChunk target, ChunkCatchUp.Scope scope, BlockPos selected,
 			ChunkCatchUp.Boundary boundary, List<? extends Entity> entities, RngCapture.Partitions partitions,
@@ -110,17 +114,20 @@ public final class ResidentChunkSourceTrack {
 	}
 
 	/**
-	 * Captures this exact consecutive completed tick. An empty result means the tick was checked and the complete
-	 * capture is identical, so the version is kept and only the completed boundary advances. Otherwise the one
-	 * supported slot change is returned with the previous boundary as its base version. Any other difference, a
-	 * missed or repeated tick, a refused guard or a capture failure retires the track and throws.
+	 * Captures this exact consecutive completed tick on the source's server thread. An empty result means the tick
+	 * was checked and the complete capture is identical, so the version is kept and only the completed boundary
+	 * advances. Otherwise the one supported slot change is returned with the previous boundary's version as its base
+	 * version; the boundary record itself is not carried. Any other difference, a missed or repeated tick, an
+	 * unusable argument, a refused guard or a capture failure retires the track and throws, and a later or repeated
+	 * call then reports the retired track instead of the tick as unchanged. A call on another thread is refused
+	 * before any state changes, so it neither retires the track nor counts as a lost tick.
 	 */
 	public Optional<ResidentChunkDeltaInstall.Change> captureNextAtTickTail(long completed, List<? extends Entity> entities) {
-		Objects.requireNonNull(entities, "entities");
 		requireThread(level);
 		byte[] previous = this.previous;
 		if (previous == null) throw new IllegalStateException("native source track is retired");
 		try {
+			Objects.requireNonNull(entities, "entities");
 			if (boundary.completedTick() == Long.MAX_VALUE || completed != boundary.completedTick() + 1) {
 				throw new IllegalArgumentException("native source missed the exact next completed tick");
 			}
@@ -131,6 +138,13 @@ public final class ResidentChunkSourceTrack {
 			}
 			CompoundTag oldRoot = SnapshotAdapter.decodeRoot(previous, limits, scope.dimension(), scope.position());
 			CompoundTag newRoot = SnapshotAdapter.decodeRoot(bytes, limits, scope.dimension(), scope.position());
+			// A decode is not promised to be lossless for every native float payload, so the substitution proof
+			// needs the untouched previous capture to reproduce its own bytes first.
+			CanonicalWriter roundTrip = new CanonicalWriter().rootCompound();
+			CanonicalNbt.putAll(oldRoot, roundTrip);
+			if (!Arrays.equals(roundTrip.end().toByteArray(), previous)) {
+				throw new IllegalArgumentException("native source capture does not round-trip byte for byte");
+			}
 			CompoundTag oldRow = row(oldRoot, target, selected);
 			ResidentChunkDeltaInstall.SlotState from = slotState(oldRow);
 			ResidentChunkDeltaInstall.SlotState to = slotState(row(newRoot, target, selected));
