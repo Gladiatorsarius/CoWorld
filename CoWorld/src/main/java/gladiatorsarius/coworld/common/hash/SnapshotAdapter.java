@@ -52,6 +52,14 @@ public final class SnapshotAdapter {
 		return manifest;
 	}
 
+	/** Decodes and checks a single envelope against the independently expected chunk. */
+	public static CompoundTag decodeRoot(byte[] canonical, CanonicalReader.Limits limits,
+			Identifier dimension, ChunkPos chunk) {
+		CompoundTag root = CanonicalReader.decodeRoot(canonical, limits);
+		validateRootEnvelope(root, dimension, chunk);
+		return root;
+	}
+
 	/** Checks the decoded format-1 envelope before interpreting or installing its sections. */
 	public static void validateRootEnvelope(CompoundTag root, Identifier dimension, ChunkPos chunk) {
 		if (root.size() != AdapterManifest.ROOTS.size() + 4

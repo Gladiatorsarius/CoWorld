@@ -25,6 +25,7 @@ common/
 │   ├── BrainCapture.java               # mob brain activities and sensor countdowns, site 10
 │   ├── CanonicalChunkHasher.java       # SHA-256 and lowercase hex of format-1 bytes
 │   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values
+│   ├── CanonicalReader.java            # bounded format-1 compound decoding to detached NBT
 │   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
 │   ├── ChunkSnapshotCapture.java       # format-1 root bytes from one loaded chunk at a caller-established tick tail
 │   ├── CompositeBehaviorAccess.java   # vanilla child order retained by the composite mixin

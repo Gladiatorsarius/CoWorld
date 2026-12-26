@@ -220,6 +220,33 @@ class AdapterManifestTest {
 	}
 
 	@Test
+	void decodesBytesForTheExpectedChunk() {
+		var source = snapshotEnvelope();
+		var writer = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(source, writer);
+		assertEquals(source, SnapshotAdapter.decodeRoot(writer.end().toByteArray(),
+			new CanonicalReader.Limits(8192, 32, 128), OVERWORLD, WEST));
+	}
+
+	@Test
+	void refusesToReturnDecodedRootForWrongChunk() {
+		var writer = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(snapshotEnvelope(), writer);
+		byte[] encoded = writer.end().toByteArray();
+		assertThrows(IllegalArgumentException.class, () -> SnapshotAdapter.decodeRoot(encoded,
+			new CanonicalReader.Limits(8192, 32, 128), OVERWORLD, EAST));
+	}
+
+	@Test
+	void refusesToReturnDecodedRootForWrongDimension() {
+		var writer = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(snapshotEnvelope(), writer);
+		byte[] encoded = writer.end().toByteArray();
+		assertThrows(IllegalArgumentException.class, () -> SnapshotAdapter.decodeRoot(encoded,
+			new CanonicalReader.Limits(8192, 32, 128), Identifier.withDefaultNamespace("the_nether"), WEST));
+	}
+
+	@Test
 	void rejectsSnapshotForDifferentChunk() {
 		assertThrows(IllegalArgumentException.class, () ->
 			SnapshotAdapter.validateRootEnvelope(snapshotEnvelope(), Identifier.withDefaultNamespace("overworld"),
