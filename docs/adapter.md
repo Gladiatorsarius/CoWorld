@@ -238,6 +238,8 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 - `carverBiomeSettings`, `skyLightSources` and `gameEventListenerRegistrySections` are transient and rebuilt on install; they are not captured.
 - A non-empty `UpgradeData` or non-null `BlendingData` fails closed in V1; neither has a declared mapping.
 
+`ChunkSectionRestore.stage` combines the staged block palettes with the captured `extra.biomes` to construct detached native `LevelChunkSection` objects. The caller supplies the independently expected destination height and registered biome holders from that destination's registry. There must be one biome row per section at its absolute bottom Y, with all 64 quart cells, a strictly ordered palette of distinct full IDs and only valid indexes. Unknown or unused IDs, missing rows, and malformed data decline instead of substituting a biome. The native section constructor computes its block/fluid counters. This builds sections only; it does not install them or restore the other `extra` state, block entities or entities.
+
 ## Neighbor updates
 
 **Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. Capture asserts this in tests and debug builds.
