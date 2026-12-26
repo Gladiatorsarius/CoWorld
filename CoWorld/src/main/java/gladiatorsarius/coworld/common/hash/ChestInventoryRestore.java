@@ -2,16 +2,21 @@ package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.hash.AdapterAccessor.FieldAccessor;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.NonNullList;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.CompoundContainer;
+import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.storage.TagValueOutput;
 
 import java.util.Arrays;
 import java.util.List;
@@ -20,7 +25,7 @@ import java.util.Set;
 
 /** Restores only the persisted inventory of one closed, plain vanilla chest without replacing the live entity. */
 public final class ChestInventoryRestore {
-	private static final Set<String> SAVED_FIELDS = Set.of("id", "CustomName", "Items");
+	private static final Set<String> SAVED_FIELDS = Set.of("id", "CustomName", "Items", "components");
 	private static FieldAccessor items;
 
 	private ChestInventoryRestore() {}
@@ -38,7 +43,9 @@ public final class ChestInventoryRestore {
 
 	/**
 	 * The owning caller supplies a real completed tail, current attempt, an independently paused resident chunk
-	 * and a source chest captured without live viewers. Keep the pause through other snapshot components and
+	 * and independently verified source evidence that this was a normal, single chest with no viewers, including
+	 * spectators, at capture. The saved block-entity ID alone proves neither chest shape nor viewers. Keep the pause
+	 * through other snapshot components and
 	 * through failures. This does not update clients, comparators, neighbors or non-inventory chest state.
 	 */
 	public static void replaceAtPausedTickTail(ServerLevel level, LevelChunk target, BlockPos selected,
@@ -66,14 +73,17 @@ public final class ChestInventoryRestore {
 			throw new IllegalStateException("destination is not a live closed single vanilla chest");
 		}
 		var live = (ChestBlockEntity) entity;
+		if (hasMenuViewer(level, live)) throw new IllegalStateException("destination chest still has a menu viewer");
 		if (!(snapshot.rows().getCompound(0).orElseThrow().get("data") instanceof CompoundTag expected)) {
 			throw new IllegalArgumentException("invalid snapshot chest inventory row");
 		}
 		var registries = level.registryAccess();
-		var original = BlockEntityCapture.savedCanonicalData(live, registries);
+		var original = savePlainChest(live, registries);
 		requireSamePlainMetadata(original, expected);
 		var staged = ChunkBlockEntityRestore.stage(snapshot.rows(), Arrays.asList(target.getSections()), chunk, level, registries).getFirst();
-		if (staged.getClass() != ChestBlockEntity.class) throw new IllegalArgumentException("snapshot is not a plain vanilla chest");
+		if (staged.getClass() != ChestBlockEntity.class || !sameSavedRows(expected, savePlainChest((ChestBlockEntity) staged, registries))) {
+			throw new IllegalArgumentException("snapshot is not an exact plain vanilla chest");
+		}
 		var field = inventoryField();
 		var current = inventory(field, live);
 		var restored = inventory(field, (ChestBlockEntity) staged);
@@ -100,7 +110,8 @@ public final class ChestInventoryRestore {
 	static void requireSamePlainMetadata(CompoundTag current, CompoundTag incoming) {
 		if (!StringTag.valueOf("minecraft:chest").equals(current.get("id"))
 			|| !StringTag.valueOf("minecraft:chest").equals(incoming.get("id"))
-			|| !SAVED_FIELDS.containsAll(current.keySet()) || !SAVED_FIELDS.containsAll(incoming.keySet())) {
+			|| !SAVED_FIELDS.containsAll(current.keySet()) || !SAVED_FIELDS.containsAll(incoming.keySet())
+			|| !hasEmptyComponents(current) || !hasEmptyComponents(incoming)) {
 			throw new IllegalArgumentException("not a plain vanilla chest inventory snapshot");
 		}
 		if (!Objects.equals(current.get("CustomName"), incoming.get("CustomName"))) {
@@ -112,9 +123,31 @@ public final class ChestInventoryRestore {
 			ChestBlockEntity live, CompoundTag expected) {
 		if (target.getBlockEntities().get(pos) != live || live.isRemoved() || live.getLevel() != level
 			|| target.getBlockEntityNbt(pos) != null || target.getBlockState(pos) != live.getBlockState()
-			|| !sameSavedRows(expected, BlockEntityCapture.savedCanonicalData(live, level.registryAccess()))) {
+			|| !sameSavedRows(expected, savePlainChest(live, level.registryAccess()))) {
 			throw new IllegalStateException("native chest inventory did not match the saved rows");
 		}
+	}
+
+	private static boolean hasEmptyComponents(CompoundTag data) {
+		return data.get("components") instanceof CompoundTag components && components.isEmpty();
+	}
+
+	private static boolean hasMenuViewer(ServerLevel level, ChestBlockEntity chest) {
+		for (var player : level.getServer().getPlayerList().getPlayers()) {
+			if (!(player.containerMenu instanceof ChestMenu menu)) continue;
+			var container = menu.getContainer();
+			if (container == chest || container instanceof CompoundContainer pair && pair.contains(chest)) return true;
+		}
+		return false;
+	}
+
+	private static CompoundTag savePlainChest(ChestBlockEntity chest, HolderLookup.Provider registries) {
+		var problems = new ProblemReporter.Collector();
+		var output = TagValueOutput.createWithContext(problems, registries);
+		chest.saveWithFullMetadata(output);
+		var saved = output.buildResult();
+		if (!problems.isEmpty()) throw new IllegalStateException("native chest save reported an encode problem");
+		return BlockEntityCapture.normalize(saved);
 	}
 
 	private static boolean sameSavedRows(CompoundTag first, CompoundTag second) {

@@ -30,10 +30,27 @@ class ChestInventoryRestoreTest {
 			() -> ChestInventoryRestore.requireSamePlainMetadata(chest("Same"), incoming));
 	}
 
+	@Test
+	void refusesNonemptyNativeComponents() {
+		var incoming = chest("Same");
+		incoming.getCompound("components").orElseThrow().putInt("unexpected", 1);
+		assertThrows(IllegalArgumentException.class,
+			() -> ChestInventoryRestore.requireSamePlainMetadata(chest("Same"), incoming));
+	}
+
+	@Test
+	void refusesComponentsWithTheWrongNativeType() {
+		var incoming = chest("Same");
+		incoming.putString("components", "not a compound");
+		assertThrows(IllegalArgumentException.class,
+			() -> ChestInventoryRestore.requireSamePlainMetadata(chest("Same"), incoming));
+	}
+
 	private static CompoundTag chest(String name) {
 		var data = new CompoundTag();
 		data.putString("id", "minecraft:chest");
 		data.putString("CustomName", name);
+		data.put("components", new CompoundTag());
 		return data;
 	}
 }
