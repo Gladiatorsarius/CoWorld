@@ -48,6 +48,7 @@ common/
 │   ├── PathCapture.java                # ordered vanilla path waypoints for brain memory
 │   ├── OneShotAccess.java              # vanilla factory identity and optional live cooldown holder
 │   ├── OneShotCapture.java             # status and cooldown for declared one-shot factories
+│   ├── NativeScheduledRandom.java    # one explicitly authorized native scheduled RNG route
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ResidentChunkBiomeRestore.java # native biome quart cells of a paused resident singleton
 │   ├── ResidentChunkBlockRestore.java # one supported native block slot in a paused resident singleton

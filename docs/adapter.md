@@ -182,6 +182,12 @@ Manual runtime checks for `inspect` (all are point-in-time observations, not hol
 - Entity RNG is per entity and travels in that entity's overlay, not in the chunk partition.
 - This is a deliberate behaviour change from vanilla's single global sequence. If a chunk-scoped draw cannot be routed to its partition, or a non-chunk-scoped draw is claimed by a chunk, the affected chunk is ineligible for offloading (fail closed); it is not approximated.
 
+### Narrow native routing
+
+The pinned 26.3 `ServerLevel.tickBlock` call supplies the exact installed partition's draws only for a caller-dispatched scheduled frosted-ice tick. Dispatch requires the server thread, the exact loaded native chunk, a non-border block position, its exact registered block tick container, and exclusive caller authority over a dequeued entry that is no longer pending and the native reschedule and sub-tick order. Under the native light-publication gate, the block must still be frosted ice and its light must rule out melting. The vanilla tick then checks only in-chunk neighbors and schedules its own next tick. The next completed snapshot must still have a non-exhausted sub-tick counter after that single reschedule. Dispatch verifies that exactly one order was consumed and the next entry is present. No claim means the call receives its original vanilla RNG. A missing partition, changed block, busy light gate, boundary position or other block type declines before a native draw. A native exception after dispatch starts is not a rollback.
+
+This is one route, not general eligibility to offload a chunk. No production caller dispatches it yet. Random block/fluid ticks, position draws, precipitation, thunder, entity RNG and any opaque mod callback are not authorized by this route. In particular it never replaces or advances the world-global RNG on behalf of a chunk. Their own partition mapping or server-owned inputs remain required before claiming them.
+
 ### Exact encoding
 
 `random` is one compound:
