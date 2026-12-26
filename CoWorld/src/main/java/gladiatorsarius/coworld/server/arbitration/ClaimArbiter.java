@@ -1,0 +1,207 @@
+package gladiatorsarius.coworld.server.arbitration;
+
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+/** Ranks one complete transfer unit in one arbitration round. Never reserves, releases or commits ownership. */
+public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
+	public ClaimArbiter {
+		if (maxSetChunks <= 0 || occupiedReleaseDistance <= 0) throw new IllegalArgumentException("invalid claim limits");
+	}
+
+	public record Owner(UUID sessionId) {
+		public static final Owner REAL_SERVER = new Owner(null);
+	}
+
+	public record State(Owner owner, boolean reserved, boolean occupiedByVanillaPlayer) {
+		public State { Objects.requireNonNull(owner, "committed owner"); }
+	}
+
+	public record Position(Identifier dimension, double x, double z) {
+		public Position {
+			Objects.requireNonNull(dimension, "dimension");
+			chunkCoordinate(x);
+			chunkCoordinate(z);
+		}
+	}
+
+	public record Claimant(UUID sessionId, UUID playerId, Position position, int radius, boolean accepted, boolean running) {
+		public Claimant {
+			Objects.requireNonNull(sessionId, "session");
+			Objects.requireNonNull(playerId, "player");
+			Objects.requireNonNull(position, "position");
+			if (radius < 0) throw new IllegalArgumentException("negative effective radius");
+		}
+	}
+
+	public record Proposal(TransferUnit unit, Owner source, UUID destinationSessionId) {}
+
+	public enum HandBackReason { ROUTINE, CLEAN_SHUTDOWN, FAILURE_RECOVERY, CONSOLIDATION }
+
+	/** Read-only lookups from a consistent ledger, position, topology and readiness sample. */
+	public interface View {
+		/** The exact component, including isolated singletons; null means topology is not established. */
+		TransferUnit completeUnit(Identifier dimension, ChunkPos member);
+
+		/** Null means committed state is unknown. The real server must be identified explicitly. */
+		State state(Identifier dimension, ChunkPos chunk);
+
+		/** The authoritative player sample for this source session; null if unavailable. */
+		Position ownerPosition(UUID sessionId);
+
+		/** Verified snapshot and ordered catch-up to a known boundary for every member of this unit. */
+		boolean caughtUp(UUID sessionId, TransferUnit unit);
+	}
+
+	/**
+	 * Supply the eligible round's end-of-tick samples (one live session per player). The caller processes
+	 * rounds in order and reserves the winner atomically via the ledger before considering a later round.
+	 * Before final stop, recheck the chosen claimant against a fresh view. The ledger must validate the
+	 * same live attempt and exact unit before the view ignores that attempt's own reservation.
+	 */
+	public List<Proposal> rank(Identifier dimension, ChunkPos member, View view, List<Claimant> candidates) {
+		TransferUnit unit = resolveUnit(dimension, member, view);
+		if (unit == null || unit.chunks().size() > maxSetChunks) return List.of();
+		Owner source = transferableSource(unit, view, HandBackReason.ROUTINE, true);
+		if (source == null) return List.of();
+
+		var ranked = new ArrayList<Ranked>();
+		for (Claimant candidate : candidates) {
+			if (!candidate.accepted || !candidate.running || candidate.sessionId.equals(source.sessionId)
+				|| !requests(unit, candidate.position, candidate.radius) || !view.caughtUp(candidate.sessionId, unit)) continue;
+			ranked.add(new Ranked(candidate, squaredDistance(unit, candidate.position)));
+		}
+		ranked.sort((first, second) -> compare(unit, first, second));
+		return ranked.stream().map(result -> new Proposal(unit, source, result.claimant.sessionId)).toList();
+	}
+
+	/**
+	 * Transfer preflight only. The caller has established the trigger and still needs the handover or recovery
+	 * protocol. For routine shrink, test the current complete unit with requests before proposing hand-back.
+	 */
+	public boolean allowsHandBack(Identifier dimension, ChunkPos member, View view, HandBackReason reason) {
+		TransferUnit unit = resolveUnit(dimension, member, view);
+		Owner source = unit == null ? null : transferableSource(unit, view, Objects.requireNonNull(reason), false);
+		return source != null && source.sessionId != null;
+	}
+
+	/** A unit is requested if any member touches the inclusive square; a zero radius requests nothing. */
+	public static boolean requests(TransferUnit unit, Position position, int radius) {
+		if (radius <= 0 || !unit.dimension().equals(position.dimension)) return false;
+		int x = chunkCoordinate(position.x);
+		int z = chunkCoordinate(position.z);
+		for (ChunkPos chunk : unit.chunks()) {
+			if (chunkDistance(x, z, chunk) <= radius) return true;
+		}
+		return false;
+	}
+
+	private static TransferUnit resolveUnit(Identifier dimension, ChunkPos member, View view) {
+		TransferUnit unit = view.completeUnit(dimension, member);
+		return unit != null && dimension.equals(unit.dimension()) && unit.chunks().contains(member) ? unit : null;
+	}
+
+	private Owner transferableSource(TransferUnit unit, View view, HandBackReason reason, boolean claim) {
+		Owner source = null;
+		boolean occupied = false;
+		Position oldPosition = null;
+		int oldX = 0;
+		int oldZ = 0;
+		for (ChunkPos chunk : unit.chunks()) {
+			State state = view.state(unit.dimension(), chunk);
+			if (state == null || state.reserved) return null;
+			if (reason == HandBackReason.CONSOLIDATION) {
+				if (state.owner.sessionId != null) source = state.owner;
+			} else if (source == null) {
+				source = state.owner;
+			} else if (!source.equals(state.owner)) {
+				return null;
+			}
+			if (reason != HandBackReason.ROUTINE || !state.occupiedByVanillaPlayer) continue;
+			occupied = true;
+			if (source.sessionId == null) return null;
+			if (oldPosition == null) {
+				oldPosition = view.ownerPosition(source.sessionId);
+				if (oldPosition == null || !unit.dimension().equals(oldPosition.dimension)) return null;
+				oldX = chunkCoordinate(oldPosition.x);
+				oldZ = chunkCoordinate(oldPosition.z);
+			}
+			if (chunkDistance(oldX, oldZ, chunk) <= occupiedReleaseDistance) return null;
+		}
+		// A newcomer cannot take an existing claim merely because its old owner moved.
+		return claim && source != null && source.sessionId != null && !occupied ? null : source;
+	}
+
+	private static int chunkCoordinate(double blocks) {
+		double chunk = Math.floor(Math.floor(blocks) / 16.0);
+		if (!Double.isFinite(chunk) || chunk < Integer.MIN_VALUE || chunk > Integer.MAX_VALUE) {
+			throw new IllegalArgumentException("position outside chunk coordinate range");
+		}
+		return (int) chunk;
+	}
+
+	private static long chunkDistance(int x, int z, ChunkPos chunk) {
+		return Math.max(Math.abs((long) x - chunk.x()), Math.abs((long) z - chunk.z()));
+	}
+
+	private static double squaredDistance(TransferUnit unit, Position player) {
+		double best = Double.POSITIVE_INFINITY;
+		for (ChunkPos chunk : unit.chunks()) {
+			double dx = player.x - (16L * chunk.x() + 8);
+			double dz = player.z - (16L * chunk.z() + 8);
+			best = Math.min(best, dx * dx + dz * dz);
+		}
+		return best;
+	}
+
+	private static int compare(TransferUnit unit, Ranked first, Ranked second) {
+		var firstClaim = first.claimant;
+		var secondClaim = second.claimant;
+		int distanceOrder = Double.compare(first.distance, second.distance);
+		// Subtraction, products and addition can round close scores into a tie or the wrong order.
+		// Only pay for exact arithmetic when the scores are within that rounding envelope.
+		if (Math.abs(first.distance - second.distance) <= 8 * Math.ulp(Math.max(first.distance, second.distance))) {
+			distanceOrder = first.exactDistance(unit).compareTo(second.exactDistance(unit));
+		}
+		if (distanceOrder != 0) return distanceOrder;
+		int high = Long.compareUnsigned(firstClaim.playerId.getMostSignificantBits(), secondClaim.playerId.getMostSignificantBits());
+		return high != 0 ? high : Long.compareUnsigned(firstClaim.playerId.getLeastSignificantBits(), secondClaim.playerId.getLeastSignificantBits());
+	}
+
+	private static BigDecimal exactSquaredDistance(TransferUnit unit, Position player) {
+		// Use exact representations of the supplied binary positions, not their rounded decimal strings.
+		var x = new BigDecimal(player.x);
+		var z = new BigDecimal(player.z);
+		BigDecimal best = null;
+		for (ChunkPos chunk : unit.chunks()) {
+			var dx = x.subtract(BigDecimal.valueOf(16L * chunk.x() + 8));
+			var dz = z.subtract(BigDecimal.valueOf(16L * chunk.z() + 8));
+			var distance = dx.multiply(dx).add(dz.multiply(dz));
+			best = best == null ? distance : best.min(distance);
+		}
+		return best;
+	}
+
+	private static final class Ranked {
+		private final Claimant claimant;
+		private final double distance;
+		private BigDecimal exactDistance;
+
+		private Ranked(Claimant claimant, double distance) {
+			this.claimant = claimant;
+			this.distance = distance;
+		}
+
+		private BigDecimal exactDistance(TransferUnit unit) {
+			if (exactDistance == null) exactDistance = exactSquaredDistance(unit, claimant.position);
+			return exactDistance;
+		}
+	}
+}

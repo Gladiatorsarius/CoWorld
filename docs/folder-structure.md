@@ -51,8 +51,11 @@ common/
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ResidentChunkBiomeRestore.java # native biome quart cells of a paused resident singleton
 │   ├── ResidentChunkBlockRestore.java # one supported native block slot in a paused resident singleton
+│   ├── ResidentChunkDeltaBinding.java # keep the exact resident payload admitted by each receipt
 │   ├── ResidentChunkDeltaInstall.java # replay one admitted native block result and acknowledge after verification
 │   ├── ResidentChunkSnapshotInstall.java # verify/install a restricted resident baseline before receiver publication
+│   ├── ResidentChunkSourceDriver.java # pair a resident baseline and tracked tail results within one source attempt
+│   ├── ResidentChunkSourceTrack.java  # restricted full-capture proof for one source slot
 │   ├── ResidentChunkLightBoundary.java # exact published native layers before restoring the light flag
 │   ├── ResidentChunkMetadataRestore.java # packed heightmaps and inhabited time of a paused resident singleton
 │   ├── NativeScheduledQueueRestore.java # replace two native registered queues on a paused singleton
@@ -87,8 +90,8 @@ common/
 │   └── CoWorldLog.java                 # CoWorldCommon logger and shared debug switch
 ├── config/
 │   └── CoWorldDefaults.java            # every default from configs.md in one place
-├── entity/
-│   └── EntityGroupMath.java            # group membership, lead = lowest unsigned UUID
+├── entityhandover/
+│   └── EntityGroupMath.java            # group membership; lowest unsigned eligible lead, or lowest member if none
 └── redstone/
     └── BandSummary.java                # two-column border-band summary record + codec
 ```
