@@ -4,9 +4,11 @@ import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServe
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -36,6 +38,121 @@ class OwnershipLedgerTest {
 		assertTrue(ledger.offer(UNIT, INSTANCE, BOB, 100).isEmpty());
 		assertTrue(ledger.offer(new TransferUnit(OVERWORLD, Set.of(WEST)), INSTANCE, BOB, 100).isEmpty());
 		assertTrue(ledger.offer(new TransferUnit(NETHER, Set.of(WEST)), INSTANCE, BOB, 100).isPresent());
+	}
+
+	@Test
+	void earlierReservationRemainsVisibleInLaterRounds() {
+		var first = offer(INSTANCE, ALICE, 100);
+
+		assertTrue(ledger.offer(UNIT, INSTANCE, BOB, 104).isEmpty());
+		var view = ledger.view(UNIT, 104);
+
+		assertEquals(UNIT, view.unit());
+		var member = reserved(SERVER_0, first, ReservationStatus.ACTIVE);
+		assertEquals(Map.of(WEST, member, EAST, member), view.members());
+	}
+
+	@Test
+	void exactLiveOfferQualifiesForRevalidationWithoutHidingItsReservation() {
+		var own = offer(INSTANCE, ALICE, 100);
+		var exactCopy = new Offer(own.id(), own.unit(), own.source(), own.destination(), own.sourceGenerations(), own.offeredAt());
+
+		var revalidation = ledger.revalidationView(UNIT, exactCopy, 109);
+
+		assertEquals(ledger.view(UNIT, 109), revalidation.orElseThrow());
+	}
+
+	@Test
+	void capturedViewRemainsImmutableAfterReservationRelease() {
+		var own = offer(INSTANCE, ALICE, 100);
+		var captured = ledger.view(UNIT, 101);
+		assertTrue(ledger.abort(own).isPresent());
+
+		assertThrows(UnsupportedOperationException.class, () -> captured.members().remove(WEST));
+		assertEquals(reserved(SERVER_0, own, ReservationStatus.ACTIVE), captured.members().get(WEST));
+		assertTrue(ledger.view(UNIT, 101).members().get(WEST).reservation().isEmpty());
+	}
+
+	@Test
+	void elapsedOfferStillReservesMembersUntilRetiredButCannotBeIgnored() {
+		var own = offer(INSTANCE, ALICE, 100);
+
+		assertTrue(ledger.revalidationView(UNIT, own, 110).isEmpty());
+		assertEquals(reserved(SERVER_0, own, ReservationStatus.EXPIRED_PENDING_RETIREMENT), ledger.view(UNIT, 110).members().get(WEST));
+		assertTrue(ledger.offer(UNIT, INSTANCE, BOB, 110).isEmpty());
+		assertEquals(own, ledger.expire(110).getFirst().offer());
+		assertEquals(new MemberView(SERVER_0, Optional.empty()), ledger.view(UNIT, 110).members().get(WEST));
+	}
+
+	@Test
+	void revalidationCannotIgnoreAnOfferBeforeItsStartTick() {
+		var own = offer(INSTANCE, ALICE, 100);
+
+		assertTrue(ledger.revalidationView(UNIT, own, 99).isEmpty());
+	}
+
+	@Test
+	void cancelingReservationCannotBeIgnoredAndLeavesCommittedSourceIntact() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		var returning = offer(ALICE, INSTANCE, 104);
+		assertTrue(ledger.ready(returning, INSTANCE, FINAL.boundary(), 105));
+		assertTrue(ledger.requestStop(returning, true, 105));
+		assertTrue(ledger.abort(returning).orElseThrow().cancelStop());
+
+		assertTrue(ledger.revalidationView(UNIT, returning, 106).isEmpty());
+		var source = new Ownership(ALICE, 1);
+		var canceling = reserved(source, returning, ReservationStatus.CANCELING);
+		assertEquals(Map.of(WEST, canceling, EAST, canceling), ledger.view(UNIT, 106).members());
+		assertFalse(ledger.abortApplied(returning, INSTANCE));
+		assertTrue(ledger.abortApplied(returning, ALICE));
+		var released = new MemberView(source, Optional.empty());
+		assertEquals(Map.of(WEST, released, EAST, released), ledger.view(UNIT, 106).members());
+
+		var retry = offer(ALICE, INSTANCE, 106);
+		var finalRetry = new FinalState(stopAt(36), boundary(37, 14, 20), new UUID(0, 4));
+		complete(retry, FINAL.boundary(), finalRetry, 107);
+		var committed = new MemberView(new Ownership(INSTANCE, 2), Optional.empty());
+		assertEquals(Map.of(WEST, committed, EAST, committed), ledger.view(UNIT, 109).members());
+	}
+
+	@Test
+	void staleOfferCannotIgnoreOrClearAReplacementReservation() {
+		var stale = offer(INSTANCE, ALICE, 100);
+		assertTrue(ledger.abort(stale).isPresent());
+		var replacement = offer(INSTANCE, BOB, 101);
+
+		assertTrue(ledger.revalidationView(UNIT, stale, 102).isEmpty());
+		assertTrue(ledger.abort(stale).isEmpty());
+		assertFalse(ledger.abortApplied(stale, INSTANCE));
+		assertEquals(reserved(SERVER_0, replacement, ReservationStatus.ACTIVE), ledger.view(UNIT, 102).members().get(EAST));
+	}
+
+	@Test
+	void mixedReservationsCannotBeIgnoredAsOneUnit() {
+		var west = ledger.offer(new TransferUnit(OVERWORLD, Set.of(WEST)), INSTANCE, ALICE, 100).orElseThrow();
+		var east = ledger.offer(new TransferUnit(OVERWORLD, Set.of(EAST)), INSTANCE, BOB, 100).orElseThrow();
+
+		assertTrue(ledger.revalidationView(UNIT, west, 101).isEmpty());
+		assertEquals(Map.of(WEST, reserved(SERVER_0, west, ReservationStatus.ACTIVE),
+			EAST, reserved(SERVER_0, east, ReservationStatus.ACTIVE)), ledger.view(UNIT, 101).members());
+	}
+
+	@Test
+	void otherDimensionOfferCannotBeIgnored() {
+		var overworld = offer(INSTANCE, ALICE, 100);
+		var nether = ledger.offer(new TransferUnit(NETHER, UNIT.chunks()), INSTANCE, BOB, 100).orElseThrow();
+
+		assertTrue(ledger.revalidationView(UNIT, nether, 101).isEmpty());
+		assertEquals(reserved(SERVER_0, overworld, ReservationStatus.ACTIVE), ledger.view(UNIT, 101).members().get(WEST));
+	}
+
+	@Test
+	void sameIdWithDifferentFieldsCannotBeIgnored() {
+		var own = offer(INSTANCE, ALICE, 100);
+		var forged = new Offer(own.id(), UNIT, INSTANCE, BOB, own.sourceGenerations(), own.offeredAt());
+
+		assertTrue(ledger.revalidationView(UNIT, forged, 101).isEmpty());
+		assertEquals(reserved(SERVER_0, own, ReservationStatus.ACTIVE), ledger.view(UNIT, 101).members().get(WEST));
 	}
 
 	@Test
@@ -252,6 +369,10 @@ class OwnershipLedgerTest {
 		complete(whole, boundary(38, 14, 20), finalWhole, 109);
 		assertEquals(new Ownership(BOB, 3), ledger.ownership(OVERWORLD, WEST));
 		assertEquals(new Ownership(BOB, 3), ledger.ownership(OVERWORLD, EAST));
+	}
+
+	private static MemberView reserved(Ownership ownership, Offer offer, ReservationStatus status) {
+		return new MemberView(ownership, Optional.of(new Reservation(offer, status)));
 	}
 
 	private static Boundary boundary(long tick, long westVersion, long eastVersion) {
