@@ -137,6 +137,7 @@ server/
 │   └── TpsGuard.java                   # windowed TPS check, radius reduction
 ├── deltasync/                          # delta-sync.md
 │   ├── InputSequencer.java             # per-chunk input sequences, action IDs, dedup
+│   ├── BaselineInputFloors.java        # project acknowledged input floors for a baseline
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
 │   ├── HeartbeatValidator.java         # only advancing per-cycle heartbeats count
 │   └── ResultBroadcaster.java          # relays owner results to other players
