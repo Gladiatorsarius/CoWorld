@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "coworld_resident_source_staging_witness",
+  "version": "1.0.0",
+  "environment": "server",
+  "entrypoints": {
+    "main": ["gladiatorsarius.coworld.validation.ResidentSourceOutputStagingWitness"],
+    "fabric-gametest": ["gladiatorsarius.coworld.validation.ResidentSourceOutputStagingWitness"]
+  },
+  "depends": {
+    "coworld": "*",
+    "fabric-gametest-api-v1": "*"
+  }
+}
