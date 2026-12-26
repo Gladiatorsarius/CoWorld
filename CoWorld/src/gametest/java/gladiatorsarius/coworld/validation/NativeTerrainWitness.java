@@ -70,9 +70,9 @@ public final class NativeTerrainWitness implements ModInitializer {
 		var center = test.absolutePos(new BlockPos(2, 2, 2));
 		int x = Math.floorDiv(center.getX(), 16) * 16;
 		int z = Math.floorDiv(center.getZ(), 16) * 16;
-		first = new BlockPos(x + 6, center.getY(), z + 7);
-		second = new BlockPos(x + 8, center.getY(), z + 9);
-		resizeMarker = new BlockPos(x + 6, 200, z + 7);
+		first = new BlockPos(x + 6, 200, z + 7);
+		second = new BlockPos(x + 8, 200, z + 9);
+		resizeMarker = new BlockPos(x + 6, 224, z + 7);
 		test.getLevel().setChunkForced(Math.floorDiv(x, 16), Math.floorDiv(z, 16), true);
 		active = test;
 	}
@@ -159,7 +159,9 @@ public final class NativeTerrainWitness implements ModInitializer {
 		chunk.setHeightmap(Heightmap.Types.WORLD_SURFACE, wrongMap.getRaw());
 		chunk.tryMarkSaved();
 		var changedBlockSection = chunk.getSection(chunk.getSectionIndex(first.getY()));
-		byte[] disturbedBlockWire = nativeBytes(changedBlockSection.getStates()::write);
+		var disturbedPalette = changedBlockSection.getStates();
+		byte[] disturbedBlockWire = installDuplicateStoneAlias(changedBlockSection);
+		require(Arrays.equals(disturbedBlockWire, nativeBytes(disturbedPalette::write)), "vanilla did not retain duplicate local palette IDs");
 		byte[] disturbedBiomeWire = nativeBytes(biomeSection.getBiomes()::write);
 		byte[] disturbed = capture(level, chunk, tick, entities, partitions);
 		require(!Arrays.equals(source, disturbed) && !chunk.isUnsaved(), "fixture failed to disturb clean terrain");
@@ -205,7 +207,7 @@ public final class NativeTerrainWitness implements ModInitializer {
 		}
 		byte[] rolledBack = capture(level, chunk, tick, entities, partitions);
 		require(Arrays.equals(disturbed, rolledBack) && !chunk.isUnsaved(), "rollback did not recover the whole clean root");
-		require(Arrays.equals(disturbedBlockWire, nativeBytes(changedBlockSection.getStates()::write))
+		require(changedBlockSection.getStates() == disturbedPalette && Arrays.equals(disturbedBlockWire, nativeBytes(disturbedPalette::write))
 			&& Arrays.equals(disturbedBiomeWire, nativeBytes(biomeSection.getBiomes()::write)), "rollback changed a native palette encoding");
 		require(level.getBlockState(first) == andesite && level.getBlockState(second) == stone
 			&& biomeSection.getNoiseBiome(1, 2, 3) == otherBiome && Arrays.equals(nativeMap.getRawData(), wrongMap.getRaw()),
@@ -277,6 +279,39 @@ public final class NativeTerrainWitness implements ModInitializer {
 			Thread.currentThread().interrupt();
 			throw new IllegalStateException(interrupted);
 		}
+	}
+
+	private static byte[] installDuplicateStoneAlias(net.minecraft.world.level.chunk.LevelChunkSection section) {
+		int firstCell = cellIndex(first), secondCell = cellIndex(second);
+		var air = Blocks.AIR.defaultBlockState();
+		var stone = Blocks.STONE.defaultBlockState();
+		var andesite = Blocks.ANDESITE.defaultBlockState();
+		var words = new SimpleBitStorage(4, 4096);
+		for (int cell = 0; cell < 4096; cell++) {
+			var expected = cell == firstCell ? andesite : cell == secondCell ? stone : air;
+			require(section.getBlockState(cell & 15, cell >>> 8, (cell >>> 4) & 15) == expected,
+				"duplicate-palette fixture must preserve every native cell");
+		}
+		words.set(firstCell, 3);
+		words.set(secondCell, 2); // Alias ID 2, not the first stone ID (1).
+		byte[] encoded = nativeBytes(buffer -> {
+			buffer.writeByte(4);
+			buffer.writeVarInt(4);
+			for (var state : List.of(air, stone, stone, andesite)) buffer.writeVarInt(Block.BLOCK_STATE_REGISTRY.getId(state));
+			for (long word : words.getRaw()) buffer.writeLong(word);
+		});
+		var buffer = new FriendlyByteBuf(Unpooled.wrappedBuffer(encoded));
+		try {
+			section.getStates().read(buffer);
+			require(!buffer.isReadable(), "vanilla did not consume duplicate alias encoding");
+		} finally {
+			buffer.release();
+		}
+		return encoded;
+	}
+
+	private static int cellIndex(BlockPos pos) {
+		return ((pos.getY() & 15) << 8) | ((pos.getZ() & 15) << 4) | (pos.getX() & 15);
 	}
 
 	private static byte[] nativeBytes(Consumer<FriendlyByteBuf> writer) {
