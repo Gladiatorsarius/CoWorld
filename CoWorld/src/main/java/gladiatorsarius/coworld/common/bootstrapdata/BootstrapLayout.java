@@ -15,7 +15,9 @@ import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import net.minecraft.SharedConstants;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtAccounterException;
@@ -208,15 +210,31 @@ final class BootstrapLayout {
 	}
 
 	static CompoundTag readWorldGeneration(Path tree) throws IOException {
-		return readCompound(tree.resolve(WORLD_GEN), "data");
+		var root = readRoot(tree.resolve(WORLD_GEN));
+		// Vanilla's SavedDataStorage runs datafix using this outer tag. Refusing other versions
+		// keeps the strict codec and vanilla's read of the same copy on an identical input.
+		requireCurrentDataVersion(root);
+		return requiredCompound(root, "data");
 	}
 
 	static Set<String> validateRequiredMetadata(Path tree) throws IOException {
-		readCompound(tree.resolve("level.dat"), "Data");
+		var level = requiredCompound(readRoot(tree.resolve("level.dat")), "Data");
+		requireCurrentDataVersion(level);
 		return readDimensions(tree);
 	}
 
-	private static CompoundTag readCompound(Path file, String key) throws IOException {
+	private static void requireCurrentDataVersion(CompoundTag data) throws IOException {
+		if (!(data.get("DataVersion") instanceof IntTag version)
+			|| version.value() != SharedConstants.getCurrentVersion().dataVersion().version()) {
+			throw new IOException("required world bootstrap metadata is not saved at the current data version");
+		}
+	}
+
+	private static CompoundTag requiredCompound(CompoundTag root, String key) throws IOException {
+		return root.getCompound(key).orElseThrow(() -> new IOException("invalid required world bootstrap metadata"));
+	}
+
+	private static CompoundTag readRoot(Path file) throws IOException {
 		requirePlainAncestors(file.getParent());
 		if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("required world bootstrap metadata is missing or not a plain file");
@@ -225,7 +243,7 @@ final class BootstrapLayout {
 			 var input = new DataInputStream(new GZIPInputStream(stream))) {
 			var tag = NbtIo.read(input, NbtAccounter.create(16L * 1024 * 1024));
 			if (input.read() != -1) throw new IOException("required world bootstrap metadata has trailing data");
-			return tag.getCompound(key).orElseThrow(() -> new IOException("invalid required world bootstrap metadata"));
+			return tag;
 		} catch (NbtAccounterException | ReportedNbtException invalid) {
 			throw new IOException("invalid or oversized required world bootstrap metadata", invalid);
 		}

@@ -19,9 +19,16 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import net.minecraft.SharedConstants;
+import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.util.datafix.DataFixers;
+import net.minecraft.world.level.levelgen.WorldGenSettings;
+import net.minecraft.world.level.storage.SavedDataStorage;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -32,8 +39,15 @@ class WorldBootstrapBundleTest {
 	private static final SyncIdentity ID = new SyncIdentity(UUID.fromString(FIRST), UUID.fromString(SECOND));
 	private static final SyncIdentity OTHER = new SyncIdentity(UUID.fromString(SECOND), UUID.fromString(FIRST));
 	private static final long LIMIT = 10_000L;
+	private static final String SETTINGS = "data/minecraft/world_gen_settings.dat";
 
 	@TempDir Path temporary;
+
+	@BeforeAll
+	static void bootstrapVanilla() {
+		SharedConstants.tryDetectVersion();
+		Bootstrap.bootStrap();
+	}
 
 	@Test
 	void publishesExactBootstrapFilesForAllPlayers() throws IOException {
@@ -132,20 +146,61 @@ class WorldBootstrapBundleTest {
 	}
 
 	@Test
+	void vanillaSavedDataAndStrictLoaderUseTheSameCurrentSeed() throws IOException {
+		Path world = world();
+		var registries = VanillaRegistries.createWorldLookup();
+		var fixer = DataFixers.getDataFixer();
+		var worldGen = WorldBootstrapBundle.loadWorldGenerationStrict(world, registries);
+		try (var storage = new SavedDataStorage(world.resolve("data"), fixer, registries)) {
+			storage.set(WorldGenSettings.TYPE, worldGen);
+		}
+		try (var source = capture(world)) {
+			Path applied = apply(source);
+			try (var storage = new SavedDataStorage(applied.resolve("data"), fixer, registries)) {
+				assertEquals(42L, WorldBootstrapBundle.loadWorldGenerationStrict(applied, registries).options().seed());
+				assertEquals(42L, storage.get(WorldGenSettings.TYPE).options().seed());
+			}
+		}
+	}
+
+	@Test
 	void refusesWorldGenerationWithoutASeedOrDimensionsEvenWithMatchingDigest() throws Exception {
-		try (WorldBootstrapBundle source = capture(world())) {
-			CompoundTag root = new CompoundTag();
-			root.put("data", new CompoundTag());
+		CompoundTag root = new CompoundTag();
+		root.put("data", new CompoundTag());
+		root.putInt("DataVersion", dataVersion());
+		refusesHashMatchingSettings(world(), root);
+	}
+
+	@Test
+	void refusesUntaggedWorldGenerationBeforeVanillaCouldRunALegacyFixer() throws IOException {
+		Path world = world();
+		Path file = world.resolve("data/minecraft/world_gen_settings.dat");
+		var root = NbtIo.readCompressed(file, NbtAccounter.create(16_384));
+		root.remove("DataVersion");
+		NbtIo.writeCompressed(root, file);
+		assertThrows(IOException.class, () -> capture(world));
+		assertThrows(IOException.class, () -> BootstrapLayout.readWorldGeneration(world));
+	}
+
+	@Test
+	void refusesHashMatchingWorldGenerationFromAnOlderVersion() throws Exception {
+		Path world = world();
+		var root = NbtIo.readCompressed(world.resolve(SETTINGS), NbtAccounter.create(16_384));
+		root.putInt("DataVersion", dataVersion() - 1);
+		refusesHashMatchingSettings(world, root);
+	}
+
+	private void refusesHashMatchingSettings(Path world, CompoundTag root) throws Exception {
+		try (var source = capture(world)) {
 			var output = new ByteArrayOutputStream();
 			NbtIo.writeCompressed(root, output);
-			byte[] invalid = output.toByteArray();
-			String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(invalid));
-			String settings = "data/minecraft/world_gen_settings.dat";
+			byte[] bytes = output.toByteArray();
+			String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
 			var manifest = new BootstrapManifest(ID, 42L, List.of(source.manifest().entries().getLast(),
-				new BootstrapManifest.Entry(settings, invalid.length, hash)));
+				new BootstrapManifest.Entry(SETTINGS, bytes.length, hash)));
 			Path destination = Files.createDirectory(temporary.resolve("applied"));
 			assertThrows(IOException.class, () -> WorldBootstrapBundle.apply(manifest, ID, destination, LIMIT,
-				path -> path.equals(settings) ? new ByteArrayInputStream(invalid) : source.open(path)));
+				path -> path.equals(SETTINGS) ? new ByteArrayInputStream(bytes) : source.open(path)));
 			assertEquals(List.of(), files(destination));
 		}
 	}
@@ -251,6 +306,7 @@ class WorldBootstrapBundleTest {
 			CompoundTag rootTag = new CompoundTag();
 			CompoundTag data = new CompoundTag();
 			if (name.equals("data/minecraft/world_gen_settings.dat")) {
+				rootTag.putInt("DataVersion", dataVersion());
 				data.putLong("seed", 42L);
 				CompoundTag dimensions = new CompoundTag();
 				dimensions.put("minecraft:overworld", noiseDimension("overworld", "overworld", "overworld"));
@@ -259,11 +315,16 @@ class WorldBootstrapBundleTest {
 			} else {
 				data.putString("fixture", text);
 			}
+			if (name.equals("level.dat")) data.putInt("DataVersion", dataVersion());
 			rootTag.put(name.equals("level.dat") ? "Data" : "data", data);
 			NbtIo.writeCompressed(rootTag, path);
 		} else {
 			Files.writeString(path, text);
 		}
+	}
+
+	private static int dataVersion() {
+		return SharedConstants.getCurrentVersion().dataVersion().version();
 	}
 
 	private static CompoundTag noiseDimension(String dimensionType, String settings, String preset) {
