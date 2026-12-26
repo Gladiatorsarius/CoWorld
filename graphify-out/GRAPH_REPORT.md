@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-26)
 
 ## Corpus Check
-- 189 files · ~108,583 words
+- 189 files · ~108,350 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `545f409d`
+- Built from commit: `b8fb2699`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -442,7 +442,7 @@ Nodes (3): Evidence to collect, Hosted release App pilot proposal, not started, 
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `CacheDeclaration` connect `CacheDeclarationTest` to `ClientSyncBridge`, `net.minecraft.network.FriendlyByteBuf`, `ServerSyncCoordinator.java`, `HelloTest`, `SyncManifest`, `arraylist`, `Technical Plan (Architecture)`, `Handshake`?**
-  _High betweenness centrality (0.041) - this node is a cross-community bridge._
+  _High betweenness centrality (0.040) - this node is a cross-community bridge._
 - **Are the 16 inferred relationships involving `CanonicalWriter` (e.g. with `.writesBlockEntryGoldenBytes()` and `.writesBlockEntryWithEmptyProperties()`) actually correct?**
   _`CanonicalWriter` has 16 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `INT`, `LONG`, `POSITION` to the rest of the system?**
@@ -450,7 +450,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `org.junit.jupiter.api.Test` be split into smaller, more focused modules?**
   _Cohesion score 0.0963265306122449 - nodes in this community are weakly interconnected._
 - **Why does `FieldAccessor` connect `BrainCapture.java` to `BlockEntityCapture`, `net.minecraft.world.entity.ai.behavior.BehaviorControl`, `RngCaptureTest`, `net.minecraft.nbt.CompoundTag`, `GoalCoverage.java`, `BrainCapture`, `.prepare`, `arraylist`, `.end`, `VillagerBehaviorCapture`, `.get`, `ScheduledTickCapture.java`, `BlockEventCapture`, `net.minecraft.world.entity.ai.Brain`, `SensingCapture`, `NavigationCapture`?**
-  _High betweenness centrality (0.033) - this node is a cross-community bridge._
+  _High betweenness centrality (0.034) - this node is a cross-community bridge._
 - **Are the 21 inferred relationships involving `ManifestEntry` (e.g. with `.acceptsTwoDistinctPaths()` and `.copiesManifestList()`) actually correct?**
   _`ManifestEntry` has 21 INFERRED edges - model-reasoned connections that need verification._
 - **Should `ClientSyncBridge` be split into smaller, more focused modules?**
