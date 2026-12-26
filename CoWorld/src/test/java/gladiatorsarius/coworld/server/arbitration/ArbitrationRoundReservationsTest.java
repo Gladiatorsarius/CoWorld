@@ -18,6 +18,7 @@ import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Position;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.MemberSample;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.Sample;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Reservation;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
@@ -61,7 +62,7 @@ class ArbitrationRoundReservationsTest {
         assertEquals(new SubServer(FAR.sessionId()), first.destination());
         assertEquals(100L, first.offeredAt());
         assertTrue(later.isEmpty());
-        assertEquals(first, ledger.view(FIRST, 101).members().get(A).reservation().orElseThrow().offer());
+        assertEquals(first, ((Reservation) ledger.view(FIRST, 101).members().get(A).reservation().orElseThrow()).offer());
         assertEquals(new OwnershipLedger.Ownership(INSTANCE, 0), ledger.ownership(WORLD, A));
     }
 
@@ -215,7 +216,7 @@ class ArbitrationRoundReservationsTest {
         var offer = offers.getFirst();
         assertEquals(OVERLAP, offer.unit());
         assertEquals(Map.of(A, 0L, B, 0L), offer.sourceGenerations());
-        assertEquals(offer, ledger.view(SECOND, 100).members().get(B).reservation().orElseThrow().offer());
+        assertEquals(offer, ((Reservation) ledger.view(SECOND, 100).members().get(B).reservation().orElseThrow()).offer());
     }
 
     @Test

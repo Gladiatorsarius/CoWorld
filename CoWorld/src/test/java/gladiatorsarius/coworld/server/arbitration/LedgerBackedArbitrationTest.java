@@ -17,6 +17,7 @@ import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Position;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Proposal;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.MemberSample;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.Sample;
+import gladiatorsarius.coworld.server.ownership.ConsolidationReservations;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.FinalState;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Frontier;
@@ -117,6 +118,27 @@ class LedgerBackedArbitrationTest {
 
         assertFalse(adapter.recheck(A, sample(102), offer));
         assertTrue(adapter.rank(A, sample(102)).isEmpty());
+    }
+
+    @Test
+    void consolidationFenceBlocksRankingAndCannotBeMaskedByARetiredOffer() {
+        commitWestToAlice();
+        refreshWest(TRANSFERRED, false);
+        var east = new TransferUnit(DIMENSION, Set.of(B));
+        var current = new Sample(104, east, Map.of(B, new MemberSample(FIRST, false)), Map.of(), List.of(FAR), readySessions());
+        var old = ledger.offer(east, INSTANCE, BOB, 103).orElseThrow();
+        ledger.abort(old).orElseThrow();
+        assertFalse(adapter.rank(B, current).isEmpty());
+        var reservations = new ConsolidationReservations(DIMENSION, graph, ledger, 4);
+        var first = new Summary(DIMENSION.toString(), LINK, WEST, TRANSFERRED, RULES, -64, 320,
+                Map.of(LEFT_PIN, "test:link"));
+        var second = new Summary(DIMENSION.toString(), LINK, EAST, FIRST, RULES, -64, 320, Map.of());
+        var hold = reservations.reserve(UNIT, LINK, first, second, Map.of(WEST, TRANSFERRED, EAST, FIRST), 104).orElseThrow();
+
+        assertTrue(adapter.rank(B, current).isEmpty());
+        assertFalse(adapter.recheck(B, current, old));
+        assertTrue(reservations.retire(hold));
+        assertFalse(adapter.rank(B, current).isEmpty());
     }
 
     @Test
