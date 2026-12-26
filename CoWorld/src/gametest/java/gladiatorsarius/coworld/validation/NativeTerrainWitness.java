@@ -162,6 +162,13 @@ public final class NativeTerrainWitness implements ModInitializer {
 		var disturbedPalette = changedBlockSection.getStates();
 		byte[] disturbedBlockWire = installDuplicateStoneAlias(changedBlockSection);
 		require(Arrays.equals(disturbedBlockWire, nativeBytes(disturbedPalette::write)), "vanilla did not retain duplicate local palette IDs");
+		// A cell-wise undo picks the first stone ID, so this native negative control must change wire bytes.
+		setBlock(chunk, second, andesite);
+		setBlock(chunk, second, stone);
+		var inverseSetters = nativeBytes(disturbedPalette::write);
+		require(inverseSetters.length == disturbedBlockWire.length && !Arrays.equals(inverseSetters, disturbedBlockWire),
+			"duplicate-palette negative control did not reproduce alternate stone alias");
+		installDuplicateStoneAlias(changedBlockSection);
 		byte[] disturbedBiomeWire = nativeBytes(biomeSection.getBiomes()::write);
 		byte[] disturbed = capture(level, chunk, tick, entities, partitions);
 		require(!Arrays.equals(source, disturbed) && !chunk.isUnsaved(), "fixture failed to disturb clean terrain");
