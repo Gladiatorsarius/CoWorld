@@ -240,6 +240,8 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 
 `ChunkSectionRestore.stage` combines the staged block palettes with the captured `extra.biomes` to construct detached native `LevelChunkSection` objects. The caller supplies the independently expected destination height and registered biome holders from that destination's registry. There must be one biome row per section at its absolute bottom Y, with all 64 quart cells, a strictly ordered palette of distinct full IDs and only valid indexes. Unknown or unused IDs, missing rows, and malformed data decline instead of substituting a biome. The native section constructor computes its block/fluid counters. This builds sections only; it does not install them or restore the other `extra` state, block entities or entities.
 
+`ChunkLightRestore.stage` validates `extra.light` and builds detached native `DataLayer`s for the present rows. It uses the destination engine's padded section range and supported layers, rejects wrong sizes, unaligned Y values, duplicates and out-of-order rows, and copies the packed bytes without interpreting missing rows as zero-filled. It does not queue any layer or set `light_correct`; installation is separate.
+
 ## Neighbor updates
 
 **Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. Capture asserts this in tests and debug builds.

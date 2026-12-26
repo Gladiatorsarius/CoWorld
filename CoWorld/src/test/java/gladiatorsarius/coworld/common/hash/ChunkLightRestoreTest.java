@@ -1,0 +1,112 @@
+package gladiatorsarius.coworld.common.hash;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.chunk.DataLayer;
+import net.minecraft.world.level.chunk.LightChunk;
+import net.minecraft.world.level.chunk.LightChunkGetter;
+import net.minecraft.world.level.lighting.LevelLightEngine;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ChunkLightRestoreTest {
+	@Test
+	void derivesRangeAndSupportedLayersFromNativeDestinationWithoutQueueing() {
+		var engine = new LevelLightEngine(new LightChunkGetter() {
+			@Override
+			public LightChunk getChunkForLighting(int x, int z) {
+				throw new AssertionError("light staging consulted a live chunk");
+			}
+
+			@Override
+			public EmptyBlockGetter getLevel() {
+				return EmptyBlockGetter.INSTANCE;
+			}
+		}, true, false);
+		int y = engine.getMinLightSection() * 16;
+		assertEquals(engine.getMinLightSection(), ChunkLightRestore.stage(
+			rows(row(y, "block", new byte[DataLayer.SIZE])), engine).getFirst().sectionY());
+		assertThrows(IllegalArgumentException.class, () -> ChunkLightRestore.stage(
+			rows(row(y, "sky", new byte[DataLayer.SIZE])), engine));
+		assertFalse(engine.hasLightWork());
+	}
+
+	@Test
+	void retainsPaddedSectionsPackedNibbleOrderAndOmittedLayers() {
+		var first = new DataLayer();
+		first.set(5, 7, 12, 13);
+		first.set(4, 7, 12, 9);
+		var rows = rows(row(-80, "block", first.getData()), row(-80, "sky", new byte[DataLayer.SIZE]),
+			row(320, "sky", new byte[DataLayer.SIZE]));
+		var light = ChunkLightRestore.read(rows, -5, 21, true, true);
+		assertEquals(3, light.size());
+		assertEquals(-5, light.getFirst().sectionY());
+		assertEquals(LightLayer.BLOCK, light.getFirst().light());
+		assertEquals(13, light.getFirst().data().get(5, 7, 12));
+		assertEquals(9, light.getFirst().data().get(4, 7, 12));
+		assertEquals(0, light.getFirst().data().get(12, 7, 5));
+		assertArrayEquals(first.getData(), light.getFirst().data().getData());
+		assertEquals(20, light.getLast().sectionY());
+		assertEquals(LightLayer.SKY, light.getLast().light());
+		assertTrue(ChunkLightRestore.read(new ListTag(), -5, 21, true, true).isEmpty());
+	}
+
+	@Test
+	void stagesIndependentDataLayerStorage() {
+		var row = row(0, "sky", new byte[DataLayer.SIZE]);
+		var layer = ChunkLightRestore.read(rows(row), -5, 21, true, true).getFirst().data();
+		layer.set(1, 2, 3, 15);
+		assertArrayEquals(new byte[DataLayer.SIZE], row.getByteArray("data").orElseThrow());
+	}
+
+	@Test
+	void refusesInvalidLengthAlignmentRangeAndLayer() {
+		assertRefuses(row(0, "block", new byte[DataLayer.SIZE - 1]));
+		assertRefuses(row(-79, "block", new byte[DataLayer.SIZE]));
+		assertRefuses(row(-96, "block", new byte[DataLayer.SIZE]));
+		assertRefuses(row(336, "sky", new byte[DataLayer.SIZE]));
+		assertRefuses(row(0, "foo", new byte[DataLayer.SIZE]));
+	}
+
+	@Test
+	void refusesSkyWhenNotSupportedAndRejectsUnknownExtraKey() {
+		var sky = row(0, "sky", new byte[DataLayer.SIZE]);
+		assertThrows(IllegalArgumentException.class, () -> ChunkLightRestore.read(rows(sky), -5, 21, true, false));
+		var block = row(0, "block", new byte[DataLayer.SIZE]);
+		block.putInt("unexpected", 0);
+		assertRefuses(block);
+	}
+
+	@Test
+	void refusesDuplicatesAndUnorderedPairs() {
+		var first = row(0, "sky", new byte[DataLayer.SIZE]);
+		assertThrows(IllegalArgumentException.class, () -> ChunkLightRestore.read(rows(first, first), -5, 21, true, true));
+		var second = row(0, "block", new byte[DataLayer.SIZE]);
+		assertThrows(IllegalArgumentException.class, () -> ChunkLightRestore.read(rows(first, second), -5, 21, true, true));
+	}
+
+	private static void assertRefuses(CompoundTag row) {
+		assertThrows(IllegalArgumentException.class, () -> ChunkLightRestore.read(rows(row), -5, 21, true, true));
+	}
+
+	private static CompoundTag row(int y, String layer, byte[] packed) {
+		var row = new CompoundTag();
+		row.putInt("y", y);
+		row.putString("layer", layer);
+		row.putByteArray("data", packed);
+		return row;
+	}
+
+	private static ListTag rows(CompoundTag... entries) {
+		var rows = new ListTag();
+		for (var row : entries) rows.add(row);
+		return rows;
+	}
+}
