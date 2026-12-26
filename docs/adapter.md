@@ -211,7 +211,7 @@ Before installation, `SnapshotAdapter` can preflight the supplied envelopes agai
 
 - At the completed boundary, `blockEvents` may be non-empty and `blockEventsToReschedule` must be empty.
 - A non-empty `blockEvents` is normal: events raised during block-entity or entity ticking are processed on the next tick, and events for non-ticking chunks are requeued.
-- A non-empty `blockEventsToReschedule` at capture is a boundary violation and fails closed.
+- Vanilla clears `blockEventsToReschedule` at the start of `runBlockEvents`, but leaves its entries after re-adding them to `blockEvents`. A real completed tail can therefore still have a non-empty reschedule list when a chunk was not ticking. This slice refuses capture or restore at such a tail; it does not clear or ignore the list.
 
 ### Encoding and restore
 
@@ -219,7 +219,8 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 
 - Capture only events whose position is in the transfer unit, in `blockEvents` iteration order.
 - A level that is not a `ServerLevel` has no boundary queue, so capture emits an empty list.
-- Decode the exact field types and resolve the block registry key before installation. Validate that the destination reschedule queue is empty and that every restored event belongs to the destination chunk. Replace that chunk’s events in `blockEvents` with the captured events in order. Other chunks’ events retain their relative order, and the set’s deduplication semantics are preserved.
+- `BlockEventCapture.replaceAtPausedTickTail` uses a staged exact-unit envelope at the caller-owned paused tail on the server thread. This slice requires a resident singleton in the same dimension and at the same completed logical tick. It decodes the exact fields and registry keys, checks the reschedule list is empty, and rejects out-of-chunk and repeated identical input rows before effects. Distinct parameter pairs at one position remain distinct.
+- Replace only that chunk’s events in `blockEvents` in captured order. Other chunks’ events retain their relative order. On a runtime error, attempt to restore the exact original native queue order, and keep the pause through failure. `isHandlingTick()` becoming false does not prove that the level has finished entity ticking or that the caller owns the pause. The caller establishes the real completed tail and current attempt independently. The primitive installs no other state and has no production caller.
 - An empty list is valid and is the common case.
 - Cross-chunk ordering is not preserved by this field. The existing [sync ordering](sync.md) and whole-set rules decide which unit runs first.
 

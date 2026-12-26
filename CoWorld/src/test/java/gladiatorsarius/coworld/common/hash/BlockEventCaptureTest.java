@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.common.hash;
 
-import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -44,27 +43,46 @@ class BlockEventCaptureTest {
 	}
 
 	@Test
-	void replacesOnlyDestinationChunkEventsInCapturedOrder() {
+	void plansOnlyTargetEventsInCapturedOrderAndKeepsForeignOrder() {
 		BlockEventData stale = event(-1, 0);
-		BlockEventData outside = event(0, 0);
+		BlockEventData outsideFirst = event(0, 1);
+		BlockEventData outsideSecond = event(16, 2);
 		BlockEventData first = event(-2, 1);
-		BlockEventData second = event(-3, 2);
-		var queue = new ObjectLinkedOpenHashSet<>(List.of(stale, outside));
+		BlockEventData second = event(-2, 2);
+		var queue = List.of(outsideFirst, stale, outsideSecond);
 
-		BlockEventCapture.replaceChunkEvents(queue, new ChunkPos(-1, 0), List.of(second, first, second));
+		var result = BlockEventCapture.replacementOrder(queue, new ChunkPos(-1, 0), List.of(second, first));
 
-		assertEquals(List.of(outside, second, first), List.copyOf(queue));
+		assertEquals(List.of(outsideFirst, outsideSecond, second, first), result);
 	}
 
 	@Test
-	void rejectsOutsideEventBeforeChangingDestinationQueue() {
-		BlockEventData stale = event(-1, 0);
-		var queue = new ObjectLinkedOpenHashSet<>(List.of(stale));
+	void rejectsOutsideEventBeforePreparingReplacement() {
+		List<BlockEventData> queue = List.of(event(-1, 0));
 		List<BlockEventData> snapshot = List.of(event(-2, 1), event(0, 2));
 
 		assertThrows(IllegalArgumentException.class, () ->
-			BlockEventCapture.replaceChunkEvents(queue, new ChunkPos(-1, 0), snapshot));
-		assertEquals(List.of(stale), List.copyOf(queue));
+			BlockEventCapture.replacementOrder(queue, new ChunkPos(-1, 0), snapshot));
+	}
+
+	@Test
+	void rejectsIdenticalCapturedRowsRatherThanSilentlyDeduplicating() {
+		List<BlockEventData> snapshot = List.of(event(-2, 1), event(-2, 1));
+
+		var failure = assertThrows(IllegalArgumentException.class, () ->
+			BlockEventCapture.replacementOrder(List.of(), new ChunkPos(-1, 0), snapshot));
+
+		assertEquals("duplicate captured block event", failure.getMessage());
+	}
+
+	@Test
+	void acceptsEmptyCaptureAndRetainsForeignEvents() {
+		var first = event(0, 0);
+		var second = event(16, 0);
+
+		var result = BlockEventCapture.replacementOrder(List.of(first, event(-1, 0), second), new ChunkPos(-1, 0), List.of());
+
+		assertEquals(List.of(first, second), result);
 	}
 
 	@Test

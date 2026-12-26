@@ -75,6 +75,15 @@ public final class SnapshotEnvelopeBatch {
 			root.getList("block_ticks").orElseThrow().copy(), root.getList("fluid_ticks").orElseThrow().copy());
 	}
 
+	record BlockEventRows(long completedTick, ListTag events) {}
+
+	/** Copies only the staged member's block events for native queue installation. */
+	BlockEventRows copyBlockEventRows(ChunkPos position) {
+		var envelope = envelopes.get(position);
+		return new BlockEventRows(envelope.completedTick(),
+			envelope.root().getCompound("extra").orElseThrow().getList("block_events").orElseThrow().copy());
+	}
+
 	/** Copy only the validated entity list, without copying unrelated terrain sections. */
 	ListTag entityRowsCopy(ChunkPos position) {
 		return envelopes.get(position).root().getList("entities").orElseThrow().copy();
