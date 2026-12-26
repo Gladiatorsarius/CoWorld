@@ -246,6 +246,8 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 
 `ChunkHeightmapRestore.stage` validates `extra.heightmaps` and copies each present map into detached native packed storage. The destination build height determines the number of bits per column, and every packed value must be a valid relative height. Only known distinct vanilla keys in canonical order are accepted; absent maps are not primed. Installing the maps or checking them against the staged blocks is separate.
 
+`ChunkTerrainRestore.stage` composes a decoded root into an unregistered native `LevelChunk` shell for a caller-established completed tick tail. It restores sections, packed heightmaps, inhabited time and the chunk's detached native scheduled tick queues. Full-chunk default heightmaps must be present, because vanilla's constructor would otherwise supply empty maps; optional maps are included only when captured. Block entities and light layers are both staged and returned separately; no level binding, light queueing, marking light correct, loading the chunk or registering ticks occurs. Entity relationships, block events, shared counters and RNG still require their own restore boundary.
+
 ## Neighbor updates
 
 **Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. Capture asserts this in tests and debug builds.

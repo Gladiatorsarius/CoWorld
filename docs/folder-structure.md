@@ -32,6 +32,7 @@ common/
 │   ├── ChunkHeightmapRestore.java      # detached native packed heightmaps for the destination height
 │   ├── ChunkLightRestore.java          # detached packed light layers for a destination light engine
 │   ├── ChunkSectionRestore.java        # native sections from staged blocks and exact biome palettes
+│   ├── ChunkTerrainRestore.java        # unregistered native chunk shell from staged terrain and tick queues
 │   ├── ChunkSnapshotCapture.java       # format-1 root bytes from one loaded chunk at a caller-established tick tail
 │   ├── CompositeBehaviorAccess.java   # vanilla child order retained by the composite mixin
 │   ├── CompositeBehaviorCapture.java  # gate continuation, child ordering and shuffle RNG
