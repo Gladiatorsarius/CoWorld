@@ -410,6 +410,8 @@ Any of these declines offloading for the affected world or chunk and makes the a
 
 Validate the decoded format-1 root envelope against the expected dimension and chunk before interpreting its sections. The envelope check requires each root collection, the chunk RNG partition, the declared metadata types inside `extra`, and empty V1 `redstone` and `mod_data` compounds. Section contents still require their own validation before installation.
 
+`SnapshotAdapter.decodeRoot` reads one uncompressed canonical compound into detached NBT and runs that envelope check before returning it. The caller provides byte, nesting and tagged-value bounds from local policy, not from the snapshot. The reader checks size prefixes before allocating their payloads, preserves primitive widths and raw floating-point bits, and rejects malformed UTF-8, duplicate or unordered compound keys, an unknown tag, truncation and trailing bytes. The caller still bounds decompression and aggregate in-flight state, verifies attempt and boundary metadata, and validates every section before installing. No live flow calls this reader yet.
+
 A decline is a normal terminal outcome, not an error to retry blindly. Log it once at normal level per [logging](logging.md).
 
 ## Testing

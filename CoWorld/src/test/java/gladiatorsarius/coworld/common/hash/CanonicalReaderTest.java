@@ -1,0 +1,105 @@
+package gladiatorsarius.coworld.common.hash;
+
+import net.minecraft.nbt.CompoundTag;
+import org.junit.jupiter.api.Test;
+
+import java.util.HexFormat;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class CanonicalReaderTest {
+	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(4096, 64, 128);
+
+	@Test
+	void roundTripsEveryTagAndRawFloatBits() {
+		var source = new CanonicalWriter().rootCompound().putByte("b", (byte) -3).putShort("s", (short) -19)
+			.putInt("i", -29).putLong("l", Long.MIN_VALUE).putFloat("f", Float.intBitsToFloat(0xffc10203))
+			.putDouble("d", -0.0).putDouble("nan", Double.longBitsToDouble(0x7ff800000001230aL))
+			.putString("str", "é😀").putByteArray("ba", new byte[] {0, -1})
+			.putIntArray("ia", new int[] {0, Integer.MIN_VALUE}).putLongArray("la", new long[] {Long.MAX_VALUE});
+		source.beginList("mixed").addInt(12).addString("text").addCompound().end().end();
+		source.beginCompound("𐀀").end().beginCompound("\ue000").end();
+		byte[] input = source.end().toByteArray();
+		CompoundTag root = CanonicalReader.decodeRoot(input, LIMITS);
+		var rewritten = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(root, rewritten);
+		assertArrayEquals(input, rewritten.end().toByteArray());
+	}
+
+	@Test
+	void decodedArraysDoNotAliasTheInput() {
+		byte[] input = hex("0a000000010000000161070000000107");
+		CompoundTag root = CanonicalReader.decodeRoot(input, LIMITS);
+		input[input.length - 1] = 8;
+		assertArrayEquals(new byte[] {7}, root.getByteArray("a").orElseThrow());
+	}
+
+	@Test
+	void refusesDuplicateKeys() {
+		assertInvalid("0a000000020000000161010100000001610101");
+	}
+
+	@Test
+	void refusesUnsortedKeys() {
+		assertInvalid("0a000000020000000162010100000001610101");
+	}
+
+	@Test
+	void refusesMalformedUtf8() {
+		assertInvalid("0a0000000100000001610800000002c080");
+	}
+
+	@Test
+	void refusesTrailingBytesAndUnexpectedRootTag() {
+		assertInvalid("0a0000000000");
+		assertInvalid("0900000000");
+	}
+
+	@Test
+	void refusesUnknownNestedTag() {
+		assertInvalid("0a000000010000000161ff0000");
+	}
+
+	@Test
+	void refusesArrayCountThatCannotFitTheInput() {
+		assertInvalid("0a0000000100000001610c4000000000");
+		assertInvalid("0a00000001000000016107ffffffff");
+	}
+
+	@Test
+	void refusesTruncatedNumericValue() {
+		assertInvalid("0a00000001000000016104ffffffff");
+	}
+
+	@Test
+	void enforcesCallerByteLimit() {
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalReader.decodeRoot(hex("0a00000000"), new CanonicalReader.Limits(4, 1, 1)));
+	}
+
+	@Test
+	void enforcesCallerDepthLimit() {
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalReader.decodeRoot(hex("0a0000000100000001610a00000000"),
+				new CanonicalReader.Limits(128, 1, 3)));
+	}
+
+	@Test
+	void enforcesCallerNodeLimitAcrossNestedCollections() {
+		byte[] root = hex("0a000000010000000161090000000201ff0101");
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalReader.decodeRoot(root, new CanonicalReader.Limits(128, 3, 3)));
+		assertEquals(2, CanonicalReader.decodeRoot(root, new CanonicalReader.Limits(128, 3, 4))
+			.getList("a").orElseThrow().size());
+	}
+
+	private static void assertInvalid(String bytes) {
+		assertThrows(IllegalArgumentException.class, () -> CanonicalReader.decodeRoot(hex(bytes), LIMITS));
+	}
+
+	private static byte[] hex(String bytes) {
+		return HexFormat.of().parseHex(bytes);
+	}
+}
