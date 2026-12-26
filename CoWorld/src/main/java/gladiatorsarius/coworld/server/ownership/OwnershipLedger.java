@@ -85,6 +85,19 @@ public final class OwnershipLedger {
 		Map<ChunkPos, HeldMember> members() { return hold.members; }
 	}
 
+	/**
+	 * Immutable historical view of one exact live hold's complete preparation evidence. It carries
+	 * the exact hold identity and its whole unit, the local generations and each source's separate
+	 * history boundaries. It is not live attestation, an eligibility to stop, a stop boundary or a
+	 * claim that the frontier is still current, and it carries no transport identity, epoch or attempt.
+	 */
+	record ConsolidationStopProposal(ConsolidationHold hold, ConsolidationReadiness.PreparedRoster roster) {
+		ConsolidationStopProposal {
+			Objects.requireNonNull(hold, "hold");
+			Objects.requireNonNull(roster, "roster");
+		}
+	}
+
 	public record MemberView(Ownership ownership, Optional<ReservationView> reservation) {}
 
 	/** Immutable point-in-time facts for exactly this dimension and its requested members. */
@@ -268,6 +281,17 @@ public final class OwnershipLedger {
 		if (!holdsEveryMember(hold)) return Optional.empty();
 		if (hold.readiness == null) hold.readiness = new ConsolidationReadiness(new ReadinessBinding(hold));
 		return Optional.of(hold.readiness);
+	}
+
+	/**
+	 * Read one exact live hold's complete preparation evidence as one immutable historical view.
+	 * Never binds a tracker: a hold without one has no evidence to propose. The result is
+	 * point-in-time evidence, not permission to stop and not a claim that the frontier is still
+	 * current. It carries no transport identity, epoch, attempt or stop tick.
+	 */
+	Optional<ConsolidationStopProposal> proposeConsolidationStop(ConsolidationHold hold) {
+		if (!holdsEveryMember(hold) || hold.readiness == null) return Optional.empty();
+		return hold.readiness.prepared().map(roster -> new ConsolidationStopProposal(hold, roster));
 	}
 
 	boolean retireConsolidation(ConsolidationHold hold) {
