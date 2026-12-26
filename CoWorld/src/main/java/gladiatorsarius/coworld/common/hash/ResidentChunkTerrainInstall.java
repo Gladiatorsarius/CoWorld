@@ -21,6 +21,7 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /** Verifies and installs the supported terrain differences of one paused resident chunk. */
 public final class ResidentChunkTerrainInstall {
@@ -130,6 +131,7 @@ public final class ResidentChunkTerrainInstall {
 			var wanted = sections.get(index);
 			if (live.getClass() != LevelChunkSection.class) throw new IllegalStateException("unsupported native section");
 			int bottom = target.getMinY() + 16 * index;
+			var blockChanges = new ArrayList<BlockChange>();
 			for (int cell = 0; cell < 4096; cell++) {
 				int x = cell & 15, y = cell >>> 8, z = (cell >>> 4) & 15;
 				var before = live.getBlockState(x, y, z);
@@ -144,9 +146,19 @@ public final class ResidentChunkTerrainInstall {
 				if (!live.getStates().maybeHas(state -> state == after)) {
 					throw new IllegalArgumentException("native terrain block difference would grow the palette");
 				}
-				mutations.add(new Mutation(() -> live.setBlockState(x, y, z, after), () -> {
-					if (live.getBlockState(x, y, z) != before) live.setBlockState(x, y, z, before);
-				}));
+				blockChanges.add(new BlockChange(cell, after));
+			}
+			if (!blockChanges.isEmpty()) {
+				// Every admitted pair is equivalent for all section counters. Undo the entire local encoding,
+				// including duplicate palette aliases that a reverse setBlockState would not preserve.
+				var palette = live.getStates();
+				var original = paletteBytes(palette::write);
+				mutations.add(new Mutation(() -> {
+					for (var change : blockChanges) {
+						int cell = change.cell();
+						live.setBlockState(cell & 15, cell >>> 8, (cell >>> 4) & 15, change.state());
+					}
+				}, () -> restorePalette(palette::read, palette::write, original)));
 			}
 			var before = live.getBiomes();
 			var after = wanted.getBiomes();
@@ -154,19 +166,21 @@ public final class ResidentChunkTerrainInstall {
 			for (int cell = 0; cell < 64; cell++) {
 				int x = cell & 3, y = cell >>> 4, z = (cell >>> 2) & 3;
 				if (before.get(x, y, z) == after.get(x, y, z)) continue;
-				var originalPalette = biomePaletteBytes(live);
+				var originalPalette = paletteBytes(before::write);
 				mutations.add(new Mutation(
 					() -> live.fillBiomesFromNoise((a, b, c) -> after.get(a - qx, b - qy, c - qz), qx, qy, qz),
-					() -> restoreBiomePalette(live, originalPalette)));
+					() -> restorePalette(live::readBiomes, buffer -> live.getBiomes().write(buffer), originalPalette)));
 				break;
 			}
 		}
 	}
 
-	private static byte[] biomePaletteBytes(LevelChunkSection section) {
+	private record BlockChange(int cell, BlockState state) {}
+
+	private static byte[] paletteBytes(Consumer<FriendlyByteBuf> write) {
 		var buffer = new FriendlyByteBuf(Unpooled.buffer());
 		try {
-			section.getBiomes().write(buffer);
+			write.accept(buffer);
 			var bytes = new byte[buffer.readableBytes()];
 			buffer.readBytes(bytes);
 			return bytes;
@@ -175,13 +189,13 @@ public final class ResidentChunkTerrainInstall {
 		}
 	}
 
-	private static void restoreBiomePalette(LevelChunkSection section, byte[] original) {
+	private static void restorePalette(Consumer<FriendlyByteBuf> read, Consumer<FriendlyByteBuf> write, byte[] original) {
 		// Only locally captured native bytes reach this decoder, never source/peer data.
 		var buffer = new FriendlyByteBuf(Unpooled.wrappedBuffer(original));
 		try {
-			section.readBiomes(buffer);
-			if (buffer.isReadable() || !Arrays.equals(original, biomePaletteBytes(section))) {
-				throw new IllegalStateException("native biome palette did not roll back exactly");
+			read.accept(buffer);
+			if (buffer.isReadable() || !Arrays.equals(original, paletteBytes(write))) {
+				throw new IllegalStateException("native terrain palette did not roll back exactly");
 			}
 		} finally {
 			buffer.release();
