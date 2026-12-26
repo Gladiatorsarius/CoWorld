@@ -7,7 +7,8 @@ import java.util.UUID;
 /**
  * Records caller-attested snapshot baselines for one caller-managed attempt and publishes a receiver only after
  * an attestation. It does not capture, restore or install snapshots, validate ownership, or prove catch-up.
- * Use on the serialized install thread; this class is not thread-safe. No live flow constructs one yet.
+ * Use on the serialized install thread; this class is not thread-safe. The restricted resident baseline installer
+ * may publish one here after native verification; no network or production coordinator constructs it yet.
  *
  * <p>Before installation the caller checks the current attempt, expected producer generation and server-confirmed
  * snapshot or recovery boundary. The caller serializes installation with publication and assigns never-reused local

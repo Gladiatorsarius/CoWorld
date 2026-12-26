@@ -27,6 +27,12 @@ public final class ResidentChunkBlockRestore {
 	 */
 	public static void replaceAtPausedTickTail(ServerLevel level, LevelChunk target, BlockPos selected,
 			BlockState expectedOld, SnapshotEnvelopeBatch batch) {
+		replaceAtPausedTickTail(level, target, selected, expectedOld, batch, () -> {});
+	}
+
+	// The full-root install can add a read-only verifier inside the same rollback scope, before dirty marking.
+	static void replaceAtPausedTickTail(ServerLevel level, LevelChunk target, BlockPos selected,
+			BlockState expectedOld, SnapshotEnvelopeBatch batch, Runnable verifyBeforeDirty) {
 		var pos = selected.immutable();
 		var chunk = target.getPos();
 		if (!level.getServer().isSameThread() || level.isHandlingTick() || target.getLevel() != level
@@ -61,6 +67,7 @@ public final class ResidentChunkBlockRestore {
 				|| target.getBlockState(pos) != expectedNew || !matches(target, live, staged, si, x, y, z, expectedNew)) {
 				throw new IllegalStateException("native installed block state differs");
 			}
+			verifyBeforeDirty.run();
 			target.markUnsaved();
 		} catch (RuntimeException failure) {
 			try {
