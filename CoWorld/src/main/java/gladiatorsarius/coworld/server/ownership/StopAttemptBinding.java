@@ -22,10 +22,13 @@ import java.util.Optional;
  * claims, so projecting one here would assert evidence this class cannot check. That receipt is
  * future work and needs its own change.
  */
-public record StopAttemptBinding(OwnershipLedger.Offer offer, Attempt attempt) {
-	private StopAttemptBinding {
-		Objects.requireNonNull(offer, "offer");
-		Objects.requireNonNull(attempt, "attempt");
+public final class StopAttemptBinding {
+	private final OwnershipLedger.Offer offer;
+	private final Attempt attempt;
+
+	private StopAttemptBinding(OwnershipLedger.Offer offer, Attempt attempt) {
+		this.offer = offer;
+		this.attempt = attempt;
 	}
 
 	/**
@@ -41,5 +44,13 @@ public record StopAttemptBinding(OwnershipLedger.Offer offer, Attempt attempt) {
 			if (generation == null || generation < 0) return Optional.empty();
 		}
 		return Optional.of(new StopAttemptBinding(offer, new Attempt(epoch, offer.id(), unit, generations)));
+	}
+
+	public OwnershipLedger.Offer offer() {
+		return offer;
+	}
+
+	public Attempt attempt() {
+		return attempt;
 	}
 }
