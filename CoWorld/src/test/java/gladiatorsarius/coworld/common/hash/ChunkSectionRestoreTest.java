@@ -50,6 +50,29 @@ class ChunkSectionRestoreTest {
 	}
 
 	@Test
+	void stagesBiomeOnlyPalettesInAbsoluteSectionOrder() {
+		var rows = biomeRows(-32, "test:a", "test:b", cells());
+		int[] second = new int[64];
+		second[7] = 1;
+		rows.add(biomeRows(-16, "test:a", "test:b", second).getFirst());
+		var staged = ChunkSectionRestore.stageBiomePalettes(rows, LevelHeightAccessor.create(-32, 32), registry);
+		var a = registry.get(Identifier.tryParse("test:a")).orElseThrow();
+		var b = registry.get(Identifier.tryParse("test:b")).orElseThrow();
+		assertEquals(2, staged.size());
+		assertSame(b, staged.get(0).get(1, 2, 3));
+		assertSame(a, staged.get(0).get(3, 0, 1));
+		assertSame(a, staged.get(1).get(1, 2, 3));
+		assertSame(b, staged.get(1).get(3, 0, 1));
+	}
+
+	@Test
+	void biomeOnlyPathRefusesAnUnalignedDestinationEvenWithMatchingRowCount() {
+		var rows = biomeRows(-31, "test:a", "test:b", cells());
+		assertThrows(IllegalArgumentException.class, () -> ChunkSectionRestore.stageBiomePalettes(
+			rows, LevelHeightAccessor.create(-31, 16), registry));
+	}
+
+	@Test
 	void rejectsMissingBiomeSections() {
 		assertThrows(IllegalArgumentException.class,
 			() -> ChunkSectionRestore.stage(blocks(), new ListTag(), HEIGHT, registry));
