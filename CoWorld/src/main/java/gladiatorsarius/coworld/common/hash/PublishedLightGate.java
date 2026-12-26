@@ -10,6 +10,13 @@ public final class PublishedLightGate {
 		PublishedLightGate coworld$lightPublicationGate();
 	}
 
+	/** Expected one-shot refusal, distinct from an adapter or result callback failure. */
+	static final class Busy extends IllegalStateException {
+		Busy() {
+			super("native light reconciliation is in progress");
+		}
+	}
+
 	private final ReentrantLock lock = new ReentrantLock();
 
 	/** The native worker may wait briefly for a bounded published-light read. */
@@ -25,7 +32,7 @@ public final class PublishedLightGate {
 	/** No waiting on the worker, including a same-thread call from inside a publication pass. */
 	public <T> T read(Supplier<T> reader) {
 		if (lock.isHeldByCurrentThread() || !lock.tryLock()) {
-			throw new IllegalStateException("native light reconciliation is in progress");
+			throw new Busy();
 		}
 		try {
 			return reader.get();

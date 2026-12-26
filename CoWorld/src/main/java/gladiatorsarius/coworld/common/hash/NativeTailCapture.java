@@ -92,13 +92,19 @@ public final class NativeTailCapture {
 		try {
 			requireThread(level);
 			if (!matches(level, request) || !request.eligible.getAsBoolean()) return;
-			byte[] bytes = ChunkSnapshotCapture.captureAtTickTail(level, request.chunk, request.expectedGameTime,
-				request.entities, request.partitions);
+			byte[] bytes;
+			try {
+				bytes = ChunkSnapshotCapture.captureAtTickTail(level, request.chunk, request.expectedGameTime,
+					request.entities, request.partitions);
+			} catch (PublishedLightGate.Busy busy) {
+				CoWorldLog.debug("[adapter] native tail capture declined: light publication busy");
+				return;
+			}
 			if (matches(level, request) && request.eligible.getAsBoolean()) {
 				request.sink.accept(new Captured(request.expectedGameTime, bytes));
 			}
 		} catch (RuntimeException failure) {
-			CoWorldLog.warn("Native tail capture request failed in capture or its callback");
+			CoWorldLog.warn("[adapter] native tail capture failed in capture or its callback");
 		} finally {
 			synchronized (NativeTailCapture.class) {
 				if (pending.get(level) == request) pending.remove(level);
