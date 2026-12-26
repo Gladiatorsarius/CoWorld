@@ -87,8 +87,8 @@ common/
 │   └── CoWorldLog.java                 # CoWorldCommon logger and shared debug switch
 ├── config/
 │   └── CoWorldDefaults.java            # every default from configs.md in one place
-├── entity/
-│   └── EntityGroupMath.java            # group membership, lead = lowest unsigned UUID
+├── entityhandover/
+│   └── EntityGroupMath.java            # group membership; lowest unsigned eligible lead, or lowest member if none
 └── redstone/
     └── BandSummary.java                # two-column border-band summary record + codec
 ```
