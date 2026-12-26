@@ -28,6 +28,7 @@ common/
 │   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values
 │   ├── CanonicalReader.java            # bounded format-1 compound decoding to detached NBT
 │   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
+│   ├── ChunkSectionRestore.java        # native sections from staged blocks and exact biome palettes
 │   ├── ChunkSnapshotCapture.java       # format-1 root bytes from one loaded chunk at a caller-established tick tail
 │   ├── CompositeBehaviorAccess.java   # vanilla child order retained by the composite mixin
 │   ├── CompositeBehaviorCapture.java  # gate continuation, child ordering and shuffle RNG
