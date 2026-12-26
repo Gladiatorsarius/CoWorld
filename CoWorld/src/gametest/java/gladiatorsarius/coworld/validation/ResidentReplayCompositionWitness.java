@@ -78,7 +78,10 @@ public final class ResidentReplayCompositionWitness implements ModInitializer {
 		void setup() {
 			if (chunk != null) return;
 			require(level.getServer().getPlayerList().getPlayers().isEmpty(), "fixture server has a player");
-			chunk = level.getChunkAt(marker);
+			// The harness chunk contains its own structure/command blocks. Never alter it or reuse its state.
+			var outsideHarness = new BlockPos(marker.getX() + 128, 37, marker.getZ());
+			chunk = level.getChunkAt(outsideHarness);
+			require(Math.abs(chunk.getPos().x() - (marker.getX() >> 4)) >= 8, "fixture touches the GameTest harness");
 			var pos = chunk.getPos();
 			level.setChunkForced(pos.x(), pos.z(), true);
 			slot = new BlockPos(pos.getMinBlockX() + 7, 37, pos.getMinBlockZ() + 9);

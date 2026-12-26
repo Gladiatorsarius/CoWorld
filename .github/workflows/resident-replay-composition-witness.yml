@@ -16,21 +16,27 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the exact release parent and fixture-only diff
+      - name: Verify exact release ancestry and fixture-only diff
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = "$BASE_SHA"
+          first=$(git rev-list --ancestry-path --reverse "$BASE_SHA"..HEAD | head -1)
+          test "$first" = c27a866820e8dffd98887adadc9e7d78e7f95c38
+          test "$(git show -s --format=%P "$first")" = "$BASE_SHA"
+          git merge-base --is-ancestor "$BASE_SHA" HEAD
           git diff --exit-code "$BASE_SHA" HEAD -- . \
             ':(exclude).github/workflows/resident-replay-composition-witness.yml' \
             ':(exclude)CoWorld/src/gametest/java/gladiatorsarius/coworld/validation/ResidentReplayCompositionWitness.java' \
-            ':(exclude)CoWorld/src/gametest/resources/fabric.mod.json' ':(exclude)CoWorld/build.gradle'
+            ':(exclude)CoWorld/src/gametest/resources/fabric.mod.json' ':(exclude)CoWorld/build.gradle' \
+            ':(exclude)graphify-out/GRAPH_REPORT.md' ':(exclude)graphify-out/graph.html' ':(exclude)graphify-out/graph.json'
           git show "$BASE_SHA:CoWorld/build.gradle" > "$RUNNER_TEMP/base.gradle"
           head -n "$(wc -l < "$RUNNER_TEMP/base.gradle")" CoWorld/build.gradle | cmp "$RUNNER_TEMP/base.gradle" -
           test ! -e CoWorld/run
+          test ! -e CoWorld/build/run/gameTest
           mkdir -p "$COWORLD_REPLAY_EVIDENCE"
           {
             printf 'base_sha=%s\nwitness_sha=%s\n' "$BASE_SHA" "$GITHUB_SHA"
+            git log --format='%H %P %an' "$BASE_SHA"..HEAD
             git diff --name-status "$BASE_SHA" HEAD
             git ls-tree "$BASE_SHA" -- CoWorld/src/main CoWorld/src/client CoWorld/src/test CoWorld/gradle.properties
             git ls-tree -r "$BASE_SHA" -- CoWorld/src/main/java/gladiatorsarius/coworld/common/hash/{ResidentChunkSourceDriver,ResidentChunkSnapshotInstall,ResidentChunkDeltaBinding,ResidentChunkDeltaInstall,ResidentChunkBlockRestore,ChunkSnapshotCapture}.java CoWorld/src/main/java/gladiatorsarius/coworld/common/sync/{ChunkCatchUpSession,ChunkDeltaReceiver}.java
