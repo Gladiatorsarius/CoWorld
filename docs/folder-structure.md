@@ -104,7 +104,8 @@ common/
 │   ├── CompletedCycles.java            # per-session header admission and exact-install receipts
 │   ├── CycleResendHistory.java         # one producing session's retained complete batches
 │   ├── CycleEnvelopeCodec.java         # detached bounded header/record/marker envelope codec
-│   └── FixedChunkCycleEnvelope.java    # assemble bounded envelope bytes from fixed chunk facts and opaque records
+│   ├── FixedChunkCycleEnvelope.java    # assemble bounded envelope bytes from fixed chunk facts and opaque records
+│   └── FixedChunkCycleRetention.java   # assemble one fixed chunk cycle and retain its exact bytes for resend
 ├── log/
 │   └── CoWorldLog.java                 # CoWorldCommon logger and shared debug switch
 ├── config/
@@ -174,6 +175,7 @@ server/
 │   ├── BorderBandIndex.java            # versioned band summaries per boundary
 │   ├── DependencyRuleRegistry.java     # versioned rule families per MC/mod set
 │   ├── VanillaObserverRule.java        # partial vanilla observer watched-face update rule
+│   ├── VanillaObserverRearNotificationRule.java # partial vanilla observer rear update paths
 │   ├── RedstoneSetGraph.java           # connected components, set membership, size cap
 │   └── ConsolidationCoordinator.java   # merge/split/oversize consolidation onto server
 ├── rejoin/                             # rejoin.md
