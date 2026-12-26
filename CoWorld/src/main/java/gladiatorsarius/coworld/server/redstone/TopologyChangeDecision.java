@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.redstone;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.MemberView;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Owner;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
@@ -46,6 +47,8 @@ public final class TopologyChangeDecision {
         }
     }
 
+    record Sample(Result result, Map<ChunkPos, MemberView> members) {}
+
     /**
      * The real-server caller supplies exactly the affected members' trusted completed-state revisions
      * and current server tick, and keeps the graph, sample and ledger under one serialization boundary.
@@ -54,6 +57,12 @@ public final class TopologyChangeDecision {
      */
     public Result classify(Boundary boundary, Summary first, Summary second, Map<Chunk, Revision> completedRevisions,
                            long serverTick) {
+        return sample(boundary, first, second, completedRevisions, serverTick).result();
+    }
+
+    // Share the verified view with the planner without exposing it in the public classifier API.
+    Sample sample(Boundary boundary, Summary first, Summary second, Map<Chunk, Revision> completedRevisions,
+                  long serverTick) {
         if (serverTick < 0) throw new IllegalArgumentException("negative server tick");
         var preview = graph.preview(boundary, first, second);
         if (preview.status() != Status.RESOLVED) {
@@ -102,10 +111,10 @@ public final class TopologyChangeDecision {
         for (var unit : resultingUnits) {
             if (requiresConsolidation(unit, facts)) consolidate.add(unit);
         }
-        return new Result(Outcome.CLASSIFIED, resultingUnits, consolidate);
+        return new Sample(new Result(Outcome.CLASSIFIED, resultingUnits, consolidate), facts);
     }
 
-    private boolean requiresConsolidation(TransferUnit unit, Map<ChunkPos, OwnershipLedger.MemberView> facts) {
+    private boolean requiresConsolidation(TransferUnit unit, Map<ChunkPos, MemberView> facts) {
         Owner firstOwner = null;
         boolean oversized = unit.chunks().size() > maxSetChunks;
         for (var pos : unit.chunks()) {
@@ -118,7 +127,7 @@ public final class TopologyChangeDecision {
         return false;
     }
 
-    private static Result refused(Outcome outcome) {
-        return new Result(outcome, Set.of(), Set.of());
+    private static Sample refused(Outcome outcome) {
+        return new Sample(new Result(outcome, Set.of(), Set.of()), Map.of());
     }
 }
