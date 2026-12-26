@@ -9,6 +9,7 @@ import java.util.Optional;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.ChunkPos;
 
 /** An exact-unit collection of owned envelope copies, not installed or fully validated chunk state. */
@@ -61,6 +62,11 @@ public final class SnapshotEnvelopeBatch {
 
 	public TransferUnit unit() {
 		return unit;
+	}
+
+	/** Copy only the validated entity list, without copying unrelated terrain sections. */
+	ListTag entityRowsCopy(ChunkPos position) {
+		return envelopes.get(position).root().getList("entities").orElseThrow().copy();
 	}
 
 	/** The returned root may be changed without changing staged data. */
