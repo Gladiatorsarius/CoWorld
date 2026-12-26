@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Proposal;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.Sample;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Offer;
@@ -49,34 +50,41 @@ public final class ArbitrationRoundReservations {
 
     /**
      * Close the current round once and return its actual ledger offers, in unit-sample order.
+     * Malformed, out-of-order or ID-capacity-rejected rounds leave the cursor and ledger unchanged.
      * A rejected round returns empty; a closed round with no offers returns a present empty list.
      * A future caller must handle the offers in this tick. This starts the ledger timeout only;
      * it sends nothing, never advances a handover phase and grants no tick permission.
      */
     public Optional<List<Offer>> reserve(Round round) {
-        if (round.tick <= closedTick || !round.verifiedCompleteAndJoinFree || !disjointUnits(round)) {
+        if (round.tick <= closedTick || !round.verifiedCompleteAndJoinFree || !validUnits(round)) {
             return Optional.empty();
         }
-        closedTick = round.tick;
-        var offers = new ArrayList<Offer>();
+        var winners = new ArrayList<Proposal>();
         for (var sample : round.units) {
             var unit = sample.unit();
             var ranked = dimensions.get(unit.dimension()).rank(unit.chunks().iterator().next(), sample);
-            if (ranked.isEmpty()) continue;
-            var winner = ranked.getFirst();
+            if (!ranked.isEmpty()) winners.add(ranked.getFirst());
+        }
+        // Check the whole batch before the first write. Independent units cannot consume one
+        // another's reservations, and only this owner thread can consume the checked ID capacity.
+        if (!ledger.hasOfferIdCapacity(winners.size())) return Optional.empty();
+        var offers = new ArrayList<Offer>(winners.size());
+        closedTick = round.tick;
+        for (var winner : winners) {
             var session = winner.source().sessionId();
             Owner source = session == null ? RealServer.INSTANCE : new SubServer(session);
-            ledger.offer(unit, source, new SubServer(winner.destinationSessionId()), round.tick).ifPresent(offers::add);
+            ledger.offer(winner.unit(), source, new SubServer(winner.destinationSessionId()), round.tick).ifPresent(offers::add);
         }
         return Optional.of(List.copyOf(offers));
     }
 
-    private boolean disjointUnits(Round round) {
+    private boolean validUnits(Round round) {
         var seen = new HashMap<Identifier, Set<ChunkPos>>();
         for (var sample : round.units) {
             var unit = sample.unit();
             if (sample.tick() != round.tick || !dimensions.containsKey(unit.dimension())
-                    || !unit.chunks().equals(sample.members().keySet())) return false;
+                    || !unit.chunks().equals(sample.members().keySet())
+                    || !LedgerBackedArbitration.hasUniqueCandidates(sample.candidates())) return false;
             var chunks = seen.computeIfAbsent(unit.dimension(), ignored -> new HashSet<>());
             for (var member : unit.chunks()) {
                 if (!chunks.add(member)) return false;

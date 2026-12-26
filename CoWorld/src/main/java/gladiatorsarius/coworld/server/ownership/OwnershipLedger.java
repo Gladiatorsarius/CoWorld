@@ -169,6 +169,14 @@ public final class OwnershipLedger {
 	}
 
 	/**
+	 * Check the ID budget before the first offer in an owner-thread batch. This does not reserve
+	 * capacity or check unit eligibility. No other offers may interleave with the checked batch.
+	 */
+	public boolean hasOfferIdCapacity(int offerCount) {
+		return offerCount >= 0 && lastId <= Long.MAX_VALUE - offerCount;
+	}
+
+	/**
 	 * Reserve every member and start the timeout when sending the first offer (not on retransmit).
 	 * Pass nonnegative, nondecreasing real-server ticks throughout this ledger's lifetime. No offer
 	 * is created for overlapping reservations, mixed sources, or a unit already at its destination.
