@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 
 class LedgerBackedArbitrationTest {
     private static final Identifier DIMENSION = Identifier.withDefaultNamespace("overworld");
+    private static final Identifier NETHER = Identifier.withDefaultNamespace("the_nether");
     private static final Chunk WEST = new Chunk(0, 0);
     private static final Chunk EAST = new Chunk(1, 0);
     private static final ChunkPos A = new ChunkPos(0, 0);
@@ -51,10 +52,10 @@ class LedgerBackedArbitrationTest {
     private static final SubServer BOB = new SubServer(new UUID(0, 2));
     private static final Claimant NEAR = claimant(ALICE, 8, true);
     private static final Claimant FAR = claimant(BOB, 42, true);
-    private static final Map<ChunkPos, MemberSample> FREE = Map.of(A, new MemberSample(0, false), B, new MemberSample(0, false));
+    private static final Map<ChunkPos, MemberSample> FREE = Map.of(A, new MemberSample(FIRST, false), B, new MemberSample(FIRST, false));
     private static final OwnershipLedger.Boundary READY = new OwnershipLedger.Boundary(Map.of(A, new Frontier(0, 0), B, new Frontier(0, 0)));
     private final OwnershipLedger ledger = new OwnershipLedger(10);
-    private final RedstoneSetGraph graph = graph();
+    private final RedstoneSetGraph graph = graph(DIMENSION);
     private final LedgerBackedArbitration adapter = new LedgerBackedArbitration(DIMENSION, graph, ledger, new ClaimArbiter(4, 12));
 
     @Test
@@ -137,7 +138,7 @@ class LedgerBackedArbitrationTest {
     @Test
     void occupancyOfAnotherMemberStillBlocksARealServerClaim() {
         var offer = reserve(BOB);
-        var fresh = new Sample(101, UNIT, Map.of(A, new MemberSample(0, false), B, new MemberSample(0, true)),
+        var fresh = new Sample(101, UNIT, Map.of(A, new MemberSample(FIRST, false), B, new MemberSample(FIRST, true)),
             Map.of(), List.of(NEAR, FAR), readySessions());
 
         assertFalse(adapter.recheck(A, fresh, offer));
@@ -154,7 +155,7 @@ class LedgerBackedArbitrationTest {
     void resolvedSplitRefusesRecheckWithEitherOldOrNewMembership() {
         var offer = reserve(BOB);
         refreshWest(NEXT, false);
-        var singleton = new Sample(101, WEST_ONLY, Map.of(A, new MemberSample(0, false)), Map.of(), List.of(FAR), readySessions());
+        var singleton = new Sample(101, WEST_ONLY, Map.of(A, new MemberSample(NEXT, false)), Map.of(), List.of(FAR), readySessions());
 
         assertEquals(Status.RESOLVED, graph.component(WEST).status());
         assertEquals(Set.of(WEST), graph.component(WEST).chunks());
@@ -164,14 +165,14 @@ class LedgerBackedArbitrationTest {
 
     @Test
     void missingOccupancyCannotDefaultToFree() {
-        var partial = new Sample(100, UNIT, Map.of(A, new MemberSample(0, false)), Map.of(), List.of(NEAR), readySessions());
+        var partial = new Sample(100, UNIT, Map.of(A, new MemberSample(FIRST, false)), Map.of(), List.of(NEAR), readySessions());
 
         assertTrue(adapter.rank(A, partial).isEmpty());
     }
 
     @Test
     void differentDimensionCannotReuseTheComponentsSample() {
-        var wrong = new TransferUnit(Identifier.withDefaultNamespace("the_nether"), Set.of(A, B));
+        var wrong = new TransferUnit(NETHER, Set.of(A, B));
         var other = new Sample(100, wrong, FREE, Map.of(), List.of(NEAR), readySessions());
 
         assertTrue(adapter.rank(A, other).isEmpty());
@@ -181,18 +182,19 @@ class LedgerBackedArbitrationTest {
     void mixedCommittedOwnersCannotBeRankedAsFreeWithAlignedGenerations() {
         commitWestToAlice();
         refreshWest(TRANSFERRED, true);
-        var mixed = new Sample(103, UNIT, Map.of(A, new MemberSample(1, true), B, new MemberSample(0, false)),
+        var mixed = new Sample(103, UNIT, Map.of(A, new MemberSample(TRANSFERRED, true), B, new MemberSample(FIRST, false)),
             Map.of(ALICE.sessionId(), new Position(DIMENSION, 400, 8)), List.of(FAR), readySessions());
 
         assertTrue(adapter.rank(A, mixed).isEmpty());
     }
 
     @Test
-    void previousGenerationCannotQualifyEvenWithAnUnchangedCompleteUnit() {
+    void matchingOldSampleAndTopologyStillRefuseCurrentCommittedGeneration() {
+        refreshWest(NEXT, false);
         commitWestToAlice();
-        refreshWest(TRANSFERRED, false);
-        var stale = occupiedWest(0, Map.of(ALICE.sessionId(), new Position(DIMENSION, 400, 8)));
+        var stale = occupiedWest(NEXT, farSourcePosition());
 
+        assertEquals(Status.RESOLVED, graph.component(WEST).status());
         assertTrue(adapter.rank(A, stale).isEmpty());
     }
 
@@ -200,7 +202,7 @@ class LedgerBackedArbitrationTest {
     void occupiedReleaseExceptionUsesActualCommittedSourceAndItsPosition() {
         commitWestToAlice();
         refreshWest(TRANSFERRED, false);
-        var current = occupiedWest(1, Map.of(ALICE.sessionId(), new Position(DIMENSION, 400, 8)));
+        var current = occupiedWest(TRANSFERRED, farSourcePosition());
 
         assertEquals(List.of(new Proposal(WEST_ONLY, new ClaimArbiter.Owner(ALICE.sessionId()), BOB.sessionId())),
             adapter.rank(A, current));
@@ -211,7 +213,7 @@ class LedgerBackedArbitrationTest {
         commitWestToAlice();
         refreshWest(TRANSFERRED, false);
 
-        assertTrue(adapter.rank(A, occupiedWest(1, Map.of())).isEmpty());
+        assertTrue(adapter.rank(A, occupiedWest(TRANSFERRED, Map.of())).isEmpty());
     }
 
     @Test
@@ -221,8 +223,47 @@ class LedgerBackedArbitrationTest {
         assertTrue(adapter.rank(A, duplicate).isEmpty());
     }
 
-    private static Sample occupiedWest(long generation, Map<UUID, Position> ownerPositions) {
-        return new Sample(103, WEST_ONLY, Map.of(A, new MemberSample(generation, true)), ownerPositions, List.of(FAR), readySessions());
+    @Test
+    void resolvedGraphAtPreviousOwnerGenerationCannotQualifyCurrentSource() {
+        refreshWest(NEXT, false);
+        commitWestToAlice();
+        var current = occupiedWest(TRANSFERRED, farSourcePosition());
+
+        assertEquals(Status.RESOLVED, graph.component(WEST).status());
+        assertTrue(adapter.rank(A, current).isEmpty());
+    }
+
+    @Test
+    void sameGenerationOldTopologyVersionCannotQualifyOwnOfferOrRanking() {
+        var newer = Map.of(A, new MemberSample(NEXT, false), B, new MemberSample(FIRST, false));
+        var current = new Sample(100, UNIT, newer, Map.of(), List.of(FAR), readySessions());
+        assertTrue(adapter.rank(A, current).isEmpty());
+        var offer = reserve(BOB);
+        assertTrue(ledger.ready(offer, BOB, READY, 100));
+
+        assertEquals(Status.RESOLVED, graph.component(WEST).status());
+        assertFalse(adapter.recheck(A, current, offer));
+        refreshWest(NEXT, true);
+        assertTrue(adapter.recheck(A, current, offer));
+    }
+
+    @Test
+    void resolvedGraphInAnotherDimensionCannotSupplyTopology() {
+        var foreign = graph(NETHER);
+        var wrong = new LedgerBackedArbitration(DIMENSION, foreign, ledger, new ClaimArbiter(4, 12));
+        assertEquals(Status.RESOLVED, foreign.component(WEST).status());
+        assertTrue(wrong.rank(A, sample(100)).isEmpty());
+        var offer = reserve(BOB);
+
+        assertFalse(wrong.recheck(A, sample(100), offer));
+    }
+
+    private static Map<UUID, Position> farSourcePosition() {
+        return Map.of(ALICE.sessionId(), new Position(DIMENSION, 400, 8));
+    }
+
+    private static Sample occupiedWest(Revision revision, Map<UUID, Position> ownerPositions) {
+        return new Sample(103, WEST_ONLY, Map.of(A, new MemberSample(revision, true)), ownerPositions, List.of(FAR), readySessions());
     }
 
     private void commitWestToAlice() {
@@ -253,29 +294,29 @@ class LedgerBackedArbitrationTest {
             new Position(DIMENSION, x, 8), 3, true, running);
     }
 
-    private static RedstoneSetGraph graph() {
+    private static RedstoneSetGraph graph(Identifier dimension) {
         var rules = new DependencyRuleRegistry(RULES, Coverage.COMPLETE,
             List.of(bands -> LINK.equals(bands.boundary()) && "test:link".equals(bands.stateAt(LEFT_PIN)) ? List.of(CROSSING) : List.of()));
-        var result = new RedstoneSetGraph(new BorderBandIndex(DIMENSION.toString(), -64, 320, rules));
+        var result = new RedstoneSetGraph(new BorderBandIndex(dimension.toString(), -64, 320, rules));
         var borders = Stream.concat(Boundary.around(WEST).stream(), Boundary.around(EAST).stream()).distinct().toList();
         borders.forEach(border -> {
             result.observe(border.first(), FIRST);
             result.observe(border.second(), FIRST);
         });
-        borders.forEach(border -> publish(result, border, LINK.equals(border), FIRST));
+        borders.forEach(border -> publish(result, dimension, border, LINK.equals(border), FIRST));
         return result;
     }
 
     private void refreshWest(Revision revision, boolean retainLink) {
         graph.observe(WEST, revision);
-        Boundary.around(WEST).forEach(border -> publish(graph, border, retainLink && LINK.equals(border), revision));
+        Boundary.around(WEST).forEach(border -> publish(graph, DIMENSION, border, retainLink && LINK.equals(border), revision));
     }
 
-    private static void publish(RedstoneSetGraph graph, Boundary border, boolean linked, Revision revision) {
+    private static void publish(RedstoneSetGraph graph, Identifier dimension, Boundary border, boolean linked, Revision revision) {
         graph.update(border,
-            new Summary(DIMENSION.toString(), border, border.first(), border.first().equals(WEST) ? revision : FIRST,
+            new Summary(dimension.toString(), border, border.first(), border.first().equals(WEST) ? revision : FIRST,
                 RULES, -64, 320, linked ? Map.of(LEFT_PIN, "test:link") : Map.of()),
-            new Summary(DIMENSION.toString(), border, border.second(), border.second().equals(WEST) ? revision : FIRST,
+            new Summary(dimension.toString(), border, border.second(), border.second().equals(WEST) ? revision : FIRST,
                 RULES, -64, 320, Map.of()));
     }
 }

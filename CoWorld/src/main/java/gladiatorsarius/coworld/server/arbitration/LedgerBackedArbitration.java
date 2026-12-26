@@ -12,6 +12,7 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger.ReservationStatu
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.UnitView;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
 import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph;
 import net.minecraft.resources.Identifier;
@@ -41,12 +42,16 @@ public final class LedgerBackedArbitration {
         this.arbiter = Objects.requireNonNull(arbiter);
     }
 
-    public record MemberSample(long sourceGeneration, boolean occupiedByVanillaPlayer) {}
+    public record MemberSample(Revision completedRevision, boolean occupiedByVanillaPlayer) {
+        public MemberSample {
+            Objects.requireNonNull(completedRevision);
+        }
+    }
 
     /** External facts for the exact unit and current real-server tick. The caller supplies all
      * eligible-round candidates from authoritative session and position state, and only lists a
      * caught-up session after verifying every member's snapshot and ordered catch-up against the
-     * sampled generations. Missing readiness or a required owner position does not grant eligibility. */
+     * sampled completed revisions. Missing readiness or a required owner position does not grant eligibility. */
     public record Sample(long tick, TransferUnit unit, Map<ChunkPos, MemberSample> members,
                          Map<UUID, Position> ownerPositions, List<Claimant> candidates, Set<UUID> caughtUpSessions) {
         public Sample {
@@ -94,8 +99,12 @@ public final class LedgerBackedArbitration {
         var chunks = sample.unit.chunks();
         if (component.status() != Status.RESOLVED || component.chunks().size() > arbiter.maxSetChunks()
                 || component.chunks().size() != chunks.size() || !chunks.equals(sample.members.keySet())) return false;
+        String graphDimension = dimension.toString();
         for (var chunk : component.chunks()) {
-            if (!chunks.contains(new ChunkPos(chunk.x(), chunk.z()))) return false;
+            var pos = new ChunkPos(chunk.x(), chunk.z());
+            if (!chunks.contains(pos) || !topology.matchesRevision(graphDimension, chunk, sample.members.get(pos).completedRevision)) {
+                return false;
+            }
         }
         var sessions = new HashSet<UUID>();
         var players = new HashSet<UUID>();
@@ -111,7 +120,7 @@ public final class LedgerBackedArbitration {
         for (var entry : facts.members().entrySet()) {
             var external = sample.members.get(entry.getKey());
             var fact = entry.getValue();
-            if (external.sourceGeneration != fact.ownership().generation()) return null;
+            if (external.completedRevision.generation() != fact.ownership().generation()) return null;
             var reservation = fact.reservation().orElse(null);
             if (own != null && (reservation == null || reservation.status() != ReservationStatus.ACTIVE
                     || !reservation.offer().equals(own))) return null;

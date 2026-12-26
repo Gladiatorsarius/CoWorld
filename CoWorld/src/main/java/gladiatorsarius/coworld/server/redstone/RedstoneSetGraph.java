@@ -111,6 +111,12 @@ public final class RedstoneSetGraph {
         return result;
     }
 
+    /** Check the graph's own dimension and exact observed stamp; a stamp alone does not prove
+     * that the member's borders or component are resolved. Use under the same owner-thread sample. */
+    public boolean matchesRevision(String dimension, Chunk chunk, Revision expected) {
+        return index.inDimension(dimension) && expected != null && expected.equals(versions.get(chunk));
+    }
+
     /** Recompute through cached metadata only; stale links conservatively retain their known members. */
     public Component component(Chunk start) {
         var status = index.registryStatus();
