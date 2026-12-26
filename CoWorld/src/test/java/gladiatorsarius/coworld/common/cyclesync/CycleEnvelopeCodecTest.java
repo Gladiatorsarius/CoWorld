@@ -91,8 +91,7 @@ class CycleEnvelopeCodecTest {
 
 	@Test
 	void rejectsMissingRecordInAReceivedEnvelope() {
-		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)),
-			B, new Boundary(4, 0))), Set.of(A, B));
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2), B, new Boundary(4, 0))), Set.of(A, B));
 		byte[] encoded = codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1),
 			B, chunkChange(B, 3, 41, 4, 2)));
 		int recordBytes = (encoded.length - PREFIX_BYTES - codec.headerFrameBytes(header) - MARKER_BYTES) / 2;
@@ -105,8 +104,7 @@ class CycleEnvelopeCodecTest {
 
 	@Test
 	void rejectsRecordOutsideTheInventoryInAReceivedEnvelope() {
-		var onlyA = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)),
-			B, new Boundary(4, 0))), Set.of(A));
+		var onlyA = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2), B, new Boundary(4, 0))), Set.of(A));
 		byte[] encoded = codec.encode(onlyA, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1)));
 		var otherHeader = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(B, new Boundary(4, 0)))), Set.of(B));
 		byte[] other = codec.encode(otherHeader, Map.<Target, Change>of(B, chunkChange(B, 3, 41, 4, 2)));
@@ -214,8 +212,7 @@ class CycleEnvelopeCodecTest {
 
 	@Test
 	void rejectsRecordsThatDoNotMatchTheInventory() {
-		var header = header(1, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)),
-			B, new Boundary(4, 0))), Set.of(A));
+		var header = header(1, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2), B, new Boundary(4, 0))), Set.of(A));
 		var records = Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1), B, chunkChange(B, 3, 41, 4, 2));
 		assertThrows(IllegalArgumentException.class, () -> codec.encode(header, records));
 	}
@@ -288,7 +285,7 @@ class CycleEnvelopeCodecTest {
 	void acceptsHandBuiltEnvelope() {
 		byte[] payload = new Raw().i64(6).i32(1)
 			.bytes(history(OVERWORLD.dimension(), OVERWORLD_ID, 3, 41, A.x(), A.z(), 9, 2).encoded())
-			.i32(1).bytes(chunkTarget(A)).encoded();
+			.i32(1).bytes(chunkTarget(A).encoded()).encoded();
 		var decoded = codec.decode(Raw.envelope(Raw.frame(FRAME_HEADER, payload),
 			Raw.frame(FRAME_RECORD, recordPayload(A, 3, 41, 9, new byte[]{1})),
 			Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded())));
@@ -309,7 +306,7 @@ class CycleEnvelopeCodecTest {
 	void rejectsDuplicateInventoryTargetInAReceivedHeader() {
 		byte[] history = history(OVERWORLD.dimension(), OVERWORLD_ID, 3, 41, A.x(), A.z(), 9, 2).encoded();
 		byte[] payload = new Raw().i64(6).i32(1).bytes(history).i32(2)
-			.bytes(chunkTarget(A)).bytes(chunkTarget(A)).encoded();
+			.bytes(chunkTarget(A).encoded()).bytes(chunkTarget(A).encoded()).encoded();
 		assertThrows(IllegalArgumentException.class,
 			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_HEADER, payload), Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
 	}
@@ -317,7 +314,7 @@ class CycleEnvelopeCodecTest {
 	@Test
 	void rejectsInventoryTargetThatNoHistoryOwns() {
 		byte[] history = history(OVERWORLD.dimension(), OVERWORLD_ID, 3, 41, A.x(), A.z(), 9, 2).encoded();
-		byte[] payload = new Raw().i64(6).i32(1).bytes(history).i32(1).bytes(chunkTarget(B)).encoded();
+		byte[] payload = new Raw().i64(6).i32(1).bytes(history).i32(1).bytes(chunkTarget(B).encoded()).encoded();
 		assertThrows(IllegalArgumentException.class,
 			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_HEADER, payload), Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
 	}
@@ -326,7 +323,7 @@ class CycleEnvelopeCodecTest {
 	void rejectsRecordBeforeHeader() {
 		byte[] payload = new Raw().i64(6).i32(1)
 			.bytes(history(OVERWORLD.dimension(), OVERWORLD_ID, 3, 41, A.x(), A.z(), 9, 2).encoded())
-			.i32(1).bytes(chunkTarget(A)).encoded();
+			.i32(1).bytes(chunkTarget(A).encoded()).encoded();
 		assertThrows(IllegalArgumentException.class,
 			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_RECORD, recordPayload(A, 3, 41, 9, new byte[]{1})),
 				Raw.frame(FRAME_HEADER, payload), Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
