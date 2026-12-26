@@ -42,6 +42,8 @@ public final class NativeScheduledQueueRestore {
 		ScheduledTickCapture.requireNoPending(liveFluids);
 		var oldBlocks = liveBlocks.getAll().toList();
 		var oldFluids = liveFluids.getAll().toList();
+		ScheduledTickCapture.requireDedupIndex(liveBlocks, oldBlocks);
+		ScheduledTickCapture.requireDedupIndex(liveFluids, oldFluids);
 		long capturedCount = snapshot.subTickCount();
 		long oldCount = ExtraCapture.currentSubTickCount(level);
 		long newCount = checkedNextOrder(oldCount, capturedCount);
@@ -74,11 +76,20 @@ public final class NativeScheduledQueueRestore {
 		liveFluids.removeIf(ignored -> true);
 		blocks.forEach(liveBlocks::schedule);
 		fluids.forEach(liveFluids::schedule);
-		if (liveBlocks.count() != blocks.size() || liveFluids.count() != fluids.size()) {
-			throw new IllegalStateException("native scheduled queue did not accept every staged row");
-		}
 		chunk.registerTickContainerInLevel(level);
 		NativeScheduledTickBoundary.requireScheduledTickBoundary(level, chunk);
+		requireInstalledRows(liveBlocks, blocks);
+		requireInstalledRows(liveFluids, fluids);
+	}
+
+	private static <T> void requireInstalledRows(LevelChunkTicks<T> live, List<ScheduledTick<T>> expected) {
+		var actual = live.getAll().toList();
+		var remaining = new HashSet<>(expected);
+		for (var tick : actual) {
+			if (!remaining.remove(tick)) throw new IllegalStateException("native scheduled queue contains an unexpected row");
+		}
+		if (!remaining.isEmpty()) throw new IllegalStateException("native scheduled queue lost a staged row");
+		ScheduledTickCapture.requireDedupIndex(live, actual);
 	}
 
 	static long checkedNextOrder(long current, long captured) {
