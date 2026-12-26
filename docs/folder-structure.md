@@ -166,6 +166,7 @@ server/
 │   ├── BorderBandIndex.java            # versioned band summaries per boundary
 │   ├── DependencyRuleRegistry.java     # versioned rule families per MC/mod set
 │   ├── VanillaObserverRule.java        # partial vanilla observer watched-face update rule
+│   ├── VanillaObserverRearNotificationRule.java # partial vanilla observer rear update paths
 │   ├── RedstoneSetGraph.java           # connected components, set membership, size cap
 │   └── ConsolidationCoordinator.java   # merge/split/oversize consolidation onto server
 ├── rejoin/                             # rejoin.md
