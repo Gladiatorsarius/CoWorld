@@ -43,8 +43,8 @@ public final class NativeTailCapture {
 	 * The sink runs synchronously in the tail callback only on success. It must not block or publish stale data.
 	 *
 	 * <p>The caller owns eligibility, including normal tick progress when required by its protocol, exact entity
-	 * membership, and the authoritative RNG partition. The caller holds the all-column reconciliation exclusion
-	 * and excludes relevant dispatcher/border work throughout the capture. The pure, server-thread guard must
+	 * membership, and the authoritative RNG partition. The source light read excludes overlapping native publication;
+	 * the caller still excludes relevant dispatcher/border work throughout the capture. The server-thread guard must
 	 * accept only while those inputs and the current attempt remain valid. No caller may end that protection
 	 * concurrently with the synchronous capture. The Fabric tail does not itself supply any of those guarantees,
 	 * grant authority, pause the level, or start delta tracking. For a declined request no sink is invoked.

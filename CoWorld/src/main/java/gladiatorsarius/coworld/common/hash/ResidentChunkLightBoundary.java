@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ThreadedLevelLightEngine;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.chunk.DataLayer;
@@ -77,11 +78,26 @@ public final class ResidentChunkLightBoundary {
 	}
 
 	/**
-	 * Writes only the currently published native rows; a queued target row invalidates the whole root. The queued-row
-	 * and publication checks are point-in-time guards, so the caller must exclude overlapping reconciliation of the
-	 * shared light storage queues.
+	 * Writes only the currently published native rows; a queued target row invalidates the whole root. The threaded
+	 * server engine's gate excludes the combined native update pass while these rows are read. The caller still
+	 * excludes relevant work not covered by the gate, including target dispatcher and border work.
 	 */
 	static void capturePublishedLayers(LevelLightEngine engine, ChunkPos pos, CanonicalWriter writer) {
+		if (engine instanceof ThreadedLevelLightEngine) {
+			if (!(engine instanceof PublishedLightGate.Access guarded)) {
+				throw new IllegalStateException("native light publication gate unavailable");
+			}
+			guarded.coworld$lightPublicationGate().read(() -> {
+				writePublishedLayers(engine, pos, writer);
+				return null;
+			});
+			return;
+		}
+		if (engine.getClass() != LevelLightEngine.class) throw new IllegalStateException("unsupported native light engine");
+		writePublishedLayers(engine, pos, writer);
+	}
+
+	private static void writePublishedLayers(LevelLightEngine engine, ChunkPos pos, CanonicalWriter writer) {
 		var views = publication(engine);
 		writer.beginList("light");
 		int maxSection = engine.getMaxLightSection();

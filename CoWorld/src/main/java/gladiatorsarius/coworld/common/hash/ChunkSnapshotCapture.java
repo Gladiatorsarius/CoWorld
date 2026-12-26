@@ -22,13 +22,11 @@ public final class ChunkSnapshotCapture {
 	 * cross-chunk groups and separate player authority), no unsupported mod attachments, empty neighbor
 	 * updates, and the other supported simulation boundaries. Capture cross-checks both registered native
 	 * scheduled-tick containers and their due indexes before writing. The caller supplies the authoritative partition
-	 * store for this same dimension and boundary, and excludes overlapping reconciliation of the shared light storage
-	 * queues for every column, not only lighting for this one. Reconciliation removes queued entries without holding
-	 * the storage monitor, so a still-queued target row can be missed while another column is being reconciled. The
-	 * native light check refuses queued target rows and a changed publication, but it is a point-in-time guard, not
-	 * proof the queues are quiescent; queued rows nothing is reconciling are supported. Keep those inputs stable
-	 * through capture. No missing
-	 * partition is seeded or replaced by the level-global random stream.
+	 * store for this same dimension and boundary and excludes relevant target dispatcher and border work. The light
+	 * read declines if native reconciliation/publication is in progress for any column; it does not drain the
+	 * dispatcher or prove relevant work cannot arrive. Queued rows for other columns are allowed when the read can
+	 * take the gate. Keep the caller-owned inputs stable through capture. No missing partition is seeded or replaced
+	 * by the level-global random stream.
 	 *
 	 * <p>Returns detached canonical bytes only after every section has been written. The completed level
 	 * tick belongs to the external boundary metadata, not the format-1 root. This does not select eligible
