@@ -43,6 +43,18 @@ public final class InputReplayWindow<T, P> {
 
 		public InputWatermark<T> watermark() { return watermark; }
 		public List<InputDelivery<T, P>> pendingInputs() { return pendingInputs; }
+
+		// The transfer codec checks both its entry and byte limits before allocating this detached prefix.
+		UUID[] copyAppliedCauses() {
+			var ordered = new UUID[Math.toIntExact(watermark.lastAppliedSequence())];
+			int end = ordered.length - causeTail.length;
+			System.arraycopy(causeTail, 0, ordered, end, causeTail.length);
+			for (CausePage page = fullCausePages; page != null; page = page.previous()) {
+				end -= CAUSES_PER_PAGE;
+				System.arraycopy(page.causes(), 0, ordered, end, CAUSES_PER_PAGE);
+			}
+			return ordered;
+		}
 	}
 
 	private final InputScope<T> scope;
