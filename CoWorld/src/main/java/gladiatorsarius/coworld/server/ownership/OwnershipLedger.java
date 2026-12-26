@@ -14,8 +14,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 /**
- * Real-server authority for single-source handovers. Use on one serialized server thread, including
- * reads. The caller owns eligibility, exact topology, authenticated sessions, snapshot/delta
+ * Real-server authority for single-source handovers and detached consolidation reservations. Use
+ * on one serialized server thread, including reads. The caller owns eligibility, exact topology,
+ * authenticated sessions, snapshot/delta
  * verification and delivery of stop, abort and commit. This ledger does not run or install state.
  * In particular, the caller must project trusted acknowledged-input floors from authoritative
  * input/installation state under the same serialization boundary, not infer them from frontiers.
@@ -33,9 +34,11 @@ public final class OwnershipLedger {
 
 	public record Ownership(Owner owner, long generation) {}
 
+	private sealed interface Fence permits Offer, ConsolidationHold {}
+
 	/** Attempt identity is never reused within this ledger. Generations identify the source chunks. */
 	public record Offer(long id, TransferUnit unit, Owner source, Owner destination,
-			Map<ChunkPos, Long> sourceGenerations, long offeredAt) {
+			Map<ChunkPos, Long> sourceGenerations, long offeredAt) implements Fence {
 		public Offer {
 			sourceGenerations = Map.copyOf(sourceGenerations);
 		}
@@ -43,10 +46,28 @@ public final class OwnershipLedger {
 
 	public enum ReservationStatus { ACTIVE, EXPIRED_PENDING_RETIREMENT, CANCELING }
 
-	/** The exact ledger offer, not a claim, readiness attestation or permission to tick. */
-	public record Reservation(Offer offer, ReservationStatus status) {}
+	public sealed interface ReservationView permits Reservation, ConsolidationOccupancy {}
 
-	public record MemberView(Ownership ownership, Optional<Reservation> reservation) {}
+	/** The exact ordinary ledger offer, not a claim, readiness attestation or permission to tick. */
+	public record Reservation(Offer offer, ReservationStatus status) implements ReservationView {}
+
+	/** Read-only occupancy, never a token that can release a hold. */
+	public enum ConsolidationOccupancy implements ReservationView { HELD }
+
+	/** Identity token for retiring an exact local hold. It cannot enter the ordinary handover phases. */
+	public static final class ConsolidationHold implements Fence {
+		private final TransferUnit unit;
+
+		private ConsolidationHold(TransferUnit unit) {
+			this.unit = unit;
+		}
+
+		TransferUnit unit() {
+			return unit;
+		}
+	}
+
+	public record MemberView(Ownership ownership, Optional<ReservationView> reservation) {}
 
 	/** Immutable point-in-time facts for exactly this dimension and its requested members. */
 	public record UnitView(TransferUnit unit, Map<ChunkPos, MemberView> members) {
@@ -116,9 +137,9 @@ public final class OwnershipLedger {
 	// Production reclamation must rehydrate the committed generation and frontier before reuse;
 	// forgetting an entry here would revive generation zero and admit stale state.
 	private final Map<Chunk, Committed> committed = new HashMap<>();
-	// The per-member index points to the existing offer while it is in attempts or canceling.
-	// An elapsed timeout alone does not clear the index; expire must retire the attempt.
-	private final Map<Chunk, Offer> reserved = new HashMap<>();
+	// One per-member index for both kinds of fence. An ordinary offer stays indexed until retired,
+	// including while canceling; time passing alone does not release either kind of fence.
+	private final Map<Chunk, Fence> reserved = new HashMap<>();
 	private final Map<Long, Attempt> attempts = new LinkedHashMap<>();
 	private final Map<Long, Offer> canceling = new HashMap<>();
 	private final long timeoutTicks;
@@ -141,13 +162,15 @@ public final class OwnershipLedger {
 		for (var position : unit.chunks()) {
 			var chunk = new Chunk(unit.dimension(), position);
 			var current = committed.get(chunk);
-			var offer = reserved.get(chunk);
-			var reservation = Optional.<Reservation>empty();
-			if (offer != null) {
+			var fence = reserved.get(chunk);
+			var reservation = Optional.<ReservationView>empty();
+			if (fence instanceof Offer offer) {
 				var attempt = attempts.get(offer.id());
 				var status = attempt == null ? ReservationStatus.CANCELING
 					: expired(attempt, now) ? ReservationStatus.EXPIRED_PENDING_RETIREMENT : ReservationStatus.ACTIVE;
 				reservation = Optional.of(new Reservation(offer, status));
+			} else if (fence instanceof ConsolidationHold) {
+				reservation = Optional.of(ConsolidationOccupancy.HELD);
 			}
 			members.put(position, new MemberView(current == null ? INITIAL : current.ownership(), reservation));
 		}
@@ -204,6 +227,29 @@ public final class OwnershipLedger {
 		attempts.put(offer.id(), attempt);
 		for (var position : unit.chunks()) reserved.put(new Chunk(unit.dimension(), position), offer);
 		return Optional.of(offer);
+	}
+
+	// Only call from the synchronous, successfully reclassified consolidation path, never from a Plan API.
+	Optional<ConsolidationHold> reserveConsolidation(TransferUnit unit, Map<ChunkPos, Ownership> expected) {
+		if (!unit.chunks().equals(expected.keySet())) return Optional.empty();
+		for (var entry : expected.entrySet()) {
+			var chunk = new Chunk(unit.dimension(), entry.getKey());
+			var previous = committed.get(chunk);
+			var current = previous == null ? INITIAL : previous.ownership();
+			if (reserved.containsKey(chunk) || !current.equals(entry.getValue())) return Optional.empty();
+		}
+		var hold = new ConsolidationHold(unit);
+		for (var position : unit.chunks()) reserved.put(new Chunk(unit.dimension(), position), hold);
+		return Optional.of(hold);
+	}
+
+	boolean retireConsolidation(ConsolidationHold hold) {
+		var unit = hold.unit;
+		for (var position : unit.chunks()) {
+			if (reserved.get(new Chunk(unit.dimension(), position)) != hold) return false;
+		}
+		for (var position : unit.chunks()) reserved.remove(new Chunk(unit.dimension(), position));
+		return true;
 	}
 
 	/** Record explicitly installed snapshot/deltas reported by the authenticated destination. */

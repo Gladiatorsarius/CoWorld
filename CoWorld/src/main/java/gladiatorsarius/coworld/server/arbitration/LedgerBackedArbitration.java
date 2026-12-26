@@ -8,6 +8,7 @@ import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Proposal;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.State;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Offer;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Reservation;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.ReservationStatus;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.UnitView;
@@ -127,8 +128,8 @@ public final class LedgerBackedArbitration {
             var fact = entry.getValue();
             if (external.completedRevision.generation() != fact.ownership().generation()) return null;
             var reservation = fact.reservation().orElse(null);
-            if (own != null && (reservation == null || reservation.status() != ReservationStatus.ACTIVE
-                    || !reservation.offer().equals(own))) return null;
+            if (own != null && (!(reservation instanceof Reservation ordinary)
+                    || ordinary.status() != ReservationStatus.ACTIVE || !ordinary.offer().equals(own))) return null;
             states.put(entry.getKey(), new State(owner(fact.ownership().owner()), own == null && reservation != null,
                 external.occupiedByVanillaPlayer));
         }

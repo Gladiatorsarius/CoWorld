@@ -147,6 +147,7 @@ server/
 │   └── BackgroundSyncQueue.java        # deterministic ring/movement chunk order
 ├── ownership/                          # coremodel.md
 │   ├── OwnershipLedger.java            # committed owner + generation per chunk
+│   ├── ConsolidationReservations.java  # detached whole-set reservation from exact redstone evidence
 │   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
 │   ├── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
 │   └── ObservedStopProjection.java    # detached final-state value from the exact bound stop receipt
