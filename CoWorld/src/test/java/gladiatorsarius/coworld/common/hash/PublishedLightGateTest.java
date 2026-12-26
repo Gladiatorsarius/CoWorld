@@ -34,7 +34,7 @@ final class PublishedLightGateTest {
 		try {
 			assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
 			assertTimeoutPreemptively(Duration.ofSeconds(2), () ->
-				assertThrows(IllegalStateException.class, () -> gate.read(() -> fail("entered active reconciliation"))));
+				assertThrows(PublishedLightGate.Busy.class, () -> gate.read(() -> fail("entered active reconciliation"))));
 		} finally {
 			release.countDown();
 			worker.join(Duration.ofSeconds(5));
@@ -50,7 +50,7 @@ final class PublishedLightGateTest {
 		var fault = new IllegalStateException("fixture");
 		assertSame(fault, assertThrows(IllegalStateException.class, () -> gate.read(() -> { throw fault; })));
 		assertSame(fault, assertThrows(IllegalStateException.class, () -> gate.publish(() -> {
-			assertThrows(IllegalStateException.class, () -> gate.read(() -> fail("read reentered native publication")));
+			assertThrows(PublishedLightGate.Busy.class, () -> gate.read(() -> fail("read reentered native publication")));
 			throw fault;
 		})));
 		assertEquals("available", gate.read(() -> "available"));

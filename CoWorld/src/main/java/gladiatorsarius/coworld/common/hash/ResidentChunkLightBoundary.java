@@ -83,7 +83,7 @@ public final class ResidentChunkLightBoundary {
 	 * excludes relevant work not covered by the gate, including target dispatcher and border work.
 	 */
 	static void capturePublishedLayers(LevelLightEngine engine, ChunkPos pos, CanonicalWriter writer) {
-		if (engine instanceof ThreadedLevelLightEngine) {
+		if (engine.getClass() == ThreadedLevelLightEngine.class) {
 			if (!(engine instanceof PublishedLightGate.Access guarded)) {
 				throw new IllegalStateException("native light publication gate unavailable");
 			}
