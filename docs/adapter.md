@@ -113,7 +113,7 @@ Live block entities save through the native full-metadata `ValueOutput` overload
 | # | Category | Why it is needed |
 |---|---|---|
 | 1 | `LegacyRandomSource` seed and `MarsagliaPolarGaussian` fields | Exact RNG capture/restore; `setSeed` XORs and `reset` leaves stale Gaussian state. |
-| 2 | `Level.subTickCount`; read-only `LightEngine.storage` and `LayerLightSectionStorage.visibleSectionData`/`queuedSections` | Future `subTickOrder` values after restore; distinguish published native light from pending layers at capture and before restoring `light_correct`. |
+| 2 | `Level.subTickCount`; read-only `LightEngine.storage` and `LayerLightSectionStorage.visibleSectionData`/`queuedSections` | Future `subTickOrder` values after restore; distinguish published native light from pending layers at capture and before restoring `light_correct`; that pending-layer check is a point-in-time guard, so both callers exclude overlapping reconciliation of the shared light queues. |
 | 3 | `ServerLevel.blockEvents` and `blockEventsToReschedule` | Boundary queue capture/restore. |
 | 4 | `LevelChunkTicks` `tickQueue`, `pendingTicks`, `ticksPerPosition` | Preserve scheduled-tick order. |
 | 5 | `LevelTicks` container maps and transient dispatch collections | Cross-check/consistency at capture; not authoritative content. |
@@ -242,7 +242,7 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 | `heightmaps` | List | `ChunkAccess.getHeightmaps()` | One compound `{type: String, data: LongArray}` per present heightmap, sorted by `type`. |
 
 - `biomes[].palette`: biome registry keys, sorted by unsigned UTF-8 bytes. `data`: 64 palette indexes in `(y, z, x)` quart order (`x`, `y`, `z` in `0..3`), remapped to that sorted palette. A biome holder without a registry key fails closed.
-- `light[].layer` is `block` or `sky`. `data` is the `DataLayer`'s packed 2048-byte nibble array. Use the light engine’s section range, including its boundary padding. A null native layer is omitted and stays unloaded on the destination. Capture reads published native storage, not the public queue-aware getter. A target queued row or a publication change during the read declines the snapshot. The caller still excludes relevant in-flight lighting work; the storage read is not a dispatcher drain.
+- `light[].layer` is `block` or `sky`. `data` is the `DataLayer`'s packed 2048-byte nibble array. Use the light engine’s section range, including its boundary padding. A null native layer is omitted and stays unloaded on the destination. Capture reads published native storage, not the public queue-aware getter. A target queued row or a publication change during the read declines the snapshot. The caller still excludes overlapping reconciliation of the shared light storage queues for any column, since reconciliation drops queued entries without holding the storage monitor and can hide a queued target row during the read; queued rows nothing is reconciling are supported. The storage read is not a dispatcher drain.
 - `heightmaps[].type` is the `Heightmap.Types` serialization key; `data` is `Heightmap.getRawData()`.
 - `carverBiomeSettings`, `skyLightSources` and `gameEventListenerRegistrySections` are transient and rebuilt on install; they are not captured.
 - A non-empty `UpgradeData` or non-null `BlendingData` fails closed in V1; neither has a declared mapping.

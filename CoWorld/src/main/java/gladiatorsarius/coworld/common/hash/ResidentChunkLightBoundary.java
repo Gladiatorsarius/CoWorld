@@ -36,7 +36,10 @@ public final class ResidentChunkLightBoundary {
 	/**
 	 * The caller owns the true completed tail, current attempt, matching terrain, and an exclusive destination light
 	 * boundary. In particular there must be no relevant dispatcher or border work that can arrive before install
-	 * finishes. This checks native storage, not dispatcher quiescence. No layer is queued or propagated by this call.
+	 * finishes. This checks native storage, not dispatcher quiescence: the exclusion must also cover reconciliation of
+	 * the shared light storage queues for other columns, because that removes queued entries without holding the
+	 * storage monitor and can hide a queued target row from the check. Queued rows nothing is reconciling are
+	 * supported. No layer is queued or propagated by this call.
 	 */
 	public static void restoreFlagAtPausedTickTail(ServerLevel level, LevelChunk target, SnapshotEnvelopeBatch batch) {
 		var pos = target.getPos();
@@ -73,7 +76,11 @@ public final class ResidentChunkLightBoundary {
 		}
 	}
 
-	/** Writes only the currently published native rows; a queued target row invalidates the whole root. */
+	/**
+	 * Writes only the currently published native rows; a queued target row invalidates the whole root. The queued-row
+	 * and publication checks are point-in-time guards, so the caller must exclude overlapping reconciliation of the
+	 * shared light storage queues.
+	 */
 	static void capturePublishedLayers(LevelLightEngine engine, ChunkPos pos, CanonicalWriter writer) {
 		var views = publication(engine);
 		writer.beginList("light");
