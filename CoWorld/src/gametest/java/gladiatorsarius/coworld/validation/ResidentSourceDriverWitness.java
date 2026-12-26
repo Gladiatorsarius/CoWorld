@@ -19,6 +19,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.UpgradeData;
+import net.minecraft.world.ticks.LevelChunkTicks;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -165,6 +167,53 @@ public final class ResidentSourceDriverWitness implements ModInitializer {
 					baseline(now, 8, 7);
 					driver.retire(attempt);
 					require(!deliver(attempt), "explicit retirement did not suppress output");
+				}
+				case 10 -> {
+					int[] staged = {0};
+					begin(now, 8, () -> current, (token, output) -> {
+						require(token == attempt && output instanceof Baseline, "wrong staged output");
+						staged[0]++;
+						driver.retire(token);
+						return true;
+					});
+					require(!deliver(attempt) && !deliver(attempt) && staged[0] == 1,
+						"sink invalidation committed or retried provisional output");
+					var thrown = new IllegalStateException("test sink failure");
+					begin(now, 8, () -> current, (token, output) -> { throw thrown; });
+					try {
+						deliver(attempt);
+						throw new AssertionError("sink failure was swallowed");
+					} catch (IllegalStateException failure) {
+						require(failure == thrown, "wrong sink exception");
+					}
+					require(!deliver(attempt) && accepted.size() == 8, "throwing sink attempt survived");
+					begin(now, 8, () -> current, this::accept);
+					baseline(now, 8, 8);
+					System.out.println("COWORLD_SOURCE_DRIVER_WITNESS sink invalidation and exception retired");
+				}
+				case 11 -> {
+					int[] guardCalls = {0};
+					begin(now, 8, () -> {
+						if (++guardCalls[0] == 2) expectFailure(() -> deliver(attempt), IllegalStateException.class);
+						return true;
+					}, this::accept);
+					expectFailure(() -> deliver(attempt), IllegalStateException.class);
+					require(guardCalls[0] == 2 && !deliver(attempt) && accepted.size() == 9,
+						"after-capture guard reentry offered a baseline");
+					System.out.println("COWORLD_SOURCE_DRIVER_WITNESS after-capture reentry retired before sink");
+				}
+				case 12 -> {
+					var detached = new LevelChunk(level, chunk.getPos(), UpgradeData.EMPTY,
+						new LevelChunkTicks<>(), new LevelChunkTicks<>(), 0L, null, null, null);
+					require(detached != chunk && detached.getLevel() == level && detached.getPos().equals(chunk.getPos()),
+						"fixture did not make a distinct native chunk at the same coordinates");
+					begin(detached, now, 8, () -> current, this::accept);
+					expectFailure(() -> deliver(attempt), IllegalStateException.class);
+					require(!deliver(attempt) && accepted.size() == 9, "same-coordinate nonresident chunk was admitted");
+					begin(now, 8, () -> current, this::accept);
+					baseline(now, 8, 9);
+					driver.retire(attempt);
+					System.out.println("COWORLD_SOURCE_DRIVER_WITNESS same-coordinate foreign chunk identity refused");
 					var pos = chunk.getPos();
 					level.setChunkForced(pos.x(), pos.z(), false);
 					fixture = null;
@@ -182,8 +231,12 @@ public final class ResidentSourceDriverWitness implements ModInitializer {
 		}
 
 		void begin(long now, long version, BooleanSupplier guard, Sink sink) {
-			scope = new ChunkCatchUp.Scope(UUID.randomUUID(), level.dimension().identifier(), chunk.getPos(), 3);
-			attempt = driver.begin(chunk, scope, slot, boundary(now, version), partitions, guard, sink);
+			begin(chunk, now, version, guard, sink);
+		}
+
+		void begin(LevelChunk target, long now, long version, BooleanSupplier guard, Sink sink) {
+			scope = new ChunkCatchUp.Scope(UUID.randomUUID(), level.dimension().identifier(), target.getPos(), 3);
+			attempt = driver.begin(target, scope, slot, boundary(now, version), partitions, guard, sink);
 		}
 
 		boolean deliver(Attempt token) {

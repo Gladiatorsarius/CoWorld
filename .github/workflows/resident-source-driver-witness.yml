@@ -16,10 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify production files match the feature commit
-        run: git diff --exit-code HEAD^ HEAD -- src/main src/client src/test gradle.properties
+        run: |
+          git merge-base --is-ancestor 86f59a69cc87d8adb7e6fb3bf63a71149f9e681f HEAD
+          git diff --exit-code 86f59a69cc87d8adb7e6fb3bf63a71149f9e681f HEAD -- src/main src/client src/test gradle.properties
       - uses: gradle/actions/wrapper-validation@v6
       - uses: actions/setup-java@v5
         with:
