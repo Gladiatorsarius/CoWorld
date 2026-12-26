@@ -91,6 +91,10 @@ common/
 │   ├── TransferUnit.java               # chunk or whole redstone set identity
 │   ├── SessionId.java                  # accepted offloading session identity
 │   └── CycleFrontier.java              # per-unit completed-tick/version progress
+├── cyclesync/                          # completed-cycle admission, retained batches and envelope framing
+│   ├── CompletedCycles.java            # per-session header admission and exact-install receipts
+│   ├── CycleResendHistory.java         # one producing session's retained complete batches
+│   └── CycleEnvelopeCodec.java         # detached bounded header/record/marker envelope codec
 ├── log/
 │   └── CoWorldLog.java                 # CoWorldCommon logger and shared debug switch
 ├── config/
