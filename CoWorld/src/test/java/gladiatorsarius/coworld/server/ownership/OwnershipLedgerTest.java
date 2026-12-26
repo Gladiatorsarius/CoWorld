@@ -1,0 +1,280 @@
+package gladiatorsarius.coworld.server.ownership;
+
+import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.*;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+class OwnershipLedgerTest {
+	private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
+	private static final Identifier NETHER = Identifier.withDefaultNamespace("the_nether");
+	private static final ChunkPos WEST = new ChunkPos(-1, 3);
+	private static final ChunkPos EAST = new ChunkPos(0, 3);
+	private static final TransferUnit UNIT = new TransferUnit(OVERWORLD, Set.of(WEST, EAST));
+	private static final SubServer ALICE = new SubServer(new UUID(0, 1));
+	private static final SubServer BOB = new SubServer(new UUID(0, 2));
+	private static final Boundary READY = boundary(30, 11, 20);
+	private static final FinalState FINAL = new FinalState(stopAt(34), boundary(35, 14, 20), new UUID(0, 3));
+	private static final Ownership SERVER_0 = new Ownership(INSTANCE, 0);
+	private final OwnershipLedger ledger = new OwnershipLedger(10);
+
+	@Test
+	void exactAndOverlappingUnitsShareTheSameReservationButDimensionsDoNot() {
+		offer(INSTANCE, ALICE, 100);
+
+		assertTrue(ledger.offer(UNIT, INSTANCE, BOB, 100).isEmpty());
+		assertTrue(ledger.offer(new TransferUnit(OVERWORLD, Set.of(WEST)), INSTANCE, BOB, 100).isEmpty());
+		assertTrue(ledger.offer(new TransferUnit(NETHER, Set.of(WEST)), INSTANCE, BOB, 100).isPresent());
+	}
+
+	@Test
+	void sameOwnerNeedsNoTransfer() {
+		assertTrue(ledger.offer(UNIT, INSTANCE, INSTANCE, 100).isEmpty());
+		assertTrue(ledger.offer(UNIT, INSTANCE, ALICE, 100).isPresent());
+	}
+
+	@Test
+	void readinessIsDestinationAttestationNotAuthorityAndStopRequiresEligibility() {
+		var offer = offer(INSTANCE, ALICE, 100);
+
+		assertFalse(ledger.requestStop(offer, true, 100));
+		assertFalse(ledger.ready(offer, BOB, READY, 101));
+		assertTrue(ledger.ready(offer, ALICE, READY, 101));
+		assertFalse(ledger.requestStop(offer, false, 101));
+		assertEquals(SERVER_0, ledger.ownership(OVERWORLD, WEST));
+		assertEquals(SERVER_0, ledger.ownership(OVERWORLD, EAST));
+		assertTrue(ledger.requestStop(offer, true, 102));
+		assertFalse(ledger.requestStop(offer, true, 103));
+	}
+
+	@Test
+	void finalRequiresExplicitNextCompletedTickAfterTheSourceReceivesStop() {
+		var offer = offer(INSTANCE, ALICE, 100);
+		assertTrue(ledger.ready(offer, ALICE, READY, 101));
+		assertFalse(ledger.sourceStopped(offer, INSTANCE, FINAL, 101));
+		assertTrue(ledger.requestStop(offer, true, 102));
+
+		assertFalse(ledger.sourceStopped(offer, BOB, FINAL, 103));
+		assertFalse(ledger.sourceStopped(offer, INSTANCE, new FinalState(stopAt(32), FINAL.boundary(), FINAL.stateId()), 103));
+		assertFalse(ledger.sourceStopped(offer, INSTANCE, new FinalState(stopAt(29), READY, FINAL.stateId()), 103));
+		assertTrue(ledger.sourceStopped(offer, INSTANCE, FINAL, 103));
+		assertFalse(ledger.sourceStopped(offer, INSTANCE, FINAL, 103));
+		assertEquals(SERVER_0, ledger.ownership(OVERWORLD, WEST));
+	}
+
+	@Test
+	void onlyExactFinalInstallCommitsTheWholeUnit() {
+		var offer = offer(INSTANCE, ALICE, 100);
+		stop(offer, 101);
+		assertTrue(ledger.destinationInstalled(offer, ALICE, FINAL, 102).isEmpty());
+		assertTrue(ledger.sourceStopped(offer, INSTANCE, FINAL, 102));
+
+		assertTrue(ledger.destinationInstalled(offer, BOB, FINAL, 103).isEmpty());
+		var differentState = new FinalState(stopAt(34), FINAL.boundary(), new UUID(0, 99));
+		assertTrue(ledger.destinationInstalled(offer, ALICE, differentState, 103).isEmpty());
+		var differentVersion = new FinalState(stopAt(34), boundary(35, 13, 20), FINAL.stateId());
+		assertTrue(ledger.destinationInstalled(offer, ALICE, differentVersion, 103).isEmpty());
+		assertEquals(SERVER_0, ledger.ownership(OVERWORLD, EAST));
+		var commit = ledger.destinationInstalled(offer, ALICE, FINAL, 103).orElseThrow();
+		assertEquals(36L, commit.nextLogicalTick(WEST));
+		assertEquals(new Ownership(ALICE, 1), ledger.ownership(OVERWORLD, WEST));
+		assertEquals(new Ownership(ALICE, 1), ledger.ownership(OVERWORLD, EAST));
+		assertEquals(SERVER_0, ledger.ownership(NETHER, WEST));
+		assertTrue(ledger.destinationInstalled(offer, ALICE, FINAL, 103).isEmpty());
+		assertTrue(ledger.abort(offer).isEmpty());
+	}
+
+	@Test
+	void readinessAndFinalRejectWrongMembershipAndRegressingVersions() {
+		var offer = offer(INSTANCE, ALICE, 100);
+		assertFalse(ledger.ready(offer, ALICE, new Boundary(Map.of(WEST, new Frontier(30, 11))), 101));
+		stop(offer, 101);
+
+		var regressed = new FinalState(stopAt(34), boundary(35, 10, 20), FINAL.stateId());
+		assertFalse(ledger.sourceStopped(offer, INSTANCE, regressed, 103));
+		assertTrue(ledger.sourceStopped(offer, INSTANCE, FINAL, 103));
+	}
+
+	@Test
+	void timeoutStartsAtOfferAndWinsAtTheDeadlineEvenBeforeTheExpirySweep() {
+		var offer = offer(INSTANCE, ALICE, 100);
+		stop(offer, 107);
+		assertFalse(ledger.ready(offer, ALICE, READY, 108));
+		assertFalse(ledger.requestStop(offer, true, 108));
+		assertTrue(ledger.sourceStopped(offer, INSTANCE, FINAL, 109));
+		assertTrue(ledger.expire(109).isEmpty());
+
+		assertTrue(ledger.destinationInstalled(offer, ALICE, FINAL, 110).isEmpty());
+		var abort = ledger.expire(110).getFirst();
+		assertEquals(offer, abort.offer());
+		assertTrue(abort.cancelStop());
+		assertEquals(FINAL, abort.stopped().orElseThrow());
+		assertEquals(SERVER_0, ledger.ownership(OVERWORLD, WEST));
+		assertTrue(ledger.expire(111).isEmpty());
+	}
+
+	@Test
+	void aPreparationThatNeverBecomesReadyAlsoExpires() {
+		var offer = offer(INSTANCE, ALICE, 100);
+
+		assertFalse(ledger.ready(offer, ALICE, READY, 110));
+		var abort = ledger.expire(110).getFirst();
+		assertFalse(abort.cancelStop());
+		assertTrue(abort.stopped().isEmpty());
+		assertEquals(SERVER_0, ledger.ownership(OVERWORLD, WEST));
+	}
+
+	@Test
+	void abortCancelsAnInFlightStopAndStaleMessagesCannotAffectARetry() {
+		var offer = offer(INSTANCE, ALICE, 100);
+		stop(offer, 101);
+		var aborted = ledger.abort(offer).orElseThrow();
+		assertTrue(aborted.cancelStop());
+		assertTrue(aborted.stopped().isEmpty());
+		assertTrue(ledger.offer(UNIT, INSTANCE, ALICE, 102).isEmpty());
+		assertFalse(ledger.abortApplied(offer, ALICE));
+		assertFalse(ledger.sourceStopped(offer, INSTANCE, FINAL, 102));
+		assertTrue(ledger.abortApplied(offer, INSTANCE));
+		var retry = offer(INSTANCE, ALICE, 102);
+
+		assertNotEquals(offer.id(), retry.id());
+		assertFalse(ledger.ready(offer, ALICE, READY, 103));
+		assertFalse(ledger.sourceStopped(offer, INSTANCE, FINAL, 103));
+		assertTrue(ledger.destinationInstalled(offer, ALICE, FINAL, 103).isEmpty());
+		assertTrue(ledger.abort(offer).isEmpty());
+		stop(retry, 103);
+		assertFalse(ledger.abortApplied(offer, INSTANCE));
+		assertTrue(ledger.sourceStopped(retry, INSTANCE, FINAL, 104));
+		assertTrue(ledger.destinationInstalled(retry, ALICE, FINAL, 105).isPresent());
+		assertEquals(new Ownership(ALICE, 1), ledger.ownership(OVERWORLD, WEST));
+	}
+
+	@Test
+	void sameIdWithWrongSourceGenerationCannotAdvanceLiveOffer() {
+		var offer = offer(INSTANCE, ALICE, 100);
+		var stale = new Offer(offer.id(), UNIT, INSTANCE, ALICE, Map.of(WEST, 1L, EAST, 0L), 100);
+
+		assertFalse(ledger.ready(stale, ALICE, READY, 101));
+		assertTrue(ledger.ready(offer, ALICE, READY, 101));
+	}
+
+	@Test
+	void realSourceRemoteRelayAndRealDestinationUseIdenticalAttestations() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		assertEquals(new Ownership(ALICE, 1), ledger.ownership(OVERWORLD, EAST));
+		assertTrue(ledger.offer(UNIT, INSTANCE, BOB, 104).isEmpty());
+		var remoteFinal = new FinalState(stopAt(36), boundary(37, 14, 20), new UUID(0, 4));
+		complete(offer(ALICE, BOB, 104), FINAL.boundary(), remoteFinal, 105);
+		assertEquals(new Ownership(BOB, 2), ledger.ownership(OVERWORLD, EAST));
+		var serverFinal = new FinalState(stopAt(38), boundary(39, 14, 20), new UUID(0, 5));
+		complete(offer(BOB, INSTANCE, 108), remoteFinal.boundary(), serverFinal, 109);
+		assertEquals(new Ownership(INSTANCE, 3), ledger.ownership(OVERWORLD, EAST));
+	}
+
+	@Test
+	void retryFromNewOwnerCannotReuseABoundaryOlderThanItsCommit() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		var offer = offer(ALICE, BOB, 104);
+
+		assertFalse(ledger.ready(offer, BOB, READY, 105));
+		assertTrue(ledger.ready(offer, BOB, FINAL.boundary(), 106));
+	}
+
+	@Test
+	void wholeSetRetainsDifferentLogicalHistoriesUnderTheSameOwner() {
+		var offer = offer(INSTANCE, ALICE, 100);
+		var ready = new Boundary(Map.of(WEST, new Frontier(30, 11), EAST, new Frontier(38, 20)));
+		assertTrue(ledger.ready(offer, ALICE, ready, 101));
+		assertTrue(ledger.requestStop(offer, true, 101));
+		var atStop = Map.of(WEST, 34L, EAST, 39L);
+		var boundary = new Boundary(Map.of(WEST, new Frontier(35, 14), EAST, new Frontier(40, 20)));
+		var stopped = new FinalState(atStop, boundary, FINAL.stateId());
+		assertFalse(ledger.sourceStopped(offer, INSTANCE, new FinalState(stopAt(34), boundary, FINAL.stateId()), 102));
+		assertTrue(ledger.sourceStopped(offer, INSTANCE, stopped, 102));
+
+		var commit = ledger.destinationInstalled(offer, ALICE, stopped, 103).orElseThrow();
+		assertEquals(36L, commit.nextLogicalTick(WEST));
+		assertEquals(41L, commit.nextLogicalTick(EAST));
+		var handBack = offer(ALICE, INSTANCE, 104);
+		assertFalse(ledger.ready(handBack, INSTANCE, boundary(35, 14, 20), 105));
+		assertTrue(ledger.ready(handBack, INSTANCE, boundary, 105));
+	}
+
+	@Test
+	void expiryDoesNotTouchLaterOfferAndDoesNotReleaseAStoppedUnit() {
+		var first = offer(INSTANCE, ALICE, 100);
+		stop(first, 101);
+		var laterUnit = new TransferUnit(NETHER, Set.of(WEST, EAST));
+		var later = ledger.offer(laterUnit, INSTANCE, BOB, 105).orElseThrow();
+
+		assertEquals(first, ledger.expire(110).getFirst().offer());
+		assertTrue(ledger.ready(later, BOB, READY, 110));
+		assertTrue(ledger.offer(UNIT, INSTANCE, ALICE, 110).isEmpty());
+		assertTrue(ledger.abortApplied(first, INSTANCE));
+		assertTrue(ledger.offer(UNIT, INSTANCE, ALICE, 110).isPresent());
+	}
+
+	@Test
+	void reconnectCannotReportOnPreviousSessionOffer() {
+		var offer = offer(INSTANCE, ALICE, 100);
+		var reconnected = new SubServer(new UUID(0, 99));
+
+		assertFalse(ledger.ready(offer, reconnected, READY, 101));
+		assertTrue(ledger.ready(offer, ALICE, READY, 101));
+	}
+
+	@Test
+	void wholeSetGenerationExceedsEverySourceMemberGeneration() {
+		var westUnit = new TransferUnit(OVERWORLD, Set.of(WEST));
+		var readyWest = new Boundary(Map.of(WEST, new Frontier(30, 11)));
+		var stoppedWest = new FinalState(Map.of(WEST, 34L),
+			new Boundary(Map.of(WEST, new Frontier(35, 14))), FINAL.stateId());
+		complete(ledger.offer(westUnit, INSTANCE, ALICE, 100).orElseThrow(), readyWest, stoppedWest, 101);
+		assertTrue(ledger.offer(UNIT, INSTANCE, BOB, 104).isEmpty());
+		var westBack = new FinalState(Map.of(WEST, 37L),
+			new Boundary(Map.of(WEST, new Frontier(38, 14))), new UUID(0, 4));
+		complete(ledger.offer(westUnit, ALICE, INSTANCE, 104).orElseThrow(), stoppedWest.boundary(), westBack, 105);
+		var whole = offer(INSTANCE, BOB, 108);
+		assertEquals(Map.of(WEST, 2L, EAST, 0L), whole.sourceGenerations());
+
+		var finalWhole = new FinalState(stopAt(38), boundary(39, 14, 20), new UUID(0, 5));
+		complete(whole, boundary(38, 14, 20), finalWhole, 109);
+		assertEquals(new Ownership(BOB, 3), ledger.ownership(OVERWORLD, WEST));
+		assertEquals(new Ownership(BOB, 3), ledger.ownership(OVERWORLD, EAST));
+	}
+
+	private static Boundary boundary(long tick, long westVersion, long eastVersion) {
+		return new Boundary(Map.of(WEST, new Frontier(tick, westVersion), EAST, new Frontier(tick, eastVersion)));
+	}
+
+	private static Map<ChunkPos, Long> stopAt(long tick) {
+		return Map.of(WEST, tick, EAST, tick);
+	}
+
+	private Offer offer(Owner source, Owner destination, long tick) {
+		return ledger.offer(UNIT, source, destination, tick).orElseThrow();
+	}
+
+	private void stop(Offer offer, long tick) {
+		assertTrue(ledger.ready(offer, offer.destination(), READY, tick));
+		assertTrue(ledger.requestStop(offer, true, tick));
+	}
+
+	private void complete(Offer offer, Boundary ready, FinalState stopped, long tick) {
+		assertTrue(ledger.ready(offer, offer.destination(), ready, tick));
+		assertTrue(ledger.requestStop(offer, true, tick));
+		assertTrue(ledger.sourceStopped(offer, offer.source(), stopped, tick + 1));
+		assertTrue(ledger.destinationInstalled(offer, offer.destination(), stopped, tick + 2).isPresent());
+	}
+}
