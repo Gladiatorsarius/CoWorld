@@ -161,6 +161,10 @@ public final class BorderBandIndex {
         }
     }
 
+    boolean inDimension(String expected) {
+        return dimension.equals(expected);
+    }
+
     Status registryStatus() {
         return switch (registry.coverage()) {
             case COMPLETE -> Status.RESOLVED;
