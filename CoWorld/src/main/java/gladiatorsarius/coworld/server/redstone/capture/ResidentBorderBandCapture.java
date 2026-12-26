@@ -14,8 +14,10 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import java.util.HashMap;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /** Reads one completed native chunk's border band without looking up neighbors. */
 public final class ResidentBorderBandCapture {
@@ -47,9 +49,15 @@ public final class ResidentBorderBandCapture {
 	 */
 	public static Optional<Summary> captureAtTickTail(ServerLevel level, LevelChunk target, Request request,
 			Predicate<Request> verifiedTail, Function<BlockState, String> adapter) {
-		if (!matches(level, target, request) || !verifiedTail.test(request)) return Optional.empty();
-		var result = captureBand(request, level.getMinY(), level.getHeight(), target.getSections(), adapter);
-		return result.isPresent() && matches(level, target, request) && verifiedTail.test(request)
+		return captureVerified(() -> matches(level, target, request), () -> verifiedTail.test(request),
+			() -> captureBand(request, level.getMinY(), level.getHeight(), target.getSections(), adapter));
+	}
+
+	static Optional<Summary> captureVerified(BooleanSupplier nativeMatches, BooleanSupplier callerVerified,
+			Supplier<Optional<Summary>> capture) {
+		if (!nativeMatches.getAsBoolean() || !callerVerified.getAsBoolean()) return Optional.empty();
+		var result = capture.get();
+		return result.isPresent() && nativeMatches.getAsBoolean() && callerVerified.getAsBoolean()
 			? result : Optional.empty();
 	}
 

@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
 import gladiatorsarius.coworld.server.redstone.capture.ResidentBorderBandCapture.Request;
 import net.minecraft.SharedConstants;
@@ -25,6 +26,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,6 +44,42 @@ class ResidentBorderBandCaptureTest {
 	static void bootstrap() {
 		SharedConstants.tryDetectVersion();
 		Bootstrap.bootStrap();
+	}
+
+	@Test
+	void rejectsNativeMismatchBeforeSeekingCallerProofOrReadingSections() {
+		assertTrue(ResidentBorderBandCapture.captureVerified(() -> false,
+			() -> { throw new AssertionError("caller proof was requested"); },
+			() -> { throw new AssertionError("sections were read"); }).isEmpty());
+	}
+
+	@Test
+	void rejectsMissingCallerTailProofBeforeReadingSections() {
+		assertTrue(ResidentBorderBandCapture.captureVerified(() -> true, () -> false,
+			() -> { throw new AssertionError("sections were read"); }).isEmpty());
+	}
+
+	@Test
+	void discardsCompleteBandWhenNativeEvidenceChangesDuringCapture() {
+		var nativeMatch = new AtomicBoolean(true);
+		var band = ResidentBorderBandCapture.captureVerified(nativeMatch::get, () -> true,
+			() -> captureThenInvalidate(nativeMatch));
+		assertTrue(band.isEmpty());
+	}
+
+	@Test
+	void discardsCompleteBandWhenCallerTailProofExpiresDuringCapture() {
+		var verified = new AtomicBoolean(true);
+		var band = ResidentBorderBandCapture.captureVerified(() -> true, verified::get,
+			() -> captureThenInvalidate(verified));
+		assertTrue(band.isEmpty());
+	}
+
+	@Test
+	void returnsCompleteBandWhenBothProofsHoldThroughoutCapture() {
+		var band = ResidentBorderBandCapture.captureVerified(() -> true, () -> true,
+			ResidentBorderBandCaptureTest::emptyBand);
+		assertEquals(request(EAST, CHUNK).revision(), band.orElseThrow().revision());
 	}
 
 	@Test
@@ -139,6 +178,29 @@ class ResidentBorderBandCaptureTest {
 		section.setBlockState(14, 0, 0, Blocks.STONE.defaultBlockState());
 		assertTrue(ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), 0, 16,
 			new LevelChunkSection[]{section}, state -> "minecraft:air").isEmpty());
+	}
+
+	@Test
+	void refusesBlankTokenRatherThanPublishingACompleteBand() {
+		assertTrue(ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16,
+			new LevelChunkSection[]{emptySection()}, state -> "  ").isEmpty());
+	}
+
+	@Test
+	void refusesHeightAndSectionCountMismatchWithoutReadingAnyCells() {
+		assertTrue(ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 32,
+			new LevelChunkSection[]{emptySection()}, state -> { throw new AssertionError("short palette read"); }).isEmpty());
+	}
+
+	private static Optional<Summary> captureThenInvalidate(AtomicBoolean gate) {
+		var band = emptyBand();
+		gate.set(false);
+		return band;
+	}
+
+	private static Optional<Summary> emptyBand() {
+		return ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16,
+			new LevelChunkSection[]{emptySection()}, ResidentBorderBandCaptureTest::token);
 	}
 
 	private static Request request(Boundary boundary, Chunk chunk) {
