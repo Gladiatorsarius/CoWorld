@@ -19,8 +19,11 @@ public final class ResidentChunkBlockRestore {
 	/**
 	 * Caller owns the actual completed tail, attempt, exclusive pause and supported vanilla runtime. Keep gameplay,
 	 * saves and other readers/writers out until the enclosing operation completes. Caller independently excludes
-	 * relevant neighbor, border, light and queued effects and validates the other snapshot fields. This is not a
-	 * notifying gameplay block update: no neighbor or client updates, queue edits or ownership changes occur here.
+	 * relevant neighbor, border, light and queued effects, and validates the entire block_entities field and other
+	 * snapshot fields. Local X and Z 1-14 excludes directly face-adjacent chunks, not the redstone border band.
+	 * This does not notify neighbors or clients, edit scheduled ticks or block events, or change ownership. Dirty
+	 * state and vanilla save scheduling are not rolled back if reached. On failed rollback, keep the destination
+	 * paused pending recovery; do not resume as though no write occurred.
 	 */
 	public static void replaceAtPausedTickTail(ServerLevel level, LevelChunk target, BlockPos selected,
 			BlockState expectedOld, SnapshotEnvelopeBatch batch) {

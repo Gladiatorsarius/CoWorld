@@ -102,6 +102,7 @@ public final class SnapshotEnvelopeBatch {
 		return envelopes.get(position).completedTick();
 	}
 
+	/** Checks just the selected block-entity position; the caller validates the complete block_entities field. */
 	List<PalettedContainer<BlockState>> stageBlockPalettes(ChunkPos position, BlockPos selected, LevelHeightAccessor target) {
 		var root = envelopes.get(position).root();
 		for (var node : root.getList("block_entities").orElseThrow()) {
