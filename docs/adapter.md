@@ -161,8 +161,6 @@ Manual runtime checks for `inspect` (all are point-in-time observations, not hol
 | Exact resident chunk on its server thread, debug world or frozen with no step running | `LEVEL_NOT_RUNNING_SCHEDULED_TICKS`. |
 | Inspection from another thread | `WRONG_THREAD`, before looking up the resident chunk. |
 
-## `random` compound
-
 ### Native singleton pause refusal
 
 `NativeSingletonPause.arm` accepts only an exact `TransferUnit` singleton for the loaded `ServerLevel` and `LevelChunk` while scheduled dispatch is eligible. Arm between level ticks on that server thread. Its request identity records the scope and expected native game time (current game time plus one). Only the first subsequent `END_LEVEL_TICK` for the same level can consume it; a missed, frozen or changed boundary refuses without retry. The hook rechecks exact resident identity and scheduler eligibility, then applies the same read-only site 5 registered-queue, due-index and transient-dispatch check used by snapshot capture. An unload or cancellation retires only the exact pending request. A terminal result is observation only and cannot affect a newer request.
@@ -177,6 +175,7 @@ Even when those checks pass, the result is `REFUSED_UNSUPPORTED_CARRIERS`. A bou
 
 No dispatcher quiet check, filtering, freezing, capture, restoration, or intake suppression occurs here. The existing owner keeps running normally; this is not logical M, a final-stop marker, or authority for M+1. There is no production caller. Before enabling any future hold, verify on hosted native ticks that only the exact next completed M can hold, the target cannot run while held, arrivals are accounted for or cause refusal, other work is proven disjoint, and a retired attempt cannot resume. A real release would require an authorized M+1 or the original owner's verified abort, not a native time observation.
 
+## `random` compound
 
 ### Verified native shape
 
