@@ -131,7 +131,7 @@ server/
 ├── ownership/                          # coremodel.md
 │   ├── OwnershipLedger.java            # committed owner + generation per chunk
 │   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
-│   └── StopAttemptBoundaryBinding.java # exact ledger offer to endpoint attempt, stopped-boundary projection
+│   └── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
 ├── bootstrap/                          # client-server-bootstrap.md, server side
 │   ├── SubServerRegistry.java          # live sub-servers, max_sub_servers cap
 │   └── TpsGuard.java                   # windowed TPS check, radius reduction
