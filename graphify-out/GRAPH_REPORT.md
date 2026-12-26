@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `4d6b2ca4`
+- Built from commit: `83afe74a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -505,7 +505,7 @@ Nodes (4): State, AWAITING_SNAPSHOT, INSTALLED, RETIRED
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `CacheDeclaration` connect `.rejects` to `ClientSyncBridge`, `Single implementation list`, `ServerSyncCoordinator.java`, `net.minecraft.network.FriendlyByteBuf`, `list`, `Technical Plan (Architecture)`, `Handshake`, `CoWorldPackets`?**
-  _High betweenness centrality (0.040) - this node is a cross-community bridge._
+  _High betweenness centrality (0.039) - this node is a cross-community bridge._
 - **Are the 18 inferred relationships involving `CanonicalWriter` (e.g. with `.writesBlockEntryGoldenBytes()` and `.writesBlockEntryWithEmptyProperties()`) actually correct?**
   _`CanonicalWriter` has 18 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `INT`, `LONG`, `POSITION` to the rest of the system?**
