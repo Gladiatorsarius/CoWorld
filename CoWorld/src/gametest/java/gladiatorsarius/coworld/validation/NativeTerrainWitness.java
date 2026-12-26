@@ -292,8 +292,10 @@ public final class NativeTerrainWitness implements ModInitializer {
 	}
 
 	private static void write(String name, byte[] bytes) {
+		String directory = System.getenv("COWORLD_TERRAIN_EVIDENCE");
+		if (directory == null) return; // The repository's generic build also runs assertions on this fixture branch.
 		try {
-			Files.write(Path.of(System.getenv("COWORLD_TERRAIN_EVIDENCE")).resolve(name + ".canon"), bytes);
+			Files.write(Path.of(directory).resolve(name + ".canon"), bytes);
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
 		}
