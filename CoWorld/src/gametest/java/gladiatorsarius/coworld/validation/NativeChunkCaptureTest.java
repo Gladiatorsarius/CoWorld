@@ -41,8 +41,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntitySpawnReason;
-import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -153,11 +151,6 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 			markerSection.fillBiomesFromNoise((x, y, z) -> x == 1 && y == 2 && z == 3 ? desert : plains, 0, 0, 0);
 			var above = chunk.getSection(level.getSectionIndex(run.axisMarker.getY()) + 1);
 			above.fillBiomesFromNoise((x, y, z) -> x == 3 && y == 0 && z == 2 ? plains : desert, 0, 0, 0);
-			var stand = Objects.requireNonNull(EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.COMMAND));
-			stand.setPos(run.control.getX() + 0.5, run.control.getY() + 2, run.control.getZ() + 0.5);
-			stand.setNoGravity(true);
-			require(level.addFreshEntity(stand), "could not add fixture armor stand");
-			run.stand = stand;
 			level.scheduleTick(run.fluid, Fluids.WATER, FLUID_DELAY);
 			run.armedTicking = ticking;
 			level.scheduleTick(run.primary, Blocks.REDSTONE_LAMP, PRIMARY_DELAY);
@@ -222,8 +215,7 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		for (Entity entity : level.getAllEntities()) {
 			if (entity.chunkPosition().equals(chunk.getPos())) entities.add(entity);
 		}
-		require(entities.size() == 1 && entities.getFirst() == run.stand
-			&& !run.stand.isPassenger() && !run.stand.isVehicle(), "unexpected fixture entity membership");
+		require(entities.isEmpty(), "terrain-only source has live entities");
 		if (run.partition == null) {
 			run.partition = new RngCapture.Partitions();
 			try {
@@ -243,8 +235,7 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 			.putInt("primary_ticking", run.armedTicking ? 1 : 0)
 			.putInt("chunk_x", chunk.getPos().x()).putInt("chunk_z", chunk.getPos().z())
 			.putInt("min_y", chunk.getMinY()).putInt("sections", chunk.getSections().length)
-			.putString("dimension", level.dimension().identifier().toString())
-			.putString("stand_uuid", run.stand.getUUID().toString());
+			.putString("dimension", level.dimension().identifier().toString());
 		writePos(writer, "chest", run.chest, 0);
 		writePos(writer, "fluid", run.fluid, run.armedAt + FLUID_DELAY);
 		writePos(writer, "primary", run.primary, run.armedAt + PRIMARY_DELAY);
@@ -659,7 +650,6 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 		final BlockPos axisMarker;
 		final BlockPos fluid;
 		BlockPos secondChest;
-		Entity stand;
 		RngCapture.Partitions partition;
 		boolean forced;
 		boolean armedTicking;

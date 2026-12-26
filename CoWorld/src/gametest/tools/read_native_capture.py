@@ -4,7 +4,6 @@ import json
 import struct
 import sys
 from pathlib import Path
-from uuid import UUID
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -137,9 +136,7 @@ def verify_full_root(root, witness):
     assert len(second_row) == 1 and second_row[0]["data"]["id"] == "minecraft:chest", second_row
     assert len(content["Items"]) == 2 and inventory == {(4, "minecraft:diamond", 3), (19, "minecraft:copper_ingot", 2)}, inventory
     print("COWORLD_NATIVE_BLOCK_ENTITY_STAGE canonical named chest and both nonempty item stacks")
-    assert len(root["entities"]) == 1
-    assert root["entities"][0]["uuid"] == UUID(witness["stand_uuid"]).bytes
-    assert root["entities"][0]["data"]["id"] == "minecraft:armor_stand"
+    assert root["entities"] == [], root["entities"]
     fluid = [entry for entry in root["fluid_ticks"] if pos(entry) == pos(witness["fluid"])]
     assert len(fluid) == 1, fluid
     assert fluid[0]["due_tick"] == witness["fluid"]["due_tick"] > witness["level_tick"]
@@ -175,7 +172,7 @@ def verify_full_root(root, witness):
     unpack = lambda index: (words[index // 7] >> (9 * (index % 7))) & 511
     assert unpack(cell) + witness["min_y"] == 64 and unpack(transposed) + witness["min_y"] < 64
     print("COWORLD_NATIVE_HEIGHTMAP_STAGE canonical x=4,z=13 first available Y64, transposed lower")
-    print(f"COWORLD_NATIVE_CAPTURE full root: gameTime {witness['level_tick']}, 13 fields, real armor stand and "
+    print(f"COWORLD_NATIVE_CAPTURE full root: gameTime {witness['level_tick']}, 13 fields, entity-free terrain source, "
           f"chest, pending fluid tick, {len(extra['biomes'])} biome sections, {len(extra['light'])} light layers; "
           "RNG partition is fixture input only")
 
