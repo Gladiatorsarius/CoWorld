@@ -11,28 +11,25 @@ import java.util.TreeMap;
  * advances the applied boundary; only {@link #noteApplied} does, and only with the receipt the receiver
  * issued for the record that currently continues that boundary.
  *
- * <p>Retention is bounded by {@link #DEFAULT_RETAINED_RECORDS} records and
- * {@link #DEFAULT_RETAINED_BYTES} bytes of retained payload. Those caps count retained entries and
- * caller-supplied retained bytes for this one baseline. They are not an age, version-distance, decoder or
- * payload-memory bound, and they say nothing about whether the producer still holds the data: the producer
- * retains {@code resend_history_ticks} ticks and {@code resend_history_bytes} bytes of resend history, so a
- * gap wider than that history cannot be filled at all. Exceeding either cap refuses the record with no state
- * change, and the caller requests a complete fresh snapshot at a known tick and version instead of skipping a
- * version. The caps count retained entries only: exactly one pending record, the one that continues the
- * boundary, is held outside them, so it is admitted even when both caps are full. The numbers are borrowed
- * from the producer's resend window defaults; they do not measure tick age and they do not promise that the
- * producer still holds any of it.
+ * <p>Retention is bounded by {@link #DEFAULT_RETAINED_RECORDS} retained entries and
+ * {@link #DEFAULT_RETAINED_BYTES} caller-accounted retained bytes for this one baseline. Those defaults borrow
+ * the producer's resend window numbers only: they count entries and bytes, not producer tick age, and they say
+ * nothing about which producer batches are still available. Exactly one pending record, the one that continues
+ * the boundary, is held outside both caps, so it is admitted even when both caps are full. Exceeding either cap
+ * refuses the record with no state change, and the fallback when the required producer batches are unavailable
+ * is a complete fresh snapshot at a known tick and version.
  *
  * <p>The caller checks the pending receipt against the admission it is about to apply before any world change;
  * {@link #noteApplied} acknowledges that change afterwards and is not the first check.
  *
  * <p>A retained record can stop being able to continue the boundary after its predecessor installs, when the new
- * applied completed tick is equal to or later than that record's tick, and an invalid tick is refused for the
- * same reason a broken version step is. The receiver then reports it as stalled, keeps it, refuses further
- * records and never skips it; the caller recovers with a fresh snapshot. Conflicting metadata for a pending or
- * retained version is the only conflict: it latches the same way, withdrawing the pending admission so it
- * cannot be applied once recovery is required. A version that is already applied reports ALREADY_APPLIED and a
- * broken step reports INVALID_BOUNDARY; neither is a conflict and neither latches.
+ * applied completed tick is equal to or later than that record's tick; an invalid tick is an invalid boundary,
+ * the same as a broken version step. The receiver reports such a record as stalled, keeps it, refuses further
+ * records and never skips it. Only alternate metadata for a NEXT or GAP record can conflict, and a conflict
+ * latches the receiver the same way: it withdraws the pending receipt, keeps the previously admitted entry for
+ * diagnosis rather than the incoming alternate, and refuses further records. An already represented version and
+ * an invalid boundary are neither conflicts nor latching. Recovery from a latched conflict or an impossible
+ * retained boundary is a fresh snapshot.
  *
  * <p>This class does not apply payloads, validate ownership, handle no-change markers, send resend
  * requests or declare a chunk caught up. Having a pending record is not caught up: caught up needs the snapshot
@@ -51,19 +48,20 @@ public final class ChunkDeltaReceiver {
 		READY,
 		/** The record follows a gap and is retained until its predecessors arrive. */
 		BUFFERED,
-		/** The same record is already retained or pending; the duplicate payload is dropped. */
+		/** The same record metadata is already retained or pending; the original validated payload stays bound and
+		 * is not replaced. */
 		ALREADY_BUFFERED,
-		/** The version is already applied; the duplicate payload is dropped. */
+		/** The version is already applied; no admission is issued for the offered metadata. */
 		ALREADY_APPLIED,
-		/** The version is known with different metadata; refused, no state change, request a snapshot. */
+		/** Alternate metadata for a pending or retained version; latches, withdrawing the pending receipt. */
 		CONFLICT,
 		/** Another baseline's scope; refused, no state change. */
 		WRONG_SCOPE,
-		/** The record's versions do not form one step; refused, no state change. */
+		/** The record's tick or version step is invalid; refused, no state change, not a latch. */
 		INVALID_BOUNDARY,
 		/** A retention cap is full; refused, no state change, request a fresh snapshot. */
 		OVERFLOW,
-		/** A retained record can no longer continue the boundary; replace this receiver with a fresh snapshot. */
+		/** Latched conflict or an impossible retained boundary; install a fresh snapshot. */
 		BLOCKED
 	}
 
