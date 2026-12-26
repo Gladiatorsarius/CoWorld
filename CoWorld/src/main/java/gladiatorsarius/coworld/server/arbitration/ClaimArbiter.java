@@ -168,7 +168,7 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 		// Subtraction, products and addition can round close scores into a tie or the wrong order.
 		// Only pay for exact arithmetic when the scores are within that rounding envelope.
 		if (Math.abs(first.distance - second.distance) <= 8 * Math.ulp(Math.max(first.distance, second.distance))) {
-			distanceOrder = exactSquaredDistance(unit, firstClaim.position).compareTo(exactSquaredDistance(unit, secondClaim.position));
+			distanceOrder = first.exactDistance(unit).compareTo(second.exactDistance(unit));
 		}
 		if (distanceOrder != 0) return distanceOrder;
 		int high = Long.compareUnsigned(firstClaim.playerId.getMostSignificantBits(), secondClaim.playerId.getMostSignificantBits());
@@ -189,5 +189,19 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 		return best;
 	}
 
-	private record Ranked(Claimant claimant, double distance) {}
+	private static final class Ranked {
+		private final Claimant claimant;
+		private final double distance;
+		private BigDecimal exactDistance;
+
+		private Ranked(Claimant claimant, double distance) {
+			this.claimant = claimant;
+			this.distance = distance;
+		}
+
+		private BigDecimal exactDistance(TransferUnit unit) {
+			if (exactDistance == null) exactDistance = exactSquaredDistance(unit, claimant.position);
+			return exactDistance;
+		}
+	}
 }
