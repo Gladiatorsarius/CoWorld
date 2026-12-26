@@ -8,7 +8,9 @@ import java.util.Objects;
 import java.util.Optional;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.ChunkPos;
 
@@ -82,6 +84,22 @@ public final class SnapshotEnvelopeBatch {
 		var envelope = envelopes.get(position);
 		return new BlockEventRows(envelope.completedTick(),
 			envelope.root().getCompound("extra").orElseThrow().getList("block_events").orElseThrow().copy());
+	}
+
+	record SelectedBlockEntityRow(long completedTick, ListTag rows) {}
+
+	/** Selects exactly one absolute position without copying or interpreting the other block entities. */
+	SelectedBlockEntityRow copySelectedBlockEntityRow(ChunkPos chunk, BlockPos position) {
+		var envelope = envelopes.get(chunk);
+		var selected = new ListTag();
+		for (var node : envelope.root().getList("block_entities").orElseThrow()) {
+			if (!(node instanceof CompoundTag row) || !IntTag.valueOf(position.getX()).equals(row.get("x"))
+				|| !IntTag.valueOf(position.getY()).equals(row.get("y")) || !IntTag.valueOf(position.getZ()).equals(row.get("z"))) continue;
+			if (!selected.isEmpty()) throw new IllegalArgumentException("duplicate selected snapshot block entity");
+			selected.add(row.copy());
+		}
+		if (selected.isEmpty()) throw new IllegalArgumentException("selected snapshot block entity missing");
+		return new SelectedBlockEntityRow(envelope.completedTick(), selected);
 	}
 
 	/** Copy only the validated entity list, without copying unrelated terrain sections. */

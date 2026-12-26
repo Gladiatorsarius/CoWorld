@@ -84,7 +84,7 @@ public final class ChunkBlockEntityRestore {
 		return List.copyOf(result);
 	}
 
-	private static byte[] canonical(CompoundTag data) {
+	static byte[] canonical(CompoundTag data) {
 		var writer = new CanonicalWriter().rootCompound();
 		CanonicalNbt.putAll(data, writer);
 		return writer.end().toByteArray();
