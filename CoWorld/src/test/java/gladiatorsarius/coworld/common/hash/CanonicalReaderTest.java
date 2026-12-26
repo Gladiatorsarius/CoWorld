@@ -94,12 +94,35 @@ class CanonicalReaderTest {
 	}
 
 	@Test
+	void acceptsWriterOutputAtExactly128Levels() {
+		byte[] encoded = nestedCompounds(128);
+		CompoundTag decoded = CanonicalReader.decodeRoot(encoded, new CanonicalReader.Limits(4096, 128, 256));
+		var rewritten = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(decoded, rewritten);
+		assertArrayEquals(encoded, rewritten.end().toByteArray());
+	}
+
+	@Test
+	void rejectsWriterOutputAt129LevelsDespiteOtherBudgetRemaining() {
+		byte[] encoded = nestedCompounds(129);
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalReader.decodeRoot(encoded, new CanonicalReader.Limits(4096, 128, 256)));
+	}
+
+	@Test
 	void enforcesCallerNodeLimitAcrossNestedCollections() {
 		byte[] root = hex("0a000000010000000161090000000201ff0101");
 		assertThrows(IllegalArgumentException.class,
 			() -> CanonicalReader.decodeRoot(root, new CanonicalReader.Limits(128, 3, 3)));
 		assertEquals(2, CanonicalReader.decodeRoot(root, new CanonicalReader.Limits(128, 3, 4))
 			.getList("a").orElseThrow().size());
+	}
+
+	private static byte[] nestedCompounds(int depth) {
+		var writer = new CanonicalWriter().rootCompound();
+		for (int level = 1; level < depth; level++) writer.beginCompound("nested");
+		for (int level = 0; level < depth; level++) writer.end();
+		return writer.toByteArray();
 	}
 
 	private static void assertInvalid(String bytes) {
