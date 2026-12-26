@@ -26,6 +26,7 @@ common/
 │   ├── CanonicalChunkHasher.java       # SHA-256 and lowercase hex of format-1 bytes
 │   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values
 │   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
+│   ├── ChunkSnapshotCapture.java       # format-1 root bytes from one loaded chunk at a caller-established tick tail
 │   ├── CompositeBehaviorAccess.java   # vanilla child order retained by the composite mixin
 │   ├── CompositeBehaviorCapture.java  # gate continuation, child ordering and shuffle RNG
 │   ├── EntityCapture.java              # entities root, base overlay and navigation speed, sites 7 and 10

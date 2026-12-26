@@ -50,6 +50,13 @@ class ExtraCaptureTest {
 	}
 
 	@Test
+	void refusesToCaptureExhaustedScheduledTickCounter() {
+		var writer = new CanonicalWriter().rootCompound();
+		assertThrows(IllegalStateException.class,
+			() -> ExtraCapture.writeMetadata(writer, "minecraft:full", 0, true, Long.MAX_VALUE));
+	}
+
+	@Test
 	void writesMetadataGoldenBytes() {
 		CanonicalWriter writer = new CanonicalWriter();
 		writer.rootCompound().beginCompound("extra");
