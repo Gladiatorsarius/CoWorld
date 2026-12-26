@@ -10,6 +10,8 @@ on:
 
 jobs:
   build:
+    # Loom wires runGameTest into build; the fixture needs the evidence directory this job lacks.
+    if: github.ref_name != 'test/native-source-track-proof'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -51,6 +53,7 @@ jobs:
           retention-days: 14
 
   server-smoke:
+    if: github.ref_name != 'test/native-source-track-proof'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -107,6 +110,7 @@ jobs:
           if-no-files-found: ignore
 
   client-start:
+    if: github.ref_name != 'test/native-source-track-proof'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -173,6 +177,7 @@ jobs:
           if-no-files-found: ignore
 
   mutation:
+    if: github.ref_name != 'test/native-source-track-proof'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -201,3 +206,143 @@ jobs:
           path: CoWorld/build/reports/pitest
           retention-days: 14
           if-no-files-found: ignore
+  native-source-track-validation:
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'test/native-source-track-proof'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify pinned production source and the exact validation overlay
+        run: |
+          set -euo pipefail
+          source=6a43711f18cfcc9dfe93f095ef66a6acf46b24f5
+          git merge-base --is-ancestor "$source" HEAD
+          git diff --exit-code "$source" HEAD -- CoWorld/src/main CoWorld/src/client CoWorld/src/test CoWorld/gradle.properties CoWorld/settings.gradle CoWorld/gradle .github/workflows/release.yml .github/workflows/graphify.yml
+          test -z "$(git diff --name-only "$source" HEAD | grep -v -E '^(graphify-out/(graph\.json|graph\.html|GRAPH_REPORT\.md)|\.github/workflows/build\.yml|CoWorld/build\.gradle|CoWorld/src/gametest/java/gladiatorsarius/coworld/validation/NativeChunkCaptureTest\.java|CoWorld/src/gametest/java/gladiatorsarius/coworld/validation/mixin/(BlockEventQueue(Access|Probe)|ResidentMetadataSetterFault|ResidentBiomeFillFault|ResidentBlockSetterFault|ResidentBaselineReadFault|PublishedLightFlagFault|NativeLightReconciliationProbe)\.java|CoWorld/src/gametest/resources/(fabric\.mod|coworld-block-event-fixture\.mixins)\.json|CoWorld/src/gametest/tools/read_native_capture\.py)$' || true)"
+          test "$(git diff --name-only "$source" HEAD | grep -c -E '^(\.github/workflows/build\.yml|CoWorld/build\.gradle|CoWorld/src/gametest/)')" -eq 14
+          echo "COWORLD_NATIVE_CAPTURE production $source; overlay $(git rev-parse HEAD)"
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: microsoft
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+      - name: Compile production classes and the validation fixture
+        working-directory: CoWorld
+        run: |
+          set -o pipefail
+          timeout --kill-after=20s 480s ./gradlew --no-daemon --console=plain clientClasses jar 2>&1 | tee build.log
+      - name: Verify and extract the two recorded native roots from the prior hosted run
+        working-directory: CoWorld
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$PWD/build/prior-native-full-root"
+          mkdir -p "$dir"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts/17884133163/zip" > "$dir/evidence.zip"
+          for phase in before after; do
+            unzip -p "$dir/evidence.zip" "build/native-capture-evidence/$phase.full.canonical" > "$dir/$phase.full.canonical"
+          done
+          cd "$dir"
+          printf '%s\n' \
+            '4a99a77625c5ae30464785b77049f1b623c41c2d909fae5ebae210d0317c20ec  before.full.canonical' \
+            'd93fcb4bcfe634060223982c56d6817877024c4af25ea984a57544b81d618ec4  after.full.canonical' \
+            | sha256sum -c -
+      - name: Verify the prior native section fixture roots for light readback
+        working-directory: CoWorld
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$PWD/build/prior-native-section-root"
+          mkdir -p "$dir"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts/17886970822/zip" > "$dir/evidence.zip"
+          for phase in before after; do
+            unzip -p "$dir/evidence.zip" "build/native-capture-evidence/$phase.full.canonical" > "$dir/$phase.full.canonical"
+          done
+          cd "$dir"
+          printf '%s\n' \
+            '7c99016ce37cfd7ac7d1efce9cdea824f7b533e3512eccb46f4277a9f2d662e1  before.full.canonical' \
+            'd0565557a0c13d048282c2847abcec5c5087d82c4356a66057a5dddd39aa3e65  after.full.canonical' \
+            | sha256sum -c -
+      - name: Capture two native ServerLevel tick tails
+        working-directory: CoWorld
+        run: |
+          set -euo pipefail
+          export COWORLD_CAPTURE_DIR="$PWD/build/native-capture-evidence"
+          export COWORLD_PRIOR_ROOT_DIR="$PWD/build/prior-native-full-root"
+          export COWORLD_PRIOR_SECTION_ROOT_DIR="$PWD/build/prior-native-section-root"
+          mkdir -p "$COWORLD_CAPTURE_DIR"
+          test ! -e "$COWORLD_CAPTURE_DIR/before.canonical"
+          test ! -e "$COWORLD_CAPTURE_DIR/after.canonical"
+          test ! -e "$COWORLD_CAPTURE_DIR/before.full.canonical"
+          test ! -e "$COWORLD_CAPTURE_DIR/after.full.canonical"
+          test ! -e "$COWORLD_CAPTURE_DIR/report.xml"
+          set -o pipefail
+          timeout --kill-after=20s 480s ./gradlew --no-daemon --console=plain runGameTest 2>&1 | tee "$COWORLD_CAPTURE_DIR/game.log"
+          grep -Fq 'COWORLD_NATIVE_CAPTURE two consecutive real ServerLevel tails verified' "$COWORLD_CAPTURE_DIR/game.log"
+          grep -Fq 'COWORLD_PRIOR_ROOT before byte-identical' "$COWORLD_CAPTURE_DIR/game.log"
+          grep -Fq 'COWORLD_PRIOR_ROOT after byte-identical' "$COWORLD_CAPTURE_DIR/game.log"
+          test "$(grep -Fc 'COWORLD_NATIVE_DECODE_ROOT byte-identical' "$COWORLD_CAPTURE_DIR/game.log")" -eq 2
+          grep -Fq 'COWORLD_PRIOR_BLOCK_STAGE before native palettes and lamp states verified' "$COWORLD_CAPTURE_DIR/game.log"
+          grep -Fq 'COWORLD_PRIOR_BLOCK_STAGE after native palettes and lamp states verified' "$COWORLD_CAPTURE_DIR/game.log"
+          test "$(grep -Fc 'COWORLD_NATIVE_SECTION_STAGE matched 98304 blocks and 1536 biome cells, flag parity and asymmetric live holders' "$COWORLD_CAPTURE_DIR/game.log")" -eq 2
+          grep -Fq 'COWORLD_NATIVE_BLOCK_STAGE rejected shifted-Y destination' "$COWORLD_CAPTURE_DIR/game.log"
+          test "$(grep -Fc 'COWORLD_NATIVE_LIGHT_STAGE fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 2
+          grep -Fq 'COWORLD_NATIVE_LIGHT_STAGE recorded before present 14 layers' "$COWORLD_CAPTURE_DIR/game.log"
+          grep -Fq 'COWORLD_NATIVE_LIGHT_STAGE recorded after present 14 layers' "$COWORLD_CAPTURE_DIR/game.log"
+          grep -Fq 'COWORLD_NATIVE_LIGHT_STAGE actual padded endpoints and permitted kinds verified; no queued work' "$COWORLD_CAPTURE_DIR/game.log"
+          test "$(grep -Fc 'COWORLD_NATIVE_HEIGHTMAP_STAGE fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 2
+          grep -Fq 'COWORLD_NATIVE_HEIGHTMAP_STAGE recorded before four native types and 37 words each' "$COWORLD_CAPTURE_DIR/game.log"
+          grep -Fq 'COWORLD_NATIVE_HEIGHTMAP_STAGE recorded after four native types and 37 words each' "$COWORLD_CAPTURE_DIR/game.log"
+          test "$(grep -Fc 'COWORLD_NATIVE_BLOCK_ENTITY_STAGE fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 2
+          test "$(grep -Fc 'COWORLD_NATIVE_ARMOR_STAND_STAGE fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 2
+          test "$(grep -Fc 'COWORLD_NATIVE_SCHEDULER_BOUNDARY fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 2
+          test "$(grep -Fc 'COWORLD_NATIVE_REGISTERED_QUEUE_RESTORE fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_BLOCK_EVENT_RESTORE exact [2, 0] rows at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_BLOCK_EVENT_RESTORE consumed [2, 0] in native order at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_RESIDENT_METADATA fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_RESIDENT_BIOMES fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_RESIDENT_BLOCK fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_RESIDENT_BASELINE fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_RESIDENT_DELTA fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_SOURCE_TRACK baseline at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_SOURCE_TRACK checked unchanged at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_SOURCE_TRACK one supported change at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_SOURCE_TRACK refused foreign change at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_SOURCE_TRACK refused missed tick and expired guard at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_SOURCE_TRACK one source slot tracked across consecutive native tails' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_PUBLISHED_LIGHT_FLAG fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_PUBLISHED_LIGHT_QUEUE fresh ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_PUBLISHED_LIGHT_CAPTURE refused queued shadow without snapshot bytes at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_TAIL_CAPTURE refused wrong time at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_TAIL_CAPTURE refused retired attempt at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_TAIL_CAPTURE byte-exact native tail ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 2
+          test "$(grep -Fc 'COWORLD_NATIVE_LIGHT_RECONCILIATION busy native pass refused without bytes at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_LIGHT_RECONCILIATION idle foreign pending row allowed at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc 'COWORLD_NATIVE_SKY_PUBLICATION refused armed tail without bytes at ' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          test "$(grep -Fc '[adapter] native tail capture declined: light publication busy' "$COWORLD_CAPTURE_DIR/game.log")" -eq 1
+          ! grep -Fq '[adapter] native tail capture failed in capture or its callback' "$COWORLD_CAPTURE_DIR/game.log"
+      - name: Read back both canonical tails and the production package boundary
+        working-directory: CoWorld
+        run: |
+          set -o pipefail
+          python3 -B src/gametest/tools/read_native_capture.py build/native-capture-evidence build/libs 2>&1 | tee build/native-capture-evidence/readback.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-source-track-evidence
+          path: |
+            CoWorld/build/native-capture-evidence/
+            CoWorld/build.log
+          retention-days: 7
+          if-no-files-found: warn
