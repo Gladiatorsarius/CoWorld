@@ -3,22 +3,21 @@ package gladiatorsarius.coworld.common.sync;
 import java.util.Objects;
 
 /**
- * Binds one claimed admission to the caller's validated payload, so the caller's world change runs at most once
- * and only for the receipt it claimed. Call on the serialized install thread; this class is not thread-safe.
- * No live flow constructs one yet.
+ * Orders one caller change behind one claimed metadata admission. The caller validates its payload, offers the
+ * record, then binds the exact receipt it expects; this class claims that admission, runs the caller's change at
+ * most once, and reports the completed change. Call on the serialized install thread; this class is not
+ * thread-safe. No live flow constructs one yet.
  *
- * <p>The caller validates the payload and keeps its identity; nothing here inspects, copies or validates a
- * payload. The order is bind, apply, acknowledge: {@link #bind} claims the receiver's pending record, {@link
- * #apply} enters an applying state before it runs the change, and {@link #acknowledge} reports the completed
- * change and is the only call here that advances the receiver's applied boundary.
+ * <p>The order is: validate the payload, offer the record, bind the expected receipt, apply, acknowledge. Binding
+ * the wrong receipt is refused and does not consume the current claim. {@link #apply} enters an applying state
+ * before it runs the change, so a reentrant call, a second call and a call after a failure are refused, and a
+ * change that throws leaves this binding failed and terminal. A failed change or a refused acknowledgement is
+ * recovery by a fresh snapshot, not the ordinary apply-to-acknowledge interval.
  *
- * <p>A change that throws leaves this binding failed and terminal: it is not retried and cannot be acknowledged.
- * A change that ran but was not acknowledged cannot be applied again; the caller recovers that baseline with a
- * fresh snapshot. A replacement baseline or a discarded cache directory is the caller's to retire and discard,
- * because this binding keeps its receiver and its claim; nothing here enforces retirement.
- *
- * <p>The ordering guarantee covers this API only. A caller that holds a receipt and calls
- * {@link ChunkDeltaReceiver#noteApplied} directly bypasses it. None of this applies payloads, validates
+ * <p>Nothing here inspects, copies or validates a payload, and it does not prove payload identity. A discarded
+ * baseline or cache directory is the caller's to retire and discard, because this binding keeps its receiver and
+ * its claim; nothing here enforces retirement. The ordering covers this API only: a caller that holds a receipt
+ * can still call {@link ChunkDeltaReceiver#noteApplied} directly. None of this applies payloads, validates
  * ownership or proves a chunk caught up.
  */
 public final class AdmittedDelta {
@@ -34,13 +33,19 @@ public final class AdmittedDelta {
 	}
 
 	/**
-	 * Claims the receiver's pending record for this binding. A record that is absent, already claimed or no longer
-	 * pending is refused, so two bindings can never apply the same admitted receipt.
+	 * Claims the admission for the expected receipt. A receipt that is not the receiver's current pending record is
+	 * refused without consuming the claim, and a record that is already claimed is refused, so two bindings can
+	 * never apply the same admitted receipt.
 	 */
-	public static AdmittedDelta bind(ChunkDeltaReceiver receiver) {
+	public static AdmittedDelta bind(ChunkDeltaReceiver receiver, ChunkDeltaReceiver.Receipt expectedReceipt) {
 		Objects.requireNonNull(receiver, "receiver");
+		Objects.requireNonNull(expectedReceipt, "expectedReceipt");
+		var current = receiver.pending();
+		if (current.isEmpty() || current.get().receipt() != expectedReceipt) {
+			throw new IllegalArgumentException("the expected admission is not the current pending record");
+		}
 		var claim = receiver.claim();
-		if (claim.isEmpty()) throw new IllegalArgumentException("no unclaimed pending admission");
+		if (claim.isEmpty()) throw new IllegalArgumentException("the pending admission is already claimed");
 		return new AdmittedDelta(receiver, claim.get().receipt());
 	}
 

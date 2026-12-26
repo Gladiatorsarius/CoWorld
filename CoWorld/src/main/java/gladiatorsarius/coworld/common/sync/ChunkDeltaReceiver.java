@@ -108,7 +108,7 @@ public final class ChunkDeltaReceiver {
 	}
 
 	/** One claim on the pending record. Only the first {@link #claim} for that record succeeds. */
-	public record Claim(Receipt receipt) {
+	record Claim(Receipt receipt) {
 		public Claim {
 			Objects.requireNonNull(receipt, "receipt");
 		}
@@ -236,7 +236,7 @@ public final class ChunkDeltaReceiver {
 	 * or by a conflict latch that withdraws the pending record; there is no other release. Call on the serialized
 	 * install thread; this class is not thread-safe.
 	 */
-	public Optional<Claim> claim() {
+	Optional<Claim> claim() {
 		if (pending == null || pendingClaimed) return Optional.empty();
 		pendingClaimed = true;
 		return Optional.of(new Claim(pending.receipt()));
