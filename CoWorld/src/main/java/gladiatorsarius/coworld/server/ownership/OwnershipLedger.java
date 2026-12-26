@@ -2,13 +2,11 @@ package gladiatorsarius.coworld.server.ownership;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -40,6 +38,20 @@ public final class OwnershipLedger {
 			Map<ChunkPos, Long> sourceGenerations, long offeredAt) {
 		public Offer {
 			sourceGenerations = Map.copyOf(sourceGenerations);
+		}
+	}
+
+	public enum ReservationStatus { ACTIVE, EXPIRED_PENDING_RETIREMENT, CANCELING }
+
+	/** The exact ledger offer, not a claim, readiness attestation or permission to tick. */
+	public record Reservation(Offer offer, ReservationStatus status) {}
+
+	public record MemberView(Ownership ownership, Optional<Reservation> reservation) {}
+
+	/** Immutable point-in-time facts for exactly this dimension and its requested members. */
+	public record UnitView(TransferUnit unit, Map<ChunkPos, MemberView> members) {
+		public UnitView {
+			members = Map.copyOf(members);
 		}
 	}
 
@@ -104,7 +116,9 @@ public final class OwnershipLedger {
 	// Production reclamation must rehydrate the committed generation and frontier before reuse;
 	// forgetting an entry here would revive generation zero and admit stale state.
 	private final Map<Chunk, Committed> committed = new HashMap<>();
-	private final Set<Chunk> reserved = new HashSet<>();
+	// The per-member index points to the existing offer while it is in attempts or canceling.
+	// An elapsed timeout alone does not clear the index; expire must retire the attempt.
+	private final Map<Chunk, Offer> reserved = new HashMap<>();
 	private final Map<Long, Attempt> attempts = new LinkedHashMap<>();
 	private final Map<Long, Offer> canceling = new HashMap<>();
 	private final long timeoutTicks;
@@ -119,6 +133,39 @@ public final class OwnershipLedger {
 	public Ownership ownership(Identifier dimension, ChunkPos position) {
 		var current = committed.get(new Chunk(dimension, position));
 		return current == null ? INITIAL : current.ownership();
+	}
+
+	/** Read on the server thread at the current server tick, without retiring expired offers. */
+	public UnitView view(TransferUnit unit, long now) {
+		var members = new HashMap<ChunkPos, MemberView>();
+		for (var position : unit.chunks()) {
+			var chunk = new Chunk(unit.dimension(), position);
+			var current = committed.get(chunk);
+			var offer = reserved.get(chunk);
+			var reservation = Optional.<Reservation>empty();
+			if (offer != null) {
+				var attempt = attempts.get(offer.id());
+				var status = attempt == null ? ReservationStatus.CANCELING
+					: expired(attempt, now) ? ReservationStatus.EXPIRED_PENDING_RETIREMENT : ReservationStatus.ACTIVE;
+				reservation = Optional.of(new Reservation(offer, status));
+			}
+			members.put(position, new MemberView(current == null ? INITIAL : current.ownership(), reservation));
+		}
+		return new UnitView(unit, members);
+	}
+
+	/**
+	 * Only an exact live offer for the entire requested unit can be ignored as a blocker during
+	 * the caller's synchronous eligibility recheck. Pass the offer bound to that caller's attempt
+	 * on this ledger, not an unauthenticated claim. The returned facts still show its reservation;
+	 * this does not certify topology, sync readiness or any other prerequisite for stop.
+	 */
+	public Optional<UnitView> revalidationView(TransferUnit unit, Offer own, long now) {
+		var attempt = find(own);
+		if (attempt == null || now < own.offeredAt() || expired(attempt, now) || !attempt.offer.unit().equals(unit)) {
+			return Optional.empty();
+		}
+		return Optional.of(view(unit, now));
 	}
 
 	/**
@@ -136,7 +183,7 @@ public final class OwnershipLedger {
 		long maxGeneration = 0;
 		for (var position : unit.chunks()) {
 			var chunk = new Chunk(unit.dimension(), position);
-			if (reserved.contains(chunk)) return Optional.empty();
+			if (reserved.containsKey(chunk)) return Optional.empty();
 			var previous = committed.get(chunk);
 			var current = previous == null ? INITIAL : previous.ownership();
 			if (!source.equals(current.owner()) || current.generation() == Long.MAX_VALUE) return Optional.empty();
@@ -147,7 +194,7 @@ public final class OwnershipLedger {
 		var offer = new Offer(lastId, unit, source, destination, sourceGenerations, now);
 		var attempt = new Attempt(offer, maxGeneration + 1);
 		attempts.put(offer.id(), attempt);
-		for (var position : unit.chunks()) reserved.add(new Chunk(unit.dimension(), position));
+		for (var position : unit.chunks()) reserved.put(new Chunk(unit.dimension(), position), offer);
 		return Optional.of(offer);
 	}
 
