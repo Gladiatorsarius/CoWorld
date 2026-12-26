@@ -3,21 +3,30 @@ package gladiatorsarius.coworld.common.sync;
 import java.util.Objects;
 
 /**
- * Binds one admitted delta record to the exact validated payload the caller offered for it, so a world change
- * cannot run for metadata that was never admitted or for a receipt that is no longer pending. Use on the
- * serialized install thread, in the order bind, apply, acknowledge. No live flow constructs one yet.
+ * Binds one claimed admission to the caller's validated payload, so the caller's world change runs at most once
+ * and only for the receipt it claimed. Call on the serialized install thread; this class is not thread-safe.
+ * No live flow constructs one yet.
  *
- * <p>The caller keeps the validated immutable payload and passes its mutation to {@link #apply}. That method
- * refuses when the receiver no longer holds the same pending receipt, when it has already run, and therefore
- * when a conflict latch or a replacement baseline withdrew the admission after binding. {@link #acknowledge}
- * refuses before {@link #apply} and refuses twice, and it is the only call that advances the receiver's applied
- * boundary. Binding does not advance anything, and none of this proves the chunk is caught up.
+ * <p>The caller validates the payload and keeps its identity; nothing here inspects, copies or validates a
+ * payload. The order is bind, apply, acknowledge: {@link #bind} claims the receiver's pending record, {@link
+ * #apply} enters an applying state before it runs the change, and {@link #acknowledge} reports the completed
+ * change and is the only call here that advances the receiver's applied boundary.
+ *
+ * <p>A change that throws leaves this binding failed and terminal: it is not retried and cannot be acknowledged.
+ * A change that ran but was not acknowledged cannot be applied again; the caller recovers that baseline with a
+ * fresh snapshot. A replacement baseline or a discarded cache directory is the caller's to retire and discard,
+ * because this binding keeps its receiver and its claim; nothing here enforces retirement.
+ *
+ * <p>The ordering guarantee covers this API only. A caller that holds a receipt and calls
+ * {@link ChunkDeltaReceiver#noteApplied} directly bypasses it. None of this applies payloads, validates
+ * ownership or proves a chunk caught up.
  */
 public final class AdmittedDelta {
+	private enum State { BOUND, APPLYING, APPLIED, FAILED, ACKNOWLEDGED }
+
 	private final ChunkDeltaReceiver receiver;
 	private final ChunkDeltaReceiver.Receipt receipt;
-	private boolean applied;
-	private boolean acknowledged;
+	private State state = State.BOUND;
 
 	private AdmittedDelta(ChunkDeltaReceiver receiver, ChunkDeltaReceiver.Receipt receipt) {
 		this.receiver = receiver;
@@ -25,42 +34,56 @@ public final class AdmittedDelta {
 	}
 
 	/**
-	 * Binds the receiver's current pending record to the payload the caller validated for it. The pending record
-	 * must still be current; a stale pending record, or one from another receiver, is refused.
+	 * Claims the receiver's pending record for this binding. A record that is absent, already claimed or no longer
+	 * pending is refused, so two bindings can never apply the same admitted receipt.
 	 */
-	public static AdmittedDelta bind(ChunkDeltaReceiver receiver, ChunkDeltaReceiver.Pending pending) {
+	public static AdmittedDelta bind(ChunkDeltaReceiver receiver) {
 		Objects.requireNonNull(receiver, "receiver");
-		Objects.requireNonNull(pending, "pending");
-		var current = receiver.pending();
-		if (current.isEmpty() || current.get().receipt() != pending.receipt()) {
-			throw new IllegalArgumentException("pending admission is not current");
-		}
-		return new AdmittedDelta(receiver, pending.receipt());
+		var claim = receiver.claim();
+		if (claim.isEmpty()) throw new IllegalArgumentException("no unclaimed pending admission");
+		return new AdmittedDelta(receiver, claim.get().receipt());
 	}
 
 	/**
-	 * Runs the caller's world change once, and only while the same receipt is still the receiver's pending record.
-	 * Returns whether the change ran. A refused call changes nothing, including the receiver's boundary.
+	 * Runs the caller's change once. The binding enters its applying state before the change runs, so a reentrant
+	 * call, a second call or a call after a failed change is refused. A change that throws leaves the binding
+	 * failed and terminal and the exception propagates.
 	 */
 	public boolean apply(Runnable mutation) {
 		Objects.requireNonNull(mutation, "mutation");
-		if (applied || !holdsReceipt()) return false;
-		mutation.run();
-		applied = true;
+		if (state != State.BOUND || !holdsReceipt()) return false;
+		state = State.APPLYING;
+		try {
+			mutation.run();
+		} catch (RuntimeException | Error failure) {
+			state = State.FAILED;
+			throw failure;
+		}
+		state = State.APPLIED;
 		return true;
 	}
 
-	/** Reports the completed change to the receiver. Refused before {@link #apply} and refused twice. */
+	/** Reports the completed change. Refused unless the change ran, refused twice, and refused after a failure. */
 	public boolean acknowledge() {
-		if (!applied || acknowledged) return false;
+		if (state != State.APPLIED) return false;
 		if (!receiver.noteApplied(receipt)) return false;
-		acknowledged = true;
+		state = State.ACKNOWLEDGED;
 		return true;
 	}
 
-	/** Whether the receiver still holds the receipt this binding was made for. */
+	/** Whether this binding is still bound and the receiver still holds the receipt it claimed. */
 	public boolean stillPending() {
-		return holdsReceipt();
+		return state == State.BOUND && holdsReceipt();
+	}
+
+	/** Whether a change ran and its acknowledgement has not been accepted. */
+	public boolean awaitingRecovery() {
+		return state == State.APPLIED;
+	}
+
+	/** Whether the change threw, so this binding is terminal. */
+	public boolean failed() {
+		return state == State.FAILED;
 	}
 
 	private boolean holdsReceipt() {

@@ -107,6 +107,13 @@ public final class ChunkDeltaReceiver {
 		}
 	}
 
+	/** One claim on the pending record. Only the first {@link #claim} for that record succeeds. */
+	public record Claim(Receipt receipt) {
+		public Claim {
+			Objects.requireNonNull(receipt, "receipt");
+		}
+	}
+
 	/**
 	 * A retained record that can no longer continue the boundary because the applied tick is equal to or later
 	 * than its own, or the record whose metadata conflicted with a known version. It stays retained and is never
@@ -128,6 +135,7 @@ public final class ChunkDeltaReceiver {
 	private final TreeMap<Long, Entry> retained = new TreeMap<>();
 	private long retainedBytes;
 	private Entry pending;
+	private boolean pendingClaimed;
 	private Entry stalled;
 
 	/** Uses the documented default caps. */
@@ -195,6 +203,7 @@ public final class ChunkDeltaReceiver {
 			return new Decision(Kind.ALREADY_BUFFERED, pending.receipt());
 		}
 		pending = new Entry(delta, bytes, new Receipt(delta.result().completedTick(), version));
+		pendingClaimed = false;
 		return new Decision(Kind.READY, pending.receipt());
 	}
 
@@ -206,6 +215,7 @@ public final class ChunkDeltaReceiver {
 	private Decision conflict(Entry known) {
 		stalled = known;
 		pending = null;
+		pendingClaimed = false;
 		return new Decision(Kind.CONFLICT, null);
 	}
 
@@ -221,6 +231,18 @@ public final class ChunkDeltaReceiver {
 	}
 
 	/**
+	 * Claims the pending record for one application attempt. Only the first claim for that record succeeds, so two
+	 * wrappers cannot both apply the same admitted receipt. A claim is released by {@link #noteApplied} on success
+	 * or by a conflict latch that withdraws the pending record; there is no other release. Call on the serialized
+	 * install thread; this class is not thread-safe.
+	 */
+	public Optional<Claim> claim() {
+		if (pending == null || pendingClaimed) return Optional.empty();
+		pendingClaimed = true;
+		return Optional.of(new Claim(pending.receipt()));
+	}
+
+	/**
 	 * Record an externally successful install of the pending record. Only the receipt this receiver
 	 * issued for that record is accepted; any other receipt, including one for a different record with
 	 * the same version, is refused with no state change. The caller must serialize validation,
@@ -230,6 +252,7 @@ public final class ChunkDeltaReceiver {
 		if (receipt == null || pending == null || pending.receipt() != receipt) return false;
 		if (!cursor.noteInstalled(pending.delta())) return false;
 		pending = null;
+		pendingClaimed = false;
 		promote();
 		return true;
 	}
@@ -243,6 +266,7 @@ public final class ChunkDeltaReceiver {
 				retained.remove(first.getKey());
 				retainedBytes -= next.bytes();
 				pending = next;
+				pendingClaimed = false;
 			}
 			case GAP -> {
 			}

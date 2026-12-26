@@ -30,43 +30,48 @@ class AdmittedDeltaTest {
 	}
 
 	@Test
-	void bindingRefusesAStalePendingRecord() {
+	void twoBindingsCannotClaimTheSameAdmission() {
 		var receiver = ready();
-		var pending = receiver.pending().orElseThrow();
-		receiver.offer(delta(21, 4, 5), 10);
-		var replacement = receiver.offer(delta(22, 4, 5), 10);
-		assertEquals(ChunkDeltaReceiver.Kind.CONFLICT, replacement.kind());
-		assertThrows(IllegalArgumentException.class, () -> AdmittedDelta.bind(receiver, pending));
+		var first = AdmittedDelta.bind(receiver);
+		assertThrows(IllegalArgumentException.class, () -> AdmittedDelta.bind(receiver));
+
+		var runs = new AtomicInteger();
+		assertTrue(first.apply(runs::incrementAndGet));
+		assertEquals(1, runs.get());
+		assertFalse(first.apply(runs::incrementAndGet));
+		assertEquals(1, runs.get());
 	}
 
 	@Test
-	void bindingRefusesAnotherReceiversPendingRecord() {
-		var mine = ready();
-		var other = ready();
-		assertThrows(IllegalArgumentException.class,
-			() -> AdmittedDelta.bind(mine, other.pending().orElseThrow()));
+	void bindRefusesWhenNothingIsPending() {
+		var receiver = new ChunkDeltaReceiver(SCOPE, SNAPSHOT);
+		assertThrows(IllegalArgumentException.class, () -> AdmittedDelta.bind(receiver));
 	}
 
 	@Test
-	void applyRunsTheChangeOnceAndAcknowledgeAdvancesTheBoundary() {
+	void applyThenAcknowledgeAdvancesAndPromotesTheNextRecord() {
 		var receiver = ready();
-		var bound = AdmittedDelta.bind(receiver, receiver.pending().orElseThrow());
+		receiver.offer(delta(26, 5, 6), 10);
+		var first = AdmittedDelta.bind(receiver);
 		var runs = new AtomicInteger();
 
-		assertTrue(bound.apply(runs::incrementAndGet));
-		assertEquals(1, runs.get());
-		assertFalse(bound.apply(runs::incrementAndGet));
-		assertEquals(1, runs.get());
-		assertEquals(SNAPSHOT, receiver.applied());
-		assertTrue(bound.acknowledge());
+		assertTrue(first.apply(runs::incrementAndGet));
+		assertFalse(first.stillPending());
+		assertTrue(first.acknowledge());
 		assertEquals(new ChunkCatchUp.Boundary(21, 5), receiver.applied());
-		assertFalse(bound.acknowledge());
+		assertFalse(first.acknowledge());
+
+		var promoted = AdmittedDelta.bind(receiver);
+		assertTrue(promoted.apply(runs::incrementAndGet));
+		assertTrue(promoted.acknowledge());
+		assertEquals(new ChunkCatchUp.Boundary(26, 6), receiver.applied());
+		assertEquals(2, runs.get());
 	}
 
 	@Test
 	void acknowledgeBeforeApplyIsRefused() {
 		var receiver = ready();
-		var bound = AdmittedDelta.bind(receiver, receiver.pending().orElseThrow());
+		var bound = AdmittedDelta.bind(receiver);
 
 		assertFalse(bound.acknowledge());
 		assertEquals(SNAPSHOT, receiver.applied());
@@ -74,38 +79,58 @@ class AdmittedDeltaTest {
 	}
 
 	@Test
-	void applyIsRefusedAfterAConflictWithdrewTheAdmission() {
+	void aThrowingChangeIsTerminalAndNeverRetried() {
 		var receiver = ready();
-		var bound = AdmittedDelta.bind(receiver, receiver.pending().orElseThrow());
-		assertEquals(ChunkDeltaReceiver.Kind.CONFLICT, receiver.offer(delta(22, 4, 5), 10).kind());
+		var bound = AdmittedDelta.bind(receiver);
 		var runs = new AtomicInteger();
 
-		assertFalse(bound.stillPending());
+		assertThrows(IllegalStateException.class, () -> bound.apply(() -> {
+			runs.incrementAndGet();
+			throw new IllegalStateException("change failed");
+		}));
+		assertEquals(1, runs.get());
+		assertTrue(bound.failed());
 		assertFalse(bound.apply(runs::incrementAndGet));
-		assertEquals(0, runs.get());
+		assertEquals(1, runs.get());
 		assertFalse(bound.acknowledge());
 		assertEquals(SNAPSHOT, receiver.applied());
 	}
 
 	@Test
-	void aSecondBindingCannotApplyTheSameReceiptTwice() {
+	void aReentrantApplyIsRefused() {
 		var receiver = ready();
-		var pending = receiver.pending().orElseThrow();
-		var first = AdmittedDelta.bind(receiver, pending);
+		var bound = AdmittedDelta.bind(receiver);
 		var runs = new AtomicInteger();
+		var reentrant = new AtomicInteger(-1);
 
-		assertTrue(first.apply(runs::incrementAndGet));
-		assertTrue(first.acknowledge());
-		assertThrows(IllegalArgumentException.class, () -> AdmittedDelta.bind(receiver, pending));
+		assertTrue(bound.apply(() -> {
+			runs.incrementAndGet();
+			reentrant.set(bound.apply(runs::incrementAndGet) ? 1 : 0);
+		}));
 		assertEquals(1, runs.get());
+		assertEquals(0, reentrant.get());
+		assertTrue(bound.acknowledge());
+	}
+
+	@Test
+	void aConflictAfterTheChangeLeavesItForFreshSnapshotRecovery() {
+		var receiver = ready();
+		var bound = AdmittedDelta.bind(receiver);
+		var runs = new AtomicInteger();
+		assertTrue(bound.apply(runs::incrementAndGet));
+
+		assertEquals(ChunkDeltaReceiver.Kind.CONFLICT, receiver.offer(delta(22, 4, 5), 10).kind());
+		assertTrue(bound.awaitingRecovery());
+		assertFalse(bound.acknowledge());
+		assertFalse(bound.apply(runs::incrementAndGet));
+		assertEquals(1, runs.get());
+		assertEquals(SNAPSHOT, receiver.applied());
 	}
 
 	@Test
 	void bindingRejectsNullArguments() {
-		var receiver = ready();
-		assertThrows(NullPointerException.class, () -> AdmittedDelta.bind(null, receiver.pending().orElseThrow()));
-		assertThrows(NullPointerException.class, () -> AdmittedDelta.bind(receiver, null));
-		assertThrows(NullPointerException.class,
-			() -> AdmittedDelta.bind(receiver, receiver.pending().orElseThrow()).apply(null));
+		assertThrows(NullPointerException.class, () -> AdmittedDelta.bind(null));
+		var bound = AdmittedDelta.bind(ready());
+		assertThrows(NullPointerException.class, () -> bound.apply(null));
 	}
 }
