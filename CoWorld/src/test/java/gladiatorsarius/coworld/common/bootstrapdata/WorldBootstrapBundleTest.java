@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.bootstrapdata;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,9 +18,11 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Stream;
 
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
@@ -161,6 +164,15 @@ class WorldBootstrapBundleTest {
 				assertEquals(42L, storage.get(WorldGenSettings.TYPE).options().seed());
 			}
 		}
+	}
+
+	@Test
+	void strictLoadRefusesMissingRegistryLookupsWithACheckedFailure() throws IOException {
+		Path world = world();
+		var registries = HolderLookup.Provider.create(Stream.empty());
+		IOException failure = assertThrows(IOException.class,
+			() -> WorldBootstrapBundle.loadWorldGenerationStrict(world, registries));
+		assertInstanceOf(IllegalStateException.class, failure.getCause());
 	}
 
 	@Test

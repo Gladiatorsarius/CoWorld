@@ -150,9 +150,14 @@ public final class WorldBootstrapBundle implements AutoCloseable {
 	 */
 	public static WorldGenSettings loadWorldGenerationStrict(Path publishedWorld, HolderLookup.Provider registries)
 		throws IOException {
-		var result = WorldGenSettings.CODEC.parse(RegistryOps.create(NbtOps.INSTANCE, registries),
-			BootstrapLayout.readWorldGeneration(publishedWorld));
-		return result.result().orElseThrow(() -> new IOException("world generation is incompatible with the selected registries"));
+		var settings = BootstrapLayout.readWorldGeneration(publishedWorld);
+		try {
+			var result = WorldGenSettings.CODEC.parse(RegistryOps.create(NbtOps.INSTANCE, registries), settings);
+			return result.result().orElseThrow(() -> new IOException(
+				result.error().map(error -> error.message()).orElse("invalid world generation settings")));
+		} catch (IllegalStateException | IllegalArgumentException failure) {
+			throw new IOException("world generation is incompatible with the selected registries", failure);
+		}
 	}
 
 	@Override
