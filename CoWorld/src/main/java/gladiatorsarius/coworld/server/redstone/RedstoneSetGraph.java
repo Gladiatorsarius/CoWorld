@@ -120,9 +120,10 @@ public final class RedstoneSetGraph {
     }
 
     /**
-     * Replaces one boundary for this calculation only. Proposed bands describe the hypothetical
-     * states at the exact current base revisions, not new published summaries. The caller must
-     * account for any other affected boundary before using a result for a pending operation.
+     * Replaces one boundary for this calculation only. The proposed bands' revisions must equal
+     * both live base revisions; they are not new published summaries. Refuses changes to cells
+     * shared with an orthogonal band, and refuses incomplete affected old components. The caller
+     * must account for all affected boundaries before using this preview for a pending operation.
      */
     public Preview preview(Boundary boundary, Summary first, Summary second) {
         var status = index.registryStatus();

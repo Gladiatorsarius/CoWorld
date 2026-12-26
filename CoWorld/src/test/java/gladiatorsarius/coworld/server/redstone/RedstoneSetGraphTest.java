@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.redstone;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -348,6 +349,40 @@ class RedstoneSetGraphTest {
         assertRefused(Status.UNSUPPORTED, preview);
     }
 
+    @Test
+    void previewAllowsANonCornerChangeAcrossAZBoundary() {
+        var graph = square(Coverage.COMPLETE);
+        replace(graph, A, NEXT, Set.of(BC, CD));
+
+        var preview = graph.preview(DA, proposed(DA, NEXT, "test:link"), band(DA, D, FIRST));
+
+        assertEquals(Status.RESOLVED, preview.status());
+        assertEquals(Set.of(resolved(A), resolved(B, C, D)), preview.before());
+        assertEquals(Set.of(resolved(A, B, C, D)), preview.after());
+    }
+
+    @Test
+    void previewRefusesACornerChangeAcrossAZBoundary() {
+        var graph = square(Coverage.COMPLETE);
+        var corner = new Position(A.x() * 16 + 1, 3, A.z() * 16 + 14);
+        var changed = new Summary(DIMENSION, DA, A, FIRST, ID, -64, 320, Map.of(corner, "test:link"));
+
+        var preview = graph.preview(DA, changed, band(DA, D, FIRST));
+
+        assertRefused(Status.UNSUPPORTED, preview);
+    }
+
+    @Test
+    void previewRefusesRemovingACornerPresentInTheCachedBands() {
+        var corner = new Position(A.x() * 16 + 15, 3, A.z() * 16 + 15);
+        var graph = square(Coverage.COMPLETE, corner);
+        assertEquals(resolved(A, B, C, D), graph.component(A));
+
+        var preview = graph.preview(DA, proposed(DA, FIRST, "test:link"), band(DA, D, FIRST));
+
+        assertRefused(Status.UNSUPPORTED, preview);
+    }
+
     private static RedstoneSetGraph.Component resolved(Chunk... chunks) {
         return new RedstoneSetGraph.Component(Status.RESOLVED, Set.of(chunks));
     }
@@ -376,14 +411,35 @@ class RedstoneSetGraphTest {
     }
 
     private static RedstoneSetGraph square(Coverage coverage) {
+        return square(coverage, null);
+    }
+
+    private static RedstoneSetGraph square(Coverage coverage, Position cachedCorner) {
         var graph = graph(coverage);
         var borders = SQUARE.stream().flatMap(chunk -> Boundary.around(chunk).stream()).distinct().toList();
         borders.forEach(border -> {
             graph.observe(border.first(), FIRST);
             graph.observe(border.second(), FIRST);
         });
-        borders.forEach(border -> publish(graph, border, FIRST, FIRST, Set.of(AB, BC, CD, DA)));
+        var links = Set.of(AB, BC, CD, DA);
+        borders.forEach(border -> {
+            var first = border.first();
+            var second = border.second();
+            var firstBand = links.contains(border) ? proposed(border, FIRST, "test:link") : band(border, first, FIRST);
+            graph.update(border, copyWithCorner(firstBand, cachedCorner),
+                    copyWithCorner(band(border, second, FIRST), cachedCorner));
+        });
         return graph;
+    }
+
+    private static Summary copyWithCorner(Summary original, Position corner) {
+        if (corner == null || !original.boundary().includes(original.chunk(), corner)) {
+            return original;
+        }
+        var states = new HashMap<>(original.states());
+        states.put(corner, "test:cached");
+        return new Summary(original.dimension(), original.boundary(), original.chunk(), original.revision(),
+                original.rules(), original.minY(), original.maxYExclusive(), states);
     }
 
     private static void replace(RedstoneSetGraph graph, Chunk chunk, Revision revision, Set<Boundary> links) {
