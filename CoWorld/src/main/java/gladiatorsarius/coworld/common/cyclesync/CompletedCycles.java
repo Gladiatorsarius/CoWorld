@@ -89,6 +89,11 @@ public final class CompletedCycles {
 		public byte[] encoded() {
 			return encoded.clone();
 		}
+
+		/** Encoded payload size without copying the payload. */
+		public int length() {
+			return encoded.length;
+		}
 	}
 
 	public enum Admission {
