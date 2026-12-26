@@ -51,6 +51,7 @@ common/
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ResidentChunkBiomeRestore.java # native biome quart cells of a paused resident singleton
 │   ├── ResidentChunkBlockRestore.java # one supported native block slot in a paused resident singleton
+│   ├── ResidentChunkDeltaBinding.java # keep the exact resident payload admitted by each receipt
 │   ├── ResidentChunkDeltaInstall.java # replay one admitted native block result and acknowledge after verification
 │   ├── ResidentChunkSnapshotInstall.java # verify/install a restricted resident baseline before receiver publication
 │   ├── ResidentChunkSourceDriver.java # pair a resident baseline and tracked tail results within one source attempt
@@ -71,6 +72,9 @@ common/
 │   ├── SnapshotArmorStandRestore.java # native unregistered standalone armor-stand load and exact re-save
 │   ├── SnapshotEntityGraph.java        # detached closed non-player mount graph preflight
 │   └── SnapshotEnvelopeBatch.java      # exact-unit envelope staging with private root copies
+├── handover/                           # handover.md shared endpoint control
+│   └── control/
+│       └── SourceHandoverFence.java    # exact-attempt source stop/cancel bookkeeping
 ├── simulation/                         # adapter.md native simulation observations
 │   └── NativeSchedulerEligibility.java # exact resident native scheduled-dispatch predicate (not pause authority)
 ├── sync/                               # sync.md shared snapshot and transfer behavior
