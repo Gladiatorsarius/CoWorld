@@ -12,11 +12,21 @@ import java.util.TreeMap;
  * issued for the record that currently continues that boundary.
  *
  * <p>Retention is bounded by {@link #DEFAULT_RETAINED_RECORDS} records and
- * {@link #DEFAULT_RETAINED_BYTES} bytes of retained payload. Those are memory caps, not a gap-distance
- * guarantee: the producer retains {@code resend_history_ticks} ticks and {@code resend_history_bytes}
- * bytes of resend history, so a gap wider than that history cannot be filled at all. Exceeding either
- * cap refuses the record with no state change, and the caller requests a complete fresh snapshot at a
- * known tick and version instead of skipping a version.
+ * {@link #DEFAULT_RETAINED_BYTES} bytes of retained payload. Those caps count retained entries and
+ * caller-supplied retained bytes for this one baseline. They are not an age, version-distance, decoder or
+ * payload-memory bound, and they say nothing about whether the producer still holds the data: the producer
+ * retains {@code resend_history_ticks} ticks and {@code resend_history_bytes} bytes of resend history, so a
+ * gap wider than that history cannot be filled at all. Exceeding either cap refuses the record with no state
+ * change, and the caller requests a complete fresh snapshot at a known tick and version instead of skipping a
+ * version. The pending record is held outside both caps, so the record that continues the boundary is always
+ * admitted even when the caps are full.
+ *
+ * <p>The caller checks the pending receipt against the admission it is about to apply before any world change;
+ * {@link #noteApplied} acknowledges that change afterwards and is not the first check.
+ *
+ * <p>A retained record can stop being able to continue the boundary after its predecessor installs, because the
+ * new boundary's completed tick is no longer earlier than that record's tick. The receiver then reports it as
+ * stalled, keeps it, refuses further records and never skips it; the caller recovers with a fresh snapshot.
  *
  * <p>This class does not apply payloads, validate ownership, handle no-change markers, send resend
  * requests or declare a chunk caught up. Having a pending record is not caught up: only an explicitly
@@ -46,7 +56,9 @@ public final class ChunkDeltaReceiver {
 		/** The record's versions do not form one step; refused, no state change. */
 		INVALID_BOUNDARY,
 		/** A retention cap is full; refused, no state change, request a fresh snapshot. */
-		OVERFLOW
+		OVERFLOW,
+		/** A retained record can no longer continue the boundary; replace this receiver with a fresh snapshot. */
+		BLOCKED
 	}
 
 	/**
@@ -99,6 +111,17 @@ public final class ChunkDeltaReceiver {
 		}
 	}
 
+	/**
+	 * A retained record that can never continue the boundary because the applied tick has passed it. It stays
+	 * retained and is never skipped; the caller replaces this receiver with a fresh snapshot.
+	 */
+	public record Stalled(Receipt receipt, ChunkCatchUp.Delta delta) {
+		public Stalled {
+			Objects.requireNonNull(receipt, "receipt");
+			Objects.requireNonNull(delta, "delta");
+		}
+	}
+
 	private record Entry(ChunkCatchUp.Delta delta, int bytes, Receipt receipt) {
 	}
 
@@ -108,6 +131,7 @@ public final class ChunkDeltaReceiver {
 	private final TreeMap<Long, Entry> retained = new TreeMap<>();
 	private long retainedBytes;
 	private Entry pending;
+	private Entry stalled;
 
 	/** Uses the documented default caps. */
 	public ChunkDeltaReceiver(ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary installedSnapshot) {
@@ -142,6 +166,7 @@ public final class ChunkDeltaReceiver {
 	public Decision offer(ChunkCatchUp.Delta delta, int bytes) {
 		Objects.requireNonNull(delta, "delta");
 		if (bytes < 0) throw new IllegalArgumentException("negative record size");
+		if (stalled != null) return new Decision(Kind.BLOCKED, null);
 		switch (cursor.classify(delta)) {
 			case WRONG_SCOPE:
 				return new Decision(Kind.WRONG_SCOPE, null);
@@ -208,10 +233,24 @@ public final class ChunkDeltaReceiver {
 		Map.Entry<Long, Entry> first = retained.firstEntry();
 		if (first == null) return;
 		Entry next = first.getValue();
-		if (cursor.classify(next.delta()) != ChunkCatchUp.Decision.NEXT) return;
-		retained.remove(first.getKey());
-		retainedBytes -= next.bytes();
-		pending = next;
+		switch (cursor.classify(next.delta())) {
+			case NEXT -> {
+				retained.remove(first.getKey());
+				retainedBytes -= next.bytes();
+				pending = next;
+			}
+			case GAP -> {
+			}
+			default -> stalled = next;
+		}
+	}
+
+	/**
+	 * The retained record that can no longer continue the boundary, if one exists. It stays retained, the
+	 * receiver refuses further records, and the caller replaces it with a fresh snapshot rather than skipping it.
+	 */
+	public Optional<Stalled> stalled() {
+		return stalled == null ? Optional.empty() : Optional.of(new Stalled(stalled.receipt(), stalled.delta()));
 	}
 
 	/** Records retained behind a gap. The pending record is not retained. */

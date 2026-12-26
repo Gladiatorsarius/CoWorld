@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import static gladiatorsarius.coworld.common.sync.ChunkDeltaReceiver.Kind.ALREADY_APPLIED;
 import static gladiatorsarius.coworld.common.sync.ChunkDeltaReceiver.Kind.ALREADY_BUFFERED;
+import static gladiatorsarius.coworld.common.sync.ChunkDeltaReceiver.Kind.BLOCKED;
 import static gladiatorsarius.coworld.common.sync.ChunkDeltaReceiver.Kind.BUFFERED;
 import static gladiatorsarius.coworld.common.sync.ChunkDeltaReceiver.Kind.CONFLICT;
 import static gladiatorsarius.coworld.common.sync.ChunkDeltaReceiver.Kind.INVALID_BOUNDARY;
@@ -222,5 +223,57 @@ class ChunkDeltaReceiverTest {
 			() -> new ChunkDeltaReceiver(SCOPE, SNAPSHOT, 1, -1));
 		assertThrows(IllegalArgumentException.class,
 			() -> new ChunkDeltaReceiver(SCOPE, SNAPSHOT).offer(delta(26, 5, 6), -1));
+	}
+
+	@Test
+	void aRetainedRecordThatCanNoLongerApplyIsSurfacedAndKept() {
+		var receiver = new ChunkDeltaReceiver(SCOPE, SNAPSHOT);
+		var impossible = receiver.offer(delta(30, 5, 6), 10).receipt();
+		receiver.offer(delta(31, 6, 7), 10);
+
+		assertTrue(receiver.noteApplied(receiver.offer(delta(30, 4, 5), 10).receipt()));
+		assertEquals(new ChunkCatchUp.Boundary(30, 5), receiver.applied());
+		assertTrue(receiver.pending().isEmpty());
+		var stalled = receiver.stalled().orElseThrow();
+		assertEquals(impossible, stalled.receipt());
+		assertEquals(6, stalled.delta().result().version());
+		assertEquals(2, receiver.retainedRecords());
+		assertEquals(20, receiver.retainedBytes());
+		assertEquals(BLOCKED, receiver.offer(delta(32, 6, 7), 10).kind());
+		assertEquals(new ChunkCatchUp.Boundary(30, 5), receiver.applied());
+	}
+
+	@Test
+	void capsAtTheirExactLimitStillAdmitAndOneMoreIsRefused() {
+		var receiver = new ChunkDeltaReceiver(SCOPE, SNAPSHOT, 2, 20);
+
+		assertEquals(BUFFERED, receiver.offer(delta(26, 5, 6), 10).kind());
+		assertEquals(BUFFERED, receiver.offer(delta(28, 6, 7), 10).kind());
+		assertEquals(2, receiver.retainedRecords());
+		assertEquals(20, receiver.retainedBytes());
+		assertEquals(OVERFLOW, receiver.offer(delta(30, 7, 8), 0).kind());
+		assertEquals(2, receiver.retainedRecords());
+		assertEquals(20, receiver.retainedBytes());
+	}
+
+	@Test
+	void aReadyRecordIsAdmittedWhenTheCapsAreFull() {
+		var receiver = new ChunkDeltaReceiver(SCOPE, SNAPSHOT, 1, 10);
+
+		assertEquals(BUFFERED, receiver.offer(delta(26, 5, 6), 10).kind());
+		var decision = receiver.offer(delta(21, 4, 5), 10);
+		assertEquals(READY, decision.kind());
+		assertEquals(1, receiver.retainedRecords());
+		assertEquals(10, receiver.retainedBytes());
+		assertEquals(decision.receipt(), receiver.pending().orElseThrow().receipt());
+	}
+
+	@Test
+	void thePendingRecordIsHeldOutsideTheRetentionCaps() {
+		var receiver = new ChunkDeltaReceiver(SCOPE, SNAPSHOT, 1, 1);
+
+		assertEquals(READY, receiver.offer(delta(21, 4, 5), 5).kind());
+		assertEquals(0, receiver.retainedRecords());
+		assertEquals(0, receiver.retainedBytes());
 	}
 }
