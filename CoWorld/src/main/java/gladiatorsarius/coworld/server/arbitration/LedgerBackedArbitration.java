@@ -64,7 +64,7 @@ public final class LedgerBackedArbitration {
     }
 
     public List<Proposal> rank(ChunkPos member, Sample sample) {
-        if (!matchesComponent(member, sample)) return List.of();
+        if (!matchesComponent(member, sample) || !hasUniqueCandidates(sample.candidates)) return List.of();
         var view = project(sample, ledger.view(sample.unit, sample.tick), null);
         return view == null ? List.of() : arbiter.rank(dimension, member, view, sample.candidates);
     }
@@ -72,7 +72,8 @@ public final class LedgerBackedArbitration {
     /** Recheck the chosen destination only, using fresh external facts and the caller's own exact
      * ledger offer. This does not certify ledger phase/hand-over readiness or authorize stop. */
     public boolean recheck(ChunkPos member, Sample sample, Offer own) {
-        if (!matchesComponent(member, sample) || own == null || !(own.destination() instanceof SubServer destination)) {
+        if (!matchesComponent(member, sample) || !hasUniqueCandidates(sample.candidates)
+                || own == null || !(own.destination() instanceof SubServer destination)) {
             return false;
         }
         var facts = ledger.revalidationView(sample.unit, own, sample.tick).orElse(null);
@@ -106,9 +107,13 @@ public final class LedgerBackedArbitration {
                 return false;
             }
         }
+        return true;
+    }
+
+    static boolean hasUniqueCandidates(List<Claimant> candidates) {
         var sessions = new HashSet<UUID>();
         var players = new HashSet<UUID>();
-        for (var claimant : sample.candidates) {
+        for (var claimant : candidates) {
             if (!sessions.add(claimant.sessionId()) || !players.add(claimant.playerId())) return false;
         }
         return true;
