@@ -64,6 +64,17 @@ public final class SnapshotEnvelopeBatch {
 		return unit;
 	}
 
+	record TickRows(long completedTick, long subTickCount, ListTag blocks, ListTag fluids) {}
+
+	/** Copies only native tick rows; the caller has already checked this member is in the expected unit. */
+	TickRows copyTickRows(ChunkPos position) {
+		var envelope = envelopes.get(position);
+		var root = envelope.root();
+		return new TickRows(envelope.completedTick(),
+			root.getCompound("extra").orElseThrow().getLong("sub_tick_count").orElseThrow(),
+			root.getList("block_ticks").orElseThrow().copy(), root.getList("fluid_ticks").orElseThrow().copy());
+	}
+
 	/** Copy only the validated entity list, without copying unrelated terrain sections. */
 	ListTag entityRowsCopy(ChunkPos position) {
 		return envelopes.get(position).root().getList("entities").orElseThrow().copy();

@@ -109,6 +109,14 @@ public final class ScheduledTickCapture {
 		restored.schedule(tick);
 	}
 
+	static void requireNoPending(LevelChunkTicks<?> container) {
+		ensureVerified();
+		var pending = (List<?>) pendingTicks.get(container);
+		if (pending != null && !pending.isEmpty()) {
+			throw new IllegalStateException("native scheduled queue has packed ticks not yet unpacked");
+		}
+	}
+
 	@SuppressWarnings("unchecked")
 	static <T> void capture(String root, LevelChunkTicks<T> ticks, long captureTick,
 							Function<T, String> target, CanonicalWriter writer) {

@@ -94,6 +94,16 @@ public final class ExtraCapture {
 		if (restored != current) subTickCount.set(level, restored);
 	}
 
+	static long currentSubTickCount(Level level) {
+		ensureVerified();
+		return (long) subTickCount.get(level);
+	}
+
+	static void setSubTickCount(Level level, long value) {
+		ensureVerified();
+		subTickCount.set(level, value);
+	}
+
 	static long restoredSubTickCount(long current, List<CompoundTag> chunkExtras) {
 		if (chunkExtras.isEmpty()) throw new IllegalArgumentException("empty transfer unit");
 		long captured = readSubTickCount(chunkExtras.getFirst());
