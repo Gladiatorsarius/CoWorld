@@ -22,7 +22,9 @@ public final class ChunkSnapshotCapture {
 	 * cross-chunk groups and separate player authority), no unsupported mod attachments, empty neighbor
 	 * updates, and the other supported simulation boundaries. Capture cross-checks both registered native
 	 * scheduled-tick containers and their due indexes before writing. The caller supplies the authoritative partition
-	 * store for this same dimension and boundary. Keep those inputs stable through capture. No missing
+	 * store for this same dimension and boundary, and excludes target and contributing asynchronous lighting work.
+	 * The native light storage check refuses queued target rows and a changed publication; it does not prove the
+	 * dispatcher is idle. Keep those inputs stable through capture. No missing
 	 * partition is seeded or replaced by the level-global random stream.
 	 *
 	 * <p>Returns detached canonical bytes only after every section has been written. The completed level

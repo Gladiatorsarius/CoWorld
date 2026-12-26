@@ -73,6 +73,23 @@ public final class ResidentChunkLightBoundary {
 		}
 	}
 
+	/** Writes only the currently published native rows; a queued target row invalidates the whole root. */
+	static void capturePublishedLayers(LevelLightEngine engine, ChunkPos pos, CanonicalWriter writer) {
+		var views = publication(engine);
+		writer.beginList("light");
+		int maxSection = engine.getMaxLightSection();
+		for (int y = engine.getMinLightSection(); y < maxSection; y++) {
+			long key = SectionPos.of(pos, y).asLong();
+			for (var view : views) {
+				DataLayer live = publishedLayer(view, key);
+				if (live != null) ExtraCapture.writeLightLayer(writer, y * 16,
+					view.light() == LightLayer.BLOCK ? "block" : "sky", live);
+			}
+		}
+		requireCurrentPublication(views);
+		writer.end();
+	}
+
 	static void requirePublishedLayers(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers) {
 		requirePublishedLayers(engine, pos, layers, publication(engine));
 	}
@@ -83,9 +100,8 @@ public final class ResidentChunkLightBoundary {
 		for (int y = engine.getMinLightSection(); y < engine.getMaxLightSection(); y++) {
 			long key = SectionPos.of(pos, y).asLong();
 			for (var view : views) {
-				if (view.queued().containsKey(key)) throw new IllegalStateException("native target light still has queued layers");
 				var expected = i < layers.size() ? layers.get(i) : null;
-				DataLayer live = view.published().getLayer(key);
+				DataLayer live = publishedLayer(view, key);
 				if (expected == null || expected.light() != view.light() || expected.sectionY() != y) {
 					if (live != null) throw new IllegalStateException("published native light inventory differs from snapshot");
 					continue;
@@ -97,6 +113,15 @@ public final class ResidentChunkLightBoundary {
 			}
 		}
 		if (i != layers.size()) throw new IllegalStateException("published native light inventory differs from snapshot");
+		requireCurrentPublication(views);
+	}
+
+	private static DataLayer publishedLayer(View view, long key) {
+		if (view.queued().containsKey(key)) throw new IllegalStateException("native target light still has queued layers");
+		return view.published().getLayer(key);
+	}
+
+	private static void requireCurrentPublication(List<View> views) {
 		for (var view : views) {
 			if (access.visible().get(view.storage()) != view.published()) throw new IllegalStateException("native light publication changed during verification");
 		}

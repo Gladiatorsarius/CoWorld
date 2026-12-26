@@ -70,6 +70,13 @@ class ChunkLightRestoreTest {
 		var staged = ChunkLightRestore.stage(rows(row(y * 16, "block", queued.getData())), engine);
 		assertEquals("native target light still has queued layers", assertThrows(IllegalStateException.class,
 			() -> ResidentChunkLightBoundary.requirePublishedLayers(engine, chunk, staged)).getMessage());
+		var writer = new CanonicalWriter().rootCompound();
+		assertEquals("native target light still has queued layers", assertThrows(IllegalStateException.class,
+			() -> ResidentChunkLightBoundary.capturePublishedLayers(engine, chunk, writer)).getMessage());
+		var foreignWriter = new CanonicalWriter().rootCompound();
+		ResidentChunkLightBoundary.capturePublishedLayers(engine, new ChunkPos(-1, 3), foreignWriter);
+		var foreign = CanonicalReader.decodeRoot(foreignWriter.end().toByteArray(), new CanonicalReader.Limits(1024, 16, 64));
+		assertTrue(foreign.getList("light").orElseThrow().isEmpty());
 		ResidentChunkLightBoundary.requirePublishedLayers(engine, new ChunkPos(-1, 3), List.of());
 		engine.queueSectionData(LightLayer.BLOCK, section, null);
 		assertEquals("published native light inventory differs from snapshot", assertThrows(IllegalStateException.class,
