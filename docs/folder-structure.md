@@ -47,6 +47,7 @@ common/
 │   ├── OneShotAccess.java              # vanilla factory identity and optional live cooldown holder
 │   ├── OneShotCapture.java             # status and cooldown for declared one-shot factories
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
+│   ├── ResidentChunkMetadataRestore.java # packed heightmaps and inhabited time of a paused resident singleton
 │   ├── NativeScheduledQueueRestore.java # replace two native registered queues on a paused singleton
 │   ├── NativeScheduledTickBoundary.java # read-only native scheduler consistency gate, site 5
 │   ├── ScheduledTickCapture.java       # capture and rebuild scheduled tick containers in drain order
