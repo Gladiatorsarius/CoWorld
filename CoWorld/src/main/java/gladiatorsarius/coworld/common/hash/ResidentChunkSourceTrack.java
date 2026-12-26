@@ -23,7 +23,7 @@ import java.util.function.BooleanSupplier;
  * unchanged apart from the level-global sub-tick counter, or one change whose only remaining difference from the
  * previous capture is the selected interior slot between two supported plain block states. Everything else retires
  * the track instead of reporting the tick as unchanged: a missed tick, a change outside the selected slot, an
- * unsupported slot state, a sub-tick counter that does not advance, a failed authority or eligibility guard, and any
+ * unsupported slot state, a sub-tick counter that regresses, a failed authority or eligibility guard, and any
  * capture failure. A retired track needs a fresh complete snapshot.
  *
  * <p>This restriction matters for which chunks the proof covers. A chunk whose own required state changes without a
@@ -32,8 +32,9 @@ import java.util.function.BooleanSupplier;
  * with otherwise stable non-slot state, not every actively ticking chunk.
  *
  * <p>A destination that verifies its own complete capture with only the slot replaced has to hold the producer's
- * sub-tick counter value already. This class emits the counter as part of the captured root but cannot prove that
- * alignment; a destination that differs refuses the change rather than installing it.
+ * sub-tick counter value already. The change's full-result digest covers the counter, and the change does not carry
+ * its value separately. This class cannot prove that alignment; a destination that differs refuses the change rather
+ * than installing it.
  *
  * <p>It captures the complete chunk on every tracked tick. That is acceptable for this restricted proof path and is
  * not a production performance design.
@@ -153,7 +154,8 @@ public final class ResidentChunkSourceTrack {
 			}
 			// The level-global sub-tick counter advances through Level.nextSubTickCount whenever the level assigns a
 			// sub-tick order, including for work in other chunks, so it is not part of this chunk's change. Every
-			// other field in the root still has to match, and a counter that does not advance is refused.
+			// other field in the root still has to match. A counter that regresses is refused; an equal counter is
+			// accepted, because the level may simply have had no sub-tick work between the two captures.
 			long previousSubTicks = oldRoot.getCompound("extra").orElseThrow().getLongOr("sub_tick_count", -1L);
 			long completedSubTicks = newRoot.getCompound("extra").orElseThrow().getLongOr("sub_tick_count", -1L);
 			if (previousSubTicks < 0 || completedSubTicks < 0) {
