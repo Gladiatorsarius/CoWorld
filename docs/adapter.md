@@ -131,6 +131,12 @@ Rules for every site:
 - Site 8 is enabled only if the empty-at-boundary invariant in [neighbor updates](#neighbor-updates) fails in testing. Its use must be documented at the call site and in this section.
 - Category 5 is diagnostic. If `LevelTicks` and `LevelChunkTicks` disagree at capture, fail closed rather than choosing one. `NativeScheduledTickBoundary` checks both registered container identities and the next-due index against each native queue head, and requires the transient dispatch collections to be empty before `ChunkSnapshotCapture` writes a root. A pending native NBT list is not part of the due index; the queue capture still reads it explicitly. This is read-only and does not establish the tick tail or global tick eligibility.
 
+## Native source capture entry point
+
+`NativeTailCapture` listens to Fabric's `END_LEVEL_TICK` in the common entry point. It only handles explicitly armed one-shot requests. The caller supplies the exact loaded level and chunk, expected native game time, entity set, RNG partitions and a server-thread eligibility check. Only the next callback for that exact level can consume the request. Chunk replacement, a different game time or a retired attempt declines without delivering bytes or retrying. Cancellation removes the exact pending request; level unload removes any request for that level. The output callback, if any, runs synchronously at the event, after eligibility is checked again.
+
+This event is a native `ServerLevel.tick` boundary, not independent proof that an unfrozen simulation tick advanced. The caller must still ensure the correct attempt, independently complete entity and RNG inputs, and protect the capture from overlapping reconciliation on the shared light queues for every column and relevant dispatcher or border work. The hook does not establish ownership, pause, or atomic snapshot/delta start. No production caller arms a request yet. The low-level `ChunkSnapshotCapture` still requires its direct caller to supply the real tail and the other invariants.
+
 ## `random` compound
 
 ### Verified native shape
