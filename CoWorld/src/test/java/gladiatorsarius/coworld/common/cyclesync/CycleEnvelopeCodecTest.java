@@ -149,6 +149,17 @@ class CycleEnvelopeCodecTest {
 	}
 
 	@Test
+	void acceptsGenerousLimitsWithoutOverflow() {
+		var generous = new CycleEnvelopeCodec(new Limits(Integer.MAX_VALUE, 8, 8, 8, 8,
+			Integer.MAX_VALUE, Integer.MAX_VALUE));
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		var decoded = generous.decode(generous.encode(header,
+			Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1))));
+		assertEquals(41, decoded.header().frontiers().get(OVERWORLD).tick());
+		assertEquals(codec.headerFrameBytes(header), decoded.header().accountedBytes());
+	}
+
+	@Test
 	void rejectsZeroHistoriesInAReceivedHeader() {
 		byte[] payload = new Raw().i64(6).i32(0).i32(0).encoded();
 		assertThrows(IllegalArgumentException.class,

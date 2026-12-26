@@ -37,8 +37,10 @@ import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Target;
  * <p>Layout: magic, format version, one header frame, one record frame per inventory target, then the
  * marker frame. Encoding computes the exact envelope size, including every frame header and opaque
  * payload, and refuses anything above the byte limit before an output buffer exists. Decoding reads
- * bounded frame views instead of duplicating them, checks every count against both its cap and the
- * minimum bytes it needs, and decodes dimension names as strict UTF-8. The decoded header accounts the
+ * bounded frame views over the received bytes, checks every count against both its cap and a
+ * conservative lower bound of the bytes it needs, and decodes dimension names as strict UTF-8. Frame
+ * views avoid duplicating frames, but a decoded value still owns its copies: each dimension name, each
+ * opaque record payload, and the envelope the encoder finally returns. The decoded header accounts the
  * exact bytes of the received header frame; a declared size is never read from the wire. Independent
  * histories keep their own ticks.
  */
@@ -53,8 +55,9 @@ public final class CycleEnvelopeCodec {
 	public static final int CHUNK_TARGET = 1;
 	public static final int GROUP_TARGET = 2;
 
-	// Exact minimum serialized widths; the count guard divides the remaining bytes by them, so it only
-	// rejects counts the rest of the frame cannot possibly hold and never a valid one.
+	// Conservative lower bounds on one serialized entry. The count guard divides the remaining bytes by
+	// them, so it can only reject counts the rest of the frame cannot possibly hold; a count it accepts
+	// still fails on the first short read.
 	private static final int MIN_HISTORY_BYTES = Integer.BYTES + Byte.BYTES + 2 * Long.BYTES + 2 * Long.BYTES
 		+ 2 * Integer.BYTES;
 	private static final int MIN_CHUNK_BYTES = 2 * Integer.BYTES + 2 * Long.BYTES;
@@ -109,11 +112,11 @@ public final class CycleEnvelopeCodec {
 			throw new IllegalArgumentException("records do not match the cycle inventory");
 		}
 		int headerPayload = headerPayloadBytes(header);
+		int size = envelopeBytes(headerPayload, records.values());
 		var owners = ownership(header.frontiers());
 		for (Target target : header.inventory()) {
 			if (!owners.containsKey(target)) throw new IllegalArgumentException("cycle inventory target is not owned");
 		}
-		int size = envelopeBytes(headerPayload, records.values());
 		var envelope = new ByteArrayOutputStream(size);
 		writeInt(envelope, MAGIC);
 		envelope.write(FORMAT_VERSION);
@@ -186,7 +189,8 @@ public final class CycleEnvelopeCodec {
 
 	/**
 	 * Exact envelope bytes the header frame occupies; this is what a decoded header accounts. Refused when
-	 * the smallest possible envelope for this header already exceeds the byte limit, without building it.
+	 * the envelope preamble, this header frame and the marker frame alone already exceed the byte limit,
+	 * without building any of them.
 	 */
 	public int headerFrameBytes(Header header) {
 		Objects.requireNonNull(header);
@@ -200,10 +204,10 @@ public final class CycleEnvelopeCodec {
 	private int envelopeBytes(int headerPayloadBytes, Collection<Change> records) {
 		long total = (long) Integer.BYTES + Byte.BYTES + FRAME_OVERHEAD + headerPayloadBytes;
 		for (Change change : records) {
-			total += FRAME_OVERHEAD + recordPayloadBytes(change);
+			total += (long) FRAME_OVERHEAD + recordPayloadBytes(change);
 			if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
 		}
-		total += FRAME_OVERHEAD + Long.BYTES;
+		total += (long) FRAME_OVERHEAD + Long.BYTES;
 		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
 		return (int) total;
 	}
@@ -229,10 +233,10 @@ public final class CycleEnvelopeCodec {
 		var frontiers = header.frontiers();
 		if (frontiers.isEmpty() || frontiers.size() > limits.maxHistories) throw new IllegalArgumentException("invalid history count");
 		long total = (long) Long.BYTES + Integer.BYTES;
-		for (var entry : sortedHistories(frontiers)) {
+		for (var entry : frontiers.entrySet()) {
 			History history = entry.getKey();
 			Frontier frontier = entry.getValue();
-			total += Integer.BYTES + dimensionLength(history.dimension()) + 2 * Long.BYTES + 2 * Long.BYTES;
+			total += (long) Integer.BYTES + dimensionLength(history.dimension()) + 2L * Long.BYTES + 2L * Long.BYTES;
 			Map<Chunk, Boundary> chunks = frontier.chunks();
 			if (chunks.size() > limits.maxChunksPerHistory) throw new IllegalArgumentException("too many chunks in history");
 			for (Chunk chunk : chunks.keySet()) {
@@ -247,6 +251,7 @@ public final class CycleEnvelopeCodec {
 		var inventory = header.inventory();
 		if (inventory.size() > limits.maxInventoryTargets) throw new IllegalArgumentException("too many inventory targets");
 		total += Integer.BYTES;
+		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
 		for (Target target : inventory) {
 			total += targetBytes(target);
 			if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
@@ -399,7 +404,7 @@ public final class CycleEnvelopeCodec {
 
 	/** Strict UTF-8 byte length without allocating; a malformed or unpaired UTF-16 name is refused here. */
 	private int dimensionLength(String dimension) {
-		int bytes = 0;
+		long bytes = 0;
 		for (int index = 0; index < dimension.length(); index++) {
 			char current = dimension.charAt(index);
 			int width;
@@ -422,7 +427,7 @@ public final class CycleEnvelopeCodec {
 			if (bytes > limits.maxDimensionBytes) throw new IllegalArgumentException("invalid dimension length");
 		}
 		if (bytes < 1) throw new IllegalArgumentException("invalid dimension length");
-		return bytes;
+		return (int) bytes;
 	}
 
 	/** Strict UTF-8 bytes of a name whose length preflight already passed; the only dimension allocation. */
