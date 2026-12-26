@@ -25,6 +25,14 @@ public final class RedstoneSetGraph {
         }
     }
 
+    /** Refusals expose no candidate membership. A success is a preview, not an ownership grant. */
+    public record Preview(Status status, Set<Component> before, Set<Component> after) {
+        public Preview {
+            before = Set.copyOf(before);
+            after = Set.copyOf(after);
+        }
+    }
+
     private record Edge(Status status, boolean connected, Evidence first, Evidence second, Detection evaluation) {
         Edge invalidate(boolean firstSide, boolean retire) {
             return new Edge(retire ? Status.MISSING : worst(status, Status.STALE), !retire && connected,
@@ -111,12 +119,85 @@ public final class RedstoneSetGraph {
         return result;
     }
 
+    /**
+     * Replaces one boundary for this calculation only. Proposed bands describe the hypothetical
+     * states at the exact current base revisions, not new published summaries. The caller must
+     * account for any other affected boundary before using a result for a pending operation.
+     */
+    public Preview preview(Boundary boundary, Summary first, Summary second) {
+        var status = index.registryStatus();
+        if (status == Status.RESOLVED) {
+            status = worst(index.validate(boundary, boundary.first(), versions.get(boundary.first()), first),
+                    index.validate(boundary, boundary.second(), versions.get(boundary.second()), second));
+        }
+        if (status != Status.RESOLVED) {
+            return refusedPreview(status);
+        }
+        var before = partition(boundary, null, false);
+        for (var component : before) {
+            status = worst(status, component.status());
+        }
+        if (status != Status.RESOLVED) {
+            return refusedPreview(status);
+        }
+        // A changed corner requires a multi-border preview; the cached orthogonal bands would be stale.
+        var current = edges.get(boundary);
+        if (changesCorner(current.first().summary(), first) || changesCorner(current.second().summary(), second)) {
+            return refusedPreview(Status.UNSUPPORTED);
+        }
+        var proposed = index.evaluateValidated(first, second);
+        if (proposed.status() != Status.RESOLVED) {
+            return refusedPreview(proposed.status());
+        }
+        // The replacement cannot reach beyond the union of the two fully resolved old components.
+        var after = current.connected() == proposed.connected() ? before
+                : partition(boundary, boundary, proposed.connected());
+        return new Preview(Status.RESOLVED, before, after);
+    }
+
+    private static Preview refusedPreview(Status status) {
+        return new Preview(status, Set.of(), Set.of());
+    }
+
+    private static boolean changesCorner(Summary current, Summary proposed) {
+        var before = current.states();
+        var after = proposed.states();
+        if (before == after) {
+            return false;
+        }
+        boolean xBoundary = current.boundary().first().x() != current.boundary().second().x();
+        return cornerDiffers(before, after, xBoundary) || cornerDiffers(after, before, xBoundary);
+    }
+
+    private static boolean cornerDiffers(Map<Position, String> first, Map<Position, String> second, boolean xBoundary) {
+        for (var entry : first.entrySet()) {
+            var pos = entry.getKey();
+            int local = (xBoundary ? pos.z() : pos.x()) & 15;
+            if ((local < 2 || local >= 14)
+                    && !entry.getValue().equals(second.getOrDefault(pos, "minecraft:air"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Set<Component> partition(Boundary seeds, Boundary replacement, boolean replacementConnected) {
+        var first = walk(seeds.first(), replacement, replacementConnected);
+        return first.chunks().contains(seeds.second()) ? Set.of(first)
+                : Set.of(first, walk(seeds.second(), replacement, replacementConnected));
+    }
+
     /** Recompute through cached metadata only; stale links conservatively retain their known members. */
     public Component component(Chunk start) {
         var status = index.registryStatus();
         if (status != Status.RESOLVED || !versions.containsKey(start)) {
             return new Component(worst(status, Status.MISSING), Set.of(start));
         }
+        return walk(start, null, false);
+    }
+
+    private Component walk(Chunk start, Boundary replacement, boolean replacementConnected) {
+        var status = Status.RESOLVED;
         var members = new HashSet<Chunk>();
         var pending = new ArrayDeque<Chunk>();
         members.add(start);
@@ -124,9 +205,15 @@ public final class RedstoneSetGraph {
         while (!pending.isEmpty()) {
             var chunk = pending.removeFirst();
             for (var boundary : Boundary.around(chunk)) {
-                var edge = edges.get(boundary);
-                status = worst(status, edge == null ? Status.MISSING : edge.status());
-                if (edge != null && edge.connected()) {
+                boolean connected;
+                if (replacement != null && boundary.equals(replacement)) {
+                    connected = replacementConnected;
+                } else {
+                    var edge = edges.get(boundary);
+                    status = worst(status, edge == null ? Status.MISSING : edge.status());
+                    connected = edge != null && edge.connected();
+                }
+                if (connected) {
                     var neighbor = chunk.equals(boundary.first()) ? boundary.second() : boundary.first();
                     if (members.add(neighbor)) {
                         pending.add(neighbor);
