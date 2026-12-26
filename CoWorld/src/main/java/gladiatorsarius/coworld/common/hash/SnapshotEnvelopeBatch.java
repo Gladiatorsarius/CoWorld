@@ -86,6 +86,16 @@ public final class SnapshotEnvelopeBatch {
 			envelope.root().getCompound("extra").orElseThrow().getList("block_events").orElseThrow().copy());
 	}
 
+	record ResidentMetadata(long completedTick, long inhabitedTime, ListTag heightmaps) {}
+
+	/** Copies only the existing-chunk metadata needed by the paused heightmap/time restore. */
+	ResidentMetadata copyResidentMetadata(ChunkPos position) {
+		var envelope = envelopes.get(position);
+		var extra = envelope.root().getCompound("extra").orElseThrow();
+		return new ResidentMetadata(envelope.completedTick(), extra.getLong("inhabited_time").orElseThrow(),
+			extra.getList("heightmaps").orElseThrow().copy());
+	}
+
 	record SelectedBlockEntityRow(long completedTick, ListTag rows) {}
 
 	/** Selects exactly one absolute position without copying or interpreting the other block entities. */
