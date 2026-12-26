@@ -6,7 +6,7 @@ import java.util.Objects;
  * Orders one caller change behind one claimed metadata admission. The caller validates its payload, offers the
  * record, then binds the exact receipt it expects; this class claims that admission, runs the caller's change at
  * most once, and reports the completed change. Call on the serialized install thread; this class is not
- * thread-safe. No live flow constructs one yet.
+ * thread-safe. The restricted resident block replay uses it; no production coordinator constructs one yet.
  *
  * <p>The order is: validate the payload, offer the record, bind the expected receipt, apply, acknowledge. Binding
  * the wrong receipt is refused and does not consume the current claim. {@link #apply} enters an applying state
