@@ -198,7 +198,7 @@ public final class NativeChunkCaptureTest implements ModInitializer {
 	}
 
 	private static boolean ticking(ServerLevel level, BlockPos pos) {
-		return level.isPositionTickingWithEntitiesLoaded(pos.asLong());
+		return level.isPositionTickingWithEntitiesLoaded(ChunkPos.pack(pos));
 	}
 
 	private static boolean lit(ServerLevel level, BlockPos pos) {
