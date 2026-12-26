@@ -44,6 +44,8 @@ The owner buffers out-of-order inputs and applies each once, in sequence, at its
 
 Decode returns detached data only. It cannot establish that the input snapshot matches the world state or is the latest installed state. The caller must prove that association at the completed frontier before using the snapshot for [transfer](handover.md#transfer) or recovery. The codec is not wired to installation, acknowledgement, retirement or replay.
 
+`InputFrontierBinding` checks one separately obtained source chunk-state observation against the bounded input snapshot. It requires the exact dimension, chunk coordinates, source session, generation and applied watermark. A mismatch in either direction fails, even when the snapshot's higher watermark would pass the standalone decode floor. The bytes do not encode the completed tick or chunk version. The caller must independently certify that the observation and the exact bytes describe the same source capture at the same completed tick and version. The result pairs that observation with detached bookkeeping only. It does not prove provenance, installation or current authority and does not restore, rebind, replay, acknowledge or send anything.
+
 Only the owner produces block state changes in its chunk. A different owner sends the cause across the border rather than editing the destination chunk directly. Redstone connections that require a single simulation owner use the [whole-set rule](redstone.md). Entity ownership transfers follow [entity handover](entity-handover.md).
 
 ## Other chunks and hash checks
