@@ -53,6 +53,8 @@ public final class CycleEnvelopeCodec {
 	public static final int CHUNK_TARGET = 1;
 	public static final int GROUP_TARGET = 2;
 
+	// Exact minimum serialized widths; the count guard divides the remaining bytes by them, so it only
+	// rejects counts the rest of the frame cannot possibly hold and never a valid one.
 	private static final int MIN_HISTORY_BYTES = Integer.BYTES + Byte.BYTES + 2 * Long.BYTES + 2 * Long.BYTES
 		+ 2 * Integer.BYTES;
 	private static final int MIN_CHUNK_BYTES = 2 * Integer.BYTES + 2 * Long.BYTES;
@@ -106,20 +108,27 @@ public final class CycleEnvelopeCodec {
 		if (!header.inventory().equals(records.keySet())) {
 			throw new IllegalArgumentException("records do not match the cycle inventory");
 		}
+		int headerPayload = headerPayloadBytes(header);
 		var owners = ownership(header.frontiers());
 		for (Target target : header.inventory()) {
 			if (!owners.containsKey(target)) throw new IllegalArgumentException("cycle inventory target is not owned");
 		}
-		byte[] headerPayload = encodeHeader(header);
-		int size = envelopeBytes(headerPayload.length, records.values());
+		int size = envelopeBytes(headerPayload, records.values());
 		var envelope = new ByteArrayOutputStream(size);
 		writeInt(envelope, MAGIC);
 		envelope.write(FORMAT_VERSION);
-		writeFrame(envelope, FRAME_HEADER, headerPayload);
+		envelope.write(FRAME_HEADER);
+		writeInt(envelope, headerPayload);
+		writeHeader(envelope, header);
 		for (Target target : sortedTargets(records.keySet())) {
-			writeFrame(envelope, FRAME_RECORD, encodeRecord(records.get(target)));
+			Change change = records.get(target);
+			envelope.write(FRAME_RECORD);
+			writeInt(envelope, recordPayloadBytes(change));
+			writeRecord(envelope, change);
 		}
-		writeFrame(envelope, FRAME_MARKER, markerPayload(header.sequence()));
+		envelope.write(FRAME_MARKER);
+		writeInt(envelope, Long.BYTES);
+		writeLong(envelope, header.sequence());
 		byte[] encoded = envelope.toByteArray();
 		if (encoded.length != size) throw new IllegalStateException("cycle envelope size mismatch");
 		return encoded;
@@ -175,10 +184,16 @@ public final class CycleEnvelopeCodec {
 		return new Envelope(header, records);
 	}
 
-	/** Exact envelope bytes the header frame occupies; this is what a decoded header accounts. */
+	/**
+	 * Exact envelope bytes the header frame occupies; this is what a decoded header accounts. Refused when
+	 * the smallest possible envelope for this header already exceeds the byte limit, without building it.
+	 */
 	public int headerFrameBytes(Header header) {
 		Objects.requireNonNull(header);
-		return FRAME_OVERHEAD + encodeHeader(header).length;
+		int payload = headerPayloadBytes(header);
+		long minimum = (long) Integer.BYTES + Byte.BYTES + FRAME_OVERHEAD + payload + FRAME_OVERHEAD + Long.BYTES;
+		if (minimum > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		return FRAME_OVERHEAD + payload;
 	}
 
 	/** Exact envelope size including every frame header and opaque payload, refused before any output buffer exists. */
@@ -194,76 +209,95 @@ public final class CycleEnvelopeCodec {
 	}
 
 	private int recordPayloadBytes(Change change) {
-		int opaque = change.length();
+		long opaque = change.length();
 		if (opaque > limits.maxRecordBytes) throw new IllegalArgumentException("record payload exceeds limit");
-		int base = change.baseVersion().isPresent() ? Long.BYTES : 0;
-		return targetBytes(change.target()) + 2 * Long.BYTES + Byte.BYTES + base + Integer.BYTES + opaque;
+		long base = change.baseVersion().isPresent() ? Long.BYTES : 0;
+		long total = (long) targetBytes(change.target()) + 2 * Long.BYTES + Byte.BYTES + base + Integer.BYTES + opaque;
+		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		return Math.toIntExact(total);
 	}
 
 	private int targetBytes(Target target) {
-		int identity = target instanceof Chunk ? 2 * Integer.BYTES : 2 * Long.BYTES;
-		return Byte.BYTES + Integer.BYTES + dimensionBytes(dimensionOf(target)).length + identity;
+		long identity = target instanceof Chunk ? 2L * Integer.BYTES : 2L * Long.BYTES;
+		long total = Byte.BYTES + (long) Integer.BYTES + dimensionLength(dimensionOf(target)) + identity;
+		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		return Math.toIntExact(total);
 	}
 
-	private byte[] encodeHeader(Header header) {
+	/** Exact header payload size from validated counts and encoded names; no header-sized buffer is built. */
+	private int headerPayloadBytes(Header header) {
 		var frontiers = header.frontiers();
 		if (frontiers.isEmpty() || frontiers.size() > limits.maxHistories) throw new IllegalArgumentException("invalid history count");
-		var payload = new ByteArrayOutputStream(256);
-		writeLong(payload, header.sequence());
-		writeInt(payload, frontiers.size());
+		long total = (long) Long.BYTES + Integer.BYTES;
 		for (var entry : sortedHistories(frontiers)) {
 			History history = entry.getKey();
 			Frontier frontier = entry.getValue();
-			writeDimension(payload, history.dimension());
-			writeUuid(payload, history.id());
-			writeLong(payload, frontier.generation());
-			writeLong(payload, frontier.tick());
+			total += Integer.BYTES + dimensionLength(history.dimension()) + 2 * Long.BYTES + 2 * Long.BYTES;
 			Map<Chunk, Boundary> chunks = frontier.chunks();
 			if (chunks.size() > limits.maxChunksPerHistory) throw new IllegalArgumentException("too many chunks in history");
-			writeInt(payload, chunks.size());
-			for (var chunk : sortedChunks(chunks)) {
-				if (!history.dimension().equals(chunk.getKey().dimension())) {
-					throw new IllegalArgumentException("history dimension mismatch");
-				}
-				writeInt(payload, chunk.getKey().x());
-				writeInt(payload, chunk.getKey().z());
-				writeLong(payload, chunk.getValue().version());
-				writeLong(payload, chunk.getValue().lastAppliedInput());
+			for (Chunk chunk : chunks.keySet()) {
+				if (!history.dimension().equals(chunk.dimension())) throw new IllegalArgumentException("history dimension mismatch");
 			}
+			total += Integer.BYTES + (long) chunks.size() * (2 * Integer.BYTES + 2 * Long.BYTES);
 			Set<UUID> groups = frontier.entityGroups();
 			if (groups.size() > limits.maxEntityGroupsPerHistory) throw new IllegalArgumentException("too many entity groups in history");
-			writeInt(payload, groups.size());
-			for (UUID group : new TreeSet<>(groups)) writeUuid(payload, group);
+			total += Integer.BYTES + (long) groups.size() * 2 * Long.BYTES;
+			if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
 		}
 		var inventory = header.inventory();
 		if (inventory.size() > limits.maxInventoryTargets) throw new IllegalArgumentException("too many inventory targets");
-		writeInt(payload, inventory.size());
-		for (Target target : sortedTargets(inventory)) writeTarget(payload, target);
-		return payload.toByteArray();
+		total += Integer.BYTES;
+		for (Target target : inventory) {
+			total += targetBytes(target);
+			if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		}
+		return (int) total;
 	}
 
-	private byte[] encodeRecord(Change change) {
-		if (change.length() > limits.maxRecordBytes) throw new IllegalArgumentException("record payload exceeds limit");
-		byte[] opaque = change.encoded();
-		var payload = new ByteArrayOutputStream(FRAME_OVERHEAD + opaque.length + 32);
-		writeTarget(payload, change.target());
-		writeLong(payload, change.generation());
-		writeLong(payload, change.tick());
-		if (change.baseVersion().isPresent()) {
-			payload.write(1);
-			writeLong(payload, change.baseVersion().getAsLong());
-		} else {
-			payload.write(0);
+	private void writeHeader(ByteArrayOutputStream out, Header header) {
+		writeLong(out, header.sequence());
+		writeInt(out, header.frontiers().size());
+		for (var entry : sortedHistories(header.frontiers())) {
+			History history = entry.getKey();
+			Frontier frontier = entry.getValue();
+			writeDimension(out, history.dimension());
+			writeUuid(out, history.id());
+			writeLong(out, frontier.generation());
+			writeLong(out, frontier.tick());
+			writeInt(out, frontier.chunks().size());
+			for (var chunk : sortedChunks(frontier.chunks())) {
+				writeInt(out, chunk.getKey().x());
+				writeInt(out, chunk.getKey().z());
+				writeLong(out, chunk.getValue().version());
+				writeLong(out, chunk.getValue().lastAppliedInput());
+			}
+			writeInt(out, frontier.entityGroups().size());
+			for (UUID group : new TreeSet<>(frontier.entityGroups())) writeUuid(out, group);
 		}
-		writeInt(payload, opaque.length);
-		payload.writeBytes(opaque);
-		return payload.toByteArray();
+		writeInt(out, header.inventory().size());
+		for (Target target : sortedTargets(header.inventory())) writeTarget(out, target);
+	}
+
+	private void writeRecord(ByteArrayOutputStream out, Change change) {
+		writeTarget(out, change.target());
+		writeLong(out, change.generation());
+		writeLong(out, change.tick());
+		if (change.baseVersion().isPresent()) {
+			out.write(1);
+			writeLong(out, change.baseVersion().getAsLong());
+		} else {
+			out.write(0);
+		}
+		byte[] opaque = change.encoded();
+		writeInt(out, opaque.length);
+		out.writeBytes(opaque);
 	}
 
 	private Header decodeHeader(Reader reader, long accountedBytes) {
 		long sequence = reader.readLong();
 		if (sequence < 1) throw new IllegalArgumentException("invalid cycle sequence");
 		int historyCount = reader.readCount(limits.maxHistories, MIN_HISTORY_BYTES);
+		if (historyCount < 1) throw new IllegalArgumentException("invalid history count");
 		var frontiers = new HashMap<History, Frontier>(historyCount);
 		for (int index = 0; index < historyCount; index++) {
 			String dimension = reader.readDimension(limits.maxDimensionBytes);
@@ -363,18 +397,44 @@ public final class CycleEnvelopeCodec {
 		out.writeBytes(bytes);
 	}
 
-	/** Strict UTF-8: a malformed or unpaired UTF-16 dimension is refused before anything is written. */
-	private byte[] dimensionBytes(String dimension) {
-		if (dimension.isEmpty() || dimension.length() > limits.maxDimensionBytes) {
-			throw new IllegalArgumentException("invalid dimension length");
+	/** Strict UTF-8 byte length without allocating; a malformed or unpaired UTF-16 name is refused here. */
+	private int dimensionLength(String dimension) {
+		int bytes = 0;
+		for (int index = 0; index < dimension.length(); index++) {
+			char current = dimension.charAt(index);
+			int width;
+			if (current < 0x80) {
+				width = 1;
+			} else if (current < 0x800) {
+				width = 2;
+			} else if (Character.isHighSurrogate(current)) {
+				if (index + 1 >= dimension.length() || !Character.isLowSurrogate(dimension.charAt(index + 1))) {
+					throw new IllegalArgumentException("invalid dimension encoding");
+				}
+				index++;
+				width = 4;
+			} else if (Character.isLowSurrogate(current)) {
+				throw new IllegalArgumentException("invalid dimension encoding");
+			} else {
+				width = 3;
+			}
+			bytes += width;
+			if (bytes > limits.maxDimensionBytes) throw new IllegalArgumentException("invalid dimension length");
 		}
+		if (bytes < 1) throw new IllegalArgumentException("invalid dimension length");
+		return bytes;
+	}
+
+	/** Strict UTF-8 bytes of a name whose length preflight already passed; the only dimension allocation. */
+	private byte[] dimensionBytes(String dimension) {
+		int expected = dimensionLength(dimension);
 		try {
 			ByteBuffer encoded = StandardCharsets.UTF_8.newEncoder()
 				.onMalformedInput(CodingErrorAction.REPORT)
 				.onUnmappableCharacter(CodingErrorAction.REPORT)
 				.encode(CharBuffer.wrap(dimension));
-			if (encoded.remaining() > limits.maxDimensionBytes) throw new IllegalArgumentException("invalid dimension length");
-			byte[] bytes = new byte[encoded.remaining()];
+			if (encoded.remaining() != expected) throw new IllegalStateException("dimension length mismatch");
+			byte[] bytes = new byte[expected];
 			encoded.get(bytes);
 			return bytes;
 		} catch (CharacterCodingException exception) {
@@ -426,18 +486,6 @@ public final class CycleEnvelopeCodec {
 			return x != 0 ? x : Integer.compare(left.getKey().z(), right.getKey().z());
 		});
 		return entries;
-	}
-
-	private static byte[] markerPayload(long sequence) {
-		var payload = new ByteArrayOutputStream(Long.BYTES);
-		writeLong(payload, sequence);
-		return payload.toByteArray();
-	}
-
-	private static void writeFrame(ByteArrayOutputStream out, int type, byte[] payload) {
-		out.write(type);
-		writeInt(out, payload.length);
-		out.writeBytes(payload);
 	}
 
 	private static void writeInt(ByteArrayOutputStream out, int value) {

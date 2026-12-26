@@ -149,6 +149,23 @@ class CycleEnvelopeCodecTest {
 	}
 
 	@Test
+	void rejectsZeroHistoriesInAReceivedHeader() {
+		byte[] payload = new Raw().i64(6).i32(0).i32(0).encoded();
+		assertThrows(IllegalArgumentException.class,
+			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_HEADER, payload),
+				Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
+	}
+
+	@Test
+	void rejectsHeaderThatCannotFitTheEnvelopeLimit() {
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of());
+		int headerAndMarker = PREFIX_BYTES + codec.headerFrameBytes(header) + MARKER_BYTES;
+		var limited = new CycleEnvelopeCodec(new Limits(headerAndMarker - 1, 8, 8, 8, 8, 64, 1_000));
+		assertThrows(IllegalArgumentException.class, () -> limited.headerFrameBytes(header));
+		assertThrows(IllegalArgumentException.class, () -> limited.encode(header, Map.<Target, Change>of()));
+	}
+
+	@Test
 	void rejectsHistoryCountBeyondTheFrame() {
 		byte[] payload = new Raw().i64(6).i32(64).i32(0).encoded();
 		assertThrows(IllegalArgumentException.class,
