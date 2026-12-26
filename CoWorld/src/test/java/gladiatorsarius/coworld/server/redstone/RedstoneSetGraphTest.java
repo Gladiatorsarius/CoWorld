@@ -199,6 +199,170 @@ class RedstoneSetGraphTest {
         assertEquals(Status.STALE, graph.component(A).status());
     }
 
+    @Test
+    void previewJoinsOnlyTheAffectedOldComponents() {
+        var graph = square(Coverage.COMPLETE);
+        replace(graph, A, NEXT, Set.of(BC, CD));
+
+        var preview = graph.preview(AB, proposed(AB, NEXT, "test:link"), band(AB, B, FIRST));
+
+        assertEquals(Status.RESOLVED, preview.status());
+        assertEquals(Set.of(resolved(A), resolved(B, C, D)), preview.before());
+        assertEquals(Set.of(resolved(A, B, C, D)), preview.after());
+    }
+
+    @Test
+    void previewSplitsTheOldComponentAtItsOnlyLink() {
+        var graph = square(Coverage.COMPLETE);
+        replace(graph, A, NEXT, Set.of(AB, BC, CD));
+
+        var preview = graph.preview(AB, band(AB, A, NEXT), band(AB, B, FIRST));
+
+        assertEquals(Status.RESOLVED, preview.status());
+        assertEquals(Set.of(resolved(A, B, C, D)), preview.before());
+        assertEquals(Set.of(resolved(A), resolved(B, C, D)), preview.after());
+    }
+
+    @Test
+    void previewRemovalPreservesAnAlternatePath() {
+        var graph = square(Coverage.COMPLETE);
+
+        var preview = graph.preview(AB, band(AB, A, FIRST), band(AB, B, FIRST));
+
+        assertEquals(Status.RESOLVED, preview.status());
+        assertEquals(Set.of(resolved(A, B, C, D)), preview.before());
+        assertEquals(preview.before(), preview.after());
+    }
+
+    @Test
+    void previewLeavesLiveTopologyAndCurrentBandEvidenceUnchanged() {
+        var graph = square(Coverage.COMPLETE);
+        replace(graph, A, NEXT, Set.of(AB, BC, CD));
+        graph.preview(AB, band(AB, A, NEXT), band(AB, B, FIRST));
+
+        var replay = graph.update(AB, null, null);
+
+        assertEquals(Status.RESOLVED, replay.status());
+        assertTrue(replay.connected());
+        assertEquals(resolved(A, B, C, D), graph.component(A));
+    }
+
+    @Test
+    void previewResultComponentSetsAreImmutable() {
+        var graph = square(Coverage.COMPLETE);
+        var preview = graph.preview(AB, band(AB, A, FIRST), band(AB, B, FIRST));
+
+        assertThrows(UnsupportedOperationException.class, () -> preview.before().clear());
+        assertThrows(UnsupportedOperationException.class, () -> preview.after().clear());
+        assertThrows(UnsupportedOperationException.class, () -> preview.after().iterator().next().chunks().clear());
+    }
+
+    @Test
+    void previewRefusesAnOldOwnerEvenWithANewerVersion() {
+        var graph = square(Coverage.COMPLETE);
+        replace(graph, A, NEW_OWNER, Set.of(AB, BC, CD));
+
+        var preview = graph.preview(AB, band(AB, A, NEXT), band(AB, B, FIRST));
+
+        assertRefused(Status.STALE, preview);
+    }
+
+    @Test
+    void previewRefusesANewerUncommittedBaseVersion() {
+        var graph = square(Coverage.COMPLETE);
+
+        var preview = graph.preview(AB, band(AB, A, NEXT), band(AB, B, FIRST));
+
+        assertRefused(Status.STALE, preview);
+    }
+
+    @Test
+    void previewRefusesAStaleFarBorderEvenIfItWouldBeSplitOff() {
+        var graph = square(Coverage.COMPLETE);
+        replace(graph, A, NEXT, Set.of(AB, BC, CD));
+        graph.observe(C, NEXT);
+
+        var preview = graph.preview(AB, band(AB, A, NEXT), band(AB, B, FIRST));
+
+        assertRefused(Status.STALE, preview);
+    }
+
+    @Test
+    void previewRefusesAPairWithMissingSurroundingBorders() {
+        var graph = graph(Coverage.COMPLETE);
+        graph.observe(A, FIRST);
+        graph.observe(B, FIRST);
+        publish(graph, AB, FIRST, FIRST, Set.of());
+
+        var preview = graph.preview(AB, proposed(AB, FIRST, "test:link"), band(AB, B, FIRST));
+
+        assertRefused(Status.MISSING, preview);
+    }
+
+    @Test
+    void previewRefusesMissingProposedEvidenceRatherThanReusingTheCachedSide() {
+        var graph = square(Coverage.COMPLETE);
+
+        var preview = graph.preview(AB, band(AB, A, FIRST), null);
+
+        assertRefused(Status.MISSING, preview);
+    }
+
+    @Test
+    void previewRefusesAnUnsupportedProposedRuleEvenIfTheLivePairWasResolved() {
+        var graph = square(Coverage.COMPLETE);
+
+        var preview = graph.preview(AB, proposed(AB, FIRST, "test:unknown"), band(AB, B, FIRST));
+
+        assertRefused(Status.UNSUPPORTED, preview);
+        assertEquals(resolved(A, B, C, D), graph.component(A));
+    }
+
+    @Test
+    void previewRefusesAConflictingLivePairEvenWithValidProposedBands() {
+        var graph = square(Coverage.COMPLETE);
+        publish(graph, AB, FIRST, FIRST, Set.of());
+
+        var preview = graph.preview(AB, proposed(AB, FIRST, "test:link"), band(AB, B, FIRST));
+
+        assertRefused(Status.UNSUPPORTED, preview);
+    }
+
+    @Test
+    void previewRefusesAPartialRegistry() {
+        var graph = square(Coverage.PARTIAL);
+
+        var preview = graph.preview(AB, proposed(AB, FIRST, "test:link"), band(AB, B, FIRST));
+
+        assertRefused(Status.UNSUPPORTED, preview);
+    }
+
+    @Test
+    void previewRefusesAChangedCornerSharedWithAnotherBorder() {
+        var graph = square(Coverage.COMPLETE);
+        var corner = new Position(A.x() * 16 + 15, 3, A.z() * 16 + 15);
+        var changed = new Summary(DIMENSION, AB, A, FIRST, ID, -64, 320, Map.of(corner, "test:link"));
+
+        var preview = graph.preview(AB, changed, band(AB, B, FIRST));
+
+        assertRefused(Status.UNSUPPORTED, preview);
+    }
+
+    private static RedstoneSetGraph.Component resolved(Chunk... chunks) {
+        return new RedstoneSetGraph.Component(Status.RESOLVED, Set.of(chunks));
+    }
+
+    private static void assertRefused(Status status, RedstoneSetGraph.Preview preview) {
+        assertEquals(status, preview.status());
+        assertTrue(preview.before().isEmpty());
+        assertTrue(preview.after().isEmpty());
+    }
+
+    private static Summary proposed(Boundary boundary, Revision base, String state) {
+        var cell = cross(boundary).getFirst().path().getLast().position();
+        return new Summary(DIMENSION, boundary, boundary.first(), base, ID, -64, 320, Map.of(cell, state));
+    }
+
     private static RedstoneSetGraph graph(Coverage coverage) {
         return new RedstoneSetGraph(new BorderBandIndex(DIMENSION, -64, 320, registry(coverage, bands -> {
             var dependencies = cross(bands.boundary());
