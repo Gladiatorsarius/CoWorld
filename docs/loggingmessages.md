@@ -58,6 +58,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[adapter]` | `manifest entry used kind={} target={}` | A manifest entry was exercised. |
 | `CoWorldCommon` | `[adapter]` | `goal coverage miss goal_class={} entity_type={}` | A goal class had neither certified nor shared coverage. |
 | `CoWorldCommon` | `[adapter]` | `rng routing tick={} routed={} unscoped={}` | Per-tick RNG partition routing counts. |
+| `CoWorldCommon` | `[adapter]` | `native tail capture declined: light publication busy` | A one-shot capture yielded to an active native publication pass without bytes or retry. |
 
 ## Warnings and errors (always shown)
 
@@ -67,3 +68,4 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[config]` | `could not write CoWorld server config {}` | Server default config could not be written. |
 | `CoWorldClient` | `[config]` | `invalid CoWorld client config {}; offloading disabled` | Client config failed closed. |
 | `CoWorldClient` | `[config]` | `could not write CoWorld client config {}` | Client default config could not be written. |
+| `CoWorldCommon` | `[adapter]` | `native tail capture failed in capture or its callback` | A native capture or its result callback threw unexpectedly. |
