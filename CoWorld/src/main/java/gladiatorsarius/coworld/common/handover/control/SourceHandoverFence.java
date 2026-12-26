@@ -43,6 +43,23 @@ public final class SourceHandoverFence {
 		}
 	}
 
+	/** Immutable historical receipt of an accepted caller observation, not proof or authority. */
+	public static final class StoppedReceipt {
+		private final Attempt attempt;
+		private final Map<ChunkPos, Long> lastCompletedTicksAtStop;
+		private final Boundary boundary;
+
+		private StoppedReceipt(Entry entry, Boundary boundary) {
+			this.attempt = entry.attempt;
+			this.lastCompletedTicksAtStop = entry.stopBase;
+			this.boundary = boundary;
+		}
+
+		public Attempt attempt() { return attempt; }
+		public Map<ChunkPos, Long> lastCompletedTicksAtStop() { return lastCompletedTicksAtStop; }
+		public Boundary boundary() { return boundary; }
+	}
+
 	public enum CancelStatus { IGNORED, FENCED_BEFORE_ARM, NEEDS_NATIVE, NATIVE_APPLIED }
 	public record Cancellation(CancelStatus status, Optional<Boundary> boundary) {}
 
@@ -113,15 +130,39 @@ public final class SourceHandoverFence {
 	 */
 	public boolean recordStopped(Attempt attempt, Boundary boundary) {
 		var entry = find(attempt);
+		if (!acceptsStopped(entry, boundary)) return false;
+		recordAcceptedStop(entry, boundary);
+		return true;
+	}
+
+	/**
+	 * Record the observation using the same attempt object registered by the caller. Return a
+	 * receipt only on a fresh acceptance before cancellation. During cancellation a valid stop is
+	 * still recorded for exact resume, but returns no receipt. A returned receipt is historical;
+	 * retaining it does not show that the source is still stopped or has permission to publish.
+	 */
+	public Optional<StoppedReceipt> recordStoppedWithReceipt(Attempt attempt, Boundary boundary) {
+		if (attempt == null || boundary == null) return Optional.empty();
+		var entry = find(attempt);
+		if (entry == null || entry.attempt != attempt || !acceptsStopped(entry, boundary)) return Optional.empty();
+		var receipt = entry.phase == Phase.ARMED ? new StoppedReceipt(entry, boundary) : null;
+		recordAcceptedStop(entry, boundary);
+		return Optional.ofNullable(receipt);
+	}
+
+	private static boolean acceptsStopped(Entry entry, Boundary boundary) {
 		if (entry == null || (entry.phase != Phase.ARMED && entry.phase != Phase.CANCEL_PENDING)
-				|| entry.stopped != null || !attempt.unit().chunks().equals(boundary.chunks().keySet())) return false;
+				|| entry.stopped != null || !entry.attempt.unit().chunks().equals(boundary.chunks().keySet())) return false;
 		for (var member : entry.stopBase.entrySet()) {
 			if (boundary.chunks().get(member.getKey()).completedTick() != member.getValue() + 1) return false;
 		}
+		return true;
+	}
+
+	private static void recordAcceptedStop(Entry entry, Boundary boundary) {
 		entry.stopped = boundary;
 		entry.stopBase = null;
 		if (entry.phase == Phase.ARMED) entry.phase = Phase.STOPPED;
-		return true;
 	}
 
 	/** Fence subsequent stop deliveries; a previous arm requires an explicit native observation. */
