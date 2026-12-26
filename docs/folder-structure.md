@@ -28,6 +28,7 @@ common/
 │   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values
 │   ├── CanonicalReader.java            # bounded format-1 compound decoding to detached NBT
 │   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
+│   ├── ChunkBlockEntityRestore.java    # detached block entities with native re-save validation
 │   ├── ChunkHeightmapRestore.java      # detached native packed heightmaps for the destination height
 │   ├── ChunkLightRestore.java          # detached packed light layers for a destination light engine
 │   ├── ChunkSectionRestore.java        # native sections from staged blocks and exact biome palettes

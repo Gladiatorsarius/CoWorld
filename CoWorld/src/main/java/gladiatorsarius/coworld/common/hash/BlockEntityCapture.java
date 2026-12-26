@@ -56,10 +56,7 @@ public final class BlockEntityCapture {
 				if (data == null) throw new IllegalStateException("missing block entity data");
 				if (isPiston(data)) throw new IllegalStateException("pending piston overlay");
 			} else {
-				data = live.saveWithFullMetadata(registries);
-				if (live instanceof PistonMovingBlockEntity piston) {
-					writePistonOverlay(data, capturePistonState(piston));
-				}
+				data = saveWithOverlay(live, registries);
 			}
 			writeEntry(writer, pos.getX(), pos.getY(), pos.getZ(), data);
 		}
@@ -73,6 +70,16 @@ public final class BlockEntityCapture {
 		writer.putInt("x", x).putInt("y", y).putInt("z", z);
 		CanonicalNbt.put("data", data, writer);
 		writer.end();
+	}
+
+	static CompoundTag savedCanonicalData(BlockEntity entity, HolderLookup.Provider registries) {
+		return normalize(saveWithOverlay(entity, registries));
+	}
+
+	private static CompoundTag saveWithOverlay(BlockEntity entity, HolderLookup.Provider registries) {
+		CompoundTag data = entity.saveWithFullMetadata(registries);
+		if (entity instanceof PistonMovingBlockEntity piston) writePistonOverlay(data, capturePistonState(piston));
+		return data;
 	}
 
 	static CompoundTag normalize(CompoundTag source) {
