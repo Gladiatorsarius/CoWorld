@@ -67,6 +67,12 @@ Consequences:
 
 The method has no production caller. The server-thread, level game time, handling flag and loaded chunk checks guard obvious misuse but do not establish the actual tick-tail call site or authority. The future caller must run synchronously at that boundary, provide the exact entity membership (including cross-chunk groups and player authority) and a live partition store for the same level and boundary, and establish eligibility, including the neighbor-update, tick-container and mod-state rules below. The adapter emits the wire root only; this path does not prove live RNG routing, complete eligibility, multi-chunk atomicity, decoding, restoration or catch-up. There is no tick-path work or new log output before wiring.
 
+### Blocks restore staging
+
+`BlockSnapshotRestore.stage` validates the complete `blocks` list for the destination dimension's supplied build height. It requires the exact five typed fields per row, all positions including air in canonical `(y, z, x)` order, full registered block IDs, and the exact declared properties with their canonical string values. An unknown block never becomes air, and a missing property never becomes a default. A refusal returns no palettes.
+
+The result is privately built native block-state palettes, one per section in bottom-up order. These are only block-state inputs to later construction of native sections with their separately restored biomes. The stage does not mutate a loaded chunk, create a block entity, restore metadata or install a section. The caller holds the decoded input stable and validates the other required sections before any live installation.
+
 ### Block entities: canonical data hygiene
 
 **Verified.** `BlockEntity.saveWithFullMetadata` writes `x`, `y` and `z` from the block entity's world position into its NBT. `LevelChunk.getBlockEntityNbtForSaving` additionally writes `keepPacked=false` for a live block entity and `keepPacked=true` for a pending one. `SerializableChunkData` reads `keepPacked` only to decide whether to keep the NBT pending instead of installing a block entity. `keepPacked` is chunk-storage plumbing, not simulation state.
