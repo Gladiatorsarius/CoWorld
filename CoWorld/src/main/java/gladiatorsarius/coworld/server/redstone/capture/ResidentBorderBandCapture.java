@@ -1,0 +1,109 @@
+package gladiatorsarius.coworld.server.redstone.capture;
+
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
+import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+
+import java.util.HashMap;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.function.Predicate;
+
+/** Reads one completed native chunk's border band without looking up neighbors. */
+public final class ResidentBorderBandCapture {
+	private static final String AIR = "minecraft:air";
+
+	private ResidentBorderBandCapture() {}
+
+	/** Native game time is independent of the caller's owner generation and topology version. */
+	public record Request(String dimension, Boundary boundary, Chunk chunk, Revision revision, Identity rules,
+			long completedGameTime) {
+		public Request {
+			Objects.requireNonNull(dimension);
+			Objects.requireNonNull(boundary);
+			Objects.requireNonNull(chunk);
+			Objects.requireNonNull(revision);
+			Objects.requireNonNull(rules);
+		}
+	}
+
+	/**
+	 * Call synchronously at the real completed native level tail. {@code verifiedTail} must independently
+	 * verify that exact tail and the current owner generation, version and rule identity for this request,
+	 * and that relevant pending mutations cannot change the band during the read. Thread, game-time,
+	 * handling and residency checks do not prove the actual tail, tick progress or ownership themselves.
+	 * The proof and adapter must be read-only. The adapter returns a nonblank token for a known state or
+	 * null for unsupported input. It may use the reserved {@code minecraft:air} token only for native air
+	 * it knows is equivalent to omitted air for this rule identity. No registry coverage is established here.
+	 * Only the target's resident chunk and sections are inspected; no neighbor or world-block lookup occurs.
+	 */
+	public static Optional<Summary> captureAtTickTail(ServerLevel level, LevelChunk target, Request request,
+			Predicate<Request> verifiedTail, Function<BlockState, String> adapter) {
+		if (!matches(level, target, request) || !verifiedTail.test(request)) return Optional.empty();
+		var result = captureBand(request, level.getMinY(), level.getHeight(), target.getSections(), adapter);
+		return result.isPresent() && matches(level, target, request) && verifiedTail.test(request)
+			? result : Optional.empty();
+	}
+
+	private static boolean matches(ServerLevel level, LevelChunk target, Request request) {
+		var server = level.getServer();
+		if (!server.isSameThread() || level.isHandlingTick() || level.isDebug()
+			|| request.completedGameTime() < 0 || level.getGameTime() != request.completedGameTime()
+			|| !request.dimension().equals(level.dimension().identifier().toString())
+			|| server.getLevel(level.dimension()) != level || target.getLevel() != level
+			|| target.getMinY() != level.getMinY() || target.getHeight() != level.getHeight()) {
+			return false;
+		}
+		var position = target.getPos();
+		return position.x() == request.chunk().x() && position.z() == request.chunk().z()
+			&& level.getChunkSource().getChunkNow(position.x(), position.z()) == target;
+	}
+
+	// Native sections are indexed bottom-up. Read their palettes directly: a missing section is not air.
+	static Optional<Summary> captureBand(Request request, int minY, int height, LevelChunkSection[] sections,
+			Function<BlockState, String> adapter) {
+		var boundary = request.boundary();
+		var chunk = request.chunk();
+		boolean first = chunk.equals(boundary.first());
+		if ((!first && !chunk.equals(boundary.second())) || height <= 0 || (height & 15) != 0
+			|| (minY & 15) != 0 || (long) minY + height > Integer.MAX_VALUE || sections.length != height / 16) {
+			return Optional.empty();
+		}
+		boolean xBand = boundary.first().x() != boundary.second().x();
+		int edge = first ? 14 : 0;
+		int minX = xBand ? edge : 0, maxX = xBand ? edge + 2 : 16;
+		int minZ = xBand ? 0 : edge, maxZ = xBand ? 16 : edge + 2;
+		int originX = chunk.x() << 4, originZ = chunk.z() << 4;
+		var states = new HashMap<Position, String>();
+		for (int i = 0; i < sections.length; i++) {
+			var section = sections[i];
+			if (section == null) return Optional.empty();
+			int sectionY = minY + i * 16;
+			for (int y = 0; y < 16; y++) {
+				for (int z = minZ; z < maxZ; z++) {
+					for (int x = minX; x < maxX; x++) {
+						var state = section.getBlockState(x, y, z);
+						if (state == null) return Optional.empty();
+						var token = adapter.apply(state);
+						if (token == null || token.isBlank()) return Optional.empty();
+						if (AIR.equals(token)) {
+							if (!state.isAir()) return Optional.empty();
+						} else {
+							states.put(new Position(originX + x, sectionY + y, originZ + z), token);
+						}
+					}
+				}
+			}
+		}
+		return Optional.of(new Summary(request.dimension(), boundary, chunk, request.revision(), request.rules(),
+			minY, minY + height, states));
+	}
+}
