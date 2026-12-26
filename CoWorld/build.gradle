@@ -107,3 +107,23 @@ pitest {
 	]
 	failWhenNoMutations = true
 }
+
+// Validation ref only. The fixture is not in the production jar.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'coworld_native_rng_validation'
+		enableGameTests = true
+		enableClientGameTests = false
+		eula = true
+	}
+}
+
+tasks.matching { it.name == 'runGameTest' }.configureEach {
+	if (it instanceof org.gradle.process.JavaForkOptions) {
+		def capture = providers.environmentVariable('COWORLD_RNG_PROOF_DIR')
+		if (capture.present) it.systemProperty 'fabric-api.gametest.report-file', "${capture.get()}/report.xml"
+		it.systemProperty 'mixin.debug.export', 'true'
+		it.systemProperty 'mixin.debug.export.filter', 'net.minecraft.server.level.ServerLevel'
+	}
+}

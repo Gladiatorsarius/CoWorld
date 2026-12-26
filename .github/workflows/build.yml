@@ -10,6 +10,7 @@ on:
 
 jobs:
   build:
+    if: github.ref_name != 'test/native-rng-routing-proof'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -51,6 +52,7 @@ jobs:
           retention-days: 14
 
   server-smoke:
+    if: github.ref_name != 'test/native-rng-routing-proof'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -107,6 +109,7 @@ jobs:
           if-no-files-found: ignore
 
   client-start:
+    if: github.ref_name != 'test/native-rng-routing-proof'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -173,6 +176,7 @@ jobs:
           if-no-files-found: ignore
 
   mutation:
+    if: github.ref_name != 'test/native-rng-routing-proof'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -201,3 +205,73 @@ jobs:
           path: CoWorld/build/reports/pitest
           retention-days: 14
           if-no-files-found: ignore
+  native-rng-routing-proof:
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'test/native-rng-routing-proof'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify production source and proof-only changes
+        run: |
+          set -euo pipefail
+          source=5d6a6098f178808ae66b7cfe8d7d36555735dde3
+          git merge-base --is-ancestor "$source" HEAD
+          git diff --exit-code "$source" HEAD -- CoWorld/src/main CoWorld/src/client CoWorld/src/test CoWorld/gradle.properties CoWorld/settings.gradle CoWorld/gradle .github/workflows/release.yml .github/workflows/graphify.yml
+          test -z "$(git diff --name-only "$source" HEAD | grep -v -E '^(graphify-out/(graph\.json|graph\.html|GRAPH_REPORT\.md)|\.github/workflows/build\.yml|CoWorld/build\.gradle|CoWorld/src/gametest/java/gladiatorsarius/coworld/validation/(NativeRngRoutingTest|mixin/(ScheduledBlockInvoker|ScheduledRngLevelFixture))\.java|CoWorld/src/gametest/resources/(fabric\.mod|coworld-native-rng-fixture\.mixins)\.json)$' || true)"
+          test "$(git diff --name-only "$source" HEAD | grep -c -E '^(\.github/workflows/build\.yml|CoWorld/build\.gradle|CoWorld/src/gametest/)')" -eq 7
+          echo "COWORLD_NATIVE_RNG production $source; overlay $(git rev-parse HEAD)"
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: microsoft
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+      - name: Run pinned Minecraft scheduled RNG fixture
+        working-directory: CoWorld
+        run: |
+          set -euo pipefail
+          export COWORLD_RNG_PROOF_DIR="$PWD/build/native-rng-evidence"
+          mkdir -p "$COWORLD_RNG_PROOF_DIR"
+          timeout --kill-after=20s 600s ./gradlew --no-daemon --console=plain clientClasses jar runGameTest 2>&1 | tee "$COWORLD_RNG_PROOF_DIR/game.log"
+          test "$(grep -Fc 'COWORLD_NATIVE_RNG proved isolated vanilla scheduled draws, restored next draws, untouched fallback and fail-closed routes' "$COWORLD_RNG_PROOF_DIR/game.log")" -eq 1
+          export TRANSFORMED_SERVERLEVEL="$(find . -type f -path '*/.mixin.out/class/net/minecraft/server/level/ServerLevel.class' -print -quit)"
+          test -n "$TRANSFORMED_SERVERLEVEL"
+          javap -p -c "$TRANSFORMED_SERVERLEVEL" > "$COWORLD_RNG_PROOF_DIR/serverlevel.javap"
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import re
+          from xml.etree import ElementTree as ET
+          from zipfile import ZipFile
+          paths = list(Path('build/libs').glob('coworld-*.jar'))
+          assert len(paths) == 1, paths
+          with ZipFile(paths[0]) as jar:
+              names = jar.namelist()
+              assert any(n.endswith('/NativeScheduledRandomMixin.class') for n in names)
+              assert not any('validation/' in n or 'fixture.mixins' in n for n in names)
+          cases = ET.parse('build/native-rng-evidence/report.xml').findall('.//testcase')
+          assert cases, 'no native test cases reported'
+          assert any('routesonlyoneauthorizednativescheduledtick' in re.sub(r'[^a-z]', '', case.attrib.get('name', '').lower()) for case in cases)
+          assert not any(case.find('failure') is not None or case.find('error') is not None for case in cases)
+          code = Path('build/native-rng-evidence/serverlevel.javap').read_text()
+          methods = re.split(r'(?m)(?=^  \S.*\);$)', code)
+          tick, = (m for m in methods if m.startswith('  private void tickBlock('))
+          handler, = (m for m in methods if 'coworld$useScheduledRandom(' in m.splitlines()[0])
+          assert 'BlockState.tick:' in tick and 'coworld$useScheduledRandom:' in tick
+          for method in (tick, handler):
+              assert not re.search(r'(?m)^\s*\d+:\s+(?:new|[am]?newarray|multianewarray)\b', method), method
+          print('One successful scheduled RNG fixture; production jar excludes proof classes; transformed native tick and injector allocate no objects or arrays')
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-rng-routing-evidence
+          path: CoWorld/build/native-rng-evidence/
+          retention-days: 7
+          if-no-files-found: warn

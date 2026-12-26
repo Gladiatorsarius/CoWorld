@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "coworld_native_rng_validation",
+  "version": "1.0.0",
+  "environment": "server",
+  "entrypoints": {
+    "fabric-gametest": ["gladiatorsarius.coworld.validation.NativeRngRoutingTest"]
+  },
+  "depends": {
+    "coworld": "*",
+    "fabric-gametest-api-v1": "*"
+  },
+  "mixins": ["coworld-native-rng-fixture.mixins.json"]
+}
