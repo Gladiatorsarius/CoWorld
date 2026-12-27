@@ -5,12 +5,14 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DiodeBlock;
+import net.minecraft.world.level.block.ObserverBlock;
 import net.minecraft.world.level.block.RepeaterBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
@@ -95,6 +97,89 @@ class VanillaDirectedSignalRuleTest {
         assertEquals(NO_MATCH, result);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void observerFeedsRepeaterRearAcrossNegativeXRegardlessOfPower(boolean powered) {
+        var source = observer(Direction.WEST).setValue(ObserverBlock.POWERED, powered);
+
+        var result = across(X, WEST, EAST, source, repeater(Direction.WEST));
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void unpoweredObserverFeedsComparatorRearFromSecondChunkAcrossNegativeZ() {
+        var result = across(Z, NORTH, SOUTH, comparator(Direction.SOUTH), observer(Direction.SOUTH));
+
+        assertEquals(signal(SOUTH, NORTH), result);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Direction.class, names = {"NORTH", "SOUTH"})
+    void unpoweredObserverFeedsEitherComparatorSide(Direction rear) {
+        var result = across(X, WEST, EAST, observer(Direction.WEST), comparator(rear));
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Direction.class, names = {"EAST", "WEST"})
+    void poweredObserverDoesNotFeedEitherRepeaterSide(Direction rear) {
+        var powered = observer(Direction.NORTH).setValue(ObserverBlock.POWERED, true);
+
+        var result = across(Z, NORTH, SOUTH, powered, repeater(rear));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void observerAndRepeaterOutputFacesDoNotReadEachOther() {
+        var result = across(X, WEST, EAST, observer(Direction.WEST), repeater(Direction.EAST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void observerAndComparatorOutputFacesDoNotReadEachOther() {
+        var result = across(Z, NORTH, SOUTH, observer(Direction.NORTH), comparator(Direction.SOUTH));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void diodeOutputTowardAnObserversWatchedFaceIsNotSignalInput() {
+        var result = across(X, WEST, EAST, observer(Direction.EAST), repeater(Direction.EAST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Direction.class, mode = EnumSource.Mode.EXCLUDE, names = "WEST")
+    void poweredObserverNeverEmitsThroughTheWatchedFaceOrAnySide(Direction watched) {
+        var powered = observer(watched).setValue(ObserverBlock.POWERED, true);
+
+        var result = across(X, WEST, EAST, powered, comparator(Direction.WEST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void refusesObserverOutputWithAnUnresolvedReceiver() {
+        var index = index(Map.of(FIRST_STATE, observer(Direction.WEST))::get);
+
+        var result = index.evaluateValidated(summary(X, A, Map.of(WEST, FIRST_STATE)),
+                summary(X, B, Map.of(EAST, SECOND_STATE)));
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void refusesObserverOutputAtAnOccupiedTargetWithoutAReceiverPredicate() {
+        var result = across(X, WEST, EAST, observer(Direction.WEST), Blocks.REDSTONE_LAMP.defaultBlockState());
+
+        assertEquals(REFUSED, result);
+    }
+
     @Test
     void knownAirNeedsNoResolverOrReceiverPredicate() {
         var index = index(token -> {
@@ -171,6 +256,10 @@ class VanillaDirectedSignalRuleTest {
 
     private static Summary summary(Boundary boundary, Chunk side, Map<Position, String> states) {
         return new Summary(DIMENSION, boundary, side, FIRST, ID, -64, 320, states);
+    }
+
+    private static BlockState observer(Direction watched) {
+        return Blocks.OBSERVER.defaultBlockState().setValue(ObserverBlock.FACING, watched);
     }
 
     private static BlockState repeater(Direction rear) {
