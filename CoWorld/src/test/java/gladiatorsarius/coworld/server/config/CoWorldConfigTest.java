@@ -15,6 +15,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CoWorldConfigTest {
 	@TempDir Path configDirectory;
@@ -101,6 +102,34 @@ class CoWorldConfigTest {
 		CoWorldConfig config = CoWorldConfig.load(configDirectory);
 
 		assertEquals(0, config.handoverVerificationTicks());
+	}
+
+	@Test
+	void writesRequireCoworldOffByDefault() throws Exception {
+		CoWorldConfig.load(configDirectory);
+
+		assertEquals("false", readProperties().getProperty("require_coworld"));
+	}
+
+	@Test
+	void defaultsRequireCoworldToOffWhenOmitted() throws Exception {
+		Files.writeString(configFile(), "max_ping=64\n");
+
+		assertFalse(CoWorldConfig.load(configDirectory).requireCoworld());
+	}
+
+	@Test
+	void loadsConfiguredRequireCoworld() throws Exception {
+		Files.writeString(configFile(), "require_coworld=true");
+
+		assertTrue(CoWorldConfig.load(configDirectory).requireCoworld());
+	}
+
+	@Test
+	void rejectsNonBooleanRequireCoworld() throws Exception {
+		Files.writeString(configFile(), "require_coworld=yes");
+
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
 	}
 
 	@Test

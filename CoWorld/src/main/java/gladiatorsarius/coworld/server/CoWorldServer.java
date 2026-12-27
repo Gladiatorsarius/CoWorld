@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -17,6 +18,7 @@ import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
+import gladiatorsarius.coworld.server.handshake.Rejection;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
@@ -65,8 +67,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (handler.state() == HandshakeHandler.State.NORMAL_PLAY) return;
 				handler.tick(tick);
 				sendHandshakeResult(player, null, handler.pollKeepAlive());
-				CoWorldPackets.Decline decline = handler.expiredResult();
-				if (decline != null) sendHandshakeResult(player, null, decline);
+				Object expired = handler.expiredResult();
+				if (expired != null) sendHandshakeResult(player, null, expired);
 			});
 		});
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncCacheStatus.TYPE,
@@ -93,6 +95,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			case null -> { }
 			case CoWorldPackets.Accept accept -> sendAccepted(player, sender, accept, declared);
 			case CoWorldPackets.Decline decline -> sendDeclined(player, sender, decline);
+			case Rejection rejection -> rejectPlayer(player, rejection);
 			case ClientboundKeepAlivePacket keepAlive -> sendPacket(player, sender, keepAlive);
 			default -> throw new IllegalStateException("invalid handshake result");
 		}
@@ -111,6 +114,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static void sendDeclined(ServerPlayer player, PacketSender sender, CoWorldPackets.Decline decline) {
 		CoWorldLog.info("[handshake] declined player={} reason={}", player.getGameProfile().name(), decline.reasonName());
 		sendPayload(player, sender, decline);
+	}
+
+	private static void rejectPlayer(ServerPlayer player, Rejection rejection) {
+		CoWorldLog.info("[handshake] rejected player={} reason={}", player.getGameProfile().name(), rejection.reason());
+		player.connection.disconnect(Component.literal(rejection.message()));
 	}
 
 	private static void sendPacket(ServerPlayer player, PacketSender sender, Packet<?> packet) {

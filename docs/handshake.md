@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Immediately after normal login, negotiate CoWorld over custom packets on the existing Minecraft connection. This requires no separate account or connection. Declining CoWorld means normal play, not a kick, and does not bypass the server's other mod requirements. Accept is followed by the execution-file admission exchange described below; neither Accept nor admission starts ticking, transfers world or player data, or grants chunk ownership.
+Immediately after normal login, negotiate CoWorld over custom packets on the existing Minecraft connection. This requires no separate account or connection. Declining CoWorld means normal play, not a kick, and does not bypass the server's other mod requirements. A server can separately require the client mod with `require_coworld` ([configs](configs.md#admission-and-ownership)); that rule rejects a login that sends no Hello at all and changes no Decline reason. Accept is followed by the execution-file admission exchange described below; neither Accept nor admission starts ticking, transfers world or player data, or grants chunk ownership.
 
 ## Exchange
 
@@ -35,7 +35,15 @@ The handshake only transmits and checks the allowance. The execution-file admiss
 
 `max_ping` is in milliseconds, default 70. The handshake checks only the three keepalive RTTs: a median equal to the cap passes; above it declines offloading. Because vanilla keepalive echoes do not wait for a client or server tick, these RTTs are independent of TPS; a frozen client window can still delay the echo and inflate RTT. V1 does not monitor ping after Accept and has no high-ping threshold or hand-back behavior.
 
-`handshake_hello_timeout_ticks` and `ping_probe_timeout_ticks` both default to 100 real-server ticks, about 5 seconds at 20 TPS. The first starts at login; the second applies separately to each outstanding probe. Missing Hello means normal non-offloading play with no Decline; an expired probe deadline sends `Decline(failed negotiation)`. CoWorld timeout or version failure must not itself crash or kick the player. A connection that ends mid-handshake has changed no chunk ownership.
+`handshake_hello_timeout_ticks` and `ping_probe_timeout_ticks` both default to 100 real-server ticks, about 5 seconds at 20 TPS. The first starts at login; the second applies separately to each outstanding probe. Missing Hello means normal non-offloading play with no Decline, unless `require_coworld` rejects the login (see [required client](#required-client)); an expired probe deadline sends `Decline(failed negotiation)`. CoWorld timeout or version failure must not itself crash or kick the player, with the one exception of the `require_coworld` rejection above. A connection that ends mid-handshake has changed no chunk ownership.
+
+## Required client
+
+`require_coworld` is a server admission rule, off by default ([configs](configs.md#admission-and-ownership)). When a server turns it on, a login that sends no Hello before `handshake_hello_timeout_ticks` expires is disconnected with a message naming the CoWorld mod, instead of continuing as a normal non-offloading client.
+
+The check is the absence of a Hello, not a handshake outcome. A CoWorld client that opts out, fails version or schema validation, or exceeds `max_ping` receives its usual Decline and plays normally, and every Decline reason keeps its meaning. The rule adds no payload, reason code, or protocol version, and a login that ends before the window expires is never rejected.
+
+Because the rule waits for the Hello window, an unmodded player is removed a few seconds after joining rather than at login. Lower `handshake_hello_timeout_ticks` to shorten that wait. In-game verification is manual: a vanilla client is removed once the window closes, a modded client stays.
 
 ## Session state
 

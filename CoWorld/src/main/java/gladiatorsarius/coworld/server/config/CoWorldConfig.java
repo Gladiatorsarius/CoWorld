@@ -12,7 +12,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Properties;
 
-public record CoWorldConfig(boolean offloadEnabled, int maxSubServers, int maxPing,
+public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int maxSubServers, int maxPing,
 							int maxOwnershipRadius, long syncSpeedLimit,
 							int helloTimeoutTicks, int pingProbeTimeoutTicks, String logLevel,
 							int vanillaPlayerHandoverReleaseDistance, int redstoneTakeoverMaxChunks,
@@ -34,7 +34,7 @@ public record CoWorldConfig(boolean offloadEnabled, int maxSubServers, int maxPi
 	}
 
 	public static CoWorldConfig defaults() {
-		return new CoWorldConfig(true, 20, CoWorldDefaults.MAX_PING,
+		return new CoWorldConfig(true, false, 20, CoWorldDefaults.MAX_PING,
 			CoWorldDefaults.MAX_OWNERSHIP_RADIUS, CoWorldDefaults.SYNC_SPEED_LIMIT,
 			CoWorldDefaults.HANDSHAKE_HELLO_TIMEOUT_TICKS, CoWorldDefaults.PING_PROBE_TIMEOUT_TICKS,
 			CoWorldDefaults.LOG_LEVEL,
@@ -65,6 +65,7 @@ public record CoWorldConfig(boolean offloadEnabled, int maxSubServers, int maxPi
 		}
 		try {
 			boolean offloadEnabled = booleanProperty(properties, "offload_enabled", defaults.offloadEnabled());
+			boolean requireCoworld = booleanProperty(properties, "require_coworld", defaults.requireCoworld());
 			int maxSubServers = intProperty(properties, "max_sub_servers", defaults.maxSubServers(), 0, 10_000);
 			int maxPing = intProperty(properties, "max_ping", defaults.maxPing(), 0, 60_000);
 			int maxOwnershipRadius = intProperty(properties, "max_ownership_radius", defaults.maxOwnershipRadius(), 0, 512);
@@ -72,7 +73,7 @@ public record CoWorldConfig(boolean offloadEnabled, int maxSubServers, int maxPi
 			int helloTimeout = intProperty(properties, "handshake_hello_timeout_ticks", defaults.helloTimeoutTicks(), 0, 1_000_000);
 			int pingTimeout = intProperty(properties, "ping_probe_timeout_ticks", defaults.pingProbeTimeoutTicks(), 0, 1_000_000);
 			String logLevel = stringProperty(properties, "log_level", defaults.logLevel());
-			return new CoWorldConfig(offloadEnabled, maxSubServers, maxPing,
+			return new CoWorldConfig(offloadEnabled, requireCoworld, maxSubServers, maxPing,
 				maxOwnershipRadius, syncSpeedLimit, helloTimeout, pingTimeout, logLevel,
 				intProperty(properties, "vanilla_player_handover_release_distance",
 					defaults.vanillaPlayerHandoverReleaseDistance(), 1, Integer.MAX_VALUE),
@@ -102,6 +103,7 @@ public record CoWorldConfig(boolean offloadEnabled, int maxSubServers, int maxPi
 			Files.createDirectories(file.getParent());
 			String text = String.format(Locale.ROOT, """
 				offload_enabled=%s
+				require_coworld=%s
 				max_sub_servers=%d
 				max_ping=%d
 				max_ownership_radius=%d
@@ -120,7 +122,7 @@ public record CoWorldConfig(boolean offloadEnabled, int maxSubServers, int maxPi
 				subserver_tps_window_ticks=%d
 				player_handover_prediction_ticks=%d
 				handover_verification_ticks=%d
-				""", defaults.offloadEnabled(), defaults.maxSubServers(), defaults.maxPing(),
+				""", defaults.offloadEnabled(), defaults.requireCoworld(), defaults.maxSubServers(), defaults.maxPing(),
 				defaults.maxOwnershipRadius(), defaults.syncSpeedLimit(),
 				defaults.helloTimeoutTicks(), defaults.pingProbeTimeoutTicks(), defaults.logLevel(),
 				defaults.vanillaPlayerHandoverReleaseDistance(), defaults.redstoneTakeoverMaxChunks(),
