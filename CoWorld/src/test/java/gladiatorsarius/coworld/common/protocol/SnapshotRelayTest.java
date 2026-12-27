@@ -51,6 +51,51 @@ class SnapshotRelayTest {
 	}
 
 	@Test
+	void aTwoByteSnapshotFrameIsAFrame() {
+		assertTrue(SnapshotRelay.isSnapshotFrame(new byte[] {SnapshotRelay.SNAPSHOT, 0}));
+	}
+
+	@Test
+	void aSnapshotThatExactlyFitsTheLinkIsAccepted() {
+		var snapshot = snapshot(new byte[contentFor(SubServerLink.MAX_FRAME_BYTES - 1)]);
+
+		var frame = SnapshotRelay.frame(snapshot);
+
+		assertEquals(SubServerLink.MAX_FRAME_BYTES, frame.length);
+		assertArrayEquals(snapshot.canonical(), SnapshotRelay.payload(frame).canonical());
+	}
+
+	@Test
+	void aFrameOverTheLinkBoundIsRefusedEvenWhenItsBodyDecodes() {
+		// Exactly one byte over: the body alone is a valid snapshot, so only the frame bound can refuse it.
+		var snapshot = snapshot(new byte[contentFor(SubServerLink.MAX_FRAME_BYTES)]);
+		byte[] body = encode(snapshot);
+		byte[] frame = new byte[body.length + 1];
+		frame[0] = SnapshotRelay.SNAPSHOT;
+		System.arraycopy(body, 0, frame, 1, body.length);
+
+		assertEquals(SubServerLink.MAX_FRAME_BYTES + 1, frame.length);
+		assertTrue(SnapshotRelay.isSnapshotFrame(frame));
+		assertThrows(IllegalArgumentException.class, () -> SnapshotRelay.payload(frame));
+	}
+
+	/** The content length whose encoding is exactly {@code encoded} bytes, measured rather than assumed. */
+	private static int contentFor(int encoded) {
+		int probe = 1_000_000;
+		int overhead = encode(snapshot(new byte[probe])).length - probe;
+		return encoded - overhead;
+	}
+
+	private static byte[] encode(Snapshot snapshot) {
+		var buf = Wire.buffer();
+		Snapshot.CODEC.encode(buf, snapshot);
+		byte[] body = new byte[buf.readableBytes()];
+		buf.getBytes(buf.readerIndex(), body);
+		buf.release();
+		return body;
+	}
+
+	@Test
 	void noSnapshotIsNoFrame() {
 		assertThrows(IllegalArgumentException.class, () -> SnapshotRelay.frame(null));
 	}

@@ -84,6 +84,17 @@ class SnapshotPacketsTest {
 	}
 
 	@Test
+	void acceptsContentExactlyAtTheLimit() {
+		var snapshot = new Snapshot(SESSION, WORLD, 0, 0, 0, 0, 0, new byte[SnapshotPackets.SNAPSHOT_LIMIT]);
+		FriendlyByteBuf buf = Wire.buffer();
+
+		Snapshot.CODEC.encode(buf, snapshot);
+		var decoded = Snapshot.CODEC.decode(buf);
+
+		assertEquals(SnapshotPackets.SNAPSHOT_LIMIT, decoded.canonical().length);
+	}
+
+	@Test
 	void rejectsTrailingBytes() {
 		FriendlyByteBuf buf = Wire.buffer();
 		Snapshot.CODEC.encode(buf, new Snapshot(SESSION, WORLD, 0, 0, 1, 1, 1, new byte[] {1}));
