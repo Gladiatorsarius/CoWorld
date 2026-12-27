@@ -364,6 +364,65 @@ class CompletedCyclesTest {
 		assertEquals(Map.of(other, newScope), cycles.installed());
 	}
 
+	@Test
+	void installedScopeReadsInstalledFrontiersAndPausesNotAnUninstalledCycle() {
+		var frozen = new History("minecraft:the_nether", new UUID(0, 4));
+		var frozenFrontier = new Frontier(3, 45, Map.of(), Set.of(new UUID(0, 5)));
+		var baseline = Map.of(HISTORY, frontier(7, 10, 4, 6), frozen, frozenFrontier);
+		var cycles = new CompletedCycles(SESSION, 5, baseline, Set.of(frozen), NO_ACKNOWLEDGED_INPUTS, 100, 5, 8, 1024);
+		var next = Map.of(HISTORY, frontier(7, 11, 4, 6), frozen, frozenFrontier);
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, new Header(6, next, Set.of(), 8), 101));
+		assertEquals(Admission.BUFFERED, cycles.offerFinalMarker(SESSION, 6));
+
+		var scope = cycles.installedScope(SESSION).orElseThrow();
+
+		assertEquals(5, scope.sequence());
+		assertEquals(baseline, scope.frontiers());
+		assertEquals(Set.of(frozen), scope.paused());
+	}
+
+	@Test
+	void installedScopeRemainsUnchangedAfterReceiverRebases() {
+		var cycles = receiver();
+		var scope = cycles.installedScope(SESSION).orElseThrow();
+		var fence = cycles.beginBaselineFence(2);
+
+		assertTrue(cycles.noteFencedBaselineInstalled(fence, Map.of(HISTORY, frontier(7, 12, 4, 6)),
+			Set.of(HISTORY), NO_ACKNOWLEDGED_INPUTS, 102));
+
+		assertEquals(0, scope.sequence());
+		assertEquals(Map.of(HISTORY, frontier(7, 10, 4, 6)), scope.frontiers());
+		assertTrue(scope.paused().isEmpty());
+		var replacement = cycles.installedScope(SESSION).orElseThrow();
+		assertEquals(2, replacement.sequence());
+		assertEquals(Map.of(HISTORY, frontier(7, 12, 4, 6)), replacement.frontiers());
+		assertEquals(Set.of(HISTORY), replacement.paused());
+	}
+
+	@Test
+	void installedScopeRejectsWrongSession() {
+		assertTrue(receiver().installedScope(OTHER).isEmpty());
+	}
+
+	@Test
+	void installedScopeRejectsEvenADrainedActiveFence() {
+		var cycles = receiver();
+		var fence = cycles.beginBaselineFence(0);
+		assertTrue(cycles.isFenceDrained(fence));
+
+		assertTrue(cycles.installedScope(SESSION).isEmpty());
+	}
+
+	@Test
+	void installedScopeRejectsReceiverThatNeedsASnapshot() {
+		var cycles = receiver();
+		cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 101);
+		cycles.offerFinalMarker(SESSION, 1);
+		assertTrue(cycles.noteInstallFailed(cycles.ready().orElseThrow()));
+
+		assertTrue(cycles.installedScope(SESSION).isEmpty());
+	}
+
 	private static CompletedCycles receiver() {
 		return new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(), NO_ACKNOWLEDGED_INPUTS, 100, 5, 8, 1024);
 	}
