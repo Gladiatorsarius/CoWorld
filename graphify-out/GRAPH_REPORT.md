@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `61d0ca49`
+- Built from commit: `c4a2001b`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -982,7 +982,7 @@ Nodes (7): VanillaPistonMoveRule, Deferral, DeferralOutcome, DEFER, PROCEED, UNR
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `TransferUnit` connect `TransferUnit` to `ConsolidationReadinessTest`, `TopologyChangeDecisionTest`, `list`, `OwnershipLedgerTest`, `Chunk`, `ClaimArbiterTest`, `map`, `Attempt`, `HandBackTrackerTest`, `OwnershipLedger`, `HandoverCoordinatorTest`, `net.minecraft.world.level.ChunkPos`, `HandoverRelayTest`, `org.junit.jupiter.api.Test`, `net.minecraft.network.protocol.common.custom.CustomPacketPayload`, `.fixture`, `ModStateVetoEvidenceTest`, `Snapshot adapter`, `SubServerOwnership`, `ConsolidationScopeProjectionTest`, `Limits`, `SnapshotEnvelopeBatch`, `org.junit.jupiter.api.BeforeAll`, `AdapterManifestTest`, `LedgerBackedArbitrationTest`, `.install`, `ConsolidationSourcePlannerTest`, `VanillaPistonMoveRuleTest`, `ClaimRoundsTest`, `CoWorldServer.java`, `.view`, `Position`, `net.minecraft.core.BlockPos`, `ConsolidationCornerReservationCompositionTest`, `SubServerOwnership.Tickets`, `net.minecraft.network.FriendlyByteBuf`, `LiveClaimFacts`, `SnapshotEntityGraphTest`, `HandBackTrackerTest.java`, `Classified`, `net.minecraft.gametest.framework.GameTestHelper`, `SnapshotEntityGraph`, `Claimant`, `VanillaPistonMoveRule`?**
-  _High betweenness centrality (0.029) - this node is a cross-community bridge._
+  _High betweenness centrality (0.030) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `TransferUnit` (e.g. with `.comparesMembersWithoutInputOrder()` and `.copiesMembershipAtConstruction()`) actually correct?**
   _`TransferUnit` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `BOUND`, `NOT_PAIRED`, `NOT_LIVE` to the rest of the system?**
