@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSnapshotInstall;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
@@ -52,6 +53,8 @@ public final class SubServerSnapshotInstall {
 		REFUSED_NOT_A_PLAIN_CHUNK,
 		/** The chunk differs from the snapshot in more than one block slot, or in something other than one slot. */
 		REFUSED_NOT_ONE_SLOT,
+		/** The one differing slot is a block pair the one-slot restore does not handle. */
+		REFUSED_UNSUPPORTED_PAIR,
 		/** The arguments or the snapshot's own bytes are unusable. */
 		REFUSED_MALFORMED,
 		/** The primitive threw; it installs all of a cycle or none of it, so nothing is installed. */
@@ -141,6 +144,9 @@ public final class SubServerSnapshotInstall {
 				snapshot.generation(), boundary, wanted, limits, entities, partitions);
 			return new Result(Outcome.INSTALLED,
 				new Anchor(position, snapshot.completedTick(), snapshot.version(), snapshot.generation()));
+		} catch (ResidentChunkBlockRestore.UnsupportedBlockPairException unsupported) {
+			return refuse(Outcome.REFUSED_UNSUPPORTED_PAIR, snapshot,
+				"the one-slot restore does not handle this block pair");
 		} catch (RuntimeException failure) {
 			CoWorldLog.debug("[subserver] snapshot install failed chunk={} reason={}",
 				position.x() + "," + position.z(), failure.getMessage());
