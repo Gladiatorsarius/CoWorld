@@ -119,6 +119,21 @@ class ClaimRoundsTest {
      * Tracks A, B and their neighbours and evaluates every boundary inside that set, so the component that holds
      * A is closed: the graph only reports a component resolved once each member's four sides are known.
      */
+    @Test
+    void seedsEveryChunkATrackedBoundaryJoinsOnce() {
+        resolveBothSides();
+
+        var seeds = ClaimRounds.seeds(topology, WORLD);
+
+        // The tracked neighbourhood is four chunks across and three deep, and each is seeded once however many
+        // boundaries it takes part in.
+        assertEquals(12, seeds.size());
+        assertTrue(seeds.contains(new Seed(WORLD, A_POS)));
+        assertTrue(seeds.contains(new Seed(WORLD, new ChunkPos(B.x(), B.z()))));
+        assertTrue(ClaimRounds.seeds(topology, Identifier.withDefaultNamespace("the_nether")).isEmpty(),
+            "an untracked dimension has no seeds");
+    }
+
     private void resolveBothSides() {
         var chunks = new ArrayList<Chunk>();
         for (int x = A.x() - 1; x <= B.x() + 1; x++) {

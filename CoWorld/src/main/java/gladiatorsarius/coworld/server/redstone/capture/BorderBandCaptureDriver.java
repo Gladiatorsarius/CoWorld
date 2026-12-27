@@ -94,6 +94,11 @@ public final class BorderBandCaptureDriver {
         this.capture = Objects.requireNonNull(capture);
     }
 
+    /** The one topology this driver captures into, so the claim path ranks against what was captured. */
+    public BorderTopology topology() {
+        return topology;
+    }
+
     /** Starts tracking a chunk at a fresh revision and queues the boundaries that chunk takes part in. */
     public Revision observe(String dimension, int minY, int height, Chunk chunk) {
         buildHeights.put(dimension, new BuildHeight(minY, height));
