@@ -308,6 +308,54 @@ class CyclePacketsTest {
 	}
 
 	@Test
+	void roundTripsRecordsInTheDefinedOrderAcrossBothTargetKinds() {
+		var lowGroup = new Group(OVERWORLD, new UUID(0L, 1L));
+		var highGroup = new Group(OVERWORLD, new UUID(0L, 2L));
+		var records = new LinkedHashMap<Target, Change>();
+		records.put(EAST, new Change(EAST, 3, 121, 5, new byte[] {2}));
+		records.put(WEST, new Change(WEST, 3, 121, 5, new byte[] {1}));
+		records.put(highGroup, Change.group(highGroup, 3, 121, new byte[] {4}));
+		records.put(lowGroup, Change.group(lowGroup, 3, 121, new byte[] {3}));
+		var frontier = new Frontier(3, 121, Map.of(WEST, new Boundary(6, 2), EAST, new Boundary(1, 0)),
+			Set.of(lowGroup.id(), highGroup.id()));
+		var cycle = new Cycle(8, Map.of(new History(OVERWORLD, HISTORY), frontier), records);
+
+		var decoded = decode(encode(cycle));
+
+		assertEquals(Set.of(WEST, EAST, lowGroup, highGroup), decoded.records().keySet());
+	}
+
+	@Test
+	void rejectsARecordListWithAGroupBeforeAChunk() {
+		FriendlyByteBuf buf = Wire.buffer();
+		buf.writeVarLong(1);
+		buf.writeVarInt(1);
+		buf.writeUtf(OVERWORLD);
+		buf.writeUUID(HISTORY);
+		buf.writeVarLong(0);
+		buf.writeVarLong(1);
+		buf.writeVarInt(1);
+		chunk(buf, WEST);
+		buf.writeVarInt(1);
+		buf.writeUUID(GROUP);
+		buf.writeVarInt(2);
+		groupRecord(buf, GROUP);
+		record(buf, WEST);
+
+		Check.rejects(() -> Cycle.CODEC.decode(buf));
+	}
+
+	private static void groupRecord(FriendlyByteBuf buf, UUID id) {
+		buf.writeByte(1);
+		buf.writeUtf(OVERWORLD);
+		buf.writeUUID(id);
+		buf.writeVarLong(0);
+		buf.writeVarLong(1);
+		buf.writeBoolean(false);
+		buf.writeByteArray(new byte[] {1});
+	}
+
+	@Test
 	void acceptsACountExactlyAtTheBound() {
 		var groups = new java.util.LinkedHashSet<UUID>();
 		for (long index = 0; index < CyclePackets.MAX_GROUPS; index++) {
