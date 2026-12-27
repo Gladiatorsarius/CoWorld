@@ -33,6 +33,15 @@ fabricApi {
 	}
 }
 
+loom {
+	runs {
+		// A game test that captures and installs a whole chunk root decodes more state than the default heap holds.
+		named("gameTest") {
+			vmArg "-Xmx2G"
+		}
+	}
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
