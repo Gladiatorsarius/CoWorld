@@ -27,7 +27,7 @@ import java.util.UUID;
  * One index per cache root, owned by the serialized cache worker. The worker supplies the same
  * allowance used by the other cache writers, seeded with the root's stored bytes.
  */
-final class CacheUseIndex {
+public final class CacheUseIndex {
 	static final String FILE = ".use-index";
 	static final String PENDING = ".use-index.pending";
 	private static final int FORMAT = 0x43575531; // CWU1
@@ -40,7 +40,7 @@ final class CacheUseIndex {
 	private final AtomicMove move;
 	private boolean writeFailed;
 
-	CacheUseIndex(Path root) {
+	public CacheUseIndex(Path root) {
 		this(root, path -> Files.getFileStore(path).getUsableSpace(), Files::move);
 	}
 
@@ -52,7 +52,7 @@ final class CacheUseIndex {
 	}
 
 	/** Only for a caller-verified first setup, never recovery. Use the cache worker's shared allowance. */
-	synchronized void initialize(SyncAllowance allowance) throws IOException, SyncFailure {
+	public synchronized void initialize(SyncAllowance allowance) throws IOException, SyncFailure {
 		// Atomic moves may replace a target on some providers, so serialize the absence
 		// check and first publish even if two in-process callers construct an index.
 		synchronized (INITIALIZATIONS) {
@@ -70,7 +70,7 @@ final class CacheUseIndex {
 	 * Use the cache worker's shared allowance, with the existing index included in committed bytes.
 	 * The caller must not treat an open, use, or release as recorded if this fails.
 	 */
-	synchronized long recordUse(SyncIdentity identity, SyncAllowance allowance) throws IOException, SyncFailure {
+	public synchronized long recordUse(SyncIdentity identity, SyncAllowance allowance) throws IOException, SyncFailure {
 		Objects.requireNonNull(identity);
 		State state = read();
 		if (state.counter() == Long.MAX_VALUE) throw new IOException("cache use counter exhausted");
@@ -111,11 +111,11 @@ final class CacheUseIndex {
 	}
 
 	/** Absent identity in a valid index means never used; an unavailable index never means empty. */
-	synchronized Map<SyncIdentity, Long> readUses() throws IOException {
+	public synchronized Map<SyncIdentity, Long> readUses() throws IOException {
 		return read().uses();
 	}
 
-	Path directory(SyncIdentity identity) {
+	public Path directory(SyncIdentity identity) {
 		return root.resolve(identity.serverId().toString()).resolve(identity.worldId().toString());
 	}
 
