@@ -18,6 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
@@ -67,6 +68,12 @@ public final class BorderBandCaptureDriver {
         }
     }
 
+    /** Whether the other side of a boundary is resident, so a refused capture can be re-marked when it is. */
+    @FunctionalInterface
+    public interface ChunkReadiness {
+        boolean resident(MinecraftServer server, String dimension, Chunk chunk);
+    }
+
     private record Tracked(String dimension, Boundary boundary) {
         private Tracked {
             Objects.requireNonNull(dimension);
@@ -83,12 +90,21 @@ public final class BorderBandCaptureDriver {
     private final LinkedHashSet<Tracked> queue = new LinkedHashSet<>();
     private final Map<String, BuildHeight> buildHeights = new HashMap<>();
     private final Map<Tracked, Status> logged = new HashMap<>();
+    /** Boundaries refused while the other side was not resident, waiting for that one readiness event. */
+    private final Set<Tracked> waiting = new LinkedHashSet<>();
+    private final ChunkReadiness readiness;
 
     public BorderBandCaptureDriver(BorderTopology topology, VanillaRuleRegistry rules) {
         this(topology, rules, BorderBandCaptureDriver::captureResident);
     }
 
     BorderBandCaptureDriver(BorderTopology topology, VanillaRuleRegistry rules, BandCapture capture) {
+        this(topology, rules, capture, BorderBandCaptureDriver::resident);
+    }
+
+    BorderBandCaptureDriver(BorderTopology topology, VanillaRuleRegistry rules, BandCapture capture,
+                            ChunkReadiness readiness) {
+        this.readiness = Objects.requireNonNull(readiness);
         this.topology = Objects.requireNonNull(topology);
         this.rules = Objects.requireNonNull(rules);
         this.capture = Objects.requireNonNull(capture);
@@ -145,6 +161,7 @@ public final class BorderBandCaptureDriver {
      * end event, on the server thread, after the level's own work for this tick.
      */
     public void tick(MinecraftServer server) {
+        retryWaiting(server);
         int budget = CAPTURES_PER_TICK;
         int captured = 0;
         int refused = 0;
@@ -164,6 +181,42 @@ public final class BorderBandCaptureDriver {
     }
 
     private record Outcome(int captured, int refused) {
+    }
+
+    /**
+     * Re-marks a refused boundary once, and only when the side that was missing is now resident. This is not a
+     * retry loop: a boundary enters the waiting set once per refusal and leaves it on that readiness event or
+     * when something else marks it, so a band the rules keep refusing cannot spin.
+     */
+    private void retryWaiting(MinecraftServer server) {
+        if (waiting.isEmpty()) {
+            return;
+        }
+        for (var iterator = waiting.iterator(); iterator.hasNext(); ) {
+            var tracked = iterator.next();
+            if (missingSide(server, tracked) == null) {
+                iterator.remove();
+                queue.add(tracked);
+            }
+        }
+    }
+
+    /** The side of this boundary that is not resident, or null when both are. */
+    private Chunk missingSide(MinecraftServer server, Tracked tracked) {
+        for (var chunk : new Chunk[]{tracked.boundary().first(), tracked.boundary().second()}) {
+            if (!readiness.resident(server, tracked.dimension(), chunk)) {
+                return chunk;
+            }
+        }
+        return null;
+    }
+
+    static boolean resident(MinecraftServer server, String dimension, Chunk chunk) {
+        if (server == null) {
+            return true;
+        }
+        var level = level(server, dimension);
+        return level != null && level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) != null;
     }
 
     private Outcome visit(MinecraftServer server, Tracked tracked, int budget) {
@@ -194,8 +247,12 @@ public final class BorderBandCaptureDriver {
                 refused++;
                 CoWorldLog.debug("[redstone] band capture refused dimension={} boundary={} chunk={}",
                         dimension, boundary, chunk);
+                if (missingSide(server, tracked) != null) {
+                    waiting.add(tracked);
+                }
                 continue;
             }
+            waiting.remove(tracked);
             topology.accept(summary.get());
         }
         var status = topology.status(dimension, boundary);
@@ -205,6 +262,11 @@ public final class BorderBandCaptureDriver {
         return new Outcome(captured, refused);
     }
 
+    /** Whether a requested band is the band the resident capture can actually read. */
+    static boolean bandMatchesLevel(int minY, int height, int levelMinY, int levelHeight) {
+        return minY == levelMinY && height == levelHeight;
+    }
+
     /**
      * The resident capture: the level of that dimension, its resident chunk, and the band with its facts,
      * under a tail proof that re-checks the thread, the game time, the chunk identity and the revision.
@@ -212,6 +274,13 @@ public final class BorderBandCaptureDriver {
     static Optional<Summary> captureResident(MinecraftServer server, Request request, BandTokens tokens) {
         var level = level(server, request.dimension());
         if (level == null) {
+            return Optional.empty();
+        }
+        if (!bandMatchesLevel(request.minY(), request.height(), level.getMinY(), level.getHeight())) {
+            // The resident capture always reads the level's whole column, so a band of another height would
+            // produce a summary the index rejects. Refuse it here rather than publish a summary nobody can use.
+            CoWorldLog.warn("[redstone] band refused dimension={} min_y={} height={} level_min_y={} level_height={}",
+                    request.dimension(), request.minY(), request.height(), level.getMinY(), level.getHeight());
             return Optional.empty();
         }
         var target = level.getChunkSource().getChunkNow(request.chunk().x(), request.chunk().z());
