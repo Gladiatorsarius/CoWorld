@@ -63,13 +63,37 @@ public final class SubServerInputLane {
 	private final InputApplier<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate> applier;
 
 	public SubServerInputLane(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation, WorldEdit edit) {
-		this.chunk = Objects.requireNonNull(chunk, "chunk");
-		this.ownerSession = Objects.requireNonNull(ownerSession, "ownerSession");
+		this(chunk, ownerSession, generation, edit, new InputReplayWindow<>(
+			new InputScope<>(Objects.requireNonNull(chunk, "chunk"),
+				Objects.requireNonNull(ownerSession, "ownerSession"), generation)));
+	}
+
+	/**
+	 * Continue a chunk this lane's predecessor already applied inputs for. The window is rebuilt from the snapshot
+	 * the caller actually installed, at this lane's scope: its watermark is the new floor, and the pending inputs it
+	 * carries above that floor are applied here once. A snapshot whose scope is neither this one nor an earlier
+	 * generation of it is refused, so a lane cannot adopt another chunk's or a later generation's history.
+	 *
+	 * <p>The tick counter starts again at this lane's first completed tick: the tick loop is the caller's, and the
+	 * snapshot says which inputs were applied, not which tick the previous loop had reached.
+	 */
+	public static SubServerInputLane restore(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation,
+			WorldEdit edit, InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate> installed) {
+		Objects.requireNonNull(installed, "installed");
+		var scope = new InputScope<>(Objects.requireNonNull(chunk, "chunk"),
+			Objects.requireNonNull(ownerSession, "ownerSession"), generation);
+		return new SubServerInputLane(chunk, ownerSession, generation, edit,
+			InputReplayWindow.restore(scope, installed));
+	}
+
+	private SubServerInputLane(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation, WorldEdit edit,
+			InputReplayWindow<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate> window) {
+		this.chunk = chunk;
+		this.ownerSession = ownerSession;
 		if (generation < 0) throw new IllegalArgumentException("negative owner generation");
 		this.generation = generation;
 		this.edit = Objects.requireNonNull(edit, "edit");
-		this.applier = new InputApplier<>(new InputReplayWindow<>(
-			new InputScope<>(chunk, ownerSession, generation)));
+		this.applier = new InputApplier<>(window);
 	}
 
 	/**
@@ -116,6 +140,14 @@ public final class SubServerInputLane {
 	public Optional<InputPackets.Watermark> watermark() {
 		return applier.watermark().map(watermark -> new InputPackets.Watermark(wireScope(),
 			watermark.lastAppliedSequence()));
+	}
+
+	/**
+	 * The continuation state to hand on: the applied watermark, the pending inputs above it and the deduplication
+	 * history. Capture it with the world state it describes, and pair it with the watermark the real server commits.
+	 */
+	public InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate> snapshot() {
+		return applier.snapshot();
 	}
 
 	/** Stop applying. The caller then recovers from an installed state instead of reusing this lane. */
