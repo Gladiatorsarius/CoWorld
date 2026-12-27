@@ -21,6 +21,7 @@ import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
 import gladiatorsarius.coworld.server.handshake.Rejection;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
+import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
 import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
@@ -43,6 +44,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static SessionManager sessions;
 	private static ServerSyncCoordinator sync;
 	private static BorderBandCaptureDriver borders;
+	private static OwnershipSpine ownership;
 
 	@Override
 	public void onInitializeServer() {
@@ -54,9 +56,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			BandFactCanary.verify();
 			RedstoneRuleGate.start(server);
 			borders = borderCapture();
+			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
+			if (ownership != null) {
+				CoWorldLog.debug("[ownership] spine ready max_set_chunks={} release_distance={} offer_timeout_ticks={}",
+						config.redstoneTakeoverMaxChunks(), config.vanillaPlayerHandoverReleaseDistance(),
+						config.handoverOfferTimeoutTicks());
+			}
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
 			borders = null;
+			ownership = null;
 			RedstoneRuleGate.stop();
 		});
 		if (SubServerAgent.isSubServerRole()) {
@@ -114,6 +123,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 		});
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			var spine = ownership;
+			if (spine != null) spine.tick(server.getTickCount());
 			var driver = borders;
 			if (driver != null) driver.tick(server);
 		});
