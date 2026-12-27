@@ -10,11 +10,24 @@ import java.util.Optional;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.CancelEvidence;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Cancellation;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.CommitPlan;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Endpoint;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Group;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Id;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.NativeCommit;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Progress;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Reclaim;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Scope;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Source;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Stopped;
+import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Terminal;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 /**
- * Real-server authority for single-source handovers and detached consolidation reservations. Use
+ * Real-server authority for single-source handovers and detached whole-hold consolidation. Use
  * on one serialized server thread, including reads. The caller owns eligibility, exact topology,
  * authenticated sessions, snapshot/delta
  * verification and delivery of stop, abort and commit. This ledger does not run or install state.
@@ -58,11 +71,14 @@ public final class OwnershipLedger {
 	public static final class ConsolidationHold implements Fence {
 		private final TransferUnit unit;
 		private final Map<ChunkPos, HeldMember> members;
+		private final long grantedAt;
 		private ConsolidationReadiness readiness;
+		private ConsolidationAttempts attempts;
 
-		private ConsolidationHold(TransferUnit unit, Map<ChunkPos, HeldMember> members) {
+		private ConsolidationHold(TransferUnit unit, Map<ChunkPos, HeldMember> members, long grantedAt) {
 			this.unit = unit;
 			this.members = Map.copyOf(members);
+			this.grantedAt = grantedAt;
 		}
 
 		TransferUnit unit() {
@@ -174,6 +190,7 @@ public final class OwnershipLedger {
 	private final Map<Long, Attempt> attempts = new LinkedHashMap<>();
 	private final Map<Long, Offer> canceling = new HashMap<>();
 	private final long timeoutTicks;
+	private UUID consolidationIncarnation;
 	private long lastId;
 
 	public OwnershipLedger(long timeoutTicks) {
@@ -262,6 +279,17 @@ public final class OwnershipLedger {
 
 	// Only call from the synchronous, successfully reclassified consolidation path, never from a Plan API.
 	Optional<ConsolidationHold> reserveConsolidation(TransferUnit unit, Map<ChunkPos, Ownership> expected) {
+		return grantConsolidationHold(unit, expected, -1);
+	}
+
+	/** The coordinator passes the grant tick of a newly classified whole unit, not a later attempt tick. */
+	Optional<ConsolidationHold> reserveConsolidation(TransferUnit unit, Map<ChunkPos, Ownership> expected, long now) {
+		if (now < 0) throw new IllegalArgumentException("negative server tick");
+		return grantConsolidationHold(unit, expected, now);
+	}
+
+	private Optional<ConsolidationHold> grantConsolidationHold(TransferUnit unit, Map<ChunkPos, Ownership> expected,
+			long grantedAt) {
 		if (!unit.chunks().equals(expected.keySet())) return Optional.empty();
 		var members = new HashMap<ChunkPos, HeldMember>();
 		for (var entry : expected.entrySet()) {
@@ -271,7 +299,7 @@ public final class OwnershipLedger {
 			if (reserved.containsKey(chunk) || !current.equals(entry.getValue())) return Optional.empty();
 			members.put(entry.getKey(), new HeldMember(current, previous == null ? null : previous.frontier()));
 		}
-		var hold = new ConsolidationHold(unit, members);
+		var hold = new ConsolidationHold(unit, members, grantedAt);
 		for (var position : unit.chunks()) reserved.put(new Chunk(unit.dimension(), position), hold);
 		return Optional.of(hold);
 	}
@@ -295,13 +323,258 @@ public final class OwnershipLedger {
 	}
 
 	boolean retireConsolidation(ConsolidationHold hold) {
-		if (!holdsEveryMember(hold)) return false;
+		if (!holdsEveryMember(hold) || hold.grantedAt >= 0) return false;
+		retireHold(hold);
+		return true;
+	}
+
+	private void retireHold(ConsolidationHold hold) {
 		for (var position : hold.unit.chunks()) reserved.remove(new Chunk(hold.unit.dimension(), position));
+		hold.attempts = null;
 		if (hold.readiness != null) {
 			hold.readiness.retire();
 			hold.readiness = null;
 		}
+	}
+
+	/**
+	 * Bind one group to a live timed hold, using complete already-proven histories on the owner thread.
+	 * The caller independently verifies live source roles, exact history scopes (including local), pause
+	 * status and preparation lineage. An unproven scope is not an empty one. No endpoint work is issued.
+	 */
+	Optional<Group> beginConsolidation(ConsolidationHold hold, Map<Owner, Scope> current, long now) {
+		if (current == null || !holdsEveryMember(hold) || hold.attempts != null || !beforeConsolidationDeadline(hold, now)) {
+			return Optional.empty();
+		}
+		var sources = new HashMap<Owner, Map<ChunkPos, HeldMember>>();
+		long maxGeneration = 0;
+		for (var entry : hold.members.entrySet()) {
+			var member = entry.getValue();
+			sources.computeIfAbsent(member.ownership().owner(), ignored -> new HashMap<>()).put(entry.getKey(), member);
+			maxGeneration = Math.max(maxGeneration, member.ownership().generation());
+		}
+		if (maxGeneration == Long.MAX_VALUE || !hasOfferIdCapacity(sources.size() + 1)
+				|| !sources.keySet().equals(current.keySet())) return Optional.empty();
+		var prepared = hold.readiness == null ? null : hold.readiness.prepared().orElse(null);
+		for (var entry : sources.entrySet()) {
+			var owner = entry.getKey();
+			var ready = prepared == null ? null : prepared.remote().get(owner);
+			if ((owner instanceof SubServer && ready == null) || current.get(owner) == null
+					|| !ConsolidationAttempts.covers(hold.unit.dimension().toString(), entry.getValue(),
+							current.get(owner), ready)) return Optional.empty();
+		}
+
+		if (consolidationIncarnation == null) consolidationIncarnation = UUID.randomUUID();
+		var groupId = new Id(consolidationIncarnation, ++lastId);
+		var attempts = new HashMap<Owner, Source>();
+		for (var entry : sources.entrySet()) {
+			var generations = new HashMap<ChunkPos, Long>();
+			entry.getValue().forEach((pos, member) -> generations.put(pos, member.ownership().generation()));
+			var unit = new TransferUnit(hold.unit.dimension(), generations.keySet());
+			var offer = new Offer(++lastId, unit, entry.getKey(), RealServer.INSTANCE, generations, hold.grantedAt);
+			attempts.put(entry.getKey(), new Source(new Id(consolidationIncarnation, offer.id()), offer,
+					current.get(entry.getKey()).histories()));
+		}
+		var group = new Group(groupId, hold, hold.grantedAt, Map.copyOf(attempts),
+				new Ownership(RealServer.INSTANCE, maxGeneration + 1));
+		hold.attempts = new ConsolidationAttempts(group);
+		return Optional.of(group);
+	}
+
+	/**
+	 * Record possible exposure before the coordinator sends or calls registration. Use its independently
+	 * verified epoch and retain this exact endpoint. This does not open an epoch or register at the source.
+	 */
+	Optional<Endpoint> exposeConsolidationAttempt(Group group, Owner source, long verifiedEpoch, long now) {
+		var attempts = activeConsolidation(group, now);
+		if (attempts == null) return Optional.empty();
+		var progress = attempts.progress.get(source);
+		if (progress == null || progress.endpoint != null) return Optional.empty();
+		var bound = group.sources().get(source);
+		return StopAttemptBinding.bind(bound.offer(), verifiedEpoch).map(binding -> {
+			progress.endpoint = new Endpoint(group, bound, binding);
+			return progress.endpoint;
+		});
+	}
+
+	/** Record a verified registration report for this exact endpoint and authenticated source role. */
+	boolean recordConsolidationRegistration(Endpoint endpoint, Owner reporter, long now) {
+		var attempts = endpoint == null ? null : activeConsolidation(endpoint.group(), now);
+		var progress = exactConsolidationEndpoint(attempts, endpoint);
+		if (progress == null || !endpoint.source().offer().source().equals(reporter)) return false;
+		progress.registered = true;
 		return true;
+	}
+
+	/**
+	 * Take the whole group's stop requests once, after every source has reported its exact registration.
+	 * Eligibility includes a synchronous recheck of topology and live, not-already-paused source histories.
+	 * Success allows dispatch only; it does not attest a source stop.
+	 */
+	Optional<List<Endpoint>> requestConsolidationStops(Group group, boolean eligible, long now) {
+		var attempts = activeConsolidation(group, now);
+		if (!eligible || attempts == null || attempts.stopsRequested
+				|| attempts.progress.values().stream().anyMatch(progress -> !progress.registered)) return Optional.empty();
+		attempts.stopsRequested = true;
+		return Optional.of(attempts.progress.values().stream().map(progress -> progress.endpoint).toList());
+	}
+
+	/**
+	 * Record only a verified native stop bound to this registered endpoint and authenticated source.
+	 * After expiry or during abort, an observed stop can still establish the exact resume boundary;
+	 * no late evidence can authorize installation or commitment.
+	 */
+	boolean recordConsolidationStopped(Endpoint endpoint, Owner reporter, FinalState stopped, long now) {
+		var attempts = endpoint == null ? null : findConsolidation(endpoint.group());
+		var progress = exactConsolidationEndpoint(attempts, endpoint);
+		if (progress == null || !attempts.stopsRequested || progress.terminal != null || stopped == null
+				|| !endpoint.source().offer().source().equals(reporter) || now < attempts.group.grantedAt()) return false;
+		if (progress.stopped != null) return progress.stopped.state().equals(stopped);
+		var verified = ConsolidationAttempts.checkedStop(endpoint.source(), stopped);
+		if (verified.isEmpty()) return false;
+		progress.stopped = verified.get();
+		return true;
+	}
+
+	/** The local destination attests actual installation of this exact stopped state and its input bookkeeping. */
+	boolean recordConsolidationInstalled(Endpoint endpoint, FinalState installed, long now) {
+		var attempts = endpoint == null ? null : activeConsolidation(endpoint.group(), now);
+		var progress = exactConsolidationEndpoint(attempts, endpoint);
+		if (progress == null || progress.stopped == null || !progress.stopped.state().equals(installed)) return false;
+		progress.installed = true;
+		return true;
+	}
+
+	/**
+	 * Preflight the entire ledger publication just before the native commit, in the same uninterrupted
+	 * serialized owner-thread turn. A plan is not a native commit or permission to resume simulation.
+	 */
+	Optional<CommitPlan> prepareConsolidationCommit(Group group, long now) {
+		var attempts = activeConsolidation(group, now);
+		if (attempts == null || attempts.progress.values().stream()
+				.anyMatch(progress -> progress.stopped == null || !progress.installed)) return Optional.empty();
+		if (attempts.plan != null && attempts.plan.serverTick() == now) return Optional.of(attempts.plan);
+		var installed = new HashMap<Owner, Stopped>();
+		attempts.progress.forEach((owner, progress) -> installed.put(owner, progress.stopped));
+		attempts.plan = new CommitPlan(group, now, Map.copyOf(installed));
+		return Optional.of(attempts.plan);
+	}
+
+	/** Publish only after the trusted native path attests the whole, exact prepared commit in this turn. */
+	boolean commitConsolidation(Group group, NativeCommit verified, long now) {
+		var attempts = activeConsolidation(group, now);
+		if (attempts == null || attempts.plan == null || verified == null || attempts.plan != verified.plan()
+				|| attempts.plan.serverTick() != now) return false;
+		attempts.plan.installed().values().forEach(stopped -> publish(group.hold(), group.destination(),
+				stopped.state().boundary()));
+		retireHold(group.hold());
+		return true;
+	}
+
+	/** Expiry and a requested abort use the same per-endpoint cancellation path. No time alone releases an exposure. */
+	Optional<List<Cancellation>> expireConsolidation(ConsolidationHold hold, long now) {
+		if (!holdsEveryMember(hold) || hold.grantedAt < 0 || now < hold.grantedAt
+				|| beforeConsolidationDeadline(hold, now)) return Optional.empty();
+		return abortConsolidation(hold);
+	}
+
+	/**
+	 * Take the cancellation work once. Retain the returned actions for retry; each exposed endpoint
+	 * must apply the ordinary exact-attempt cancel (including a registration whose reply never arrived).
+	 * Dispatch using the original endpoint binding, not by looking up a live ordinary ledger offer.
+	 */
+	Optional<List<Cancellation>> abortConsolidation(ConsolidationHold hold) {
+		if (!holdsEveryMember(hold) || hold.grantedAt < 0) return Optional.empty();
+		var attempts = hold.attempts;
+		if (attempts == null) {
+			retireHold(hold);
+			return Optional.of(List.of());
+		}
+		if (attempts.aborting) return Optional.empty();
+		attempts.aborting = true;
+		attempts.plan = null;
+		var cancellations = attempts.progress.values().stream()
+				.filter(progress -> progress.endpoint != null)
+				.map(progress -> new Cancellation(progress.endpoint, new Abort(progress.endpoint.source().offer(), true,
+						Optional.ofNullable(progress.stopped).map(Stopped::state))))
+				.toList();
+		finishConsolidationAbort(attempts);
+		return Optional.of(cancellations);
+	}
+
+	/** Only an endpoint-verified terminal observation counts, never a bare/unknown acknowledgement. */
+	boolean recordConsolidationCanceled(Endpoint endpoint, Owner reporter, CancelEvidence evidence) {
+		var attempts = endpoint == null ? null : findConsolidation(endpoint.group());
+		var progress = exactConsolidationEndpoint(attempts, endpoint);
+		if (progress == null || !attempts.aborting || progress.terminal != null || evidence == null
+				|| !endpoint.source().offer().source().equals(reporter)) return false;
+		boolean terminal = switch (evidence) {
+			case CancelEvidence.Suppressed ignored -> progress.stopped == null;
+			case CancelEvidence.Disarmed ignored -> attempts.stopsRequested && progress.stopped == null;
+			case CancelEvidence.Resumed resumed -> progress.stopped != null
+					&& progress.stopped.state().equals(resumed.from());
+		};
+		if (!terminal) return false;
+		progress.terminal = Terminal.CANCELED;
+		finishConsolidationAbort(attempts);
+		return true;
+	}
+
+	/**
+	 * Mirror completed, separately authorized native disconnect reclaim for exactly this remote attempt.
+	 * The recovery path must prove the current authoritative frontier, old generation revocation and
+	 * fencing of pending native work. This is not cancellation evidence or a partial whole-hold commit.
+	 */
+	boolean recordCompletedConsolidationReclaim(Reclaim verified) {
+		if (verified == null || verified.endpoint() == null) return false;
+		var endpoint = verified.endpoint();
+		var attempts = findConsolidation(endpoint.group());
+		var progress = exactConsolidationEndpoint(attempts, endpoint);
+		if (progress == null || !attempts.aborting || progress.terminal != null
+				|| !(endpoint.source().offer().source() instanceof SubServer)
+				|| !ConsolidationAttempts.newerReclaim(endpoint.source(), verified.ownership(), verified.installed(),
+						progress.installed ? progress.stopped : null)) {
+			return false;
+		}
+		publish(endpoint.group().hold(), verified.ownership(), verified.installed());
+		progress.terminal = Terminal.RECLAIMED;
+		finishConsolidationAbort(attempts);
+		return true;
+	}
+
+	private void finishConsolidationAbort(ConsolidationAttempts attempts) {
+		if (attempts.progress.values().stream()
+				.noneMatch(progress -> progress.endpoint != null && progress.terminal == null)) {
+			retireHold(attempts.group.hold());
+		}
+	}
+
+	private void publish(ConsolidationHold hold, Ownership ownership, Boundary boundary) {
+		boundary.chunks().forEach((pos, frontier) -> committed.put(new Chunk(hold.unit.dimension(), pos),
+				new Committed(ownership, frontier)));
+	}
+
+	private ConsolidationAttempts findConsolidation(Group group) {
+		if (group == null || group.hold() == null) return null;
+		var attempts = group.hold().attempts;
+		// A canonical group is reachable from its hold only until retirement, on this exact ledger.
+		return attempts != null && attempts.group == group && group.id().incarnation() == consolidationIncarnation
+				? attempts : null;
+	}
+
+	private ConsolidationAttempts activeConsolidation(Group group, long now) {
+		var attempts = findConsolidation(group);
+		return attempts != null && !attempts.aborting && beforeConsolidationDeadline(group.hold(), now) ? attempts : null;
+	}
+
+	private boolean beforeConsolidationDeadline(ConsolidationHold hold, long now) {
+		return hold.grantedAt >= 0 && now >= hold.grantedAt && now - hold.grantedAt < timeoutTicks;
+	}
+
+	private static Progress exactConsolidationEndpoint(ConsolidationAttempts attempts, Endpoint endpoint) {
+		if (attempts == null || endpoint.source() == null || endpoint.source().offer() == null) return null;
+		var progress = attempts.progress.get(endpoint.source().offer().source());
+		return progress != null && progress.endpoint == endpoint ? progress : null;
 	}
 
 	private boolean holdsEveryMember(ConsolidationHold hold) {
