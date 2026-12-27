@@ -25,7 +25,8 @@ public final class SnapshotRelay {
 		try {
 			Snapshot.CODEC.encode(body, snapshot);
 			int length = body.readableBytes();
-			if (length + 1 > SubServerLink.MAX_FRAME_BYTES) {
+			// The frame is the tag plus the body, so the body has to leave room for that one byte.
+			if (length >= SubServerLink.MAX_FRAME_BYTES) {
 				throw new IllegalArgumentException("snapshot does not fit a link frame");
 			}
 			byte[] frame = new byte[length + 1];
