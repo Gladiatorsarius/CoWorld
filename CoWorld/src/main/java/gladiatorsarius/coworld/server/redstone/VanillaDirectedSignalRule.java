@@ -3,7 +3,9 @@ package gladiatorsarius.coworld.server.redstone;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DiodeBlock;
+import net.minecraft.world.level.block.ObserverBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -15,7 +17,7 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 
 /**
- * Partial Minecraft 26.3 rule for direct repeater/comparator output into diode rear or side inputs.
+ * Partial Minecraft 26.3 rule for direct repeater, comparator and observer output into diode inputs.
  * No matches does not establish that the boundary is disconnected.
  */
 public final class VanillaDirectedSignalRule implements Rule {
@@ -47,19 +49,24 @@ public final class VanillaDirectedSignalRule implements Rule {
             if ((axis & 15) != column) continue;
 
             var source = resolve(bands, cell.getValue());
-            // DiodeBlock.getSignal compares FACING to the lookup direction (receiver to source).
+            boolean diodeSource = isVanillaDiode(source);
+            if (!diodeSource && !source.is(Blocks.OBSERVER)) continue;
+            // Both getSignal methods compare facing to the lookup direction (receiver to source).
             // This is potential power, so current POWERED, LOCKED and comparator output do not gate it.
-            if (!isVanillaDiode(source) || rear(bands, source) != towardSource) continue;
+            var outputLookup = diodeSource ? DiodeBlock.FACING : ObserverBlock.FACING;
+            if (facing(bands, source, outputLookup) != towardSource) continue;
 
             // Paired seam columns are face adjacent and within the representable chunk range.
             var to = new Position(from.x() + across.getStepX(), from.y(), from.z() + across.getStepZ());
             var receiver = resolve(bands, bands.stateAt(to));
             if (receiver.is(Blocks.AIR) || receiver.is(Blocks.CAVE_AIR) || receiver.is(Blocks.VOID_AIR)) continue;
+            // Observers watch block changes, not signal input. Their UPDATE rules are separate.
+            if (receiver.is(Blocks.OBSERVER)) continue;
             if (!isVanillaDiode(receiver)) throw bands.unsupported();
 
-            // Vanilla reads rear plus both sides. Repeater sides require a diode; comparator sides
-            // accept a diode's direct signal too. Neither reads a direct signal through its front.
-            if (rear(bands, receiver) != across) {
+            // Both read the rear. Only comparators read an observer's direct signal from the side.
+            var rear = facing(bands, receiver, DiodeBlock.FACING);
+            if (rear == towardSource || (rear != across && (diodeSource || receiver.is(Blocks.COMPARATOR)))) {
                 edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(from), Node.block(to))));
             }
         }
@@ -76,8 +83,8 @@ public final class VanillaDirectedSignalRule implements Rule {
         return state.is(Blocks.REPEATER) || state.is(Blocks.COMPARATOR);
     }
 
-    private static Direction rear(Bands bands, BlockState state) {
-        if (!state.hasProperty(DiodeBlock.FACING)) throw bands.unsupported();
-        return state.getValue(DiodeBlock.FACING);
+    private static Direction facing(Bands bands, BlockState state, EnumProperty<Direction> property) {
+        if (!state.hasProperty(property)) throw bands.unsupported();
+        return state.getValue(property);
     }
 }
