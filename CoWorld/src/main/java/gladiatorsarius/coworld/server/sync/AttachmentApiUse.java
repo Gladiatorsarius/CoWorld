@@ -25,7 +25,9 @@ import java.util.zip.ZipFile;
  * guard against ordinary use, not a proof.
  */
 public final class AttachmentApiUse {
-    private static final String API_MODULE = "fabric-data-attachment-api";
+    private static final String API_MODULE = "fabric-data-attachment-api-v1";
+    private static final String API_REGISTRY_CLASS =
+        "net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry.class";
 
     private static final String[] API = {
         "net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry",
@@ -52,11 +54,12 @@ public final class AttachmentApiUse {
                 continue;
             }
             if (entry.getName().endsWith(".jar")) {
-                if (entry.getName().contains(API_MODULE)) {
-                    continue;
-                }
                 try (InputStream stream = zip.getInputStream(entry)) {
-                    if (usesApi(stream.readAllBytes())) {
+                    var nested = stream.readAllBytes();
+                    if (isAttachmentApiModule(nested)) {
+                        continue;
+                    }
+                    if (usesApi(nested)) {
                         return true;
                     }
                 }
@@ -74,25 +77,63 @@ public final class AttachmentApiUse {
         return false;
     }
 
+    /**
+     * Whether this nested jar is the attachment API module itself, decided by what it is rather than by what it is
+     * called: its own module descriptor must name that module and it must carry the API's registry class. A jar
+     * with a matching file name and no descriptor is somebody else's code and is read like any other.
+     */
+    private static boolean isAttachmentApiModule(byte[] nestedJar) {
+        var file = writeTemp(nestedJar);
+        if (file == null) {
+            return false;
+        }
+        try (ZipFile zip = new ZipFile(file.toFile())) {
+            ZipEntry descriptor = zip.getEntry("fabric.mod.json");
+            ZipEntry registry = zip.getEntry(API_REGISTRY_CLASS);
+            if (descriptor == null || registry == null) {
+                return false;
+            }
+            try (InputStream stream = zip.getInputStream(descriptor)) {
+                var json = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+                return json.contains("\"id\"") && json.contains(API_MODULE);
+            }
+        } catch (IOException | RuntimeException unreadable) {
+            return false;
+        } finally {
+            deleteQuietly(file);
+        }
+    }
+
     /** A nested jar is read the same way, through a temporary file, because a zip cannot be opened in memory here. */
     private static boolean usesApi(byte[] nestedJar) {
-        Path file = null;
-        try {
-            file = Files.createTempFile("coworld-nested", ".jar");
-            Files.write(file, nestedJar);
-            try (ZipFile zip = new ZipFile(file.toFile())) {
-                return scan(zip);
-            }
+        var file = writeTemp(nestedJar);
+        if (file == null) {
+            return true;
+        }
+        try (ZipFile zip = new ZipFile(file.toFile())) {
+            return scan(zip);
         } catch (IOException | RuntimeException unreadable) {
             return true;
         } finally {
-            if (file != null) {
-                try {
-                    Files.deleteIfExists(file);
-                } catch (IOException ignored) {
-                    // A leftover temporary file is not a reason to change the verdict.
-                }
-            }
+            deleteQuietly(file);
+        }
+    }
+
+    private static Path writeTemp(byte[] nestedJar) {
+        try {
+            var file = Files.createTempFile("coworld-nested", ".jar");
+            Files.write(file, nestedJar);
+            return file;
+        } catch (IOException unwritable) {
+            return null;
+        }
+    }
+
+    private static void deleteQuietly(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException ignored) {
+            // A leftover temporary file is not a reason to change the verdict.
         }
     }
 
