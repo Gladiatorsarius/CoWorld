@@ -119,7 +119,11 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `inbound frame bytes={}` | One frame arrived on the client's link to the child. |
 | `CoWorldServer` | `[subserver]` | `role started radius_cap={}` | The child took the sub-server role with this ownership radius cap. |
 | `CoWorldServer` | `[subserver]` | `link listening port={}` | The loopback link socket is bound and announced. |
-| `CoWorldServer` | `[subserver]` | `inbound frame bytes={}` | One frame arrived on the link. |
+| `CoWorldServer` | `[subserver]` | `frame dropped bytes={} reason={}` | A frame the client relayed did not decode as a handover message; it is dropped and the link stays up. |
+| `CoWorldServer` | `[subserver]` | `stop attempt={} unit={}` | The real server asked this child to stop this unit for an attempt; the unit is remembered for its commit and nothing is loaded yet. |
+| `CoWorldServer` | `[subserver]` | `commit attempt={} generation={} owned={}` | The real server committed an attempt this child was stopped for; the unit is owned at that generation and its chunks are retained, or handed back if the commit names the real server. |
+| `CoWorldServer` | `[subserver]` | `abort attempt={}` | The attempt ended without a commit; the child owns nothing from it. |
+| `CoWorldServer` | `[subserver]` | `handover step ignored kind={}` | A handover message this child has no use for arrived; it changed nothing. |
 
 ## Warnings and errors (always shown)
 

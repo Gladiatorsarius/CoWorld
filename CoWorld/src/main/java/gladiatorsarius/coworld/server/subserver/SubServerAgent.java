@@ -13,7 +13,10 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import gladiatorsarius.coworld.common.handover.HandoverRelay;
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
+import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.common.protocol.SubServerLink.LinkException;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
@@ -22,6 +25,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 
@@ -44,6 +48,22 @@ public final class SubServerAgent {
 	private static volatile SubServerAgent instance;
 
 	private final CoWorldConfig config;
+	/** What this child owns, taken from the commits the real server sends it. */
+	private final SubServerOwnership ownership = new SubServerOwnership(new SubServerOwnership.Tickets() {
+		@Override
+		public void retain(TransferUnit unit) {
+			for (ChunkPos chunk : unit.chunks()) {
+				retainChunk(unit.dimension().toString(), chunk.x(), chunk.z());
+			}
+		}
+
+		@Override
+		public void release(TransferUnit unit) {
+			for (ChunkPos chunk : unit.chunks()) {
+				releaseChunk(unit.dimension().toString(), chunk.x(), chunk.z());
+			}
+		}
+	});
 	private final Map<String, OwnedChunkTickets> owned = new ConcurrentHashMap<>();
 	private volatile MinecraftServer server;
 	private volatile Socket link;
@@ -224,7 +244,7 @@ public final class SubServerAgent {
 			InputStream in = accepted.getInputStream();
 			byte[] frame;
 			while ((frame = SubServerLink.readFrame(in)) != null) {
-				CoWorldLog.debug("[subserver] inbound frame bytes={}", frame.length);
+				receive(frame);
 			}
 			halt("client closed the link");
 		} catch (LinkException exception) {
@@ -234,6 +254,42 @@ public final class SubServerAgent {
 		}
 	}
 
+
+	/**
+	 * One frame the client relayed. A handover step is applied to what this child owns; a frame that does not decode
+	 * as a handover message is dropped with a line rather than taking the link down, because the child cannot tell a
+	 * damaged frame from one it does not know yet.
+	 */
+	private void receive(byte[] frame) {
+		CustomPacketPayload payload;
+		try {
+			payload = HandoverRelay.payload(frame);
+		} catch (RuntimeException undecodable) {
+			CoWorldLog.debug("[subserver] frame dropped bytes={} reason={}", frame.length, undecodable.getMessage());
+			return;
+		}
+		switch (payload) {
+			case HandoverPackets.Stop stop -> {
+				ownership.stopped(stop.attemptId(), stop.unit());
+				CoWorldLog.debug("[subserver] stop attempt={} unit={}", stop.attemptId(), stop.unit());
+			}
+			case HandoverPackets.Commit commit -> {
+				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
+				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
+					commit.attemptId(), commit.generation(), ownership.units().size());
+			}
+			case HandoverPackets.Abort abort -> {
+				ownership.aborted(abort.attemptId());
+				CoWorldLog.debug("[subserver] abort attempt={}", abort.attemptId());
+			}
+			default -> CoWorldLog.debug("[subserver] handover step ignored kind={}", payload.type().id());
+		}
+	}
+
+	/** The units this child currently owns, as the real server committed them. */
+	public SubServerOwnership ownership() {
+		return ownership;
+	}
 
 	private void rejectPlayers() {
 		ServerPlayConnectionEvents.JOIN.register((listener, sender, current) -> {
