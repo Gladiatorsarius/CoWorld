@@ -73,7 +73,7 @@ public final class ClaimRoundGameTest {
 				+ " seed=" + fixture.dimensionId());
 		helper.assertTrue(offers.orElseThrow().size() == 1,
 			"the caught-up claimant must win one offer, got " + offers.orElseThrow().size());
-			var unit = offers.orElseThrow().getFirst().unit();
+			var unit = offers.orElseThrow().getFirst().offer().unit();
 			// The unit is the whole component, which can reach past the two chunks the border joins.
 			helper.assertTrue(unit.chunks().contains(new ChunkPos(fixture.west().x(), fixture.west().z()))
 					&& unit.chunks().contains(new ChunkPos(fixture.east().x(), fixture.east().z())),
