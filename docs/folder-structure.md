@@ -194,6 +194,7 @@ server/
 │   ├── VanillaObserverRule.java        # partial vanilla observer watched-face update rule
 │   ├── VanillaObserverRearNotificationRule.java # partial vanilla observer rear update paths
 │   ├── VanillaDirectedSignalRule.java  # partial vanilla signal edges into diode inputs (incl. dust rear, comparator side); other receivers unresolved
+│   ├── VanillaQuasiConnectivityRule.java # partial vanilla QC node above piston/sticky piston/dispenser/dropper, its eligible reads and separate notifications
 │   ├── RedstoneSetGraph.java           # connected components, set membership, size cap
 │   ├── TopologyChangeDecision.java     # read-only consolidation classification for one proposed boundary
 │   ├── ConsolidationSourcePlanner.java # groups consolidation members by committed source role
