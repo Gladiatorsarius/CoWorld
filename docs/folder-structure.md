@@ -15,6 +15,7 @@ common/
 │   ├── CoWorldPackets.java             # handshake payloads and the shared cache declaration types
 │   ├── HandoverPackets.java            # offer, readiness, stop, final marker, installation, commit and abort payloads
 │   ├── InputPackets.java               # sequenced input delivery and the owner's applied watermark
+│   ├── InputRelay.java                 # link frames for one delivery and one applied watermark
 │   ├── RedstonePackets.java            # one captured border-band side as a bounded payload
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
 ├── simdistance/                        # coremodel.md simulation-distance update
@@ -189,6 +190,7 @@ server/
 │   ├── SubServerAgent.java             # role switch, loopback link, login rejection, failure report
 │   ├── OwnedChunkTickets.java          # owned chunk set per dimension as forced tickets, no player needed
 │   ├── SubServerChunkVersions.java     # version and completed tick of every chunk this child owns
+│   ├── SubServerInputChannel.java      # the child's input lanes: a delivery frame in, watermarks out
 │   ├── SubServerInputLane.java         # one owned chunk's outside inputs, from the wire to the world edit
 │   ├── SubServerOwnership.java         # this child's committed units, sessions, generations and attempts
 │   └── SubServerSnapshotInstall.java   # refuses or installs one chunk snapshot at a paused tail

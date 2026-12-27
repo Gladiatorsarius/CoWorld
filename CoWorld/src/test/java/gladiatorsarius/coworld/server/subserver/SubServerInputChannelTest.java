@@ -1,0 +1,230 @@
+package gladiatorsarius.coworld.server.subserver;
+
+import gladiatorsarius.coworld.common.protocol.InputPackets;
+import gladiatorsarius.coworld.common.protocol.InputRelay;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import io.netty.buffer.Unpooled;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import static gladiatorsarius.coworld.server.subserver.SubServerInputChannel.Routed;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SubServerInputChannelTest {
+	private static final Identifier DIMENSION = Identifier.fromNamespaceAndPath("minecraft", "overworld");
+	private static final ChunkHashComparer.ChunkKey CHUNK =
+		new ChunkHashComparer.ChunkKey(DIMENSION, new ChunkPos(1, 1));
+	private static final ChunkHashComparer.ChunkKey SECOND =
+		new ChunkHashComparer.ChunkKey(DIMENSION, new ChunkPos(2, 1));
+	private static final ChunkHashComparer.ChunkKey UNOWNED =
+		new ChunkHashComparer.ChunkKey(DIMENSION, new ChunkPos(3, 1));
+	private static final UUID OWNER = new UUID(0L, 71L);
+	private static final UUID OTHER_OWNER = new UUID(0L, 72L);
+	private static final long GENERATION = 5L;
+	private static final UUID CAUSE = new UUID(0L, 81L);
+	private static final InputPackets.BlockUpdate UPDATE =
+		new InputPackets.BlockUpdate(1, 64, 1, "minecraft:stone");
+
+	/** A child that owns {@link #CHUNK} and {@link #SECOND} at one session and generation, and nothing else. */
+	private static final class Owned implements SubServerInputChannel.Lanes {
+		private final List<InputPackets.BlockUpdate> applied = new ArrayList<>();
+		private final Map<ChunkHashComparer.ChunkKey, SubServerInputLane> lanes = new HashMap<>();
+		private final boolean refuseEverything;
+
+		private Owned(boolean refuseEverything) {
+			this.refuseEverything = refuseEverything;
+		}
+
+		@Override
+		public Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, UUID ownerSession,
+				long generation) {
+			if (refuseEverything) return Optional.empty();
+			if (!OWNER.equals(ownerSession) || generation != GENERATION) return Optional.empty();
+			if (!chunk.equals(CHUNK) && !chunk.equals(SECOND)) return Optional.empty();
+			return Optional.of(lanes.computeIfAbsent(chunk, key ->
+				new SubServerInputLane(key, OWNER, GENERATION, (edited, update) -> applied.add(update))));
+		}
+	}
+
+	private static InputPackets.Scope scope(ChunkHashComparer.ChunkKey chunk, UUID owner, long generation) {
+		return new InputPackets.Scope(chunk.dimension(), chunk.position().x(), chunk.position().z(), owner,
+			generation);
+	}
+
+	private static byte[] frame(ChunkHashComparer.ChunkKey chunk, long sequence, UUID cause, UUID owner,
+			long generation) {
+		FriendlyByteBuf action = new FriendlyByteBuf(Unpooled.buffer());
+		InputPackets.BlockUpdate.CODEC.encode(action, UPDATE);
+		byte[] bytes = new byte[action.readableBytes()];
+		action.readBytes(bytes);
+		action.release();
+		return InputRelay.deliveryFrame(new InputPackets.Delivery(scope(chunk, owner, generation), sequence, cause,
+			bytes));
+	}
+
+	@Test
+	void aDeliveryForAnOwnedChunkReachesItsLane() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+
+		assertEquals(1, channel.laneCount());
+		var frames = channel.tick(100L);
+		assertEquals(1, frames.size());
+		assertEquals(List.of(UPDATE), owned.applied);
+		var watermark = InputRelay.watermark(frames.get(0));
+		assertEquals(1L, watermark.lastAppliedSequence());
+		assertEquals(scope(CHUNK, OWNER, GENERATION), watermark.scope());
+	}
+
+	@Test
+	void aDeliveryForAChunkThisChildDoesNotOwnIsRefusedWithoutALane() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+
+		assertEquals(Routed.UNOWNED, channel.receive(frame(UNOWNED, 1L, CAUSE, OWNER, GENERATION)));
+
+		assertEquals(0, channel.laneCount());
+		assertTrue(channel.tick(100L).isEmpty());
+		assertTrue(owned.applied.isEmpty());
+	}
+
+	@Test
+	void aDeliveryForAnotherSessionOrGenerationIsRefused() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+
+		assertEquals(Routed.UNOWNED, channel.receive(frame(CHUNK, 1L, CAUSE, OTHER_OWNER, GENERATION)));
+		assertEquals(Routed.UNOWNED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION + 1)));
+		assertEquals(0, channel.laneCount());
+	}
+
+	@Test
+	void aFrameThatIsNotADeliveryNeverReachesALane() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		byte[] otherKind = frame(CHUNK, 1L, CAUSE, OWNER, GENERATION);
+		otherKind[0] = 0x40;
+
+		assertEquals(Routed.NOT_A_DELIVERY, channel.receive(otherKind));
+		assertEquals(Routed.NOT_A_DELIVERY, channel.receive(null));
+		assertEquals(0, channel.laneCount());
+	}
+
+	@Test
+	void aDamagedDeliveryFrameIsMalformed() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		byte[] frame = frame(CHUNK, 1L, CAUSE, OWNER, GENERATION);
+		byte[] damaged = new byte[frame.length + 1];
+		System.arraycopy(frame, 0, damaged, 0, frame.length);
+
+		assertEquals(Routed.MALFORMED, channel.receive(damaged));
+	}
+
+	@Test
+	void anExactRetryIsADuplicateAndIsAppliedOnce() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+		assertEquals(Routed.DUPLICATE, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+		channel.tick(100L);
+
+		assertEquals(List.of(UPDATE), owned.applied);
+	}
+
+	@Test
+	void aChunkWhoseLaneAlreadyExistsIsAnsweredByThatLane() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+
+		assertEquals(Routed.WRONG_SCOPE,
+			channel.receive(frame(CHUNK, 2L, new UUID(0L, 83L), OTHER_OWNER, GENERATION)));
+
+		assertEquals(1, channel.laneCount());
+		channel.tick(100L);
+		assertEquals(List.of(UPDATE), owned.applied);
+	}
+
+	@Test
+	void aChunkWithNoLaneIsRefusedEvenWhenTheChildOwnsOthers() {
+		Owned owned = new Owned(true);
+		var channel = new SubServerInputChannel(owned);
+
+		assertEquals(Routed.UNOWNED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+		assertEquals(0, channel.laneCount());
+	}
+
+	@Test
+	void eachChunkGetsItsOwnWatermarkInAStableOrder() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		channel.receive(frame(SECOND, 1L, CAUSE, OWNER, GENERATION));
+		channel.receive(frame(CHUNK, 1L, new UUID(0L, 82L), OWNER, GENERATION));
+
+		var frames = channel.tick(100L);
+
+		assertEquals(2, frames.size());
+		assertEquals(scope(CHUNK, OWNER, GENERATION), InputRelay.watermark(frames.get(0)).scope());
+		assertEquals(scope(SECOND, OWNER, GENERATION), InputRelay.watermark(frames.get(1)).scope());
+		assertEquals(2, channel.laneCount());
+	}
+
+	@Test
+	void aTickThatAppliedNothingSendsNothing() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+
+		assertTrue(channel.tick(100L).isEmpty());
+		channel.receive(frame(CHUNK, 2L, CAUSE, OWNER, GENERATION));
+		assertTrue(channel.tick(100L).isEmpty());
+		assertTrue(owned.applied.isEmpty());
+	}
+
+	@Test
+	void aForgottenChunkTakesNothingMoreAndStaysRetired() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
+
+		channel.forget(CHUNK);
+
+		assertEquals(0, channel.laneCount());
+		assertEquals(Routed.RETIRED, channel.receive(frame(CHUNK, 2L, CAUSE, OWNER, GENERATION)));
+		assertThrows(NullPointerException.class, () -> channel.forget(null));
+	}
+
+	@Test
+	void refusesToWorkWithoutALaneSource() {
+		assertThrows(NullPointerException.class, () -> new SubServerInputChannel(null));
+	}
+
+	@Test
+	void aWatermarkFrameCarriesTheScopeAndFloor() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
+
+		byte[] watermark = channel.tick(42L).get(0);
+
+		assertTrue(InputRelay.isWatermarkFrame(watermark));
+		assertFalse(InputRelay.isDeliveryFrame(watermark));
+		assertArrayEquals(new byte[]{InputRelay.WATERMARK}, new byte[]{watermark[0]});
+	}
+}
