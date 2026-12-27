@@ -1,0 +1,410 @@
+package gladiatorsarius.coworld.server.handover;
+
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.world.level.ChunkPos;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+
+/**
+ * Real-server side of one coordinated ownership transfer. Use on the serialized server thread,
+ * including reads. It turns each inbound handover message into the matching exact ledger transition
+ * and sends the next message of that attempt: offer, readiness, stop, final marker, installation
+ * confirmation, committed owner generation, and abort with its confirmation.
+ *
+ * <p>An attempt starts either here ({@link #begin}) or as an offer another real-server producer
+ * already reserved ({@link #adopt}, for example an arbitration round). Both produce the same offer
+ * payload and the same phases.
+ *
+ * <p>Every step is bound to the attempt ID the ledger issued, and a message for an attempt this
+ * coordinator is not holding is ignored rather than answered. Readiness only leads to a stop after
+ * the caller's synchronous eligibility recheck, and the ledger decides every phase: commit needs the
+ * destination's exact installation of the marker state, and abort versus commit cannot both succeed.
+ * A failed recheck keeps the ready attempt and retries the recheck on later ticks until the offer
+ * timeout, because the prepared destination state is the expensive part and the usual cause (a
+ * vanilla player standing in the chunk) passes. Late readiness, marker or installation messages after
+ * a commit or abort are ignored.
+ *
+ * <p>An abort that the old owner has not confirmed stays pending: the reservation is still fenced, so
+ * the abort is re-sent every {@link #ABORT_RETRY_TICKS} ticks until {@link HandoverPackets.AbortApplied}
+ * arrives or the caller reports that source session gone ({@link #abandon}). The integration must call
+ * {@link #abandon} when a session tears down, otherwise that source is retried forever.
+ * {@link #pendingAborts} returns each outstanding abort with the roles it must reach, for a shutdown
+ * path that no longer holds the attempt. The ledger's fence for a vanished source is the
+ * disconnect-recovery lane's to reclaim; nothing here fabricates a confirmation.
+ *
+ * <p>A simulation role is the real server or one accepted sub-server session. The caller supplies one
+ * {@link Peer} per role: a network peer for a session, and an in-process peer for the real server, so
+ * a local role is handled without addressing a packet to itself. Nothing here authenticates a sender,
+ * checks topology, sync or the occupied-chunk rule, captures or installs state, pauses or resumes
+ * simulation, expires a stop, or grants tick authority.
+ *
+ * <p>Messages are delivered through one FIFO queue drained on the calling thread. A local peer that
+ * answers synchronously re-enters through {@link #receive} and is served in that same order, so no
+ * delivery is reordered and no handler runs inside another handler's transition.
+ */
+public final class HandoverCoordinator {
+	/** Ticks between repeated aborts for an attempt the old owner has not confirmed yet. */
+	public static final long ABORT_RETRY_TICKS = 20;
+
+	/** Delivers one handover payload to one simulation role, in process for a local role. */
+	@FunctionalInterface
+	public interface Peer {
+		void deliver(CustomPacketPayload payload);
+	}
+
+	/**
+	 * Synchronous eligibility recheck for the exact live attempt, including the occupied-chunk rule,
+	 * performed after readiness and before the source is told to stop.
+	 */
+	@FunctionalInterface
+	public interface StopEligibility {
+		boolean stillEligible(OwnershipLedger.Offer offer);
+	}
+
+	private record Outbound(OwnershipLedger.Owner target, long attemptId, CustomPacketPayload payload, long now) {}
+	private record Inbound(OwnershipLedger.Owner reporter, CustomPacketPayload payload, long now) {}
+
+	/**
+	 * One abort still waiting for the old owner's confirmation, with the roles it must reach. The attempt's
+	 * ledger offer is retired by the time this is read, so a shutdown path cannot recover the roles itself.
+	 */
+	public record PendingAbort(OwnershipLedger.Owner source, OwnershipLedger.Owner destination,
+		HandoverPackets.Abort payload) {}
+
+	private static final class Unconfirmed {
+		private final OwnershipLedger.Offer offer;
+		private final HandoverPackets.Abort payload;
+		private long nextRetry;
+
+		private Unconfirmed(OwnershipLedger.Offer offer, HandoverPackets.Abort payload, long nextRetry) {
+			this.offer = offer;
+			this.payload = payload;
+			this.nextRetry = nextRetry;
+		}
+	}
+
+	private final OwnershipLedger ledger;
+	private final StopEligibility eligibility;
+	private final Function<OwnershipLedger.Owner, Peer> peers;
+	private final Map<Long, OwnershipLedger.Offer> active = new LinkedHashMap<>();
+	private final Set<Long> awaitingStop = new LinkedHashSet<>();
+	private final Map<Long, Unconfirmed> unconfirmed = new LinkedHashMap<>();
+	private final ArrayDeque<Object> queue = new ArrayDeque<>();
+	private boolean draining;
+	private Long starting;
+	private boolean startingCommitted;
+
+	public HandoverCoordinator(OwnershipLedger ledger, StopEligibility eligibility,
+			Function<OwnershipLedger.Owner, Peer> peers) {
+		if (ledger == null || eligibility == null || peers == null) {
+			throw new IllegalArgumentException("incomplete handover coordinator");
+		}
+		this.ledger = ledger;
+		this.eligibility = eligibility;
+		this.peers = peers;
+	}
+
+	/**
+	 * Reserve the unit and send the offer to both roles. The attempt timeout starts here. A missing
+	 * peer refuses the attempt before anything is reserved; a peer that fails while the offer is
+	 * delivered aborts the fresh attempt and releases its reservation.
+	 */
+	public Optional<OwnershipLedger.Offer> begin(TransferUnit unit, OwnershipLedger.Owner source,
+			OwnershipLedger.Owner destination, long now) {
+		if (unit == null || source == null || destination == null
+				|| peers.apply(source) == null || peers.apply(destination) == null) {
+			return Optional.empty();
+		}
+		return ledger.offer(unit, source, destination, now).flatMap(offer -> start(offer, now));
+	}
+
+	/**
+	 * Send the offer for an attempt another real-server producer already reserved on this ledger, for
+	 * example an arbitration round that reserved several units in one batch. The offer is used as it
+	 * is; this does not reserve, re-rank or re-check the unit.
+	 */
+	public Optional<OwnershipLedger.Offer> adopt(OwnershipLedger.Offer offer, long now) {
+		return start(offer, now);
+	}
+
+	/** Abort one live attempt on request, for example when eligibility or the connection is lost. */
+	public boolean abort(long attemptId, long now) {
+		var offer = active.get(attemptId);
+		if (offer == null) return false;
+		abortAttempt(offer, now);
+		drain();
+		return true;
+	}
+
+	/**
+	 * Process on server ticks: retry a recheck that did not allow the stop yet, dispatch every expired
+	 * attempt's abort, and re-send an abort the old owner has not confirmed.
+	 */
+	public void expire(long now) {
+		retryStops(now);
+		for (var abort : ledger.expire(now)) {
+			var offer = abort.offer();
+			active.remove(offer.id());
+			awaitingStop.remove(offer.id());
+			var payload = abortPayload(abort);
+			if (abort.cancelStop()) unconfirmed.put(offer.id(), new Unconfirmed(offer, payload, now + ABORT_RETRY_TICKS));
+			dispatchAbort(offer, payload, now);
+		}
+		retryAborts(now);
+		drain();
+	}
+
+	/** The aborts still waiting for the old owner's confirmation, each with the roles it must reach. */
+	public List<PendingAbort> pendingAborts() {
+		return unconfirmed.values().stream()
+			.map(pending -> new PendingAbort(pending.offer.source(), pending.offer.destination(), pending.payload))
+			.toList();
+	}
+
+	/**
+	 * Stop re-sending aborts to a source session the caller has established is gone. The ledger keeps
+	 * the fence; reclaiming a vanished source's chunks is the disconnect-recovery path's job.
+	 */
+	public void abandon(OwnershipLedger.Owner gone) {
+		if (gone == null) return;
+		var iterator = unconfirmed.values().iterator();
+		while (iterator.hasNext()) {
+			var pending = iterator.next();
+			if (!pending.offer.source().equals(gone)) continue;
+			iterator.remove();
+			CoWorldLog.debug("[handover] abort abandoned attempt={} source={}", pending.offer.id(), gone);
+		}
+	}
+
+	/** Entry point for one authenticated inbound message. */
+	public void receive(OwnershipLedger.Owner reporter, CustomPacketPayload payload, long now) {
+		if (reporter == null || payload == null) return;
+		queue.add(new Inbound(reporter, payload, now));
+		drain();
+	}
+
+	private Optional<OwnershipLedger.Offer> start(OwnershipLedger.Offer offer, long now) {
+		if (offer == null || active.containsKey(offer.id())) return Optional.empty();
+		if (peers.apply(offer.source()) == null || peers.apply(offer.destination()) == null) {
+			abortAttempt(offer, now);
+			drain();
+			return Optional.empty();
+		}
+		active.put(offer.id(), offer);
+		starting = offer.id();
+		startingCommitted = false;
+		try {
+			CoWorldLog.debug("[handover] offer attempt={} dimension={} chunks={} source={} destination={} tick={}",
+				offer.id(), offer.unit().dimension(), offer.unit().chunks().size(), offer.source(),
+				offer.destination(), now);
+			var payload = new HandoverPackets.Offer(offer.id(), offer.unit(), ownerRef(offer.source()),
+				ownerRef(offer.destination()), offer.sourceGenerations());
+			send(offer.source(), offer.id(), payload, now);
+			send(offer.destination(), offer.id(), payload, now);
+			drain();
+			return active.containsKey(offer.id()) || startingCommitted ? Optional.of(offer) : Optional.empty();
+		} finally {
+			starting = null;
+		}
+	}
+
+	private void drain() {
+		if (draining) return;
+		draining = true;
+		try {
+			Object next;
+			while ((next = queue.poll()) != null) {
+				if (next instanceof Outbound outbound) deliver(outbound);
+				else handle((Inbound) next);
+			}
+		} finally {
+			draining = false;
+		}
+	}
+
+	private void deliver(Outbound outbound) {
+		var peer = peers.apply(outbound.target());
+		if (peer == null) {
+			refused(outbound.attemptId(), "no peer for the target role");
+			abortAttempt(outbound.attemptId(), outbound.now());
+			return;
+		}
+		try {
+			peer.deliver(outbound.payload());
+		} catch (RuntimeException exception) {
+			refused(outbound.attemptId(), "delivery failed");
+			abortAttempt(outbound.attemptId(), outbound.now());
+		}
+	}
+
+	private void handle(Inbound message) {
+		switch (message.payload()) {
+			case HandoverPackets.Ready ready -> ready(ready, message.reporter(), message.now());
+			case HandoverPackets.FinalMarker marker -> finalMarker(marker, message.reporter(), message.now());
+			case HandoverPackets.Installed installed -> installed(installed, message.reporter(), message.now());
+			case HandoverPackets.AbortApplied applied -> abortApplied(applied, message.reporter(), message.now());
+			default -> { }
+		}
+	}
+
+	private void ready(HandoverPackets.Ready ready, OwnershipLedger.Owner reporter, long now) {
+		var offer = active.get(ready.attemptId());
+		if (offer == null) return;
+		if (!ledger.ready(offer, reporter, ledgerBoundary(ready.installed()), now)) {
+			refused(offer.id(), "readiness refused");
+			return;
+		}
+		if (!ledger.requestStop(offer, eligibility.stillEligible(offer), now)) {
+			awaitingStop.add(offer.id());
+			refused(offer.id(), "stop not requested");
+			return;
+		}
+		stop(offer, now);
+	}
+
+	private void retryStops(long now) {
+		if (awaitingStop.isEmpty()) return;
+		var iterator = awaitingStop.iterator();
+		while (iterator.hasNext()) {
+			var offer = active.get(iterator.next());
+			if (offer == null || !ledger.requestStop(offer, eligibility.stillEligible(offer), now)) continue;
+			iterator.remove();
+			stop(offer, now);
+		}
+	}
+
+	private void stop(OwnershipLedger.Offer offer, long now) {
+		CoWorldLog.debug("[handover] stop attempt={} tick={}", offer.id(), now);
+		send(offer.source(), offer.id(), new HandoverPackets.Stop(offer.id(), offer.unit()), now);
+	}
+
+	private void finalMarker(HandoverPackets.FinalMarker marker, OwnershipLedger.Owner reporter, long now) {
+		var offer = active.get(marker.attemptId());
+		if (offer == null) return;
+		if (!ledger.sourceStopped(offer, reporter, ledgerFinalState(marker.state()), now)) {
+			refused(offer.id(), "final marker refused");
+			return;
+		}
+		CoWorldLog.debug("[handover] final marker attempt={} tick={}", offer.id(), now);
+		send(offer.destination(), offer.id(), marker, now);
+	}
+
+	private void installed(HandoverPackets.Installed installed, OwnershipLedger.Owner reporter, long now) {
+		var offer = active.get(installed.attemptId());
+		if (offer == null) return;
+		var commit = ledger.destinationInstalled(offer, reporter, ledgerFinalState(installed.state()), now);
+		if (commit.isEmpty()) {
+			refused(offer.id(), "installation refused");
+			return;
+		}
+		active.remove(offer.id());
+		awaitingStop.remove(offer.id());
+		if (starting != null && starting == offer.id()) startingCommitted = true;
+		var ownership = commit.get().ownership();
+		CoWorldLog.debug("[handover] commit attempt={} owner={} generation={} tick={}",
+			offer.id(), ownership.owner(), ownership.generation(), now);
+		var payload = new HandoverPackets.Commit(offer.id(), ownerRef(ownership.owner()), ownership.generation());
+		send(offer.destination(), offer.id(), payload, now);
+		send(offer.source(), offer.id(), payload, now);
+	}
+
+	private void abortApplied(HandoverPackets.AbortApplied applied, OwnershipLedger.Owner reporter, long now) {
+		var pending = unconfirmed.get(applied.attemptId());
+		if (pending == null) return;
+		if (!ledger.abortApplied(pending.offer, reporter)) {
+			refused(pending.offer.id(), "abort confirmation refused");
+			return;
+		}
+		unconfirmed.remove(applied.attemptId());
+		CoWorldLog.debug("[handover] abort applied attempt={} tick={}", pending.offer.id(), now);
+	}
+
+	private void retryAborts(long now) {
+		if (unconfirmed.isEmpty()) return;
+		for (var pending : unconfirmed.values()) {
+			if (now < pending.nextRetry) continue;
+			pending.nextRetry = now + ABORT_RETRY_TICKS;
+			CoWorldLog.debug("[handover] abort retry attempt={} tick={}", pending.offer.id(), now);
+			dispatchAbort(pending.offer, pending.payload, now);
+		}
+	}
+
+	private void abortAttempt(long attemptId, long now) {
+		var offer = active.get(attemptId);
+		if (offer != null) abortAttempt(offer, now);
+	}
+
+	private void abortAttempt(OwnershipLedger.Offer offer, long now) {
+		active.remove(offer.id());
+		awaitingStop.remove(offer.id());
+		var abort = ledger.abort(offer);
+		if (abort.isEmpty()) return;
+		var payload = abortPayload(abort.get());
+		if (abort.get().cancelStop()) {
+			unconfirmed.put(offer.id(), new Unconfirmed(offer, payload, now + ABORT_RETRY_TICKS));
+		}
+		dispatchAbort(offer, payload, now);
+	}
+
+	private static HandoverPackets.Abort abortPayload(OwnershipLedger.Abort abort) {
+		return new HandoverPackets.Abort(abort.offer().id(), abort.cancelStop(),
+			abort.stopped().map(HandoverCoordinator::wireFinalState).orElse(null));
+	}
+
+	private void dispatchAbort(OwnershipLedger.Offer offer, HandoverPackets.Abort payload, long now) {
+		CoWorldLog.debug("[handover] abort attempt={} cancel_stop={} tick={}",
+			offer.id(), payload.cancelStop(), now);
+		send(offer.source(), offer.id(), payload, now);
+		send(offer.destination(), offer.id(), payload, now);
+	}
+
+	private void send(OwnershipLedger.Owner target, long attemptId, CustomPacketPayload payload, long now) {
+		queue.add(new Outbound(target, attemptId, payload, now));
+	}
+
+	private void refused(long attemptId, String reason) {
+		CoWorldLog.debug("[handover] refused attempt={} reason={}", attemptId, reason);
+	}
+
+	private static HandoverPackets.OwnerRef ownerRef(OwnershipLedger.Owner owner) {
+		return owner instanceof OwnershipLedger.SubServer subServer
+			? new HandoverPackets.OwnerRef(subServer.sessionId()) : HandoverPackets.OwnerRef.REAL_SERVER;
+	}
+
+	private static OwnershipLedger.Boundary ledgerBoundary(HandoverPackets.Boundary boundary) {
+		var chunks = new HashMap<ChunkPos, OwnershipLedger.Frontier>(boundary.chunks().size());
+		boundary.chunks().forEach((chunk, frontier) ->
+			chunks.put(chunk, new OwnershipLedger.Frontier(frontier.completedTick(), frontier.version())));
+		return new OwnershipLedger.Boundary(chunks);
+	}
+
+	private static OwnershipLedger.FinalState ledgerFinalState(HandoverPackets.FinalState state) {
+		return new OwnershipLedger.FinalState(state.lastCompletedTicksAtStop(),
+			ledgerBoundary(state.boundary()), state.stateId());
+	}
+
+	private static HandoverPackets.Boundary wireBoundary(OwnershipLedger.Boundary boundary) {
+		var chunks = new HashMap<ChunkPos, HandoverPackets.Frontier>(boundary.chunks().size());
+		boundary.chunks().forEach((chunk, frontier) ->
+			chunks.put(chunk, new HandoverPackets.Frontier(frontier.completedTick(), frontier.version())));
+		return new HandoverPackets.Boundary(chunks);
+	}
+
+	private static HandoverPackets.FinalState wireFinalState(OwnershipLedger.FinalState state) {
+		return new HandoverPackets.FinalState(state.lastCompletedTicksAtStop(),
+			wireBoundary(state.boundary()), state.stateId());
+	}
+}
