@@ -80,6 +80,25 @@ class InputRelayTest {
 	}
 
 	@Test
+	void aTagWithOnePayloadByteIsAlreadyOurs() {
+		assertTrue(InputRelay.isDeliveryFrame(new byte[]{InputRelay.DELIVERY, 0}));
+		assertTrue(InputRelay.isWatermarkFrame(new byte[]{InputRelay.WATERMARK, 0}));
+	}
+
+	@Test
+	void aFrameAtTheLinkBoundIsOursAndOneByteOverIsNot() {
+		byte[] atBound = new byte[SubServerLink.MAX_FRAME_BYTES];
+		atBound[0] = InputRelay.DELIVERY;
+		byte[] overBound = new byte[SubServerLink.MAX_FRAME_BYTES + 1];
+		overBound[0] = InputRelay.WATERMARK;
+
+		assertTrue(InputRelay.isDeliveryFrame(atBound));
+		assertFalse(InputRelay.isDeliveryFrame(overBound));
+		assertFalse(InputRelay.isWatermarkFrame(overBound));
+		Check.rejects(() -> InputRelay.watermark(overBound));
+	}
+
+	@Test
 	void aFrameThatDoesNotFitTheLinkIsRefused() {
 		byte[] oversized = new byte[SubServerLink.MAX_FRAME_BYTES + 1];
 		oversized[0] = InputRelay.DELIVERY;
