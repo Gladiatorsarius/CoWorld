@@ -373,6 +373,83 @@ class VanillaDirectedSignalRuleTest {
     }
 
     @Test
+    void refusesAPressurePlateAtARepeaterRear() {
+        // BasePressurePlateBlock is a signal source with ownSignal 15, so Level.getSignal powers the rear.
+        var result = across(X, WEST, EAST, Blocks.STONE_PRESSURE_PLATE.defaultBlockState(), repeater(Direction.WEST));
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void refusesALeverAtARepeaterRear() {
+        var result = across(X, WEST, EAST, Blocks.LEVER.defaultBlockState(), repeater(Direction.WEST));
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void refusesAButtonAtARepeaterRear() {
+        var result = across(X, WEST, EAST, Blocks.STONE_BUTTON.defaultBlockState(), repeater(Direction.WEST));
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void refusesADetectorRailAtARepeaterRear() {
+        var result = across(Z, NORTH, SOUTH, Blocks.DETECTOR_RAIL.defaultBlockState(), repeater(Direction.NORTH));
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void refusesAChestAtAComparatorRear() {
+        // A comparator rear read also takes an analog output, which the rule does not model.
+        var result = across(X, WEST, EAST, Blocks.CHEST.defaultBlockState(), comparator(Direction.WEST));
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void refusesAnUnlistedSignalSourceAtAComparatorSide() {
+        // The named sources read 0 from a comparator side, but the rule does not model which
+        // directions an unmodelled source's direct signal reaches, so the side read is refused.
+        var result = across(X, WEST, EAST, Blocks.LEVER.defaultBlockState(), comparator(Direction.NORTH));
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void refusesTheWholeSeamWhenOneSourceIsUnmodelled() {
+        var plate = new Position(-17, 3, -23);
+        var plateAcross = new Position(-16, 3, -23);
+        var index = index(Map.of("dust", dust(), "comparator", comparator(Direction.WEST),
+                "plate", Blocks.STONE_PRESSURE_PLATE.defaultBlockState(), "repeater", repeater(Direction.WEST))::get);
+
+        var result = index.evaluateValidated(
+                summary(X, A, Map.of(WEST, "dust", plate, "plate")),
+                summary(X, B, Map.of(EAST, "comparator", plateAcross, "repeater")));
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void doesNotRefuseANonSourceBlockAtARepeaterRear() {
+        // Scope guard: stone is not a signal source, so this rule projects no edge here. A strongly
+        // powered conductor at a rear belongs to the conductor family, not to a disconnection proof.
+        var result = across(X, WEST, EAST, Blocks.STONE.defaultBlockState(), repeater(Direction.WEST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void unlistedSignalSourceAtARepeaterSideCannotLockIt() {
+        // A repeater side reads diode direct signals only, so an unmodelled source there is no input.
+        var result = across(Z, NORTH, SOUTH, Blocks.LEVER.defaultBlockState(), repeater(Direction.WEST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
     void ignoresInnerColumnsAndOtherBoundariesAtACorner() {
         var corner = new Position(-17, 3, -17);
         var inner = new Position(-18, 3, -17);
