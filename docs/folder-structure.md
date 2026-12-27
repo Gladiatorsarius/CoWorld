@@ -141,10 +141,12 @@ server/
 │   └── SyncTokenBucket.java            # per-client sync_speed_limit token bucket
 ├── handshake/                          # handshake.md
 │   ├── HandshakeHandler.java           # Hello/Accept/Decline exchange, timeouts, probe drain
+│   ├── PingMonitor.java                # post-Accept RTT sampling on one probe ID per connection, hand-back request
 │   ├── PingProber.java                 # three vanilla keepalive probes, network-thread RTT, median
 │   ├── Rejection.java                  # a login refused before any handshake outcome (require_coworld)
 │   ├── RequiredClient.java             # require_coworld decision and disconnect message
-│   └── SessionManager.java             # accepted sessions, distance updates, requested radius, planned high-ping tracking
+│   ├── SessionManager.java             # accepted sessions, distance updates, requested radius
+│   └── SustainedPingCounter.java       # consecutive ticks above max_ping, reset on a good sample
 ├── log/                                # configs.md log_level
 │   └── CoWorldLog.java                 # CoWorldServer logger, shared debug switch
 ├── mixin/                              # network-thread keepalive interception
