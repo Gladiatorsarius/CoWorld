@@ -185,7 +185,8 @@ server/
 │   ├── TopologyChangeDecision.java     # read-only consolidation classification for one proposed boundary
 │   ├── ConsolidationSourcePlanner.java # groups consolidation members by committed source role
 │   ├── capture/
-│   │   └── ResidentBorderBandCapture.java # reads one completed resident chunk's two-column band
+│   │   ├── ResidentBorderBandCapture.java # reads one completed resident chunk's two-column band
+│   │   └── NativePistonProposalAdapter.java # translates detached native proposal order for footprint preflight
 │   └── ConsolidationCoordinator.java   # merge/split/oversize consolidation onto server
 ├── rejoin/                             # rejoin.md
 │   ├── ActiveCacheArea.java            # current-dimension cache coverage before TPS reduction
