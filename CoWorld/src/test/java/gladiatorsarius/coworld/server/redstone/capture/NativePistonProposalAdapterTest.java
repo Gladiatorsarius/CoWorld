@@ -13,6 +13,7 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
 import static gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint.*;
 import static gladiatorsarius.coworld.server.redstone.capture.NativePistonProposalAdapter.preflight;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.fail;
 
 class NativePistonProposalAdapterTest {
     private static final Position BASE = new Position(-18, -20, -24);
@@ -138,6 +139,31 @@ class NativePistonProposalAdapterTest {
                 List.of(), List.of(), -64, 320, Map.of(base, Status.RESOLVED));
 
         assertEquals(new Refused(Status.UNSUPPORTED, base), result);
+    }
+
+    @Test
+    void sendsExactValidatedPositionsToLiveCoverageInProposalOrder() {
+        var expected = new Footprint(BASE, HEAD, List.of(new Move(HEAD, NEXT), new Move(SIDE, SIDE_NEXT)),
+                List.of(NEXT), Map.of(X, Set.of(BASE, HEAD, NEXT, SIDE, SIDE_NEXT)));
+
+        var result = NativePistonProposalAdapter.preflightWithProposal(nativePos(BASE), Direction.EAST, true,
+                true, Direction.EAST, List.of(nativePos(HEAD), nativePos(SIDE)), List.of(nativePos(NEXT)),
+                proposal -> {
+                    assertEquals(List.of(BASE, HEAD, NEXT, SIDE, SIDE_NEXT), proposal.positions());
+                    return proposal.preflight(-64, 320, Map.of(BASE, Status.RESOLVED, HEAD, Status.RESOLVED,
+                            NEXT, Status.RESOLVED, SIDE, Status.RESOLVED, SIDE_NEXT, Status.RESOLVED));
+                });
+
+        assertEquals(expected, result);
+    }
+
+    @Test
+    void neverSeeksLiveCoverageForAnInvalidNativeProposal() {
+        var result = NativePistonProposalAdapter.preflightWithProposal(nativePos(BASE), Direction.EAST, true,
+                true, Direction.EAST, List.of(nativePos(BASE)), List.of(),
+                ignored -> fail("invalid native proposal reached coverage"));
+
+        assertEquals(new Refused(Status.UNSUPPORTED, BASE), result);
     }
 
     private static BlockPos nativePos(Position position) {
