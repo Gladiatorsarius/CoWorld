@@ -452,7 +452,7 @@ public final class ServerSyncCoordinator {
 		}
 	}
 
-	private static SelectedRoots selectedRoots(MinecraftServer server) throws SyncFailure {
+	public static SelectedRoots selectedRoots(MinecraftServer server) throws SyncFailure {
 		return new SelectedRoots(executionRoots(server.getServerDirectory()), runtimeArtifact());
 	}
 
@@ -482,7 +482,7 @@ public final class ServerSyncCoordinator {
 		return RuntimeArtifactSelection.select(minecraft.getOrigin().getPaths(), version);
 	}
 
-	private static String minecraftVersion() throws SyncFailure {
+	public static String minecraftVersion() throws SyncFailure {
 		return FabricLoader.getInstance().getModContainer(RUNTIME_MOD_ID)
 			.map(container -> container.getMetadata().getVersion().getFriendlyString())
 			.orElseThrow(() -> SyncFailure.unsupported("minecraft mod container is unavailable"));

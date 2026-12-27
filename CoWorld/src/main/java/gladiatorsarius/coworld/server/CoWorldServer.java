@@ -20,6 +20,7 @@ import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
 import gladiatorsarius.coworld.server.handshake.Rejection;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
+import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -43,7 +44,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		CoWorldConfig config = CoWorldConfig.load();
 		CoWorldLog.configure(config.logLevel());
 		SnapshotAdapter.load();
-		ServerLifecycleEvents.SERVER_STARTING.register(server -> BandFactCanary.verify());
+		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
+			BandFactCanary.verify();
+			RedstoneRuleGate.start(server);
+		});
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> RedstoneRuleGate.stop());
 		if (SubServerAgent.isSubServerRole()) {
 			SubServerAgent.start(config);
 			return;

@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
+import gladiatorsarius.coworld.common.redstone.ModSetIdentity;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -172,6 +173,28 @@ class ManifestBuilderTest {
 		assertTrue(snapshot.manifest().isEmpty());
 		assertEquals("artifact".length(), snapshot.totalStoredBytes());
 		assertEquals(1, snapshot.entryCount());
+	}
+
+	@Test
+	void hashesOneRootExactlyAsTheSessionManifestCarriesIt() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp);
+		Fixtures.write(roots.root(ExecutionRoot.MODS).base(), "b.jar", "bb");
+		Fixtures.write(roots.root(ExecutionRoot.MODS).base(), "a.jar", "aaa");
+		Fixtures.write(roots.root(ExecutionRoot.CONFIG).base(), "x.txt", "x");
+
+		ExecutionSnapshot snapshot = new ManifestBuilder().build(roots);
+		List<ManifestEntry> mods = new ManifestBuilder().entries(roots.root(ExecutionRoot.MODS));
+
+		assertEquals(snapshot.manifest().stream()
+			.filter(entry -> entry.rootKind() == ExecutionRoot.MODS)
+			.map(ManifestBuilderTest::stamp).toList(),
+			mods.stream().map(ManifestBuilderTest::stamp).toList());
+		assertEquals(ModSetIdentity.of(snapshot), ModSetIdentity.of(mods));
+	}
+
+	private static String stamp(ManifestEntry entry) {
+		return entry.rootKind() + ":" + entry.path() + ":" + entry.storedLength() + ":"
+			+ java.util.HexFormat.of().formatHex(entry.sha256());
 	}
 
 	private static List<String> paths(ExecutionSnapshot snapshot) {
