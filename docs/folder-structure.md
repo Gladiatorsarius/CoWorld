@@ -164,6 +164,8 @@ server/
 │   ├── SessionSyncCoordinator.java     # drives phases 1-9 per accepted session
 │   └── BackgroundSyncQueue.java        # deterministic ring/movement chunk order
 ├── ownership/                          # coremodel.md
+│   ├── OwnershipSpine.java             # the real server's one ledger, arbiter and TPS guard, built from the config
+│   ├── OwnershipSessions.java          # which accepted session, and so which owner, stands behind a connected player
 │   ├── OwnershipLedger.java            # committed owner + generation per chunk
 │   ├── ConsolidationReservations.java  # detached whole-set reservation from exact redstone evidence
 │   ├── ConsolidationReadiness.java     # detached preparation evidence bound to a live consolidation hold
@@ -186,6 +188,7 @@ server/
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
 │   ├── HandoverCoordinator.java        # offer and adopt driver: readiness, stop, marker, install, commit, abort and its retry
+│   ├── HandoverPeers.java              # the connection each simulation role is reached through, in process for the real server
 │   ├── TransferReservation.java        # reserves a unit during an attempt
 │   └── VerificationShadowManager.java  # optional post-commit shadow comparison
 ├── entity/                             # entity-handover.md
