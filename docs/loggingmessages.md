@@ -143,3 +143,4 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `ClientNetworkBridge` | `[subserver]` | `child launch failed reason={}` | The client could not prepare or start its child for an accepted revision; the client keeps playing without one. |
 | `ClientSubServerLane` | `[subserver]` | `launch refused verdict={}` | A launch was refused because the server's mod-state verdict did not permit it: unverified evidence and a veto both refuse. |
 | `BorderBandCaptureDriver` | `[redstone]` | `band refused dimension={} min_y={} height={} level_min_y={} level_height={}` | A band was requested at a height the resident capture cannot read, so it was refused instead of publishing an unusable summary. |
+| `CoWorldServer` | `[ownership]` | `claim adopted offer={} unit={}` | A won claim passed eligibility again and was adopted as a handover attempt. |
