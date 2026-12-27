@@ -120,8 +120,10 @@ class SubServerLifecycleTest {
 
 		awaitStage(lifecycle, SubServerLifecycle.Stage.FAILED);
 
+		// The link reader logs the failure before it stops the child, so the stop is the signal that
+		// the reported failure has been acted on; the log line is already there by then.
+		awaitChildStopped(child);
 		awaitLog("reported reason=2");
-		assertTrue(child.stdinClosed());
 	}
 
 	@Test
@@ -233,6 +235,14 @@ class SubServerLifecycleTest {
 			Thread.onSpinWait();
 		}
 		assertTrue(log.stream().anyMatch(line -> line.contains(expected)), () -> log.toString());
+	}
+
+	private static void awaitChildStopped(FakeChild child) {
+		long deadline = System.nanoTime() + 5_000_000_000L;
+		while (System.nanoTime() < deadline && !child.stdinClosed()) {
+			Thread.onSpinWait();
+		}
+		assertTrue(child.stdinClosed(), "the failure did not stop the child");
 	}
 
 	private static void awaitStage(SubServerLifecycle lifecycle, SubServerLifecycle.Stage expected) {
