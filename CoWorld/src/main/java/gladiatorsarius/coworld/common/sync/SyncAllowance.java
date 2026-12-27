@@ -31,12 +31,25 @@ public final class SyncAllowance {
 		reserved += bytes;
 	}
 
+	/** The caller owns the writer and has included the old file in committed bytes. */
+	synchronized void reserveReplacement(long bytes, long oldBytes) throws SyncFailure {
+		if (oldBytes < 0 || oldBytes > committed) {
+			throw new IllegalArgumentException("old file is not covered by committed bytes");
+		}
+		reserve(bytes);
+	}
+
 	public synchronized void commit(long bytes) {
-		if (bytes < 0 || bytes > reserved) {
+		commitReplacement(bytes, 0);
+	}
+
+	/** Convert the pending charge and credit the old file only after confirmed replacement. */
+	synchronized void commitReplacement(long bytes, long oldBytes) {
+		if (bytes < 0 || bytes > reserved || oldBytes < 0 || oldBytes > committed) {
 			throw new IllegalArgumentException("invalid commit");
 		}
 		reserved -= bytes;
-		committed += bytes;
+		committed = committed - oldBytes + bytes;
 	}
 
 	public synchronized void release(long bytes) {

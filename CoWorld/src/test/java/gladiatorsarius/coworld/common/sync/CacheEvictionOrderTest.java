@@ -22,15 +22,16 @@ class CacheEvictionOrderTest {
 	private static final SyncIdentity HIGH_SERVER = new SyncIdentity(HIGH_WORLD.worldId(), FIRST.worldId());
 
 	@TempDir Path root;
+	private final SyncAllowance allowance = new SyncAllowance(512);
 
 	@Test
-	void choosesNeverUsedThenLeastRecentlyUsedFromSuppliedInventory() throws IOException {
+	void choosesNeverUsedThenLeastRecentlyUsedFromSuppliedInventory() throws IOException, SyncFailure {
 		var index = new CacheUseIndex(root);
-		index.initialize();
-		index.recordUse(FIRST);
-		index.recordUse(SECOND);
-		index.recordUse(HIGH_WORLD);
-		index.recordUse(FIRST);
+		index.initialize(allowance);
+		index.recordUse(FIRST, allowance);
+		index.recordUse(SECOND, allowance);
+		index.recordUse(HIGH_WORLD, allowance);
+		index.recordUse(FIRST, allowance);
 
 		var order = new CacheEvictionOrder(index, new CachePins());
 
@@ -38,9 +39,9 @@ class CacheEvictionOrderTest {
 	}
 
 	@Test
-	void breaksTiesByUnsignedServerThenUnsignedWorld() throws IOException {
+	void breaksTiesByUnsignedServerThenUnsignedWorld() throws IOException, SyncFailure {
 		var index = new CacheUseIndex(root);
-		index.initialize();
+		index.initialize(allowance);
 		var order = new CacheEvictionOrder(index, new CachePins());
 
 		assertEquals(List.of(FIRST, HIGH_WORLD, HIGH_SERVER),
@@ -48,9 +49,9 @@ class CacheEvictionOrderTest {
 	}
 
 	@Test
-	void excludesWholeWorldUntilItsLastPinIsReleased() throws IOException {
+	void excludesWholeWorldUntilItsLastPinIsReleased() throws IOException, SyncFailure {
 		var index = new CacheUseIndex(root);
-		index.initialize();
+		index.initialize(allowance);
 		var pins = new CachePins();
 		var order = new CacheEvictionOrder(index, pins);
 
@@ -63,9 +64,9 @@ class CacheEvictionOrderTest {
 	}
 
 	@Test
-	void corruptIndexCannotMakeCandidatesAppearNeverUsed() throws IOException {
+	void corruptIndexCannotMakeCandidatesAppearNeverUsed() throws IOException, SyncFailure {
 		var index = new CacheUseIndex(root);
-		index.initialize();
+		index.initialize(allowance);
 		Files.writeString(root.resolve(CacheUseIndex.FILE), "invalid");
 		var order = new CacheEvictionOrder(index, new CachePins());
 

@@ -19,23 +19,36 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-/** One index per cache root, owned by the serialized cache worker. */
+/**
+ * One index per cache root, owned by the serialized cache worker. The worker supplies the same
+ * allowance used by the other cache writers, seeded with the root's stored bytes.
+ */
 final class CacheUseIndex {
 	static final String FILE = ".use-index";
 	static final String PENDING = ".use-index.pending";
 	private static final int FORMAT = 0x43575531; // CWU1
+	private static final long HEADER_BYTES = Integer.BYTES + Long.BYTES + Integer.BYTES;
+	private static final long ENTRY_BYTES = 5L * Long.BYTES; // two UUIDs and a use counter
 	private static final Object INITIALIZATIONS = new Object();
 
 	private final Path root;
+	private final SpaceProbe space;
+	private final AtomicMove move;
 	private boolean writeFailed;
 
 	CacheUseIndex(Path root) {
-		if (!root.isAbsolute()) throw new IllegalArgumentException("cache root must be absolute");
-		this.root = root.normalize();
+		this(root, path -> Files.getFileStore(path).getUsableSpace(), Files::move);
 	}
 
-	/** Only for a caller-verified first setup. Never use this to recover a missing index. */
-	synchronized void initialize() throws IOException {
+	CacheUseIndex(Path root, SpaceProbe space, AtomicMove move) {
+		if (!root.isAbsolute()) throw new IllegalArgumentException("cache root must be absolute");
+		this.root = root.normalize();
+		this.space = Objects.requireNonNull(space);
+		this.move = Objects.requireNonNull(move);
+	}
+
+	/** Only for a caller-verified first setup, never recovery. Use the cache worker's shared allowance. */
+	synchronized void initialize(SyncAllowance allowance) throws IOException, SyncFailure {
 		// Atomic moves may replace a target on some providers, so serialize the absence
 		// check and first publish even if two in-process callers construct an index.
 		synchronized (INITIALIZATIONS) {
@@ -45,38 +58,52 @@ final class CacheUseIndex {
 			if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
 				throw new FileAlreadyExistsException(file.toString());
 			}
-			publish(new State(0, Map.of()), false);
+			publish(new State(0, Map.of()), allowance, 0);
 		}
 	}
 
-	/** The caller must not treat an open, use, or release as recorded if this fails. */
-	synchronized long recordUse(SyncIdentity identity) throws IOException {
+	/**
+	 * Use the cache worker's shared allowance, with the existing index included in committed bytes.
+	 * The caller must not treat an open, use, or release as recorded if this fails.
+	 */
+	synchronized long recordUse(SyncIdentity identity, SyncAllowance allowance) throws IOException, SyncFailure {
 		Objects.requireNonNull(identity);
 		State state = read();
 		if (state.counter() == Long.MAX_VALUE) throw new IOException("cache use counter exhausted");
 		long next = state.counter() + 1;
+		long oldBytes = state.encodedBytes(); // read() validated the exact encoding and end of file.
 		state.uses().put(identity, next);
-		publish(new State(next, state.uses()), true);
+		publish(new State(next, state.uses()), allowance, oldBytes);
 		return next;
 	}
 
-	private void publish(State state, boolean replace) throws IOException {
+	private void publish(State state, SyncAllowance allowance, long oldBytes) throws IOException, SyncFailure {
 		Path pending = root.resolve(PENDING);
 		Path file = root.resolve(FILE);
+		long bytes = state.encodedBytes();
+		allowance.reserveReplacement(bytes, oldBytes);
 		try {
-			try (var channel = FileChannel.open(pending, StandardOpenOption.CREATE_NEW,
-				StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-				write(channel, state);
+			if (space.usableBytes(root) < bytes) {
+				throw SyncFailure.insufficientAllowance("filesystem does not have space for the cache use index");
 			}
-			if (replace) {
-				Files.move(pending, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-			} else {
-				Files.move(pending, file, StandardCopyOption.ATOMIC_MOVE);
-			}
-		} catch (IOException exception) {
-			writeFailed = true;
+		} catch (IOException | SyncFailure | RuntimeException exception) {
+			allowance.release(bytes); // No write was attempted.
 			throw exception;
 		}
+
+		// Once a write is attempted, an exception leaves both the files and their charges alone.
+		writeFailed = true;
+		try (var channel = FileChannel.open(pending, StandardOpenOption.CREATE_NEW,
+			StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+			write(channel, state);
+		}
+		if (oldBytes == 0) {
+			move.publish(pending, file, StandardCopyOption.ATOMIC_MOVE);
+		} else {
+			move.publish(pending, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		}
+		allowance.commitReplacement(bytes, oldBytes);
+		writeFailed = false;
 	}
 
 	/** Absent identity in a valid index means never used; an unavailable index never means empty. */
@@ -163,5 +190,19 @@ final class CacheUseIndex {
 		output.writeLong(value.getLeastSignificantBits());
 	}
 
-	private record State(long counter, Map<SyncIdentity, Long> uses) { }
+	@FunctionalInterface
+	interface SpaceProbe {
+		long usableBytes(Path path) throws IOException;
+	}
+
+	@FunctionalInterface
+	interface AtomicMove {
+		void publish(Path source, Path target, StandardCopyOption... options) throws IOException;
+	}
+
+	private record State(long counter, Map<SyncIdentity, Long> uses) {
+		long encodedBytes() {
+			return HEADER_BYTES + ENTRY_BYTES * uses.size();
+		}
+	}
 }
