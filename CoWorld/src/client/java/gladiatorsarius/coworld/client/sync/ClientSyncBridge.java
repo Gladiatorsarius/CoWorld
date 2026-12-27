@@ -240,12 +240,16 @@ public final class ClientSyncBridge {
 		if (isCurrent(expected, value)) expected.send().accept(payload);
 	}
 
-	private SyncAllowance newAllowance(Path allCaches, Path cacheRoot, long declared) {
+	/**
+	 * The shared ledger counts the bytes already stored, so a replacement or an eviction credit is
+	 * accepted, and its capacity keeps the same headroom under the declared allowance as before.
+	 */
+	SyncAllowance newAllowance(Path allCaches, Path cacheRoot, long declared) {
 		try {
 			long usable = CacheUsage.usableBytes(cacheRoot);
 			long committed = CacheUsage.committedBytes(allCaches);
-			long remaining = declared - Math.min(declared, committed);
-			return new SyncAllowance(Math.min(remaining, usable));
+			long headroom = Math.min(declared - Math.min(declared, committed), usable);
+			return new SyncAllowance(committed + headroom, committed);
 		} catch (IOException exception) {
 			CoWorldLog.warn("[sync] cache usage unavailable, refusing the offer detail={}",
 				exception.getMessage());
