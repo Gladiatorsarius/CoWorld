@@ -17,6 +17,17 @@ public final class ResidentChunkBlockRestore {
 	private ResidentChunkBlockRestore() {}
 
 	/**
+	 * Thrown when the one-slot restore is asked for a block pair it does not handle. The restore currently supports
+	 * exactly stone and andesite, so this is a documented limit rather than a failure: a caller can refuse the
+	 * snapshot and keep going, where a generic exception would read as a broken install.
+	 */
+	public static final class UnsupportedBlockPairException extends IllegalArgumentException {
+		public UnsupportedBlockPairException(String message) {
+			super(message);
+		}
+	}
+
+	/**
 	 * Caller owns the actual completed tail, attempt, exclusive pause and supported vanilla runtime. Keep gameplay,
 	 * saves and other readers/writers out until the enclosing operation completes. Caller independently excludes
 	 * relevant neighbor, border, light and queued effects, and validates the entire block_entities field and other
@@ -57,7 +68,7 @@ public final class ResidentChunkBlockRestore {
 		var section = live[si];
 		var expectedNew = staged.get(si).get(x, y, z);
 		if (section.getClass() != LevelChunkSection.class || !supported(level, pos, expectedOld, expectedNew)) {
-			throw new IllegalArgumentException("native block restore unsupported block pair");
+			throw new UnsupportedBlockPairException("native block restore unsupported block pair");
 		}
 		if (!matches(target, live, staged, si, x, y, z, expectedOld)) {
 			throw new IllegalArgumentException("native block restore found other block differences");

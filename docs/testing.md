@@ -14,6 +14,8 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 
 - They live in `CoWorld/src/gametest/`, in their own source set and mod (`coworld-gametest`), and are listed under the `fabric-gametest` entrypoint of `CoWorld/src/gametest/resources/fabric.mod.json`.
 - Server game tests run from `CoWorld/` with `./gradlew runGameTest`; `./gradlew build` runs them too.
+- The live snapshot install test moves one block between stone and andesite, because the one-slot restore handles exactly
+  that pair today; it proves the path, not a general restore.
 - A game test that captures and installs a whole chunk root needs more heap than the default: the snapshot install test decodes a full-height root more than once, so the `gameTest` run carries its own `-Xmx2G` in `build.gradle`. The setting is scoped to that run and changes nothing for a normal client or server.
 - Client game tests join a real dedicated server from a real client, so they cover the handshake end to end. The server must be a separate process that runs the mod's server entrypoint; an in-process server inside the client JVM never loads it. Start one with `./gradlew runServer`, pass its address in `COWORLD_GAMETEST_SERVER` (default `127.0.0.1:25565`), then run `./gradlew runClientGameTest`, which needs a display; CI runs it under xvfb.
 - They run on a real headless dedicated server with the mod loaded, so they may assert real world and adapter state. Anything a JUnit test can cover stays in `CoWorld/src/test/`.

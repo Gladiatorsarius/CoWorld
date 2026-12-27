@@ -66,9 +66,11 @@ public final class SnapshotInstallGameTest {
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (result.get() != null) return;
 			var level = helper.getLevel();
-			var bytes = capture(level, chunk);
 			var slot = position.above();
-			level.setBlockAndUpdate(slot, Blocks.GOLD_BLOCK.defaultBlockState());
+			// The one-slot restore handles exactly stone and andesite, so the pair the test moves between is that one.
+			level.setBlockAndUpdate(slot, Blocks.STONE.defaultBlockState());
+			var bytes = capture(level, chunk);
+			level.setBlockAndUpdate(slot, Blocks.ANDESITE.defaultBlockState());
 			placed.set(slot);
 			result.set(SubServerSnapshotInstall.install(level, owning(chunk), snapshot(level, chunk, bytes),
 				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of()));
@@ -78,7 +80,7 @@ public final class SnapshotInstallGameTest {
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the install refused: " + install.outcome());
-			helper.assertFalse(helper.getLevel().getBlockState(placed.get()).is(Blocks.GOLD_BLOCK),
+			helper.assertTrue(helper.getLevel().getBlockState(placed.get()).is(Blocks.STONE),
 				"the one differing slot went back to the snapshot's state");
 			helper.succeed();
 		});
