@@ -42,7 +42,7 @@ On clean disconnect, stop the player's inputs, wait `disconnect_grace_ticks` (20
 
 ## Failure
 
-If a sub-server-only crash can be reported while the client connection survives, the real server invalidates its ownership and immediately reclaims from the latest applied state. If the entire game/connection vanishes, use the 600-tick heartbeat timeout. In-flight unapplied changes can be lost; neither a crash-free client nor uninterrupted play after a whole-process crash is guaranteed. Cache reconciliation always uses the real server's state.
+If a sub-server-only crash can be reported while the client connection survives, the real server invalidates its ownership and immediately reclaims from the latest applied state: the child reports on its loopback link, the client forwards the reason to the real server, and the server reclaims that connection's session instead of waiting out the heartbeat timeout ([disconnect](disconnect.md#ungraceful-loss)). If the entire game/connection vanishes, use the 600-tick heartbeat timeout. In-flight unapplied changes can be lost; neither a crash-free client nor uninterrupted play after a whole-process crash is guaranteed. Cache reconciliation always uses the real server's state.
 
 ### Who starts the child
 

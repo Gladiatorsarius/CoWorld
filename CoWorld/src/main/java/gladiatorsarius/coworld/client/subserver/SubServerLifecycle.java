@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.client.subserver;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicReference;
@@ -49,6 +50,8 @@ public final class SubServerLifecycle implements AutoCloseable {
 	private final AtomicReference<Stage> stage = new AtomicReference<>(Stage.NEGOTIATION);
 	private volatile SubServerTransport link;
 	private volatile Consumer<byte[]> frameHandler;
+	private volatile IntConsumer failureHandler = reason -> {
+	};
 	private volatile AutoCloseable retention;
 	private boolean readerStarted;
 
@@ -180,6 +183,14 @@ public final class SubServerLifecycle implements AutoCloseable {
 	}
 
 	/**
+	 * Receives the reason of a failure the child reported on the link, on the reader thread, before the child is
+	 * stopped. The client uses it to tell the real server, so ownership is reclaimed without the heartbeat timeout.
+	 */
+	public void onFailure(IntConsumer handler) {
+		this.failureHandler = Objects.requireNonNull(handler, "failure handler");
+	}
+
+	/**
 	 * Hands every frame that is not a reported failure to {@code handler}, on the reader thread. The handover
 	 * lane sets this so the child's messages reach the real server; until it does, frames are only logged.
 	 */
@@ -197,6 +208,7 @@ public final class SubServerLifecycle implements AutoCloseable {
 			while ((frame = current.receive()) != null) {
 				int reason = SubServerLink.failureReason(frame);
 				if (reason >= 0) {
+					reportFailure(reason);
 					fail("reported reason=" + reason);
 					return;
 				}
@@ -210,6 +222,15 @@ public final class SubServerLifecycle implements AutoCloseable {
 			linkEnded("link closed by the child");
 		} catch (IOException | LinkException exception) {
 			linkEnded("link ended: " + exception.getMessage());
+		}
+	}
+
+	/** Tells the failure handler once; a handler that throws must not keep the child running. */
+	private void reportFailure(int reason) {
+		try {
+			failureHandler.accept(reason);
+		} catch (RuntimeException exception) {
+			log.line(SubServerProcess.TAG + " failure report not sent reason=" + exception.getMessage());
 		}
 	}
 

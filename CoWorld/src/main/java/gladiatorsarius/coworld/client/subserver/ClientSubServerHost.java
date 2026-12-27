@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 /**
  * The client's one child sub-server: it starts the child for an accepted handshake, keeps the lifecycle, and
@@ -35,6 +36,8 @@ public final class ClientSubServerHost implements AutoCloseable {
 	private final AtomicReference<SubServerLifecycle> current = new AtomicReference<>();
 	private volatile Consumer<byte[]> frameHandler = frame -> {
 	};
+	private volatile IntConsumer failureHandler = reason -> {
+	};
 
 	public ClientSubServerHost(ProcessFactory processes, SubServerLifecycle.LinkFactory links,
 							   SubServerProcess.Log log, long connectTimeoutMillis) {
@@ -61,6 +64,7 @@ public final class ClientSubServerHost implements AutoCloseable {
 		SubServerLifecycle lifecycle = new SubServerLifecycle(processes.create(plan), links,
 			new SubServerTpsMeter(1), log, connectTimeoutMillis);
 		lifecycle.onFrame(frame -> frameHandler.accept(frame));
+		lifecycle.onFailure(reason -> failureHandler.accept(reason));
 		current.set(lifecycle);
 		lifecycle.planned();
 		try {
@@ -71,6 +75,11 @@ public final class ClientSubServerHost implements AutoCloseable {
 			throw exception;
 		}
 		return true;
+	}
+
+	/** Receives the reason of a failure the running child reported, for a lane that must tell the real server. */
+	public void onFailure(IntConsumer handler) {
+		this.failureHandler = Objects.requireNonNull(handler, "failure handler");
 	}
 
 	/** Whether a child is running and has not failed or closed. */

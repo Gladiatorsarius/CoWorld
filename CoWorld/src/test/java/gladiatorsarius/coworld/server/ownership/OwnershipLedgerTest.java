@@ -5,12 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.*;
@@ -390,6 +393,61 @@ class OwnershipLedgerTest {
 	private void stop(Offer offer, long tick) {
 		assertTrue(ledger.ready(offer, offer.destination(), READY, tick));
 		assertTrue(ledger.requestStop(offer, true, tick));
+	}
+
+	@Test
+	void reclaimReturnsAVanishedSessionsChunksToTheRealServer() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		long before = ledger.ownership(OVERWORLD, WEST).generation();
+
+		var reclaim = ledger.reclaim(ALICE);
+
+		assertEquals(Set.of(WEST, EAST), reclaim.reclaimed().stream().map(ReclaimedMember::position).collect(Collectors.toSet()));
+		assertTrue(reclaim.kept().isEmpty());
+		for (var position : List.of(WEST, EAST)) {
+			var ownership = ledger.ownership(OVERWORLD, position);
+			assertSame(INSTANCE, ownership.owner());
+			assertEquals(before + 1, ownership.generation(), "the reclaim generation is newer than the session's own");
+		}
+		assertEquals(1, reclaim.reclaimed().stream().map(ReclaimedMember::dimension).distinct().count());
+	}
+
+	@Test
+	void reclaimKeepsTheFrontierTheRealServerAlreadyInstalled() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		var installed = ledger.view(UNIT, 101);
+
+		ledger.reclaim(ALICE);
+
+		var after = ledger.view(UNIT, 101);
+		for (var position : List.of(WEST, EAST)) {
+			assertEquals(installed.members().get(position).ownership().generation() + 1,
+				after.members().get(position).ownership().generation());
+			assertTrue(after.members().get(position).reservation().isEmpty());
+		}
+	}
+
+	@Test
+	void reclaimOfASessionThatOwnsNothingChangesNothing() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+
+		var reclaim = ledger.reclaim(BOB);
+
+		assertTrue(reclaim.reclaimed().isEmpty());
+		assertTrue(reclaim.kept().isEmpty());
+		assertEquals(ALICE, ledger.ownership(OVERWORLD, WEST).owner());
+	}
+
+	@Test
+	void aMemberAFencedAttemptStillHoldsIsKept() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		assertTrue(ledger.offer(UNIT, ALICE, BOB, 104).isPresent());
+
+		var reclaim = ledger.reclaim(ALICE);
+
+		assertTrue(reclaim.reclaimed().isEmpty(), "a live attempt still fences every member");
+		assertEquals(Set.of(WEST, EAST), reclaim.kept().stream().map(ReclaimedMember::position).collect(Collectors.toSet()));
+		assertEquals(ALICE, ledger.ownership(OVERWORLD, WEST).owner());
 	}
 
 	private void complete(Offer offer, Boundary ready, FinalState stopped, long tick) {

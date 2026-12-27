@@ -231,6 +231,27 @@ public final class CoWorldPackets {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
+	/**
+	 * A client's child reported a sub-server-only failure, so the real server can reclaim that session's chunks
+	 * instead of waiting out the heartbeat timeout. It carries the reason and nothing else: the session is the one
+	 * behind the connection that sent it, never an id taken from the message.
+	 */
+	public record SubServerFailed(int reason) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "subserver_failed");
+		public static final Type<SubServerFailed> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, SubServerFailed> CODEC = StreamCodec.of(
+			(buf, value) -> buf.writeVarInt(value.reason),
+			buf -> {
+				SubServerFailed value = new SubServerFailed(buf.readVarInt());
+				if (buf.isReadable()) throw new IllegalArgumentException("trailing sub-server failure bytes");
+				return value;
+			});
+		public SubServerFailed {
+			if (reason < 0) throw new IllegalArgumentException("invalid sub-server failure reason");
+		}
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
 	public static void validateRootKind(int rootKind) {
 		if (rootKind < 1 || rootKind > 4) throw new IllegalArgumentException("invalid manifest root");
 	}

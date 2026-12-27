@@ -209,6 +209,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.AbortApplied.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerFailed.TYPE,
+			(payload, context) -> receiveChildFailure(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SimulationDistanceUpdate.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
@@ -323,6 +325,29 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var session = owned.session(player.getUUID());
 		if (session == null) return;
 		receiveHandover(new OwnershipLedger.SubServer(session), payload, server);
+	}
+
+	/**
+	 * A client's child reported a sub-server-only failure. The session comes from the connection that sent it, so a
+	 * message cannot name somebody else's session, and a connection without an accepted session is dropped. The
+	 * session's in-flight attempts are abandoned first, because a member a live attempt still fences is not
+	 * reclaimed, and only then does the ledger take its chunks back for the real server. The session is unbound
+	 * last, so a later handover message from this connection finds no session instead of a dead one.
+	 */
+	private static void receiveChildFailure(ServerPlayer player, CoWorldPackets.SubServerFailed failure) {
+		var owned = ownershipSessions;
+		var ledger = ownership;
+		var server = player.level().getServer();
+		if (owned == null || ledger == null || server == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		var gone = new OwnershipLedger.SubServer(session);
+		var coordinator = handovers;
+		if (coordinator != null) coordinator.abandon(gone);
+		var reclaimed = ledger.ledger().reclaim(gone);
+		owned.unbind(player.getUUID());
+		CoWorldLog.debug("[disconnect] child failed session={} reason={} reclaimed={} kept={}",
+			session, failure.reason(), reclaimed.reclaimed().size(), reclaimed.kept().size());
 	}
 
 	/**
