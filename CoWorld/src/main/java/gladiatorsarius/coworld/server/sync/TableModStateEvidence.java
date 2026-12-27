@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.nio.file.Path;
 import java.util.UUID;
 
 /**
@@ -32,8 +33,19 @@ public final class TableModStateEvidence implements ModStateEvidence {
         this.verdict = verdict;
     }
 
+    /** The evidence for one hashed mods root, with the root's path so each mod's own classes can be read. */
+    public static TableModStateEvidence of(ModStateTable table, List<ManifestEntry> mods, Path modsRoot) {
+        Objects.requireNonNull(modsRoot, "mods root");
+        return of(table, mods, path -> modsRoot.resolve(path));
+    }
+
     /** The evidence for one hashed mods root. A root that cannot be hashed is the caller's fail-closed NONE. */
     public static TableModStateEvidence of(ModStateTable table, List<ManifestEntry> mods) {
+        return of(table, mods, path -> null);
+    }
+
+    static TableModStateEvidence of(ModStateTable table, List<ManifestEntry> mods,
+                                    java.util.function.Function<String, Path> file) {
         Objects.requireNonNull(table, "table");
         Objects.requireNonNull(mods, "mods");
         var selected = new ArrayList<RequiredMod>(mods.size());
@@ -41,6 +53,13 @@ public final class TableModStateEvidence implements ModStateEvidence {
         for (var mod : mods) {
             var digest = HexFormat.of().formatHex(mod.sha256());
             var revision = new Revision(mod.path(), digest);
+            var jar = file.apply(mod.path());
+            if (jar != null && AttachmentApiUse.registersTypes(jar)) {
+                // This mod registers attachment types, which the V1 snapshot cannot carry, so it can never be
+                // certified: a child would drop them. An empty inventory is what the classifier declines.
+                selected.add(new RequiredMod(revision, Map.of()));
+                continue;
+            }
             var entry = table.find(mod.path(), digest);
             if (entry.isEmpty()) {
                 // Unknown behavior: an empty inventory is what the classifier declines.

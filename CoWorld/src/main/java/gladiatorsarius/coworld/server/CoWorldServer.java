@@ -334,8 +334,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		try (var stream = CoWorldServer.class.getResourceAsStream("/coworld-modstate.json")) {
 			var table = stream == null ? ModStateTable.empty()
 				: ModStateTable.parse(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
-			var mods = new ManifestBuilder().entries(ServerSyncCoordinator.selectedRoots(server).root(ExecutionRoot.MODS));
-			var evidence = TableModStateEvidence.of(table, mods);
+			var modsRoot = ServerSyncCoordinator.selectedRoots(server).root(ExecutionRoot.MODS);
+			var mods = new ManifestBuilder().entries(modsRoot);
+			var evidence = TableModStateEvidence.of(table, mods, modsRoot.base());
 			CoWorldLog.debug("[handshake] mod-state evidence entries={} mods={} verdict={}", table.size(),
 				mods.size(), evidence.verdict());
 			return evidence;
