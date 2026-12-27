@@ -4,8 +4,11 @@ import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History;
+import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Scope;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.HeldMember;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Owner;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import net.minecraft.world.level.ChunkPos;
 
@@ -16,9 +19,57 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-/** Projects installed cycle metadata for one proposed remote source partition. */
+/** Projects exact history metadata for proposed consolidation sources. */
 final class ConsolidationScopeProjection {
     private ConsolidationScopeProjection() {}
+
+    /**
+     * On the serialized owner thread, supply the exact live hold's unit and captured members, the
+     * current real-server tick, and the current authoritative receivers keyed by accepted session.
+     * If the real server owns members, supply its whole partition's independently captured current
+     * local scope for this same hold, or null if unproven. Never derive it from a receiver or the held floors.
+     * This checks metadata, not hold liveness, receiver provenance, local capture provenance, readiness,
+     * preparation lineage or native stop authority. Do not cache or reuse the candidate as proof.
+     */
+    static Optional<Map<Owner, Scope>> compose(TransferUnit unit, Map<ChunkPos, HeldMember> held,
+                                              Map<SubServer, CompletedCycles> receivers, Scope provenLocal, long now) {
+        if (unit == null || held == null || receivers == null || now < 0 || !unit.chunks().equals(held.keySet())) {
+            return Optional.empty();
+        }
+        var partitions = new HashMap<Owner, Map<ChunkPos, HeldMember>>();
+        for (var entry : held.entrySet()) {
+            var member = entry.getValue();
+            if (member == null || member.ownership() == null || member.ownership().owner() == null) {
+                return Optional.empty();
+            }
+            partitions.computeIfAbsent(member.ownership().owner(), ignored -> new HashMap<>())
+                    .put(entry.getKey(), member);
+        }
+        if (partitions.containsKey(RealServer.INSTANCE) != (provenLocal != null)) return Optional.empty();
+
+        var dimension = unit.dimension().toString();
+        var result = new HashMap<Owner, Scope>();
+        var wholeHistories = new HashSet<History>();
+        for (var entry : partitions.entrySet()) {
+            var owner = entry.getKey();
+            Scope scope;
+            if (owner instanceof SubServer source) {
+                var receiver = receivers.get(source);
+                if (receiver == null || receiver.timedOut(now)) return Optional.empty();
+                scope = project(dimension, source, entry.getValue(), receiver).orElse(null);
+                if (scope == null) return Optional.empty();
+            } else {
+                scope = provenLocal;
+                if (!scope.paused().isEmpty()
+                        || !ConsolidationAttempts.covers(dimension, entry.getValue(), scope, null)) return Optional.empty();
+            }
+            for (var history : scope.histories().keySet()) {
+                if (!wholeHistories.add(history)) return Optional.empty();
+            }
+            result.put(owner, scope);
+        }
+        return Optional.of(Map.copyOf(result));
+    }
 
     /**
      * Call on the owner thread with the expected remote session's receiver and proposed held members.
