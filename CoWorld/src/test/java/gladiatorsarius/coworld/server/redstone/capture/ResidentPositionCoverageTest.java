@@ -29,11 +29,13 @@ class ResidentPositionCoverageTest {
     @Test
     void returnsOnlyListedPositionsAndChecksEachDistinctChunkTwice() {
         var lookups = new AtomicInteger();
+        var holders = new AtomicInteger();
         var chunks = Map.of(WEST, WEST_RESIDENT, EAST, EAST_RESIDENT);
         var accepted = new Footprint(BASE, HEAD, List.of(), List.of(), Map.of());
 
         Result result = ResidentPositionCoverage.capture(List.of(BASE, HEAD, SAME_CHUNK, HEAD), -64, 320,
                 () -> true, chunk -> { lookups.incrementAndGet(); return chunks.get(chunk); },
+                chunk -> { holders.incrementAndGet(); return chunks.get(chunk); },
                 (chunk, resident) -> chunks.get(chunk) == resident, coverage -> {
                     assertEquals(Map.of(BASE, Status.RESOLVED, HEAD, Status.RESOLVED,
                             SAME_CHUNK, Status.RESOLVED), coverage);
@@ -42,6 +44,7 @@ class ResidentPositionCoverageTest {
 
         assertEquals(accepted, result);
         assertEquals(4, lookups.get());
+        assertEquals(4, holders.get());
     }
 
     @Test
@@ -49,10 +52,99 @@ class ResidentPositionCoverageTest {
         var chunks = Map.of(WEST, WEST_RESIDENT);
 
         var result = ResidentPositionCoverage.capture(List.of(BASE, HEAD), -64, 320,
-                () -> true, chunks::get, (chunk, resident) -> true,
+                () -> true, chunks::get, chunks::get, (chunk, resident) -> true,
                 ignored -> fail("partial coverage escaped"));
 
         assertEquals(new Refused(Status.MISSING, HEAD), result);
+    }
+
+    @Test
+    void refusesAnUnloadedChunkBeforeConsultingItsUpdatingHolder() {
+        var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320,
+                () -> true, ignored -> null, ignored -> fail("consulted a holder for an unloaded chunk"),
+                (chunk, resident) -> true, ignored -> fail("coverage escaped for an unloaded chunk"));
+
+        assertEquals(new Refused(Status.MISSING, BASE), result);
+    }
+
+    @Test
+    void refusesACandidateTheUpdatingHolderDoesNotCarry() {
+        var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320,
+                () -> true, ignored -> WEST_RESIDENT, ignored -> null, (chunk, resident) -> true,
+                ignored -> fail("coverage escaped without an updating holder"));
+
+        assertEquals(new Refused(Status.STALE, BASE), result);
+    }
+
+    @Test
+    void refusesAHolderCarryingADifferentChunkObject() {
+        var other = new Object();
+
+        var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320,
+                () -> true, ignored -> WEST_RESIDENT, ignored -> other, (chunk, resident) -> true,
+                ignored -> fail("coverage escaped for a holder carrying another object"));
+
+        assertEquals(new Refused(Status.STALE, BASE), result);
+    }
+
+    @Test
+    void refusesThePositionWhoseUpdatingHolderIsMissing() {
+        var chunks = Map.of(WEST, WEST_RESIDENT, EAST, EAST_RESIDENT);
+        var holders = Map.of(WEST, WEST_RESIDENT);
+
+        var result = ResidentPositionCoverage.capture(List.of(BASE, HEAD), -64, 320,
+                () -> true, chunks::get, holders::get, (chunk, resident) -> true,
+                ignored -> fail("coverage escaped for a missing holder"));
+
+        assertEquals(new Refused(Status.STALE, HEAD), result);
+    }
+
+    @Test
+    void rejectsAReplacedHolderWithinTheSameCapture() {
+        var holders = new AtomicInteger();
+        var replacement = new Object();
+
+        var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320,
+                () -> true, ignored -> WEST_RESIDENT,
+                ignored -> holders.getAndIncrement() == 0 ? WEST_RESIDENT : replacement,
+                (chunk, resident) -> true, ignored -> fail("coverage escaped across a holder replacement"));
+
+        assertEquals(new Refused(Status.STALE, BASE), result);
+    }
+
+    @Test
+    void rejectsAHolderThatStopsCarryingTheChunkWithinTheSameCapture() {
+        var holders = new AtomicInteger();
+
+        var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320,
+                () -> true, ignored -> WEST_RESIDENT,
+                ignored -> holders.getAndIncrement() == 0 ? WEST_RESIDENT : null,
+                (chunk, resident) -> true, ignored -> fail("coverage escaped after the holder dropped the chunk"));
+
+        assertEquals(new Refused(Status.STALE, BASE), result);
+    }
+
+    @Test
+    void rejectsAHolderObjectThatOnlyMatchesByValue() {
+        record Resident(String id) {}
+        var candidate = new Resident("west");
+        var equalButDistinct = new Resident("west");
+
+        var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320,
+                () -> true, ignored -> candidate, ignored -> equalButDistinct, (chunk, resident) -> true,
+                ignored -> fail("coverage escaped for a holder matching only by value"));
+
+        assertEquals(new Refused(Status.STALE, BASE), result);
+    }
+
+    @Test
+    void checksTheUpdatingHolderBeforeTheCallerResidencyProof() {
+        var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320,
+                () -> true, ignored -> WEST_RESIDENT, ignored -> null,
+                (chunk, resident) -> { fail("ran the residency proof first"); return false; },
+                ignored -> fail("coverage escaped without a holder"));
+
+        assertEquals(new Refused(Status.STALE, BASE), result);
     }
 
     @Test
@@ -64,7 +156,8 @@ class ResidentPositionCoverageTest {
 
         var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320,
                 () -> ResidentPositionCoverage.isCurrentLevel(true, original, () -> replacement),
-                ignored -> { reads.incrementAndGet(); return WEST_RESIDENT; }, (chunk, resident) -> true,
+                ignored -> { reads.incrementAndGet(); return WEST_RESIDENT; },
+                ignored -> WEST_RESIDENT, (chunk, resident) -> true,
                 ignored -> fail("coverage escaped for a replaced level"));
 
         assertEquals(new Refused(Status.STALE, null), result);
@@ -85,6 +178,7 @@ class ResidentPositionCoverageTest {
 
         var result = ResidentPositionCoverage.capture(List.of(BASE, outside), -64, 320,
                 () -> true, ignored -> fail("searched for an out-of-height proposal"),
+                ignored -> fail("searched a holder for an out-of-height proposal"),
                 (chunk, resident) -> true, ignored -> fail("out-of-height coverage escaped"));
 
         assertEquals(new Refused(Status.UNSUPPORTED, outside), result);
@@ -96,6 +190,7 @@ class ResidentPositionCoverageTest {
 
         var result = ResidentPositionCoverage.capture(List.of(outside), -64, 320,
                 () -> true, ignored -> fail("searched below build height"),
+                ignored -> fail("searched a holder below build height"),
                 (chunk, resident) -> true, ignored -> fail("out-of-height coverage escaped"));
 
         assertEquals(new Refused(Status.UNSUPPORTED, outside), result);
@@ -104,7 +199,7 @@ class ResidentPositionCoverageTest {
     @Test
     void refusesAResidentWithoutExplicitCallerProof() {
         var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320,
-                () -> true, ignored -> WEST_RESIDENT, (chunk, resident) -> false,
+                () -> true, ignored -> WEST_RESIDENT, ignored -> WEST_RESIDENT, (chunk, resident) -> false,
                 ignored -> fail("coverage escaped without caller proof"));
 
         assertEquals(new Refused(Status.STALE, BASE), result);
@@ -117,7 +212,8 @@ class ResidentPositionCoverageTest {
 
         var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320,
                 () -> true, ignored -> lookups.getAndIncrement() == 0 ? WEST_RESIDENT : replacement,
-                (chunk, resident) -> true, ignored -> fail("coverage escaped across resident replacement"));
+                ignored -> WEST_RESIDENT, (chunk, resident) -> true,
+                ignored -> fail("coverage escaped across resident replacement"));
 
         assertEquals(new Refused(Status.STALE, BASE), result);
     }
@@ -127,7 +223,8 @@ class ResidentPositionCoverageTest {
         var checks = new AtomicInteger();
 
         var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320,
-                () -> true, ignored -> WEST_RESIDENT, (chunk, resident) -> checks.getAndIncrement() == 0,
+                () -> true, ignored -> WEST_RESIDENT, ignored -> WEST_RESIDENT,
+                (chunk, resident) -> checks.getAndIncrement() == 0,
                 ignored -> fail("coverage escaped after the residency proof expired"));
 
         assertEquals(new Refused(Status.STALE, BASE), result);
@@ -139,7 +236,8 @@ class ResidentPositionCoverageTest {
 
         var result = ResidentPositionCoverage.capture(List.of(BASE), -64, 320, operationCurrent::get,
                 ignored -> { operationCurrent.set(false); return WEST_RESIDENT; },
-                (chunk, resident) -> true, ignored -> fail("coverage escaped after the operation changed"));
+                ignored -> WEST_RESIDENT, (chunk, resident) -> true,
+                ignored -> fail("coverage escaped after the operation changed"));
 
         assertEquals(new Refused(Status.STALE, null), result);
     }
