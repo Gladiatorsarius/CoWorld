@@ -4,29 +4,32 @@ import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 
-/** Counts the bytes already stored in published cache revisions, so a ledger can include them. */
+/** Counts the bytes already stored in cache revisions and shared use-index files. */
 public final class CacheUsage {
 	private CacheUsage() {
 	}
 
 	/**
-	 * Sums every cache store under the given root: published revisions and abandoned staging, because
-	 * bytes left behind by an interrupted revision still occupy disk. Only the two real cache depths
-	 * count, so an unrelated directory that happens to be named revisions is ignored.
+	 * Sums published revisions, abandoned staging, and both exact shared use-index paths.
+	 * Interrupted writes still occupy disk. Revision and staging stores count only at cache depths.
 	 */
 	public static long committedBytes(Path cacheRoot) throws IOException {
-		if (!Files.isDirectory(cacheRoot, LinkOption.NOFOLLOW_LINKS)) {
+		Path root = cacheRoot.toAbsolutePath().normalize();
+		if (!cacheDirectoryExists(root)) {
 			return 0;
 		}
 		long[] total = {0};
-		Files.walkFileTree(cacheRoot, new SimpleFileVisitor<>() {
+		addBytes(total, useIndexBytes(root.resolve(CacheUseIndex.FILE)));
+		addBytes(total, useIndexBytes(root.resolve(CacheUseIndex.PENDING)));
+		Files.walkFileTree(root, new SimpleFileVisitor<>() {
 			@Override
 			public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) throws IOException {
-				if (isCacheStore(cacheRoot, dir)) {
+				if (isCacheStore(root, dir)) {
 					countTree(dir, total);
 					return FileVisitResult.SKIP_SUBTREE;
 				}
@@ -34,6 +37,41 @@ public final class CacheUsage {
 			}
 		});
 		return total[0];
+	}
+
+	private static boolean cacheDirectoryExists(Path root) throws IOException {
+		Path current = root.getRoot();
+		for (Path component : root) {
+			current = current.resolve(component);
+			try {
+				if (!Files.readAttributes(current, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isDirectory()) {
+					throw new IOException("cache root component is not a directory: " + current);
+				}
+			} catch (NoSuchFileException missing) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static long useIndexBytes(Path path) throws IOException {
+		try {
+			BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+			if (!attributes.isRegularFile()) {
+				throw new IOException("cache use index path is not a regular file: " + path);
+			}
+			return attributes.size();
+		} catch (NoSuchFileException missing) {
+			return 0;
+		}
+	}
+
+	private static void addBytes(long[] total, long bytes) throws IOException {
+		try {
+			total[0] = Math.addExact(total[0], bytes);
+		} catch (ArithmeticException overflow) {
+			throw new IOException("cache usage exceeds the supported byte count", overflow);
+		}
 	}
 
 	/**
@@ -65,9 +103,9 @@ public final class CacheUsage {
 	private static void countTree(Path revisions, long[] total) throws IOException {
 		Files.walkFileTree(revisions, new SimpleFileVisitor<>() {
 			@Override
-			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
 				if (attributes.isRegularFile()) {
-					total[0] += attributes.size();
+					addBytes(total, attributes.size());
 				}
 				return FileVisitResult.CONTINUE;
 			}
