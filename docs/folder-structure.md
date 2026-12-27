@@ -201,6 +201,7 @@ server/
 │   ├── BandFacts.java                  # captured native predicate answers, block-entity shapes and proposal facts
 │   ├── BandFactSource.java             # version-specific fact plan, reader and shapes for one band
 │   ├── BorderBandIndex.java            # versioned band summaries per boundary
+│   ├── BorderTopology.java             # per-dimension index, chunk revisions and the accepted summary of each boundary side
 │   ├── BandSteps.java                  # the one face-adjacent step inside the paired bands, shared by the rule families
 │   ├── DependencyRuleRegistry.java     # versioned rule families per MC/mod set
 │   ├── VanillaRuleRegistry.java        # the vanilla rule set and the registry built from it, with its rule version

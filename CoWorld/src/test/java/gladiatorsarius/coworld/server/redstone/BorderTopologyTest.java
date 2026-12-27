@@ -1,0 +1,108 @@
+package gladiatorsarius.coworld.server.redstone;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
+import static gladiatorsarius.coworld.server.redstone.BorderRuleFixtures.*;
+import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Coverage;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class BorderTopologyTest {
+    private static final Boundary EAST = new Boundary(A, B);
+    private static final int MIN_Y = -64;
+    private static final int HEIGHT = 384;
+
+    private final BorderTopology topology = new BorderTopology(
+            registry(Coverage.COMPLETE, bands -> cross(bands.boundary())));
+
+    @Test
+    void reportsMissingUntilBothSidesAreAccepted() {
+        var first = observe(A);
+        var second = observe(B);
+
+        assertEquals(Status.MISSING, topology.accept(band(EAST, A, first)));
+        assertEquals(Status.RESOLVED, topology.accept(band(EAST, B, second)));
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, EAST));
+    }
+
+    @Test
+    void reportsAConnectedBoundaryFromTheAcceptedBands() {
+        topology.accept(band(EAST, A, observe(A)));
+        topology.accept(band(EAST, B, observe(B)));
+
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, EAST));
+        assertEquals(List.of(EAST), topology.tracked(DIMENSION));
+    }
+
+    @Test
+    void dropsASummaryOfAnUntrackedChunk() {
+        observe(A);
+
+        assertEquals(Status.MISSING, topology.accept(band(EAST, B, FIRST)));
+        assertEquals(Status.MISSING, topology.status(DIMENSION, EAST));
+    }
+
+    @Test
+    void dropsASummaryFromAnOlderRevision() {
+        observe(A);
+        var second = observe(B);
+
+        assertEquals(Status.STALE, topology.accept(band(EAST, B, NEXT)));
+        assertEquals(Status.MISSING, topology.accept(band(EAST, A, observe(A))));
+        assertEquals(Status.RESOLVED, topology.accept(band(EAST, B, second)));
+    }
+
+    @Test
+    void refusesABoundaryWhoseSummaryCarriesAnotherIdentity() {
+        var first = observe(A);
+        var second = observe(B);
+        var foreign = new DependencyRuleRegistry.Identity("test-game", "other-mods", 1);
+
+        topology.accept(band(EAST, A, first));
+        var status = topology.accept(new Summary(DIMENSION, EAST, B, second, foreign, MIN_Y, MIN_Y + HEIGHT, Map.of()));
+
+        assertEquals(Status.UNSUPPORTED, status);
+    }
+
+    @Test
+    void forgetsABoundaryOnceAChunkIsRetired() {
+        topology.accept(band(EAST, A, observe(A)));
+        topology.accept(band(EAST, B, observe(B)));
+
+        topology.retire(DIMENSION, B);
+
+        assertNull(topology.revision(DIMENSION, B));
+        assertEquals(Status.MISSING, topology.status(DIMENSION, EAST));
+        assertEquals(List.of(), topology.tracked(DIMENSION));
+    }
+
+    @Test
+    void givesAReloadedChunkAFreshRevision() {
+        var first = observe(A);
+        topology.retire(DIMENSION, A);
+
+        assertNotNull(topology.observe(DIMENSION, MIN_Y, HEIGHT, A));
+        assertEquals(Status.STALE, topology.accept(band(EAST, A, first)));
+    }
+
+    @Test
+    void refusesADifferentBuildHeightForATrackedDimension() {
+        observe(A);
+
+        assertThrows(IllegalArgumentException.class, () -> topology.observe(DIMENSION, MIN_Y, HEIGHT - 16, A));
+    }
+
+    private Revision observe(Chunk chunk) {
+        return topology.observe(DIMENSION, MIN_Y, HEIGHT, chunk);
+    }
+
+    private static Summary band(Boundary boundary, Chunk chunk, Revision revision) {
+        return new Summary(DIMENSION, boundary, chunk, revision, ID, MIN_Y, MIN_Y + HEIGHT, Map.of());
+    }
+}
