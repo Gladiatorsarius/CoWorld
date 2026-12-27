@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-27)
 
 ## Corpus Check
-- 345 files · ~211,112 words
+- 345 files · ~211,126 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `bc94b901`
+- Built from commit: `3785f22e`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -754,7 +754,7 @@ Nodes (4): Publication, ACTIVE, COMMITTING, RETIRED
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `TransferUnit` connect `net.minecraft.world.level.ChunkPos` to `net.minecraft.world.level.chunk.LevelChunk`, `ClaimArbiterTest`, `OwnershipLedger`, `ServerSyncCoordinator.java`, `Offer`, `TopologyChangeDecisionTest`, `ResidentOutputCycleFactsTest.java`, `Assignment`, `LedgerBackedArbitrationTest`, `.view`, `Attempt`, `Frontier`, `HandBackTrackerTest`, `Chunk`, `ObservedStopProjectionTest`, `AdapterManifestTest`, `ConsolidationCornerReservationCompositionTest`, `Classified`, `Snapshot adapter`, `SyncIdentity`, `SourceHandoverFenceTest`, `History`, `net.minecraft.server.level.ServerLevel`, `ConsolidationSourcePlannerTest`, `SnapshotEntityGraph`, `list`, `ConsolidationStopProposalTest`, `.bind`, `.vetoes`, `.installFirstAtPausedTickTail`, `SnapshotEntityGraphTest`?**
+- **Why does `Snapshot adapter` connect `Snapshot adapter` to `coremodel.md`, `CoWorldCommon`, `ClientSyncBridge`, `.installFirstAtPausedTickTail`?**
   _High betweenness centrality (0.033) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `TransferUnit` (e.g. with `.comparesMembersWithoutInputOrder()` and `.copiesMembershipAtConstruction()`) actually correct?**
   _`TransferUnit` has 6 INFERRED edges - model-reasoned connections that need verification._
@@ -762,8 +762,8 @@ _Questions this graph is uniquely positioned to answer:_
   _109 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `net.minecraft.world.level.chunk.LevelChunk` be split into smaller, more focused modules?**
   _Cohesion score 0.10220673635307782 - nodes in this community are weakly interconnected._
-- **Why does `Snapshot adapter` connect `Snapshot adapter` to `coremodel.md`, `CoWorldCommon`, `ClientSyncBridge`, `.installFirstAtPausedTickTail`?**
-  _High betweenness centrality (0.033) - this node is a cross-community bridge._
+- **Why does `TransferUnit` connect `net.minecraft.world.level.ChunkPos` to `net.minecraft.world.level.chunk.LevelChunk`, `ClaimArbiterTest`, `OwnershipLedger`, `ServerSyncCoordinator.java`, `Offer`, `TopologyChangeDecisionTest`, `ResidentOutputCycleFactsTest.java`, `Assignment`, `LedgerBackedArbitrationTest`, `.view`, `Attempt`, `Frontier`, `HandBackTrackerTest`, `Chunk`, `ObservedStopProjectionTest`, `AdapterManifestTest`, `ConsolidationCornerReservationCompositionTest`, `Classified`, `Snapshot adapter`, `SyncIdentity`, `SourceHandoverFenceTest`, `History`, `net.minecraft.server.level.ServerLevel`, `ConsolidationSourcePlannerTest`, `SnapshotEntityGraph`, `list`, `ConsolidationStopProposalTest`, `.bind`, `.vetoes`, `.installFirstAtPausedTickTail`, `SnapshotEntityGraphTest`?**
+  _High betweenness centrality (0.032) - this node is a cross-community bridge._
 - **Should `CoWorldCommon` be split into smaller, more focused modules?**
   _Cohesion score 0.1038961038961039 - nodes in this community are weakly interconnected._
 - **Why does `CacheDeclaration` connect `.rejects` to `Single implementation list`, `HelloTest`, `ServerSyncCoordinator.java`, `Technical Plan (Architecture)`, `ClientSyncBridge`, `net.minecraft.network.FriendlyByteBuf`, `list`, `Handshake`?**
