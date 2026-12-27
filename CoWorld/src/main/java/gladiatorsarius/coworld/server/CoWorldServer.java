@@ -30,6 +30,7 @@ import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
+import gladiatorsarius.coworld.server.redstone.capture.BandChangeTrigger;
 import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
@@ -64,6 +65,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			BandFactCanary.verify();
 			RedstoneRuleGate.start(server);
 			borders = borderCapture();
+			if (borders != null) BandChangeTrigger.install(borders);
 			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
 			ownershipSessions = ownership == null ? null : new OwnershipSessions();
 			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
@@ -79,6 +81,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			BandChangeTrigger.clear();
 			borders = null;
 			ownership = null;
 			ownershipSessions = null;

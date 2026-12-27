@@ -4,6 +4,8 @@
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
 		"ConnectionSendMixin",
+		"LevelBlockEventMixin",
+		"LevelChunkSetBlockStateMixin",
 		"ServerKeepAliveMixin"
 	],
 	"injectors": {

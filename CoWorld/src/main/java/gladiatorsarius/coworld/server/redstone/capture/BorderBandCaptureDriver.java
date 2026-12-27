@@ -118,10 +118,15 @@ public final class BorderBandCaptureDriver {
      */
     public void markDirty(String dimension, Chunk chunk) {
         for (var boundary : Boundary.around(chunk)) {
-            if (topology.revision(dimension, boundary.first()) != null
-                    && topology.revision(dimension, boundary.second()) != null) {
-                queue.add(new Tracked(dimension, boundary));
-            }
+            markDirty(dimension, boundary);
+        }
+    }
+
+    /** Queues one boundary, when both of its sides are tracked. */
+    public void markDirty(String dimension, Boundary boundary) {
+        if (topology.revision(dimension, boundary.first()) != null
+                && topology.revision(dimension, boundary.second()) != null) {
+            queue.add(new Tracked(dimension, boundary));
         }
     }
 
