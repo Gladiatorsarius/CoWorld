@@ -16,6 +16,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import org.junit.jupiter.api.Test;
@@ -40,7 +41,7 @@ class ClientSubServerLaneTest {
 	void startsTheChildForTheAcceptedRevisionAndInstallsItsLink() throws IOException {
 		ClientSubServerLane lane = lane();
 
-		assertTrue(lane.start(manifest()));
+		assertTrue(lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE));
 
 		awaitStage(lane.host(), SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
 		assertNotNull(installed.get(), "the link must be installed once the child is up");
@@ -54,20 +55,32 @@ class ClientSubServerLaneTest {
 	@Test
 	void aSecondAcceptedRevisionDoesNotReplaceARunningChild() throws IOException {
 		ClientSubServerLane lane = lane();
-		lane.start(manifest());
+		lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE);
 		awaitStage(lane.host(), SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
 		int installsAfterFirst = installs.get();
 
-		assertFalse(lane.start(manifest()));
+		assertFalse(lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE));
 
 		assertEquals(installsAfterFirst, installs.get(), "a refused start must not reinstall the link");
 		lane.close();
 	}
 
 	@Test
+	void refusesToLaunchWithoutPositiveModStateEvidence() throws IOException {
+		for (var verdict : List.of(CoWorldPackets.ModStateVerdict.UNVERIFIED, CoWorldPackets.ModStateVerdict.VETOED)) {
+			ClientSubServerLane lane = lane();
+
+			assertFalse(lane.start(manifest(), verdict), "a launch is permitted only on positive evidence");
+
+			assertTrue(lane.host().stage().isEmpty(), "no child may start on a verdict that does not permit it");
+			assertNull(installed.get(), "no link may be installed for a refused launch");
+		}
+	}
+
+	@Test
 	void handingBackDropsTheLinkBeforeStoppingTheChild() throws IOException {
 		ClientSubServerLane lane = lane();
-		lane.start(manifest());
+		lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE);
 		awaitStage(lane.host(), SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
 
 		lane.handBack();
@@ -79,7 +92,7 @@ class ClientSubServerLaneTest {
 	@Test
 	void closingDropsTheLinkAndStopsTheChild() throws IOException {
 		ClientSubServerLane lane = lane();
-		lane.start(manifest());
+		lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE);
 
 		lane.close();
 

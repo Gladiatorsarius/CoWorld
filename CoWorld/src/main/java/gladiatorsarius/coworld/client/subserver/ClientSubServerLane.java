@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.client.subserver;
 
+import gladiatorsarius.coworld.client.log.CoWorldLog;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ModStateVerdict;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
 import java.io.IOException;
@@ -42,12 +44,18 @@ public final class ClientSubServerLane {
 	}
 
 	/**
-	 * Prepares the plan for this accepted revision and starts the child.
+	 * Prepares the plan for this accepted revision and starts the child, but only when the server's mod-state
+	 * evidence permits it. No evidence and a veto both refuse: a launch is never permitted by the absence of one.
 	 *
-	 * @return false when a child is already running, so this revision does not replace it
+	 * @return false when a child is already running or the verdict does not permit a launch
 	 */
-	public boolean start(SyncManifest manifest) throws IOException {
+	public boolean start(SyncManifest manifest, ModStateVerdict verdict) throws IOException {
 		Objects.requireNonNull(manifest, "manifest");
+		Objects.requireNonNull(verdict, "verdict");
+		if (!verdict.permitsLaunch()) {
+			CoWorldLog.debug("[subserver] launch refused verdict={}", verdict);
+			return false;
+		}
 		var plan = planner.plan(manifest, cacheRoot, heapMb);
 		if (!host.start(plan)) {
 			return false;

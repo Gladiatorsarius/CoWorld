@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.client;
 
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Accept;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
@@ -49,6 +50,8 @@ public final class ClientNetworkBridge {
 	/** The child lane, built once this client first accepts a revision and the cache root is known. */
 	private volatile ClientSubServerLane subServers;
 	private volatile int childHeapMb = CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB;
+	/** The verdict the last accept carried; unverified until a server sends one. */
+	private volatile CoWorldPackets.ModStateVerdict modState = CoWorldPackets.ModStateVerdict.UNVERIFIED;
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
@@ -117,7 +120,7 @@ public final class ClientNetworkBridge {
 					syncBridge.cacheRoot(), childHeapMb);
 				subServers = lane;
 			}
-			lane.start(manifest);
+			lane.start(manifest, modState);
 		} catch (IOException | RuntimeException exception) {
 			CoWorldLog.warn("[subserver] child launch failed reason={}", exception.getMessage());
 		}
@@ -156,6 +159,7 @@ public final class ClientNetworkBridge {
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Accept.TYPE, (payload, context) -> {
 			CoWorldLog.info("[handshake] accepted");
+			modState = payload.modState();
 			PacketSender sender = context.responseSender();
 			context.client().execute(() -> {
 				distanceUpdates.accept(payload.sessionId());

@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.handshake;
 
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Accept;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
@@ -163,7 +164,10 @@ public final class HandshakeHandler {
 		prober.discard();
 		pingMonitor = new PingMonitor(listener, sessionId, config.maxPing(), config.highPingTicks(),
 			currentServerTick + PingMonitor.SAMPLE_INTERVAL_TICKS);
-		return new Accept(ProtocolVersion.V1, requestedRadius, config.syncSpeedLimit(), sessionId);
+		// No mod-state evidence is derived in this handshake yet, so the client is told there is none and refuses
+		// to launch a child. A launch is permitted only on positive evidence, never by the absence of a veto.
+		return new Accept(ProtocolVersion.V1, requestedRadius, config.syncSpeedLimit(), sessionId,
+			CoWorldPackets.ModStateVerdict.UNVERIFIED);
 	}
 
 	/**

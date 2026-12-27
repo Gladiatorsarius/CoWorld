@@ -74,7 +74,7 @@ class HandoverRelayTest {
 
 	@Test
 	void refusesAMessageThatDoesNotCrossTheHandoverLink() {
-		var other = new CoWorldPackets.Accept(1, 0, 0, new UUID(0L, 1L));
+		var other = new CoWorldPackets.Accept(1, 0, 0, new UUID(0L, 1L), CoWorldPackets.ModStateVerdict.COMPATIBLE);
 
 		assertThrows(IllegalArgumentException.class, () -> HandoverRelay.frame(other));
 	}
