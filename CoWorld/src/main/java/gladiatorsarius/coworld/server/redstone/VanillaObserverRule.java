@@ -21,7 +21,11 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 public final class VanillaObserverRule implements Rule {
     @FunctionalInterface
     public interface StateResolver {
-        /** Resolve an exact summary token without world access, or return null if it cannot be resolved. */
+        /**
+         * Resolve an exact summary token without world access, or return null if it cannot be resolved.
+         * A token is the block id followed by its state properties, as in
+         * {@code minecraft:redstone_lamp[lit=true]}, so the block id prefixes every token of that block.
+         */
         BlockState resolve(String token);
     }
 
