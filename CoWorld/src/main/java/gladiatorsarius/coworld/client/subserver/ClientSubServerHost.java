@@ -38,6 +38,8 @@ public final class ClientSubServerHost implements AutoCloseable {
 	};
 	private volatile IntConsumer failureHandler = reason -> {
 	};
+	private volatile Consumer<byte[]> cycleHandler = frame -> {
+	};
 
 	public ClientSubServerHost(ProcessFactory processes, SubServerLifecycle.LinkFactory links,
 							   SubServerProcess.Log log, long connectTimeoutMillis) {
@@ -65,6 +67,7 @@ public final class ClientSubServerHost implements AutoCloseable {
 			new SubServerTpsMeter(1), log, connectTimeoutMillis);
 		lifecycle.onFrame(frame -> frameHandler.accept(frame));
 		lifecycle.onFailure(reason -> failureHandler.accept(reason));
+		lifecycle.onCycle(frame -> cycleHandler.accept(frame));
 		current.set(lifecycle);
 		lifecycle.planned();
 		try {
@@ -80,6 +83,11 @@ public final class ClientSubServerHost implements AutoCloseable {
 	/** Receives the reason of a failure the running child reported, for a lane that must tell the real server. */
 	public void onFailure(IntConsumer handler) {
 		this.failureHandler = Objects.requireNonNull(handler, "failure handler");
+	}
+
+	/** Receives the running child's completed-cycle frames, for a lane that relays them to the real server. */
+	public void onCycle(Consumer<byte[]> handler) {
+		this.cycleHandler = Objects.requireNonNull(handler, "cycle handler");
 	}
 
 	/** Whether a child is running and has not failed or closed. */

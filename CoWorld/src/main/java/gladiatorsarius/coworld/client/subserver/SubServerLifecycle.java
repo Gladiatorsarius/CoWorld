@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicReference;
 
+import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.protocol.SubServerLink.LinkException;
 
@@ -50,6 +51,8 @@ public final class SubServerLifecycle implements AutoCloseable {
 	private final AtomicReference<Stage> stage = new AtomicReference<>(Stage.NEGOTIATION);
 	private volatile SubServerTransport link;
 	private volatile Consumer<byte[]> frameHandler;
+	private volatile Consumer<byte[]> cycleHandler = frame -> {
+	};
 	private volatile IntConsumer failureHandler = reason -> {
 	};
 	private volatile AutoCloseable retention;
@@ -190,8 +193,14 @@ public final class SubServerLifecycle implements AutoCloseable {
 		this.failureHandler = Objects.requireNonNull(handler, "failure handler");
 	}
 
+	/** Receives a completed-cycle frame on the reader thread, so the client can relay it to the real server. */
+	public void onCycle(Consumer<byte[]> handler) {
+		this.cycleHandler = Objects.requireNonNull(handler, "cycle handler");
+	}
+
 	/**
-	 * Hands every frame that is not a reported failure to {@code handler}, on the reader thread. The handover
+	 * Hands every frame that is neither a reported failure nor a completed cycle to {@code handler}, on the reader
+	 * thread. The handover
 	 * lane sets this so the child's messages reach the real server; until it does, frames are only logged.
 	 */
 	public void onFrame(Consumer<byte[]> handler) {
@@ -211,6 +220,10 @@ public final class SubServerLifecycle implements AutoCloseable {
 					reportFailure(reason);
 					fail("reported reason=" + reason);
 					return;
+				}
+				if (CycleRelay.isCycleFrame(frame)) {
+					cycleHandler.accept(frame);
+					continue;
 				}
 				var handler = frameHandler;
 				if (handler != null) {

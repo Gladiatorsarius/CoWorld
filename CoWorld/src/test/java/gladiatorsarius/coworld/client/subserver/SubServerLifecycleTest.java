@@ -127,6 +127,51 @@ class SubServerLifecycleTest {
 	}
 
 	@Test
+	void aCompletedCycleReachesTheCycleHandlerNotTheFrameHandler() {
+		FakeChild child = FakeChild.announcing(1);
+		List<byte[]> cycles = new java.util.concurrent.CopyOnWriteArrayList<>();
+		List<byte[]> frames = new java.util.concurrent.CopyOnWriteArrayList<>();
+		SubServerLifecycle lifecycle = lifecycle(child, (port, token, timeout) -> SubServerTransport.over(
+			new ByteArrayInputStream(concat(SubServerTransport.acceptBytes(), cycleFrame())),
+			new ByteArrayOutputStream(), token));
+		lifecycle.onCycle(cycles::add);
+		lifecycle.onFrame(frames::add);
+		lifecycle.planned();
+		launch(lifecycle);
+
+		awaitCycle(cycles);
+
+		assertEquals(1, cycles.size(), "the cycle frame goes to the cycle handler");
+		assertTrue(frames.isEmpty(), "a cycle is not a handover frame");
+	}
+
+	private static void awaitCycle(List<byte[]> cycles) {
+		long deadline = System.nanoTime() + 5_000_000_000L;
+		while (System.nanoTime() < deadline && cycles.isEmpty()) {
+			Thread.onSpinWait();
+		}
+	}
+
+	private static byte[] cycleFrame() {
+		var chunk = new gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk("minecraft:overworld", 0, 0);
+		var cycle = new gladiatorsarius.coworld.common.protocol.CyclePackets.Cycle(1,
+			java.util.Map.of(new gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History(
+					"minecraft:overworld", java.util.UUID.fromString("00000000-0000-0000-0000-000000000007")),
+				new gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier(0, 1,
+					java.util.Map.of(chunk,
+						new gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Boundary(1, 0)),
+					java.util.Set.of())),
+			java.util.Map.of());
+		ByteArrayOutputStream framed = new ByteArrayOutputStream();
+		try {
+			SubServerLink.writeFrame(framed, gladiatorsarius.coworld.common.cyclesync.CycleRelay.frame(cycle));
+		} catch (IOException exception) {
+			throw new AssertionError(exception);
+		}
+		return framed.toByteArray();
+	}
+
+	@Test
 	void aReportedFailureReachesTheFailureHandler() {
 		FakeChild child = FakeChild.announcing(1);
 		List<Integer> reported = new java.util.concurrent.CopyOnWriteArrayList<>();
