@@ -186,6 +186,7 @@ server/
 │   │   └── ResidentBorderBandCapture.java # reads one completed resident chunk's two-column band
 │   └── ConsolidationCoordinator.java   # merge/split/oversize consolidation onto server
 ├── rejoin/                             # rejoin.md
+│   ├── ActiveCacheArea.java            # current-dimension cache coverage before TPS reduction
 │   ├── CacheCompatibilityValidator.java # cache metadata vs versions/manifest hashes
 │   └── ChunkHashComparer.java          # client hashes vs authoritative state
 ├── disconnect/                         # disconnect.md
