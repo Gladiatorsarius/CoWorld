@@ -64,6 +64,26 @@ class SnapshotPacketsTest {
 	}
 
 	@Test
+	void rejectsMissingContent() {
+		Check.rejects(() -> new Snapshot(SESSION, WORLD, 0, 0, 0, 0, 0, null));
+	}
+
+	@Test
+	void rejectsAZeroLengthEnvelopeOnTheWire() {
+		FriendlyByteBuf buf = Wire.buffer();
+		buf.writeUUID(SESSION);
+		buf.writeUtf(WORLD.toString());
+		buf.writeInt(0);
+		buf.writeInt(0);
+		buf.writeVarLong(0);
+		buf.writeVarLong(0);
+		buf.writeVarLong(0);
+		buf.writeVarInt(0);
+
+		Check.rejects(() -> Snapshot.CODEC.decode(buf));
+	}
+
+	@Test
 	void rejectsTrailingBytes() {
 		FriendlyByteBuf buf = Wire.buffer();
 		Snapshot.CODEC.encode(buf, new Snapshot(SESSION, WORLD, 0, 0, 1, 1, 1, new byte[] {1}));
