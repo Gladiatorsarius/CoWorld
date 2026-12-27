@@ -67,7 +67,7 @@ public final class BorderBandIndex {
             return result;
         }
 
-        boolean includes(Chunk chunk, Position pos) {
+        public boolean includes(Chunk chunk, Position pos) {
             if ((pos.x() >> 4) != chunk.x() || (pos.z() >> 4) != chunk.z()) {
                 return false;
             }
@@ -91,13 +91,17 @@ public final class BorderBandIndex {
         }
     }
 
-    /** A complete two-column slice. Omitted cells are known air, not unread or unknown. */
+    /**
+     * A complete two-column slice. Omitted cells are known air, not unread or unknown. Facts are the
+     * captured native answers for cells of this same chunk and band, with any proposal layer beside them.
+     */
     public record Summary(String dimension, Boundary boundary, Chunk chunk, Revision revision, Identity rules,
-                          int minY, int maxYExclusive, Map<Position, String> states) {
+                          int minY, int maxYExclusive, Map<Position, String> states, BandFacts facts) {
         public Summary {
             Objects.requireNonNull(dimension);
             Objects.requireNonNull(revision);
             Objects.requireNonNull(rules);
+            Objects.requireNonNull(facts);
             if ((!chunk.equals(boundary.first()) && !chunk.equals(boundary.second())) || minY >= maxYExclusive) {
                 throw new IllegalArgumentException("Invalid completed-state band");
             }
@@ -106,6 +110,32 @@ public final class BorderBandIndex {
                 if (pos.y() < minY || pos.y() >= maxYExclusive || !boundary.includes(chunk, pos)) {
                     throw new IllegalArgumentException("State outside summary band");
                 }
+            }
+            for (var fact : facts.answers().keySet()) {
+                inside(boundary, chunk, minY, maxYExclusive, fact.state());
+                inside(boundary, chunk, minY, maxYExclusive, fact.queryPosition());
+            }
+            for (var pos : facts.blockEntities().keySet()) {
+                inside(boundary, chunk, minY, maxYExclusive, pos);
+            }
+            for (var entry : facts.proposed().entrySet()) {
+                inside(boundary, chunk, minY, maxYExclusive, entry.getKey());
+                for (var fact : entry.getValue().answers().keySet()) {
+                    inside(boundary, chunk, minY, maxYExclusive, fact.state());
+                    inside(boundary, chunk, minY, maxYExclusive, fact.queryPosition());
+                }
+            }
+        }
+
+        /** A completed-state band with no captured facts; every fact consult on it refuses. */
+        public Summary(String dimension, Boundary boundary, Chunk chunk, Revision revision, Identity rules,
+                       int minY, int maxYExclusive, Map<Position, String> states) {
+            this(dimension, boundary, chunk, revision, rules, minY, maxYExclusive, states, BandFacts.NONE);
+        }
+
+        private static void inside(Boundary boundary, Chunk chunk, int minY, int maxYExclusive, Position position) {
+            if (position.y() < minY || position.y() >= maxYExclusive || !boundary.includes(chunk, position)) {
+                throw new IllegalArgumentException("Fact outside summary band");
             }
         }
     }
@@ -128,6 +158,73 @@ public final class BorderBandIndex {
 
         public String stateAt(Position position) {
             return sideAt(position).states().getOrDefault(position, "minecraft:air");
+        }
+
+        /**
+         * The completed native answer for one fact. A fact outside the two bands, a fact this band never
+         * captured, and a captured {@code Unknown} all refuse; only a captured answer is returned.
+         */
+        public BandFacts.Answer fact(BandFacts.Fact fact) {
+            return sideAt(fact.state()).facts().answers().getOrDefault(fact, BandFacts.Answer.unknown());
+        }
+
+        /** The completed boolean answer for a fact, or a refusal when it is absent or unknown. */
+        public boolean flag(BandFacts.Fact fact) {
+            if (fact(fact) instanceof BandFacts.Answer.Flag answer) return answer.value();
+            throw unsupported();
+        }
+
+        /** The completed signal answer for a fact, or a refusal when it is absent or unknown. */
+        public int level(BandFacts.Fact fact) {
+            if (fact(fact) instanceof BandFacts.Answer.Level answer) return answer.value();
+            throw unsupported();
+        }
+
+        /**
+         * The post-change answer for one fact. The proposal may re-supply it under the fact's state cell or
+         * under the cell its predicate is asked with, so a change to a query cell (removing the dust under a
+         * state) answers the fact that reads it. A cell the proposal names nowhere is not unchanged; it is
+         * unknown, because a proposal layer only ever covers the cells it re-supplies.
+         */
+        public BandFacts.Answer proposedFact(BandFacts.Fact fact) {
+            var cell = sideAt(fact.state()).facts().proposed().get(fact.state());
+            if (cell == null) cell = sideAt(fact.queryPosition()).facts().proposed().get(fact.queryPosition());
+            if (cell == null) throw unsupported();
+            return cell.answers().getOrDefault(fact, BandFacts.Answer.unknown());
+        }
+
+        public boolean proposedFlag(BandFacts.Fact fact) {
+            if (proposedFact(fact) instanceof BandFacts.Answer.Flag answer) return answer.value();
+            throw unsupported();
+        }
+
+        public int proposedLevel(BandFacts.Fact fact) {
+            if (proposedFact(fact) instanceof BandFacts.Answer.Level answer) return answer.value();
+            throw unsupported();
+        }
+
+        /** The post-change state token of a proposed cell, or a refusal when the cell is not proposed. */
+        public String proposedStateAt(Position position) {
+            var cell = sideAt(position).facts().proposed().get(position);
+            if (cell == null) throw unsupported();
+            return cell.state();
+        }
+
+        /** The post-change block-entity shape of a proposed cell, or a refusal when the cell is not proposed. */
+        public BandFacts.BlockEntityShape proposedBlockEntityAt(Position position) {
+            var cell = sideAt(position).facts().proposed().get(position);
+            if (cell == null) throw unsupported();
+            return cell.blockEntity();
+        }
+
+        /** The captured block-entity shape at a cell, or null when the cell has no block entity. */
+        public BandFacts.BlockEntityShape blockEntityAt(Position position) {
+            return sideAt(position).facts().blockEntities().get(position);
+        }
+
+        /** Whether the proposal layer re-supplies this cell. */
+        public boolean proposed(Position position) {
+            return sideAt(position).facts().proposed().containsKey(position);
         }
 
         /** The adapter cannot prove complete coverage for this boundary. */
