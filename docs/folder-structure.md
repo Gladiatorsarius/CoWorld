@@ -187,7 +187,11 @@ server/
 │   └── TpsGuard.java                   # windowed TPS check, radius reduction
 ├── subserver/                          # client-server-bootstrap.md, the child process's own role
 │   ├── SubServerAgent.java             # role switch, loopback link, login rejection, failure report
-│   └── OwnedChunkTickets.java          # owned chunk set per dimension as forced tickets, no player needed
+│   ├── OwnedChunkTickets.java          # owned chunk set per dimension as forced tickets, no player needed
+│   ├── SubServerChunkVersions.java     # version and completed tick of every chunk this child owns
+│   ├── SubServerInputLane.java         # one owned chunk's outside inputs, from the wire to the world edit
+│   ├── SubServerOwnership.java         # this child's committed units, sessions, generations and attempts
+│   └── SubServerSnapshotInstall.java   # refuses or installs one chunk snapshot at a paused tail
 ├── deltasync/                          # delta-sync.md
 │   ├── InputSequencer.java             # per-chunk input sequences, action IDs, dedup
 │   ├── BaselineInputFloors.java        # project acknowledged input floors for a baseline
