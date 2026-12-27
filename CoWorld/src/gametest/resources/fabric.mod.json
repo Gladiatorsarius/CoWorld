@@ -1,0 +1,17 @@
+{
+	"schemaVersion": 1,
+	"id": "coworld-gametest",
+	"version": "1.0.0",
+	"name": "CoWorld game tests",
+	"environment": "*",
+	"entrypoints": {
+		"fabric-gametest": [
+			"gladiatorsarius.coworld.gametest.SnapshotCaptureGameTest"
+		]
+	},
+	"depends": {
+		"coworld": "*",
+		"fabric-api": "*",
+		"minecraft": "~26.3"
+	}
+}

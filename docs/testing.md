@@ -6,7 +6,17 @@ Every feature gets a test, written before the feature.
 - Run them from `CoWorld/` with `./gradlew test`.
 - CI runs them on every pull request (see `.github/workflows/build.yml`).
 - Mutation check: run `./gradlew pitest` from `CoWorld/`; CI fails unless the shared-protocol mutation score reaches 100% and uploads the report from `build/reports/pitest`.
-- Behavior that needs a running game is checked manually, following the matching design doc.
+- Behavior that needs a running game is covered by game tests where the Fabric Game Test API can reach it, and checked manually otherwise, following the matching design doc.
+
+## In-game tests
+
+Some behavior only exists in a running game: the snapshot adapter resolves native 26.3 accessors at runtime, and block capture reads a loaded chunk. Those checks are game tests, not JUnit tests.
+
+- They live in `CoWorld/src/gametest/`, in their own source set and mod (`coworld-gametest`), and are listed under the `fabric-gametest` entrypoint of `CoWorld/src/gametest/resources/fabric.mod.json`.
+- Run them from `CoWorld/` with `./gradlew runGameTest`; `./gradlew build` runs them too.
+- They run on a real headless dedicated server with the mod loaded, so they may assert real world and adapter state. Anything a JUnit test can cover stays in `CoWorld/src/test/`.
+- One behavior per test, named for what it checks, and no sleeping or waiting on wall-clock time.
+- A failing run leaves the server log in `CoWorld/build/run/gameTest/logs/`.
 - New log lines go in [loggingmessages.md](loggingmessages.md) in the same change.
 
 ## How a test looks

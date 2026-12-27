@@ -50,6 +50,36 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  gametest:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: CoWorld
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v6
+      - name: validate gradle wrapper
+        uses: gradle/actions/wrapper-validation@v6
+      - name: setup jdk
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+      - name: cache gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+      - name: run server game tests
+        run: ./gradlew runGameTest
+      - name: capture game test server log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gametest-log
+          path: CoWorld/build/run/gameTest/logs/
+          retention-days: 14
+          if-no-files-found: ignore
+
   server-smoke:
     runs-on: ubuntu-24.04
     defaults:
