@@ -121,6 +121,47 @@ class CacheEvictionGuardTest {
 	}
 
 	@Test
+	void refusesAVanishedWorldDirectory() throws IOException {
+		Path world = Files.createDirectories(uses.directory(FIRST));
+
+		try (var candidate = guard.selectOldest().orElseThrow()) {
+			Files.move(world, temp.resolve("vanished"));
+
+			assertFalse(guard.runIfCurrent(candidate, UNEXPECTED));
+		}
+	}
+
+	@Test
+	void treatsADirectoryNameThatVanishedAfterOpeningAsStale() throws IOException {
+		Path world = Files.createDirectories(uses.directory(FIRST));
+		Path server = world.getParent();
+		Object worldKey = Files.readAttributes(world, BasicFileAttributes.class).fileKey();
+
+		try (var rootHandle = CacheEvictionInventory.openRoot(root);
+			 var serverHandle = rootHandle.newDirectoryStream(server.getFileName(), LinkOption.NOFOLLOW_LINKS)) {
+			Files.move(world, temp.resolve("vanished"));
+
+			assertFalse(CacheEvictionGuard.stillNamed(serverHandle, world.getFileName(), worldKey));
+		}
+	}
+
+	@Test
+	void failsClosedWhenTheSelectedNameIsNoLongerADirectory() throws IOException {
+		Path world = Files.createDirectories(uses.directory(FIRST));
+		Path server = world.getParent();
+		Object worldKey = Files.readAttributes(world, BasicFileAttributes.class).fileKey();
+
+		try (var rootHandle = CacheEvictionInventory.openRoot(root);
+			 var serverHandle = rootHandle.newDirectoryStream(server.getFileName(), LinkOption.NOFOLLOW_LINKS)) {
+			Files.move(world, temp.resolve("moved"));
+			Files.createFile(world);
+
+			assertThrows(IOException.class,
+				() -> CacheEvictionGuard.stillNamed(serverHandle, world.getFileName(), worldKey));
+		}
+	}
+
+	@Test
 	void refusesASymlinkAtTheSelectedWorldName() throws IOException {
 		Path world = Files.createDirectories(uses.directory(FIRST));
 

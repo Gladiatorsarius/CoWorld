@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.sync;
 
 import java.io.IOException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.attribute.BasicFileAttributeView;
@@ -50,11 +51,13 @@ final class CacheEvictionGuard {
 	}
 
 	/**
-	 * Re-ranks and admits the exact candidate at most once. False means no operation ran;
-	 * an I/O failure propagates and does not imply reclaim. The trusted operation must be
-	 * short, synchronous and handle-relative. The name checks are point-in-time; the
-	 * borrowed handle cannot be redirected by a later rename. The operation must not retain
-	 * or close that handle, re-enter the guard, index or pin registry, or wait for work on the cache worker.
+	 * Re-ranks and admits the exact candidate at most once. False means no operation ran; a selected
+	 * server or world name that is no longer there is a stale identity and also returns false, while
+	 * any other I/O failure, including a missing configured root, propagates and does not imply
+	 * reclaim. The trusted operation must be short, synchronous and handle-relative. The name checks
+	 * are point-in-time; the borrowed handle cannot be redirected by a later rename. The operation
+	 * must not retain or close that handle, re-enter the guard, index or pin registry, or wait for
+	 * work on the cache worker.
 	 */
 	boolean runIfCurrent(Candidate selected, Operation operation) throws IOException {
 		Objects.requireNonNull(operation);
@@ -69,9 +72,13 @@ final class CacheEvictionGuard {
 				}
 				// Check the configured root name again after ranking; the scan stayed bound to its handle.
 				try (var current = CacheEvictionInventory.openRoot(root)) {
-					if (!selected.keys.root().equals(key(current))
-						|| !stillNamed(selected.server, selected.worldName, selected.keys.world())
-						|| !stillNamed(current, selected.serverName, selected.keys.server())) return false;
+					// Bind the root, then the server name under it, before trusting the borrowed server handle:
+					// a replaced server directory must refuse without asking the old handle for a world.
+					if (!selected.keys.root().equals(key(current))) return false;
+					if (!stillNamed(current, selected.serverName, selected.keys.server())) return false;
+					// Only then ask the held server handle for the world. A removed or renamed world is a stale
+					// identity like any other replacement, not a read fault.
+					if (!stillNamed(selected.server, selected.worldName, selected.keys.world())) return false;
 					// A later rename cannot redirect this borrowed handle to a replacement directory.
 					operation.run(selected.world);
 					return true;
@@ -100,9 +107,18 @@ final class CacheEvictionGuard {
 		return directoryKey(directory.getFileAttributeView(BasicFileAttributeView.class));
 	}
 
-	private static boolean stillNamed(SecureDirectoryStream<Path> parent, Path name, Object key) throws IOException {
-		return key.equals(directoryKey(parent.getFileAttributeView(name, BasicFileAttributeView.class,
-			LinkOption.NOFOLLOW_LINKS)));
+	/**
+	 * True only while {@code name} under {@code parent} is still the directory identified by {@code key}.
+	 * A name that is no longer there is a stale identity, so it refuses instead of failing; every other
+	 * read failure propagates, so a fault can never be read as an admission or as a plain refusal.
+	 */
+	static boolean stillNamed(SecureDirectoryStream<Path> parent, Path name, Object key) throws IOException {
+		try {
+			return key.equals(directoryKey(parent.getFileAttributeView(name, BasicFileAttributeView.class,
+				LinkOption.NOFOLLOW_LINKS)));
+		} catch (NoSuchFileException absent) {
+			return false;
+		}
 	}
 
 	private static Object directoryKey(BasicFileAttributeView view) throws IOException {
