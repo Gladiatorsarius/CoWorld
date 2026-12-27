@@ -149,6 +149,7 @@ server/
 │   ├── OwnershipLedger.java            # committed owner + generation per chunk
 │   ├── ConsolidationReservations.java  # detached whole-set reservation from exact redstone evidence
 │   ├── ConsolidationReadiness.java     # detached preparation evidence bound to a live consolidation hold
+│   ├── ConsolidationAttempts.java      # exact source attempts and evidence for a timed whole-hold transfer
 │   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
 │   ├── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
 │   └── ObservedStopProjection.java    # detached final-state value from the exact bound stop receipt
