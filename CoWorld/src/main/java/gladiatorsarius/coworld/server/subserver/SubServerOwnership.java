@@ -68,6 +68,11 @@ public final class SubServerOwnership {
 		return true;
 	}
 
+	/** The session the real server accepted for this connection, or empty before the client sends it. */
+	public java.util.Optional<UUID> session() {
+		return java.util.Optional.ofNullable(session);
+	}
+
 	/**
 	 * The real server committed this attempt. A commit naming this child's session makes the unit its own at that
 	 * generation and retains its chunks; a commit naming anybody else - the real server, or the other sub-server in
