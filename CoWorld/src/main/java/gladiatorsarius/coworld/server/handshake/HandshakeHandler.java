@@ -68,11 +68,20 @@ public final class HandshakeHandler {
 		currentServerTick = serverTick;
 	}
 
-	public Decline expiredResult() {
+	/**
+	 * The result of an expired window: a {@link Decline} for a probe deadline, a {@link Rejection}
+	 * for a login that sent no Hello while {@code require_coworld} is on, or null when nothing
+	 * expired.
+	 */
+	public Object expiredResult() {
 		if (state == State.WAITING_FOR_HELLO && helloDeadlineTick >= 0
 			&& currentServerTick >= helloDeadlineTick) {
 			state = State.NORMAL_PLAY;
-			return null;
+			Rejection rejection = RequiredClient.rejection(config.requireCoworld());
+			if (rejection == null) return null;
+			CoWorldLog.debug("[handshake] required client missing player={} deadline_tick={} tick={}",
+				player, helloDeadlineTick, currentServerTick);
+			return rejection;
 		}
 		if (state == State.PROBING && pingDeadlineTick >= 0
 			&& currentServerTick >= pingDeadlineTick) {

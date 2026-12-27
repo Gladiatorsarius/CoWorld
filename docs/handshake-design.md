@@ -9,6 +9,11 @@
     (`coworld:sync_manifest`, `coworld:sync_part`, `coworld:sync_admission`) documented in
     [handshake.md](handshake.md#execution-file-admission). That exchange still transfers no world
     or player data, starts no sub-server and grants no ownership.
+    The handshake still never kicks a player and no Decline reason changed. A server may separately
+    set `require_coworld` (off by default, [configs](configs.md#admission-and-ownership)), which
+    disconnects a login that sends no Hello at all; that is a server admission rule outside the
+    handshake, so the statements below about the handshake never becoming a login requirement and
+    no handshake failure kicking a player still hold.
 
 --------------------------------------------------------------------------------
 

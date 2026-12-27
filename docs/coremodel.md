@@ -4,7 +4,7 @@ For the complete startup and continuous-sync sequence, see [syncing order](synci
 
 CoWorld is a single Fabric mod for Minecraft 26.3 whose server and client sides work together. A player running the client side can host a sub-server inside their Minecraft process to simulate nearby chunks. The real server keeps the authoritative stored world and coordinates ownership.
 
-Players without CoWorld connect normally and cannot host a sub-server. They stay connected to the real server even inside another player's offloaded chunks. CoWorld is optional for visitors, but a server's other mods can impose their own client requirements.
+Players without CoWorld connect normally and cannot host a sub-server, unless the server sets `require_coworld` ([configs](configs.md#admission-and-ownership)). They stay connected to the real server even inside another player's offloaded chunks. CoWorld is optional for visitors by default, but a server can require it, and a server's other mods can impose their own client requirements.
 
 ## Joining
 
@@ -16,7 +16,7 @@ Players without CoWorld connect normally and cannot host a sub-server. They stay
 
 ## Ownership
 
-The requested radius is `min(client simulation distance, max_ownership_radius)`, in chunks. It defines an inclusive square centered on the player's current chunk, not automatic ownership of every loaded chunk. Radius zero means no offloading.
+The requested radius is `min(client simulation distance, max_ownership_radius)`, in chunks. It defines an inclusive square centered on the player's current chunk, not automatic ownership of every loaded chunk. Radius zero means no offloading. `offload_level` is the planned switch for a wider scope: `maximum` would also let a client whose ping is at or below `max_ping` simulate loaded chunks that are not near it, and it is not implemented ([configs](configs.md#admission-and-ownership)).
 
 The hosting player's client simulation-distance setting, sent in Hello, supplies `client simulation distance`; it is not the view distance or another visiting player's setting. The real server recomputes the candidate square after that player changes chunk or dimension, changes simulation distance (once the [update below](#simulation-distance-update) exists), the server cap changes, or the TPS guard changes its session-local reduction. Apply `max(0, min(client simulation distance, max_ownership_radius) - reduction)` after the [TPS guard](configs.md#performance-and-verification); a successful window does not reset reduction. Recalculation prepares normal transfers, never silently changes committed ownership.
 
@@ -65,3 +65,7 @@ Optional [handover verification](handover.md#optional-verification) shadows chun
 [Disconnect](disconnect.md) cuts player inputs, waits the configured grace period, and holds clean shutdown until hand-back is confirmed. A vanished owner is reclaimed after the heartbeat timeout from the server's latest applied state. Unapplied changes can be lost without a fixed one-second bound.
 
 The cache stays on disk for rejoin and can be used as a local singleplayer copy, but background sync may still be incomplete. Local edits or ahead-of-server state never overwrite the real server during rejoin. Stable server/world identity, matching versions/mod hashes, and verified content determine reuse.
+
+## Deferred ideas
+
+Ideas that were thought through and deliberately left out are collected in [future ideas](future-ideas.md), such as the [half server](future-ideas.md#half-server) for a player above `max_ping`. They are not part of this model or of the docs above until they get their own design.
