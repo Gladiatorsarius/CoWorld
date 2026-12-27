@@ -1,0 +1,159 @@
+package gladiatorsarius.coworld.gametest;
+
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Claimant;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Position;
+import gladiatorsarius.coworld.server.ownership.ClaimRounds;
+import gladiatorsarius.coworld.server.ownership.ClaimRounds.Facts;
+import gladiatorsarius.coworld.server.ownership.ClaimRounds.Seed;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
+import gladiatorsarius.coworld.server.redstone.BorderTopology;
+import gladiatorsarius.coworld.server.redstone.VanillaRuleRegistry;
+import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * In-game checks of the claim round against a live server: the real band capture fills the topology from
+ * blocks placed in a loaded level, and the round is then sampled and reserved against that topology. A unit
+ * test cannot reach either the capture path or a loaded chunk.
+ */
+public final class ClaimRoundGameTest {
+	private static final int MIN_Y = -64;
+	private static final int HEIGHT = 384;
+	private static final int DUST_Y = 2;
+
+	@GameTest
+	public void dustAcrossABorderResolvesTheComponent(GameTestHelper helper) {
+		var fixture = fixture(helper);
+		helper.assertTrue(fixture.topology().status(fixture.dimension(), fixture.boundary()) == Status.RESOLVED,
+			"a dust line across the border must resolve the boundary, got "
+				+ fixture.topology().status(fixture.dimension(), fixture.boundary()));
+		var component = fixture.topology().graph(fixture.dimension()).component(fixture.west());
+		helper.assertTrue(component.status() == Status.RESOLVED,
+			"the component that holds the border must be resolved, got " + component.status());
+		helper.assertTrue(component.chunks().contains(fixture.east()),
+			"the component must carry both sides of the border, got " + component.chunks());
+		helper.succeed();
+	}
+
+	@GameTest
+	public void claimRoundReservesWithoutChangingTheCommittedOwner(GameTestHelper helper) {
+		var fixture = fixture(helper);
+		var ledger = new OwnershipLedger(10);
+		var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), fixture.topology());
+		var session = UUID.randomUUID();
+		var position = new Position(fixture.dimensionId(),
+			fixture.west().x() * 16 + 8, fixture.west().z() * 16 + 8);
+		var claimant = new Claimant(session, UUID.randomUUID(), position, 8, true, true);
+		var seed = new Seed(fixture.dimensionId(), new ChunkPos(fixture.west().x(), fixture.west().z()));
+
+		var offers = rounds.round(helper.getLevel().getServer().getTickCount(), true, List.of(seed),
+			new FixedFacts(claimant, position));
+
+		var component = fixture.topology().graph(fixture.dimension()).component(fixture.west());
+		helper.assertTrue(offers.isPresent(),
+			"a round over a resolved component must be ranked, not refused; component=" + component
+				+ " revisions=" + fixture.topology().revision(fixture.dimension(), fixture.west())
+				+ "/" + fixture.topology().revision(fixture.dimension(), fixture.east())
+				+ " seed=" + fixture.dimensionId());
+		helper.assertTrue(offers.orElseThrow().size() == 1,
+			"the caught-up claimant must win one offer, got " + offers.orElseThrow().size());
+			var unit = offers.orElseThrow().getFirst().unit();
+			// The unit is the whole component, which can reach past the two chunks the border joins.
+			helper.assertTrue(unit.chunks().contains(new ChunkPos(fixture.west().x(), fixture.west().z()))
+					&& unit.chunks().contains(new ChunkPos(fixture.east().x(), fixture.east().z())),
+				"the unit must carry both sides of the border, got " + unit.chunks());
+		helper.assertTrue(ledger.ownership(fixture.dimensionId(),
+				new ChunkPos(fixture.west().x(), fixture.west().z())).owner() == RealServer.INSTANCE,
+			"reserving must leave the committed owner in place");
+		helper.succeed();
+	}
+
+	/** A tracked neighbourhood with a dust line across one border, captured through the live capture path. */
+	private static Fixture fixture(GameTestHelper helper) {
+		MinecraftServer server = helper.getLevel().getServer();
+		// The production gate hashes the run directory's mods root, which a game-test run does not have, so the
+		// test binds the same vanilla rule set to a fixed identity instead of going through it.
+		var rules = VanillaRuleRegistry.vanilla();
+		var registry = rules.registry("26.3", "gametest");
+		var topology = new BorderTopology(registry);
+		var driver = new BorderBandCaptureDriver(topology, rules);
+		String dimension = helper.getLevel().dimension().identifier().toString();
+		// Away from the structure itself: the framework's own blocks in a band are unknown states to the
+		// vanilla rules, and an unknown cell legitimately refuses the boundary.
+		var origin = helper.absolutePos(new BlockPos(200, DUST_Y, 200));
+		var west = new Chunk(origin.getX() >> 4, origin.getZ() >> 4);
+		var east = new Chunk(west.x() + 1, west.z());
+		var boundary = new Boundary(west, east);
+
+		// Every side of every member must be known before the component can resolve, so track the ring too.
+		for (int x = west.x() - 2; x <= east.x() + 2; x++) {
+			for (int z = west.z() - 2; z <= west.z() + 2; z++) {
+				// A band can only be captured from a resident chunk, so load the whole ring first.
+				helper.getLevel().getChunk(x, z);
+				driver.observe(dimension, MIN_Y, HEIGHT, new Chunk(x, z));
+			}
+		}
+		// A dust line straddling the border along the fixture's own row, each cell supported by stone.
+		int borderX = east.x() * 16;
+		for (int dx = -2; dx <= 1; dx++) {
+			var pos = new BlockPos(borderX + dx, DUST_Y, origin.getZ());
+			helper.getLevel().setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+			helper.getLevel().setBlockAndUpdate(pos, Blocks.REDSTONE_WIRE.defaultBlockState());
+		}
+		for (int x = west.x() - 2; x <= east.x() + 2; x++) {
+			for (int z = west.z() - 2; z <= west.z() + 2; z++) {
+				driver.markDirty(dimension, new Chunk(x, z));
+			}
+		}
+		for (int pass = 0; pass < 200 && driver.queued() > 0; pass++) {
+			driver.tick(server);
+		}
+		if (driver.queued() > 0) {
+			throw helper.assertionException("the capture left " + driver.queued() + " bands queued");
+		}
+		return new Fixture(topology, dimension, Identifier.parse(dimension), west, east, boundary);
+	}
+
+	private record Fixture(BorderTopology topology, String dimension, Identifier dimensionId, Chunk west, Chunk east,
+					   Boundary boundary) {
+	}
+
+	/** A round's facts held fixed, so the game test checks the sampling and the reservation, not the sync lane. */
+	private record FixedFacts(Claimant claimant, Position position) implements Facts {
+		@Override
+		public List<Claimant> candidates() {
+			return List.of(claimant);
+		}
+
+		@Override
+		public boolean caughtUp(UUID sessionId, TransferUnit unit) {
+			return claimant.sessionId().equals(sessionId);
+		}
+
+		@Override
+		public boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member) {
+			return false;
+		}
+
+		@Override
+		public Position ownerPosition(UUID sessionId) {
+			return position;
+		}
+	}
+}
