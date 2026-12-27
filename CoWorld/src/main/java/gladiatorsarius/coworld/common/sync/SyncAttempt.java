@@ -394,7 +394,7 @@ public final class SyncAttempt {
 			this.pending = new Semaphore(maxPending);
 		}
 
-		boolean submit(Runnable task) {
+		public boolean submit(Runnable task) {
 			if (!pending.tryAcquire()) {
 				return false;
 			}

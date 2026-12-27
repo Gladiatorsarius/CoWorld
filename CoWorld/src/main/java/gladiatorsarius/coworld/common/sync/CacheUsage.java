@@ -33,6 +33,9 @@ public final class CacheUsage {
 					countTree(dir, total);
 					return FileVisitResult.SKIP_SUBTREE;
 				}
+				if (isWorldDirectory(root, dir)) {
+					countRecord(dir, total);
+				}
 				return FileVisitResult.CONTINUE;
 			}
 		});
@@ -91,6 +94,17 @@ public final class CacheUsage {
 	 * A store counts only where the cache layout puts it: directly under the cache root, or under one
 	 * server UUID and world UUID pair. Staging counts because abandoned bytes still occupy disk.
 	 */
+	/** A world directory is two levels down; its compatibility record is charged to the ledger. */
+	private static boolean isWorldDirectory(Path cacheRoot, Path dir) {
+		return cacheRoot.relativize(dir).getNameCount() == 2;
+	}
+
+	/** The compatibility record and any interrupted publication of it still occupy disk. */
+	private static void countRecord(Path world, long[] total) throws IOException {
+		addBytes(total, useIndexBytes(world.resolve(CachePublisher.RECORD)));
+		addBytes(total, useIndexBytes(world.resolve(CachePublisher.RECORD_PENDING)));
+	}
+
 	private static boolean isCacheStore(Path cacheRoot, Path dir) {
 		String name = dir.getFileName().toString();
 		if (!name.equals(CachePublisher.REVISIONS) && !name.equals(CachePublisher.STAGING)) {

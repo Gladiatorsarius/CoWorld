@@ -32,7 +32,7 @@ public final class SyncAllowance {
 	}
 
 	/** The caller owns the writer and has included the old file in committed bytes. */
-	synchronized void reserveReplacement(long bytes, long oldBytes) throws SyncFailure {
+	public synchronized void reserveReplacement(long bytes, long oldBytes) throws SyncFailure {
 		if (oldBytes < 0 || oldBytes > committed) {
 			throw new IllegalArgumentException("old file is not covered by committed bytes");
 		}
@@ -44,7 +44,7 @@ public final class SyncAllowance {
 	}
 
 	/** Convert the pending charge and credit the old file only after confirmed replacement. */
-	synchronized void commitReplacement(long bytes, long oldBytes) {
+	public synchronized void commitReplacement(long bytes, long oldBytes) {
 		if (bytes < 0 || bytes > reserved || oldBytes < 0 || oldBytes > committed) {
 			throw new IllegalArgumentException("invalid commit");
 		}

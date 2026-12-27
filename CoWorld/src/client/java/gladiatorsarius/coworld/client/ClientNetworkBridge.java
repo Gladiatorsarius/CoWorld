@@ -1,10 +1,13 @@
 package gladiatorsarius.coworld.client;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Accept;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketSender;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ServerData;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.client.config.ClientSettings;
 import gladiatorsarius.coworld.client.handshake.HelloSender;
@@ -20,6 +23,12 @@ public final class ClientNetworkBridge {
 		this.syncBridge = syncBridge;
 	}
 
+	/** The address this join used. Singleplayer has none, so there is no cache to declare. */
+	private static String serverAddress(Minecraft client) {
+		ServerData server = client.getCurrentServer();
+		return server == null ? null : server.ip;
+	}
+
 	public void register() {
 		ClientPlayConnectionEvents.JOIN.register((listener, sender, client) -> {
 			int simulationDistance = client.options.simulationDistance().get();
@@ -27,9 +36,11 @@ public final class ClientNetworkBridge {
 			if (SnapshotAdapter.load().isEmpty()) {
 				settings = new ClientSettings(false, 0, simulationDistance, CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB);
 			}
-			if (syncBridge.join(listener, sender, client, settings.diskAllowance())) {
+			String address = serverAddress(client);
+			if (syncBridge.join(listener, sender, client, settings.diskAllowance(), address)) {
+				CacheDeclaration cached = syncBridge.declaredCache(address);
 				syncBridge.sendHello(listener, new HelloSender(CoWorldDefaults.releaseVersion(),
-					ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION).build(settings));
+					ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION).build(settings, cached));
 			}
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Accept.TYPE, (payload, context) -> {

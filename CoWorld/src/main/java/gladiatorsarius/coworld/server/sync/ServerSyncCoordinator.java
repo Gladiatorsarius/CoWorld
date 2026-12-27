@@ -20,6 +20,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -39,6 +40,7 @@ import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
 import gladiatorsarius.coworld.common.sync.TokenBucket;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.rejoin.CacheCompatibilityValidator;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
@@ -77,6 +79,7 @@ public final class ServerSyncCoordinator {
 		private final Queue<SyncFilePart> outbound = new ConcurrentLinkedQueue<>();
 		private final AtomicBoolean reading = new AtomicBoolean();
 		private volatile SyncManifest manifest;
+		private CacheDeclaration declared;
 		private volatile int failureReason;
 		private volatile boolean closed;
 		private final SyncSendLedger ledger = new SyncSendLedger();
@@ -102,8 +105,18 @@ public final class ServerSyncCoordinator {
 	 * executor, so accepting a connection never blocks the server thread on disk or fsync.
 	 */
 	public void start(MinecraftServer server, ServerPlayer player, UUID sessionId, long syncSpeedLimit) {
+		start(server, player, sessionId, syncSpeedLimit, null);
+	}
+
+	/**
+	 * Starts one admission. {@code declared} is the cache the client reported in Hello, or null; it
+	 * is only ever compared, never trusted, and a mismatch costs the ordinary manifest and transfer.
+	 */
+	public void start(MinecraftServer server, ServerPlayer player, UUID sessionId, long syncSpeedLimit,
+					  CacheDeclaration declared) {
 		Session session = new Session(new TokenBucket(syncSpeedLimit, System::nanoTime),
 			syncSpeedLimit, SyncSendLedger.maxPartBytes(syncSpeedLimit));
+		session.declared = declared;
 		close(sessions.put(player, session));
 		try {
 			session.manifestTask = manifestExecutor.submit(
@@ -146,10 +159,11 @@ public final class ServerSyncCoordinator {
 			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 			return;
 		}
-		buildManifest(session, roots, identity, sessionId);
+		buildManifest(session, player, roots, identity, sessionId);
 	}
 
-	private void buildManifest(Session session, SelectedRoots roots, SyncIdentity identity, UUID sessionId) {
+	private void buildManifest(Session session, ServerPlayer player, SelectedRoots roots,
+							   SyncIdentity identity, UUID sessionId) {
 		try {
 			String release = CoWorldDefaults.releaseVersion();
 			String minecraft = minecraftVersion();
@@ -170,6 +184,9 @@ public final class ServerSyncCoordinator {
 				session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 				return;
 			}
+			if (reused(session, player, identity, release, minecraft, manifest)) {
+				return;
+			}
 			FrozenExecutionSource frozen = FrozenExecutionSource.capture(roots, manifest);
 			session.admission = new SyncAdmission(sessionId, frozen, session.maxPart);
 			if (session.closed) {
@@ -185,6 +202,38 @@ public final class ServerSyncCoordinator {
 		} catch (IllegalArgumentException | ArithmeticException exception) {
 			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 		}
+	}
+
+	/**
+	 * Accepts a declared revision this server would otherwise send, and ends the session without a
+	 * manifest. The client wrote that record only after verifying its files, re-checks each declared
+	 * file at the join, and the launch path hashes the revision again before any byte runs.
+	 */
+	private boolean reused(Session session, ServerPlayer player, SyncIdentity identity, String release,
+						   String minecraft, SyncManifest manifest) {
+		if (session.declared == null) return false;
+		CacheCompatibilityValidator.Decision decision = reuseDecision(session.declared, identity, release,
+			minecraft, manifest);
+		if (!decision.reusable()) {
+			CoWorldLog.debug("[sync] declared cache not reusable player={} reason={}",
+				player.getGameProfile().name(), decision.reason());
+			return false;
+		}
+		session.closed = true;
+		sessions.remove(player, session);
+		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
+		return true;
+	}
+
+	/** Whether a client's declared revision is exactly the one this server just built. */
+	static CacheCompatibilityValidator.Decision reuseDecision(CacheDeclaration declared, SyncIdentity identity,
+															 String release, String minecraft,
+															 SyncManifest manifest) {
+		return CacheCompatibilityValidator.decide(declared,
+			new CacheCompatibilityValidator.Expectation(identity, release, minecraft,
+				manifest.cacheFormatVersion(), manifest.hashFormatVersion(),
+				manifest.schemaId(), manifest.schemaVersion()),
+			manifest.manifest());
 	}
 
 	public void tick() {
