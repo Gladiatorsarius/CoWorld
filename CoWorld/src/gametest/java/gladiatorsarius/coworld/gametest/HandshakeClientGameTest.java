@@ -4,6 +4,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.network.chat.Component;
@@ -58,6 +59,11 @@ public final class HandshakeClientGameTest implements FabricClientGameTest {
 			// so wait for the client to actually leave before returning, then go back to the title screen the
 			// harness expects a finished test to be on.
 			context.waitFor(client -> client.player == null, HANDSHAKE_TIMEOUT_TICKS);
+			// The client lands on DisconnectedScreen; the harness wants a finished test on the title screen.
+			// 26.3 has no Minecraft.setScreen, so clear the level onto the title screen the way leaving a
+			// world does, then wait for the harness-visible screen.
+			context.runOnClient(client -> client.clearClientLevel(new TitleScreen()));
+			context.waitForScreen(TitleScreen.class);
 		} finally {
 			root.removeAppender(capture);
 			capture.stop();
