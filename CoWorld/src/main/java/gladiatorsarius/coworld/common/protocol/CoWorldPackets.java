@@ -154,18 +154,44 @@ public final class CoWorldPackets {
 		}
 	}
 
-	public record Accept(int protocolVersion, int requestedRadius, long syncSpeedLimit, UUID sessionId) implements CustomPacketPayload {
+	/** Whether this server's mod-state evidence permits the client to launch a child. */
+	public enum ModStateVerdict {
+		/** No evidence reached the client, so nothing permits a launch. */
+		UNVERIFIED,
+		/** The server's evidence says this mod state may be simulated by a child. */
+		COMPATIBLE,
+		/** The server's evidence vetoes a child for this mod state. */
+		VETOED;
+
+		/** A launch is permitted only on positive evidence, never by the absence of a veto. */
+		public boolean permitsLaunch() {
+			return this == COMPATIBLE;
+		}
+	}
+
+	public record Accept(int protocolVersion, int requestedRadius, long syncSpeedLimit, UUID sessionId,
+						 ModStateVerdict modState) implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "accept");
 		public static final Type<Accept> TYPE = new Type<>(ID);
 		public static final StreamCodec<FriendlyByteBuf, Accept> CODEC = StreamCodec.of(
-			(buf, value) -> buf.writeInt(value.protocolVersion).writeInt(value.requestedRadius).writeLong(value.syncSpeedLimit).writeUUID(value.sessionId),
+			(buf, value) -> buf.writeInt(value.protocolVersion).writeInt(value.requestedRadius).writeLong(value.syncSpeedLimit).writeUUID(value.sessionId).writeByte(value.modState.ordinal()),
 			buf -> {
-				Accept value = new Accept(buf.readInt(), buf.readInt(), buf.readLong(), buf.readUUID());
+				int protocolVersion = buf.readInt();
+				int requestedRadius = buf.readInt();
+				long syncSpeedLimit = buf.readLong();
+				UUID sessionId = buf.readUUID();
+				int verdict = buf.readByte();
+				if (verdict < 0 || verdict >= ModStateVerdict.values().length) {
+					throw new IllegalArgumentException("invalid mod-state verdict");
+				}
+				Accept value = new Accept(protocolVersion, requestedRadius, syncSpeedLimit, sessionId,
+					ModStateVerdict.values()[verdict]);
 				if (buf.isReadable()) throw new IllegalArgumentException("trailing accept bytes");
 				return value;
 			});
 		public Accept {
-			if (!ProtocolVersion.isSupported(protocolVersion) || requestedRadius < 0 || syncSpeedLimit < 0 || sessionId == null) {
+			if (!ProtocolVersion.isSupported(protocolVersion) || requestedRadius < 0 || syncSpeedLimit < 0
+					|| sessionId == null || modState == null) {
 				throw new IllegalArgumentException("invalid accept");
 			}
 		}
