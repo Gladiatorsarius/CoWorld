@@ -32,9 +32,20 @@ public final class VanillaDirectedSignalRule implements Rule {
     private static final String AIR = "minecraft:air";
 
     private final VanillaObserverRule.StateResolver resolver;
+    private final boolean dustLinksModelled;
 
     public VanillaDirectedSignalRule(VanillaObserverRule.StateResolver resolver) {
+        this(resolver, false);
+    }
+
+    /**
+     * @param dustLinksModelled whether the registry also carries the dust rule, which publishes a wire's own
+     *                          drawn connection. A wire facing a wire is that rule's edge; without it the pair
+     *                          stays refused rather than silently unmatched.
+     */
+    public VanillaDirectedSignalRule(VanillaObserverRule.StateResolver resolver, boolean dustLinksModelled) {
         this.resolver = Objects.requireNonNull(resolver);
+        this.dustLinksModelled = dustLinksModelled;
     }
 
     /** What a seam source can offer toward the opposite chunk. */
@@ -71,6 +82,13 @@ public final class VanillaDirectedSignalRule implements Rule {
             if (receiver.is(Blocks.OBSERVER)) continue;
             // Dust reaches other blocks through its drawn connection shape, which this rule does not
             // model, so a non-diode receiver stays unresolved instead of silently unmatched.
+            // A wire facing a wire across the seam is the dust family's edge, so with the dust rule present this
+            // rule leaves it alone. Without that rule the pair stays refused instead of silently unmatched, and
+            // refusing it with the dust rule present would refuse every border a wire crosses.
+            if (source.is(Blocks.REDSTONE_WIRE) && receiver.is(Blocks.REDSTONE_WIRE)) {
+                if (dustLinksModelled) continue;
+                throw bands.unsupported();
+            }
             if (!isVanillaDiode(receiver)) throw bands.unsupported();
 
             var rear = facing(bands, receiver, DiodeBlock.FACING);
