@@ -1,0 +1,51 @@
+package gladiatorsarius.coworld.server.ownership;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class OwnershipSessionsTest {
+    private static final UUID PLAYER = new UUID(0L, 1L);
+    private static final UUID SESSION = new UUID(0L, 2L);
+    private static final UUID OTHER_SESSION = new UUID(0L, 3L);
+
+    private final OwnershipSessions sessions = new OwnershipSessions();
+
+    @Test
+    void reportsTheRealServerForAPlayerWithoutAnAcceptedSession() {
+        assertEquals(OwnershipLedger.RealServer.INSTANCE, sessions.owner(PLAYER));
+        assertFalse(sessions.bound(PLAYER));
+    }
+
+    @Test
+    void bindsAPlayerToTheSessionTheHandshakeAccepted() {
+        sessions.bind(PLAYER, SESSION);
+
+        assertEquals(new OwnershipLedger.SubServer(SESSION), sessions.owner(PLAYER));
+        assertTrue(sessions.bound(PLAYER));
+    }
+
+    @Test
+    void givesAReconnectingPlayerTheNewSession() {
+        sessions.bind(PLAYER, SESSION);
+
+        var replaced = sessions.bind(PLAYER, OTHER_SESSION);
+
+        assertEquals(new OwnershipLedger.SubServer(SESSION), replaced);
+        assertEquals(new OwnershipLedger.SubServer(OTHER_SESSION), sessions.owner(PLAYER));
+    }
+
+    @Test
+    void answersTheOwnerAplayerHadWhenTheyDisconnect() {
+        sessions.bind(PLAYER, SESSION);
+
+        assertEquals(new OwnershipLedger.SubServer(SESSION), sessions.unbind(PLAYER));
+        assertEquals(OwnershipLedger.RealServer.INSTANCE, sessions.owner(PLAYER));
+        assertNull(sessions.unbind(PLAYER));
+    }
+}

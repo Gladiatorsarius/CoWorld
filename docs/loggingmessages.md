@@ -72,6 +72,10 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[redstone]` | `bands captured count={} refused={} queued={} elapsed_us={}` | One tick's border capture pass, with the bands it captured, the ones it could not, and what is still queued. |
 | `CoWorldServer` | `[redstone]` | `band capture refused dimension={} boundary={} chunk={}` | A boundary side could not be read at the completed tail; nothing is published for it. |
 | `CoWorldServer` | `[redstone]` | `band evaluated dimension={} boundary={} status={}` | A boundary's status changed after a capture, with the dependency-rule verdict for it. |
+| `CoWorldServer` | `[ownership]` | `spine ready max_set_chunks={} release_distance={} offer_timeout_ticks={}` | The real server built its one ownership ledger, claim arbiter and TPS guard from the server config. |
+| `CoWorldServer` | `[ownership]` | `attempts expired count={}` | Expired handover attempts were retired on this tick; applying the abort to a peer belongs to the transport. |
+| `CoWorldServer` | `[ownership]` | `session bound player={} session={}` | A player's accepted session became their owner; a later bind replaces it, so a rejoin gets a new owner. |
+| `CoWorldServer` | `[ownership]` | `session unbound player={} session={}` | A player left; the owner they had is reported so a later hand-back can act on it. |
 | `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
 | `CoWorldServer` | `[handover]` | `stop attempt={} tick={}` | Readiness was accepted, eligibility rechecked and the stop sent to the source. |
 | `CoWorldServer` | `[handover]` | `final marker attempt={} tick={}` | The source's exact stop was accepted and relayed to the destination. |
