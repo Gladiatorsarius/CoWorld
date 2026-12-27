@@ -2,6 +2,6 @@
 	"required": true,
 	"package": "gladiatorsarius.coworld.common.mixin",
 	"compatibilityLevel": "JAVA_25",
-	"mixins": ["NativeLightPublicationMixin", "AcquirePoiMixin", "BabyFollowAdultMixin", "RandomStrollMixin", "SetWalkTargetFromLookTargetMixin", "SetEntityLookTargetMixin", "SetEntityLookTargetSometimesMixin", "CompositeBehaviorMixin", "InteractWithMixin", "InteractWithDoorMixin", "OneShotStateMixin", "PiglinAiMixin", "StrollAroundPoiMixin", "StrollToPoiMixin", "TriggerGateMixin", "VisibilityMemoryMixin", "SetWalkTargetFromBlockMemoryMixin", "VillageBoundRandomStrollMixin", "SocializeAtBellMixin", "InsideBrownianWalkMixin", "GoToClosestVillageMixin", "StrollToPoiListMixin", "SetClosestHomeAsWalkTargetMixin", "SetHiddenStateMixin"],
+	"mixins": ["NativeLightPublicationMixin", "NativeScheduledRandomMixin", "AcquirePoiMixin", "BabyFollowAdultMixin", "RandomStrollMixin", "SetWalkTargetFromLookTargetMixin", "SetEntityLookTargetMixin", "SetEntityLookTargetSometimesMixin", "CompositeBehaviorMixin", "InteractWithMixin", "InteractWithDoorMixin", "OneShotStateMixin", "PiglinAiMixin", "StrollAroundPoiMixin", "StrollToPoiMixin", "TriggerGateMixin", "VisibilityMemoryMixin", "SetWalkTargetFromBlockMemoryMixin", "VillageBoundRandomStrollMixin", "SocializeAtBellMixin", "InsideBrownianWalkMixin", "GoToClosestVillageMixin", "StrollToPoiListMixin", "SetClosestHomeAsWalkTargetMixin", "SetHiddenStateMixin"],
 	"injectors": {"defaultRequire": 1}
 }

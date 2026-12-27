@@ -182,6 +182,14 @@ Manual runtime checks for `inspect` (all are point-in-time observations, not hol
 - Entity RNG is per entity and travels in that entity's overlay, not in the chunk partition.
 - This is a deliberate behaviour change from vanilla's single global sequence. If a chunk-scoped draw cannot be routed to its partition, or a non-chunk-scoped draw is claimed by a chunk, the affected chunk is ineligible for offloading (fail closed); it is not approximated.
 
+### Narrow native routing
+
+The pinned 26.3 `ServerLevel.tickBlock` call supplies the exact installed partition's draws, and nothing else, for one caller-dispatched scheduled frosted-ice tick. `NativeScheduledRandom.dispatch` requires the server thread, the exact loaded native chunk, that chunk's registered native block tick container, a non-border block position and an installed partition for the chunk. Under the native light-publication gate it then requires the block to still be the certified type, no pending entry at that position, light that rules out melting, and a sub-tick counter that can still take one reschedule. The vanilla method then runs and schedules its own next tick. After the call, exactly one sub-tick order must have been consumed and the next entry must be present.
+
+The mixin pins only the RNG argument of that call. No other read of `Level.random` is redirected, and a refused dispatch never falls back to a global draw. A callback with no claim keeps its original vanilla source. A native exception after dispatch starts is not a rollback.
+
+This is one route, not general eligibility to offload a chunk, and no production caller dispatches it yet. Random block and fluid ticks, position draws, precipitation, thunder, entity RNG and any opaque mod callback are not authorized by this route; their own partition mapping or server-owned inputs remain required. Frosted ice is the only certified type because it draws from the supplied source and reads only in-chunk state at an interior position.
+
 ### Exact encoding
 
 `random` is one compound:
