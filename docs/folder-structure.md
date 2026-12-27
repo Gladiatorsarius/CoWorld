@@ -200,6 +200,8 @@ server/
 │   ├── VanillaDirectedSignalRule.java  # partial vanilla signal edges into diode inputs (incl. dust rear, comparator side); other receivers unresolved
 │   ├── VanillaQuasiConnectivityRule.java # partial vanilla QC node above piston/sticky piston/dispenser/dropper, its eligible reads and separate notifications
 │   ├── VanillaConductorRule.java       # partial vanilla conductor paths: a source's direct signal into a conductor, its weak power into dust, mechanisms and diode rear inputs, wall-attached support changes
+│   ├── VanillaPistonMoveFootprint.java # detached projection of a resolved piston proposal onto the border bands
+│   ├── VanillaPistonMoveRule.java      # partial vanilla piston move: base/head, pushed and pulled cells, stationary observer inputs, cross-owner deferral
 │   ├── RedstoneSetGraph.java           # connected components, set membership, size cap
 │   ├── TopologyChangeDecision.java     # read-only consolidation classification for one proposed boundary
 │   ├── ConsolidationSourcePlanner.java # groups consolidation members by committed source role
