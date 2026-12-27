@@ -203,6 +203,8 @@ server/
 │   ├── BorderBandIndex.java            # versioned band summaries per boundary
 │   ├── BandSteps.java                  # the one face-adjacent step inside the paired bands, shared by the rule families
 │   ├── DependencyRuleRegistry.java     # versioned rule families per MC/mod set
+│   ├── VanillaRuleRegistry.java        # the vanilla rule set and the registry built from it, with its rule version
+│   ├── RedstoneRuleGate.java           # the server's one bound registry, built at start from the execution manifest's mod-set identity
 │   ├── VanillaObserverRule.java        # partial vanilla observer watched-face update rule
 │   ├── VanillaObserverRearNotificationRule.java # partial vanilla observer rear update paths
 │   ├── VanillaDirectedSignalRule.java  # partial vanilla signal edges into diode inputs (incl. dust rear, comparator side); other receivers unresolved

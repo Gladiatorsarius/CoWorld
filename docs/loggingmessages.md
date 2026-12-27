@@ -68,6 +68,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[ping]` | `hand-back requested player={} rtt_ms={} ticks_above={} threshold={}` | Sustained high ping reached the threshold and the hand-back request was raised. |
 | `CoWorldServer` | `[redstone]` | `band facts verified certified={}` | The startup canary verified the certified set against the running artifact. |
 | `CoWorldServer` | `[redstone]` | `band rules incomplete coverage={} missing={}` | The dependency rule registry does not cover every family this mod set needs, so every boundary of that dimension stays server-owned. |
+| `CoWorldServer` | `[redstone]` | `rule registry game={} mods={} rule_version={} coverage={} entries={} elapsed_us={}` | The server's one dependency-rule registry was built from the rule set and the execution manifest's mod-set identity, with the time the mods root took to hash. |
 | `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
 | `CoWorldServer` | `[handover]` | `stop attempt={} tick={}` | Readiness was accepted, eligibility rechecked and the stop sent to the source. |
 | `CoWorldServer` | `[handover]` | `final marker attempt={} tick={}` | The source's exact stop was accepted and relayed to the destination. |
@@ -112,6 +113,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[config]` | `invalid CoWorld server config {}: {}` | Server config could not be read or validated. |
 | `CoWorldServer` | `[config]` | `could not write CoWorld server config {}` | Server default config could not be written. |
 | `CoWorldServer` | `[redstone]` | `band facts canary drift target={} member={} reason={}` | The certified band-fact set no longer matches the running artifact; every band fact is refused. |
+| `CoWorldServer` | `[redstone]` | `rule registry unavailable reason={}` | No dependency-rule registry could be built from this server's mod set, so every boundary stays unresolved. |
 | `CoWorldClient` | `[cache]` | `eviction unavailable detail={}` | The cache could not be ranked or evicted; admission continues with the allowance it can compute. |
 | `CoWorldClient` | `[cache]` | `metadata write failed detail={}` | The compatibility record could not be written; the next join syncs in full. |
 | `CoWorldClient` | `[cache]` | `declared cache unavailable detail={}` | The cache record could not be read, so nothing is declared. |
