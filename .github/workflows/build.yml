@@ -90,6 +90,7 @@ jobs:
       # The runner has no GPU: force Mesa's software rasterizer for both backends.
       LIBGL_ALWAYS_SOFTWARE: '1'
       MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
+      COWORLD_GAMETEST_SERVER: 127.0.0.1:25565
     steps:
       - name: checkout repository
         uses: actions/checkout@v6
@@ -110,8 +111,45 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libgles2 \
             mesa-vulkan-drivers libopenal1
-      - name: run client game tests
+      - name: prepare the dedicated server run directory
+        run: |
+          mkdir -p run
+          printf 'eula=true\n' > run/eula.txt
+          printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\n' > run/server.properties
+      - name: start the dedicated server with CoWorld
+        run: |
+          timeout --kill-after=5s 900 ./gradlew runServer > server.log 2>&1 &
+          echo $! > server.pid
+          for i in $(seq 1 240); do
+            if grep -Fq '(CoWorldServer) Server loading' server.log && grep -Fq 'Done (' server.log; then
+              echo 'dedicated server is up with CoWorld loaded'
+              exit 0
+            fi
+            if ! kill -0 "$(cat server.pid)" 2>/dev/null; then
+              echo 'dedicated server exited before startup completed'
+              cat server.log
+              exit 1
+            fi
+            sleep 1
+          done
+          echo 'timed out waiting for the dedicated server'
+          cat server.log
+          exit 1
+      - name: run client game tests against it
         run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+      - name: stop the dedicated server
+        if: always()
+        run: |
+          if [ -f server.pid ]; then kill "$(cat server.pid)" 2>/dev/null || true; fi
+          pkill -f '[n]et.minecraft.server.MinecraftServer' || true
+      - name: capture dedicated server log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: client-gametest-server-log
+          path: CoWorld/server.log
+          retention-days: 14
+          if-no-files-found: ignore
       - name: capture client game test logs
         if: always()
         uses: actions/upload-artifact@v7

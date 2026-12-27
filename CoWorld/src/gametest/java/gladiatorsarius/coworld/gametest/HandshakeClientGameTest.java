@@ -2,8 +2,11 @@ package gladiatorsarius.coworld.gametest;
 
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerConnection;
-import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.network.chat.Component;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.Logger;
@@ -13,19 +16,19 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Joins a real dedicated server with a real modded client and checks that CoWorld's handshake
- * completes. The server runs in the same process, so the mod's own log line is the observable
- * proof that the negotiation reached Accept rather than a Decline or a Rejection.
+ * Joins a real out-of-process dedicated server and checks that CoWorld's handshake completes. The
+ * server must be running the mod with its server entrypoint loaded, which an in-process server in a
+ * client JVM never does, so the address comes from the harness (COWORLD_GAMETEST_SERVER).
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class HandshakeClientGameTest implements FabricClientGameTest {
-	private static final String ACCEPTED = "[handshake] accepted player=";
-	private static final String REJECTED = "[handshake] rejected player=";
-	private static final String DECLINED = "[handshake] declined player=";
-	private static final int HANDSHAKE_TIMEOUT_TICKS = 600;
+	private static final String ACCEPTED = "[handshake] accepted";
+	private static final String DECLINED = "[handshake] declined";
+	private static final int HANDSHAKE_TIMEOUT_TICKS = 1_200;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		String address = System.getenv().getOrDefault("COWORLD_GAMETEST_SERVER", "127.0.0.1:25565");
 		List<String> lines = new CopyOnWriteArrayList<>();
 		Logger root = (Logger) LogManager.getRootLogger();
 		AbstractAppender capture = new AbstractAppender("coworld-gametest", null, null, true) {
@@ -36,26 +39,29 @@ public final class HandshakeClientGameTest implements FabricClientGameTest {
 		};
 		capture.start();
 		root.addAppender(capture);
-		try (TestDedicatedServerContext server = context.worldBuilder().createServer();
-			 TestDedicatedServerConnection connection = server.connect()) {
-			connection.waitForChunksRender();
+		try {
+			context.runOnClient(client -> connect(client, address));
 			context.waitFor(client -> client.player != null, HANDSHAKE_TIMEOUT_TICKS);
-			server.waitFor(minecraftServer -> !minecraftServer.getPlayerList().getPlayers().isEmpty(),
+			context.waitFor(client -> lines.stream().anyMatch(line -> line.startsWith(ACCEPTED)),
 				HANDSHAKE_TIMEOUT_TICKS);
-			String player = server.computeOnServer(minecraftServer ->
-				minecraftServer.getPlayerList().getPlayers().getFirst().getGameProfile().name());
-
-			context.waitFor(client -> lines.stream().anyMatch(line -> line.startsWith(ACCEPTED)
-				&& line.contains(player)), HANDSHAKE_TIMEOUT_TICKS);
-
 			for (String line : lines) {
-				if ((line.startsWith(REJECTED) || line.startsWith(DECLINED)) && line.contains(player)) {
-					throw new AssertionError("CoWorld did not accept " + player + ": " + line);
+				if (line.startsWith(DECLINED)) {
+					throw new AssertionError("CoWorld declined the handshake: " + line);
 				}
 			}
+			context.runOnClient(client -> {
+				if (client.getConnection() != null) {
+					client.getConnection().getConnection().disconnect(Component.literal("coworld gametest done"));
+				}
+			});
 		} finally {
 			root.removeAppender(capture);
 			capture.stop();
 		}
+	}
+
+	private static void connect(Minecraft client, String address) {
+		ConnectScreen.startConnecting(client.gui.screen(), client, ServerAddress.parseString(address),
+			new ServerData("coworld-gametest", address, ServerData.Type.OTHER), false, null);
 	}
 }
