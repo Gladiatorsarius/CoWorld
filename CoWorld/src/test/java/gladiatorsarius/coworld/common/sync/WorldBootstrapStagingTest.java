@@ -26,6 +26,7 @@ class WorldBootstrapStagingTest {
 		UUID.fromString("a1111111-1111-4111-8111-111111111111"),
 		UUID.fromString("b2222222-2222-4222-8222-222222222222"));
 	private static final long LIMIT = 1_000_000L;
+	private static final int BUFFER_BYTES = 64 * 1024;
 
 	@TempDir
 	Path temp;
@@ -244,6 +245,75 @@ class WorldBootstrapStagingTest {
 
 		assertFalse(Files.exists(staging.root()));
 		assertEmpty(store);
+	}
+
+	@Test
+	void refusesASourceFileReplacedByASymlinkAfterItsManifest() throws Exception {
+		Path save = save();
+		Path store = store();
+		Path target = Files.writeString(temp.resolve("outside.dat"), "level");
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> capture(save, store, () -> {
+			Files.delete(save.resolve("level.dat"));
+			Files.createSymbolicLink(save.resolve("level.dat"), target);
+		}));
+
+		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+		assertEmpty(store);
+	}
+
+	@Test
+	void refusesAStagedCopyWhoseBytesDifferFromItsManifest() throws Exception {
+		try (WorldBootstrapStaging staging = capture(save())) {
+			Fixtures.write(staging.root().resolve("world"), "level.dat", "LEVE1");
+
+			SyncFailure failure = assertThrows(SyncFailure.class,
+				() -> WorldBootstrapStaging.verifyCopy(staging.root(), staging.manifest(), new byte[BUFFER_BYTES]));
+
+			assertEquals(SyncPackets.REJECT_HASH_MISMATCH, failure.reason());
+		}
+	}
+
+	@Test
+	void refusesAStagedCopyThatIsMissingAnEntry() throws Exception {
+		try (WorldBootstrapStaging staging = capture(save())) {
+			Files.delete(staging.root().resolve("world").resolve("level.dat"));
+
+			SyncFailure failure = assertThrows(SyncFailure.class,
+				() -> WorldBootstrapStaging.verifyCopy(staging.root(), staging.manifest(), new byte[BUFFER_BYTES]));
+
+			assertEquals(SyncPackets.REJECT_WRITE_FAILURE, failure.reason());
+		}
+	}
+
+	@Test
+	void refusesAStagedCopyWithAnUnexpectedFile() throws Exception {
+		try (WorldBootstrapStaging staging = capture(save())) {
+			Fixtures.write(staging.root(), "extra.dat", "extra");
+
+			SyncFailure failure = assertThrows(SyncFailure.class,
+				() -> WorldBootstrapStaging.verifyCopy(staging.root(), staging.manifest(), new byte[BUFFER_BYTES]));
+
+			assertEquals(SyncPackets.REJECT_WRITE_FAILURE, failure.reason());
+		}
+	}
+
+	@Test
+	void refusesToOpenATruncatedPublishedFile() throws Exception {
+		try (WorldBootstrapStaging staging = capture(save())) {
+			Fixtures.write(staging.root().resolve("world"), "level.dat", "leve");
+
+			assertThrows(IOException.class, () -> staging.open(1));
+		}
+	}
+
+	@Test
+	void opensAPublishedFileOfTheRecordedLengthWithoutRehashingIt() throws Exception {
+		try (WorldBootstrapStaging staging = capture(save())) {
+			Fixtures.write(staging.root().resolve("world"), "level.dat", "LEVE1");
+
+			assertEquals("LEVE1", read(staging, 1));
+		}
 	}
 
 	private Path save() throws IOException {
