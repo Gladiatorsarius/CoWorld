@@ -33,9 +33,19 @@ import java.util.UUID;
  * test cannot reach either the capture path or a loaded chunk.
  */
 public final class ClaimRoundGameTest {
+	/**
+	 * The resident capture always reads the level's whole column, so the band is the whole column. A vanilla rule
+	 * refuses a band holding a state it cannot interpret - a bee nest or a sculk sensor in a seam column is
+	 * enough - so the fixture tries a few locations and keeps the first whose band the rules accept. The dust
+	 * line itself sits in open air, well above the terrain.
+	 */
 	private static final int MIN_Y = -64;
 	private static final int HEIGHT = 384;
-	private static final int DUST_Y = 2;
+	private static final int DUST_Y = 200;
+	/** A refused capture drops its boundary until something marks it again, so the fixture retries a few times. */
+	private static final int CAPTURE_ATTEMPTS = 4;
+	/** How many locations the fixture tries before it gives up on finding a band the rules accept. */
+	private static final int LOCATIONS = 5;
 
 	@GameTest
 	public void dustAcrossABorderResolvesTheComponent(GameTestHelper helper) {
@@ -86,6 +96,19 @@ public final class ClaimRoundGameTest {
 
 	/** A tracked neighbourhood with a dust line across one border, captured through the live capture path. */
 	private static Fixture fixture(GameTestHelper helper) {
+		Status last = null;
+		for (int location = 0; location < LOCATIONS; location++) {
+			var fixture = attempt(helper, 200 + location * 96);
+			last = fixture.topology().status(fixture.dimension(), fixture.boundary());
+			if (last == Status.RESOLVED
+					&& fixture.topology().graph(fixture.dimension()).component(fixture.west()).status() == Status.RESOLVED) {
+				return fixture;
+			}
+		}
+		throw helper.assertionException("no location gave a band the rules accept, last boundary status " + last);
+	}
+
+	private static Fixture attempt(GameTestHelper helper, int offset) {
 		MinecraftServer server = helper.getLevel().getServer();
 		// The production gate hashes the run directory's mods root, which a game-test run does not have, so the
 		// test binds the same vanilla rule set to a fixed identity instead of going through it.
@@ -96,7 +119,7 @@ public final class ClaimRoundGameTest {
 		String dimension = helper.getLevel().dimension().identifier().toString();
 		// Away from the structure itself: the framework's own blocks in a band are unknown states to the
 		// vanilla rules, and an unknown cell legitimately refuses the boundary.
-		var origin = helper.absolutePos(new BlockPos(200, DUST_Y, 200));
+		var origin = helper.absolutePos(new BlockPos(offset, DUST_Y, offset));
 		var west = new Chunk(origin.getX() >> 4, origin.getZ() >> 4);
 		var east = new Chunk(west.x() + 1, west.z());
 		var boundary = new Boundary(west, east);
@@ -121,8 +144,20 @@ public final class ClaimRoundGameTest {
 				driver.markDirty(dimension, new Chunk(x, z));
 			}
 		}
-		for (int pass = 0; pass < 200 && driver.queued() > 0; pass++) {
-			driver.tick(server);
+		// A capture can be refused on a chunk the level has not finished preparing, and a refused boundary is
+		// dropped until something marks it dirty again, so capture, retry and only then judge.
+		for (int attempt = 0; attempt < CAPTURE_ATTEMPTS; attempt++) {
+			for (int x = west.x() - 2; x <= east.x() + 2; x++) {
+				for (int z = west.z() - 2; z <= west.z() + 2; z++) {
+					driver.markDirty(dimension, new Chunk(x, z));
+				}
+			}
+			for (int pass = 0; pass < 200 && driver.queued() > 0; pass++) {
+				driver.tick(server);
+			}
+			if (topology.status(dimension, boundary) == Status.RESOLVED) {
+				break;
+			}
 		}
 		if (driver.queued() > 0) {
 			throw helper.assertionException("the capture left " + driver.queued() + " bands queued");

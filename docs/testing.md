@@ -20,6 +20,7 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 - A failing run leaves the server log in `CoWorld/build/run/gameTest/logs/`.
 - A new game-test class must be added to the `fabric-gametest` entrypoint list as well; a class that is only compiled never runs, and the run still reports every test it did find as passed.
 - The production rule gate hashes the run directory's mods root, which a game-test run does not have, so a test that needs the rule registry binds `VanillaRuleRegistry.vanilla().registry(gameVersion, identity)` directly.
+- A redstone band is the whole column, because the resident capture always reads the level's full height. A vanilla rule refuses a band holding a state it cannot interpret, so a fixture that needs an accepted band tries a few locations and keeps the first the rules accept, rather than assuming one placement is clean.
 - A band next to the test structure refuses: the framework's own blocks are states the vanilla rules cannot interpret. Place a fixture clear of the structure and load the chunks whose bands you track, since a band is only captured from a resident chunk.
 - New log lines go in [loggingmessages.md](loggingmessages.md) in the same change.
 
