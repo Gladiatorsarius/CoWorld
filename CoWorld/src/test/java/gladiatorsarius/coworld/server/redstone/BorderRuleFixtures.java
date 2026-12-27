@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.redstone;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -29,6 +30,29 @@ final class BorderRuleFixtures {
         return new BorderBandIndex(DIMENSION, -64, 320, registry(Coverage.COMPLETE, rule)).evaluate(
                 boundary, FIRST, FIRST, band(boundary, boundary.first(), FIRST),
                 band(boundary, boundary.second(), FIRST));
+    }
+
+    static Summary summary(Boundary boundary, Chunk chunk, Map<Position, String> states) {
+        return summary(boundary, chunk, states, Map.of());
+    }
+
+    /** A band that carries only the cells it owns and the facts whose state cell it owns. */
+    static Summary summary(Boundary boundary, Chunk chunk, Map<Position, String> states,
+                           Map<BandFacts.Fact, BandFacts.Answer> facts) {
+        var own = new HashMap<Position, String>();
+        var answers = new HashMap<BandFacts.Fact, BandFacts.Answer>();
+        for (var entry : states.entrySet()) {
+            if (owns(chunk, entry.getKey())) own.put(entry.getKey(), entry.getValue());
+        }
+        for (var entry : facts.entrySet()) {
+            if (owns(chunk, entry.getKey().state())) answers.put(entry.getKey(), entry.getValue());
+        }
+        return new Summary(DIMENSION, boundary, chunk, FIRST, ID, -64, 320, own,
+                new BandFacts(answers, Map.of(), Map.of()));
+    }
+
+    static boolean owns(Chunk chunk, Position position) {
+        return (position.x() >> 4) == chunk.x() && (position.z() >> 4) == chunk.z();
     }
 
     static List<Dependency> cross(Boundary side) {
