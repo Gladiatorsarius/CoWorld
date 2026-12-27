@@ -140,9 +140,7 @@ public final class VanillaQuasiConnectivityRule implements Rule {
      * than shortening the read, and a wrapped coordinate is not a step at all.
      */
     private static Step step(Bands bands, Position origin, Direction face) {
-        var target = new Position(origin.x() + face.getStepX(), origin.y() + face.getStepY(),
-                origin.z() + face.getStepZ());
-        if (!origin.isFaceAdjacent(target)) throw bands.unsupported();
+        var target = BandSteps.adjacent(bands, origin, face);
         return new Step(target, bands.stateAt(target));
     }
 

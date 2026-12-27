@@ -39,8 +39,8 @@ public final class VanillaObserverRearNotificationRule implements Rule {
 
             var observer = cell.getKey();
             var watchedFace = state.getValue(ObserverBlock.FACING);
-            var rear = step(bands, observer, watchedFace.getOpposite());
-            boolean rearCrosses = crosses(observer, rear);
+            var rear = BandSteps.covered(bands, observer, watchedFace.getOpposite());
+            boolean rearCrosses = observer.crossesChunk(rear);
             if (rearCrosses) {
                 edges.add(new Dependency(Kind.UPDATE, List.of(Node.block(observer), Node.block(rear))));
             }
@@ -48,8 +48,8 @@ public final class VanillaObserverRearNotificationRule implements Rule {
             // This is a projected notification path, not evidence that the rear block emits or conducts.
             for (var face : FACES) {
                 if (face == watchedFace) continue;
-                var target = step(bands, rear, face);
-                if (rearCrosses || crosses(rear, target)) {
+                var target = BandSteps.covered(bands, rear, face);
+                if (rearCrosses || rear.crossesChunk(target)) {
                     edges.add(new Dependency(Kind.UPDATE,
                             List.of(Node.block(observer), Node.block(rear), Node.block(target))));
                 }
@@ -57,15 +57,4 @@ public final class VanillaObserverRearNotificationRule implements Rule {
         }
     }
 
-    private static Position step(Bands bands, Position origin, Direction face) {
-        var target = new Position(origin.x() + face.getStepX(), origin.y() + face.getStepY(),
-                origin.z() + face.getStepZ());
-        if (!origin.isFaceAdjacent(target)) throw bands.unsupported(); // Reject wrapped coordinates.
-        bands.stateAt(target); // A known-air position can still be notified; an uncovered position cannot be proven.
-        return target;
-    }
-
-    private static boolean crosses(Position from, Position to) {
-        return (from.x() >> 4) != (to.x() >> 4) || (from.z() >> 4) != (to.z() >> 4);
-    }
 }

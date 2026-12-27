@@ -96,8 +96,8 @@ public final class VanillaNeighborNotificationRule implements Rule {
             boolean reacts = reacts(receiver);
             if (!reacts && inert(receiver)) continue;
             for (var face : FACES) {
-                var sender = step(bands, cell, face);
-                if (sender == null || !crosses(sender, cell)) continue;
+                var sender = BandSteps.inside(bands, cell, face);
+                if (sender == null || !sender.crossesChunk(cell)) continue;
                 if (reacts) {
                     edges.add(new Dependency(Kind.UPDATE, List.of(Node.block(sender), Node.block(cell))));
                 } else if (potentialSource(states.at(sender))) {
@@ -159,18 +159,4 @@ public final class VanillaNeighborNotificationRule implements Rule {
         }
     }
 
-    /** The adjacent cell inside the paired bands, or null when the step leaves them. */
-    private static Position step(Bands bands, Position origin, Direction face) {
-        var target = new Position(origin.x() + face.getStepX(), origin.y() + face.getStepY(),
-                origin.z() + face.getStepZ());
-        if (!origin.isFaceAdjacent(target)) throw bands.unsupported(); // Reject wrapped coordinates.
-        if (target.y() < bands.minY() || target.y() >= bands.maxYExclusive()) return null;
-        var boundary = bands.boundary();
-        return boundary.includes(boundary.first(), target) || boundary.includes(boundary.second(), target)
-                ? target : null;
-    }
-
-    private static boolean crosses(Position from, Position to) {
-        return (from.x() >> 4) != (to.x() >> 4) || (from.z() >> 4) != (to.z() >> 4);
-    }
 }
