@@ -19,7 +19,8 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 							int handoverOfferTimeoutTicks, int disconnectGraceTicks,
 							int resendHistoryTicks, long resendHistoryBytes, int disconnectTimeoutTicks,
 							int minSubserverTps, int subserverTpsWindowTicks,
-							int playerHandoverPredictionTicks, int handoverVerificationTicks) {
+							int playerHandoverPredictionTicks, int handoverVerificationTicks,
+							int redstoneClaimRadiusChunks) {
 	public CoWorldConfig {
 		if (maxSubServers < 0 || maxPing < 0 || maxOwnershipRadius < 0
 			|| syncSpeedLimit < 0 || helloTimeoutTicks < 0 || pingProbeTimeoutTicks < 0
@@ -29,7 +30,8 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 			|| handoverOfferTimeoutTicks <= 0 || disconnectGraceTicks <= 0
 			|| resendHistoryTicks <= 0 || resendHistoryBytes <= 0 || disconnectTimeoutTicks <= 0
 			|| minSubserverTps <= 0 || subserverTpsWindowTicks <= 0
-			|| playerHandoverPredictionTicks <= 0 || handoverVerificationTicks < 0) {
+			|| playerHandoverPredictionTicks <= 0 || handoverVerificationTicks < 0
+			|| redstoneClaimRadiusChunks <= 0) {
 			throw new IllegalArgumentException("invalid CoWorld server configuration");
 		}
 	}
@@ -43,7 +45,8 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 			CoWorldDefaults.HANDOVER_OFFER_TIMEOUT_TICKS, CoWorldDefaults.DISCONNECT_GRACE_TICKS,
 			CoWorldDefaults.RESEND_HISTORY_TICKS, CoWorldDefaults.RESEND_HISTORY_BYTES, CoWorldDefaults.DISCONNECT_TIMEOUT_TICKS,
 			CoWorldDefaults.MIN_SUBSERVER_TPS, CoWorldDefaults.SUBSERVER_TPS_WINDOW_TICKS,
-			CoWorldDefaults.PLAYER_HANDOVER_PREDICTION_TICKS, CoWorldDefaults.HANDOVER_VERIFICATION_TICKS);
+			CoWorldDefaults.PLAYER_HANDOVER_PREDICTION_TICKS, CoWorldDefaults.HANDOVER_VERIFICATION_TICKS,
+			CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS);
 	}
 
 	public static CoWorldConfig load() {
@@ -89,7 +92,9 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				intProperty(properties, "subserver_tps_window_ticks", defaults.subserverTpsWindowTicks(), 1, Integer.MAX_VALUE),
 				intProperty(properties, "player_handover_prediction_ticks",
 					defaults.playerHandoverPredictionTicks(), 1, Integer.MAX_VALUE),
-				intProperty(properties, "handover_verification_ticks", defaults.handoverVerificationTicks(), 0, Integer.MAX_VALUE));
+				intProperty(properties, "handover_verification_ticks", defaults.handoverVerificationTicks(), 0, Integer.MAX_VALUE),
+				intProperty(properties, "redstone_claim_radius_chunks", defaults.redstoneClaimRadiusChunks(),
+					1, Integer.MAX_VALUE));
 		} catch (IllegalArgumentException exception) {
 			CoWorldLog.error("[config] invalid CoWorld server config {}: {}", file, exception.getMessage());
 			throw new IllegalStateException("Invalid CoWorld server configuration " + file, exception);
@@ -125,6 +130,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				subserver_tps_window_ticks=%d
 				player_handover_prediction_ticks=%d
 				handover_verification_ticks=%d
+				redstone_claim_radius_chunks=%d
 				""", defaults.offloadEnabled(), defaults.requireCoworld(), defaults.maxSubServers(), defaults.maxPing(),
 				defaults.maxOwnershipRadius(), defaults.syncSpeedLimit(),
 				defaults.helloTimeoutTicks(), defaults.pingProbeTimeoutTicks(), defaults.highPingTicks(),
@@ -133,7 +139,8 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				defaults.handoverOfferTimeoutTicks(), defaults.disconnectGraceTicks(),
 				defaults.resendHistoryTicks(), defaults.resendHistoryBytes(), defaults.disconnectTimeoutTicks(),
 				defaults.minSubserverTps(), defaults.subserverTpsWindowTicks(),
-				defaults.playerHandoverPredictionTicks(), defaults.handoverVerificationTicks());
+				defaults.playerHandoverPredictionTicks(), defaults.handoverVerificationTicks(),
+				defaults.redstoneClaimRadiusChunks());
 			Files.writeString(file, text, StandardCharsets.UTF_8);
 		} catch (IOException exception) {
 			CoWorldLog.error("[config] could not write CoWorld server config {}", file, exception);
