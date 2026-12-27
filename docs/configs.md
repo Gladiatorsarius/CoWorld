@@ -40,10 +40,12 @@ disabling offloading; an invalid client `log_level` only falls back to `normal`.
 - `offload_level`: Planned, not implemented in V1: not written to the config file and not read by
   any code. `default` is today's rule, the client simulates only its requested square. `maximum`
   would also let a client simulate loaded chunks that are not near it, such as chunks held by chunk
-  loaders and chunks around players without the mod, up to its own sub-server TPS floor, and take
-  them back when its ping stays above `max_ping`. Only a client whose ping is at or below `max_ping`
-  may simulate chunks away from itself, because a high-ping client already carries its own
-  connection's delay and must not add other players' chunks to it. It needs live chunk handover and
+  loaders, chunks around players without the mod, and chunks a thrown pearl keeps loaded, up to its
+  own sub-server TPS floor, and take them back when its ping stays above `max_ping`. Only a client
+  whose ping is at or below `max_ping` may simulate chunks away from itself, because a high-ping
+  client already carries its own connection's delay and must not add other players' chunks to it. A
+  pearl-loaded chunk is one of those far chunks: at `default` it stays on the real server, and only
+  at `maximum` may a client at or below `max_ping` simulate it. It needs live chunk handover and
   post-Accept ping monitoring first. **Default:** `default` when implemented.
 - `vanilla_player_handover_release_distance`: Positive integer distance, in chunks, for releasing an unmodded-player-occupied chunk when its old sub-server owner's player moves away. Measure `max(abs(dx), abs(dz))` from that old owner's player chunk to the occupied chunk in the same dimension, not from a prospective new owner. Strictly greater than the threshold permits transfer to the real server or another eligible sub-server; equality remains protected. The real server has no owner-player position and cannot qualify through this distance exception alone. Moving and stationary occupants have the same rule. One occupied member pins a whole redstone set unless every occupied member qualifies for release. Clean shutdown, failure reclaim, and required redstone consolidation remain exceptions. **Default:** 12.
 - `redstone_takeover_max_chunks`: Maximum number of distinct chunks in a transferable redstone set. Equality is allowed; larger sets stay entirely server-owned. **Unit:** chunks. **Default:** 64.
