@@ -152,7 +152,7 @@ server/
 │   ├── ConsolidationReservations.java  # detached whole-set reservation from exact redstone evidence
 │   ├── ConsolidationReadiness.java     # detached preparation evidence bound to a live consolidation hold
 │   ├── ConsolidationAttempts.java      # exact source attempts and evidence for a timed whole-hold transfer
-│   ├── ConsolidationScopeProjection.java # exact installed histories for a held remote source partition
+│   ├── ConsolidationScopeProjection.java # exact history scope candidates for every held source owner
 │   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
 │   ├── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
 │   └── ObservedStopProjection.java    # detached final-state value from the exact bound stop receipt
