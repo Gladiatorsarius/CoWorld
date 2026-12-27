@@ -148,8 +148,8 @@ public final class SubServerSnapshotInstall {
 			return refuse(Outcome.REFUSED_UNSUPPORTED_PAIR, snapshot,
 				"the one-slot restore does not handle this block pair");
 		} catch (RuntimeException failure) {
-			CoWorldLog.debug("[subserver] snapshot install failed chunk={} reason={}",
-				position.x() + "," + position.z(), failure.getMessage());
+			CoWorldLog.warn("[subserver] snapshot install failed chunk={} reason={}",
+				position.x() + "," + position.z(), failure);
 			return new Result(Outcome.FAILED, null);
 		}
 	}
