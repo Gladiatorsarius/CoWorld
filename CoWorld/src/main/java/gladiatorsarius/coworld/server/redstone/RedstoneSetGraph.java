@@ -53,7 +53,16 @@ public final class RedstoneSetGraph {
             if (prior == null) {
                 return new Evidence(next, false);
             }
-            return prior.conflict || prior.summary.equals(next) ? prior : new Evidence(prior.summary, true);
+            return prior.conflict || sameBand(prior.summary, next) ? prior : new Evidence(prior.summary, true);
+        }
+
+        // Captured facts are not part of the conflict test: a same-revision retransmission is compared on
+        // the band it publishes, so a differing fact plan cannot turn an identical band into a conflict.
+        private static boolean sameBand(Summary prior, Summary next) {
+            return prior.dimension().equals(next.dimension()) && prior.boundary().equals(next.boundary())
+                && prior.chunk().equals(next.chunk()) && prior.revision().equals(next.revision())
+                && prior.rules().equals(next.rules()) && prior.minY() == next.minY()
+                && prior.maxYExclusive() == next.maxYExclusive() && prior.states().equals(next.states());
         }
     }
 
