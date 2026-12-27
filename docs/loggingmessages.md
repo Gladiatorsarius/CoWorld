@@ -27,6 +27,12 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[sync]` | `manifest while an attempt is open; ignoring it` | A second offer cannot replace the attempt. |
 | `CoWorldClient` | `[sync]` | `part without an open attempt` | A file part arrived without an active offer. |
 | `CoWorldClient` | `[sync]` | `cache usage unavailable, refusing the offer detail={}` | Existing cache usage or usable space could not be established. |
+| `CoWorldClient` | `[subserver]` | `link established port={}` | The client's loopback link to its sub-server process is up. |
+| `CoWorldClient` | `[subserver]` | `handing back and shutting down` | Clean hand-back started; the child is stopped and the cache kept. |
+| `CoWorldClient` | `[subserver]` | `handing back after a failure` | Hand-back started after a sub-server failure, so the log keeps the failure and the shutdown apart. |
+| `CoWorldServer` | `[subserver]` | `link accepted` | The child accepted the link from the client that launched it. |
+| `CoWorldServer` | `[subserver]` | `rejected player={}` | A player login was refused; a sub-server accepts none. |
+| `CoWorldServer` | `[subserver]` | `stopping reason={}` | The child is exiting and why. |
 | `CoWorldCommon` | `[adapter]` | `manifest invalid reason={}` | Manifest failed validation; the adapter declines every unit. |
 | `CoWorldCommon` | `[adapter]` | `accessor mismatch site={} target={} member={}` | A required accessor target or member is missing or incompatible. |
 | `CoWorldCommon` | `[adapter]` | `declined unit={} reason={}` | Terminal adapter decline for a unit, with the fail-closed reason. |
@@ -69,6 +75,19 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[adapter]` | `goal coverage miss goal_class={} entity_type={}` | A goal class had neither certified nor shared coverage. |
 | `CoWorldCommon` | `[adapter]` | `rng routing tick={} routed={} unscoped={}` | Per-tick RNG partition routing counts. |
 | `CoWorldCommon` | `[adapter]` | `native tail capture declined: light publication busy` | A one-shot capture yielded to an active native publication pass without bytes or retry. |
+| `CoWorldClient` | `[subserver]` | `{child line}` | One stdout or stderr line of the child process. |
+| `CoWorldClient` | `[subserver]` | `child exited` | The child process ended. |
+| `CoWorldClient` | `[subserver]` | `child exited before its link was ready code={}` | The child died before announcing its port; the launch fails with that exit code. |
+| `CoWorldClient` | `[subserver]` | `child still running after a forced kill` | Even a forced kill did not end the child. |
+| `CoWorldClient` | `[subserver]` | `dropped {} child lines` | The bounded pump lost lines rather than stalling a chatty child. |
+| `CoWorldClient` | `[subserver]` | `output closed: {}` | One child output stream ended; the pump stops reading it. |
+| `CoWorldClient` | `[subserver]` | `revision pin not released: {}` | Releasing the revision retention pin failed during shutdown. |
+| `CoWorldClient` | `[subserver]` | `launch timed out after {} ms` | The child never announced its link port within the start timeout. |
+| `CoWorldClient` | `[subserver]` | `failed reason={}` | The sub-server failed; the client keeps running and the real server reclaims. |
+| `CoWorldClient` | `[subserver]` | `inbound frame bytes={}` | One frame arrived on the client's link to the child. |
+| `CoWorldServer` | `[subserver]` | `role started radius_cap={}` | The child took the sub-server role with this ownership radius cap. |
+| `CoWorldServer` | `[subserver]` | `link listening port={}` | The loopback link socket is bound and announced. |
+| `CoWorldServer` | `[subserver]` | `inbound frame bytes={}` | One frame arrived on the link. |
 
 ## Warnings and errors (always shown)
 
@@ -80,3 +99,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[config]` | `invalid CoWorld client config {}; offloading disabled` | Client config failed closed. |
 | `CoWorldClient` | `[config]` | `could not write CoWorld client config {}` | Client default config could not be written. |
 | `CoWorldCommon` | `[adapter]` | `native tail capture failed in capture or its callback` | A native capture or its result callback threw unexpectedly. |
+| `CoWorldServer` | `[subserver]` | `owned chunk ticket failed: {}` | Forcing or releasing an owned chunk threw; the failure is reported to the client. |
+| `CoWorldServer` | `[subserver]` | `loopback bind failed: {}` | The child could not bind its loopback link socket. |
+| `CoWorldServer` | `[subserver]` | `link refused reason={}` | A connection failed the link handshake and was dropped; the listener keeps waiting for the real client until its accept deadline. |
+| `CoWorldServer` | `[subserver]` | `failure report could not be sent reason={}` | A failure report could not reach the client; the child still stops. |
+| `CoWorldServer` | `[subserver]` | `cannot serve its client reason={}` | Fatal child start failure; the process exits. |

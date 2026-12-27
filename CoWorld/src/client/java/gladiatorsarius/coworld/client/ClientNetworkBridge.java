@@ -25,7 +25,7 @@ public final class ClientNetworkBridge {
 			int simulationDistance = client.options.simulationDistance().get();
 			ClientSettings settings = ClientSettings.load(simulationDistance);
 			if (SnapshotAdapter.load().isEmpty()) {
-				settings = new ClientSettings(false, 0, simulationDistance);
+				settings = new ClientSettings(false, 0, simulationDistance, CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB);
 			}
 			if (syncBridge.join(listener, sender, client, settings.diskAllowance())) {
 				syncBridge.sendHello(listener, new HelloSender(CoWorldDefaults.releaseVersion(),

@@ -1,0 +1,331 @@
+package gladiatorsarius.coworld.server.subserver;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import gladiatorsarius.coworld.common.protocol.SubServerLink;
+import gladiatorsarius.coworld.common.protocol.SubServerLink.LinkException;
+import gladiatorsarius.coworld.server.config.CoWorldConfig;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+
+/**
+ * The sub-server role inside the child process ({@code docs/client-server-bootstrap.md}). The same
+ * jar runs as a real dedicated server here, launched by one client from its synced revision, so the
+ * loader, mixins, registries and mod set are the real server's own.
+ *
+ * <p>It accepts exactly one loopback link from the client that launched it, rejects every vanilla
+ * login (it is nobody's play server), keeps its owned chunks loaded and ticking without a player,
+ * and exits with its parent: stdin EOF, or the link closing, halts it. A sub-server-only failure is
+ * reported on the link so the real server can reclaim instead of waiting for the heartbeat timeout.
+ */
+public final class SubServerAgent {
+	private static final long LINK_ACCEPT_TIMEOUT_MILLIS = 120_000;
+	private static final long HANDSHAKE_TIMEOUT_MILLIS = 10_000;
+	private static final long HALT_WATCHDOG_MILLIS = 30_000;
+
+	/** The one agent of this process, for callers that report a failure from elsewhere. */
+	private static volatile SubServerAgent instance;
+
+	private final CoWorldConfig config;
+	private final Map<String, OwnedChunkTickets> owned = new ConcurrentHashMap<>();
+	private volatile MinecraftServer server;
+	private volatile Socket link;
+	private volatile OutputStream linkOut;
+
+	private SubServerAgent(CoWorldConfig config) {
+		this.config = config;
+	}
+
+	/** True only inside the process a client launched, so a real server never takes this path. */
+	public static boolean isSubServerRole() {
+		return SubServerLink.ROLE_SUBSERVER.equals(System.getProperty(SubServerLink.ROLE_PROPERTY));
+	}
+
+	public static SubServerAgent start(CoWorldConfig config) {
+		SubServerAgent agent = new SubServerAgent(config);
+		instance = agent;
+		agent.install();
+		return agent;
+	}
+
+	/** The running sub-server role, or null outside a launched child. */
+	public static SubServerAgent agent() {
+		return instance;
+	}
+
+	/** Adds an owned chunk; it stays loaded and ticking without a player standing in it. */
+	public void retainChunk(String dimension, int chunkX, int chunkZ) {
+		owned.computeIfAbsent(dimension, key -> new OwnedChunkTickets()).retain(ChunkPos.pack(chunkX, chunkZ));
+	}
+
+	public void releaseChunk(String dimension, int chunkX, int chunkZ) {
+		OwnedChunkTickets tickets = owned.get(dimension);
+		if (tickets != null) {
+			tickets.release(ChunkPos.pack(chunkX, chunkZ));
+		}
+	}
+
+	/**
+	 * Reports a sub-server-only failure on the link and stops the child. The client keeps running and
+	 * hands the affected ownership back, so the real server reclaims without the heartbeat timeout.
+	 */
+	public void reportFailure(int reason) {
+		OutputStream out = linkOut;
+		if (out != null) {
+			try {
+				SubServerLink.writeFrame(out, SubServerLink.failureFrame(reason));
+			} catch (IOException exception) {
+				CoWorldLog.warn("[subserver] failure report could not be sent reason={}", exception.getMessage());
+			}
+		}
+		halt("failure reported reason=" + reason);
+	}
+
+	private void install() {
+		CoWorldLog.debug("[subserver] role started radius_cap={}", config.maxOwnershipRadius());
+		byte[] token = readToken();
+		if (token == null) {
+			fatal("launch token is missing or unreadable");
+			return;
+		}
+		ServerSocket listener = bind();
+		if (listener == null) {
+			fatal("loopback link socket could not be bound");
+			return;
+		}
+		announce(listener.getLocalPort());
+		acceptLink(listener, token);
+		rejectPlayers();
+		applyOwnedChunks();
+		lifeline(System.in, () -> halt("parent closed stdin"));
+	}
+
+	private byte[] readToken() {
+		String configured = System.getProperty(SubServerLink.TOKEN_FILE_PROPERTY);
+		if (configured == null || configured.isBlank()) {
+			return null;
+		}
+		Path file = Path.of(configured);
+		try {
+			byte[] token = SubServerLink.tokenFromText(Files.readString(file, StandardCharsets.UTF_8));
+			Files.deleteIfExists(file);
+			return token;
+		} catch (IOException exception) {
+			return null;
+		}
+	}
+
+	private ServerSocket bind() {
+		try {
+			ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+			listener.setSoTimeout((int) LINK_ACCEPT_TIMEOUT_MILLIS);
+			return listener;
+		} catch (IOException exception) {
+			CoWorldLog.warn("[subserver] loopback bind failed: {}", exception.getMessage());
+			return null;
+		}
+	}
+
+	private void announce(int port) {
+		System.out.println(SubServerLink.announcement(port));
+		System.out.flush();
+		CoWorldLog.debug("[subserver] link listening port={}", port);
+	}
+
+	private void acceptLink(ServerSocket listener, byte[] token) {
+		Thread thread = new Thread(() -> acceptOn(listener, token), "coworld-subserver-link");
+		thread.setDaemon(true);
+		thread.start();
+	}
+
+	private void acceptOn(ServerSocket listener, byte[] token) {
+		try (ServerSocket socket = listener) {
+			Socket accepted = awaitLink(socket, token, LINK_ACCEPT_TIMEOUT_MILLIS, HANDSHAKE_TIMEOUT_MILLIS);
+			if (accepted == null) {
+				fatal("no client connected to the sub-server link");
+				return;
+			}
+			link = accepted;
+			linkOut = accepted.getOutputStream();
+			CoWorldLog.info("[subserver] link accepted");
+			readLink(accepted);
+		} catch (IOException exception) {
+			halt("link listener ended: " + exception.getMessage());
+		}
+	}
+
+	/**
+	 * Accepts until the launch's link arrives, within one total deadline. A stray local connection is
+	 * dropped rather than fatal: a refused, silent or immediately closing peer costs only its own
+	 * handshake timeout. Enough strays can still consume the accept budget and end the launch, so the
+	 * property is that no single stray fails it, not that the child can never be held open.
+	 */
+	static Socket awaitLink(ServerSocket listener, byte[] token, long acceptTimeoutMillis,
+							long handshakeTimeoutMillis) throws IOException {
+		long deadline = System.nanoTime() + acceptTimeoutMillis * 1_000_000L;
+		while (true) {
+			int remaining = remainingMillis(deadline, System.nanoTime());
+			if (remaining <= 0) {
+				return null;
+			}
+			listener.setSoTimeout(remaining);
+			Socket accepted;
+			try {
+				accepted = listener.accept();
+			} catch (SocketTimeoutException expired) {
+				return null;
+			}
+			accepted.setTcpNoDelay(true);
+			accepted.setSoTimeout((int) Math.max(1, handshakeTimeoutMillis));
+			try {
+				SubServerLink.serveHandshake(accepted.getInputStream(), accepted.getOutputStream(), token);
+				// The handshake timeout is not the link's timeout: an idle link must stay open.
+				accepted.setSoTimeout(0);
+				return accepted;
+			} catch (LinkException exception) {
+				CoWorldLog.warn("[subserver] link refused reason={}", exception.reason());
+				closeQuietly(accepted);
+			} catch (IOException broken) {
+				// A peer that closes mid-handshake is a stray, not a reason to stop serving the client.
+				CoWorldLog.warn("[subserver] link refused reason=connection ended");
+				closeQuietly(accepted);
+			}
+		}
+	}
+
+	/** Milliseconds left before a monotonic deadline, never negative. */
+	static int remainingMillis(long deadlineNanos, long nowNanos) {
+		long remaining = deadlineNanos - nowNanos;
+		if (remaining <= 0) {
+			return 0;
+		}
+		return (int) Math.min(Integer.MAX_VALUE, (remaining + 999_999L) / 1_000_000L);
+	}
+
+	private void readLink(Socket accepted) {
+		try {
+			InputStream in = accepted.getInputStream();
+			byte[] frame;
+			while ((frame = SubServerLink.readFrame(in)) != null) {
+				CoWorldLog.debug("[subserver] inbound frame bytes={}", frame.length);
+			}
+			halt("client closed the link");
+		} catch (LinkException exception) {
+			reportFailure(SubServerLink.REFUSE_MALFORMED);
+		} catch (IOException exception) {
+			halt("link ended: " + exception.getMessage());
+		}
+	}
+
+
+	private void rejectPlayers() {
+		ServerPlayConnectionEvents.JOIN.register((listener, sender, current) -> {
+			CoWorldLog.info("[subserver] rejected player={}", listener.player.getGameProfile().name());
+			listener.disconnect(Component.literal("CoWorld sub-server: no player connections"));
+		});
+		ServerLifecycleEvents.SERVER_STARTED.register(started -> server = started);
+	}
+
+	private void applyOwnedChunks() {
+		ServerTickEvents.END_SERVER_TICK.register(current -> {
+			server = current;
+			if (owned.isEmpty()) {
+				return;
+			}
+			for (ServerLevel level : current.getAllLevels()) {
+				OwnedChunkTickets tickets = owned.get(level.dimension().identifier().toString());
+				if (tickets != null) {
+					apply(level, tickets);
+				}
+			}
+		});
+	}
+
+	private void apply(ServerLevel level, OwnedChunkTickets tickets) {
+		try {
+			for (long packed : tickets.takeToForce()) {
+				ChunkPos position = ChunkPos.unpack(packed);
+				level.setChunkForced(position.x(), position.z(), true);
+			}
+			for (long packed : tickets.takeToRelease()) {
+				ChunkPos position = ChunkPos.unpack(packed);
+				level.setChunkForced(position.x(), position.z(), false);
+			}
+		} catch (RuntimeException exception) {
+			CoWorldLog.error("[subserver] owned chunk ticket failed: {}", exception.getMessage());
+			reportFailure(1);
+		}
+	}
+
+	/** The child's lifeline: it exists only while its parent holds its stdin open. */
+	static Thread lifeline(InputStream in, Runnable onEof) {
+		Thread thread = new Thread(() -> {
+			try {
+				while (in.read() != -1) {
+					// The child reads no console input; anything that arrives is discarded.
+				}
+			} catch (IOException ignored) {
+				// A broken stdin is the same as a closed one for a child with no console.
+			}
+			onEof.run();
+		}, "coworld-subserver-lifeline");
+		thread.setDaemon(true);
+		thread.start();
+		return thread;
+	}
+
+	private void halt(String reason) {
+		CoWorldLog.info("[subserver] stopping reason={}", reason);
+		MinecraftServer current = server;
+		if (current == null) {
+			Runtime.getRuntime().halt(0);
+			return;
+		}
+		current.halt(false);
+		watchdog();
+	}
+
+	/** A server that will not stop on its own must not outlive the client that launched it. */
+	private static void watchdog() {
+		Thread thread = new Thread(() -> {
+			try {
+				Thread.sleep(HALT_WATCHDOG_MILLIS);
+			} catch (InterruptedException exception) {
+				Thread.currentThread().interrupt();
+			}
+			Runtime.getRuntime().halt(0);
+		}, "coworld-subserver-halt-watchdog");
+		thread.setDaemon(true);
+		thread.start();
+	}
+
+	private static void fatal(String reason) {
+		CoWorldLog.error("[subserver] cannot serve its client reason={}", reason);
+		Runtime.getRuntime().halt(1);
+	}
+
+	private static void closeQuietly(Socket socket) {
+		try {
+			socket.close();
+		} catch (IOException ignored) {
+			// A refused connection has nothing left to release.
+		}
+	}
+}

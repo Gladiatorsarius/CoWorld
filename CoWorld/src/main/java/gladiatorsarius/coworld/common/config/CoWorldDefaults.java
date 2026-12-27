@@ -4,6 +4,10 @@ import net.fabricmc.loader.api.FabricLoader;
 
 public final class CoWorldDefaults {
 	public static final String LOG_LEVEL = "normal";
+	public static final long DISK_ALLOWANCE_BYTES = 1L << 30;
+	public static final int SUBSERVER_MIN_HEAP_MB = 256;
+	public static final int SUBSERVER_DEFAULT_HEAP_MB = 1024;
+	public static final int SUBSERVER_MAX_HEAP_MB = 1_048_576;
 	public static final int MAX_PING = 70;
 	public static final int HANDSHAKE_HELLO_TIMEOUT_TICKS = 100;
 	public static final int PING_PROBE_TIMEOUT_TICKS = 100;

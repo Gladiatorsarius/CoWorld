@@ -10,7 +10,7 @@ Exchange stable server/world identities, exact Minecraft/loader/runtime versions
 
 ## 2. Runtime first
 
-Sync the complete `versions/` and `libraries/` folders and the exact server artifact selected by that runtime. Verify their bytes before use. These folders come before sub-server boot because they supply the intended server runtime and dependencies. Downloading them alone does not select or isolate them inside a running client; [bootstrap](client-server-bootstrap.md) must establish that environment before declaring it supported.
+Sync the complete `versions/` and `libraries/` folders and the exact server artifact selected by that runtime. Verify their bytes before use. These folders come before sub-server boot because they supply the intended server runtime and dependencies. They become the classpath and main class of the sub-server process [bootstrap](client-server-bootstrap.md) launches; downloading them alone does not select or verify them for a launch.
 
 A verified cache hit or atomically published transfer records a file-admission receipt for the sync attempt. It identifies the accepted manifest and published revision directory, not the live play listener. Attempt-scoped preparation holds a whole-cache pin while rechecking the exact receipt on the serialized file worker. Retirement before claim cancels the handoff. A claim transfers retention only: after retirement the handle no longer yields the receipt, but the holder still releases its pin. The client bridge has an internal method to inspect the current attempt's file metadata without opening a runtime. No sync or bootstrap flow calls it yet. The caller supplies a retirement probe that stays false after the session retires and can run on the file worker without reading client state. The bridge checks the actual play listener before inspecting and again before returning metadata; callers outside the bridge must check their own live connection at use. Only metadata is returned. The pin is released and no cache path or startup permission is handed out. A future evictor must coordinate with the same pin registry. The pin does not make files immutable, prove compatibility, start the runtime or grant ownership.
 
@@ -32,7 +32,7 @@ Capture each snapshot at an identified completed tick/version and track subseque
 
 ## 6. Commit before ticking
 
-Runtime boot and preparation without authority may happen once their prerequisites exist. Authoritative ticking starts only after mandatory setup/world/player data, complete required chunk state, catch-up, readiness, final stop and [handover commitment](handover.md). The source remains owner until commitment. The destination starts from the next logical tick of the installed history, not an independently restarted world.
+Runtime boot and preparation without authority may happen once their prerequisites exist: the client launches the sub-server process from the verified revision and it runs without authority until handover commits. Authoritative ticking starts only after mandatory setup/world/player data, complete required chunk state, catch-up, readiness, final stop and [handover commitment](handover.md). The source remains owner until commitment. The destination starts from the next logical tick of the installed history, not an independently restarted world.
 
 ## 7. Background sync
 
