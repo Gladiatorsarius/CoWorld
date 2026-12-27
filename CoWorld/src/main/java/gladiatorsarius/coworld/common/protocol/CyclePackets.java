@@ -147,8 +147,7 @@ public final class CyclePackets {
 		History previousHistory = null;
 		for (int index = 0; index < historyCount; index++) {
 			var history = new History(buf.readUtf(MAX_DIMENSION_CHARS), buf.readUUID());
-			requireOrder(previousHistory, history, HISTORY_ORDER, "histories");
-			previousHistory = history;
+			previousHistory = requireOrder(previousHistory, history, HISTORY_ORDER, "histories");
 			long generation = buf.readVarLong();
 			long tick = buf.readVarLong();
 			int chunkCount = count(buf, MAX_CHUNKS, "frontier chunks");
@@ -156,8 +155,7 @@ public final class CyclePackets {
 			Chunk previousChunk = null;
 			for (int position = 0; position < chunkCount; position++) {
 				var chunk = new Chunk(buf.readUtf(MAX_DIMENSION_CHARS), buf.readInt(), buf.readInt());
-				requireOrder(previousChunk, chunk, CHUNK_ORDER, "frontier chunks");
-				previousChunk = chunk;
+				previousChunk = requireOrder(previousChunk, chunk, CHUNK_ORDER, "frontier chunks");
 				chunks.put(chunk, new Boundary(buf.readVarLong(), buf.readVarLong()));
 			}
 			int groupCount = count(buf, MAX_GROUPS, "entity groups");
@@ -165,8 +163,7 @@ public final class CyclePackets {
 			UUID previousGroup = null;
 			for (int position = 0; position < groupCount; position++) {
 				var group = buf.readUUID();
-				requireOrder(previousGroup, group, UUID_ORDER, "entity groups");
-				previousGroup = group;
+				previousGroup = requireOrder(previousGroup, group, UUID_ORDER, "entity groups");
 				groups.add(group);
 			}
 			frontiers.put(history, new Frontier(generation, tick, chunks, groups));
@@ -176,8 +173,7 @@ public final class CyclePackets {
 		Target previousTarget = null;
 		for (int index = 0; index < recordCount; index++) {
 			var target = readTarget(buf);
-			requireOrder(previousTarget, target, TARGET_ORDER, "records");
-			previousTarget = target;
+			previousTarget = requireOrder(previousTarget, target, TARGET_ORDER, "records");
 			long generation = buf.readVarLong();
 			long tick = buf.readVarLong();
 			OptionalLong base = buf.readBoolean() ? OptionalLong.of(buf.readVarLong()) : OptionalLong.empty();
@@ -218,10 +214,12 @@ public final class CyclePackets {
 		return count;
 	}
 
-	private static <T> void requireOrder(T previous, T current, Comparator<T> order, String what) {
+	/** Refuses a repeat or a regression, and returns the element the next comparison starts from. */
+	private static <T> T requireOrder(T previous, T current, Comparator<T> order, String what) {
 		if (previous != null && order.compare(previous, current) >= 0) {
 			throw new IllegalArgumentException("unordered or repeated " + what);
 		}
+		return current;
 	}
 
 	/** Whether a record's target belongs to a frontier this same message advertises. */
