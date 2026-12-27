@@ -165,6 +165,7 @@ server/
 │   └── BackgroundSyncQueue.java        # deterministic ring/movement chunk order
 ├── ownership/                          # coremodel.md
 │   ├── OwnershipSpine.java             # the real server's one ledger, arbiter and TPS guard, built from the config
+│   ├── OwnershipSessions.java          # which accepted session, and so which owner, stands behind a connected player
 │   ├── OwnershipLedger.java            # committed owner + generation per chunk
 │   ├── ConsolidationReservations.java  # detached whole-set reservation from exact redstone evidence
 │   ├── ConsolidationReadiness.java     # detached preparation evidence bound to a live consolidation hold
