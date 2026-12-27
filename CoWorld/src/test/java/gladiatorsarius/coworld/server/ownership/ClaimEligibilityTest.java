@@ -58,6 +58,55 @@ class ClaimEligibilityTest {
     }
 
     @Test
+    void anOccupiedMemberIsReleasedOnceTheOldOwnerIsBeyondTheDistance() {
+        // The default threshold is 12 chunks, so 13 releases and 12 stays protected.
+        assertTrue(ClaimEligibility.releasedByDistance(UNIT, List.of(A), SESSION,
+            new Position(WORLD, 13 * 16 + 8, 8), 12));
+        assertFalse(ClaimEligibility.releasedByDistance(UNIT, List.of(A), SESSION,
+            new Position(WORLD, 12 * 16 + 8, 8), 12), "equality stays protected");
+    }
+
+    @Test
+    void everyOccupiedMemberMustQualify() {
+        // B sits one chunk east of A, so the same owner is 12 chunks from B while 13 from A.
+        assertFalse(ClaimEligibility.releasedByDistance(UNIT, List.of(A, B), SESSION,
+            new Position(WORLD, 13 * 16 + 8, 8), 12), "one occupied member inside the distance pins the whole set");
+    }
+
+    @Test
+    void theRealServerHasNoOwnerPlayerToMeasureFrom() {
+        assertFalse(ClaimEligibility.releasedByDistance(UNIT, List.of(A), null,
+            new Position(WORLD, 13 * 16 + 8, 8), 12));
+    }
+
+    @Test
+    void aMissingOwnerPositionDoesNotRelease() {
+        assertFalse(ClaimEligibility.releasedByDistance(UNIT, List.of(A), SESSION, null, 12));
+    }
+
+    @Test
+    void anOwnerInAnotherDimensionDoesNotRelease() {
+        assertFalse(ClaimEligibility.releasedByDistance(UNIT, List.of(A), SESSION,
+            new Position(Identifier.withDefaultNamespace("the_nether"), 13 * 16 + 8, 8), 12));
+    }
+
+    @Test
+    void aMemberOutsideTheUnitDoesNotRelease() {
+        assertFalse(ClaimEligibility.releasedByDistance(UNIT, List.of(new ChunkPos(40, 40)), SESSION,
+            new Position(WORLD, 13 * 16 + 8, 8), 12));
+    }
+
+    @Test
+    void negativeChunksAreFlooredTheSameWay() {
+        var west = new ChunkPos(-1, -1);
+        // Block -208 is chunk -13, twelve chunks west of -1: protected. Block -209 is chunk -14: released.
+        assertFalse(ClaimEligibility.releasedByDistance(new TransferUnit(WORLD, Set.of(west)), List.of(west), SESSION,
+            new Position(WORLD, -208, -8), 12));
+        assertTrue(ClaimEligibility.releasedByDistance(new TransferUnit(WORLD, Set.of(west)), List.of(west), SESSION,
+            new Position(WORLD, -209, -8), 12));
+    }
+
+    @Test
     void withoutFactsNothingIsEligible() {
         var held = new AtomicReference<Facts>(null);
         var eligibility = new ClaimEligibility(emptyTopology, new OwnershipLedger(10), new ClaimArbiter(4, 12),
