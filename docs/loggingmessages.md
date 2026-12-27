@@ -142,3 +142,4 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[ownership]` | `claim round tick={} seeds={} offers={} complete={}` | One claim round was ranked over the tracked topology: how many seeds it sampled, how many offers it reserved, and whether the capture queue had drained so the sample could be attested complete. |
 | `ClientNetworkBridge` | `[subserver]` | `child launch failed reason={}` | The client could not prepare or start its child for an accepted revision; the client keeps playing without one. |
 | `ClientSubServerLane` | `[subserver]` | `launch refused verdict={}` | A launch was refused because the server's mod-state verdict did not permit it: unverified evidence and a veto both refuse. |
+| `CoWorldServer` | `[ownership]` | `claim adopted offer={} unit={}` | A won claim passed eligibility again and was adopted as a handover attempt. |

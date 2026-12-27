@@ -31,6 +31,7 @@ import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
 import gladiatorsarius.coworld.server.ownership.SessionReadiness;
 import gladiatorsarius.coworld.server.ownership.LiveClaimFacts;
+import gladiatorsarius.coworld.server.ownership.ClaimEligibility;
 import gladiatorsarius.coworld.server.ownership.ClaimRounds;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
@@ -60,6 +61,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static OwnershipSessions ownershipSessions;
 	private static HandoverCoordinator handovers;
 	private static ClaimRounds claimRounds;
+	private static ClaimEligibility claimEligibility;
+	/** The facts of the last ranked round, so an eligibility check can ask what is true now. */
+	private static volatile ClaimRounds.Facts lastClaimFacts;
+	/** Whether a won claim may be handed over, from the server config. */
+	private static boolean offloadEnabled;
 	/** How far from a member a session's player must stand to claim it, from the server config. */
 	private static int claimRadiusChunks = CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS;
 	/**
@@ -84,9 +90,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownershipSessions = ownership == null ? null : new OwnershipSessions();
 			claimRounds = ownership == null || borders == null ? null
 				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
+			claimEligibility = claimRounds == null ? null
+				: new ClaimEligibility(borders.topology(), ownership.ledger(), ownership.arbiter(),
+					() -> lastClaimFacts);
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
+			offloadEnabled = config.offloadEnabled();
+			var eligibility = claimEligibility;
 			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
-					offer -> false,
+					eligibility == null ? offer -> false : eligibility,
 					new HandoverPeers<ServerPlayer>(ownershipSessions,
 							id -> server.getPlayerList().getPlayer(id),
 							payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server),
@@ -104,6 +115,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownershipSessions = null;
 			handovers = null;
 			claimRounds = null;
+			claimEligibility = null;
+			lastClaimFacts = null;
 			RedstoneRuleGate.stop();
 		});
 		if (SubServerAgent.isSubServerRole()) {
@@ -242,6 +255,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		}
 		var facts = new LiveClaimFacts(standing, sessions, sync == null ? SessionReadiness.NONE : sync,
 			claimRadiusChunks);
+		lastClaimFacts = facts;
+		var eligibility = claimEligibility;
+		var coordinator = handovers;
 		boolean complete = driver.queued() == 0;
 		var topology = driver.topology();
 		int seeds = 0;
@@ -253,7 +269,22 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				continue;
 			}
 			seeds += dimensionSeeds.size();
-			offers += rounds.round(tick, complete, dimensionSeeds, facts).map(List::size).orElse(0);
+			var wins = rounds.round(tick, complete, dimensionSeeds, facts).orElse(List.of());
+			offers += wins.size();
+			if (eligibility == null || coordinator == null) {
+				continue;
+			}
+			eligibility.remember(wins);
+			if (!offloadEnabled) {
+				continue;
+			}
+			for (var win : wins) {
+				if (eligibility.stillEligible(win.offer())) {
+					coordinator.adopt(win.offer(), tick);
+					CoWorldLog.debug("[ownership] claim adopted offer={} unit={}", win.offer().id(),
+						win.offer().unit());
+				}
+			}
 		}
 		if (seeds > 0) {
 			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={}",
