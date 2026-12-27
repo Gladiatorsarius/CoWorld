@@ -16,6 +16,8 @@ public final class CoWorldDefaults {
 	public static final long SYNC_SPEED_LIMIT = 10_000_000L;
 	public static final int VANILLA_PLAYER_HANDOVER_RELEASE_DISTANCE = 12;
 	public static final int REDSTONE_TAKEOVER_MAX_CHUNKS = 64;
+	/** How many chunks from a member a session's player may stand and still claim it. */
+	public static final int REDSTONE_CLAIM_RADIUS_CHUNKS = 8;
 	public static final int HANDOVER_OFFER_TIMEOUT_TICKS = 100;
 	public static final int DISCONNECT_GRACE_TICKS = 20;
 	public static final int RESEND_HISTORY_TICKS = 200;

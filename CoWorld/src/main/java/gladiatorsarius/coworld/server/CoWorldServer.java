@@ -19,6 +19,7 @@ import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
 import gladiatorsarius.coworld.server.handshake.Rejection;
@@ -59,11 +60,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static OwnershipSessions ownershipSessions;
 	private static HandoverCoordinator handovers;
 	private static ClaimRounds claimRounds;
-	/**
-	 * How far from a member a session's player must stand to claim it. The round only reserves, so this decides
-	 * nothing about ownership yet; a config value for the claim radius is a separate decision.
-	 */
-	private static final int CLAIM_RADIUS_CHUNKS = 8;
+	/** How far from a member a session's player must stand to claim it, from the server config. */
+	private static int claimRadiusChunks = CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS;
 
 	@Override
 	public void onInitializeServer() {
@@ -80,6 +78,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownershipSessions = ownership == null ? null : new OwnershipSessions();
 			claimRounds = ownership == null || borders == null ? null
 				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
+			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
 					offer -> false,
 					new HandoverPeers<ServerPlayer>(ownershipSessions,
@@ -228,7 +227,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			});
 		}
 		var facts = new LiveClaimFacts(standing, sessions, sync == null ? SessionReadiness.NONE : sync,
-			CLAIM_RADIUS_CHUNKS);
+			claimRadiusChunks);
 		boolean complete = driver.queued() == 0;
 		var topology = driver.topology();
 		int seeds = 0;
