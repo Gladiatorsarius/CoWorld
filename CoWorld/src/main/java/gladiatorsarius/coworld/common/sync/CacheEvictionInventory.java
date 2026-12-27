@@ -8,7 +8,6 @@ import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.UUID;
 
@@ -23,44 +22,59 @@ final class CacheEvictionInventory {
 	 * The scan is not a snapshot; any future deleter must revalidate against current state.
 	 */
 	static List<SyncIdentity> read(Path root) throws IOException {
+		try (var directory = openRoot(root)) {
+			return read(directory);
+		}
+	}
+
+	/** The caller owns the returned handle; all path components are opened without following links. */
+	static SecureDirectoryStream<Path> openRoot(Path root) throws IOException {
 		if (!root.isAbsolute()) throw new IllegalArgumentException("cache root must be absolute");
 		Path normalized = root.normalize();
-		var inventory = new ArrayList<SyncIdentity>();
-		try (var opened = Files.newDirectoryStream(normalized.getRoot())) {
-			if (!(opened instanceof SecureDirectoryStream<Path> secureRoot)) {
+		var opened = Files.newDirectoryStream(normalized.getRoot());
+		if (!(opened instanceof SecureDirectoryStream<Path> directory)) {
+			try (opened) {
 				throw new IOException("cache inventory requires secure directory streams");
 			}
-			readRoot(secureRoot, normalized.iterator(), inventory);
+		}
+		try {
+			for (Path component : normalized) {
+				// Transfer ownership to the child before closing the parent.
+				var child = directory.newDirectoryStream(component, LinkOption.NOFOLLOW_LINKS);
+				try (var parent = directory) {
+					directory = child;
+				}
+			}
+			return directory;
+		} catch (IOException | RuntimeException | Error failure) {
+			try (var last = directory) {
+				throw failure;
+			}
+		}
+	}
+
+	/** Consume the directory iterator but leave the caller's root handle open. */
+	static List<SyncIdentity> read(SecureDirectoryStream<Path> directory) throws IOException {
+		var inventory = new ArrayList<SyncIdentity>();
+		try {
+			for (Path entry : directory) {
+				Path name = entry.getFileName();
+				UUID serverId = canonicalId(name);
+				if (serverId == null || !isDirectory(directory, name)) continue;
+				try (var server = directory.newDirectoryStream(name, LinkOption.NOFOLLOW_LINKS)) {
+					for (Path worldEntry : server) {
+						Path worldName = worldEntry.getFileName();
+						UUID worldId = canonicalId(worldName);
+						if (worldId != null && isDirectory(server, worldName)) {
+							inventory.add(new SyncIdentity(serverId, worldId));
+						}
+					}
+				}
+			}
 		} catch (DirectoryIteratorException exception) {
 			throw exception.getCause();
 		}
 		return List.copyOf(inventory);
-	}
-
-	private static void readRoot(SecureDirectoryStream<Path> directory, Iterator<Path> components,
-			List<SyncIdentity> inventory) throws IOException {
-		if (components.hasNext()) {
-			// Open each component relative to its parent, so even a concurrent symlink replacement
-			// cannot redirect lookup. Never reopen a checked directory by its absolute path.
-			try (var child = directory.newDirectoryStream(components.next(), LinkOption.NOFOLLOW_LINKS)) {
-				readRoot(child, components, inventory);
-			}
-			return;
-		}
-		for (Path entry : directory) {
-			Path name = entry.getFileName();
-			UUID serverId = canonicalId(name);
-			if (serverId == null || !isDirectory(directory, name)) continue;
-			try (var server = directory.newDirectoryStream(name, LinkOption.NOFOLLOW_LINKS)) {
-				for (Path worldEntry : server) {
-					Path worldName = worldEntry.getFileName();
-					UUID worldId = canonicalId(worldName);
-					if (worldId != null && isDirectory(server, worldName)) {
-						inventory.add(new SyncIdentity(serverId, worldId));
-					}
-				}
-			}
-		}
 	}
 
 	private static boolean isDirectory(SecureDirectoryStream<Path> parent, Path name) throws IOException {

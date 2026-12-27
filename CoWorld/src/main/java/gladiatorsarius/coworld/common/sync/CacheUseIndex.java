@@ -10,9 +10,13 @@ import java.nio.channels.FileChannel;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -124,26 +128,59 @@ final class CacheUseIndex {
 		}
 		try (var input = new DataInputStream(new BufferedInputStream(Files.newInputStream(file,
 			LinkOption.NOFOLLOW_LINKS)))) {
-			if (input.readInt() != FORMAT) throw invalid();
-			long counter = input.readLong();
-			int count = input.readInt();
-			if (count < 0 || counter < count) throw invalid();
-			var uses = new HashMap<SyncIdentity, Long>();
-			var counters = new HashSet<Long>();
-			long largest = 0;
-			for (int i = 0; i < count; i++) {
-				var identity = new SyncIdentity(readUuid(input), readUuid(input));
-				long use = input.readLong();
-				if (use <= 0 || use > counter || uses.put(identity, use) != null || !counters.add(use)) {
-					throw invalid();
-				}
-				largest = Math.max(largest, use);
-			}
-			if (largest != counter || input.read() != -1) throw invalid();
-			return new State(counter, uses);
+			return decode(input);
 		} catch (IllegalArgumentException exception) {
 			throw new IOException("invalid cache use identity", exception);
 		}
+	}
+
+	/** Read the index and publication state relative to the caller's verified cache root. */
+	synchronized Map<SyncIdentity, Long> readUses(SecureDirectoryStream<Path> directory) throws IOException {
+		if (writeFailed) throw new IOException("cache use index needs repair after a failed write");
+		var fileSystem = root.getFileSystem();
+		try {
+			attributes(directory, fileSystem.getPath(PENDING));
+			throw new IOException("cache use index has an unresolved publication");
+		} catch (NoSuchFileException absent) {
+			// Only a missing pending entry permits reading the committed index.
+		}
+		Path file = fileSystem.getPath(FILE);
+		if (!attributes(directory, file).isRegularFile()) {
+			throw new IOException("cache use index is missing or not a regular file");
+		}
+		try (var channel = directory.newByteChannel(file,
+				java.util.Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS));
+			 var input = new DataInputStream(new BufferedInputStream(Channels.newInputStream(channel)))) {
+			return decode(input).uses();
+		} catch (IllegalArgumentException exception) {
+			throw new IOException("invalid cache use identity", exception);
+		}
+	}
+
+	private static BasicFileAttributes attributes(SecureDirectoryStream<Path> directory, Path name) throws IOException {
+		var view = directory.getFileAttributeView(name, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		if (view == null) throw new IOException("cache use index attributes are unsupported");
+		return view.readAttributes();
+	}
+
+	private static State decode(DataInputStream input) throws IOException {
+		if (input.readInt() != FORMAT) throw invalid();
+		long counter = input.readLong();
+		int count = input.readInt();
+		if (count < 0 || counter < count) throw invalid();
+		var uses = new HashMap<SyncIdentity, Long>();
+		var counters = new HashSet<Long>();
+		long largest = 0;
+		for (int i = 0; i < count; i++) {
+			var identity = new SyncIdentity(readUuid(input), readUuid(input));
+			long use = input.readLong();
+			if (use <= 0 || use > counter || uses.put(identity, use) != null || !counters.add(use)) {
+				throw invalid();
+			}
+			largest = Math.max(largest, use);
+		}
+		if (largest != counter || input.read() != -1) throw invalid();
+		return new State(counter, uses);
 	}
 
 	private void checkRoot() throws IOException {

@@ -88,6 +88,7 @@ common/
 ├── simulation/                         # adapter.md native simulation observations
 │   └── NativeSchedulerEligibility.java # exact resident native scheduled-dispatch predicate (not pause authority)
 ├── sync/                               # sync.md shared snapshot and transfer behavior
+│   ├── CacheEvictionGuard.java         # bind and recheck one oldest unpinned whole-cache candidate for a scoped operation
 │   └── ChunkCatchUp.java               # installed single-chunk changed-version cursor
 ├── manifest/                           # sync.md execution manifests
 │   ├── ExecutionManifest.java          # root kind, path, byte length, SHA-256, canonical sort
@@ -258,6 +259,10 @@ client/                                 # src/client
 ├── ClientNetworkBridge.java            # client networking to the shared protocol
 └── ShutdownProgressOverlay.java        # keeps the game open until hand-back confirms
 ```
+
+## Shared tests
+
+`CoWorld/src/test/java/gladiatorsarius/coworld/common/sync/CacheEvictionGuardTest.java` covers whole-cache admission with temp directories and fake operations, without deleting cache data.
 
 ## Notes
 
