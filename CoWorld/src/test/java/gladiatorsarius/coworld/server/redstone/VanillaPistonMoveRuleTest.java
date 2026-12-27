@@ -274,7 +274,9 @@ class VanillaPistonMoveRuleTest {
         var rule = new VanillaPistonMoveRule(tokens()::get);
         // Exercise only this rule, with the pending proposal bound to it.
         return new BorderBandIndex(DIMENSION, -64, 320,
-                new DependencyRuleRegistry(ID, PARTIAL, List.of(bands -> rule.dependencies(bands, proposal))))
+                new DependencyRuleRegistry(ID, Reach.BOUNDED, Set.of(rule.family()),
+                        Set.of(rule.family()),
+                        List.of(bands -> rule.dependencies(bands, proposal))))
                 .evaluateValidated(summary(boundary, boundary.first(), states),
                         summary(boundary, boundary.second(), states));
     }

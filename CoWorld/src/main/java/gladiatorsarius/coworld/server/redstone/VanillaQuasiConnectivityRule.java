@@ -58,6 +58,11 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * disconnected.
  */
 public final class VanillaQuasiConnectivityRule implements Rule {
+    @Override
+    public Family family() {
+        return Family.QUASI_CONNECTIVITY;
+    }
+
     private static final String AIR = "minecraft:air";
     private static final String PISTON = "minecraft:piston";
     private static final String STICKY_PISTON = "minecraft:sticky_piston";

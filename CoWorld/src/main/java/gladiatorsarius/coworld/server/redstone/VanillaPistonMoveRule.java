@@ -25,6 +25,8 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Dep
 import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Kind;
 import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Node;
 
+import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
+
 /**
  * Partial Minecraft 26.3 pistons-and-moving-blocks dependencies for one pending native proposal, plus
  * the ownership check that keeps that operation deferred while its positions join different owners.
@@ -67,6 +69,14 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Nod
  * world, changes nothing, and an empty result never proves a boundary disconnected.
  */
 public final class VanillaPistonMoveRule {
+
+    /**
+     * The family this rule supplies. It cannot sit in a registry's rule list, because it needs the resolved
+     * proposal beside the bands, so the adapter names this family as bound instead.
+     */
+    public Family family() {
+        return Family.PISTONS_MOVING_BLOCKS;
+    }
     private static final Direction[] FACES = Direction.values();
     private static final String AIR = "minecraft:air";
 

@@ -59,6 +59,11 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * establish that the boundary is disconnected.
  */
 public final class VanillaRepeaterComparatorRule implements Rule {
+    @Override
+    public Family family() {
+        return Family.REPEATERS_COMPARATORS;
+    }
+
     private final VanillaObserverRule.StateResolver resolver;
 
     public VanillaRepeaterComparatorRule(VanillaObserverRule.StateResolver resolver) {
@@ -185,6 +190,8 @@ public final class VanillaRepeaterComparatorRule implements Rule {
         return "minecraft:air".equals(token) || "minecraft:cave_air".equals(token)
                 || "minecraft:void_air".equals(token);
     }
+
+
 
     private static Direction facing(Bands bands, BlockState state, EnumProperty<Direction> property) {
         if (!state.hasProperty(property)) throw bands.unsupported();

@@ -25,6 +25,7 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
+import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Coverage;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
@@ -252,8 +253,7 @@ class ArbitrationRoundReservationsTest {
         var link = new Boundary(new Chunk(0, 0), new Chunk(1, 0));
         var crossing = new Dependency(Kind.SIGNAL, List.of(Node.block(new BorderBandIndex.Position(15, 64, 8)),
             Node.block(new BorderBandIndex.Position(16, 64, 8))));
-        var rules = new DependencyRuleRegistry(RULES, Coverage.COMPLETE,
-            List.of(bands -> linked && link.equals(bands.boundary()) ? List.of(crossing) : List.of()));
+        var rules = TestRuleSets.complete(RULES, (bands -> linked && link.equals(bands.boundary()) ? List.of(crossing) : List.of()));
         var result = new RedstoneSetGraph(new BorderBandIndex(dimension.toString(), -64, 320, rules));
         var boundaries = Stream.concat(Boundary.around(new Chunk(0, 0)).stream(),
             Boundary.around(new Chunk(1, 0)).stream()).distinct().toList();
