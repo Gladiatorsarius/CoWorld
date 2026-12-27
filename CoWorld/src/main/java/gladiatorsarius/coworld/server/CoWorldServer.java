@@ -62,6 +62,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ClaimRounds claimRounds;
 	/** How far from a member a session's player must stand to claim it, from the server config. */
 	private static int claimRadiusChunks = CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS;
+	/**
+	 * How many ticks apart a claim round is ranked. The round walks every tracked boundary and samples every
+	 * standing player, so it runs on a cadence instead of every tick; a tick that captured a band is skipped too,
+	 * because the sample would not be complete and the round could not be attested.
+	 */
+	static final int CLAIM_ROUND_INTERVAL_TICKS = 5;
 
 	@Override
 	public void onInitializeServer() {
@@ -184,6 +190,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * Whether this tick ranks a round. On the cadence and with no band still queued: a queued boundary is a join
+	 * the round has not seen, and the sample could not be attested complete.
+	 */
+	static boolean claimRoundDue(long tick, int queued) {
+		return queued == 0 && tick % CLAIM_ROUND_INTERVAL_TICKS == 0;
+	}
+
+	/**
 	 * Ranks one claim round over everything this server captured this tick. It reserves only: no offer is sent,
 	 * no phase advances and no chunk changes hands, so a server that never adopts a won offer is unaffected by
 	 * this running. The round is attested complete only when the capture queue has drained, because a boundary
@@ -193,7 +207,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var rounds = claimRounds;
 		var driver = borders;
 		var sessions = ownershipSessions;
-		if (rounds == null || driver == null || sessions == null) {
+		if (rounds == null || driver == null || sessions == null || !claimRoundDue(tick, driver.queued())) {
 			return;
 		}
 		var standing = new java.util.ArrayList<LiveClaimFacts.Standing>();
