@@ -191,7 +191,7 @@ server/
 │   ├── capture/
 │   │   ├── ResidentBorderBandCapture.java # reads one completed resident chunk's two-column band
 │   │   ├── NativePistonProposalAdapter.java # shares native proposal validation across detached and resident preflight
-│   │   └── ResidentPositionCoverage.java # no-load coverage for one operation in a verified resident level
+│   │   └── ResidentPositionCoverage.java # no-load coverage for one operation, corroborated by the updating holder
 │   └── ConsolidationCoordinator.java   # merge/split/oversize consolidation onto server
 ├── rejoin/                             # rejoin.md
 │   ├── ActiveCacheArea.java            # current-dimension cache coverage before TPS reduction
