@@ -175,6 +175,7 @@ server/
 │   ├── ConsolidationCancellationWork.java # retain exact timed-hold cancel work until ledger-accepted evidence
 │   ├── ConsolidationScopeProjection.java # exact history scope candidates for every held source owner
 │   ├── ClaimRounds.java                # one claim round sampled from the live topology, reserved through the arbiter
+│   ├── ClaimEligibility.java           # whether a won claim may still be handed over when the stop arrives
 │   ├── LiveClaimFacts.java             # the round's facts from a running server: standing players, sessions, occupancy
 │   ├── SessionReadiness.java           # whether one session holds the unit a claim needs, answered by the sync lane
 │   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
@@ -316,6 +317,7 @@ client/                                 # src/client
 
 `CoWorld/src/test/java/gladiatorsarius/coworld/server/ownership/`:
 
+- `ClaimEligibilityTest.java`: an unwon offer, an occupied member, missing facts, an untracked unit and a forgotten win all refuse.
 - `LiveClaimFactsTest.java`: candidates, occupancy and owner positions from a sampled set of standing players, with readiness delegated to its seam.
 - `ClaimRoundsTest.java`: a round over the live topology: the resolved component becomes the unit, an unresolved boundary or an uncaught-up session ranks nothing, and a reserved claim leaves the committed owner in place.
 - `ConsolidationCancellationWorkTest.java`: detached timed-hold expiry, retry identity and terminal evidence.
