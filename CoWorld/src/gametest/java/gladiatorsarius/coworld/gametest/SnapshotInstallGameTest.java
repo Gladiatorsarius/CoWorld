@@ -77,7 +77,9 @@ public final class SnapshotInstallGameTest {
 				problem.set("the chunk is not resident at the tail: " + chunk);
 				return;
 			}
-			var slot = position.above();
+			// The restore only moves a slot interior to the chunk, so the test picks one by construction rather than
+			// inheriting whatever offset the structure block landed on.
+			var slot = new BlockPos(chunk.getMinBlockX() + 8, position.getY() + 1, chunk.getMinBlockZ() + 8);
 			int localX = slot.getX() - chunk.getMinBlockX();
 			int localZ = slot.getZ() - chunk.getMinBlockZ();
 			if (localX < 1 || localX > 14 || localZ < 1 || localZ > 14) {
