@@ -5,6 +5,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.ownership.SessionReadiness;
 import java.util.Map;
 import java.util.UUID;
 import java.util.Queue;
@@ -52,7 +54,7 @@ import net.minecraft.world.level.storage.LevelResource;
  * Drives execution-file admission for accepted sessions. It sends only the manifest and its
  * verified bytes; it never boots a sub-server, transfers world or player data, or grants ownership.
  */
-public final class ServerSyncCoordinator {
+public final class ServerSyncCoordinator implements SessionReadiness {
 	private static final int PARTS_PER_TICK = 4;
 	private static final String RUNTIME_MOD_ID = "minecraft";
 
@@ -73,6 +75,7 @@ public final class ServerSyncCoordinator {
 	}
 
 	private static final class Session {
+		private UUID sessionId;
 		private volatile SyncAdmission admission;
 		private final int maxPart;
 		private final TokenBucket bucket;
@@ -101,6 +104,31 @@ public final class ServerSyncCoordinator {
 	}
 
 	/**
+	 * Whether this session has everything a claim needs: the admission is past sending, the manifest producer
+	 * is done, no read is in flight and nothing is left in the outbound queue. The unit is accepted because a
+	 * caught-up session is caught up for every unit it holds; a per-unit answer would need a delta floor per
+	 * unit, which this lane does not keep.
+	 */
+	@Override
+	public boolean caughtUp(UUID sessionId, TransferUnit unit) {
+		if (sessionId == null) {
+			return false;
+		}
+		for (var session : sessions.values()) {
+			if (!sessionId.equals(session.sessionId)) {
+				continue;
+			}
+			if (session.closed) {
+				return false;
+			}
+			var admission = session.admission;
+			return admission != null && admission.phase() == SyncAdmission.Phase.ADMITTED
+				&& session.producerDone && !session.reading.get() && session.outbound.isEmpty();
+		}
+		return false;
+	}
+
+	/**
 	 * Registers the session and does every filesystem read and identity write on the manifest
 	 * executor, so accepting a connection never blocks the server thread on disk or fsync.
 	 */
@@ -117,6 +145,7 @@ public final class ServerSyncCoordinator {
 		Session session = new Session(new TokenBucket(syncSpeedLimit, System::nanoTime),
 			syncSpeedLimit, SyncSendLedger.maxPartBytes(syncSpeedLimit));
 		session.declared = declared;
+		session.sessionId = sessionId;
 		close(sessions.put(player, session));
 		try {
 			session.manifestTask = manifestExecutor.submit(
