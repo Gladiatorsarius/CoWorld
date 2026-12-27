@@ -283,7 +283,8 @@ client/                                 # src/main
 │   ├── SubServerProcess.java           # child process, [subserver] log pump, start timeout, stop then kill
 │   ├── SubServerLauncher.java          # production launcher: the plan in the cache directory, pipes for the pump
 │   ├── SubServerTransport.java         # loopback link, launch-token handshake, framed payloads
-│   ├── SubServerLifecycle.java         # documented stages, link reader, hand-back and shutdown
+│   ├── SubServerLifecycle.java         # documented stages, link reader, frame send, hand-back and shutdown
+│   ├── ClientSubServerHost.java        # the client's one child: start, send, commit, hand back, close
 │   ├── SubServerHandoverRelay.java     # carries handover messages between the real server and this client's child
 │   └── SubServerTpsMeter.java          # own completed ticks per elapsed second
 ├── deltasync/                          # delta-sync.md
