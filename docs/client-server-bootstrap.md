@@ -43,3 +43,7 @@ On clean disconnect, stop the player's inputs, wait `disconnect_grace_ticks` (20
 ## Failure
 
 If a sub-server-only crash can be reported while the client connection survives, the real server invalidates its ownership and immediately reclaims from the latest applied state. If the entire game/connection vanishes, use the 600-tick heartbeat timeout. In-flight unapplied changes can be lost; neither a crash-free client nor uninterrupted play after a whole-process crash is guaranteed. Cache reconciliation always uses the real server's state.
+
+### Who starts the child
+
+The client does, once and only once per session: `ClientSyncBridge` reports the manifest of a revision the server accepted, and `ClientNetworkBridge` hands it to `ClientSubServerLane`, which prepares the plan from that manifest and starts the child through `ClientSubServerHost`. The plan comes from the accepted manifest, so the child runs exactly the revision the client holds. The lane installs the handover link only after the child is up; before that the relay reports that there is no child instead of writing into one that is not there. A launch failure leaves the client playing without a child.

@@ -1,0 +1,74 @@
+package gladiatorsarius.coworld.client.subserver;
+
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Objects;
+import java.util.function.Consumer;
+
+/**
+ * Starts this client's child once the server accepted the revision, and installs its link for the handover lane.
+ *
+ * <p>The plan is built from the accepted manifest, so the child runs exactly the revision the server just admitted
+ * and the client now holds. The link is installed only after the child started: a relay that held a link to a
+ * child that never came up would swallow every handover message instead of reporting that there is no child.
+ *
+ * <p>Client thread only, like the host and the lifecycle it drives.
+ */
+public final class ClientSubServerLane {
+	/** Builds the launch plan for an accepted revision. Production uses the sub-server runtime. */
+	@FunctionalInterface
+	public interface Planner {
+		SubServerRuntime.Plan plan(SyncManifest manifest, Path cacheRoot, int heapMb) throws IOException;
+	}
+
+	private final ClientSubServerHost host;
+	private final Consumer<SubServerHandoverRelay.Link> installLink;
+	private final Planner planner;
+	private final Path cacheRoot;
+	private final int heapMb;
+
+	public ClientSubServerLane(ClientSubServerHost host, Consumer<SubServerHandoverRelay.Link> installLink,
+							   Planner planner, Path cacheRoot, int heapMb) {
+		this.host = Objects.requireNonNull(host, "host");
+		this.installLink = Objects.requireNonNull(installLink, "installLink");
+		this.planner = Objects.requireNonNull(planner, "planner");
+		this.cacheRoot = Objects.requireNonNull(cacheRoot, "cacheRoot");
+		if (heapMb <= 0) {
+			throw new IllegalArgumentException("invalid child heap");
+		}
+		this.heapMb = heapMb;
+	}
+
+	/**
+	 * Prepares the plan for this accepted revision and starts the child.
+	 *
+	 * @return false when a child is already running, so this revision does not replace it
+	 */
+	public boolean start(SyncManifest manifest) throws IOException {
+		Objects.requireNonNull(manifest, "manifest");
+		var plan = planner.plan(manifest, cacheRoot, heapMb);
+		if (!host.start(plan)) {
+			return false;
+		}
+		installLink.accept(host::send);
+		return true;
+	}
+
+	/** Hands the unit back and drops the link, so a later handover message reports that no child runs. */
+	public void handBack() {
+		installLink.accept(null);
+		host.handBack();
+	}
+
+	/** Stops the child and drops the link. */
+	public void close() {
+		installLink.accept(null);
+		host.close();
+	}
+
+	public ClientSubServerHost host() {
+		return host;
+	}
+}

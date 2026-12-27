@@ -67,6 +67,8 @@ public final class ClientSyncBridge {
 	private final ExecutionFileInspection inspection = new ExecutionFileInspection();
 	private final SyncAttempt.WriteQueue writes;
 	private final Supplier<Path> caches;
+	private volatile Consumer<SyncManifest> acceptedRevision = manifest -> {
+	};
 	private final LongSupplier clock;
 	// The monitor serializes listener retirement (which can run on Netty) and attempt installation.
 	private Object pendingListener;
@@ -159,6 +161,16 @@ public final class ClientSyncBridge {
 	}
 
 	/** Binds the accepted session to the exact Fabric addon that received Accept. */
+	/** Called with the manifest of a revision the server accepted, once this client holds it. */
+	public void onAcceptedRevision(Consumer<SyncManifest> listener) {
+		this.acceptedRevision = java.util.Objects.requireNonNull(listener, "listener");
+	}
+
+	/** The cache root this client stages revisions in. */
+	public Path cacheRoot() {
+		return caches.get();
+	}
+
 	public void accept(PacketSender sender, UUID sessionId) {
 		acceptFrom(sender, sessionId);
 	}
@@ -304,6 +316,9 @@ public final class ClientSyncBridge {
 	/** Sends the single result, then records the revision the client now holds for the next join. */
 	private void accepted(Play expected, long value, SyncAdmissionResult result, SyncManifest manifest) {
 		sendCurrent(expected, value, result);
+		if (result.accepted()) {
+			acceptedRevision.accept(manifest);
+		}
 		if (result.accepted() && expected.address() != null) {
 			writes.submit(() -> record(manifest, expected.address(), expected.allowance()));
 		}

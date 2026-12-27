@@ -16,6 +16,15 @@ import gladiatorsarius.coworld.client.handshake.HelloSender;
 import gladiatorsarius.coworld.client.handshake.SimulationDistanceSender;
 import gladiatorsarius.coworld.client.sync.ClientSyncBridge;
 import gladiatorsarius.coworld.client.subserver.SubServerHandoverRelay;
+import java.io.IOException;
+import gladiatorsarius.coworld.common.sync.SyncFailure;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
+import gladiatorsarius.coworld.client.subserver.SubServerTransport;
+import gladiatorsarius.coworld.client.subserver.SubServerRuntime;
+import gladiatorsarius.coworld.client.subserver.SubServerProcess;
+import gladiatorsarius.coworld.client.subserver.SubServerLauncher;
+import gladiatorsarius.coworld.client.subserver.ClientSubServerLane;
+import gladiatorsarius.coworld.client.subserver.ClientSubServerHost;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
@@ -37,6 +46,9 @@ public final class ClientNetworkBridge {
 		},
 		payload -> Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(payload)));
 	private final SimulationDistanceSender distanceUpdates = new SimulationDistanceSender();
+	/** The child lane, built once this client first accepts a revision and the cache root is known. */
+	private volatile ClientSubServerLane subServers;
+	private volatile int childHeapMb = CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB;
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
@@ -56,6 +68,7 @@ public final class ClientNetworkBridge {
 		if (SnapshotAdapter.load().isEmpty()) {
 			settings = new ClientSettings(false, 0, simulationDistance, CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB);
 		}
+		childHeapMb = settings.subserverMaxHeapMb();
 		ClientSyncBridge.JoinOutcome outcome = syncBridge.join(listener, sender, client,
 			settings.diskAllowance(), address);
 		if (outcome != ClientSyncBridge.JoinOutcome.BOUND) {
@@ -77,7 +90,59 @@ public final class ClientNetworkBridge {
 		this.childLink = link;
 	}
 
+	/**
+	 * Starts this client's child for the revision the server just accepted. The plan comes from the accepted
+	 * manifest, so the child runs exactly what this client holds; a failure here leaves the client playing
+	 * without a child rather than taking the session down.
+	 */
+	private void startChild(SyncManifest manifest) {
+		try {
+			var lane = subServers;
+			if (lane == null) {
+				var runtime = new SubServerRuntime();
+				var host = new ClientSubServerHost(
+					plan -> new SubServerProcess(plan, SubServerLauncher.INSTANCE,
+						line -> CoWorldLog.debug("[subserver] {}", line),
+						new SubServerProcess.Limits(30_000, 5_000), ClientNetworkBridge::await),
+					SubServerTransport::connect,
+					line -> CoWorldLog.debug("[subserver] {}", line), 5_000);
+				lane = new ClientSubServerLane(host, this::childLink,
+					(accepted, cacheRoot, heap) -> {
+						try {
+							return runtime.prepare(cacheRoot, accepted, heap, () -> false);
+						} catch (SyncFailure failure) {
+							throw new IOException(failure.getMessage(), failure);
+						}
+					},
+					syncBridge.cacheRoot(), childHeapMb);
+				subServers = lane;
+			}
+			lane.start(manifest);
+		} catch (IOException | RuntimeException exception) {
+			CoWorldLog.warn("[subserver] child launch failed reason={}", exception.getMessage());
+		}
+	}
+
+	/** Bounded wait for the child's start and stop, so a stuck child cannot hang the client thread. */
+	private static boolean await(java.util.function.BooleanSupplier condition, long timeoutMillis) {
+		long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
+		while (System.nanoTime() < deadline) {
+			if (condition.getAsBoolean()) {
+				return true;
+			}
+			try {
+				Thread.sleep(10);
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				return condition.getAsBoolean();
+			}
+		}
+		return condition.getAsBoolean();
+	}
+
 	public void register() {
+		syncBridge.onAcceptedRevision(manifest ->
+			Minecraft.getInstance().execute(() -> startChild(manifest)));
 		ClientPlayConnectionEvents.JOIN.register((listener, sender, client) -> {
 			String address = serverAddress(client);
 			try {

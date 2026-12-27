@@ -1,0 +1,154 @@
+package gladiatorsarius.coworld.client.subserver;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import gladiatorsarius.coworld.common.protocol.SubServerLink;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ClientSubServerLaneTest {
+	private static final byte[] TOKEN = new byte[SubServerLink.TOKEN_BYTES];
+
+	static {
+		java.util.Arrays.fill(TOKEN, (byte) 5);
+	}
+
+	@TempDir
+	Path temp;
+
+	private final List<String> log = new CopyOnWriteArrayList<>();
+	private final ByteArrayOutputStream outbound = new ByteArrayOutputStream();
+	private final AtomicReference<SubServerHandoverRelay.Link> installed = new AtomicReference<>();
+	private final AtomicInteger installs = new AtomicInteger();
+
+	@Test
+	void startsTheChildForTheAcceptedRevisionAndInstallsItsLink() throws IOException {
+		ClientSubServerLane lane = lane();
+
+		assertTrue(lane.start(manifest()));
+
+		awaitStage(lane.host(), SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+		assertNotNull(installed.get(), "the link must be installed once the child is up");
+		installed.get().send(new byte[]{4, 5, 6});
+		byte[] written = outbound.toByteArray();
+		assertArrayEquals(new byte[]{4, 5, 6},
+			java.util.Arrays.copyOfRange(written, written.length - 3, written.length));
+		lane.close();
+	}
+
+	@Test
+	void aSecondAcceptedRevisionDoesNotReplaceARunningChild() throws IOException {
+		ClientSubServerLane lane = lane();
+		lane.start(manifest());
+		awaitStage(lane.host(), SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+		int installsAfterFirst = installs.get();
+
+		assertFalse(lane.start(manifest()));
+
+		assertEquals(installsAfterFirst, installs.get(), "a refused start must not reinstall the link");
+		lane.close();
+	}
+
+	@Test
+	void handingBackDropsTheLinkBeforeStoppingTheChild() throws IOException {
+		ClientSubServerLane lane = lane();
+		lane.start(manifest());
+		awaitStage(lane.host(), SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+
+		lane.handBack();
+
+		assertNull(installed.get(), "a hand-back must leave no link behind");
+		assertEquals(SubServerLifecycle.Stage.CLOSED, lane.host().stage().orElseThrow());
+	}
+
+	@Test
+	void closingDropsTheLinkAndStopsTheChild() throws IOException {
+		ClientSubServerLane lane = lane();
+		lane.start(manifest());
+
+		lane.close();
+
+		assertNull(installed.get());
+		assertFalse(lane.host().running());
+	}
+
+	private ClientSubServerLane lane() {
+		AtomicReference<FakeChild> child = new AtomicReference<>(FakeChild.announcing(1));
+		ClientSubServerHost host = new ClientSubServerHost(
+			plan -> new SubServerProcess(plan, (command, directory) -> child.get(), log::add,
+				new SubServerProcess.Limits(2_000, 20), (condition, timeoutMillis) -> {
+					long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
+					while (System.nanoTime() < deadline) {
+						if (condition.getAsBoolean()) {
+							return true;
+						}
+						Thread.onSpinWait();
+					}
+					return condition.getAsBoolean();
+				}),
+			(port, token, timeout) -> SubServerTransport.over(openLink(), outbound, token),
+			log::add, 1_000);
+		return new ClientSubServerLane(host, link -> {
+			installs.incrementAndGet();
+			installed.set(link);
+		}, (manifest, cacheRoot, heapMb) -> plan(), temp, 512);
+	}
+
+	private static InputStream openLink() {
+		byte[] accept = SubServerTransport.acceptBytes();
+		return new InputStream() {
+			private int index;
+
+			@Override
+			public int read() {
+				if (index < accept.length) {
+					return accept[index++] & 0xFF;
+				}
+				java.util.concurrent.locks.LockSupport.park();
+				return -1;
+			}
+		};
+	}
+
+	private static SyncManifest manifest() throws IOException {
+		try {
+			byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(TOKEN);
+			return new SyncManifest(java.util.UUID.randomUUID(), java.util.UUID.randomUUID(),
+				java.util.UUID.randomUUID(), "0.117.0-alpha", "26.3", 1, 1,
+				gladiatorsarius.coworld.common.protocol.ProtocolVersion.V1_SCHEMA_ID,
+				gladiatorsarius.coworld.common.protocol.ProtocolVersion.V1_SCHEMA_VERSION,
+				new gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact("server.jar", 7, digest),
+				List.of());
+		} catch (java.security.NoSuchAlgorithmException exception) {
+			throw new IOException(exception);
+		}
+	}
+
+	private SubServerRuntime.Plan plan() {
+		return new SubServerRuntime.Plan(temp, List.of("java", "Main"), temp.resolve("token"), TOKEN, temp,
+			() -> { });
+	}
+
+	private static void awaitStage(ClientSubServerHost host, SubServerLifecycle.Stage expected) {
+		long deadline = System.nanoTime() + 5_000_000_000L;
+		while (System.nanoTime() < deadline && host.stage().orElse(null) != expected) {
+			Thread.onSpinWait();
+		}
+		assertEquals(expected, host.stage().orElse(null));
+	}
+}

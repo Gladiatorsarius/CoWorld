@@ -140,3 +140,4 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `failure report could not be sent reason={}` | A failure report could not reach the client; the child still stops. |
 | `CoWorldServer` | `[subserver]` | `cannot serve its client reason={}` | Fatal child start failure; the process exits. |
 | `CoWorldServer` | `[ownership]` | `claim round tick={} seeds={} offers={} complete={}` | One claim round was ranked over the tracked topology: how many seeds it sampled, how many offers it reserved, and whether the capture queue had drained so the sample could be attested complete. |
+| `ClientNetworkBridge` | `[subserver]` | `child launch failed reason={}` | The client could not prepare or start its child for an accepted revision; the client keeps playing without one. |
