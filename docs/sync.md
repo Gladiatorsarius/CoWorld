@@ -107,7 +107,15 @@ The classification is curated, in `CoWorld/src/main/resources/coworld-modstate.j
 
 `sha256` pins one exact file: it is the SHA-256 of the file in `mods/`, so any update to that mod stops matching and the mod becomes unknown again. `file_prefix` matches by file name and exists only for this mod's own jar, whose hash changes with every build; nothing else may use it. `behaviors` maps a behavior name to one of the classifier's policies (`TRANSFERABLE_SIMULATION`, `AUTHORITATIVE_ORDERED_INPUTS_RESULTS`, `AUTHORITATIVE_PARTITION_TRANSFER`, `HOST_ONLY_SERVICE`), and an entry must declare at least one.
 
-The rule is fail-closed: a file with no entry is unknown behavior, unknown behavior is declined, and a declined classification vetoes the child launch. So a server can only launch a child once every file in its `mods/` root has an entry, including this mod's own jar. The shipped table is empty, which vetoes every launch by design.
+The rule is fail-closed: a file with no entry is unknown behavior, unknown behavior is declined, and a declined classification vetoes the child launch. So a server can only launch a child once every file in its `mods/` root has an entry, including this mod's own jar. The shipped table carries that one entry, so a server whose `mods/` root holds only this mod can launch a child, and any other file in that root vetoes it.
+
+The table ships with one entry, this mod's own jar, and nothing else:
+
+```json
+{"mods": [{"file_prefix": "coworld-", "behaviors": {"chunk-simulation": "TRANSFERABLE_SIMULATION", "loopback-link": "HOST_ONLY_SERVICE"}}]}
+```
+
+How that entry was checked: `chunk-simulation` is the chunk simulation this mod offloads, and a child runs the same mod in the sub-server role, so it stays transferable simulation. `loopback-link` is the child's own link listener, which is a `ServerSocket` bound to an ephemeral port on the loopback address in `SubServerAgent`, and the server entry point returns into the sub-server role before it builds any session, sync or ownership state, so nothing world-global is duplicated by a child. No third-party mod is certified yet, including Fabric API: certifying it needs a per-module reading of the modules that hold or mutate simulation state (at minimum the data-attachment, item, content-registry, entity-event and block modules) and a test that the snapshot's `mod_data` root actually carries what those modules attach across a handover, which is a test rather than a reading. Until then a server running Fabric API in `mods/` cannot launch a child, and that is the table working as intended rather than a bug.
 
 To add an entry: read the mod, write down the behaviors it has and the policy each one needs, take the file's SHA-256, and add one object to the array. Do not add an entry for a mod nobody has read: the entry is a claim that offloading that mod's behavior is safe, and a wrong entry permits something nobody checked. A malformed table (unknown policy, an entry with no behaviors, both pin kinds, a duplicate pin) is refused at startup rather than guessed at, and a server whose table or mods root cannot be read reports no evidence, which also vetoes the launch.
 

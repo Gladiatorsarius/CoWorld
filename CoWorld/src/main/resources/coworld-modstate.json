@@ -1,3 +1,11 @@
 {
-  "mods": []
+  "mods": [
+    {
+      "file_prefix": "coworld-",
+      "behaviors": {
+        "chunk-simulation": "TRANSFERABLE_SIMULATION",
+        "loopback-link": "HOST_ONLY_SERVICE"
+      }
+    }
+  ]
 }
