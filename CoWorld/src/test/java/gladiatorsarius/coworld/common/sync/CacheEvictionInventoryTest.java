@@ -22,10 +22,11 @@ class CacheEvictionInventoryTest {
 	@TempDir Path temp;
 
 	@Test
-	void findsOnlyWholeWorldDirectoriesAtTheTwoCacheLevels() throws IOException {
+	void findsOnlyWholeWorldDirectoriesAtTheTwoCacheLevels() throws IOException, SyncFailure {
 		Path root = Files.createDirectory(temp.toRealPath().resolve("cache"));
+		var allowance = new SyncAllowance(512);
 		var index = new CacheUseIndex(root);
-		index.initialize();
+		index.initialize(allowance);
 		Path world = Files.createDirectories(index.directory(FIRST));
 		Files.createDirectories(world.resolve("revisions").resolve(SECOND.worldId().toString()));
 		Files.createDirectories(world.resolve("staging"));
@@ -95,15 +96,16 @@ class CacheEvictionInventoryTest {
 	}
 
 	@Test
-	void evictionOrderRanksOnlyInventoriedWorldsAndStillExcludesPins() throws IOException {
+	void evictionOrderRanksOnlyInventoriedWorldsAndStillExcludesPins() throws IOException, SyncFailure {
 		Path root = Files.createDirectory(temp.toRealPath().resolve("cache"));
+		var allowance = new SyncAllowance(512);
 		var index = new CacheUseIndex(root);
-		index.initialize();
+		index.initialize(allowance);
 		Files.createDirectories(index.directory(FIRST));
 		Files.createDirectories(index.directory(SECOND));
 		var historical = new SyncIdentity(SECOND.worldId(), SECOND.worldId());
-		index.recordUse(historical);
-		index.recordUse(FIRST);
+		index.recordUse(historical, allowance);
+		index.recordUse(FIRST, allowance);
 		var pins = new CachePins();
 		var order = new CacheEvictionOrder(index, pins);
 		var inventory = CacheEvictionInventory.read(root);
