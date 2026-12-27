@@ -220,6 +220,7 @@ server/
 │   ├── TopologyChangeDecision.java     # read-only consolidation classification for one proposed boundary
 │   ├── ConsolidationSourcePlanner.java # groups consolidation members by committed source role
 │   ├── capture/
+│   │   ├── BandChangeTrigger.java      # marks a boundary dirty when a cell inside one of its bands changed
 │   │   ├── BorderBandCaptureDriver.java # captures dirty border bands at the completed tick tail within a per-tick budget
 │   │   ├── ResidentBorderBandCapture.java # reads one completed resident chunk's two-column band and its facts
 │   │   ├── BandFactCanary.java        # startup pin of the certified predicate and accessor set against the running artifact

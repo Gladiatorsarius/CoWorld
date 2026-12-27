@@ -23,6 +23,7 @@ import gladiatorsarius.coworld.server.handshake.Rejection;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
+import gladiatorsarius.coworld.server.redstone.capture.BandChangeTrigger;
 import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
@@ -54,8 +55,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			BandFactCanary.verify();
 			RedstoneRuleGate.start(server);
 			borders = borderCapture();
+			if (borders != null) BandChangeTrigger.install(borders);
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			BandChangeTrigger.clear();
 			borders = null;
 			RedstoneRuleGate.stop();
 		});
