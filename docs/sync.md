@@ -107,7 +107,7 @@ The classification is curated, in `CoWorld/src/main/resources/coworld-modstate.j
 
 `sha256` pins one exact file: it is the SHA-256 of the file in `mods/`, so any update to that mod stops matching and the mod becomes unknown again. `file_prefix` matches by file name and exists only for this mod's own jar, whose hash changes with every build; nothing else may use it. `behaviors` maps a behavior name to one of the classifier's policies (`TRANSFERABLE_SIMULATION`, `AUTHORITATIVE_ORDERED_INPUTS_RESULTS`, `AUTHORITATIVE_PARTITION_TRANSFER`, `HOST_ONLY_SERVICE`), and an entry must declare at least one.
 
-The rule is fail-closed: a file with no entry is unknown behavior, unknown behavior is declined, and a declined classification vetoes the child launch. So a server can only launch a child once every file in its `mods/` root has an entry, including this mod's own jar. The shipped table is empty, which vetoes every launch by design.
+The rule is fail-closed: a file with no entry is unknown behavior, unknown behavior is declined, and a declined classification vetoes the child launch. So a server can only launch a child once every file in its `mods/` root has an entry, including this mod's own jar. The shipped table carries that one entry, so a server whose `mods/` root holds only this mod can launch a child, and any other file in that root vetoes it.
 
 The table ships with one entry, this mod's own jar, and nothing else:
 
