@@ -1,0 +1,508 @@
+package gladiatorsarius.coworld.common.protocol;
+
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+
+import java.nio.charset.CharacterCodingException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Ownership-handover messages for one transfer unit, as designed in docs/handover.md.
+ * Every payload carries exactly one step of one attempt: the offer, the destination's readiness, the
+ * coordinator's stop request, the source's final marker, the destination's installation confirmation,
+ * the committed owner generation, and abort with its confirmation. They only describe an attempt.
+ * They do not reserve chunks, authenticate a sender, stop or resume simulation, install state, grant
+ * authority or decide commit versus abort; the real server's ownership ledger does that, and the
+ * transport binds each payload to an authenticated session.
+ *
+ * <p>A simulation role is either the real server or one accepted sub-server session, so the same
+ * messages serve both endpoints. A local role is handled in process instead of being sent to itself;
+ * that role collapse changes no field and no step.
+ *
+ * <p>Encodings are canonical and fail closed: chunk members travel sorted by chunk X and then Z, and
+ * a payload that is not in that order, repeats a member, exceeds the wire bounds or leaves trailing
+ * bytes is refused as a whole. Every message is bound to one attempt ID and never to a chunk
+ * version, tick or generation that the receiver is expected to infer.
+ */
+public final class HandoverPackets {
+	/**
+	 * Wire bound on one unit's member count. A unit is one chunk or one connected redstone set, whose
+	 * own eligibility cap is far smaller; this only stops an unbounded decode.
+	 */
+	public static final int MAX_UNIT_CHUNKS = 1024;
+	/** Wire bound on an encoded dimension identifier. */
+	public static final int MAX_DIMENSION_BYTES = 256;
+
+	private static final Comparator<ChunkPos> CHUNK_ORDER =
+		Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z);
+
+	private HandoverPackets() {
+	}
+
+	/** One simulation role: the real server when the session ID is {@code null}, else one accepted session. */
+	public record OwnerRef(UUID sessionId) {
+		public static final OwnerRef REAL_SERVER = new OwnerRef(null);
+	}
+
+	/** One member's completed-tick and chunk-version frontier. */
+	public record Frontier(long completedTick, long version) {
+		public Frontier {
+			if (completedTick < 0 || version < 0) throw new IllegalArgumentException("negative chunk frontier");
+		}
+	}
+
+	/** Every member's frontier. A unit can hold distinct histories, so this is not one shared tick. */
+	public record Boundary(Map<ChunkPos, Frontier> chunks) {
+		public Boundary {
+			if (chunks == null) throw new IllegalArgumentException("boundary chunks are required");
+			chunks = Map.copyOf(chunks);
+		}
+	}
+
+	/**
+	 * The source's actual stop: the last completed tick it had when it received the stop, the frontier
+	 * it stopped at, and the state ID that correlates the exact marker with the verified installed state.
+	 */
+	public record FinalState(Map<ChunkPos, Long> lastCompletedTicksAtStop, Boundary boundary, UUID stateId) {
+		public FinalState {
+			if (lastCompletedTicksAtStop == null || boundary == null || stateId == null) {
+				throw new IllegalArgumentException("incomplete final state");
+			}
+			lastCompletedTicksAtStop = Map.copyOf(lastCompletedTicksAtStop);
+			if (!boundary.chunks().keySet().equals(lastCompletedTicksAtStop.keySet())) {
+				throw new IllegalArgumentException("final state members disagree");
+			}
+			for (Long tick : lastCompletedTicksAtStop.values()) {
+				if (tick < 0) throw new IllegalArgumentException("negative stop tick");
+			}
+		}
+	}
+
+	/** Coordinator to both roles: reserve this unit and prepare it, with the source generations to verify. */
+	public record Offer(long attemptId, TransferUnit unit, OwnerRef source, OwnerRef destination,
+						Map<ChunkPos, Long> sourceGenerations) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_offer");
+		public static final Type<Offer> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, Offer> CODEC = StreamCodec.of(Offer::encode, Offer::decode);
+
+		public Offer {
+			if (attemptId <= 0) throw new IllegalArgumentException("non-positive handover attempt");
+			if (unit == null || source == null || destination == null || sourceGenerations == null) {
+				throw new IllegalArgumentException("incomplete handover offer");
+			}
+			if (source.equals(destination)) throw new IllegalArgumentException("handover roles must differ");
+			sourceGenerations = Map.copyOf(sourceGenerations);
+			if (!unit.chunks().equals(sourceGenerations.keySet())) {
+				throw new IllegalArgumentException("offer generations do not cover the unit");
+			}
+			for (Long generation : sourceGenerations.values()) {
+				if (generation < 0) throw new IllegalArgumentException("negative source generation");
+			}
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, Offer value) {
+			buf.writeLong(value.attemptId);
+			writeUnit(buf, value.unit);
+			writeOwner(buf, value.source);
+			writeOwner(buf, value.destination);
+			writeGenerations(buf, value.unit, value.sourceGenerations);
+		}
+
+		private static Offer decode(FriendlyByteBuf buf) {
+			try {
+				long attemptId = buf.readLong();
+				TransferUnit unit = readUnit(buf);
+				OwnerRef source = readOwner(buf);
+				OwnerRef destination = readOwner(buf);
+				Map<ChunkPos, Long> generations = readGenerations(buf, unit);
+				requireFullyRead(buf, "handover offer");
+				return new Offer(attemptId, unit, source, destination, generations);
+			} catch (CharacterCodingException exception) {
+				throw new IllegalArgumentException("invalid handover offer encoding", exception);
+			}
+		}
+	}
+
+	/** Destination to coordinator: this exact boundary is installed. Preparation, not an ownership change. */
+	public record Ready(long attemptId, Boundary installed) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_ready");
+		public static final Type<Ready> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, Ready> CODEC = StreamCodec.of(Ready::encode, Ready::decode);
+
+		public Ready {
+			if (attemptId <= 0 || installed == null) throw new IllegalArgumentException("invalid handover readiness");
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, Ready value) {
+			buf.writeLong(value.attemptId);
+			writeBoundary(buf, value.installed);
+		}
+
+		private static Ready decode(FriendlyByteBuf buf) {
+			try {
+				long attemptId = buf.readLong();
+				Boundary installed = readBoundary(buf);
+				requireFullyRead(buf, "handover readiness");
+				return new Ready(attemptId, installed);
+			} catch (CharacterCodingException exception) {
+				throw new IllegalArgumentException("invalid handover readiness encoding", exception);
+			}
+		}
+	}
+
+	/** Coordinator to source: stop authoritative ticking for this exact attempt and unit. */
+	public record Stop(long attemptId, TransferUnit unit) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_stop");
+		public static final Type<Stop> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, Stop> CODEC = StreamCodec.of(Stop::encode, Stop::decode);
+
+		public Stop {
+			if (attemptId <= 0 || unit == null) throw new IllegalArgumentException("invalid handover stop");
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, Stop value) {
+			buf.writeLong(value.attemptId);
+			writeUnit(buf, value.unit);
+		}
+
+		private static Stop decode(FriendlyByteBuf buf) {
+			try {
+				long attemptId = buf.readLong();
+				TransferUnit unit = readUnit(buf);
+				requireFullyRead(buf, "handover stop");
+				return new Stop(attemptId, unit);
+			} catch (CharacterCodingException exception) {
+				throw new IllegalArgumentException("invalid handover stop encoding", exception);
+			}
+		}
+	}
+
+	/** Source to coordinator, relayed to the destination: the exact state the source stopped at. */
+	public record FinalMarker(long attemptId, FinalState state) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_final");
+		public static final Type<FinalMarker> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, FinalMarker> CODEC =
+			StreamCodec.of(FinalMarker::encode, FinalMarker::decode);
+
+		public FinalMarker {
+			if (attemptId <= 0 || state == null) throw new IllegalArgumentException("invalid handover final marker");
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, FinalMarker value) {
+			buf.writeLong(value.attemptId);
+			writeFinalState(buf, value.state);
+		}
+
+		private static FinalMarker decode(FriendlyByteBuf buf) {
+			try {
+				long attemptId = buf.readLong();
+				FinalState state = readFinalState(buf);
+				requireFullyRead(buf, "handover final marker");
+				return new FinalMarker(attemptId, state);
+			} catch (CharacterCodingException exception) {
+				throw new IllegalArgumentException("invalid handover final marker encoding", exception);
+			}
+		}
+	}
+
+	/** Destination to coordinator: the final state is installed. It must match the marker exactly. */
+	public record Installed(long attemptId, FinalState state) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_installed");
+		public static final Type<Installed> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, Installed> CODEC =
+			StreamCodec.of(Installed::encode, Installed::decode);
+
+		public Installed {
+			if (attemptId <= 0 || state == null) throw new IllegalArgumentException("invalid handover installation");
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, Installed value) {
+			buf.writeLong(value.attemptId);
+			writeFinalState(buf, value.state);
+		}
+
+		private static Installed decode(FriendlyByteBuf buf) {
+			try {
+				long attemptId = buf.readLong();
+				FinalState state = readFinalState(buf);
+				requireFullyRead(buf, "handover installation");
+				return new Installed(attemptId, state);
+			} catch (CharacterCodingException exception) {
+				throw new IllegalArgumentException("invalid handover installation encoding", exception);
+			}
+		}
+	}
+
+	/** Coordinator to both roles: the committed owner generation, and the revocation of the old one. */
+	public record Commit(long attemptId, OwnerRef owner, long generation) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_commit");
+		public static final Type<Commit> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, Commit> CODEC = StreamCodec.of(Commit::encode, Commit::decode);
+
+		public Commit {
+			if (attemptId <= 0 || owner == null || generation <= 0) {
+				throw new IllegalArgumentException("invalid handover commit");
+			}
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, Commit value) {
+			buf.writeLong(value.attemptId);
+			writeOwner(buf, value.owner);
+			buf.writeLong(value.generation);
+		}
+
+		private static Commit decode(FriendlyByteBuf buf) {
+			long attemptId = buf.readLong();
+			OwnerRef owner = readOwner(buf);
+			long generation = buf.readLong();
+			requireFullyRead(buf, "handover commit");
+			return new Commit(attemptId, owner, generation);
+		}
+	}
+
+	/**
+	 * Coordinator to both roles: retire this attempt. With {@code cancelStop} the old owner must fence a
+	 * pending stop or resume from the exact stopped state it reports, which is present when it stopped.
+	 */
+	public record Abort(long attemptId, boolean cancelStop, FinalState stopped) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_abort");
+		public static final Type<Abort> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, Abort> CODEC = StreamCodec.of(Abort::encode, Abort::decode);
+
+		public Abort {
+			if (attemptId <= 0) throw new IllegalArgumentException("invalid handover abort");
+			if (!cancelStop && stopped != null) throw new IllegalArgumentException("abort without a stop cannot resume");
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, Abort value) {
+			buf.writeLong(value.attemptId);
+			buf.writeBoolean(value.cancelStop);
+			buf.writeBoolean(value.stopped != null);
+			if (value.stopped != null) writeFinalState(buf, value.stopped);
+		}
+
+		private static Abort decode(FriendlyByteBuf buf) {
+			try {
+				long attemptId = buf.readLong();
+				boolean cancelStop = buf.readBoolean();
+				boolean stoppedPresence = buf.readBoolean();
+				FinalState stopped = stoppedPresence ? readFinalState(buf) : null;
+				requireFullyRead(buf, "handover abort");
+				return new Abort(attemptId, cancelStop, stopped);
+			} catch (CharacterCodingException exception) {
+				throw new IllegalArgumentException("invalid handover abort encoding", exception);
+			}
+		}
+	}
+
+	/** Source to coordinator: this exact attempt's stop is fenced and, if stopped, resumed. */
+	public record AbortApplied(long attemptId) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_abort_applied");
+		public static final Type<AbortApplied> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, AbortApplied> CODEC =
+			StreamCodec.of(AbortApplied::encode, AbortApplied::decode);
+
+		public AbortApplied {
+			if (attemptId <= 0) throw new IllegalArgumentException("invalid handover abort confirmation");
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, AbortApplied value) {
+			buf.writeLong(value.attemptId);
+		}
+
+		private static AbortApplied decode(FriendlyByteBuf buf) {
+			long attemptId = buf.readLong();
+			requireFullyRead(buf, "handover abort confirmation");
+			return new AbortApplied(attemptId);
+		}
+	}
+
+	private static void writeOwner(FriendlyByteBuf buf, OwnerRef owner) {
+		UUID sessionId = owner.sessionId();
+		buf.writeBoolean(sessionId != null);
+		if (sessionId != null) buf.writeUUID(sessionId);
+	}
+
+	private static OwnerRef readOwner(FriendlyByteBuf buf) {
+		return buf.readBoolean() ? new OwnerRef(buf.readUUID()) : OwnerRef.REAL_SERVER;
+	}
+
+	private static void writeDimension(FriendlyByteBuf buf, Identifier dimension) {
+		CoWorldPackets.writeIntLengthUtf(buf, dimension.toString(), MAX_DIMENSION_BYTES);
+	}
+
+	private static Identifier readDimension(FriendlyByteBuf buf) throws CharacterCodingException {
+		String value = CoWorldPackets.readIntLengthUtf(buf, MAX_DIMENSION_BYTES);
+		try {
+			return Identifier.parse(value);
+		} catch (RuntimeException exception) {
+			throw new IllegalArgumentException("invalid dimension identifier", exception);
+		}
+	}
+
+	private static List<ChunkPos> ordered(Set<ChunkPos> chunks) {
+		List<ChunkPos> ordered = new ArrayList<>(chunks);
+		ordered.sort(CHUNK_ORDER);
+		return ordered;
+	}
+
+	private static void writeUnit(FriendlyByteBuf buf, TransferUnit unit) {
+		writeDimension(buf, unit.dimension());
+		List<ChunkPos> chunks = ordered(unit.chunks());
+		writeCount(buf, chunks.size(), "transfer unit");
+		for (ChunkPos chunk : chunks) {
+			buf.writeInt(chunk.x());
+			buf.writeInt(chunk.z());
+		}
+	}
+
+	private static TransferUnit readUnit(FriendlyByteBuf buf) throws CharacterCodingException {
+		Identifier dimension = readDimension(buf);
+		int count = readCount(buf, "transfer unit");
+		Set<ChunkPos> chunks = new HashSet<>();
+		int previousX = 0;
+		int previousZ = 0;
+		for (int index = 0; index < count; index++) {
+			int x = buf.readInt();
+			int z = buf.readInt();
+			if (index > 0 && !isCanonicalOrder(previousX, previousZ, x, z)) {
+				throw new IllegalArgumentException("transfer unit chunks are not canonical");
+			}
+			chunks.add(new ChunkPos(x, z));
+			previousX = x;
+			previousZ = z;
+		}
+		return new TransferUnit(dimension, chunks);
+	}
+
+	private static void writeGenerations(FriendlyByteBuf buf, TransferUnit unit, Map<ChunkPos, Long> generations) {
+		for (ChunkPos chunk : ordered(unit.chunks())) {
+			buf.writeLong(generations.get(chunk));
+		}
+	}
+
+	private static Map<ChunkPos, Long> readGenerations(FriendlyByteBuf buf, TransferUnit unit) {
+		Map<ChunkPos, Long> generations = new LinkedHashMap<>();
+		for (ChunkPos chunk : ordered(unit.chunks())) {
+			generations.put(chunk, buf.readLong());
+		}
+		return generations;
+	}
+
+	private static void writeBoundary(FriendlyByteBuf buf, Boundary boundary) {
+		List<ChunkPos> chunks = ordered(boundary.chunks().keySet());
+		writeCount(buf, chunks.size(), "boundary");
+		for (ChunkPos chunk : chunks) {
+			Frontier frontier = boundary.chunks().get(chunk);
+			buf.writeInt(chunk.x());
+			buf.writeInt(chunk.z());
+			buf.writeLong(frontier.completedTick());
+			buf.writeLong(frontier.version());
+		}
+	}
+
+	private static Boundary readBoundary(FriendlyByteBuf buf) throws CharacterCodingException {
+		int count = readCount(buf, "boundary");
+		Map<ChunkPos, Frontier> chunks = new LinkedHashMap<>();
+		int previousX = 0;
+		int previousZ = 0;
+		for (int index = 0; index < count; index++) {
+			int x = buf.readInt();
+			int z = buf.readInt();
+			if (index > 0 && !isCanonicalOrder(previousX, previousZ, x, z)) {
+				throw new IllegalArgumentException("boundary chunks are not canonical");
+			}
+			chunks.put(new ChunkPos(x, z), new Frontier(buf.readLong(), buf.readLong()));
+			previousX = x;
+			previousZ = z;
+		}
+		return new Boundary(chunks);
+	}
+
+	private static void writeFinalState(FriendlyByteBuf buf, FinalState state) {
+		writeBoundary(buf, state.boundary());
+		for (ChunkPos chunk : ordered(state.boundary().chunks().keySet())) {
+			buf.writeLong(state.lastCompletedTicksAtStop().get(chunk));
+		}
+		buf.writeUUID(state.stateId());
+	}
+
+	private static FinalState readFinalState(FriendlyByteBuf buf) throws CharacterCodingException {
+		Boundary boundary = readBoundary(buf);
+		Map<ChunkPos, Long> lastCompletedTicksAtStop = new LinkedHashMap<>();
+		for (ChunkPos chunk : ordered(boundary.chunks().keySet())) {
+			lastCompletedTicksAtStop.put(chunk, buf.readLong());
+		}
+		return new FinalState(lastCompletedTicksAtStop, boundary, buf.readUUID());
+	}
+
+	private static void writeCount(FriendlyByteBuf buf, int count, String part) {
+		if (count > MAX_UNIT_CHUNKS) throw new IllegalArgumentException("too many " + part + " members");
+		buf.writeInt(count);
+	}
+
+	private static int readCount(FriendlyByteBuf buf, String part) {
+		int count = buf.readInt();
+		if (count < 0 || count > MAX_UNIT_CHUNKS) throw new IllegalArgumentException("invalid " + part + " size");
+		return count;
+	}
+
+	private static boolean isCanonicalOrder(int previousX, int previousZ, int x, int z) {
+		return x > previousX || (x == previousX && z > previousZ);
+	}
+
+	private static void requireFullyRead(FriendlyByteBuf buf, String message) {
+		if (buf.isReadable()) throw new IllegalArgumentException("trailing " + message + " bytes");
+	}
+}

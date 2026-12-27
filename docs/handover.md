@@ -36,6 +36,48 @@ The offer timeout starts when the real server creates the attempt and sends its 
 
 Source and destination name simulation roles, not necessarily remote machines. When the real server is source, its local simulation supplies the snapshot/final marker and stops at M; the remote destination still confirms installation before commitment. When it is destination, it installs the source state locally and records readiness/final installation itself before committing and starting M+1. Between two sub-servers, it relays both sides. Local calls replace self-addressed packets, not readiness, stop, generation checks or the serialized commit/abort decision. A chunk already owned by the intended destination needs no ownership transfer.
 
+## Messages
+
+Eight payloads carry one attempt: `coworld:handover_offer` (attempt ID, unit, both roles, per-member
+source generations), `coworld:handover_ready` (attempt ID, installed boundary), `coworld:handover_stop`
+(attempt ID, unit), `coworld:handover_final` (attempt ID, the last completed tick per member at the
+stop, the stopped boundary, the state ID), `coworld:handover_installed` (the same final state),
+`coworld:handover_commit` (attempt ID, new owner, new generation), `coworld:handover_abort` (attempt
+ID, whether a stop must be cancelled, the stopped state to resume from when known) and
+`coworld:handover_abort_applied` (attempt ID).
+
+The real server sends the offer to both roles, the destination answers with readiness, readiness is
+answered with the stop, the source's final marker is relayed to the destination, the destination
+confirms installation, and the commit goes to both roles. Abort goes to both roles; only the source
+confirms it. `coworld:handover_final` is the only payload that travels in both directions.
+
+Every payload names its attempt, and none asks a receiver to infer M, a generation or a version from
+arrival time. A unit travels as its dimension and its members sorted by chunk X and then Z; a boundary
+travels per member in that same order as completed tick and version. A payload that is not canonical,
+repeats a member, exceeds the wire bounds (1024 members, a 256-byte dimension identifier) or leaves
+trailing bytes is refused whole. A payload carries no sender identity: the receiver takes the reporter
+from the authenticated connection, never from a field.
+
+A local role is not a packet. When the real server is the source or the destination, its peer handles
+the same payload in process, and readiness, stop, generation checks and the serialized commit/abort
+decision stay unchanged. Between two sub-servers the real server relays every payload; no sub-server
+addresses another one.
+
+The messages carry no timer. The offer timeout, the eligibility recheck and retransmission stay on the
+real server, and a repeated message never selects a second M.
+
+An attempt may also be reserved by another real-server producer, such as an arbitration round that
+reserves several units in one batch. It enters the same coordinator through the same offer payload and
+follows the same phases; the producer keeps its batch and its ID budget.
+
+Readiness does not always lead to a stop at once. When the eligibility recheck still refuses, the
+attempt stays ready and the recheck is repeated on later ticks until the offer timeout, because the
+prepared destination state is the expensive part and a transient occupant can pass. An abort the old
+owner has not confirmed is re-sent every 20 real-server ticks, and its reservation stays fenced until
+that confirmation or until the caller establishes the session is gone. The integration must report a
+torn-down session so its retries stop; reclaiming a vanished source is [disconnect
+recovery](disconnect.md), not an invented confirmation.
+
 ## Triggers
 
 - Join: start the sub-server without ownership, then transfer eligible synced chunks.

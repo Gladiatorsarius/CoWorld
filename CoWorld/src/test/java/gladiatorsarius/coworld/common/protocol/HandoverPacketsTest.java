@@ -1,0 +1,170 @@
+package gladiatorsarius.coworld.common.protocol;
+
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class HandoverPacketsTest {
+	private static final Identifier OVERWORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
+	private static final ChunkPos CHUNK = new ChunkPos(2, 3);
+	private static final ChunkPos OTHER = new ChunkPos(4, 3);
+	private static final TransferUnit UNIT = new TransferUnit(OVERWORLD, Set.of(CHUNK));
+	private static final UUID SESSION = new UUID(0L, 9L);
+	private static final UUID STATE = new UUID(0L, 5L);
+	private static final HandoverPackets.OwnerRef CLIENT = new HandoverPackets.OwnerRef(SESSION);
+	private static final HandoverPackets.Boundary BOUNDARY = new HandoverPackets.Boundary(Map.of(CHUNK,
+		new HandoverPackets.Frontier(5, 3)));
+
+	@Test
+	void frontierRejectsNegativeValues() {
+		Check.rejects(() -> new HandoverPackets.Frontier(-1, 0));
+		Check.rejects(() -> new HandoverPackets.Frontier(0, -1));
+		Check.accepts(() -> new HandoverPackets.Frontier(0, 0));
+	}
+
+	@Test
+	void boundaryRejectsMissingChunks() {
+		Check.rejects(() -> new HandoverPackets.Boundary(null));
+		Check.accepts(() -> new HandoverPackets.Boundary(Map.of()));
+	}
+
+	@Test
+	void finalStateRejectsMissingParts() {
+		Check.rejects(() -> new HandoverPackets.FinalState(null, BOUNDARY, STATE));
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), null, STATE));
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, null));
+	}
+
+	@Test
+	void finalStateRejectsMembersThatDisagree() {
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L, OTHER, 4L), BOUNDARY, STATE));
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(OTHER, 4L), BOUNDARY, STATE));
+		Check.accepts(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE));
+	}
+
+	@Test
+	void finalStateRejectsNegativeStopTicks() {
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, -1L), BOUNDARY, STATE));
+		Check.accepts(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 0L), BOUNDARY, STATE));
+	}
+
+	@Test
+	void offerRejectsMissingParts() {
+		Check.rejects(() -> new HandoverPackets.Offer(1L, null, HandoverPackets.OwnerRef.REAL_SERVER, CLIENT,
+			Map.of(CHUNK, 0L)));
+		Check.rejects(() -> new HandoverPackets.Offer(1L, UNIT, null, CLIENT, Map.of(CHUNK, 0L)));
+		Check.rejects(() -> new HandoverPackets.Offer(1L, UNIT, HandoverPackets.OwnerRef.REAL_SERVER, null,
+			Map.of(CHUNK, 0L)));
+		Check.rejects(() -> new HandoverPackets.Offer(1L, UNIT, HandoverPackets.OwnerRef.REAL_SERVER, CLIENT, null));
+	}
+
+	@Test
+	void offerRejectsANonPositiveAttempt() {
+		Check.rejects(() -> new HandoverPackets.Offer(0L, UNIT, HandoverPackets.OwnerRef.REAL_SERVER, CLIENT,
+			Map.of(CHUNK, 0L)));
+		Check.rejects(() -> new HandoverPackets.Offer(-1L, UNIT, HandoverPackets.OwnerRef.REAL_SERVER, CLIENT,
+			Map.of(CHUNK, 0L)));
+		Check.accepts(() -> new HandoverPackets.Offer(1L, UNIT, HandoverPackets.OwnerRef.REAL_SERVER, CLIENT,
+			Map.of(CHUNK, 0L)));
+	}
+
+	@Test
+	void offerRejectsIdenticalRoles() {
+		Check.rejects(() -> new HandoverPackets.Offer(1L, UNIT, CLIENT, CLIENT, Map.of(CHUNK, 0L)));
+	}
+
+	@Test
+	void offerRejectsGenerationsThatDoNotCoverTheUnit() {
+		Check.rejects(() -> new HandoverPackets.Offer(1L, UNIT, HandoverPackets.OwnerRef.REAL_SERVER, CLIENT,
+			Map.of()));
+		Check.rejects(() -> new HandoverPackets.Offer(1L, UNIT, HandoverPackets.OwnerRef.REAL_SERVER, CLIENT,
+			Map.of(CHUNK, 0L, OTHER, 0L)));
+	}
+
+	@Test
+	void offerRejectsNegativeGenerations() {
+		Check.rejects(() -> new HandoverPackets.Offer(1L, UNIT, HandoverPackets.OwnerRef.REAL_SERVER, CLIENT,
+			Map.of(CHUNK, -1L)));
+		Check.accepts(() -> new HandoverPackets.Offer(1L, UNIT, HandoverPackets.OwnerRef.REAL_SERVER, CLIENT,
+			Map.of(CHUNK, 0L)));
+	}
+
+	@Test
+	void offerCopiesItsGenerations() {
+		Map<ChunkPos, Long> generations = new LinkedHashMap<>();
+		generations.put(CHUNK, 2L);
+
+		HandoverPackets.Offer offer = new HandoverPackets.Offer(1L, UNIT, HandoverPackets.OwnerRef.REAL_SERVER,
+			CLIENT, generations);
+		generations.put(CHUNK, 7L);
+
+		assertEquals(Map.of(CHUNK, 2L), offer.sourceGenerations());
+	}
+
+	@Test
+	void readyRejectsInvalidFields() {
+		Check.rejects(() -> new HandoverPackets.Ready(0L, BOUNDARY));
+		Check.rejects(() -> new HandoverPackets.Ready(1L, null));
+		Check.accepts(() -> new HandoverPackets.Ready(1L, BOUNDARY));
+	}
+
+	@Test
+	void stopRejectsInvalidFields() {
+		Check.rejects(() -> new HandoverPackets.Stop(0L, UNIT));
+		Check.rejects(() -> new HandoverPackets.Stop(1L, null));
+		Check.accepts(() -> new HandoverPackets.Stop(1L, UNIT));
+	}
+
+	@Test
+	void finalMarkerRejectsInvalidFields() {
+		Check.rejects(() -> new HandoverPackets.FinalMarker(0L, stoppedState()));
+		Check.rejects(() -> new HandoverPackets.FinalMarker(1L, null));
+		Check.accepts(() -> new HandoverPackets.FinalMarker(1L, stoppedState()));
+	}
+
+	@Test
+	void installedRejectsInvalidFields() {
+		Check.rejects(() -> new HandoverPackets.Installed(0L, stoppedState()));
+		Check.rejects(() -> new HandoverPackets.Installed(1L, null));
+		Check.accepts(() -> new HandoverPackets.Installed(1L, stoppedState()));
+	}
+
+	@Test
+	void commitRejectsInvalidFields() {
+		Check.rejects(() -> new HandoverPackets.Commit(0L, CLIENT, 1L));
+		Check.rejects(() -> new HandoverPackets.Commit(1L, null, 1L));
+		Check.rejects(() -> new HandoverPackets.Commit(1L, CLIENT, 0L));
+		Check.rejects(() -> new HandoverPackets.Commit(1L, CLIENT, -1L));
+		Check.accepts(() -> new HandoverPackets.Commit(1L, CLIENT, 1L));
+	}
+
+	@Test
+	void abortRejectsAnInvalidAttempt() {
+		Check.rejects(() -> new HandoverPackets.Abort(0L, false, null));
+		Check.accepts(() -> new HandoverPackets.Abort(1L, false, null));
+	}
+
+	@Test
+	void abortRejectsAStopThatWasNeverRequested() {
+		Check.rejects(() -> new HandoverPackets.Abort(1L, false, stoppedState()));
+		Check.accepts(() -> new HandoverPackets.Abort(1L, true, stoppedState()));
+	}
+
+	@Test
+	void abortAppliedRejectsAnInvalidAttempt() {
+		Check.rejects(() -> new HandoverPackets.AbortApplied(0L));
+		Check.accepts(() -> new HandoverPackets.AbortApplied(1L));
+	}
+
+	private static HandoverPackets.FinalState stoppedState() {
+		return new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE);
+	}
+}
