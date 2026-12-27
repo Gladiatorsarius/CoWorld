@@ -14,6 +14,10 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[handshake]` | `rejected player={} reason={}` | `require_coworld` refused a login that sent no Hello; no CoWorld client is present. |
 | `CoWorldClient` | `[handshake]` | `accepted` | Client confirmation of an Accept payload. |
 | `CoWorldClient` | `[handshake]` | `declined reason={}` | Client confirmation of a Decline payload. |
+| `CoWorldClient` | `[handshake]` | `hello not sent address={} reason={}` | A multiplayer join did not start the handshake; the reason names the guard that refused it. |
+| `CoWorldClient` | `[handshake]` | `hello not sent reason={}` | The same refusal on a join with no server address, so singleplayer stays quiet. |
+| `CoWorldClient` | `[handshake]` | `hello dropped reason=play connection replaced` | The play listener was replaced between binding and the Hello, so nothing was sent. |
+| `CoWorldClient` | `[handshake]` | `hello failed address={} error={}` | Building or sending Hello threw; the join would otherwise stay silent on both sides. |
 | `CoWorldServer` | `[sync]` | `execution files admitted player={}` | The client verified and published the offered execution-file revision. |
 | `CoWorldServer` | `[sync]` | `execution files admitted from cache player={}` | The client verified the existing revision without requesting transfers. |
 | `CoWorldServer` | `[sync]` | `admission declined player={} reason={}` | The client refused the revision; no bytes were published there. |

@@ -112,24 +112,33 @@ public final class ClientSyncBridge {
 		pendingListener = listener;
 	}
 
-	public boolean join(ClientPacketListener listener, PacketSender sender, Minecraft client,
-						long declaredAllowance, String address) {
+	/** Why a join did or did not bind the play listener. Reported so a missing Hello is never silent. */
+	public enum JoinOutcome {
+		BOUND,
+		/** No INIT for this listener: the join did not pair with the play connection. */
+		NOT_PAIRED,
+		/** The listener is no longer this client's live play connection. */
+		NOT_LIVE
+	}
+
+	public JoinOutcome join(ClientPacketListener listener, PacketSender sender, Minecraft client,
+							long declaredAllowance, String address) {
 		return bind(listener, sender, () -> client.getConnection() == listener
 			&& listener.getConnection().getPacketListener() == listener
 			&& listener.getConnection().isConnected(), sender::sendPacket, client::execute, declaredAllowance,
 			address);
 	}
 
-	synchronized boolean bind(Object listener, Object sender, BooleanSupplier live,
-							  Consumer<CustomPacketPayload> send, Executor clientExecutor, long declaredAllowance,
-							  String address) {
-		if (pendingListener != listener) return false;
+	synchronized JoinOutcome bind(Object listener, Object sender, BooleanSupplier live,
+								  Consumer<CustomPacketPayload> send, Executor clientExecutor,
+								  long declaredAllowance, String address) {
+		if (pendingListener != listener) return JoinOutcome.NOT_PAIRED;
 		pendingListener = null;
-		if (!live.getAsBoolean()) return false;
+		if (!live.getAsBoolean()) return JoinOutcome.NOT_LIVE;
 		clearSession();
 		play = new Play(listener, sender, live, send, clientExecutor, Math.max(0, declaredAllowance),
 			address);
-		return true;
+		return JoinOutcome.BOUND;
 	}
 
 	/** The JOIN identity is checked again just before Hello is sent. */
@@ -141,7 +150,10 @@ public final class ClientSyncBridge {
 		Play current;
 		synchronized (this) {
 			current = play;
-			if (current == null || current.listener() != listener || !current.live().getAsBoolean()) return;
+			if (current == null || current.listener() != listener || !current.live().getAsBoolean()) {
+				CoWorldLog.info("[handshake] hello dropped reason=play connection replaced");
+				return;
+			}
 		}
 		current.send().accept(hello);
 	}
