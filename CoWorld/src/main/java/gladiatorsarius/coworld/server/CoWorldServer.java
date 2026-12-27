@@ -11,18 +11,26 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 import net.minecraft.resources.Identifier;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
 import gladiatorsarius.coworld.server.handshake.Rejection;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
+import gladiatorsarius.coworld.server.handover.HandoverCoordinator;
+import gladiatorsarius.coworld.server.handover.HandoverPeers;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
+import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
+import gladiatorsarius.coworld.server.redstone.capture.BandChangeTrigger;
 import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
@@ -43,6 +51,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static SessionManager sessions;
 	private static ServerSyncCoordinator sync;
 	private static BorderBandCaptureDriver borders;
+	private static OwnershipSpine ownership;
+	private static OwnershipSessions ownershipSessions;
+	private static HandoverCoordinator handovers;
 
 	@Override
 	public void onInitializeServer() {
@@ -54,9 +65,27 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			BandFactCanary.verify();
 			RedstoneRuleGate.start(server);
 			borders = borderCapture();
+			if (borders != null) BandChangeTrigger.install(borders);
+			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
+			ownershipSessions = ownership == null ? null : new OwnershipSessions();
+			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
+					offer -> false,
+					new HandoverPeers<ServerPlayer>(ownershipSessions,
+							id -> server.getPlayerList().getPlayer(id),
+							payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server),
+							ServerPlayNetworking::send));
+			if (ownership != null) {
+				CoWorldLog.debug("[ownership] spine ready max_set_chunks={} release_distance={} offer_timeout_ticks={}",
+						config.redstoneTakeoverMaxChunks(), config.vanillaPlayerHandoverReleaseDistance(),
+						config.handoverOfferTimeoutTicks());
+			}
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			BandChangeTrigger.clear();
 			borders = null;
+			ownership = null;
+			ownershipSessions = null;
+			handovers = null;
 			RedstoneRuleGate.stop();
 		});
 		if (SubServerAgent.isSubServerRole()) {
@@ -74,6 +103,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
 			if (handler != null) handler.disconnect();
+			var owned = ownershipSessions;
+			if (owned != null) {
+				var session = owned.unbind(listener.player.getUUID());
+				var coordinator = handovers;
+				if (session != null && coordinator != null) coordinator.abandon(session);
+			}
 			sync.disconnect(listener.player);
 		});
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -114,13 +149,45 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 		});
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			var spine = ownership;
+			if (spine != null) spine.tick(server.getTickCount());
+			var coordinator = handovers;
+			if (coordinator != null) coordinator.expire(server.getTickCount());
 			var driver = borders;
 			if (driver != null) driver.tick(server);
 		});
+		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
+			(payload, context) -> receiveHandover(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.FinalMarker.TYPE,
+			(payload, context) -> receiveHandover(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Installed.TYPE,
+			(payload, context) -> receiveHandover(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.AbortApplied.TYPE,
+			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SimulationDistanceUpdate.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
 		});
+	}
+
+	/**
+	 * One inbound handover message, attributed to the owner that holds the session behind this connection. A
+	 * connection without an accepted session has no owner here, so its message is dropped rather than attributed
+	 * to the real server.
+	 */
+	private static void receiveHandover(OwnershipLedger.Owner reporter, CustomPacketPayload payload,
+										MinecraftServer server) {
+		var coordinator = handovers;
+		if (coordinator != null) coordinator.receive(reporter, payload, server.getTickCount());
+	}
+
+	private static void receiveHandover(ServerPlayer player, CustomPacketPayload payload) {
+		var owned = ownershipSessions;
+		var server = player.level().getServer();
+		if (owned == null || server == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		receiveHandover(new OwnershipLedger.SubServer(session), payload, server);
 	}
 
 	/** The border capture of this server, or null when no dependency-rule registry could be built. */
@@ -149,6 +216,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static void sendAccepted(ServerPlayer player, PacketSender sender, CoWorldPackets.Accept accept,
 									 CoWorldPackets.CacheDeclaration declared) {
 		CoWorldLog.info("[handshake] accepted player={} radius={}", player.getGameProfile().name(), accept.requestedRadius());
+		var owned = ownershipSessions;
+		if (owned != null) owned.bind(player.getUUID(), accept.sessionId());
 		sendPayload(player, sender, accept);
 		if (player.level().getServer() != null) {
 			sync.start(player.level().getServer(), player, accept.sessionId(), accept.syncSpeedLimit(),

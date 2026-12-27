@@ -14,6 +14,7 @@ common/
 ├── protocol/                           # wire format, one definition for both sides
 │   ├── CoWorldPackets.java             # handshake payloads and the shared cache declaration types
 │   ├── HandoverPackets.java            # offer, readiness, stop, final marker, installation, commit and abort payloads
+│   ├── RedstonePackets.java            # one captured border-band side as a bounded payload
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
 ├── simdistance/                        # coremodel.md simulation-distance update
 │   └── SimulationDistanceUpdate.java   # post-Accept session-bound distance and sequence payload
@@ -164,12 +165,16 @@ server/
 │   ├── SessionSyncCoordinator.java     # drives phases 1-9 per accepted session
 │   └── BackgroundSyncQueue.java        # deterministic ring/movement chunk order
 ├── ownership/                          # coremodel.md
+│   ├── OwnershipSpine.java             # the real server's one ledger, arbiter and TPS guard, built from the config
+│   ├── OwnershipSessions.java          # which accepted session, and so which owner, stands behind a connected player
+│   ├── ChunkOwnership.java             # who owns one chunk, as the tick policy and the topology filter ask it
 │   ├── OwnershipLedger.java            # committed owner + generation per chunk
 │   ├── ConsolidationReservations.java  # detached whole-set reservation from exact redstone evidence
 │   ├── ConsolidationReadiness.java     # detached preparation evidence bound to a live consolidation hold
 │   ├── ConsolidationAttempts.java      # exact source attempts and evidence for a timed whole-hold transfer
 │   ├── ConsolidationCancellationWork.java # retain exact timed-hold cancel work until ledger-accepted evidence
 │   ├── ConsolidationScopeProjection.java # exact history scope candidates for every held source owner
+│   ├── ClaimRounds.java                # one claim round sampled from the live topology, reserved through the arbiter
 │   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
 │   ├── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
 │   └── ObservedStopProjection.java    # detached final-state value from the exact bound stop receipt
@@ -186,6 +191,8 @@ server/
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
 │   ├── HandoverCoordinator.java        # offer and adopt driver: readiness, stop, marker, install, commit, abort and its retry
+│   ├── HandoverPeers.java              # the connection each simulation role is reached through, in process for the real server
+│   ├── HandoverRelay.java              # the loopback frame format for one handover message between a client and its child
 │   ├── TransferReservation.java        # reserves a unit during an attempt
 │   └── VerificationShadowManager.java  # optional post-commit shadow comparison
 ├── entity/                             # entity-handover.md
@@ -202,6 +209,7 @@ server/
 │   ├── BandFactSource.java             # version-specific fact plan, reader and shapes for one band
 │   ├── BorderBandIndex.java            # versioned band summaries per boundary
 │   ├── BorderTopology.java             # per-dimension index, chunk revisions and the accepted summary of each boundary side
+│   ├── BandSummaryCodec.java           # packs one captured side into its wire form and back
 │   ├── BandSteps.java                  # the one face-adjacent step inside the paired bands, shared by the rule families
 │   ├── DependencyRuleRegistry.java     # versioned rule families per MC/mod set
 │   ├── VanillaRuleRegistry.java        # the vanilla rule set and the registry built from it, with its rule version
@@ -220,6 +228,7 @@ server/
 │   ├── TopologyChangeDecision.java     # read-only consolidation classification for one proposed boundary
 │   ├── ConsolidationSourcePlanner.java # groups consolidation members by committed source role
 │   ├── capture/
+│   │   ├── BandChangeTrigger.java      # marks a boundary dirty when a cell inside one of its bands changed
 │   │   ├── BorderBandCaptureDriver.java # captures dirty border bands at the completed tick tail within a per-tick budget
 │   │   ├── ResidentBorderBandCapture.java # reads one completed resident chunk's two-column band and its facts
 │   │   ├── BandFactCanary.java        # startup pin of the certified predicate and accessor set against the running artifact
@@ -273,6 +282,7 @@ client/                                 # src/main
 │   ├── SubServerLauncher.java          # production launcher: the plan in the cache directory, pipes for the pump
 │   ├── SubServerTransport.java         # loopback link, launch-token handshake, framed payloads
 │   ├── SubServerLifecycle.java         # documented stages, link reader, hand-back and shutdown
+│   ├── SubServerHandoverRelay.java     # carries handover messages between the real server and this client's child
 │   └── SubServerTpsMeter.java          # own completed ticks per elapsed second
 ├── deltasync/                          # delta-sync.md
 │   ├── DeltaProducer.java              # per-tick change records with versions/generation
@@ -302,6 +312,7 @@ client/                                 # src/client
 
 `CoWorld/src/test/java/gladiatorsarius/coworld/server/ownership/`:
 
+- `ClaimRoundsTest.java`: a round over the live topology: the resolved component becomes the unit, an unresolved boundary or an uncaught-up session ranks nothing, and a reserved claim leaves the committed owner in place.
 - `ConsolidationCancellationWorkTest.java`: detached timed-hold expiry, retry identity and terminal evidence.
 
 ## Shared tests

@@ -15,12 +15,27 @@ import gladiatorsarius.coworld.client.config.ClientSettings;
 import gladiatorsarius.coworld.client.handshake.HelloSender;
 import gladiatorsarius.coworld.client.handshake.SimulationDistanceSender;
 import gladiatorsarius.coworld.client.sync.ClientSyncBridge;
+import gladiatorsarius.coworld.client.subserver.SubServerHandoverRelay;
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 
 public final class ClientNetworkBridge {
 	private final ClientSyncBridge syncBridge;
+	/**
+	 * Handover messages cross this client in one hop: the real server reaches the connection, and the child is
+	 * reachable only over its loopback link. The link is installed by whichever lane launches the child, so
+	 * before that every message is dropped instead of queued.
+	 */
+	private volatile SubServerHandoverRelay.Link childLink;
+	private final SubServerHandoverRelay handovers = new SubServerHandoverRelay(
+		frame -> {
+			SubServerHandoverRelay.Link link = childLink;
+			if (link == null) throw new java.io.IOException("no child running");
+			link.send(frame);
+		},
+		payload -> Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(payload)));
 	private final SimulationDistanceSender distanceUpdates = new SimulationDistanceSender();
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
@@ -55,6 +70,9 @@ public final class ClientNetworkBridge {
 		distanceUpdates.hello(settings.simulationDistance());
 		syncBridge.sendHello(listener, new HelloSender(CoWorldDefaults.releaseVersion(),
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION).build(settings, cached));
+	/** The loopback link to this client's child, installed by the lane that launches it. */
+	public void childLink(SubServerHandoverRelay.Link link) {
+		this.childLink = link;
 	}
 
 	public void register() {
@@ -79,6 +97,14 @@ public final class ClientNetworkBridge {
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Decline.TYPE, (payload, context) ->
 			CoWorldLog.info("[handshake] declined reason={}", payload.reasonName()));
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Offer.TYPE,
+			(payload, context) -> handovers.toChild(payload));
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Stop.TYPE,
+			(payload, context) -> handovers.toChild(payload));
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Commit.TYPE,
+			(payload, context) -> handovers.toChild(payload));
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE,
+			(payload, context) -> handovers.toChild(payload));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> distanceUpdates
 			.poll(client.options.simulationDistance().get())
 			.ifPresent(ClientPlayNetworking::send));

@@ -76,6 +76,10 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[redstone]` | `bands captured count={} refused={} queued={} elapsed_us={}` | One tick's border capture pass, with the bands it captured, the ones it could not, and what is still queued. |
 | `CoWorldServer` | `[redstone]` | `band capture refused dimension={} boundary={} chunk={}` | A boundary side could not be read at the completed tail; nothing is published for it. |
 | `CoWorldServer` | `[redstone]` | `band evaluated dimension={} boundary={} status={}` | A boundary's status changed after a capture, with the dependency-rule verdict for it. |
+| `CoWorldServer` | `[ownership]` | `spine ready max_set_chunks={} release_distance={} offer_timeout_ticks={}` | The real server built its one ownership ledger, claim arbiter and TPS guard from the server config. |
+| `CoWorldServer` | `[ownership]` | `attempts expired count={}` | Expired handover attempts were retired on this tick; applying the abort to a peer belongs to the transport. |
+| `CoWorldServer` | `[ownership]` | `session bound player={} session={}` | A player's accepted session became their owner; a later bind replaces it, so a rejoin gets a new owner. |
+| `CoWorldServer` | `[ownership]` | `session unbound player={} session={}` | A player left; the owner they had is reported so a later hand-back can act on it. |
 | `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
 | `CoWorldServer` | `[handover]` | `stop attempt={} tick={}` | Readiness was accepted, eligibility rechecked and the stop sent to the source. |
 | `CoWorldServer` | `[handover]` | `final marker attempt={} tick={}` | The source's exact stop was accepted and relayed to the destination. |
@@ -99,6 +103,9 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[cache]` | `evicted bytes={} directories={} credited={}` | The cache worker freed room for an offered revision. |
 | `CoWorldClient` | `[cache]` | `recorded revision={} entries={}` | An accepted revision's compatibility record was written for the next join. |
 | `CoWorldClient` | `[cache]` | `cached revision not declared reason={}` | The record no longer matches its files, so the join will sync in full. |
+| `CoWorldClient` | `[handover]` | `no child to relay to` | A handover message arrived from the real server while this client runs no child; it is dropped, not queued. |
+| `CoWorldClient` | `[handover]` | `relay to the child failed reason={}` | The loopback link refused the frame; the real server's attempt times out on its own. |
+| `CoWorldClient` | `[handover]` | `relay from the child failed reason={}` | A frame from the child did not decode and was dropped without taking the link down. |
 | `CoWorldClient` | `[subserver]` | `{child line}` | One stdout or stderr line of the child process. |
 | `CoWorldClient` | `[subserver]` | `child exited` | The child process ended. |
 | `CoWorldClient` | `[subserver]` | `child exited before its link was ready code={}` | The child died before announcing its port; the launch fails with that exit code. |

@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.client.subserver;
 
 import java.io.IOException;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicReference;
@@ -47,6 +48,7 @@ public final class SubServerLifecycle implements AutoCloseable {
 	private final long connectTimeoutMillis;
 	private final AtomicReference<Stage> stage = new AtomicReference<>(Stage.NEGOTIATION);
 	private volatile SubServerTransport link;
+	private volatile Consumer<byte[]> frameHandler;
 	private volatile AutoCloseable retention;
 	private boolean readerStarted;
 
@@ -165,6 +167,14 @@ public final class SubServerLifecycle implements AutoCloseable {
 		thread.start();
 	}
 
+	/**
+	 * Hands every frame that is not a reported failure to {@code handler}, on the reader thread. The handover
+	 * lane sets this so the child's messages reach the real server; until it does, frames are only logged.
+	 */
+	public void onFrame(Consumer<byte[]> handler) {
+		this.frameHandler = handler;
+	}
+
 	private void readLink() {
 		SubServerTransport current = link;
 		if (current == null) {
@@ -178,7 +188,12 @@ public final class SubServerLifecycle implements AutoCloseable {
 					fail("reported reason=" + reason);
 					return;
 				}
-				log.line(SubServerProcess.TAG + " inbound frame bytes=" + frame.length);
+				var handler = frameHandler;
+				if (handler != null) {
+					handler.accept(frame);
+				} else {
+					log.line(SubServerProcess.TAG + " inbound frame bytes=" + frame.length);
+				}
 			}
 			linkEnded("link closed by the child");
 		} catch (IOException | LinkException exception) {
