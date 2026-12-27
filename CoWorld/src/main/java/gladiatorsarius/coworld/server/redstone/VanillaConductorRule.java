@@ -100,7 +100,7 @@ public final class VanillaConductorRule implements Rule {
         boolean isConductor = false;
         boolean powered = false;
         for (var in : FACES) {
-            var source = step(bands, conductor, in);
+            var source = BandSteps.inside(bands, conductor, in);
             if (source == null) continue;
             var output = output(bands, bands.stateAt(source), in);
             if (output == Output.NONE) continue;
@@ -112,7 +112,7 @@ public final class VanillaConductorRule implements Rule {
             // An unmodelled source may give a conductor its direct signal, but a non-conductor carries nothing.
             if (output == Output.UNMODELLED) throw bands.unsupported();
             powered = true;
-            if (crosses(conductor, source)) {
+            if (conductor.crossesChunk(source)) {
                 edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(source), Node.block(conductor))));
             }
         }
@@ -120,8 +120,8 @@ public final class VanillaConductorRule implements Rule {
         // a corner cell's source sits in the perpendicular chunk, whose boundary publishes that edge.
         boolean outside = hasOutsideNeighbour(bands, conductor);
         for (var out : FACES) {
-            var receiver = step(bands, conductor, out);
-            if (receiver == null || !crosses(conductor, receiver)) continue;
+            var receiver = BandSteps.inside(bands, conductor, out);
+            if (receiver == null || !conductor.crossesChunk(receiver)) continue;
             // Known air carries nothing, so it needs no answer and must not turn into a refusal.
             if (air(bands.stateAt(receiver))) continue;
             if (!powered && !outside) continue;
@@ -138,8 +138,8 @@ public final class VanillaConductorRule implements Rule {
     private void supportPath(Bands bands, Position component, List<Dependency> edges) {
         var towardSupport = attachment(bands, resolve(bands, bands.stateAt(component)));
         if (towardSupport == null) return;
-        var support = step(bands, component, towardSupport);
-        if (support == null || !crosses(support, component)) return;
+        var support = BandSteps.inside(bands, component, towardSupport);
+        if (support == null || !support.crossesChunk(component)) return;
         if (!supported(bands, support, towardSupport.getOpposite())) return;
         edges.add(new Dependency(Kind.STRUCTURAL, List.of(Node.block(support), Node.block(component))));
     }
@@ -249,17 +249,6 @@ public final class VanillaConductorRule implements Rule {
         return state;
     }
 
-    /** The adjacent cell inside the paired bands, or null when the step leaves them. */
-    private static Position step(Bands bands, Position origin, Direction face) {
-        var target = new Position(origin.x() + face.getStepX(), origin.y() + face.getStepY(),
-                origin.z() + face.getStepZ());
-        if (!origin.isFaceAdjacent(target)) throw bands.unsupported(); // Reject wrapped coordinates.
-        if (target.y() < bands.minY() || target.y() >= bands.maxYExclusive()) return null;
-        var boundary = bands.boundary();
-        return boundary.includes(boundary.first(), target) || boundary.includes(boundary.second(), target)
-                ? target : null;
-    }
-
     /**
      * Whether a horizontal face of a cell leaves the paired bands, which only a corner cell of a seam
      * column does. Only a horizontal step can reach the perpendicular chunk; a vertical step leaves the
@@ -267,7 +256,7 @@ public final class VanillaConductorRule implements Rule {
      */
     private static boolean hasOutsideNeighbour(Bands bands, Position cell) {
         for (var face : HORIZONTAL) {
-            if (step(bands, cell, face) == null) return true;
+            if (BandSteps.inside(bands, cell, face) == null) return true;
         }
         return false;
     }
@@ -275,10 +264,6 @@ public final class VanillaConductorRule implements Rule {
     private static boolean air(String token) {
         return "minecraft:air".equals(token) || "minecraft:cave_air".equals(token)
                 || "minecraft:void_air".equals(token);
-    }
-
-    private static boolean crosses(Position from, Position to) {
-        return (from.x() >> 4) != (to.x() >> 4) || (from.z() >> 4) != (to.z() >> 4);
     }
 
     private static Direction facing(Bands bands, BlockState state, EnumProperty<Direction> property) {

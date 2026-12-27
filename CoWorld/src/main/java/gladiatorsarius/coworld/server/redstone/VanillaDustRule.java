@@ -69,22 +69,22 @@ public final class VanillaDustRule implements Rule {
             // over-admit, and it keeps the rule from needing a resolver at all.
             if (!cell.getValue().startsWith(WIRE)) continue;
 
-            var corner = step(bands, dust, across);
+            var corner = BandSteps.adjacent(bands, dust, across);
             var cornerToken = bands.stateAt(corner);
             if (isWire(cornerToken)) {
                 edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(corner), Node.block(dust))));
             }
             if (conductor(bands, cornerToken, corner)) {
                 // A wire reads the wire above the conductor beside it only while its own cell above is clear.
-                var clearance = step(bands, dust, Direction.UP);
+                var clearance = BandSteps.adjacent(bands, dust, Direction.UP);
                 if (conductor(bands, bands.stateAt(clearance), clearance)) continue;
-                var above = step(bands, corner, Direction.UP);
+                var above = BandSteps.adjacent(bands, corner, Direction.UP);
                 if (isWire(bands.stateAt(above))) {
                     edges.add(new Dependency(Kind.SIGNAL,
                             List.of(Node.block(above), Node.block(corner), Node.block(dust))));
                 }
             } else {
-                var below = step(bands, corner, Direction.DOWN);
+                var below = BandSteps.adjacent(bands, corner, Direction.DOWN);
                 if (isWire(bands.stateAt(below))) {
                     edges.add(new Dependency(Kind.SIGNAL,
                             List.of(Node.block(below), Node.block(corner), Node.block(dust))));
@@ -100,14 +100,6 @@ public final class VanillaDustRule implements Rule {
     private static boolean conductor(Bands bands, String token, Position cell) {
         if (air(token) || isWire(token)) return false;
         return bands.flag(new BandFacts.Fact(Query.CONDUCTOR, cell, cell, null));
-    }
-
-    /** A step to a face-adjacent cell. Its caller reads the state there, which refuses outside the bands. */
-    private static Position step(Bands bands, Position origin, Direction face) {
-        var target = new Position(origin.x() + face.getStepX(), origin.y() + face.getStepY(),
-                origin.z() + face.getStepZ());
-        if (!origin.isFaceAdjacent(target)) throw bands.unsupported(); // Reject wrapped coordinates.
-        return target;
     }
 
     private static boolean isWire(String token) {

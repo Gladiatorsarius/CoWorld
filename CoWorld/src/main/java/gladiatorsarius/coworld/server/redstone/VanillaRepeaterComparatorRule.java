@@ -101,21 +101,21 @@ public final class VanillaRepeaterComparatorRule implements Rule {
     private void rearInput(Bands bands, Position diode, BlockState state, Direction input,
                            Map<String, BlockState> resolved, List<Dependency> edges) {
         if (!state.is(Blocks.COMPARATOR)) return; // A repeater reads no analog input.
-        var rear = step(bands, diode, input);
+        var rear = BandSteps.inside(bands, diode, input);
         if (rear == null) return; // The rear cell is in this chunk, so no path of it can cross the boundary.
         var token = bands.stateAt(rear);
         if (air(token)) return; // Known air gives no input, analog or signal.
         var cell = resolve(bands, token, resolved);
         if (cell.hasAnalogOutputSignal()) {
-            if (crosses(rear, diode)) {
+            if (rear.crossesChunk(diode)) {
                 edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(rear), Node.block(diode))));
             }
             return;
         }
-        var far = step(bands, rear, input);
+        var far = BandSteps.inside(bands, rear, input);
         if (far == null) return; // The far cell is in this chunk, so neither step can cross the boundary.
         // Either step of the two-step path may be the one that crosses the seam.
-        if (!crosses(rear, diode) && !crosses(far, diode)) return;
+        if (!rear.crossesChunk(diode) && !far.crossesChunk(diode)) return;
         // The engine also skips this read when the rear cell already answers fifteen; that is a value the
         // rule does not consult, so the potential edge is published either way.
         if (!bands.flag(new Fact(Query.CONDUCTOR, rear, rear, null))) return;
@@ -126,8 +126,8 @@ public final class VanillaRepeaterComparatorRule implements Rule {
 
     private void sideInput(Bands bands, Position diode, Direction side, boolean repeater,
                            Map<String, BlockState> resolved, List<Dependency> edges) {
-        var cell = step(bands, diode, side);
-        if (cell == null || !crosses(cell, diode)) return;
+        var cell = BandSteps.inside(bands, diode, side);
+        if (cell == null || !cell.crossesChunk(diode)) return;
         var token = bands.stateAt(cell);
         if (air(token)) return; // Known air reads nothing.
         if (reads(bands, repeater, resolve(bands, token, resolved), side)) {
@@ -157,8 +157,8 @@ public final class VanillaRepeaterComparatorRule implements Rule {
 
     /** The forward output, which leaves the diode on the face opposite the one it reads. */
     private void output(Bands bands, Position diode, Direction input, List<Dependency> edges) {
-        var front = step(bands, diode, input.getOpposite());
-        if (front == null || !crosses(diode, front)) return;
+        var front = BandSteps.inside(bands, diode, input.getOpposite());
+        if (front == null || !diode.crossesChunk(front)) return;
         if (air(bands.stateAt(front))) return; // Known air reads nothing.
         edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(diode), Node.block(front))));
     }
@@ -184,21 +184,6 @@ public final class VanillaRepeaterComparatorRule implements Rule {
     private static boolean air(String token) {
         return "minecraft:air".equals(token) || "minecraft:cave_air".equals(token)
                 || "minecraft:void_air".equals(token);
-    }
-
-    /** The adjacent cell inside the paired bands, or null when the step leaves them. */
-    private static Position step(Bands bands, Position origin, Direction face) {
-        var target = new Position(origin.x() + face.getStepX(), origin.y() + face.getStepY(),
-                origin.z() + face.getStepZ());
-        if (!origin.isFaceAdjacent(target)) throw bands.unsupported(); // Reject wrapped coordinates.
-        if (target.y() < bands.minY() || target.y() >= bands.maxYExclusive()) return null;
-        var boundary = bands.boundary();
-        return boundary.includes(boundary.first(), target) || boundary.includes(boundary.second(), target)
-                ? target : null;
-    }
-
-    private static boolean crosses(Position from, Position to) {
-        return (from.x() >> 4) != (to.x() >> 4) || (from.z() >> 4) != (to.z() >> 4);
     }
 
     private static Direction facing(Bands bands, BlockState state, EnumProperty<Direction> property) {
