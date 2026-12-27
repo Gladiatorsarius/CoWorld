@@ -22,6 +22,7 @@ import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -40,6 +41,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		CoWorldLog.configure(config.logLevel());
 		SnapshotAdapter.load();
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> BandFactCanary.verify());
+		if (SubServerAgent.isSubServerRole()) {
+			SubServerAgent.start(config);
+			return;
+		}
 		sessions = new SessionManager(config.maxSubServers());
 		sync = new ServerSyncCoordinator();
 		ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> {

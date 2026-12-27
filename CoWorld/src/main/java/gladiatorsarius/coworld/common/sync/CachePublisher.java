@@ -92,8 +92,11 @@ public final class CachePublisher {
 		return requireInside(base, base.resolve(RUNTIME).resolve(artifact.name()));
 	}
 
-	/** Rechecks an exact published revision against the new offer, including unexpected files. */
-	boolean verifyPublished(byte[] revisionId, List<ManifestEntry> manifest, RuntimeArtifact artifact)
+	/**
+	 * Rechecks an exact published revision against the new offer, including unexpected files. Used by
+	 * the sync receipt and by the sub-server launch, which must never start from unverified bytes.
+	 */
+	public boolean verifyPublished(byte[] revisionId, List<ManifestEntry> manifest, RuntimeArtifact artifact)
 		throws IOException, SyncFailure {
 		Path target = revisionPath(revisionId);
 		if (Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {

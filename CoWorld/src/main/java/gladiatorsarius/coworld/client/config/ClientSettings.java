@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.client.config;
 
 import gladiatorsarius.coworld.client.log.CoWorldLog;
+import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
@@ -10,48 +11,55 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
 
-public record ClientSettings(boolean offloading, long diskAllowance, int simulationDistance) {
-	private static final long DEFAULT_DISK_ALLOWANCE = 1L << 30;
+/**
+ * Client settings from {@code config/coworld-client.properties}. {@code subserver_max_heap_mb} caps
+ * the heap of the sub-server process this client launches; it is a client setting because the client
+ * owns that process.
+ */
+public record ClientSettings(boolean offloading, long diskAllowance, int simulationDistance,
+							 int subserverMaxHeapMb) {
 	public ClientSettings {
-		if (diskAllowance < 0 || simulationDistance < 0) {
+		if (diskAllowance < 0 || simulationDistance < 0
+			|| subserverMaxHeapMb < CoWorldDefaults.SUBSERVER_MIN_HEAP_MB
+			|| subserverMaxHeapMb > CoWorldDefaults.SUBSERVER_MAX_HEAP_MB) {
 			throw new IllegalArgumentException("invalid client settings");
 		}
 	}
 
 	public static ClientSettings load(int simulationDistance) {
 		Path file = FabricLoader.getInstance().getConfigDir().resolve("coworld-client.properties");
-		boolean offloading = true;
-		long diskAllowance = DEFAULT_DISK_ALLOWANCE;
 		Properties properties = new Properties();
 		if (Files.isRegularFile(file)) {
 			try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
 				properties.load(reader);
 			} catch (IOException | IllegalArgumentException | IllegalStateException exception) {
-				CoWorldLog.configure("normal");
+				CoWorldLog.configure(CoWorldDefaults.LOG_LEVEL);
 				CoWorldLog.warn("[config] invalid CoWorld client config {}; offloading disabled", file);
-				return new ClientSettings(false, 0, simulationDistance);
+				return disabled(simulationDistance);
 			}
 		} else {
+			properties = defaults();
 			try {
 				Files.createDirectories(file.getParent());
-				Files.writeString(file,
-					"offloading=true\ndisk_allowance=" + DEFAULT_DISK_ALLOWANCE + "\nlog_level=normal\n",
-					StandardCharsets.UTF_8);
+				Files.writeString(file, serialized(properties), StandardCharsets.UTF_8);
 			} catch (IOException exception) {
 				CoWorldLog.warn("[config] could not write CoWorld client config {}", file, exception);
 			}
-			properties.setProperty("offloading", "true");
-			properties.setProperty("disk_allowance", Long.toString(DEFAULT_DISK_ALLOWANCE));
-			properties.setProperty("log_level", "normal");
 		}
+		ClientSettings settings = fromProperties(properties, simulationDistance);
+		CoWorldLog.configure(properties.getProperty("log_level", CoWorldDefaults.LOG_LEVEL).trim());
+		return settings;
+	}
+
+	/** Parsing on its own, so the documented fallbacks are testable without a game directory. */
+	static ClientSettings fromProperties(Properties properties, int simulationDistance) {
+		boolean offloading = true;
 		String preference = properties.getProperty("offloading");
 		if (preference != null) {
-			if (!preference.equalsIgnoreCase("true") && !preference.equalsIgnoreCase("false")) {
-				offloading = false;
-			} else {
-				offloading = Boolean.parseBoolean(preference);
-			}
+			offloading = !preference.equalsIgnoreCase("true") && !preference.equalsIgnoreCase("false")
+				? false : Boolean.parseBoolean(preference);
 		}
+		long diskAllowance = CoWorldDefaults.DISK_ALLOWANCE_BYTES;
 		String allowance = properties.getProperty("disk_allowance");
 		if (allowance != null) {
 			try {
@@ -61,7 +69,42 @@ public record ClientSettings(boolean offloading, long diskAllowance, int simulat
 				diskAllowance = 0;
 			}
 		}
-		CoWorldLog.configure(properties.getProperty("log_level", "normal").trim());
-		return new ClientSettings(offloading, diskAllowance, simulationDistance);
+		return new ClientSettings(offloading, diskAllowance, simulationDistance,
+			heapProperty(properties.getProperty("subserver_max_heap_mb")));
+	}
+
+	/** An absent, malformed or out-of-range heap keeps the documented default rather than guessing. */
+	private static int heapProperty(String value) {
+		if (value == null) {
+			return CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB;
+		}
+		try {
+			int parsed = Integer.parseInt(value.trim());
+			return parsed >= CoWorldDefaults.SUBSERVER_MIN_HEAP_MB
+				&& parsed <= CoWorldDefaults.SUBSERVER_MAX_HEAP_MB
+				? parsed : CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB;
+		} catch (NumberFormatException exception) {
+			return CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB;
+		}
+	}
+
+	private static ClientSettings disabled(int simulationDistance) {
+		return new ClientSettings(false, 0, simulationDistance, CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB);
+	}
+
+	private static Properties defaults() {
+		Properties properties = new Properties();
+		properties.setProperty("offloading", "true");
+		properties.setProperty("disk_allowance", Long.toString(CoWorldDefaults.DISK_ALLOWANCE_BYTES));
+		properties.setProperty("subserver_max_heap_mb", Integer.toString(CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB));
+		properties.setProperty("log_level", CoWorldDefaults.LOG_LEVEL);
+		return properties;
+	}
+
+	private static String serialized(Properties properties) {
+		return "offloading=" + properties.getProperty("offloading")
+			+ "\ndisk_allowance=" + properties.getProperty("disk_allowance")
+			+ "\nsubserver_max_heap_mb=" + properties.getProperty("subserver_max_heap_mb")
+			+ "\nlog_level=" + properties.getProperty("log_level") + "\n";
 	}
 }
