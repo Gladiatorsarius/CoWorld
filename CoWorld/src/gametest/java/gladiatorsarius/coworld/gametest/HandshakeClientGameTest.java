@@ -4,7 +4,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConnectScreen;
-import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.network.chat.Component;
@@ -59,8 +58,6 @@ public final class HandshakeClientGameTest implements FabricClientGameTest {
 			// so wait for the client to actually leave before returning, then go back to the title screen the
 			// harness expects a finished test to be on.
 			context.waitFor(client -> client.player == null, HANDSHAKE_TIMEOUT_TICKS);
-			context.runOnClient(client -> client.setScreen(new TitleScreen()));
-			context.waitFor(client -> client.screen instanceof TitleScreen, HANDSHAKE_TIMEOUT_TICKS);
 		} finally {
 			root.removeAppender(capture);
 			capture.stop();
