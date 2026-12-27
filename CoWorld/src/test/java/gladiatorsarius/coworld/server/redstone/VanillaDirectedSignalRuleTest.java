@@ -1,0 +1,188 @@
+package gladiatorsarius.coworld.server.redstone;
+
+import net.minecraft.SharedConstants;
+import net.minecraft.core.Direction;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DiodeBlock;
+import net.minecraft.world.level.block.RepeaterBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import java.util.List;
+import java.util.Map;
+
+import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
+import static gladiatorsarius.coworld.server.redstone.BorderRuleFixtures.*;
+import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class VanillaDirectedSignalRuleTest {
+    private static final Boundary X = new Boundary(A, B);
+    private static final Boundary Z = new Boundary(A, D);
+    private static final Position WEST = new Position(-17, 3, -24);
+    private static final Position EAST = new Position(-16, 3, -24);
+    private static final Position NORTH = new Position(-24, 3, -17);
+    private static final Position SOUTH = new Position(-24, 3, -16);
+    private static final String FIRST_STATE = "first-fixture";
+    private static final String SECOND_STATE = "second-fixture";
+    private static final Detection NO_MATCH = new Detection(Status.RESOLVED, List.of(), false);
+    private static final Detection REFUSED = new Detection(Status.UNSUPPORTED, List.of(), false);
+
+    @BeforeAll
+    static void bootstrapVanillaBlocks() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    @Test
+    void unpoweredRepeaterFeedsComparatorRearAcrossNegativeX() {
+        var result = across(X, WEST, EAST, repeater(Direction.WEST), comparator(Direction.WEST));
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void unpoweredComparatorFeedsRepeaterRearFromSecondChunkAcrossNegativeZ() {
+        var result = across(Z, NORTH, SOUTH, repeater(Direction.SOUTH), comparator(Direction.SOUTH));
+
+        assertEquals(signal(SOUTH, NORTH), result);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Direction.class, names = {"NORTH", "SOUTH"})
+    void comparatorCanFeedEitherSideOfAnAlreadyLockedRepeater(Direction rear) {
+        var locked = repeater(rear).setValue(RepeaterBlock.LOCKED, true);
+
+        var result = across(X, WEST, EAST, comparator(Direction.WEST), locked);
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Direction.class, names = {"EAST", "WEST"})
+    void repeaterCanFeedEitherComparatorSide(Direction rear) {
+        var result = across(Z, NORTH, SOUTH, repeater(Direction.NORTH), comparator(rear));
+
+        assertEquals(signal(NORTH, SOUTH), result);
+    }
+
+    @Test
+    void sourceDoesNotEmitAcrossItsSideEvenWhenPowered() {
+        var powered = repeater(Direction.NORTH).setValue(DiodeBlock.POWERED, true);
+
+        var result = across(X, WEST, EAST, powered, comparator(Direction.WEST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void sourceDoesNotEmitAcrossItsRearEvenWhenPowered() {
+        var powered = comparator(Direction.EAST).setValue(DiodeBlock.POWERED, true);
+
+        var result = across(X, WEST, EAST, powered, repeater(Direction.WEST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void opposingOutputFacesDoNotReadEachOther() {
+        var result = across(X, WEST, EAST, repeater(Direction.WEST), comparator(Direction.EAST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void knownAirNeedsNoResolverOrReceiverPredicate() {
+        var index = index(token -> {
+            assertEquals(FIRST_STATE, token);
+            return repeater(Direction.WEST);
+        });
+
+        var result = index.evaluateValidated(summary(X, A, Map.of(WEST, FIRST_STATE)), band(X, B, FIRST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void refusesAnUnresolvedSeamStateEvenWithKnownAirOpposite() {
+        var result = index(token -> null).evaluateValidated(
+                summary(X, A, Map.of(WEST, FIRST_STATE)), band(X, B, FIRST));
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void refusesAnOutputWithAnUnresolvedReceiver() {
+        var index = index(Map.of(FIRST_STATE, repeater(Direction.WEST))::get);
+
+        var result = index.evaluateValidated(summary(X, A, Map.of(WEST, FIRST_STATE)),
+                summary(X, B, Map.of(EAST, SECOND_STATE)));
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void refusesAnOutputWhenTheOccupiedTargetHasNoDeclaredReceiverPredicate() {
+        var result = across(X, WEST, EAST, repeater(Direction.WEST), Blocks.REDSTONE_LAMP.defaultBlockState());
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void ignoresInnerColumnsAndOtherBoundariesAtACorner() {
+        var corner = new Position(-17, 3, -17);
+        var inner = new Position(-18, 3, -17);
+        var index = index(token -> {
+            assertEquals(FIRST_STATE, token);
+            return comparator(Direction.NORTH);
+        });
+
+        var result = index.evaluateValidated(summary(X, A, Map.of(corner, FIRST_STATE, inner, SECOND_STATE)),
+                band(X, B, FIRST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void partialRegistryCannotPublishAnOwnershipDecision() {
+        var index = index(token -> fail("The public index must not evaluate a partial registry"));
+
+        var result = index.evaluate(X, FIRST, FIRST, summary(X, A, Map.of(WEST, FIRST_STATE)), band(X, B, FIRST));
+
+        assertEquals(REFUSED, result);
+    }
+
+    private static Detection across(Boundary boundary, Position first, Position second,
+                                    BlockState firstState, BlockState secondState) {
+        // Exercise only this rule. The public index always refuses this partial registry.
+        return index(Map.of(FIRST_STATE, firstState, SECOND_STATE, secondState)::get).evaluateValidated(
+                summary(boundary, boundary.first(), Map.of(first, FIRST_STATE)),
+                summary(boundary, boundary.second(), Map.of(second, SECOND_STATE)));
+    }
+
+    private static BorderBandIndex index(VanillaObserverRule.StateResolver resolver) {
+        return new BorderBandIndex(DIMENSION, -64, 320,
+                registry(Coverage.PARTIAL, new VanillaDirectedSignalRule(resolver)));
+    }
+
+    private static Summary summary(Boundary boundary, Chunk side, Map<Position, String> states) {
+        return new Summary(DIMENSION, boundary, side, FIRST, ID, -64, 320, states);
+    }
+
+    private static BlockState repeater(Direction rear) {
+        return Blocks.REPEATER.defaultBlockState().setValue(DiodeBlock.FACING, rear);
+    }
+
+    private static BlockState comparator(Direction rear) {
+        return Blocks.COMPARATOR.defaultBlockState().setValue(DiodeBlock.FACING, rear);
+    }
+
+    private static Detection signal(Position from, Position to) {
+        return new Detection(Status.RESOLVED, List.of(new Dependency(Kind.SIGNAL,
+                List.of(Node.block(from), Node.block(to)))), true);
+    }
+}
