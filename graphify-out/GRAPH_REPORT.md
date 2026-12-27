@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-27)
 
 ## Corpus Check
-- 343 files · ~209,714 words
+- 343 files · ~209,730 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `ea15efb4`
+- Built from commit: `2eb6cdbf`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -712,7 +712,7 @@ Nodes (7): ManifestBuilder, ChangedDuringBuildException, SimpleFileVisitor<>, En
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `TransferUnit` connect `TransferUnit` to `Limits`, `SnapshotEnvelopeBatch`, `LedgerBackedArbitrationTest`, `OwnershipLedger`, `SubServer`, `ConsolidationAttemptLedgerTest`, `Offer`, `TopologyChangeDecisionTest`, `assertequals`, `net.minecraft.world.level.ChunkPos`, `Attempt`, `HandBackTrackerTest`, `Chunk`, `ObservedStopProjectionTest`, `AdapterManifestTest`, `uuid`, `ConsolidationCornerReservationCompositionTest`, `Classified`, `Snapshot adapter`, `ConsolidationStopProposalTest`, `SourceHandoverFenceTest`, `HistoryBoundary`, `.view`, `ConsolidationSourcePlannerTest`, `SnapshotEntityGraph`, `list`, `net.minecraft.world.level.chunk.LevelChunk`, `ObservedStopProjectionTest.java`, `.bind`, `SnapshotEntityGraphTest`?**
-  _High betweenness centrality (0.033) - this node is a cross-community bridge._
+  _High betweenness centrality (0.032) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `TransferUnit` (e.g. with `.comparesMembersWithoutInputOrder()` and `.copiesMembershipAtConstruction()`) actually correct?**
   _`TransferUnit` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `ADVANCED`, `ADVANCED_UNBUFFERED`, `BUFFERED` to the rest of the system?**
