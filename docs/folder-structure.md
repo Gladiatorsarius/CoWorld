@@ -14,6 +14,7 @@ common/
 ├── protocol/                           # wire format, one definition for both sides
 │   ├── CoWorldPackets.java             # handshake payloads and the shared cache declaration types
 │   ├── HandoverPackets.java            # offer, readiness, stop, final marker, installation, commit and abort payloads
+│   ├── RedstonePackets.java            # one captured border-band side as a bounded payload
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
 ├── simdistance/                        # coremodel.md simulation-distance update
 │   └── SimulationDistanceUpdate.java   # post-Accept session-bound distance and sequence payload
@@ -205,6 +206,7 @@ server/
 │   ├── BandFactSource.java             # version-specific fact plan, reader and shapes for one band
 │   ├── BorderBandIndex.java            # versioned band summaries per boundary
 │   ├── BorderTopology.java             # per-dimension index, chunk revisions and the accepted summary of each boundary side
+│   ├── BandSummaryCodec.java           # packs one captured side into its wire form and back
 │   ├── BandSteps.java                  # the one face-adjacent step inside the paired bands, shared by the rule families
 │   ├── DependencyRuleRegistry.java     # versioned rule families per MC/mod set
 │   ├── VanillaRuleRegistry.java        # the vanilla rule set and the registry built from it, with its rule version

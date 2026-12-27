@@ -80,6 +80,8 @@ Missing a required family makes every boundary of that dimension unresolved, and
 
 Nothing acts on a decision yet: no ownership path reads it, and no summary leaves the server.
 
+A captured side has its wire form (`common/redstone/BandSummary`, `RedstonePackets.Band`): dimension, boundary, chunk, revision and rule identity, then the band as a token palette with packed indices in the capture's own cell order, then the captured facts, block-entity shapes and any proposal layer. One summary is bounded at 256 KB, well below the link's 1 MB frame limit, so a band travels whole or not at all: a band that does not fit is a refused boundary rather than a fragmented one, because a partial band would read as known air. A received summary is remote input, so the reader bounds the payload, the palette, the fact count and every string, and refuses a cell index outside its palette, a cell count that does not match the build height, a position outside the band's own two columns, a duplicate palette token, an unknown field ordinal and a trailing byte. `BandSummaryCodec` packs and unpacks a captured side without reordering or repairing it. Nothing sends one yet: the payload is registered in both directions and is needed at the first cross-owner boundary, not before.
+
 The band-fact plan is the other half of the same gate. Every vanilla rule still narrows on the facts `docs/redstone.md` records as unplanned - a comparator's block-entity output, a dust cell's horizontal connection shape, a diode's rigid-support answer - so a registry that covered every family would still refuse the boundaries those reads reach. The registry gate cannot substitute for those facts.
 
 ### Pistons and moving blocks status in 26.3
