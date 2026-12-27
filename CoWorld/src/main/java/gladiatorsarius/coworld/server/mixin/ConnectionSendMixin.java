@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.mixin;
 
+import gladiatorsarius.coworld.server.handshake.PingMonitor;
 import gladiatorsarius.coworld.server.handshake.PingProber;
 import io.netty.channel.ChannelFutureListener;
 import net.minecraft.network.Connection;
@@ -15,5 +16,6 @@ public final class ConnectionSendMixin {
 	private void coworld$doSendPacket(Packet<?> packet, ChannelFutureListener listener, boolean flush,
 									  CallbackInfo ci) {
 		PingProber.onPacketSent(packet);
+		PingMonitor.onPacketSent(packet);
 	}
 }

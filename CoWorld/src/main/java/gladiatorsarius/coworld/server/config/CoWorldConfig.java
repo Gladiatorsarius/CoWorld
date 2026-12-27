@@ -14,7 +14,7 @@ import java.util.Properties;
 
 public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int maxSubServers, int maxPing,
 							int maxOwnershipRadius, long syncSpeedLimit,
-							int helloTimeoutTicks, int pingProbeTimeoutTicks, String logLevel,
+							int helloTimeoutTicks, int pingProbeTimeoutTicks, int highPingTicks, String logLevel,
 							int vanillaPlayerHandoverReleaseDistance, int redstoneTakeoverMaxChunks,
 							int handoverOfferTimeoutTicks, int disconnectGraceTicks,
 							int resendHistoryTicks, long resendHistoryBytes, int disconnectTimeoutTicks,
@@ -23,6 +23,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 	public CoWorldConfig {
 		if (maxSubServers < 0 || maxPing < 0 || maxOwnershipRadius < 0
 			|| syncSpeedLimit < 0 || helloTimeoutTicks < 0 || pingProbeTimeoutTicks < 0
+			|| highPingTicks <= 0
 			|| !isLogLevel(logLevel)
 			|| vanillaPlayerHandoverReleaseDistance <= 0 || redstoneTakeoverMaxChunks <= 0
 			|| handoverOfferTimeoutTicks <= 0 || disconnectGraceTicks <= 0
@@ -37,7 +38,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 		return new CoWorldConfig(true, false, 20, CoWorldDefaults.MAX_PING,
 			CoWorldDefaults.MAX_OWNERSHIP_RADIUS, CoWorldDefaults.SYNC_SPEED_LIMIT,
 			CoWorldDefaults.HANDSHAKE_HELLO_TIMEOUT_TICKS, CoWorldDefaults.PING_PROBE_TIMEOUT_TICKS,
-			CoWorldDefaults.LOG_LEVEL,
+			CoWorldDefaults.HIGH_PING_TICKS, CoWorldDefaults.LOG_LEVEL,
 			CoWorldDefaults.VANILLA_PLAYER_HANDOVER_RELEASE_DISTANCE, CoWorldDefaults.REDSTONE_TAKEOVER_MAX_CHUNKS,
 			CoWorldDefaults.HANDOVER_OFFER_TIMEOUT_TICKS, CoWorldDefaults.DISCONNECT_GRACE_TICKS,
 			CoWorldDefaults.RESEND_HISTORY_TICKS, CoWorldDefaults.RESEND_HISTORY_BYTES, CoWorldDefaults.DISCONNECT_TIMEOUT_TICKS,
@@ -72,9 +73,10 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 			long syncSpeedLimit = longProperty(properties, "sync_speed_limit", defaults.syncSpeedLimit(), 0, 1_000_000_000_000L);
 			int helloTimeout = intProperty(properties, "handshake_hello_timeout_ticks", defaults.helloTimeoutTicks(), 0, 1_000_000);
 			int pingTimeout = intProperty(properties, "ping_probe_timeout_ticks", defaults.pingProbeTimeoutTicks(), 0, 1_000_000);
+			int highPingTicks = intProperty(properties, "high_ping_ticks", defaults.highPingTicks(), 1, 1_000_000);
 			String logLevel = stringProperty(properties, "log_level", defaults.logLevel());
 			return new CoWorldConfig(offloadEnabled, requireCoworld, maxSubServers, maxPing,
-				maxOwnershipRadius, syncSpeedLimit, helloTimeout, pingTimeout, logLevel,
+				maxOwnershipRadius, syncSpeedLimit, helloTimeout, pingTimeout, highPingTicks, logLevel,
 				intProperty(properties, "vanilla_player_handover_release_distance",
 					defaults.vanillaPlayerHandoverReleaseDistance(), 1, Integer.MAX_VALUE),
 				intProperty(properties, "redstone_takeover_max_chunks", defaults.redstoneTakeoverMaxChunks(), 1, Integer.MAX_VALUE),
@@ -110,6 +112,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				sync_speed_limit=%d
 				handshake_hello_timeout_ticks=%d
 				ping_probe_timeout_ticks=%d
+				high_ping_ticks=%d
 				log_level=%s
 				vanilla_player_handover_release_distance=%d
 				redstone_takeover_max_chunks=%d
@@ -124,7 +127,8 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				handover_verification_ticks=%d
 				""", defaults.offloadEnabled(), defaults.requireCoworld(), defaults.maxSubServers(), defaults.maxPing(),
 				defaults.maxOwnershipRadius(), defaults.syncSpeedLimit(),
-				defaults.helloTimeoutTicks(), defaults.pingProbeTimeoutTicks(), defaults.logLevel(),
+				defaults.helloTimeoutTicks(), defaults.pingProbeTimeoutTicks(), defaults.highPingTicks(),
+				defaults.logLevel(),
 				defaults.vanillaPlayerHandoverReleaseDistance(), defaults.redstoneTakeoverMaxChunks(),
 				defaults.handoverOfferTimeoutTicks(), defaults.disconnectGraceTicks(),
 				defaults.resendHistoryTicks(), defaults.resendHistoryBytes(), defaults.disconnectTimeoutTicks(),

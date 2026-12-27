@@ -24,7 +24,9 @@ public final class HandshakeHandler {
 
 	private final CoWorldConfig config;
 	private final SessionManager sessions;
+	private final ServerGamePacketListenerImpl listener;
 	private final PingProber prober;
+	private PingMonitor pingMonitor;
 	private final String player;
 	private State state = State.WAITING_FOR_HELLO;
 	private int helloSimulationDistance;
@@ -50,6 +52,7 @@ public final class HandshakeHandler {
 							String schemaId, int schemaVersion) {
 		this.config = config;
 		this.sessions = sessions;
+		this.listener = listener;
 		this.prober = new PingProber(listener);
 		this.player = listener.player.getGameProfile().name();
 		this.releaseVersion = releaseVersion;
@@ -68,6 +71,7 @@ public final class HandshakeHandler {
 
 	public void tick(long serverTick) {
 		currentServerTick = serverTick;
+		if (pingMonitor != null) pingMonitor.tick(serverTick);
 	}
 
 	/**
@@ -157,6 +161,8 @@ public final class HandshakeHandler {
 		activeSession = sessionId;
 		state = State.ACCEPTED;
 		prober.discard();
+		pingMonitor = new PingMonitor(listener, sessionId, config.maxPing(), config.highPingTicks(),
+			currentServerTick + PingMonitor.SAMPLE_INTERVAL_TICKS);
 		return new Accept(ProtocolVersion.V1, requestedRadius, config.syncSpeedLimit(), sessionId);
 	}
 
@@ -190,6 +196,10 @@ public final class HandshakeHandler {
 	public void disconnect() {
 		CoWorldLog.debug("[handshake] discarded player={} reason=disconnect", player);
 		if (sessionAccepted) sessions.endSession(activeSession);
+		if (pingMonitor != null) {
+			pingMonitor.close();
+			pingMonitor = null;
+		}
 		sessionAccepted = false;
 		activeSession = null;
 		prober.close();

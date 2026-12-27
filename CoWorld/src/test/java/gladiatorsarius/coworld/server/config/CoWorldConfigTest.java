@@ -29,6 +29,7 @@ class CoWorldConfigTest {
 
 	private static Stream<Setting> settings() {
 		return Stream.of(
+			new Setting("high_ping_ticks", 100, 200, CoWorldConfig::highPingTicks),
 			new Setting("vanilla_player_handover_release_distance", 12, 16, CoWorldConfig::vanillaPlayerHandoverReleaseDistance),
 			new Setting("redstone_takeover_max_chunks", 64, 128, CoWorldConfig::redstoneTakeoverMaxChunks),
 			new Setting("handover_offer_timeout_ticks", 100, 120, CoWorldConfig::handoverOfferTimeoutTicks),
@@ -133,17 +134,10 @@ class CoWorldConfigTest {
 	}
 
 	@Test
-	void doesNotWriteReservedHighPingSetting() throws Exception {
-		CoWorldConfig.load(configDirectory);
-
-		assertFalse(readProperties().containsKey("high_ping_ticks"));
-	}
-
-	@Test
-	void ignoresReservedHighPingSetting() throws Exception {
+	void rejectsMalformedHighPingTicks() throws Exception {
 		Files.writeString(configFile(), "high_ping_ticks=not-a-number");
 
-		assertEquals(CoWorldConfig.defaults(), CoWorldConfig.load(configDirectory));
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
 	}
 
 	private Path configFile() {

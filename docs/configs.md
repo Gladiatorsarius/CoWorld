@@ -7,8 +7,7 @@ Time windows use real-server ticks and `_ticks` names. Seconds below assume 20 T
 Server settings may be overridden in `config/coworld-server.properties`:
 `offload_enabled`, `require_coworld`, `max_sub_servers`, `max_ping`,
 `max_ownership_radius`, `sync_speed_limit`, `handshake_hello_timeout_ticks`,
-`ping_probe_timeout_ticks`, and `log_level`. `high_ping_ticks` is reserved for planned
-post-accept hand-back and is not read by V1. Integer values must be
+`ping_probe_timeout_ticks`, `high_ping_ticks`, and `log_level`. Integer values must be
 nonnegative and boolean values must be `true` or `false`; malformed files fail at
 server startup. Client settings may be set in
 `config/coworld-client.properties` with `offloading=true|false`,
@@ -20,8 +19,8 @@ If a file is absent, CoWorld writes the documented defaults on first startup.
 Sanity limits: `max_sub_servers` 10,000, `max_ping` 60,000 ms,
 `max_ownership_radius` 512 chunks, `sync_speed_limit` 1,000,000,000,000
 bytes/s, handshake timeouts 1,000,000 ticks, and `log_level` exactly `normal`
-or `debug`; an unknown client `log_level` falls back to `normal`. The planned
-`high_ping_ticks` is capped at 1,000,000 ticks too. Out-of-range or malformed
+or `debug`; an unknown client `log_level` falls back to `normal`. `high_ping_ticks`
+is capped at 1,000,000 ticks too. Out-of-range or malformed
 values reject startup for the server. A malformed client config fails closed by
 disabling offloading; an invalid client `log_level` only falls back to `normal`.
 
@@ -33,9 +32,9 @@ disabling offloading; an invalid client `log_level` only falls back to `normal`.
   usual Decline and plays normally. The wait is the Hello window, so an unmodded player is removed a
   few seconds after joining; lower `handshake_hello_timeout_ticks` to shorten it. **Default:** false.
 - `max_sub_servers`: Maximum simultaneous sub-server instances, including startup and hand-back. A new instance at the cap is declined, without kicking its player. **Unit:** instances. **Default:** 20.
-- `max_ping`: Maximum accepted round-trip time. Handshake uses the median of three completed vanilla keepalive probes, measured on the network thread without a tick wait, so 70 ms is a realistic cap rather than a tick-inflated one. A value equal to the limit passes; only a larger value fails. A frozen client window can inflate RTT. Ping is not monitored after Accept. **Unit:** milliseconds. **Default:** 70 ms.
+- `max_ping`: Maximum accepted round-trip time. Handshake uses the median of three completed vanilla keepalive probes, measured on the network thread without a tick wait, so 70 ms is a realistic cap rather than a tick-inflated one. A value equal to the limit passes; only a larger value fails. A frozen client window can inflate RTT. Ping is not re-checked as an admission rule after Accept; `high_ping_ticks` counts the post-Accept samples. **Unit:** milliseconds. **Default:** 70 ms.
 - `log_level`: `normal` logs only important events such as handshake results; `debug` adds timings, state changes, decisions with their inputs, and probe IDs. Warnings and errors are always shown. Component lines carry a tag such as `[handshake]`; the loading line is identified by its logger. **Default:** `normal`.
-- `high_ping_ticks`: Planned, not implemented in V1. When added, this is the number of consecutive real-server ticks a monitored ping must exceed `max_ping` before hand-back begins; a measurement at or below the limit resets the counter. **Default:** 100 (5 seconds) when implemented.
+- `high_ping_ticks`: Number of consecutive real-server ticks a monitored ping must exceed `max_ping` before a hand-back request is raised; a measurement at or below the limit resets the counter. After Accept, the server samples the same vanilla keepalive RTT once per 20 real-server ticks and each completed sample above the cap adds one sample interval, so 100 is five consecutive seconds of high ping. A sample that is never written or never echoed is dropped, not guessed. Reaching the threshold raises one request per stretch of high ping, not one per later sample. The ownership path that acts on the request is not live yet, so the request currently only logs at debug. **Unit:** ticks. **Default:** 100.
 - `max_ownership_radius`: Nonnegative integer cap, in chunks. Requested radius is the minimum of this cap and client simulation distance. The square includes offsets satisfying `abs(dx) <= radius` and `abs(dz) <= radius`. A radius of 0 disables offloading for that client. Claims, unmodded-player occupied-chunk rule, and whole-redstone-set rules constrain actual ownership; redstone sets may extend beyond the square. **Default:** 8.
 - `offload_level`: Planned, not implemented in V1: not written to the config file and not read by
   any code. `default` is today's rule, the client simulates only its requested square. `maximum`

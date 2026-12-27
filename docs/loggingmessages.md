@@ -61,6 +61,11 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[simdistance]` | `ignored player={} reason={} distance={} sequence={}` | A distance update refused for its session, sequence or range; nothing changed. |
 | `CoWorldServer` | `[simdistance]` | `ignored player={} reason=malformed` | An unreadable distance update was dropped without changing the session. |
 | `CoWorldServer` | `[simdistance]` | `ignored player={} reason=wrong session sequence={}` | A distance update for a session other than the active one was dropped. |
+| `CoWorldServer` | `[ping]` | `probe sent player={} id={} tick={}` | A post-Accept ping sample probe was sent. |
+| `CoWorldServer` | `[ping]` | `sample player={} rtt_ms={} ticks_above={}/{}` | A completed post-Accept RTT sample and the counter it produced. |
+| `CoWorldServer` | `[ping]` | `sample timed out player={} id={}` | The probe was never echoed; the sample is dropped instead of guessed. |
+| `CoWorldServer` | `[ping]` | `probe echo without write player={} id={}` | An echo arrived before its write timestamp; no sample. |
+| `CoWorldServer` | `[ping]` | `hand-back requested player={} rtt_ms={} ticks_above={} threshold={}` | Sustained high ping reached the threshold and the hand-back request was raised. |
 | `CoWorldServer` | `[redstone]` | `band facts verified certified={}` | The startup canary verified the certified set against the running artifact. |
 | `CoWorldServer` | `[redstone]` | `band rules incomplete coverage={} missing={}` | The dependency rule registry does not cover every family this mod set needs, so every boundary of that dimension stays server-owned. |
 | `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
