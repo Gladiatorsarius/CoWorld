@@ -18,11 +18,13 @@ Players without CoWorld connect normally and cannot host a sub-server. They stay
 
 The requested radius is `min(client simulation distance, max_ownership_radius)`, in chunks. It defines an inclusive square centered on the player's current chunk, not automatic ownership of every loaded chunk. Radius zero means no offloading.
 
-The hosting player's client simulation-distance setting, reported in Hello and on changes, supplies `client simulation distance`; it is not the view distance or another visiting player's setting. The real server recomputes the candidate square after that player changes chunk or dimension, changes simulation distance, the server cap changes, or the TPS guard changes its session-local reduction. Apply `max(0, min(client simulation distance, max_ownership_radius) - reduction)` after the [TPS guard](configs.md#performance-and-verification); a successful window does not reset reduction. Recalculation prepares normal transfers, never silently changes committed ownership.
+The hosting player's client simulation-distance setting, sent in Hello, supplies `client simulation distance`; it is not the view distance or another visiting player's setting. The real server recomputes the candidate square after that player changes chunk or dimension, changes simulation distance (once the [update below](#simulation-distance-update) exists), the server cap changes, or the TPS guard changes its session-local reduction. Apply `max(0, min(client simulation distance, max_ownership_radius) - reduction)` after the [TPS guard](configs.md#performance-and-verification); a successful window does not reset reduction. Recalculation prepares normal transfers, never silently changes committed ownership.
 
 Every chunk has exactly one authoritative owner. Only that owner's results modify the authoritative world. Existing claims remain first come, first served under [multi-client arbitration](multi-client-arbitration.md). Connected redstone chunks stay whole and may extend beyond the requested square within the configured set-size cap. Chunks that are not ready, eligible, or committed stay with their current owner.
 
 ### Simulation distance update
+
+Status: designed, not implemented in V1. No `coworld:simulation_distance_update` payload is registered, `HelloSender` sends only the join-time Hello, and `SessionManager` validates no updates. The client reads its simulation distance once at join and does not report later changes ([handshake](handshake.md#session-state)), so the server never recomputes the requested radius mid-session. Everything below in this section is the design for the later implementation.
 
 Fabric custom payload ID: `coworld:simulation_distance_update`. It is a post-Accept payload, separate from the three handshake payloads (Hello, Accept, Decline) and the vanilla keepalive RTT probes. It is a bounded, session-bound follow-up, not an ownership-grant packet.
 
@@ -40,7 +42,7 @@ Server validation: reject stale or out-of-order sequences, and ignore other or m
 
 Risks and mitigations: bind every update to the active session ID, enforce the monotonic sequence, and ignore bad updates without changing ownership.
 
-Implementation: `SessionManager` validates each update against the active session and the monotonic sequence, then recomputes the radius through the normal handover rules. `HelloSender` adds a post-Accept sender. This behavior needs manual or in-game verification; see [testing.md](testing.md) for the automated test policy.
+Implementation: `SessionManager` would validate each update against the active session and the monotonic sequence, then recompute the radius through the normal handover rules. `HelloSender` would add a post-Accept sender. Neither exists yet; this behavior needs manual or in-game verification once it does. See [testing.md](testing.md) for the automated test policy.
 
 Use `floor(x/16)` and `floor(z/16)` for position-to-chunk membership, including negative coordinates. A chunk includes its lower boundary and excludes its upper one. Entity/player position, not bounding-box overlap, determines membership. Non-player riding/leash groups are the explicit entity-authority exception: all members follow their deterministic lead's position chunk, even when trailing members occupy other chunks. This does not move those chunks' block ownership. Players keep their own position-based authority. See [entity groups](entity-handover.md#related-entities-and-block-references).
 
