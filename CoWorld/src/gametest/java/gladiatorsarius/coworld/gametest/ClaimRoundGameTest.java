@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
+import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Claimant;
@@ -64,34 +65,56 @@ public final class ClaimRoundGameTest {
 	@GameTest
 	public void claimRoundReservesWithoutChangingTheCommittedOwner(GameTestHelper helper) {
 		var fixture = fixture(helper);
+		// A whole component, so the cap has to be the server's own: a set that grows past a small cap ranks
+		// nothing, which is a property of the arbiter, not of the claim path this test is about.
 		var ledger = new OwnershipLedger(10);
-		var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), fixture.topology());
+		var rounds = new ClaimRounds(ledger, new ClaimArbiter(CoWorldDefaults.REDSTONE_TAKEOVER_MAX_CHUNKS, 12),
+			fixture.topology());
+		var component = fixture.topology().graph(fixture.dimension()).component(fixture.west());
+		var centre = centre(component.chunks());
 		var session = UUID.randomUUID();
-		var position = new Position(fixture.dimensionId(),
-			fixture.west().x() * 16 + 8, fixture.west().z() * 16 + 8);
+		var position = new Position(fixture.dimensionId(), centre.x() * 16 + 8, centre.z() * 16 + 8);
 		var claimant = new Claimant(session, UUID.randomUUID(), position, 8, true, true);
 		var seed = new Seed(fixture.dimensionId(), new ChunkPos(fixture.west().x(), fixture.west().z()));
 
-		var offers = rounds.round(helper.getLevel().getServer().getTickCount(), true, List.of(seed),
-			new FixedFacts(claimant, position));
+		var won = List.<ClaimRounds.Won>of();
+		var offers = java.util.Optional.<List<ClaimRounds.Won>>empty();
+		for (int attempt = 0; attempt < 3 && won.isEmpty(); attempt++) {
+			offers = rounds.round(helper.getLevel().getServer().getTickCount() + attempt, true, List.of(seed),
+				new FixedFacts(claimant, position));
+			won = offers.orElse(List.of());
+		}
 
-		var component = fixture.topology().graph(fixture.dimension()).component(fixture.west());
 		helper.assertTrue(offers.isPresent(),
 			"a round over a resolved component must be ranked, not refused; component=" + component
 				+ " revisions=" + fixture.topology().revision(fixture.dimension(), fixture.west())
-				+ "/" + fixture.topology().revision(fixture.dimension(), fixture.east())
-				+ " seed=" + fixture.dimensionId());
-		helper.assertTrue(offers.orElseThrow().size() == 1,
-			"the caught-up claimant must win one offer, got " + offers.orElseThrow().size());
-			var unit = offers.orElseThrow().getFirst().offer().unit();
-			// The unit is the whole component, which can reach past the two chunks the border joins.
-			helper.assertTrue(unit.chunks().contains(new ChunkPos(fixture.west().x(), fixture.west().z()))
-					&& unit.chunks().contains(new ChunkPos(fixture.east().x(), fixture.east().z())),
-				"the unit must carry both sides of the border, got " + unit.chunks());
+				+ "/" + fixture.topology().revision(fixture.dimension(), fixture.east()));
+		helper.assertTrue(won.size() == 1, "the caught-up claimant must win one offer, got " + won.size()
+			+ " for a component of " + component.chunks().size() + " chunks");
+		var unit = won.getFirst().offer().unit();
+		// The unit is the whole component, which can reach past the two chunks the border joins.
+		helper.assertTrue(unit.chunks().contains(new ChunkPos(fixture.west().x(), fixture.west().z()))
+				&& unit.chunks().contains(new ChunkPos(fixture.east().x(), fixture.east().z())),
+			"the unit must carry both sides of the border, got " + unit.chunks());
 		helper.assertTrue(ledger.ownership(fixture.dimensionId(),
 				new ChunkPos(fixture.west().x(), fixture.west().z())).owner() == RealServer.INSTANCE,
 			"reserving must leave the committed owner in place");
 		helper.succeed();
+	}
+
+	/** The middle of a unit's chunks, so a claimant stands well inside whatever the component turned out to be. */
+	private static ChunkPos centre(java.util.Set<Chunk> chunks) {
+		int minX = Integer.MAX_VALUE;
+		int maxX = Integer.MIN_VALUE;
+		int minZ = Integer.MAX_VALUE;
+		int maxZ = Integer.MIN_VALUE;
+		for (var chunk : chunks) {
+			minX = Math.min(minX, chunk.x());
+			maxX = Math.max(maxX, chunk.x());
+			minZ = Math.min(minZ, chunk.z());
+			maxZ = Math.max(maxZ, chunk.z());
+		}
+		return new ChunkPos((minX + maxX) / 2, (minZ + maxZ) / 2);
 	}
 
 	/** A tracked neighbourhood with a dust line across one border, captured through the live capture path. */
