@@ -28,6 +28,9 @@ import gladiatorsarius.coworld.server.handover.HandoverPeers;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
+import gladiatorsarius.coworld.server.ownership.SessionReadiness;
+import gladiatorsarius.coworld.server.ownership.LiveClaimFacts;
+import gladiatorsarius.coworld.server.ownership.ClaimRounds;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
 import gladiatorsarius.coworld.server.redstone.capture.BandChangeTrigger;
@@ -39,6 +42,7 @@ import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 
+import java.util.List;
 import java.util.Map;
 
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
@@ -54,6 +58,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
 	private static HandoverCoordinator handovers;
+	private static ClaimRounds claimRounds;
+	/**
+	 * How far from a member a session's player must stand to claim it. The round only reserves, so this decides
+	 * nothing about ownership yet; a config value for the claim radius is a separate decision.
+	 */
+	private static final int CLAIM_RADIUS_CHUNKS = 8;
 
 	@Override
 	public void onInitializeServer() {
@@ -68,6 +78,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (borders != null) BandChangeTrigger.install(borders);
 			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
 			ownershipSessions = ownership == null ? null : new OwnershipSessions();
+			claimRounds = ownership == null || borders == null ? null
+				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
 			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
 					offer -> false,
 					new HandoverPeers<ServerPlayer>(ownershipSessions,
@@ -86,6 +98,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownership = null;
 			ownershipSessions = null;
 			handovers = null;
+			claimRounds = null;
 			RedstoneRuleGate.stop();
 		});
 		if (SubServerAgent.isSubServerRole()) {
@@ -155,6 +168,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (coordinator != null) coordinator.expire(server.getTickCount());
 			var driver = borders;
 			if (driver != null) driver.tick(server);
+			rankClaims(server, server.getTickCount());
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
@@ -168,6 +182,70 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
 		});
+	}
+
+	/**
+	 * Ranks one claim round over everything this server captured this tick. It reserves only: no offer is sent,
+	 * no phase advances and no chunk changes hands, so a server that never adopts a won offer is unaffected by
+	 * this running. The round is attested complete only when the capture queue has drained, because a boundary
+	 * still queued is a join the round has not seen.
+	 */
+	private static void rankClaims(MinecraftServer server, long tick) {
+		var rounds = claimRounds;
+		var driver = borders;
+		var sessions = ownershipSessions;
+		if (rounds == null || driver == null || sessions == null) {
+			return;
+		}
+		var standing = new java.util.ArrayList<LiveClaimFacts.Standing>();
+		for (var player : server.getPlayerList().getPlayers()) {
+			var level = player.level();
+			standing.add(new LiveClaimFacts.Standing() {
+				@Override
+				public java.util.UUID playerId() {
+					return player.getUUID();
+				}
+
+				@Override
+				public net.minecraft.resources.Identifier dimension() {
+					return level.dimension().identifier();
+				}
+
+				@Override
+				public double x() {
+					return player.getX();
+				}
+
+				@Override
+				public double z() {
+					return player.getZ();
+				}
+
+				@Override
+				public boolean modded() {
+					return sessions.session(player.getUUID()) != null;
+				}
+			});
+		}
+		var facts = new LiveClaimFacts(standing, sessions, sync == null ? SessionReadiness.NONE : sync,
+			CLAIM_RADIUS_CHUNKS);
+		boolean complete = driver.queued() == 0;
+		var topology = driver.topology();
+		int seeds = 0;
+		int offers = 0;
+		for (var dimensionId : topology.dimensions()) {
+			var dimension = net.minecraft.resources.Identifier.parse(dimensionId);
+			var dimensionSeeds = ClaimRounds.seeds(topology, dimension);
+			if (dimensionSeeds.isEmpty()) {
+				continue;
+			}
+			seeds += dimensionSeeds.size();
+			offers += rounds.round(tick, complete, dimensionSeeds, facts).map(List::size).orElse(0);
+		}
+		if (seeds > 0) {
+			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={}",
+				tick, seeds, offers, complete);
+		}
 	}
 
 	/**

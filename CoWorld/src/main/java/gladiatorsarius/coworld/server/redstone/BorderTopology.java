@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
@@ -92,6 +93,11 @@ public final class BorderTopology {
             store.accepted.remove(new Band(boundary, chunk));
             store.statuses.remove(boundary);
         }
+    }
+
+    /** The dimensions this server tracks at least one chunk in. */
+    public Set<String> dimensions() {
+        return Set.copyOf(dimensions.keySet());
     }
 
     /** The revision a tracked chunk is at, or null when this server does not track it. */

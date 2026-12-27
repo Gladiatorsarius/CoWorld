@@ -82,6 +82,25 @@ public final class ClaimRounds {
     }
 
     /**
+     * The seeds a round should rank for one dimension: every chunk a tracked boundary joins. A chunk appears
+     * once however many boundaries it takes part in, and a boundary of an untracked dimension is no seed.
+     */
+    public static List<Seed> seeds(BorderTopology topology, Identifier dimension) {
+        Objects.requireNonNull(topology);
+        Objects.requireNonNull(dimension);
+        var members = new java.util.LinkedHashSet<ChunkPos>();
+        for (var boundary : topology.tracked(dimension.toString())) {
+            members.add(new ChunkPos(boundary.first().x(), boundary.first().z()));
+            members.add(new ChunkPos(boundary.second().x(), boundary.second().z()));
+        }
+        var seeds = new ArrayList<Seed>(members.size());
+        for (var member : members) {
+            seeds.add(new Seed(dimension, member));
+        }
+        return List.copyOf(seeds);
+    }
+
+    /**
      * Ranks and reserves one tick's round. The caller attests {@code completeAndJoinFree}: that these seeds are
      * the entire authoritative sample for the tick and that no topology join is pending.
      *
