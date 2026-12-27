@@ -21,13 +21,17 @@ class ShippedModStateTableTest {
     void theShippedTableParsesAndCertifiesOnlyThisModsOwnJar() throws IOException {
         var table = shipped();
 
-        assertEquals(1, table.size(), "one entry, for this mod's own jar");
+        assertEquals(2, table.size(), "this mod's own jar and the one Fabric API build that was audited");
         var own = table.find("coworld-0.117.0-alpha.jar", "0".repeat(64));
         assertTrue(own.isPresent(), "the own-jar entry matches by prefix, whatever the build's hash");
         assertEquals(Policy.TRANSFERABLE_SIMULATION, own.get().behaviors().get("chunk-simulation"));
         assertEquals(Policy.HOST_ONLY_SERVICE, own.get().behaviors().get("loopback-link"));
-        assertTrue(table.find("fabric-api-0.1.0.jar", "0".repeat(64)).isEmpty(),
-            "no third-party mod is certified");
+        var fabricApi = table.find("fabric-api-0.167.0+26.3.jar",
+            "ec6c9dbd884d68ae071fdc96cbdd91f2a5256bf3085a3b457e475827b31cad19");
+        assertTrue(fabricApi.isPresent(), "the audited Fabric API build is pinned");
+        assertTrue(fabricApi.get().noSimulationState(), "it is certified as a library with no simulation behavior");
+        assertTrue(table.find("fabric-api-0.168.0+26.3.jar", "1".repeat(64)).isEmpty(),
+            "another Fabric API build is not covered by the pin");
     }
 
     @Test
@@ -37,7 +41,7 @@ class ShippedModStateTableTest {
         assertEquals(ModStateVerdict.COMPATIBLE,
             TableModStateEvidence.of(table, List.of(mod("coworld-0.117.0-alpha.jar"))).verdict(UUID.randomUUID()));
         assertEquals(ModStateVerdict.VETOED,
-            TableModStateEvidence.of(table, List.of(mod("coworld-0.117.0-alpha.jar"), mod("fabric-api.jar")))
+            TableModStateEvidence.of(table, List.of(mod("coworld-0.117.0-alpha.jar"), mod("some-other-mod.jar")))
                 .verdict(UUID.randomUUID()));
     }
 
