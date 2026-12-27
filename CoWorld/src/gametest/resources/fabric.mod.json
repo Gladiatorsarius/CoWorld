@@ -6,6 +6,7 @@
 	"environment": "*",
 	"entrypoints": {
 		"fabric-gametest": [
+			"gladiatorsarius.coworld.gametest.ClaimRoundGameTest",
 			"gladiatorsarius.coworld.gametest.SnapshotCaptureGameTest"
 		],
 		"fabric-client-gametest": [
