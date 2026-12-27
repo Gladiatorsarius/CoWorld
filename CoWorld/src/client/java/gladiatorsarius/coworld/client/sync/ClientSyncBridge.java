@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
+import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -64,7 +65,7 @@ public final class ClientSyncBridge {
 			Thread thread = new Thread(task, "coworld-sync-io");
 			thread.setDaemon(true);
 			return thread;
-		}), PENDING_PARTS), () -> FabricLoader.getInstance().getGameDir().resolve("coworld-cache"),
+		}), PENDING_PARTS), () -> CacheDirectoryManager.rootFor(FabricLoader.getInstance().getGameDir()),
 			System::nanoTime);
 	}
 
@@ -164,8 +165,8 @@ public final class ClientSyncBridge {
 				return;
 			} else {
 				Path allCaches = caches.get();
-				Path cacheRoot = allCaches.resolve(manifest.serverUuid().toString())
-					.resolve(manifest.worldUuid().toString());
+				Path cacheRoot = CacheDirectoryManager.directory(allCaches,
+					manifest.serverUuid(), manifest.worldUuid());
 				created = new SyncAttempt(offeredGeneration, manifest.sessionId(), cacheRoot,
 					() -> newAllowance(allCaches, cacheRoot, current.allowance()),
 					value -> isCurrent(current, value),
