@@ -141,7 +141,8 @@ server/
 │   ├── FileSyncSender.java             # streams folder files, safe paths, throttled
 │   ├── WorldDataSender.java            # world metadata, datapacks, all player data
 │   ├── ChunkSnapshotter.java           # end-of-tick snapshots, starts delta tracking
-│   └── ModStateClassifier.java         # mod-state policy per required mod
+│   ├── ModStateClassifier.java         # mod-state policy per required mod
+│   └── ModStateVetoEvidence.java       # detached mod-state veto for the exact server/world, execution revision and applicable policy
 ├── syncorder/                          # syncing-order.md
 │   ├── SessionSyncCoordinator.java     # drives phases 1-9 per accepted session
 │   └── BackgroundSyncQueue.java        # deterministic ring/movement chunk order
