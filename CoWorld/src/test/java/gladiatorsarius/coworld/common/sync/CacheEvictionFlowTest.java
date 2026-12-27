@@ -41,7 +41,7 @@ class CacheEvictionFlowTest {
 		uses.initialize(allowance);
 		pins = new CachePins();
 		guard = new CacheEvictionGuard(root, uses, pins);
-		flow = new CacheEvictionFlow(root, guard, allowance);
+		flow = new CacheEvictionFlow(root, guard, allowance, pins);
 	}
 
 	@Test
@@ -84,7 +84,7 @@ class CacheEvictionFlowTest {
 		write(world.resolve("revisions/rev/a.jar"), 140);
 		write(world.resolve("manifest"), 40);
 		var smaller = new SyncAllowance(500, INDEX_BYTES + 140);
-		var smallerFlow = new CacheEvictionFlow(root, guard, smaller);
+		var smallerFlow = new CacheEvictionFlow(root, guard, smaller, pins);
 
 		var result = smallerFlow.evictFor(600);
 
@@ -150,7 +150,7 @@ class CacheEvictionFlowTest {
 	void neverCreditsMoreThanTheLedgerCounts() throws IOException {
 		write(cache(FIRST).resolve("revisions/rev/manifest"), 140);
 		var smaller = new SyncAllowance(500, INDEX_BYTES);
-		var smallerFlow = new CacheEvictionFlow(root, guard, smaller);
+		var smallerFlow = new CacheEvictionFlow(root, guard, smaller, pins);
 
 		var result = smallerFlow.evictFor(600);
 
