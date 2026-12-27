@@ -40,7 +40,8 @@ class CoWorldConfigTest {
 			new Setting("min_subserver_tps", 20, 17, CoWorldConfig::minSubserverTps),
 			new Setting("subserver_tps_window_ticks", 100, 60, CoWorldConfig::subserverTpsWindowTicks),
 			new Setting("player_handover_prediction_ticks", 40, 24, CoWorldConfig::playerHandoverPredictionTicks),
-			new Setting("handover_verification_ticks", 0, 10, CoWorldConfig::handoverVerificationTicks));
+			new Setting("handover_verification_ticks", 0, 10, CoWorldConfig::handoverVerificationTicks),
+			new Setting("redstone_claim_radius_chunks", 8, 12, CoWorldConfig::redstoneClaimRadiusChunks));
 	}
 
 	private static Stream<Arguments> invalidValues() {

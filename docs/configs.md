@@ -48,6 +48,7 @@ disabling offloading; an invalid client `log_level` only falls back to `normal`.
   post-Accept ping monitoring first. **Default:** `default` when implemented.
 - `vanilla_player_handover_release_distance`: Positive integer distance, in chunks, for releasing an unmodded-player-occupied chunk when its old sub-server owner's player moves away. Measure `max(abs(dx), abs(dz))` from that old owner's player chunk to the occupied chunk in the same dimension, not from a prospective new owner. Strictly greater than the threshold permits transfer to the real server or another eligible sub-server; equality remains protected. The real server has no owner-player position and cannot qualify through this distance exception alone. Moving and stationary occupants have the same rule. One occupied member pins a whole redstone set unless every occupied member qualifies for release. Clean shutdown, failure reclaim, and required redstone consolidation remain exceptions. **Default:** 12.
 - `redstone_takeover_max_chunks`: Maximum number of distinct chunks in a transferable redstone set. Equality is allowed; larger sets stay entirely server-owned. **Unit:** chunks. **Default:** 64.
+- `redstone_claim_radius_chunks`: How far from a member chunk a session's player may stand and still claim that member in a claim round. The round only reserves, so this decides no ownership by itself. **Unit:** chunks. **Default:** 8.
 
 ## Transfer and liveness
 
