@@ -174,6 +174,7 @@ server/
 │   ├── ConsolidationAttempts.java      # exact source attempts and evidence for a timed whole-hold transfer
 │   ├── ConsolidationCancellationWork.java # retain exact timed-hold cancel work until ledger-accepted evidence
 │   ├── ConsolidationScopeProjection.java # exact history scope candidates for every held source owner
+│   ├── ClaimRounds.java                # one claim round sampled from the live topology, reserved through the arbiter
 │   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
 │   ├── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
 │   └── ObservedStopProjection.java    # detached final-state value from the exact bound stop receipt
@@ -311,6 +312,7 @@ client/                                 # src/client
 
 `CoWorld/src/test/java/gladiatorsarius/coworld/server/ownership/`:
 
+- `ClaimRoundsTest.java`: a round over the live topology: the resolved component becomes the unit, an unresolved boundary or an uncaught-up session ranks nothing, and a reserved claim leaves the committed owner in place.
 - `ConsolidationCancellationWorkTest.java`: detached timed-hold expiry, retry identity and terminal evidence.
 
 ## Shared tests
