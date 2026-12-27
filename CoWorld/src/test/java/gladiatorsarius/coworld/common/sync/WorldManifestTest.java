@@ -8,12 +8,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class WorldManifestTest {
@@ -167,6 +170,107 @@ class WorldManifestTest {
 		WorldManifest manifest = new ManifestBuilder().buildWorld(WorldRoots.forSave(save()));
 
 		assertEquals(5 + 5 + 4 + 6 + 11 + 4, manifest.totalStoredBytes());
+	}
+
+	@Test
+	void treatsManifestsOfTheSameSaveContentAsEqual() throws Exception {
+		Path save = save();
+
+		WorldManifest first = new ManifestBuilder().buildWorld(WorldRoots.forSave(save));
+		WorldManifest second = new ManifestBuilder().buildWorld(WorldRoots.forSave(save));
+
+		assertEquals(first, second);
+		assertEquals(first.hashCode(), second.hashCode());
+	}
+
+	@Test
+	void distinguishesManifestsWhoseFileContentDiffersAtTheSameLength() throws Exception {
+		Path save = save();
+		WorldManifest first = new ManifestBuilder().buildWorld(WorldRoots.forSave(save));
+		Files.writeString(save.resolve("level.dat"), "LEVEL");
+
+		WorldManifest second = new ManifestBuilder().buildWorld(WorldRoots.forSave(save));
+
+		assertEquals(first.entryCount(), second.entryCount());
+		assertNotEquals(first, second);
+	}
+
+	@Test
+	void treatsEntriesWithTheSameStoredHashAsEqual() {
+		byte[] digest = new byte[SyncPackets.HASH_BYTES];
+		digest[0] = 1;
+
+		WorldManifestEntry first = new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 5L, digest.clone());
+		WorldManifestEntry second = new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 5L, digest.clone());
+
+		assertEquals(first, second);
+		assertEquals(first.hashCode(), second.hashCode());
+	}
+
+	@Test
+	void keepsOneEntryPerStoredFileInASet() {
+		byte[] digest = new byte[SyncPackets.HASH_BYTES];
+		digest[0] = 1;
+
+		Set<WorldManifestEntry> entries = new HashSet<>(List.of(
+			new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 5L, digest.clone()),
+			new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 5L, digest.clone())));
+
+		assertEquals(1, entries.size());
+	}
+
+	@Test
+	void distinguishesEntriesOfDifferentWorldRootKinds() {
+		byte[] digest = new byte[SyncPackets.HASH_BYTES];
+
+		WorldManifestEntry world = new WorldManifestEntry(WorldRoot.WORLD, "player.dat", 5L, digest.clone());
+		WorldManifestEntry players = new WorldManifestEntry(WorldRoot.PLAYERS, "player.dat", 5L, digest.clone());
+
+		assertNotEquals(world, players);
+	}
+
+	@Test
+	void distinguishesEntriesOfDifferentPaths() {
+		byte[] digest = new byte[SyncPackets.HASH_BYTES];
+
+		WorldManifestEntry level = new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 5L, digest.clone());
+		WorldManifestEntry raids = new WorldManifestEntry(WorldRoot.WORLD, "data/raids.dat", 5L, digest.clone());
+
+		assertNotEquals(level, raids);
+	}
+
+	@Test
+	void distinguishesEntriesOfDifferentStoredLengths() {
+		byte[] digest = new byte[SyncPackets.HASH_BYTES];
+
+		WorldManifestEntry shorter = new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 5L, digest.clone());
+		WorldManifestEntry longer = new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 6L, digest.clone());
+
+		assertNotEquals(shorter, longer);
+	}
+
+	@Test
+	void distinguishesEntriesOfDifferentStoredHashes() {
+		byte[] digest = new byte[SyncPackets.HASH_BYTES];
+		byte[] other = new byte[SyncPackets.HASH_BYTES];
+		other[0] = 1;
+
+		WorldManifestEntry first = new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 5L, digest);
+		WorldManifestEntry second = new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 5L, other);
+
+		assertNotEquals(first, second);
+	}
+
+	@Test
+	void keepsAnEntryEqualAfterTheSuppliedDigestChanges() {
+		byte[] digest = new byte[SyncPackets.HASH_BYTES];
+		WorldManifestEntry entry = new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 5L, digest);
+		WorldManifestEntry equal = new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 5L, digest.clone());
+
+		digest[0] = 1;
+
+		assertEquals(equal, entry);
+		assertEquals(equal.hashCode(), entry.hashCode());
 	}
 
 	private Path save() throws IOException {
