@@ -63,7 +63,8 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 	/**
 	 * Copies the selected world roots into a fresh private directory under {@code store} and
 	 * publishes it. The store must be absolute, outside every selected root, and must support an
-	 * atomic rename. The allowance bounds the stored bytes; the free-space check is additional.
+	 * atomic rename. {@code allowanceBytes} is the remaining allowance for this copy, not the total
+	 * budget; the free-space check is additional.
 	 */
 	public static WorldBootstrapStaging capture(WorldRoots roots, SyncIdentity identity,
 			SaveGeneration boundary, Path store, long allowanceBytes) throws IOException, SyncFailure {
@@ -112,7 +113,7 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 				copy(roots, entry, pending, buffer);
 			}
 			verifyCopy(pending, manifest, buffer);
-			if (!sameRevision(manifest, new ManifestBuilder().buildWorld(roots))) {
+			if (!manifest.equals(new ManifestBuilder().buildWorld(roots))) {
 				throw SyncFailure.revisionChanged("world save changed during the world bootstrap capture");
 			}
 			if (boundary.completed() != generation) {
@@ -153,8 +154,10 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 
 	/**
 	 * Opens one published file by its manifest index. The bytes are the verified copy captured from
-	 * the save generation, not the live save. The caller closes the stream and keeps this staging
-	 * open until it is done reading.
+	 * the save generation, not the live save. Integrity is established at capture, where the staged
+	 * copy is read back once; opening checks that the entry is still a plain regular file of its
+	 * recorded length and does not re-hash it, so an in-place edit that keeps the length is not
+	 * detected. The caller closes the stream and keeps this staging open until it is done reading.
 	 */
 	public InputStream open(int entryIndex) throws IOException {
 		if (entryIndex < 0 || entryIndex >= manifest.entries().size()) {
@@ -204,7 +207,7 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 			 OutputStream output = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW,
 				 StandardOpenOption.WRITE)) {
 			int read;
-			while ((read = input.read(buffer)) > 0) {
+			while ((read = input.read(buffer)) != -1) {
 				copied += read;
 				if (copied > entry.storedLength()) {
 					throw SyncFailure.revisionChanged("world bootstrap entry grew during capture: " + entry.path());
@@ -218,8 +221,12 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 		}
 	}
 
-	/** Reads the private copy back once, so only bytes matching the manifest can be published. */
-	private static void verifyCopy(Path pending, WorldManifest manifest, byte[] buffer)
+	/**
+	 * Reads the private copy back once, so only bytes matching the manifest can be published. Package
+	 * visible so the refusal is pinned directly: no path through a capture can leave a staged copy
+	 * that differs from its manifest.
+	 */
+	static void verifyCopy(Path pending, WorldManifest manifest, byte[] buffer)
 		throws IOException, SyncFailure {
 		Set<String> expected = new HashSet<>();
 		for (WorldManifestEntry entry : manifest.entries()) {
@@ -244,25 +251,6 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 		if (found.size() != expected.size() || !expected.containsAll(found)) {
 			throw SyncFailure.writeFailure("staged world bootstrap copy has unexpected files", null);
 		}
-	}
-
-	/** Compares content, not record identity: manifest entries carry their hash as a byte array. */
-	private static boolean sameRevision(WorldManifest left, WorldManifest right) {
-		if (left.totalStoredBytes() != right.totalStoredBytes()
-			|| !left.absentRoots().equals(right.absentRoots())
-			|| left.entries().size() != right.entries().size()) {
-			return false;
-		}
-		for (int index = 0; index < left.entries().size(); index++) {
-			WorldManifestEntry first = left.entries().get(index);
-			WorldManifestEntry second = right.entries().get(index);
-			if (first.rootKind() != second.rootKind() || !first.path().equals(second.path())
-				|| first.storedLength() != second.storedLength()
-				|| !MessageDigest.isEqual(first.sha256(), second.sha256())) {
-				return false;
-			}
-		}
-		return true;
 	}
 
 	private static Path pathOf(Path base, WorldManifestEntry entry) throws SyncFailure {
@@ -326,7 +314,7 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 		MessageDigest digest = ManifestBuilder.digest();
 		try (InputStream input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
 			int read;
-			while ((read = input.read(buffer)) > 0) {
+			while ((read = input.read(buffer)) != -1) {
 				digest.update(buffer, 0, read);
 			}
 		}
