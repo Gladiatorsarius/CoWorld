@@ -5,7 +5,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** The four selected folders plus the one separately identified server runtime artifact. */
+/**
+ * The four selected folders plus the one separately identified server runtime artifact. World
+ * bootstrap data for {@code syncing-order.md} step 4 is a separate {@link WorldRoots} selection,
+ * because its root kinds are not part of the V1 wire manifest.
+ */
 public record SelectedRoots(List<ExecutionRoot> roots, Path runtimeArtifact) {
 	public SelectedRoots {
 		if (roots == null || roots.size() != 4 || runtimeArtifact == null || !runtimeArtifact.isAbsolute()) {

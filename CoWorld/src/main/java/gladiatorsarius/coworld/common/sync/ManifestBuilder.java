@@ -24,17 +24,15 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
 
 /**
- * Builds one bounded, canonical execution manifest from explicit roots. Symlinks, special files,
- * path collisions and files that change during hashing fail closed; nothing is silently dropped.
+ * Builds one bounded, canonical manifest from explicit roots. Symlinks, special files, path
+ * collisions and files that change during hashing fail closed; nothing is silently dropped.
  */
 public final class ManifestBuilder {
 	private static final int BUFFER = 8192;
-	private static final Comparator<ManifestEntry> ORDER = (left, right) -> {
-		int root = Integer.compare(left.rootKind(), right.rootKind());
-		if (root != 0) return root;
-		return Arrays.compareUnsigned(left.path().getBytes(StandardCharsets.UTF_8),
-			right.path().getBytes(StandardCharsets.UTF_8));
-	};
+	private static final Comparator<ManifestEntry> ORDER = (left, right) ->
+		compare(left.rootKind(), left.path(), right.rootKind(), right.path());
+	private static final Comparator<WorldManifestEntry> WORLD_ORDER = (left, right) ->
+		compare(left.rootKind(), left.path(), right.rootKind(), right.path());
 
 	private record Stamp(long size, long modified) {
 	}
@@ -42,6 +40,11 @@ public final class ManifestBuilder {
 	@FunctionalInterface
 	interface FileHasher {
 		byte[] hash(Path file, long expectedSize) throws IOException;
+	}
+
+	@FunctionalInterface
+	private interface EntrySink {
+		void add(int rootKind, String path, long storedLength, byte[] sha256);
 	}
 
 	private final FileHasher hasher;
@@ -72,9 +75,10 @@ public final class ManifestBuilder {
 		Map<String, String> aliases = new HashMap<>();
 		Map<Path, Stamp> stamps = new HashMap<>();
 		EntryBudget budget = new EntryBudget(entryBudget);
+		EntrySink sink = (kind, path, length, hash) -> entries.add(new ManifestEntry(kind, path, length, hash));
 		try {
 			for (ExecutionRoot root : roots.roots()) {
-				collect(root, entries, aliases, stamps, budget);
+				collect(root.rootKind(), root.base(), List.of(), sink, aliases, stamps, budget);
 			}
 		} catch (UnsupportedEntryException exception) {
 			throw SyncFailure.unsupported(exception.getMessage(), exception.getCause());
@@ -92,14 +96,82 @@ public final class ManifestBuilder {
 		return new ExecutionSnapshot(entries, artifact, total);
 	}
 
-	private void collect(ExecutionRoot root, List<ManifestEntry> entries,
+	public WorldManifest buildWorld(WorldRoots roots) throws IOException, SyncFailure {
+		return buildWorld(roots, SyncPackets.SYNC_MANIFEST_LIMIT);
+	}
+
+	/**
+	 * Builds the world bootstrap manifest within the caller's eventual payload ceiling. The default is
+	 * the sync manifest limit; a caller with a larger bound passes it explicitly.
+	 */
+	public WorldManifest buildWorld(WorldRoots roots, int entryBudget) throws IOException, SyncFailure {
+		return buildWorld(roots, entryBudget, () -> { });
+	}
+
+	WorldManifest buildWorld(WorldRoots roots, Runnable afterHashing) throws IOException, SyncFailure {
+		return buildWorld(roots, SyncPackets.SYNC_MANIFEST_LIMIT, afterHashing);
+	}
+
+	private WorldManifest buildWorld(WorldRoots roots, int entryBudget, Runnable afterHashing)
+		throws IOException, SyncFailure {
+		List<WorldManifestEntry> entries = new ArrayList<>();
+		List<Integer> absent = new ArrayList<>();
+		Map<String, String> aliases = new HashMap<>();
+		Map<Path, Stamp> stamps = new HashMap<>();
+		EntryBudget budget = new EntryBudget(entryBudget);
+		EntrySink sink = (kind, path, length, hash) ->
+			entries.add(new WorldManifestEntry(kind, path, length, hash));
+		try {
+			for (WorldRoot root : roots.roots()) {
+				if (!root.required() && !Files.exists(root.base(), LinkOption.NOFOLLOW_LINKS)) {
+					absent.add(root.rootKind());
+					continue;
+				}
+				collect(root.rootKind(), root.base(), root.selectedEntries(), sink, aliases, stamps, budget);
+			}
+		} catch (UnsupportedEntryException exception) {
+			throw SyncFailure.unsupported(exception.getMessage(), exception.getCause());
+		} catch (ChangedDuringBuildException exception) {
+			throw SyncFailure.revisionChanged(exception.getMessage());
+		}
+		entries.sort(WORLD_ORDER);
+		long total = 0;
+		for (WorldManifestEntry entry : entries) {
+			total = Math.addExact(total, entry.storedLength());
+		}
+		afterHashing.run();
+		verifyUnchanged(stamps);
+		return new WorldManifest(entries, absent, total);
+	}
+
+	private void collect(int rootKind, Path base, List<String> selected, EntrySink sink,
 						 Map<String, String> aliases, Map<Path, Stamp> stamps, EntryBudget budget)
 		throws IOException, SyncFailure {
-		Path base = root.base();
 		if (Files.isSymbolicLink(base) || !Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) {
 			throw SyncFailure.unsupported("selected root is not a plain directory: " + base);
 		}
-		Files.walkFileTree(base, new SimpleFileVisitor<>() {
+		if (selected.isEmpty()) {
+			walk(rootKind, base, base, sink, aliases, stamps, budget);
+			return;
+		}
+		for (String name : selected) {
+			Path entry = base.resolve(name);
+			if (Files.isSymbolicLink(entry)) {
+				throw new UnsupportedEntryException("symbolic link in selected root: " + entry);
+			}
+			if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+				walk(rootKind, base, entry, sink, aliases, stamps, budget);
+			} else if (Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+				add(rootKind, base, entry, attributesOf(entry), sink, aliases, stamps, budget);
+			} else {
+				throw new UnsupportedEntryException("selected entry is missing: " + entry);
+			}
+		}
+	}
+
+	private void walk(int rootKind, Path base, Path start, EntrySink sink, Map<String, String> aliases,
+					  Map<Path, Stamp> stamps, EntryBudget budget) throws IOException {
+		Files.walkFileTree(start, new SimpleFileVisitor<>() {
 			@Override
 			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
 				if (attributes.isSymbolicLink()) {
@@ -108,16 +180,7 @@ public final class ManifestBuilder {
 				if (!attributes.isRegularFile()) {
 					throw new UnsupportedEntryException("special file in selected root: " + file);
 				}
-				String path = base.relativize(file).toString().replace('\\', '/');
-				CoWorldPackets.validateManifestPath(path);
-				budget.add(path);
-				String key = root.rootKind() + ":" + CoWorldPackets.platformAliasKey(path);
-				if (aliases.putIfAbsent(key, path) != null) {
-					throw new UnsupportedEntryException("duplicate or platform-colliding path: " + path);
-				}
-				byte[] hash = hasher.hash(file, attributes.size());
-				entries.add(new ManifestEntry(root.rootKind(), path, attributes.size(), hash));
-				stamps.put(file, new Stamp(attributes.size(), attributes.lastModifiedTime().toMillis()));
+				add(rootKind, base, file, attributes, sink, aliases, stamps, budget);
 				return FileVisitResult.CONTINUE;
 			}
 
@@ -128,13 +191,38 @@ public final class ManifestBuilder {
 		});
 	}
 
+	private void add(int rootKind, Path base, Path file, BasicFileAttributes attributes, EntrySink sink,
+					 Map<String, String> aliases, Map<Path, Stamp> stamps, EntryBudget budget)
+		throws IOException {
+		String path = base.relativize(file).toString().replace('\\', '/');
+		CoWorldPackets.validateManifestPath(path);
+		budget.add(path);
+		String key = rootKind + ":" + CoWorldPackets.platformAliasKey(path);
+		if (aliases.putIfAbsent(key, path) != null) {
+			throw new UnsupportedEntryException("duplicate or platform-colliding path: " + path);
+		}
+		byte[] hash = hasher.hash(file, attributes.size());
+		sink.add(rootKind, path, attributes.size(), hash);
+		stamps.put(file, new Stamp(attributes.size(), attributes.lastModifiedTime().toMillis()));
+	}
+
+	private static BasicFileAttributes attributesOf(Path file) throws IOException {
+		return Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+	}
+
+	private static int compare(int leftKind, String leftPath, int rightKind, String rightPath) {
+		int root = Integer.compare(leftKind, rightKind);
+		if (root != 0) return root;
+		return Arrays.compareUnsigned(leftPath.getBytes(StandardCharsets.UTF_8),
+			rightPath.getBytes(StandardCharsets.UTF_8));
+	}
+
 	private static RuntimeArtifact artifact(Path file, Map<String, String> aliases, Map<Path, Stamp> stamps)
 		throws IOException, SyncFailure {
 		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
 			throw SyncFailure.unsupported("runtime artifact is not a plain file: " + file);
 		}
-		BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class,
-			LinkOption.NOFOLLOW_LINKS);
+		BasicFileAttributes attributes = attributesOf(file);
 		String name = file.getFileName().toString();
 		if (aliases.putIfAbsent("runtime:" + CoWorldPackets.platformAliasKey(name), name) != null) {
 			throw SyncFailure.unsupported("runtime artifact name collides: " + name);
@@ -192,8 +280,7 @@ public final class ManifestBuilder {
 
 	private static void verifyUnchanged(Map<Path, Stamp> stamps) throws IOException, SyncFailure {
 		for (Map.Entry<Path, Stamp> entry : stamps.entrySet()) {
-			BasicFileAttributes attributes = Files.readAttributes(entry.getKey(), BasicFileAttributes.class,
-				LinkOption.NOFOLLOW_LINKS);
+			BasicFileAttributes attributes = attributesOf(entry.getKey());
 			Stamp stamp = entry.getValue();
 			if (!attributes.isRegularFile() || attributes.size() != stamp.size()
 				|| attributes.lastModifiedTime().toMillis() != stamp.modified()) {
