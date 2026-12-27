@@ -7,7 +7,8 @@
 	"entrypoints": {
 		"fabric-gametest": [
 			"gladiatorsarius.coworld.gametest.ClaimRoundGameTest",
-			"gladiatorsarius.coworld.gametest.SnapshotCaptureGameTest"
+			"gladiatorsarius.coworld.gametest.SnapshotCaptureGameTest",
+			"gladiatorsarius.coworld.gametest.TickTailGameTest"
 		],
 		"fabric-client-gametest": [
 			"gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
