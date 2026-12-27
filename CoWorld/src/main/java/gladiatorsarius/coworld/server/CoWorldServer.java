@@ -4,6 +4,7 @@ import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.networking.v1.PacketSender;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.network.chat.Component;
@@ -20,7 +21,9 @@ import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
 import gladiatorsarius.coworld.server.handshake.Rejection;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
+import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
+import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -29,6 +32,8 @@ import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 
 import java.util.Map;
+
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class CoWorldServer implements DedicatedServerModInitializer {
@@ -37,6 +42,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static final Map<ServerPlayer, HandshakeHandler> HANDSHAKES = new ConcurrentHashMap<>();
 	private static SessionManager sessions;
 	private static ServerSyncCoordinator sync;
+	private static BorderBandCaptureDriver borders;
 
 	@Override
 	public void onInitializeServer() {
@@ -47,8 +53,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
 			BandFactCanary.verify();
 			RedstoneRuleGate.start(server);
+			borders = borderCapture();
 		});
-		ServerLifecycleEvents.SERVER_STOPPED.register(server -> RedstoneRuleGate.stop());
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			borders = null;
+			RedstoneRuleGate.stop();
+		});
 		if (SubServerAgent.isSubServerRole()) {
 			SubServerAgent.start(config);
 			return;
@@ -89,10 +99,35 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		sendHandshakeResult(context.player(), context.responseSender(), result,
 			handler.declaredCache());
 		});
+		ServerChunkEvents.CHUNK_LOAD.register((level, chunk, status) -> {
+			var driver = borders;
+			if (driver != null) {
+				driver.observe(level.dimension().identifier().toString(), level.getMinY(), level.getHeight(),
+					new Chunk(chunk.getPos().x(), chunk.getPos().z()));
+			}
+		});
+		ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
+			var driver = borders;
+			if (driver != null) {
+				driver.retire(level.dimension().identifier().toString(),
+					new Chunk(chunk.getPos().x(), chunk.getPos().z()));
+			}
+		});
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			var driver = borders;
+			if (driver != null) driver.tick(server);
+		});
 		ServerPlayNetworking.registerGlobalReceiver(SimulationDistanceUpdate.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
 		});
+	}
+
+	/** The border capture of this server, or null when no dependency-rule registry could be built. */
+	private static BorderBandCaptureDriver borderCapture() {
+		var registry = RedstoneRuleGate.registry();
+		var rules = RedstoneRuleGate.rules();
+		return registry == null || rules == null ? null : new BorderBandCaptureDriver(new BorderTopology(registry), rules);
 	}
 
 	private static void sendHandshakeResult(ServerPlayer player, PacketSender sender, Object result) {

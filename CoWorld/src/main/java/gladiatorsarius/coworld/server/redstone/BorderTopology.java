@@ -34,6 +34,11 @@ public final class BorderTopology {
         this.registry = Objects.requireNonNull(registry);
     }
 
+    /** The identity every summary this store evaluates must carry. */
+    public DependencyRuleRegistry.Identity identity() {
+        return registry.identity();
+    }
+
     /** One band summary's place in the store: one side of one boundary. */
     private record Band(Boundary boundary, Chunk chunk) {
         private Band {
@@ -115,6 +120,12 @@ public final class BorderTopology {
         }
         store.accepted.put(new Band(summary.boundary(), summary.chunk()), summary);
         return evaluate(store, summary.boundary());
+    }
+
+    /** The accepted summary of one side of a boundary, or null when that side has none. */
+    public Summary summary(String dimension, Boundary boundary, Chunk chunk) {
+        var store = dimensions.get(dimension);
+        return store == null ? null : store.accepted.get(new Band(boundary, chunk));
     }
 
     /** The last evaluated status of a boundary, or {@code MISSING} when one of its sides is not held. */
