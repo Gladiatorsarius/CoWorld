@@ -99,6 +99,9 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[cache]` | `evicted bytes={} directories={} credited={}` | The cache worker freed room for an offered revision. |
 | `CoWorldClient` | `[cache]` | `recorded revision={} entries={}` | An accepted revision's compatibility record was written for the next join. |
 | `CoWorldClient` | `[cache]` | `cached revision not declared reason={}` | The record no longer matches its files, so the join will sync in full. |
+| `CoWorldClient` | `[handover]` | `no child to relay to` | A handover message arrived from the real server while this client runs no child; it is dropped, not queued. |
+| `CoWorldClient` | `[handover]` | `relay to the child failed reason={}` | The loopback link refused the frame; the real server's attempt times out on its own. |
+| `CoWorldClient` | `[handover]` | `relay from the child failed reason={}` | A frame from the child did not decode and was dropped without taking the link down. |
 | `CoWorldClient` | `[subserver]` | `{child line}` | One stdout or stderr line of the child process. |
 | `CoWorldClient` | `[subserver]` | `child exited` | The child process ended. |
 | `CoWorldClient` | `[subserver]` | `child exited before its link was ready code={}` | The child died before announcing its port; the launch fails with that exit code. |
