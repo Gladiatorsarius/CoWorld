@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common;
 import gladiatorsarius.coworld.common.hash.NativeTailCapture;
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -26,6 +27,18 @@ public class CoWorldCommon implements ModInitializer {
 			SyncPackets.SyncCacheStatus.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncAdmissionResult.TYPE,
 			SyncPackets.SyncAdmissionResult.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Offer.TYPE, HandoverPackets.Offer.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Stop.TYPE, HandoverPackets.Stop.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.FinalMarker.TYPE,
+			HandoverPackets.FinalMarker.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Commit.TYPE, HandoverPackets.Commit.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Abort.TYPE, HandoverPackets.Abort.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.Ready.TYPE, HandoverPackets.Ready.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.FinalMarker.TYPE,
+			HandoverPackets.FinalMarker.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.Installed.TYPE, HandoverPackets.Installed.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.AbortApplied.TYPE,
+			HandoverPackets.AbortApplied.CODEC);
 		NativeTailCapture.register();
 		CoWorldLog.info("Common loading");
 	}

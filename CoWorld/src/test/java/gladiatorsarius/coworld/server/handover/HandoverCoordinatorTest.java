@@ -1,0 +1,540 @@
+package gladiatorsarius.coworld.server.handover;
+
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class HandoverCoordinatorTest {
+	private static final Identifier OVERWORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
+	private static final ChunkPos CHUNK = new ChunkPos(2, 3);
+	private static final TransferUnit UNIT = new TransferUnit(OVERWORLD, Set.of(CHUNK));
+	private static final ChunkPos OTHER_CHUNK = new ChunkPos(9, 9);
+	private static final TransferUnit OTHER_UNIT = new TransferUnit(OVERWORLD, Set.of(OTHER_CHUNK));
+	private static final UUID SESSION = new UUID(0L, 9L);
+	private static final UUID STATE = new UUID(0L, 5L);
+	private static final UUID OTHER_STATE = new UUID(0L, 6L);
+	private static final OwnershipLedger.Owner SERVER = OwnershipLedger.RealServer.INSTANCE;
+	private static final OwnershipLedger.Owner CLIENT = new OwnershipLedger.SubServer(SESSION);
+	private static final long TIMEOUT = 100L;
+
+	private final OwnershipLedger ledger = new OwnershipLedger(TIMEOUT);
+	private final Map<OwnershipLedger.Owner, List<CustomPacketPayload>> sent = new HashMap<>();
+	private final Map<OwnershipLedger.Owner, HandoverCoordinator.Peer> peers = new HashMap<>();
+	private final AtomicBoolean eligible = new AtomicBoolean(true);
+	private final HandoverCoordinator coordinator = new HandoverCoordinator(ledger, offer -> eligible.get(), peers::get);
+
+	@Test
+	void beginSendsTheOfferToBothRolesAndReservesTheUnit() {
+		connect(SERVER);
+		connect(CLIENT);
+
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		assertEquals(1, received(SERVER).size());
+		assertEquals(1, received(CLIENT).size());
+		HandoverPackets.Offer payload = (HandoverPackets.Offer) received(CLIENT).getFirst();
+		assertEquals(offer.id(), payload.attemptId());
+		assertEquals(UNIT, payload.unit());
+		assertSame(HandoverPackets.OwnerRef.REAL_SERVER, payload.source());
+		assertEquals(new HandoverPackets.OwnerRef(SESSION), payload.destination());
+		assertEquals(Map.of(CHUNK, 0L), payload.sourceGenerations());
+		assertEquals(OwnershipLedger.ReservationStatus.ACTIVE, reservationStatus(0L));
+	}
+
+	@Test
+	void beginRefusesARoleWithoutAPeer() {
+		connect(SERVER);
+
+		assertTrue(coordinator.begin(UNIT, SERVER, CLIENT, 0L).isEmpty());
+		assertTrue(reservation(0L).isEmpty());
+	}
+
+	@Test
+	void beginRefusesAUnitTheSourceDoesNotOwn() {
+		connect(SERVER);
+		connect(CLIENT);
+
+		assertTrue(coordinator.begin(UNIT, CLIENT, SERVER, 0L).isEmpty());
+		assertTrue(reservation(0L).isEmpty());
+	}
+
+	@Test
+	void readinessSendsTheStopToTheSourceOnly() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		assertEquals(2, received(SERVER).size());
+		HandoverPackets.Stop stop = (HandoverPackets.Stop) received(SERVER).get(1);
+		assertEquals(offer.id(), stop.attemptId());
+		assertEquals(UNIT, stop.unit());
+		assertEquals(1, received(CLIENT).size());
+	}
+
+	@Test
+	void readinessFromTheSourceIsRefused() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		coordinator.receive(SERVER, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		assertEquals(1, received(SERVER).size());
+	}
+
+	@Test
+	void readinessBehindTheCommittedFrontierIsRefused() {
+		transferToClient();
+		sent.clear();
+		connect(SERVER);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, CLIENT, SERVER, 10L).orElseThrow();
+
+		coordinator.receive(SERVER, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 11L);
+
+		assertEquals(1, received(SERVER).size());
+	}
+
+	@Test
+	void stopIsNotSentWhenEligibilityIsGone() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		eligible.set(false);
+
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		assertEquals(1, received(SERVER).size());
+		coordinator.expire(TIMEOUT);
+		assertEquals(2, received(SERVER).size());
+		assertFalse(((HandoverPackets.Abort) received(SERVER).get(1)).cancelStop());
+	}
+
+	@Test
+	void finalMarkerIsRelayedToTheDestination() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		HandoverPackets.FinalMarker marker = new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE));
+
+		coordinator.receive(SERVER, marker, 2L);
+
+		assertEquals(2, received(CLIENT).size());
+		assertEquals(marker, received(CLIENT).get(1));
+	}
+
+	@Test
+	void finalMarkerWithAMismatchedStopIsRefused() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(),
+			new HandoverPackets.FinalState(Map.of(CHUNK, 6L), boundary(6, 4), STATE)), 2L);
+
+		assertEquals(1, received(CLIENT).size());
+	}
+
+	@Test
+	void finalMarkerFromTheDestinationIsRefused() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		coordinator.receive(CLIENT, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+
+		assertEquals(1, received(CLIENT).size());
+	}
+
+	@Test
+	void installationCommitsTheNewGenerationForBothRoles() {
+		long attemptId = transferToClient();
+
+		assertEquals(3, received(SERVER).size());
+		assertEquals(3, received(CLIENT).size());
+		HandoverPackets.Commit commit = (HandoverPackets.Commit) received(CLIENT).get(2);
+		assertEquals(attemptId, commit.attemptId());
+		assertEquals(new HandoverPackets.OwnerRef(SESSION), commit.owner());
+		assertEquals(1L, commit.generation());
+		assertEquals(commit, received(SERVER).get(2));
+		assertEquals(CLIENT, ledger.ownership(OVERWORLD, CHUNK).owner());
+		assertEquals(1L, ledger.ownership(OVERWORLD, CHUNK).generation());
+	}
+
+	@Test
+	void installationOfADifferentStateIsRefused() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+
+		coordinator.receive(CLIENT, new HandoverPackets.Installed(offer.id(), stoppedState(4, OTHER_STATE)), 3L);
+
+		assertEquals(2, received(CLIENT).size());
+		assertEquals(SERVER, ledger.ownership(OVERWORLD, CHUNK).owner());
+	}
+
+	@Test
+	void installationFromTheSourceIsRefused() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+
+		coordinator.receive(SERVER, new HandoverPackets.Installed(offer.id(), stoppedState(4, STATE)), 3L);
+
+		assertEquals(2, received(CLIENT).size());
+		assertEquals(SERVER, ledger.ownership(OVERWORLD, CHUNK).owner());
+	}
+
+	@Test
+	void commitAndAbortCannotBothSucceed() {
+		long attemptId = transferToClient();
+
+		assertFalse(coordinator.abort(attemptId, 20L));
+		assertEquals(3, received(SERVER).size());
+		assertEquals(3, received(CLIENT).size());
+	}
+
+	@Test
+	void lateReadinessAfterCommitIsIgnored() {
+		long attemptId = transferToClient();
+
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(attemptId, boundary(6, 4)), 5L);
+
+		assertEquals(3, received(CLIENT).size());
+	}
+
+	@Test
+	void expiryAbortsAnUncommittedAttemptAndKeepsTheOldOwner() {
+		connect(SERVER);
+		connect(CLIENT);
+		coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		coordinator.expire(TIMEOUT);
+
+		HandoverPackets.Abort abort = (HandoverPackets.Abort) received(CLIENT).get(1);
+		assertFalse(abort.cancelStop());
+		assertNull(abort.stopped());
+		assertEquals(abort, received(SERVER).get(1));
+		assertTrue(reservation(TIMEOUT).isEmpty());
+		assertEquals(SERVER, ledger.ownership(OVERWORLD, CHUNK).owner());
+	}
+
+	@Test
+	void expiryAfterAStopWaitsForTheSourceConfirmation() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		coordinator.expire(TIMEOUT);
+
+		HandoverPackets.Abort abort = (HandoverPackets.Abort) received(SERVER).get(2);
+		assertTrue(abort.cancelStop());
+		assertNull(abort.stopped());
+		assertEquals(OwnershipLedger.ReservationStatus.CANCELING, reservationStatus(TIMEOUT));
+
+		coordinator.receive(SERVER, new HandoverPackets.AbortApplied(offer.id()), TIMEOUT + 1L);
+
+		assertTrue(reservation(TIMEOUT + 1L).isEmpty());
+	}
+
+	@Test
+	void abortConfirmationFromTheDestinationIsRefused() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.expire(TIMEOUT);
+
+		coordinator.receive(CLIENT, new HandoverPackets.AbortApplied(offer.id()), TIMEOUT + 1L);
+
+		assertEquals(OwnershipLedger.ReservationStatus.CANCELING, reservationStatus(TIMEOUT + 1L));
+	}
+
+	@Test
+	void abortRequestRetiresTheAttemptAndReleasesTheReservation() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		assertTrue(coordinator.abort(offer.id(), 5L));
+		assertFalse(((HandoverPackets.Abort) received(CLIENT).get(1)).cancelStop());
+		assertTrue(reservation(5L).isEmpty());
+		assertFalse(coordinator.abort(offer.id(), 6L));
+	}
+
+	@Test
+	void messagesForAnUnknownAttemptAreIgnored() {
+		connect(SERVER);
+		connect(CLIENT);
+
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(99L, boundary(4, 2)), 1L);
+		coordinator.receive(SERVER, new HandoverPackets.AbortApplied(99L), 1L);
+
+		assertTrue(sent.isEmpty());
+	}
+
+	@Test
+	void deliveryFailureAbortsTheFreshAttempt() {
+		connect(SERVER);
+		peers.put(CLIENT, payload -> {
+			throw new IllegalStateException("session gone");
+		});
+
+		assertTrue(coordinator.begin(UNIT, SERVER, CLIENT, 0L).isEmpty());
+
+		assertEquals(2, received(SERVER).size());
+		assertFalse(((HandoverPackets.Abort) received(SERVER).get(1)).cancelStop());
+		assertTrue(reservation(0L).isEmpty());
+	}
+
+	@Test
+	void localDestinationCompletesTheHandBackWithoutAddressingAPacket() {
+		transferToClient();
+		sent.clear();
+		peers.put(SERVER, payload -> {
+			switch (payload) {
+				case HandoverPackets.Offer offer -> coordinator.receive(SERVER,
+					new HandoverPackets.Ready(offer.attemptId(), boundary(6, 4)), 11L);
+				case HandoverPackets.FinalMarker marker -> coordinator.receive(SERVER,
+					new HandoverPackets.Installed(marker.attemptId(), marker.state()), 12L);
+				default -> { }
+			}
+		});
+
+		OwnershipLedger.Offer handBack = coordinator.begin(UNIT, CLIENT, SERVER, 10L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.FinalMarker(handBack.id(), stoppedState(6, STATE)), 13L);
+
+		assertEquals(3, received(CLIENT).size());
+		assertEquals(Map.of(CHUNK, 1L), ((HandoverPackets.Offer) received(CLIENT).getFirst()).sourceGenerations());
+		assertEquals(SERVER, ledger.ownership(OVERWORLD, CHUNK).owner());
+		assertEquals(2L, ledger.ownership(OVERWORLD, CHUNK).generation());
+	}
+
+	@Test
+	void anAdoptedOfferIsDrivenLikeABegunOne() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = ledger.offer(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		assertEquals(offer, coordinator.adopt(offer, 0L).orElseThrow());
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+		coordinator.receive(CLIENT, new HandoverPackets.Installed(offer.id(), stoppedState(4, STATE)), 3L);
+
+		assertEquals(3, received(SERVER).size());
+		assertEquals(3, received(CLIENT).size());
+		assertEquals(CLIENT, ledger.ownership(OVERWORLD, CHUNK).owner());
+	}
+
+	@Test
+	void adoptRefusesAnActiveOrMissingOffer() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = ledger.offer(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.adopt(offer, 0L).orElseThrow();
+
+		assertTrue(coordinator.adopt(offer, 0L).isEmpty());
+		assertTrue(coordinator.adopt(null, 0L).isEmpty());
+	}
+
+	@Test
+	void adoptWithoutAPeerAbortsTheReservation() {
+		connect(SERVER);
+		OwnershipLedger.Offer offer = ledger.offer(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		assertTrue(coordinator.adopt(offer, 0L).isEmpty());
+
+		assertEquals(1, received(SERVER).size());
+		assertFalse(((HandoverPackets.Abort) received(SERVER).getFirst()).cancelStop());
+		assertTrue(reservation(0L).isEmpty());
+	}
+
+	@Test
+	void beginCompletesWhenBothPeersAnswerSynchronously() {
+		peers.put(SERVER, payload -> {
+			if (payload instanceof HandoverPackets.Stop stop) {
+				coordinator.receive(SERVER,
+					new HandoverPackets.FinalMarker(stop.attemptId(), stoppedState(4, STATE)), 2L);
+			}
+		});
+		peers.put(CLIENT, payload -> {
+			switch (payload) {
+				case HandoverPackets.Offer offer -> coordinator.receive(CLIENT,
+					new HandoverPackets.Ready(offer.attemptId(), boundary(4, 2)), 1L);
+				case HandoverPackets.FinalMarker marker -> coordinator.receive(CLIENT,
+					new HandoverPackets.Installed(marker.attemptId(), marker.state()), 3L);
+				default -> { }
+			}
+		});
+
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L);
+
+		assertTrue(offer.isPresent());
+		assertEquals(CLIENT, ledger.ownership(OVERWORLD, CHUNK).owner());
+	}
+
+	@Test
+	void abortAfterAStopCarriesTheStoppedStateAndWaitsForTheConfirmation() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+
+		assertTrue(coordinator.abort(offer.id(), 3L));
+
+		HandoverPackets.Abort abort = (HandoverPackets.Abort) received(SERVER).get(2);
+		assertTrue(abort.cancelStop());
+		assertEquals(stoppedState(4, STATE), abort.stopped());
+		assertEquals(OwnershipLedger.ReservationStatus.CANCELING, reservationStatus(3L));
+		HandoverCoordinator.PendingAbort pending = coordinator.pendingAborts().getFirst();
+		assertEquals(abort, pending.payload());
+		assertEquals(SERVER, pending.source());
+		assertEquals(CLIENT, pending.destination());
+
+		coordinator.receive(SERVER, new HandoverPackets.AbortApplied(offer.id()), 4L);
+
+		assertTrue(reservation(4L).isEmpty());
+		assertTrue(coordinator.pendingAborts().isEmpty());
+	}
+
+	@Test
+	void installationBeforeReadinessIsRefused() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		coordinator.receive(CLIENT, new HandoverPackets.Installed(offer.id(), stoppedState(4, STATE)), 1L);
+
+		assertEquals(1, received(CLIENT).size());
+		assertEquals(SERVER, ledger.ownership(OVERWORLD, CHUNK).owner());
+	}
+
+	@Test
+	void repeatedFinalMarkerIsRelayedOnce() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 3L);
+
+		assertEquals(2, received(CLIENT).size());
+	}
+
+	@Test
+	void twoAttemptsOnDisjointUnitsAreIndependent() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer first = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		OwnershipLedger.Offer second = coordinator.begin(OTHER_UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(first.id(), boundary(4, 2)), 1L);
+		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(first.id(), stoppedState(4, STATE)), 2L);
+		coordinator.receive(CLIENT, new HandoverPackets.Installed(first.id(), stoppedState(4, STATE)), 3L);
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(second.id(), boundary(4, 2)), 4L);
+
+		assertEquals(CLIENT, ledger.ownership(OVERWORLD, CHUNK).owner());
+		assertEquals(SERVER, ledger.ownership(OVERWORLD, OTHER_CHUNK).owner());
+		assertEquals(4, received(SERVER).size());
+	}
+
+	@Test
+	void aFailedRecheckRetriesTheStopOnALaterTick() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		eligible.set(false);
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		assertEquals(1, received(SERVER).size());
+
+		eligible.set(true);
+		coordinator.expire(50L);
+
+		assertEquals(2, received(SERVER).size());
+		assertEquals(offer.id(), ((HandoverPackets.Stop) received(SERVER).get(1)).attemptId());
+	}
+
+	@Test
+	void anUnconfirmedAbortIsRetriedAndCanBeAbandoned() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.expire(TIMEOUT);
+		assertEquals(1, coordinator.pendingAborts().size());
+		int dispatched = received(CLIENT).size();
+
+		coordinator.expire(TIMEOUT + HandoverCoordinator.ABORT_RETRY_TICKS);
+
+		assertEquals(dispatched + 1, received(CLIENT).size());
+		coordinator.abandon(SERVER);
+		assertTrue(coordinator.pendingAborts().isEmpty());
+		coordinator.expire(TIMEOUT + 2 * HandoverCoordinator.ABORT_RETRY_TICKS);
+		assertEquals(dispatched + 1, received(CLIENT).size());
+	}
+
+	private long transferToClient() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+		coordinator.receive(CLIENT, new HandoverPackets.Installed(offer.id(), stoppedState(4, STATE)), 3L);
+		return offer.id();
+	}
+
+	private void connect(OwnershipLedger.Owner owner) {
+		peers.put(owner, payload -> sent.computeIfAbsent(owner, key -> new ArrayList<>()).add(payload));
+	}
+
+	private List<CustomPacketPayload> received(OwnershipLedger.Owner owner) {
+		return sent.getOrDefault(owner, List.of());
+	}
+
+	private java.util.Optional<OwnershipLedger.ReservationView> reservation(long now) {
+		return ledger.view(UNIT, now).members().get(CHUNK).reservation();
+	}
+
+	private OwnershipLedger.ReservationStatus reservationStatus(long now) {
+		return ((OwnershipLedger.Reservation) reservation(now).orElseThrow()).status();
+	}
+
+	private static HandoverPackets.Boundary boundary(long completedTick, long version) {
+		return new HandoverPackets.Boundary(Map.of(CHUNK, new HandoverPackets.Frontier(completedTick, version)));
+	}
+
+	private static HandoverPackets.FinalState stoppedState(long stopTick, UUID stateId) {
+		return new HandoverPackets.FinalState(Map.of(CHUNK, stopTick),
+			new HandoverPackets.Boundary(Map.of(CHUNK,
+				new HandoverPackets.Frontier(stopTick + 1, stopTick - 1))), stateId);
+	}
+}

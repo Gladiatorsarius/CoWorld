@@ -12,7 +12,8 @@ The `common` package holds the shared language both endpoints must agree on byte
 common/
 ├── CoWorldCommon.java                  # mod entrypoint, shared payload registration
 ├── protocol/                           # wire format, one definition for both sides
-│   ├── CoWorldPackets.java             # every packet: handshake, sync, deltas, handover, claims
+│   ├── CoWorldPackets.java             # handshake payloads and the shared cache declaration types
+│   ├── HandoverPackets.java            # offer, readiness, stop, final marker, installation, commit and abort payloads
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
 ├── inputsync/                          # outside-input sequencing and replay (delta-sync.md)
 │   ├── InputDelivery.java              # sequenced scoped action and payload
@@ -174,7 +175,7 @@ server/
 │   ├── HeartbeatValidator.java         # only advancing per-cycle heartbeats count
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
-│   ├── HandoverCoordinator.java        # one-at-a-time transfer, commit/abort
+│   ├── HandoverCoordinator.java        # offer and adopt driver: readiness, stop, marker, install, commit, abort and its retry
 │   ├── TransferReservation.java        # reserves a unit during an attempt
 │   └── VerificationShadowManager.java  # optional post-commit shadow comparison
 ├── entity/                             # entity-handover.md

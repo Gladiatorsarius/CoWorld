@@ -49,6 +49,15 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[handshake]` | `echo consumed after discard player={} id={}` | Late or duplicate echo canceled instead of reaching vanilla. |
 | `CoWorldServer` | `[handshake]` | `echo forwarded to vanilla player={} id={}` | Unknown keepalive ID left to vanilla handling. |
 | `CoWorldServer` | `[redstone]` | `band facts verified certified={}` | The startup canary verified the certified set against the running artifact. |
+| `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
+| `CoWorldServer` | `[handover]` | `stop attempt={} tick={}` | Readiness was accepted, eligibility rechecked and the stop sent to the source. |
+| `CoWorldServer` | `[handover]` | `final marker attempt={} tick={}` | The source's exact stop was accepted and relayed to the destination. |
+| `CoWorldServer` | `[handover]` | `commit attempt={} owner={} generation={} tick={}` | The destination installed the final state and the new owner generation is published. |
+| `CoWorldServer` | `[handover]` | `abort attempt={} cancel_stop={} tick={}` | The attempt was retired without a new owner; the old owner keeps authority. |
+| `CoWorldServer` | `[handover]` | `abort applied attempt={} tick={}` | The old owner confirmed it fenced the stop and resumed if it had stopped. |
+| `CoWorldServer` | `[handover]` | `abort retry attempt={} tick={}` | An abort the old owner has not confirmed was sent again. |
+| `CoWorldServer` | `[handover]` | `abort abandoned attempt={} source={}` | The caller established that the source session is gone; retries stop and disconnect recovery owns the fence. |
+| `CoWorldServer` | `[handover]` | `refused attempt={} reason={}` | One inbound step was refused, or a delivery failed and aborted that attempt; nothing else changed. |
 | `CoWorldCommon` | `[adapter]` | `manifest loaded schema={}:{} entries={}` | Validated manifest identity and entry count at startup. |
 | `CoWorldCommon` | `[adapter]` | `accessors active sites={}` | Accessor sites enabled for this run. |
 | `CoWorldCommon` | `[adapter]` | `capture start unit={} tick={}` | Capture began for a unit. |
