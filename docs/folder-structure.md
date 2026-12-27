@@ -196,6 +196,7 @@ server/
 │   └── SubServerSnapshotInstall.java   # refuses or installs one chunk snapshot at a paused tail
 ├── deltasync/                          # delta-sync.md
 │   ├── InputRouting.java               # real-server side: per-target sequencing, forwarding, acknowledged floors
+│   ├── ServerInputForwarding.java      # one external action: leave it to the real server or send it to its owner
 │   ├── InputSequencer.java             # per-chunk input sequences, action IDs, dedup
 │   ├── BaselineInputFloors.java        # project acknowledged input floors for a baseline
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
