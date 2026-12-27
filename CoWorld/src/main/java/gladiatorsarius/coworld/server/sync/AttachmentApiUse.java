@@ -3,50 +3,106 @@ package gladiatorsarius.coworld.server.sync;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Whether one mod file registers Fabric data attachment types of its own.
+ * Whether one mod file uses Fabric's data attachment API.
  *
  * <p>A data attachment cannot be carried by the V1 snapshot, and Fabric's API cannot enumerate a target's
- * attachments, so a chunk from a mod that registers attachment types can be offloaded only by losing them. Such a
- * mod is therefore never certifiable: the verdict declines it whatever the table says.
+ * attachments, so a chunk from a mod that uses attachments could be offloaded only by losing them. Such a mod is
+ * never certifiable: the verdict declines it whatever the table says.
  *
- * <p>Shipping the attachment API is not using it. Only the mod's own top-level classes are read; the nested module
- * jars inside a bundle are its dependencies, and a class there that mentions the API is the API's own code. A mod
- * is treated as registering a type when one of its own classes references the registry and the word {@code create},
- * which is conservative on purpose: a class that only reads an attachment mentions the registry without creating
- * one, and a false positive costs an offload rather than a silent loss of state.
+ * <p>Any use of the surface counts, not only registering a type: a mod can attach a value to a type another mod
+ * declared, which reaches a chunk just the same. Every class in the file is read, at any package depth, and so is
+ * every nested jar except the attachment API's own module, because a bundle can carry its own code and that module
+ * mentions the API for the only innocent reason there is.
+ *
+ * <p>Conservative on purpose: a false positive costs an offload, a false negative loses state. Two ways to use the
+ * API still escape it - a shaded copy of the API under another package, and reflective access - so the check is a
+ * guard against ordinary use, not a proof.
  */
 public final class AttachmentApiUse {
-    private static final String REGISTRY = "net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry";
-    private static final String CREATE = "create";
+    private static final String API_MODULE = "fabric-data-attachment-api";
+
+    private static final String[] API = {
+        "net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry",
+        "net/fabricmc/fabric/api/attachment/v1/AttachmentTarget",
+        "net/fabricmc/fabric/api/attachment/v1/AttachmentType",
+    };
 
     private AttachmentApiUse() {
     }
 
-    /** Whether this mod file registers attachment types in its own classes, or cannot be read at all. */
+    /** Whether this mod file uses the API in its own classes or a nested jar, or cannot be read at all. */
     public static boolean registersTypes(Path jar) {
         try (ZipFile zip = new ZipFile(jar.toFile())) {
-            for (var entries = zip.entries(); entries.hasMoreElements(); ) {
-                ZipEntry entry = entries.nextElement();
-                if (entry.isDirectory() || !entry.getName().endsWith(".class")) {
-                    // A nested module jar is a dependency, not this mod's own code.
-                    continue;
-                }
-                try (InputStream stream = zip.getInputStream(entry)) {
-                    byte[] bytes = stream.readAllBytes();
-                    if (contains(bytes, REGISTRY) && contains(bytes, CREATE)) {
-                        return true;
-                    }
-                }
-            }
-            return false;
+            return scan(zip);
         } catch (IOException | RuntimeException unreadable) {
             return true;
         }
+    }
+
+    private static boolean scan(ZipFile zip) throws IOException {
+        for (var entries = zip.entries(); entries.hasMoreElements(); ) {
+            ZipEntry entry = entries.nextElement();
+            if (entry.isDirectory()) {
+                continue;
+            }
+            if (entry.getName().endsWith(".jar")) {
+                if (entry.getName().contains(API_MODULE)) {
+                    continue;
+                }
+                try (InputStream stream = zip.getInputStream(entry)) {
+                    if (usesApi(stream.readAllBytes())) {
+                        return true;
+                    }
+                }
+                continue;
+            }
+            if (!entry.getName().endsWith(".class")) {
+                continue;
+            }
+            try (InputStream stream = zip.getInputStream(entry)) {
+                if (mentionsApi(stream.readAllBytes())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** A nested jar is read the same way, through a temporary file, because a zip cannot be opened in memory here. */
+    private static boolean usesApi(byte[] nestedJar) {
+        Path file = null;
+        try {
+            file = Files.createTempFile("coworld-nested", ".jar");
+            Files.write(file, nestedJar);
+            try (ZipFile zip = new ZipFile(file.toFile())) {
+                return scan(zip);
+            }
+        } catch (IOException | RuntimeException unreadable) {
+            return true;
+        } finally {
+            if (file != null) {
+                try {
+                    Files.deleteIfExists(file);
+                } catch (IOException ignored) {
+                    // A leftover temporary file is not a reason to change the verdict.
+                }
+            }
+        }
+    }
+
+    private static boolean mentionsApi(byte[] bytes) {
+        for (var type : API) {
+            if (contains(bytes, type)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean contains(byte[] haystack, String needle) {

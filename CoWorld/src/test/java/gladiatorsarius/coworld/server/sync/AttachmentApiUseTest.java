@@ -54,10 +54,35 @@ class AttachmentApiUseTest {
     }
 
     @Test
-    void aModThatOnlyReadsAnAttachmentIsNotTreatedAsRegisteringOne() throws IOException {
+    void aModThatOnlyReadsAnAttachmentStillUsesTheApi() throws IOException {
         var jar = jar("reading.jar", classEntry("example/Reads.class", REGISTRY + " getAttached"));
 
-        assertFalse(AttachmentApiUse.registersTypes(jar));
+        assertTrue(AttachmentApiUse.registersTypes(jar),
+            "reading an attachment is still using the API, and the state it reads still cannot be carried");
+    }
+
+    @Test
+    void aClassInASubpackageIsStillRead() throws IOException {
+        var jar = jar("deep.jar", classEntry("example/deep/nested/pkg/Uses.class", REGISTRY + " create"));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar), "every class in the file is read, at any depth");
+    }
+
+    @Test
+    void aModsOwnNestedJarIsRead() throws IOException {
+        var jar = jar("nested-own.jar",
+            nested("META-INF/jars/example-impl.jar", classEntry("example/impl/Uses.class", REGISTRY + " create")));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar),
+            "a bundle can carry its own code, so a nested jar that is not the API module is read");
+    }
+
+    @Test
+    void aNestedApiModuleIsNotTreatedAsUse() throws IOException {
+        var jar = jar("nested-api.jar", nested("META-INF/jars/fabric-data-attachment-api-v1-2.0.0.jar",
+            classEntry("net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry.class", REGISTRY)));
+
+        assertFalse(AttachmentApiUse.registersTypes(jar), "the API module mentions the API because it is the API");
     }
 
     private static void assertEqualsVetoed(ModStateVerdict verdict, String message) {
