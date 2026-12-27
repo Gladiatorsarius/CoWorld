@@ -40,6 +40,7 @@ import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.Consolida
 import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE;
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status.RESOLVED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -106,6 +107,36 @@ class ConsolidationReservationCompositionTest {
         assertTrue(reservations.retire(hold));
 
         assertTrue(ledger.proposeConsolidationStop(hold).isEmpty());
+    }
+
+    @Test
+    void timedJoinExpiresAtOriginalGrantDeadlineDespiteAnotherRequest() {
+        seedOwner(A, ALICE, 0, 4, 2);
+        seedOwner(B, BOB, 5, 7, 3);
+        var before = ledger.view(UNIT, CURRENT_TICK);
+        var hold = reserveTimedJoin(CURRENT_TICK).orElseThrow();
+
+        assertTrue(reserveTimedJoin(CURRENT_TICK + 6).isEmpty());
+        assertTrue(ledger.expireConsolidation(hold, CURRENT_TICK + 9).isEmpty());
+        assertEquals(Optional.of(List.of()), ledger.expireConsolidation(hold, CURRENT_TICK + 10));
+        assertTrue(ledger.expireConsolidation(hold, CURRENT_TICK + 10).isEmpty());
+        assertEquals(before, ledger.view(UNIT, CURRENT_TICK + 10));
+    }
+
+    @Test
+    void timedJoinCannotBeRetiredByUntimedPath() {
+        seedOwner(A, ALICE, 0, 4, 2);
+        seedOwner(B, BOB, 5, 7, 3);
+        var hold = reserveTimedJoin(CURRENT_TICK).orElseThrow();
+
+        assertFalse(reservations.retire(hold));
+        assertEquals(Map.of(A, new MemberView(new Ownership(ALICE, 1), Optional.of(HELD)),
+                B, new MemberView(new Ownership(BOB, 1), Optional.of(HELD))), ledger.view(UNIT, CURRENT_TICK).members());
+    }
+
+    private Optional<ConsolidationHold> reserveTimedJoin(long tick) {
+        return reservations.reserveTimed(UNIT, JOIN, band(JOIN, WEST, Map.of(WEST_PIN, "test:link")),
+                band(JOIN, EAST, Map.of()), REVISIONS, tick);
     }
 
     private ConsolidationHold preparedJoin() {
