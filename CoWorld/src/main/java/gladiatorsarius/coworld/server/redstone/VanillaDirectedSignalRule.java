@@ -20,7 +20,8 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 /**
  * Partial Minecraft 26.3 rule for horizontal signal edges from diodes, observers, redstone blocks,
  * torches and dust into diode inputs.
- * No matches does not establish that the boundary is disconnected.
+ * A source it does not model at a diode input refuses the boundary. No matches does not establish
+ * that the boundary is disconnected.
  */
 public final class VanillaDirectedSignalRule implements Rule {
     private static final String AIR = "minecraft:air";
@@ -30,6 +31,9 @@ public final class VanillaDirectedSignalRule implements Rule {
     public VanillaDirectedSignalRule(VanillaObserverRule.StateResolver resolver) {
         this.resolver = Objects.requireNonNull(resolver);
     }
+
+    /** What a seam source can offer toward the opposite chunk. */
+    private enum Output { ACROSS, NONE, UNMODELLED }
 
     @Override
     public List<Dependency> dependencies(Bands bands) {
@@ -51,8 +55,8 @@ public final class VanillaDirectedSignalRule implements Rule {
             if ((axis & 15) != column) continue;
 
             var source = resolve(bands, cell.getValue());
-            boolean diodeSource = isVanillaDiode(source);
-            if (!emitsAcross(bands, source, diodeSource, towardSource)) continue;
+            var output = outputAcross(bands, source, towardSource);
+            if (output == Output.NONE) continue;
 
             // Paired seam columns are face adjacent and within the representable chunk range.
             var to = new Position(from.x() + across.getStepX(), from.y(), from.z() + across.getStepZ());
@@ -66,6 +70,14 @@ public final class VanillaDirectedSignalRule implements Rule {
 
             var rear = facing(bands, receiver, DiodeBlock.FACING);
             if (rear == across) continue; // A diode does not read input from its output face.
+            if (output == Output.UNMODELLED) {
+                // A rear read takes any signal source, so this source may power the diode. A
+                // comparator side read is refused as a guard: which directions an unmodelled
+                // source's direct signal reaches is not modelled, so the read cannot be proven 0.
+                if (rear == towardSource || receiver.is(Blocks.COMPARATOR)) throw bands.unsupported();
+                continue; // A repeater side takes diode direct signals only.
+            }
+            boolean diodeSource = isVanillaDiode(source);
             // A diode's rear read falls back to a wire's own power, so dust feeds any diode rear.
             // Repeater sides take diodes only. Comparator sides also take direct observer output,
             // the redstone-block special case and wire power, but not horizontal weak torch power.
@@ -77,17 +89,28 @@ public final class VanillaDirectedSignalRule implements Rule {
         }
     }
 
-    private static boolean emitsAcross(Bands bands, BlockState source, boolean diode, Direction towardSource) {
+    private static Output outputAcross(Bands bands, BlockState source, Direction towardSource) {
         // Vanilla looks up from receiver to source. Project possible output regardless of power or LIT.
-        if (diode) return facing(bands, source, DiodeBlock.FACING) == towardSource;
-        if (source.is(Blocks.OBSERVER)) return facing(bands, source, ObserverBlock.FACING) == towardSource;
+        if (isVanillaDiode(source)) {
+            return facing(bands, source, DiodeBlock.FACING) == towardSource ? Output.ACROSS : Output.NONE;
+        }
+        if (source.is(Blocks.OBSERVER)) {
+            return facing(bands, source, ObserverBlock.FACING) == towardSource ? Output.ACROSS : Output.NONE;
+        }
         if (source.is(Blocks.REDSTONE_WALL_TORCH)) {
-            return facing(bands, source, RedstoneWallTorchBlock.FACING) != towardSource;
+            return facing(bands, source, RedstoneWallTorchBlock.FACING) != towardSource
+                    ? Output.ACROSS : Output.NONE;
         }
         // Dust offers power to every horizontal neighbour. The diode rear fallback and the comparator
         // side read take its power directly, so neither depends on its connection shape.
-        if (source.is(Blocks.REDSTONE_WIRE)) return true;
-        return source.is(Blocks.REDSTONE_BLOCK) || source.is(Blocks.REDSTONE_TORCH);
+        if (source.is(Blocks.REDSTONE_WIRE) || source.is(Blocks.REDSTONE_BLOCK)
+                || source.is(Blocks.REDSTONE_TORCH)) {
+            return Output.ACROSS;
+        }
+        // Pressure plates, levers, buttons, detector rails, analog-output blocks and every other
+        // source this rule does not model can power a diode from its rear, and none of them can be
+        // proven to read 0 from a comparator side. They must refuse, not stay silent.
+        return (source.isSignalSource() || source.hasAnalogOutputSignal()) ? Output.UNMODELLED : Output.NONE;
     }
 
     private BlockState resolve(Bands bands, String token) {
