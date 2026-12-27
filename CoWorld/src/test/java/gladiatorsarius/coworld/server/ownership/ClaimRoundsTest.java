@@ -61,8 +61,10 @@ class ClaimRoundsTest {
         var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of())).orElseThrow();
 
         assertEquals(1, offers.size());
-        var offer = offers.getFirst();
-        assertEquals(new TransferUnit(WORLD, Set.of(A_POS, new ChunkPos(B.x(), B.z()))), offer.unit());
+        var won = offers.getFirst();
+        var offer = won.offer();
+        assertEquals(new TransferUnit(WORLD, Set.of(A_POS, new ChunkPos(B.x(), B.z()))), won.offer().unit());
+        assertEquals(won.offer().unit(), won.sample().unit(), "a win carries the sample it was ranked from");
         assertSame(INSTANCE, offer.source());
         assertEquals(SESSION, ((OwnershipLedger.SubServer) offer.destination()).sessionId());
         assertSame(INSTANCE, ledger.ownership(WORLD, A_POS).owner());
