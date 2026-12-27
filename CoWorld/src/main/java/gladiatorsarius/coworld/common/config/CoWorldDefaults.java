@@ -9,6 +9,17 @@ public final class CoWorldDefaults {
 	public static final int PING_PROBE_TIMEOUT_TICKS = 100;
 	public static final int MAX_OWNERSHIP_RADIUS = 8;
 	public static final long SYNC_SPEED_LIMIT = 10_000_000L;
+	public static final int VANILLA_PLAYER_HANDOVER_RELEASE_DISTANCE = 12;
+	public static final int REDSTONE_TAKEOVER_MAX_CHUNKS = 64;
+	public static final int HANDOVER_OFFER_TIMEOUT_TICKS = 100;
+	public static final int DISCONNECT_GRACE_TICKS = 20;
+	public static final int RESEND_HISTORY_TICKS = 200;
+	public static final long RESEND_HISTORY_BYTES = 64_000_000L;
+	public static final int DISCONNECT_TIMEOUT_TICKS = 600;
+	public static final int MIN_SUBSERVER_TPS = 20;
+	public static final int SUBSERVER_TPS_WINDOW_TICKS = 100;
+	public static final int PLAYER_HANDOVER_PREDICTION_TICKS = 40;
+	public static final int HANDOVER_VERIFICATION_TICKS = 0;
 
 	private CoWorldDefaults() {
 	}
