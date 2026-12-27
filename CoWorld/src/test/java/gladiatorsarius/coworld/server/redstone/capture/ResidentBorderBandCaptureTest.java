@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.redstone.capture;
 
+import gladiatorsarius.coworld.server.redstone.BandFactSource;
+import gladiatorsarius.coworld.server.redstone.BandFacts;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
@@ -25,6 +27,7 @@ import net.minecraft.world.level.chunk.Strategy;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -190,6 +193,164 @@ class ResidentBorderBandCaptureTest {
 	void refusesHeightAndSectionCountMismatchWithoutReadingAnyCells() {
 		assertTrue(ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 32,
 			new LevelChunkSection[]{emptySection()}, state -> { throw new AssertionError("short palette read"); }).isEmpty());
+	}
+
+	@Test
+	void capturesEveryPlannedFactIntoTheBand() {
+		var section = emptySection();
+		section.setBlockState(14, 0, 0, Blocks.STONE.defaultBlockState());
+		var cell = new Position(-18, -16, -48);
+		var fact = new BandFacts.Fact(BandFacts.Query.CONDUCTOR, cell, cell, null);
+
+		var band = ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16,
+			new LevelChunkSection[]{section}, ResidentBorderBandCaptureTest::token,
+			source(List.of(BandFactSource.PlannedFact.of(fact)),
+				Map.of(fact, BandFacts.Answer.flag(true)), Map.of())).orElseThrow();
+
+		assertEquals(BandFacts.Answer.flag(true), band.facts().answers().get(fact));
+	}
+
+	@Test
+	void keepsABandWithoutAPlannedFactFreeOfFacts() {
+		var band = ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16,
+			new LevelChunkSection[]{emptySection()}, ResidentBorderBandCaptureTest::token,
+			source(List.of(), Map.of(), Map.of())).orElseThrow();
+
+		assertEquals(BandFacts.NONE, band.facts());
+	}
+
+	@Test
+	void keepsTheCompletedStateOnlyBandFreeOfFacts() {
+		var band = ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16,
+			new LevelChunkSection[]{emptySection()}, ResidentBorderBandCaptureTest::token).orElseThrow();
+
+		assertEquals(BandFacts.NONE, band.facts());
+	}
+
+	@Test
+	void refusesTheWholeBandWhenAPlannedFactLeavesTheBand() {
+		var inside = new Position(-18, -16, -48);
+		var outside = new Position(-19, -16, -48);
+		var fact = new BandFacts.Fact(BandFacts.Query.CONDUCTOR, outside, inside, null);
+
+		assertTrue(ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16,
+			new LevelChunkSection[]{emptySection()}, ResidentBorderBandCaptureTest::token,
+			source(List.of(BandFactSource.PlannedFact.of(fact)), Map.of(), Map.of())).isEmpty());
+	}
+
+	@Test
+	void refusesTheWholeBandWhenADeclaredReadLeavesTheBand() {
+		var inside = new Position(-18, -16, -48);
+		var fact = new BandFacts.Fact(BandFacts.Query.CONDUCTOR, inside, inside, null);
+		var planned = new BandFactSource.PlannedFact(fact, List.of(new Position(-19, -16, -48)));
+
+		assertTrue(ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16,
+			new LevelChunkSection[]{emptySection()}, ResidentBorderBandCaptureTest::token,
+			source(List.of(planned), Map.of(), Map.of())).isEmpty());
+	}
+
+	@Test
+	void refusesTheWholeBandWhenTheSourceIsBoundToAnotherChunk() {
+		var inside = new Position(-18, -16, -48);
+		var fact = new BandFacts.Fact(BandFacts.Query.CONDUCTOR, inside, inside, null);
+		var source = new BandFactSource() {
+			@Override
+			public Chunk chunk() {
+				return new Chunk(-2, -2);
+			}
+
+			@Override
+			public List<BandFactSource.PlannedFact> plan(Map<Position, String> states, int minY, int maxYExclusive) {
+				return List.of(BandFactSource.PlannedFact.of(fact));
+			}
+
+			@Override
+			public BandFacts.Answer read(BandFacts.Fact fact) {
+				return BandFacts.Answer.flag(true);
+			}
+
+			@Override
+			public BandFacts.BlockEntityShape blockEntity(Position position) {
+				return null;
+			}
+		};
+
+		assertTrue(ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16,
+			new LevelChunkSection[]{emptySection()}, ResidentBorderBandCaptureTest::token, source).isEmpty());
+	}
+
+	@Test
+	void refusesTheWholeBandWhenTheSourceCannotDescribeABlockEntity() {
+		var source = new BandFactSource() {
+			@Override
+			public Chunk chunk() {
+				return CHUNK;
+			}
+
+			@Override
+			public List<BandFactSource.PlannedFact> plan(Map<Position, String> states, int minY, int maxYExclusive) {
+				return List.of();
+			}
+
+			@Override
+			public BandFacts.Answer read(BandFacts.Fact fact) {
+				return BandFacts.Answer.unknown();
+			}
+
+			@Override
+			public BandFacts.BlockEntityShape blockEntity(Position position) {
+				throw new BandFactSource.UnreadableFacts("not materialised");
+			}
+		};
+		var section = emptySection();
+		section.setBlockState(14, 0, 0, Blocks.STONE.defaultBlockState());
+
+		assertTrue(ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16,
+			new LevelChunkSection[]{section}, ResidentBorderBandCaptureTest::token, source).isEmpty());
+	}
+
+	@Test
+	void recordsTheBlockEntityShapeOfAnEntityCell() {
+		var section = emptySection();
+		section.setBlockState(14, 0, 0, Blocks.SHULKER_BOX.defaultBlockState());
+		var cell = new Position(-18, -16, -48);
+		var shape = new BandFacts.BlockEntityShape("test:shulker", "0,0,0,1,1,1");
+
+		var band = ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16,
+			new LevelChunkSection[]{section}, ResidentBorderBandCaptureTest::shulkerToken,
+			source(List.of(), Map.of(), Map.of(cell, shape))).orElseThrow();
+
+		assertEquals(shape, band.facts().blockEntities().get(cell));
+	}
+
+	private static String shulkerToken(BlockState state) {
+		return state.is(Blocks.SHULKER_BOX) ? "minecraft:shulker_box" : token(state);
+	}
+
+	private static BandFactSource source(List<BandFactSource.PlannedFact> plan,
+			Map<BandFacts.Fact, BandFacts.Answer> answers, Map<Position, BandFacts.BlockEntityShape> shapes) {
+		return new BandFactSource() {
+			@Override
+			public Chunk chunk() {
+				return CHUNK;
+			}
+
+			@Override
+			public List<BandFactSource.PlannedFact> plan(Map<Position, String> states, int minY,
+					int maxYExclusive) {
+				return plan;
+			}
+
+			@Override
+			public BandFacts.Answer read(BandFacts.Fact fact) {
+				return answers.getOrDefault(fact, BandFacts.Answer.unknown());
+			}
+
+			@Override
+			public BandFacts.BlockEntityShape blockEntity(Position position) {
+				return shapes.get(position);
+			}
+		};
 	}
 
 	private static Optional<Summary> captureThenInvalidate(AtomicBoolean gate) {

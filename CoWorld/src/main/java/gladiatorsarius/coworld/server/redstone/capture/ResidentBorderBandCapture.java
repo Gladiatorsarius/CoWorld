@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.redstone.capture;
 
+import gladiatorsarius.coworld.server.redstone.BandFactSource;
+import gladiatorsarius.coworld.server.redstone.BandFacts;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
@@ -12,6 +14,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
@@ -49,8 +53,26 @@ public final class ResidentBorderBandCapture {
 	 */
 	public static Optional<Summary> captureAtTickTail(ServerLevel level, LevelChunk target, Request request,
 			Predicate<Request> verifiedTail, Function<BlockState, String> adapter) {
+		return captureAtTickTail(level, target, request, verifiedTail, adapter, null);
+	}
+
+	/**
+	 * The same completed-state capture plus the band's native facts. {@code facts} must be bound to this
+	 * same resident chunk, and every fact it plans must name cells of this summary's two band columns;
+	 * a source bound elsewhere or a plan that reaches outside refuses the whole band.
+	 *
+	 * <p>Containment is structural rather than a proof about each predicate: a fact is read through the
+	 * resident chunk, which cannot load a chunk, consult the world or reach a neighbour, and in-chunk
+	 * validation keeps its masked coordinates from aliasing another chunk. What keeps the answers honest
+	 * inside those bounds is the certified set: only blocks whose predicates are known to read just the
+	 * state they are called on, the state at the query position and the block entity at the query position
+	 * carry facts. A certified block whose predicate reads further would give a plausible wrong answer
+	 * instead of a refusal, so the certified set is the claim to keep re-verifying per game version.
+	 */
+	public static Optional<Summary> captureAtTickTail(ServerLevel level, LevelChunk target, Request request,
+			Predicate<Request> verifiedTail, Function<BlockState, String> adapter, BandFactSource facts) {
 		return captureVerified(() -> matches(level, target, request), () -> verifiedTail.test(request),
-			() -> captureBand(request, level.getMinY(), level.getHeight(), target.getSections(), adapter));
+			() -> captureBand(request, level.getMinY(), level.getHeight(), target.getSections(), adapter, facts));
 	}
 
 	static Optional<Summary> captureVerified(BooleanSupplier nativeMatches, BooleanSupplier callerVerified,
@@ -78,6 +100,11 @@ public final class ResidentBorderBandCapture {
 	// Native sections are indexed bottom-up. Read their palettes directly: a missing section is not air.
 	static Optional<Summary> captureBand(Request request, int minY, int height, LevelChunkSection[] sections,
 			Function<BlockState, String> adapter) {
+		return captureBand(request, minY, height, sections, adapter, null);
+	}
+
+	static Optional<Summary> captureBand(Request request, int minY, int height, LevelChunkSection[] sections,
+			Function<BlockState, String> adapter, BandFactSource facts) {
 		var boundary = request.boundary();
 		var chunk = request.chunk();
 		boolean first = chunk.equals(boundary.first());
@@ -111,7 +138,54 @@ public final class ResidentBorderBandCapture {
 				}
 			}
 		}
+		var bandFacts = facts == null ? BandFacts.NONE : captureFacts(request, minY, minY + height, states, facts);
+		if (bandFacts == null) return Optional.empty();
 		return Optional.of(new Summary(request.dimension(), boundary, chunk, request.revision(), request.rules(),
-			minY, minY + height, states));
+			minY, minY + height, states, bandFacts));
+	}
+
+	/**
+	 * Facts belong to the same completed tail as the tokens. A plan that names a state, query or further
+	 * read outside this summary's two band columns is a containment failure, so the band is not published.
+	 */
+	private static BandFacts captureFacts(Request request, int minY, int maxYExclusive, Map<Position, String> states,
+			BandFactSource source) {
+		if (!request.chunk().equals(source.chunk())) return null;
+		var answers = new HashMap<BandFacts.Fact, BandFacts.Answer>();
+		var blockEntities = new HashMap<Position, BandFacts.BlockEntityShape>();
+		try {
+			var plan = source.plan(states, minY, maxYExclusive);
+			if (plan == null) return null;
+			for (var planned : plan) {
+				if (planned == null || !contained(request, minY, maxYExclusive, planned.fact())
+					|| !contained(request, minY, maxYExclusive, planned.reads())) return null;
+				var answer = source.read(planned.fact());
+				answers.put(planned.fact(), answer == null ? BandFacts.Answer.unknown() : answer);
+			}
+			for (var position : states.keySet()) {
+				var shape = source.blockEntity(position);
+				if (shape != null) blockEntities.put(position, shape);
+			}
+		} catch (BandFactSource.UnreadableFacts unreadable) {
+			return null;
+		}
+		return new BandFacts(answers, blockEntities, Map.of());
+	}
+
+	private static boolean contained(Request request, int minY, int maxYExclusive, BandFacts.Fact fact) {
+		return inside(request, minY, maxYExclusive, fact.state())
+			&& inside(request, minY, maxYExclusive, fact.queryPosition());
+	}
+
+	private static boolean contained(Request request, int minY, int maxYExclusive, List<Position> reads) {
+		for (var position : reads) {
+			if (!inside(request, minY, maxYExclusive, position)) return false;
+		}
+		return true;
+	}
+
+	private static boolean inside(Request request, int minY, int maxYExclusive, Position position) {
+		return position.y() >= minY && position.y() < maxYExclusive
+			&& request.boundary().includes(request.chunk(), position);
 	}
 }
