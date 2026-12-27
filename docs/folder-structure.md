@@ -15,6 +15,8 @@ common/
 │   ├── CoWorldPackets.java             # handshake payloads and the shared cache declaration types
 │   ├── HandoverPackets.java            # offer, readiness, stop, final marker, installation, commit and abort payloads
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
+├── simdistance/                        # coremodel.md simulation-distance update
+│   └── SimulationDistanceUpdate.java   # post-Accept session-bound distance and sequence payload
 ├── inputsync/                          # outside-input sequencing and replay (delta-sync.md)
 │   ├── InputDelivery.java              # sequenced scoped action and payload
 │   ├── InputFrontierBinding.java       # detached input bookkeeping paired with one completed chunk observation
@@ -142,7 +144,7 @@ server/
 │   ├── PingProber.java                 # three vanilla keepalive probes, network-thread RTT, median
 │   ├── Rejection.java                  # a login refused before any handshake outcome (require_coworld)
 │   ├── RequiredClient.java             # require_coworld decision and disconnect message
-│   └── SessionManager.java             # accepted session IDs, planned high-ping tracking
+│   └── SessionManager.java             # accepted sessions, distance updates, requested radius, planned high-ping tracking
 ├── log/                                # configs.md log_level
 │   └── CoWorldLog.java                 # CoWorldServer logger, shared debug switch
 ├── mixin/                              # network-thread keepalive interception
@@ -247,7 +249,8 @@ client/                                 # src/main
 ├── log/
 │   └── CoWorldLog.java                 # CoWorldClient logger, shared debug switch
 ├── handshake/                          # handshake.md
-│   └── HelloSender.java                # builds Hello with versions, allowance, cache metadata
+│   ├── HelloSender.java                # builds Hello with versions, allowance, cache metadata
+│   └── SimulationDistanceSender.java   # reports a changed simulation distance after Accept, once per change
 ├── cache/                              # sync.md storage/identity, rejoin.md
 │   ├── CacheDirectoryManager.java      # per server/world UUID cache dirs, pins
 │   ├── CacheMetadata.java              # one cache dir's compatibility record: address, versions, revision, manifest

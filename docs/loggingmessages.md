@@ -57,6 +57,10 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[handshake]` | `discarded player={} reason=disconnect` | Connection closed; active and retired probe IDs are cleared. |
 | `CoWorldServer` | `[handshake]` | `echo consumed after discard player={} id={}` | Late or duplicate echo canceled instead of reaching vanilla. |
 | `CoWorldServer` | `[handshake]` | `echo forwarded to vanilla player={} id={}` | Unknown keepalive ID left to vanilla handling. |
+| `CoWorldServer` | `[simdistance]` | `accepted player={} distance={} radius={} sequence={}` | An accepted post-Accept distance change with the recomputed requested radius. |
+| `CoWorldServer` | `[simdistance]` | `ignored player={} reason={} distance={} sequence={}` | A distance update refused for its session, sequence or range; nothing changed. |
+| `CoWorldServer` | `[simdistance]` | `ignored player={} reason=malformed` | An unreadable distance update was dropped without changing the session. |
+| `CoWorldServer` | `[simdistance]` | `ignored player={} reason=wrong session sequence={}` | A distance update for a session other than the active one was dropped. |
 | `CoWorldServer` | `[redstone]` | `band facts verified certified={}` | The startup canary verified the certified set against the running artifact. |
 | `CoWorldServer` | `[redstone]` | `band rules incomplete coverage={} missing={}` | The dependency rule registry does not cover every family this mod set needs, so every boundary of that dimension stays server-owned. |
 | `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
