@@ -20,6 +20,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[sync]` | `admission aborted player={} reason={}` | The transfer stopped fail-closed; nothing is admitted. |
 | `CoWorldServer` | `[sync]` | `manifest queue is full player={}` | The manifest worker could not take the new session. |
 | `CoWorldServer` | `[sync]` | `read queue saturated; declining the session` | The read worker could not queue another batch, so admission stops. |
+| `CoWorldServer` | `[sync]` | `declared cache not reusable player={} reason={}` | The client's declared revision is not the one this server would send; the ordinary manifest follows. |
 | `CoWorldServer` | `[sync]` | `client accepted before the last part went out player={}` | The result is premature and cannot be accepted. |
 | `CoWorldServer` | `[sync]` | `result before the session prepared player={}` | No prepared admission can apply the result. |
 | `CoWorldClient` | `[sync]` | `repeated Accept for the same session; keeping the current attempt` | An Accept repeat does not replace or restart the attempt. |
@@ -77,6 +78,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[adapter]` | `rng routing tick={} routed={} unscoped={}` | Per-tick RNG partition routing counts. |
 | `CoWorldCommon` | `[adapter]` | `native tail capture declined: light publication busy` | A one-shot capture yielded to an active native publication pass without bytes or retry. |
 | `CoWorldClient` | `[cache]` | `evicted bytes={} directories={} credited={}` | The cache worker freed room for an offered revision. |
+| `CoWorldClient` | `[cache]` | `recorded revision={} entries={}` | An accepted revision's compatibility record was written for the next join. |
+| `CoWorldClient` | `[cache]` | `cached revision not declared reason={}` | The record no longer matches its files, so the join will sync in full. |
 | `CoWorldClient` | `[subserver]` | `{child line}` | One stdout or stderr line of the child process. |
 | `CoWorldClient` | `[subserver]` | `child exited` | The child process ended. |
 | `CoWorldClient` | `[subserver]` | `child exited before its link was ready code={}` | The child died before announcing its port; the launch fails with that exit code. |
@@ -99,6 +102,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[config]` | `could not write CoWorld server config {}` | Server default config could not be written. |
 | `CoWorldServer` | `[redstone]` | `band facts canary drift target={} member={} reason={}` | The certified band-fact set no longer matches the running artifact; every band fact is refused. |
 | `CoWorldClient` | `[cache]` | `eviction unavailable detail={}` | The cache could not be ranked or evicted; admission continues with the allowance it can compute. |
+| `CoWorldClient` | `[cache]` | `metadata write failed detail={}` | The compatibility record could not be written; the next join syncs in full. |
+| `CoWorldClient` | `[cache]` | `declared cache unavailable detail={}` | The cache record could not be read, so nothing is declared. |
 | `CoWorldClient` | `[config]` | `invalid CoWorld client config {}; offloading disabled` | Client config failed closed. |
 | `CoWorldClient` | `[config]` | `could not write CoWorld client config {}` | Client default config could not be written. |
 | `CoWorldCommon` | `[adapter]` | `native tail capture failed in capture or its callback` | A native capture or its result callback threw unexpectedly. |

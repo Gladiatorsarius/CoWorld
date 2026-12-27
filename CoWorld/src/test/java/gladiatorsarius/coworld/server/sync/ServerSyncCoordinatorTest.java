@@ -1,16 +1,59 @@
 package gladiatorsarius.coworld.server.sync;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
+import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
+import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import gladiatorsarius.coworld.server.rejoin.CacheCompatibilityValidator;
+import java.security.MessageDigest;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ServerSyncCoordinatorTest {
+	private static final SyncIdentity IDENTITY = new SyncIdentity(
+		UUID.fromString("00000000-0000-4000-8000-000000000071"),
+		UUID.fromString("00000000-0000-4000-8000-000000000072"));
+	private static final byte[] HASH = new byte[32];
+
+	@Test
+	void acceptsADeclaredRevisionThisServerWouldSend() throws Exception {
+		SyncManifest manifest = manifest(5);
+
+		assertTrue(ServerSyncCoordinator.reuseDecision(declaration(5), IDENTITY, "0.106.0-alpha", "26.3",
+			manifest).reusable());
+	}
+
+	@Test
+	void refusesADeclaredRevisionWithAnotherEntryLength() throws Exception {
+		SyncManifest manifest = manifest(5);
+
+		assertEquals(CacheCompatibilityValidator.Reason.OTHER_CONTENT,
+			ServerSyncCoordinator.reuseDecision(declaration(6), IDENTITY, "0.106.0-alpha", "26.3",
+				manifest).reason());
+	}
+
+	@Test
+	void refusesADeclarationForAnotherWorld() throws Exception {
+		SyncManifest manifest = manifest(5);
+		CacheDeclaration other = new CacheDeclaration(IDENTITY.serverId(), UUID.randomUUID(),
+			"0.106.0-alpha", "26.3", 1, 1, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+			List.of(new ManifestEntry(1, "a.jar", 5, HASH)));
+
+		assertEquals(CacheCompatibilityValidator.Reason.OTHER_WORLD,
+			ServerSyncCoordinator.reuseDecision(other, IDENTITY, "0.106.0-alpha", "26.3", manifest).reason());
+	}
+
 	@Test
 	void selectsAbsoluteRootsWhenTheDedicatedInstallPathIsRelative(@TempDir Path install) throws Exception {
 		Path mods = Files.createDirectory(install.resolve("mods"));
@@ -24,5 +67,19 @@ class ServerSyncCoordinatorTest {
 			new ExecutionRoot(ExecutionRoot.VERSIONS, versions),
 			new ExecutionRoot(ExecutionRoot.LIBRARIES, libraries)),
 			ServerSyncCoordinator.executionRoots(relative));
+	}
+
+	private static SyncManifest manifest(int bytes) throws Exception {
+		byte[] artifact = MessageDigest.getInstance("SHA-256").digest(new byte[] {1, 2, 3});
+		return new SyncManifest(UUID.randomUUID(), IDENTITY.serverId(), IDENTITY.worldId(), "0.106.0-alpha",
+			"26.3", 1, 1, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+			new RuntimeArtifact("server.jar", 3, artifact),
+			List.of(new ManifestEntry(1, "a.jar", bytes, HASH)));
+	}
+
+	private static CacheDeclaration declaration(int bytes) {
+		return new CacheDeclaration(IDENTITY.serverId(), IDENTITY.worldId(), "0.106.0-alpha", "26.3",
+			1, 1, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+			List.of(new ManifestEntry(1, "a.jar", bytes, HASH)));
 	}
 }

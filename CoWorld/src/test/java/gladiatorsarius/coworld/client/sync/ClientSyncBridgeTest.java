@@ -12,6 +12,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class ClientSyncBridgeTest {
 	private static final byte[] ARTIFACT = {1, 2, 3};
+	private static final String ARTIFACT_NAME = "server.jar";
 	@TempDir Path cache;
 	private final AtomicLong clock = new AtomicLong();
 	private final ArrayDeque<Runnable> io = new ArrayDeque<>();
@@ -60,6 +62,41 @@ final class ClientSyncBridgeTest {
 		assertEquals(64 + index, allowance.committed());
 		assertEquals(4096, allowance.capacity());
 		assertEquals(4096 - 64 - index, allowance.remaining());
+	}
+
+	@Test
+	void anAcceptedRevisionIsDeclaredForTheNextJoin() throws Exception {
+		SyncManifest manifest = manifest();
+		publish(a, manifest);
+		drain(io);
+
+		CacheDeclaration declared = bridge.declaredCache("TEST.example:25565");
+
+		assertNotNull(declared);
+		assertEquals(manifest.serverUuid(), declared.serverUuid());
+		assertEquals(manifest.worldUuid(), declared.worldUuid());
+		assertEquals(manifest.minecraftVersion(), declared.minecraftVersion());
+		assertEquals(manifest.manifest(), declared.manifest());
+	}
+
+	@Test
+	void aRecordThatNoLongerMatchesItsFilesIsNotDeclared() throws Exception {
+		SyncManifest manifest = manifest();
+		publish(a, manifest);
+		drain(io);
+		Path revision = publisher(manifest).revisionPath(manifest.revisionId());
+
+		assertNotNull(bridge.declaredCache("test.example"));
+		Files.delete(revision.resolve(CachePublisher.RUNTIME).resolve(ARTIFACT_NAME));
+		assertNull(bridge.declaredCache("test.example"));
+	}
+
+	@Test
+	void aJoinWithoutAnAddressDeclaresNothing() throws Exception {
+		publish(a, manifest());
+		drain(io);
+
+		assertNull(bridge.declaredCache(null));
 	}
 
 	@Test
@@ -365,7 +402,8 @@ final class ClientSyncBridgeTest {
 	}
 
 	private boolean bind(Link link) {
-		return bridge.bind(link.listener, link.sender, link::live, link.sent::add, client::add, 1_000);
+		return bridge.bind(link.listener, link.sender, link::live, link.sent::add, client::add, 1_000,
+			"test.example");
 	}
 
 	private CachePublisher publisher(SyncManifest manifest) throws java.io.IOException {
@@ -375,7 +413,7 @@ final class ClientSyncBridgeTest {
 	private static SyncManifest manifest() throws Exception {
 		return new SyncManifest(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "1.0.0", "26.3", 1, 1,
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
-			new RuntimeArtifact("server.jar", ARTIFACT.length, MessageDigest.getInstance("SHA-256").digest(ARTIFACT)),
+			new RuntimeArtifact(ARTIFACT_NAME, ARTIFACT.length, MessageDigest.getInstance("SHA-256").digest(ARTIFACT)),
 			List.of());
 	}
 

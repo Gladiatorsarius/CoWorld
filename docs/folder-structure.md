@@ -248,6 +248,7 @@ client/                                 # src/main
 │   └── HelloSender.java                # builds Hello with versions, allowance, cache metadata
 ├── cache/                              # sync.md storage/identity, rejoin.md
 │   ├── CacheDirectoryManager.java      # per server/world UUID cache dirs, pins
+│   ├── CacheMetadata.java              # one cache dir's compatibility record: address, versions, revision, manifest
 │   ├── ManifestValidator.java          # revalidates cached files against manifest hashes
 │   ├── FileSyncReceiver.java           # safe-path atomic writes into the cache
 │   └── CacheEvictor.java               # LRU eviction, use counters, disk allowance

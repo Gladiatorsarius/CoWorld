@@ -8,6 +8,14 @@ Reuse a verified compatible cache after a fresh [handshake](handshake.md), witho
 
 Hello reports the previous cache and its metadata. Reuse requires the same server UUID and world UUID, matching CoWorld and Minecraft versions, matching server execution manifest hashes, matching cache-format version, and intact cached data. Validate every mods/config/runtime file through its execution-manifest hash. Revalidate all player files and mandatory bootstrap data before ticking; a matching cached region does not waive those prerequisites. Missing, corrupt, older-version, or otherwise incompatible caches take [initial sync](sync.md).
 
+### What the client reports, and how it is keyed
+
+The client keeps one compatibility record per cache directory, written only after that directory's execution revision was published and verified, so the record stands for completed content and never for a claim about files nobody checked. It holds the address the join used, the stable server and world UUIDs, the CoWorld and Minecraft versions, the cache and hash format versions, the adapter/schema identity, the revision id, the runtime artifact and the execution manifest.
+
+The address is only the key that finds the record again: before Hello the client knows nothing about the server's identity, so it looks the record up by the address it is joining, with the host lowercased and the default port dropped. An address that names more than one cached world declares nothing, because choosing between them would be a guess. The server then compares the identity, the versions, the schema and the whole manifest with its own and ignores the address entirely, so a wrong address costs a full sync and can never select another world's cache.
+
+Hello carries the record's declaration. A declaration is accepted as the revision the server would have offered only when the server's own freshly built manifest matches it entry for entry; otherwise the server offers its manifest as usual and the ordinary path runs. Accepting it only saves the manifest transfer, never a check: the record was written after a verified publish, the client re-checks that every declared file is still present at its recorded length before declaring, and the launch path hashes the revision again before any of its bytes run. A record that no longer matches its files is not declared at all.
+
 Live CoWorld/protocol incompatibility declines offloading; incompatible cached data only changes the sync path. A cached world played in singleplayer is not authoritative and must pass the same comparison.
 
 ## Active area and hashes

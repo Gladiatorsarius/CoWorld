@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.handshake;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Accept;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
@@ -35,6 +36,7 @@ public final class HandshakeHandler {
 	private boolean sessionAccepted;
 	private UUID activeSession;
 	private long acceptedDiskAllowance;
+	private CacheDeclaration declaredCache;
 
 	public HandshakeHandler(CoWorldConfig config, SessionManager sessions,
 							ServerGamePacketListenerImpl listener, String schemaId, int schemaVersion) {
@@ -101,6 +103,7 @@ public final class HandshakeHandler {
 			}
 		}
 		acceptedDiskAllowance = hello.diskAllowance();
+		declaredCache = hello.cache();
 		requestedRadius = Math.min(hello.simulationDistance(), config.maxOwnershipRadius());
 		if (requestedRadius <= 0) return decline(Decline.OFFLOADING_DISABLED);
 		CoWorldLog.debug("[handshake] hello accepted player={} radius={} schema={}:{} protocol={}",
@@ -160,6 +163,11 @@ public final class HandshakeHandler {
 
 	public long acceptedDiskAllowance() {
 		return acceptedDiskAllowance;
+	}
+
+	/** The cache the client reported in Hello, if it reported one. Compared by the sync coordinator. */
+	public CacheDeclaration declaredCache() {
+		return declaredCache;
 	}
 
 	private Decline decline(int reason) {
