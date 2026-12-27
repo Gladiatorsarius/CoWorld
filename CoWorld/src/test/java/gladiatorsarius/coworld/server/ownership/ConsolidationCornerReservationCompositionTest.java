@@ -169,6 +169,89 @@ class ConsolidationCornerReservationCompositionTest {
         assertEquals(before, ledger.view(full, TICK));
     }
 
+    @Test
+    void timedCornerAddsOnlyItsExactReservationUntilAborted() {
+        var reservations = cornerJoin();
+        var full = unit(CENTER, EAST, SOUTH);
+        var neighboring = unit(DIAGONAL);
+        ledger.offer(neighboring, INSTANCE, BOB, TICK).orElseThrow();
+        var before = ledger.view(full, TICK);
+        var beforeNeighbor = ledger.view(neighboring, TICK);
+
+        var hold = reservations.reserveTimed(full, proposal(X, LINK), proposal(Z, LINK), CORNER_REVISIONS, TICK)
+                .orElseThrow();
+
+        assertEquals(full, hold.unit());
+        assertEquals(Map.of(
+                pos(CENTER), new MemberView(new Ownership(ALICE, 1), Optional.of(HELD)),
+                pos(EAST), new MemberView(new Ownership(ALICE, 1), Optional.of(HELD)),
+                pos(SOUTH), new MemberView(new Ownership(BOB, 1), Optional.of(HELD))),
+                ledger.view(full, TICK).members());
+        assertEquals(beforeNeighbor, ledger.view(neighboring, TICK));
+        assertEquals(Optional.of(List.of()), ledger.abortConsolidation(hold));
+        assertEquals(before, ledger.view(full, TICK));
+        assertEquals(beforeNeighbor, ledger.view(neighboring, TICK));
+    }
+
+    @Test
+    void timedCornerRejectsWrongTargetWithoutHoldingAnyMember() {
+        var reservations = cornerJoin();
+        var full = unit(CENTER, EAST, SOUTH);
+        var before = ledger.view(full, TICK);
+
+        var hold = reservations.reserveTimed(unit(CENTER, EAST), proposal(X, LINK), proposal(Z, LINK),
+                CORNER_REVISIONS, TICK);
+
+        assertTrue(hold.isEmpty());
+        assertEquals(before, ledger.view(full, TICK));
+    }
+
+    @Test
+    void timedCornerRejectsIncompleteSampleWithoutHoldingAnyMember() {
+        var reservations = cornerJoin();
+        var full = unit(CENTER, EAST, SOUTH);
+        var before = ledger.view(full, TICK);
+
+        var hold = reservations.reserveTimed(full, proposal(X, LINK), proposal(Z, LINK),
+                Map.of(CENTER, CENTER_REVISION, EAST, EAST_REVISION), TICK);
+
+        assertTrue(hold.isEmpty());
+        assertEquals(before, ledger.view(full, TICK));
+    }
+
+    @Test
+    void timedCornerRejectsStaleSampleWithoutHoldingAnyMember() {
+        var reservations = cornerJoin();
+        var full = unit(CENTER, EAST, SOUTH);
+        var before = ledger.view(full, TICK);
+        var stale = Map.of(CENTER, CENTER_REVISION, EAST, new Revision(1, 9), SOUTH, SOUTH_REVISION);
+
+        var hold = reservations.reserveTimed(full, proposal(X, LINK), proposal(Z, LINK), stale, TICK);
+
+        assertTrue(hold.isEmpty());
+        assertEquals(before, ledger.view(full, TICK));
+    }
+
+    @Test
+    void timedCornerRejectsAnEditNeedingTwoConsolidationsWithoutHoldingEitherPair() {
+        transfer(unit(CENTER, EAST, SOUTH, DIAGONAL), ALICE, 1);
+        var reservations = new ConsolidationReservations(WORLD, graph(LINK, LINK), ledger, 1);
+        var full = unit(CENTER, EAST, SOUTH, DIAGONAL);
+        var before = ledger.view(full, TICK);
+
+        var hold = reservations.reserveTimed(unit(CENTER, EAST), proposal(X, X_ONLY), proposal(Z, X_ONLY),
+                GRAPH_REVISIONS, TICK);
+
+        assertTrue(hold.isEmpty());
+        assertEquals(before, ledger.view(full, TICK));
+    }
+
+    private ConsolidationReservations cornerJoin() {
+        transfer(unit(CENTER, EAST), ALICE, 1);
+        transfer(unit(SOUTH), BOB, 5);
+        return new ConsolidationReservations(WORLD, graph(AIR, AIR), ledger, 4);
+    }
+
     private void transfer(TransferUnit unit, SubServer target, long tick) {
         var offer = ledger.offer(unit, INSTANCE, target, tick).orElseThrow();
         var stopped = new FinalState(unit.chunks().stream().collect(Collectors.toMap(pos -> pos, pos -> 0L)),
