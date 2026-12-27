@@ -1,6 +1,9 @@
 package gladiatorsarius.coworld.server.handshake;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import gladiatorsarius.coworld.server.sync.ModStateEvidence;
+
+import java.util.Objects;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Accept;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
@@ -42,6 +45,8 @@ public final class HandshakeHandler {
 	private UUID activeSession;
 	private long acceptedDiskAllowance;
 	private CacheDeclaration declaredCache;
+	/** The mod-state evidence this server holds for the session being negotiated. */
+	private final ModStateEvidence modState;
 
 	public HandshakeHandler(CoWorldConfig config, SessionManager sessions,
 							ServerGamePacketListenerImpl listener, String schemaId, int schemaVersion) {
@@ -51,6 +56,12 @@ public final class HandshakeHandler {
 	public HandshakeHandler(CoWorldConfig config, SessionManager sessions,
 							ServerGamePacketListenerImpl listener, String releaseVersion,
 							String schemaId, int schemaVersion) {
+		this(config, sessions, listener, releaseVersion, schemaId, schemaVersion, ModStateEvidence.NONE);
+	}
+
+	public HandshakeHandler(CoWorldConfig config, SessionManager sessions,
+							ServerGamePacketListenerImpl listener, String releaseVersion,
+							String schemaId, int schemaVersion, ModStateEvidence modState) {
 		this.config = config;
 		this.sessions = sessions;
 		this.listener = listener;
@@ -59,6 +70,7 @@ public final class HandshakeHandler {
 		this.releaseVersion = releaseVersion;
 		this.schemaId = schemaId;
 		this.schemaVersion = schemaVersion;
+		this.modState = Objects.requireNonNull(modState, "mod state evidence");
 	}
 
 	public State state() {
@@ -164,10 +176,10 @@ public final class HandshakeHandler {
 		prober.discard();
 		pingMonitor = new PingMonitor(listener, sessionId, config.maxPing(), config.highPingTicks(),
 			currentServerTick + PingMonitor.SAMPLE_INTERVAL_TICKS);
-		// No mod-state evidence is derived in this handshake yet, so the client is told there is none and refuses
-		// to launch a child. A launch is permitted only on positive evidence, never by the absence of a veto.
+		// A launch is permitted only on positive evidence, never by the absence of a veto, so a server that has
+		// established no mod-state evidence sends UNVERIFIED and the client launches no child.
 		return new Accept(ProtocolVersion.V1, requestedRadius, config.syncSpeedLimit(), sessionId,
-			CoWorldPackets.ModStateVerdict.UNVERIFIED);
+			modState.verdict(sessionId));
 	}
 
 	/**
