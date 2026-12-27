@@ -29,6 +29,8 @@ public class CoWorldCommon implements ModInitializer {
 			SyncPackets.SyncCacheStatus.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncAdmissionResult.TYPE,
 			SyncPackets.SyncAdmissionResult.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(CoWorldPackets.SubServerFailed.TYPE,
+			CoWorldPackets.SubServerFailed.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SimulationDistanceUpdate.TYPE,
 			SimulationDistanceUpdate.CODEC);
 		PayloadTypeRegistry.clientboundPlay().registerLarge(RedstonePackets.Band.TYPE,

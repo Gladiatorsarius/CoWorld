@@ -118,6 +118,8 @@ public final class ClientNetworkBridge {
 						}
 					},
 					syncBridge.cacheRoot(), childHeapMb);
+				host.onFailure(reason -> Minecraft.getInstance().execute(
+					() -> ClientPlayNetworking.send(new CoWorldPackets.SubServerFailed(reason))));
 				subServers = lane;
 			}
 			lane.start(manifest, modState);
