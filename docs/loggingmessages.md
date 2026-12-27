@@ -144,3 +144,5 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `ClientSubServerLane` | `[subserver]` | `launch refused verdict={}` | A launch was refused because the server's mod-state verdict did not permit it: unverified evidence and a veto both refuse. |
 | `BorderBandCaptureDriver` | `[redstone]` | `band refused dimension={} min_y={} height={} level_min_y={} level_height={}` | A band was requested at a height the resident capture cannot read, so it was refused instead of publishing an unusable summary. |
 | `CoWorldServer` | `[ownership]` | `claim adopted offer={} unit={}` | A won claim passed eligibility again and was adopted as a handover attempt. |
+| `CoWorldServer` | `[handshake]` | `mod-state evidence entries={} mods={} verdict={}` | Startup: how many curated entries the table holds, how many mod files were hashed, and the launch verdict they produce. |
+| `CoWorldServer` | `[handshake]` | `mod-state evidence unavailable reason={}` | The table or the mods root could not be read, so no evidence exists and every child launch is refused. |
