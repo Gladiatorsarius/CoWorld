@@ -152,6 +152,7 @@ server/
 │   ├── ConsolidationReservations.java  # detached whole-set reservation from exact redstone evidence
 │   ├── ConsolidationReadiness.java     # detached preparation evidence bound to a live consolidation hold
 │   ├── ConsolidationAttempts.java      # exact source attempts and evidence for a timed whole-hold transfer
+│   ├── ConsolidationCancellationWork.java # retain exact timed-hold cancel work until ledger-accepted evidence
 │   ├── ConsolidationScopeProjection.java # exact history scope candidates for every held source owner
 │   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
 │   ├── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
@@ -259,6 +260,12 @@ client/                                 # src/client
 ├── ClientNetworkBridge.java            # client networking to the shared protocol
 └── ShutdownProgressOverlay.java        # keeps the game open until hand-back confirms
 ```
+
+## Server ownership tests
+
+`CoWorld/src/test/java/gladiatorsarius/coworld/server/ownership/`:
+
+- `ConsolidationCancellationWorkTest.java`: detached timed-hold expiry, retry identity and terminal evidence.
 
 ## Shared tests
 
