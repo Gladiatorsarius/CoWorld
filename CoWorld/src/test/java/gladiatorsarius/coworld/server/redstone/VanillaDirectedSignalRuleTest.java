@@ -261,6 +261,57 @@ class VanillaDirectedSignalRuleTest {
     }
 
     @Test
+    void dustFeedsRepeaterRearAcrossNegativeX() {
+        var result = across(X, WEST, EAST, dust(), repeater(Direction.WEST));
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void dustFeedsComparatorRearFromSecondChunkAcrossNegativeZ() {
+        var result = across(Z, NORTH, SOUTH, comparator(Direction.SOUTH), dust());
+
+        assertEquals(signal(SOUTH, NORTH), result);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Direction.class, names = {"NORTH", "SOUTH"})
+    void dustFeedsEitherComparatorSide(Direction rear) {
+        var result = across(X, WEST, EAST, dust(), comparator(rear));
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void dustDoesNotLockRepeaterFromTheSide() {
+        var result = across(Z, NORTH, SOUTH, dust(), repeater(Direction.EAST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void refusesTheSeamWhenADiodeOutputsIntoDust() {
+        // The dust cannot feed the output face, but the reverse edge has no dust receiver predicate.
+        var result = across(X, WEST, EAST, dust(), comparator(Direction.EAST));
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void refusesDustOutputAtAnOccupiedTargetWithoutAReceiverPredicate() {
+        var result = across(X, WEST, EAST, dust(), Blocks.REDSTONE_LAMP.defaultBlockState());
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
+    void refusesTheSeamWhenDustFacesDustWithoutADustLinkRule() {
+        var result = across(X, WEST, EAST, dust(), dust());
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
     void refusesStandingTorchOutputAtAnOccupiedTargetWithoutAReceiverPredicate() {
         var result = across(X, WEST, EAST, standingTorch(false), Blocks.REDSTONE_LAMP.defaultBlockState());
 
@@ -373,6 +424,11 @@ class VanillaDirectedSignalRuleTest {
     private static BlockState wallTorch(Direction facing, boolean lit) {
         return Blocks.REDSTONE_WALL_TORCH.defaultBlockState().setValue(RedstoneWallTorchBlock.FACING, facing)
                 .setValue(RedstoneTorchBlock.LIT, lit);
+    }
+
+    private static BlockState dust() {
+        // Default power is 0: the rule projects potential output, so power never gates an edge.
+        return Blocks.REDSTONE_WIRE.defaultBlockState();
     }
 
     private static BlockState repeater(Direction rear) {
