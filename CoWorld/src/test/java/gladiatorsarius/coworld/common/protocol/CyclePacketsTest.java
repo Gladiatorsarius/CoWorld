@@ -101,6 +101,14 @@ class CyclePacketsTest {
 	}
 
 	@Test
+	void rejectsAGroupRecordInAnotherDimension() {
+		var elsewhere = new Group(NETHER, GROUP);
+		Check.rejects(() -> new Cycle(1, Map.of(new History(OVERWORLD, HISTORY),
+			new Frontier(0, 1, Map.of(WEST, new Boundary(0, 0)), Set.of(GROUP))),
+			Map.of(elsewhere, Change.group(elsewhere, 0, 1, new byte[] {1}))));
+	}
+
+	@Test
 	void rejectsAChunkRecordWithoutABaseVersion() {
 		Check.rejects(() -> new Change(WEST, 0, 1, OptionalLong.empty(), new byte[] {1}));
 	}
