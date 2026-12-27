@@ -94,6 +94,23 @@ Copying a mod/config/runtime file is not permission to run every service or dupl
 | Network services, profiling and host administration | Keep real-server listeners, external-service integrations and server administration on the real server. A copied configuration must not cause a second port bind, duplicate webhook, duplicate admin task or other repeated host side effect. Offloading support requires a declared safe execution mode or adapter for a required mod; copying or omitting its database is not such a mode. |
 | Unknown required mod behavior | Keep affected chunks on the real server. If the dependency cannot be localized, decline offloading for the world until supported. Never silently omit required simulation state or guess that saved NBT is complete. |
 
+### Where the classification comes from
+
+The classification is curated, in `CoWorld/src/main/resources/coworld-modstate.json`, and it is the authority for both halves of it: the behavior inventory and the declared policy. An entry is one mod file:
+
+```json
+{"mods": [
+  {"sha256": "<64 lowercase hex>", "behaviors": {"block-ticks": "TRANSFERABLE_SIMULATION"}},
+  {"file_prefix": "coworld-", "behaviors": {"chunk-simulation": "TRANSFERABLE_SIMULATION"}}
+]}
+```
+
+`sha256` pins one exact file: it is the SHA-256 of the file in `mods/`, so any update to that mod stops matching and the mod becomes unknown again. `file_prefix` matches by file name and exists only for this mod's own jar, whose hash changes with every build; nothing else may use it. `behaviors` maps a behavior name to one of the classifier's policies (`TRANSFERABLE_SIMULATION`, `AUTHORITATIVE_ORDERED_INPUTS_RESULTS`, `AUTHORITATIVE_PARTITION_TRANSFER`, `HOST_ONLY_SERVICE`), and an entry must declare at least one.
+
+The rule is fail-closed: a file with no entry is unknown behavior, unknown behavior is declined, and a declined classification vetoes the child launch. So a server can only launch a child once every file in its `mods/` root has an entry, including this mod's own jar. The shipped table is empty, which vetoes every launch by design.
+
+To add an entry: read the mod, write down the behaviors it has and the policy each one needs, take the file's SHA-256, and add one object to the array. Do not add an entry for a mod nobody has read: the entry is a claim that offloading that mod's behavior is safe, and a wrong entry permits something nobody checked. A malformed table (unknown policy, an entry with no behaviors, both pin kinds, a duplicate pin) is refused at startup rather than guessed at, and a server whose table or mods root cannot be read reports no evidence, which also vetoes the launch.
+
 This classification does not narrow the complete `mods/`, `config/`, `versions/` or `libraries/` folder-copy scope, and does not sanitize their contents. Files in those roots still transfer even if the corresponding behavior remains server-owned. World-level audit/history databases are not required chunk state and do not join the background chunk stream merely because they sit under the world save. A supported local singleplayer copy may lack these real-server services; it is not proof that the whole server installation was reproduced.
 
 Keep global-service ownership separate from chunk authority. If an accepted simulation result needs an administrative side effect, route that effect to the real server's service, not to another independently running service on the client. A mod with no safe distinction between required simulation and forbidden duplicate host behavior is not offload-compatible until that distinction is implemented. Native field mappings and exact mod adapters still require the [versioned adapter manifest](rejoin.md#snapshot-adapter-schema-status).

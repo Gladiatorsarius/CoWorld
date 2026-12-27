@@ -22,6 +22,13 @@ import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
+import java.io.IOException;
+import gladiatorsarius.coworld.common.sync.ExecutionRoot;
+import gladiatorsarius.coworld.common.sync.ManifestBuilder;
+import gladiatorsarius.coworld.common.sync.SyncFailure;
+import gladiatorsarius.coworld.server.sync.ModStateEvidence;
+import gladiatorsarius.coworld.server.sync.TableModStateEvidence;
+import gladiatorsarius.coworld.server.sync.ModStateTable;
 import gladiatorsarius.coworld.server.handshake.Rejection;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.handover.HandoverCoordinator;
@@ -66,6 +73,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static volatile ClaimRounds.Facts lastClaimFacts;
 	/** Whether a won claim may be handed over, from the server config. */
 	private static boolean offloadEnabled;
+	/** The launch verdict this server's selected mod files and the curated table support. */
+	private static ModStateEvidence modStateEvidence = ModStateEvidence.NONE;
 	/** How far from a member a session's player must stand to claim it, from the server config. */
 	private static int claimRadiusChunks = CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS;
 	/**
@@ -95,6 +104,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					() -> lastClaimFacts);
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			offloadEnabled = config.offloadEnabled();
+			modStateEvidence = tableEvidence(server);
 			var eligibility = claimEligibility;
 			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
 					eligibility == null ? offer -> false : eligibility,
@@ -117,6 +127,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
+			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
 		});
 		if (SubServerAgent.isSubServerRole()) {
@@ -127,7 +138,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		sync = new ServerSyncCoordinator();
 		ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> {
 			HandshakeHandler handler = new HandshakeHandler(config, sessions, listener,
-				ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION);
+				CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+				modStateEvidence);
 			handler.start(server.getTickCount());
 			HANDSHAKES.put(listener.player, handler);
 		});
@@ -160,7 +172,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.Hello.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.computeIfAbsent(context.player(),
 				player -> new HandshakeHandler(config, sessions, player.connection,
-					ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION));
+					CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+					modStateEvidence));
 			Object result = handler.receiveHello(payload);
 		sendHandshakeResult(context.player(), context.responseSender(), result,
 			handler.declaredCache());
@@ -310,6 +323,26 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var session = owned.session(player.getUUID());
 		if (session == null) return;
 		receiveHandover(new OwnershipLedger.SubServer(session), payload, server);
+	}
+
+	/**
+	 * The launch verdict from this server's selected mod files and the curated table shipped with the mod. A mods
+	 * root that cannot be hashed, a table that does not parse, and a table that does not know a file all end in a
+	 * verdict that refuses the launch, because the gate must not open by accident.
+	 */
+	private static ModStateEvidence tableEvidence(MinecraftServer server) {
+		try (var stream = CoWorldServer.class.getResourceAsStream("/coworld-modstate.json")) {
+			var table = stream == null ? ModStateTable.empty()
+				: ModStateTable.parse(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+			var mods = new ManifestBuilder().entries(ServerSyncCoordinator.selectedRoots(server).root(ExecutionRoot.MODS));
+			var evidence = TableModStateEvidence.of(table, mods);
+			CoWorldLog.debug("[handshake] mod-state evidence entries={} mods={} verdict={}", table.size(),
+				mods.size(), evidence.verdict());
+			return evidence;
+		} catch (IOException | SyncFailure | RuntimeException exception) {
+			CoWorldLog.warn("[handshake] mod-state evidence unavailable reason={}", exception.getMessage());
+			return ModStateEvidence.NONE;
+		}
 	}
 
 	/** The border capture of this server, or null when no dependency-rule registry could be built. */
