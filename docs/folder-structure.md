@@ -89,7 +89,11 @@ common/
 │   └── NativeSchedulerEligibility.java # exact resident native scheduled-dispatch predicate (not pause authority)
 ├── sync/                               # sync.md shared snapshot and transfer behavior
 │   ├── CacheEvictionGuard.java         # bind and recheck one oldest unpinned whole-cache candidate for a scoped operation
-│   └── ChunkCatchUp.java               # installed single-chunk changed-version cursor
+│   ├── ChunkCatchUp.java               # installed single-chunk changed-version cursor
+│   ├── WorldManifest.java              # one world/player bootstrap revision: entries, absent roots, stored bytes
+│   ├── WorldManifestEntry.java         # world root kind, path, byte length, SHA-256
+│   ├── WorldRoot.java                  # one selected world save part: whole directory or named top-level entries
+│   └── WorldRoots.java                 # validated five-root world selection and the vanilla save layout factory
 ├── manifest/                           # sync.md execution manifests
 │   ├── ExecutionManifest.java          # root kind, path, byte length, SHA-256, canonical sort
 │   ├── ManifestCodec.java              # serialize/parse manifests
