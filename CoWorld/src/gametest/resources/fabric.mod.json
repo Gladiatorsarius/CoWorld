@@ -9,7 +9,8 @@
 			"gladiatorsarius.coworld.gametest.ClaimRoundGameTest",
 			"gladiatorsarius.coworld.gametest.SnapshotCaptureGameTest",
 			"gladiatorsarius.coworld.gametest.TickTailGameTest",
-			"gladiatorsarius.coworld.gametest.SnapshotInstallGameTest"
+			"gladiatorsarius.coworld.gametest.SnapshotInstallGameTest",
+			"gladiatorsarius.coworld.gametest.LevelBlockEditGameTest"
 		],
 		"fabric-client-gametest": [
 			"gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
