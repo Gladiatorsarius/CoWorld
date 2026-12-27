@@ -1,11 +1,52 @@
 package gladiatorsarius.coworld.server.handshake;
 
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
+/**
+ * Accepted offloading sessions: the capacity counter, each session's accepted simulation distance and
+ * requested ownership radius, and the last accepted simulation-distance update sequence.
+ *
+ * <p>An update is bound to the active session and must advance that session's sequence. A rejected
+ * update changes nothing, so a replayed, stale or malformed update can never alter the radius.
+ */
 public final class SessionManager {
 	private final int maxSubServers;
 	private final AtomicInteger reservedSlots = new AtomicInteger();
+	private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
+
+	public enum UpdateResult {
+		ACCEPTED,
+		UNKNOWN_SESSION,
+		STALE_SEQUENCE,
+		OUT_OF_RANGE
+	}
+
+	/** One live accepted session. Mutated under its own monitor; read by the ownership path later. */
+	public static final class Session {
+		private int simulationDistance;
+		private int requestedRadius;
+		private long lastUpdateSequence;
+
+		private Session(int simulationDistance, int requestedRadius) {
+			this.simulationDistance = simulationDistance;
+			this.requestedRadius = requestedRadius;
+		}
+
+		public synchronized int simulationDistance() {
+			return simulationDistance;
+		}
+
+		public synchronized int requestedRadius() {
+			return requestedRadius;
+		}
+
+		public synchronized long lastUpdateSequence() {
+			return lastUpdateSequence;
+		}
+	}
 
 	public SessionManager(int maxSubServers) {
 		this.maxSubServers = maxSubServers;
@@ -20,13 +61,44 @@ public final class SessionManager {
 		return true;
 	}
 
-	public void releaseCapacity() {
+	public UUID acceptSession(int simulationDistance, int requestedRadius) {
+		if (!reserveCapacity()) return null;
+		UUID sessionId = UUID.randomUUID();
+		sessions.put(sessionId, new Session(simulationDistance, requestedRadius));
+		return sessionId;
+	}
+
+	/** Ends a session and returns its capacity slot. An unknown or already-ended session is a no-op. */
+	public void endSession(UUID sessionId) {
+		if (sessionId == null) return;
+		if (sessions.remove(sessionId) == null) return;
 		reservedSlots.updateAndGet(current -> Math.max(0, current - 1));
 	}
 
-	public UUID acceptSession() {
-		if (!reserveCapacity()) return null;
-		return UUID.randomUUID();
+	public Session session(UUID sessionId) {
+		return sessionId == null ? null : sessions.get(sessionId);
+	}
+
+	/**
+	 * Applies one simulation-distance update to the session it names. The sequence advances only when the
+	 * update is accepted, so a refused update leaves the session exactly as it was.
+	 */
+	public UpdateResult applySimulationDistance(UUID sessionId, long simulationDistance, long sequence,
+												int maxOwnershipRadius) {
+		Session session = session(sessionId);
+		if (session == null) return UpdateResult.UNKNOWN_SESSION;
+		if (simulationDistance < 0 || simulationDistance > Integer.MAX_VALUE) {
+			return UpdateResult.OUT_OF_RANGE;
+		}
+		synchronized (session) {
+			if (Long.compareUnsigned(sequence, session.lastUpdateSequence) <= 0) {
+				return UpdateResult.STALE_SEQUENCE;
+			}
+			session.lastUpdateSequence = sequence;
+			session.simulationDistance = (int) simulationDistance;
+			session.requestedRadius = (int) Math.min(simulationDistance, maxOwnershipRadius);
+			return UpdateResult.ACCEPTED;
+		}
 	}
 
 	public int reservedSlots() {

@@ -23,6 +23,7 @@ import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
+import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 
@@ -82,6 +83,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			Object result = handler.receiveHello(payload);
 		sendHandshakeResult(context.player(), context.responseSender(), result,
 			handler.declaredCache());
+		});
+		ServerPlayNetworking.registerGlobalReceiver(SimulationDistanceUpdate.TYPE, (payload, context) -> {
+			HandshakeHandler handler = HANDSHAKES.get(context.player());
+			if (handler != null) handler.receiveSimulationDistance(payload);
 		});
 	}
 
