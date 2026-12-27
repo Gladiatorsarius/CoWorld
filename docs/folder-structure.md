@@ -191,6 +191,7 @@ server/
 ├── handover/                           # handover.md
 │   ├── HandoverCoordinator.java        # offer and adopt driver: readiness, stop, marker, install, commit, abort and its retry
 │   ├── HandoverPeers.java              # the connection each simulation role is reached through, in process for the real server
+│   ├── HandoverRelay.java              # the loopback frame format for one handover message between a client and its child
 │   ├── TransferReservation.java        # reserves a unit during an attempt
 │   └── VerificationShadowManager.java  # optional post-commit shadow comparison
 ├── entity/                             # entity-handover.md
@@ -280,6 +281,7 @@ client/                                 # src/main
 │   ├── SubServerLauncher.java          # production launcher: the plan in the cache directory, pipes for the pump
 │   ├── SubServerTransport.java         # loopback link, launch-token handshake, framed payloads
 │   ├── SubServerLifecycle.java         # documented stages, link reader, hand-back and shutdown
+│   ├── SubServerHandoverRelay.java     # carries handover messages between the real server and this client's child
 │   └── SubServerTpsMeter.java          # own completed ticks per elapsed second
 ├── deltasync/                          # delta-sync.md
 │   ├── DeltaProducer.java              # per-tick change records with versions/generation
