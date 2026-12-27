@@ -22,6 +22,7 @@ import java.util.UUID;
  */
 public final class OwnershipSessions {
     private final Map<UUID, OwnershipLedger.SubServer> byPlayer = new HashMap<>();
+    private final Map<UUID, UUID> playersBySession = new HashMap<>();
 
     /**
      * Binds a player to the session the handshake accepted. A second bind for the same player replaces the
@@ -33,6 +34,8 @@ public final class OwnershipSessions {
         Objects.requireNonNull(playerId);
         Objects.requireNonNull(sessionId);
         var bound = byPlayer.put(playerId, new OwnershipLedger.SubServer(sessionId));
+        playersBySession.put(sessionId, playerId);
+        if (bound != null) playersBySession.remove(bound.sessionId(), playerId);
         CoWorldLog.debug("[ownership] session bound player={} session={}", playerId, sessionId);
         return bound;
     }
@@ -44,6 +47,7 @@ public final class OwnershipSessions {
     public OwnershipLedger.SubServer unbind(UUID playerId) {
         var bound = byPlayer.remove(Objects.requireNonNull(playerId));
         if (bound != null) {
+            playersBySession.remove(bound.sessionId(), playerId);
             CoWorldLog.debug("[ownership] session unbound player={} session={}", playerId, bound.sessionId());
         }
         return bound;
@@ -53,6 +57,17 @@ public final class OwnershipSessions {
     public OwnershipLedger.Owner owner(UUID playerId) {
         var bound = byPlayer.get(playerId);
         return bound == null ? OwnershipLedger.RealServer.INSTANCE : bound;
+    }
+
+    /** The session bound to a player, or null when that player has none. */
+    public UUID session(UUID playerId) {
+        var bound = byPlayer.get(playerId);
+        return bound == null ? null : bound.sessionId();
+    }
+
+    /** The player bound to an accepted session, or null when no player holds it. */
+    public UUID player(UUID sessionId) {
+        return playersBySession.get(sessionId);
     }
 
     /** Whether this player currently has an accepted session. */

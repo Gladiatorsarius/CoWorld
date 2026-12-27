@@ -188,6 +188,7 @@ server/
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
 │   ├── HandoverCoordinator.java        # offer and adopt driver: readiness, stop, marker, install, commit, abort and its retry
+│   ├── HandoverPeers.java              # the connection each simulation role is reached through, in process for the real server
 │   ├── TransferReservation.java        # reserves a unit during an attempt
 │   └── VerificationShadowManager.java  # optional post-commit shadow comparison
 ├── entity/                             # entity-handover.md
