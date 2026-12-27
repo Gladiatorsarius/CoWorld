@@ -136,6 +136,14 @@ public final class SubServerInputLane {
 			watermark.lastAppliedSequence()));
 	}
 
+	/**
+	 * The floor this lane has applied, whether or not a completed tick has run yet. A restored lane starts at the
+	 * snapshot's watermark, so this is also how a caller tells an advancing tick from one that applied nothing.
+	 */
+	public long appliedSequence() {
+		return applier.snapshot().watermark().lastAppliedSequence();
+	}
+
 	/** The last watermark produced, for a caller that needs it outside the tick that made it. */
 	public Optional<InputPackets.Watermark> watermark() {
 		return applier.watermark().map(watermark -> new InputPackets.Watermark(wireScope(),
