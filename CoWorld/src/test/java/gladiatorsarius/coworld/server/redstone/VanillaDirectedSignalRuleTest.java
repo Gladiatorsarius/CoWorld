@@ -43,6 +43,23 @@ class VanillaDirectedSignalRuleTest {
     }
 
     @Test
+    void aWireFacingAWireAcrossTheSeamIsLeftToTheDustFamily() {
+        var result = indexWithDustLinks().evaluateValidated(
+                summary(X, X.first(), Map.of(WEST, FIRST_STATE)),
+                summary(X, X.second(), Map.of(EAST, SECOND_STATE)));
+
+        assertEquals(Status.RESOLVED, result.status(),
+                "a wire facing a wire must not refuse the boundary, or no border a wire crosses could resolve");
+        assertTrue(result.dependencies().isEmpty(), "the directed-signal rule publishes no wire-to-wire edge");
+    }
+
+    private static BorderBandIndex indexWithDustLinks() {
+        return new BorderBandIndex(DIMENSION, -64, 320, registry(Coverage.PARTIAL,
+                new VanillaDirectedSignalRule(Map.of(FIRST_STATE, Blocks.REDSTONE_WIRE.defaultBlockState(),
+                        SECOND_STATE, Blocks.REDSTONE_WIRE.defaultBlockState())::get, true)));
+    }
+
+    @Test
     void unpoweredRepeaterFeedsComparatorRearAcrossNegativeX() {
         var result = across(X, WEST, EAST, repeater(Direction.WEST), comparator(Direction.WEST));
 
