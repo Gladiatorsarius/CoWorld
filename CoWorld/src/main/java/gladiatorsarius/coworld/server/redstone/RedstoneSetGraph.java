@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
 
@@ -30,6 +31,13 @@ public final class RedstoneSetGraph {
         public Preview {
             before = Set.copyOf(before);
             after = Set.copyOf(after);
+        }
+    }
+
+    /** Complete candidate bands, in boundary order, stamped with the current base revisions. */
+    public record BorderProposal(Boundary boundary, Summary first, Summary second) {
+        public BorderProposal {
+            Objects.requireNonNull(boundary);
         }
     }
 
@@ -134,16 +142,14 @@ public final class RedstoneSetGraph {
     public Preview preview(Boundary boundary, Summary first, Summary second) {
         var status = index.registryStatus();
         if (status == Status.RESOLVED) {
-            status = worst(index.validate(boundary, boundary.first(), versions.get(boundary.first()), first),
-                    index.validate(boundary, boundary.second(), versions.get(boundary.second()), second));
+            status = validate(boundary, first, second);
         }
         if (status != Status.RESOLVED) {
             return refusedPreview(status);
         }
-        var before = partition(boundary, null, false);
-        for (var component : before) {
-            status = worst(status, component.status());
-        }
+        var seeds = Set.of(boundary.first(), boundary.second());
+        var before = partition(seeds, null);
+        status = componentStatus(before);
         if (status != Status.RESOLVED) {
             return refusedPreview(status);
         }
@@ -156,42 +162,139 @@ public final class RedstoneSetGraph {
         if (proposed.status() != Status.RESOLVED) {
             return refusedPreview(proposed.status());
         }
-        // The replacement cannot reach beyond the union of the two fully resolved old components.
         var after = current.connected() == proposed.connected() ? before
-                : partition(boundary, boundary, proposed.connected());
+                : partition(seeds, Map.of(boundary, proposed.connected()));
         return new Preview(Status.RESOLVED, before, after);
+    }
+
+    /**
+     * Previews an edit restricted to the overlap of two orthogonal bands in one chunk.
+     * Both bands must describe the same old and proposed corner cells; every other cell must
+     * keep its current state. This does not accept arbitrary edits or piston moves, publish
+     * candidate bands, or grant ownership.
+     */
+    public Preview preview(BorderProposal first, BorderProposal second) {
+        var status = index.registryStatus();
+        if (status != Status.RESOLVED) {
+            return refusedPreview(status);
+        }
+        if (first == null || second == null) {
+            return refusedPreview(Status.MISSING);
+        }
+        var a = first.boundary();
+        var b = second.boundary();
+        var shared = contains(b, a.first()) ? a.first() : a.second();
+        if (isXBoundary(a) == isXBoundary(b) || !contains(b, shared)) {
+            return refusedPreview(Status.UNSUPPORTED);
+        }
+        status = worst(validate(a, first.first(), first.second()), validate(b, second.first(), second.second()));
+        if (status != Status.RESOLVED) {
+            return refusedPreview(status);
+        }
+        var seeds = Set.of(shared, neighbor(a, shared), neighbor(b, shared));
+        var before = partition(seeds, null);
+        status = componentStatus(before);
+        if (status != Status.RESOLVED) {
+            return refusedPreview(status);
+        }
+        var currentA = edges.get(a);
+        var currentB = edges.get(b);
+        if (changesOutsideCorner(first, currentA, b, shared) || changesOutsideCorner(second, currentB, a, shared)) {
+            return refusedPreview(Status.UNSUPPORTED);
+        }
+        Predicate<Position> overlap = pos -> a.includes(shared, pos) && b.includes(shared, pos);
+        if (statesDiffer(side(currentA.first().summary(), currentA.second().summary(), shared),
+                side(currentB.first().summary(), currentB.second().summary(), shared), overlap)
+                || statesDiffer(side(first.first(), first.second(), shared),
+                side(second.first(), second.second(), shared), overlap)) {
+            return refusedPreview(Status.UNSUPPORTED);
+        }
+        var proposedA = index.evaluateValidated(first.first(), first.second());
+        var proposedB = index.evaluateValidated(second.first(), second.second());
+        status = worst(proposedA.status(), proposedB.status());
+        if (status != Status.RESOLVED) {
+            return refusedPreview(status);
+        }
+        var after = currentA.connected() == proposedA.connected() && currentB.connected() == proposedB.connected()
+                ? before : partition(seeds, Map.of(a, proposedA.connected(), b, proposedB.connected()));
+        return new Preview(Status.RESOLVED, before, after);
+    }
+
+    private Status validate(Boundary boundary, Summary first, Summary second) {
+        return worst(index.validate(boundary, boundary.first(), versions.get(boundary.first()), first),
+                index.validate(boundary, boundary.second(), versions.get(boundary.second()), second));
     }
 
     private static Preview refusedPreview(Status status) {
         return new Preview(status, Set.of(), Set.of());
     }
 
-    private static boolean changesCorner(Summary current, Summary proposed) {
-        var before = current.states();
-        var after = proposed.states();
-        if (before == after) {
-            return false;
-        }
-        boolean xBoundary = current.boundary().first().x() != current.boundary().second().x();
-        return cornerDiffers(before, after, xBoundary) || cornerDiffers(after, before, xBoundary);
+    private static boolean isXBoundary(Boundary boundary) {
+        return boundary.first().x() != boundary.second().x();
     }
 
-    private static boolean cornerDiffers(Map<Position, String> first, Map<Position, String> second, boolean xBoundary) {
+    private static boolean contains(Boundary boundary, Chunk chunk) {
+        return boundary.first().equals(chunk) || boundary.second().equals(chunk);
+    }
+
+    private static Chunk neighbor(Boundary boundary, Chunk chunk) {
+        return boundary.first().equals(chunk) ? boundary.second() : boundary.first();
+    }
+
+    private static Summary side(Summary first, Summary second, Chunk chunk) {
+        return first.chunk().equals(chunk) ? first : second;
+    }
+
+    private static boolean changesOutsideCorner(BorderProposal proposed, Edge current, Boundary other, Chunk shared) {
+        // includes checks chunk identity too, so no changes are allowed on the unshared side.
+        Predicate<Position> outside = pos -> !other.includes(shared, pos);
+        return statesDiffer(current.first().summary(), proposed.first(), outside)
+                || statesDiffer(current.second().summary(), proposed.second(), outside);
+    }
+
+    private static boolean changesCorner(Summary current, Summary proposed) {
+        boolean xBoundary = isXBoundary(current.boundary());
+        return statesDiffer(current, proposed, pos -> {
+            int local = (xBoundary ? pos.z() : pos.x()) & 15;
+            return local < 2 || local >= 14;
+        });
+    }
+
+    private static boolean statesDiffer(Summary first, Summary second, Predicate<Position> included) {
+        var a = first.states();
+        var b = second.states();
+        return a != b && (statesDiffer(a, b, included) || statesDiffer(b, a, included));
+    }
+
+    private static boolean statesDiffer(Map<Position, String> first, Map<Position, String> second,
+                                        Predicate<Position> included) {
         for (var entry : first.entrySet()) {
             var pos = entry.getKey();
-            int local = (xBoundary ? pos.z() : pos.x()) & 15;
-            if ((local < 2 || local >= 14)
-                    && !entry.getValue().equals(second.getOrDefault(pos, "minecraft:air"))) {
+            if (included.test(pos) && !entry.getValue().equals(second.getOrDefault(pos, "minecraft:air"))) {
                 return true;
             }
         }
         return false;
     }
 
-    private Set<Component> partition(Boundary seeds, Boundary replacement, boolean replacementConnected) {
-        var first = walk(seeds.first(), replacement, replacementConnected);
-        return first.chunks().contains(seeds.second()) ? Set.of(first)
-                : Set.of(first, walk(seeds.second(), replacement, replacementConnected));
+    private static Status componentStatus(Set<Component> components) {
+        var status = Status.RESOLVED;
+        for (var component : components) {
+            status = worst(status, component.status());
+        }
+        return status;
+    }
+
+    // Every changed edge has both endpoints seeded. New edges only join old components containing
+    // a seed, and every piece split by a removed edge contains at least one of its endpoints.
+    private Set<Component> partition(Set<Chunk> seeds, Map<Boundary, Boolean> replacements) {
+        var components = new HashSet<Component>();
+        for (var seed : seeds) {
+            if (components.stream().noneMatch(component -> component.chunks().contains(seed))) {
+                components.add(walk(seed, replacements));
+            }
+        }
+        return components;
     }
 
     /** Recompute through cached metadata only; stale links conservatively retain their known members. */
@@ -200,10 +303,10 @@ public final class RedstoneSetGraph {
         if (status != Status.RESOLVED || !versions.containsKey(start)) {
             return new Component(worst(status, Status.MISSING), Set.of(start));
         }
-        return walk(start, null, false);
+        return walk(start, null);
     }
 
-    private Component walk(Chunk start, Boundary replacement, boolean replacementConnected) {
+    private Component walk(Chunk start, Map<Boundary, Boolean> replacements) {
         var status = Status.RESOLVED;
         var members = new HashSet<Chunk>();
         var pending = new ArrayDeque<Chunk>();
@@ -213,15 +316,16 @@ public final class RedstoneSetGraph {
             var chunk = pending.removeFirst();
             for (var boundary : Boundary.around(chunk)) {
                 boolean connected;
-                if (replacement != null && boundary.equals(replacement)) {
-                    connected = replacementConnected;
+                var proposed = replacements == null ? null : replacements.get(boundary);
+                if (proposed != null) {
+                    connected = proposed;
                 } else {
                     var edge = edges.get(boundary);
                     status = worst(status, edge == null ? Status.MISSING : edge.status());
                     connected = edge != null && edge.connected();
                 }
                 if (connected) {
-                    var neighbor = chunk.equals(boundary.first()) ? boundary.second() : boundary.first();
+                    var neighbor = neighbor(boundary, chunk);
                     if (members.add(neighbor)) {
                         pending.add(neighbor);
                     }
