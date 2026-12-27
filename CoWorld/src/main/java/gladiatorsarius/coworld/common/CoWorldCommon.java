@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common;
 import gladiatorsarius.coworld.common.hash.NativeTailCapture;
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.RedstonePackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -29,6 +30,8 @@ public class CoWorldCommon implements ModInitializer {
 			SyncPackets.SyncCacheStatus.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncAdmissionResult.TYPE,
 			SyncPackets.SyncAdmissionResult.CODEC);
+		PayloadTypeRegistry.serverboundPlay().registerLarge(CyclePackets.Cycle.TYPE,
+			CyclePackets.Cycle.CODEC, CyclePackets.CYCLE_PAYLOAD_LIMIT);
 		PayloadTypeRegistry.serverboundPlay().register(CoWorldPackets.SubServerFailed.TYPE,
 			CoWorldPackets.SubServerFailed.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SimulationDistanceUpdate.TYPE,
