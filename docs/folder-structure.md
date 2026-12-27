@@ -91,6 +91,7 @@ common/
 │   ├── CacheEvictionFlow.java          # delete an admitted whole cache directory and credit the counted bytes it confirmed
 │   ├── CacheEvictionGuard.java         # bind and recheck one oldest unpinned whole-cache candidate for a scoped operation
 │   ├── ChunkCatchUp.java               # installed single-chunk changed-version cursor
+│   ├── WorldBootstrapStaging.java      # one completed save generation's world files as a published, verified private copy
 │   ├── WorldManifest.java              # one world/player bootstrap revision: entries, absent roots, stored bytes
 │   ├── WorldManifestEntry.java         # world root kind, path, byte length, SHA-256
 │   ├── WorldRoot.java                  # one selected world save part: whole directory or named top-level entries
@@ -279,6 +280,7 @@ client/                                 # src/client
 
 `CoWorld/src/test/java/gladiatorsarius/coworld/common/sync/CacheEvictionFlowTest.java` covers whole-directory eviction through the guard and the confirmed-byte credit, with temp cache directories.
 `CoWorld/src/test/java/gladiatorsarius/coworld/common/sync/CacheEvictionGuardTest.java` covers whole-cache admission with temp directories and fake operations, without deleting cache data.
+`CoWorld/src/test/java/gladiatorsarius/coworld/common/sync/WorldBootstrapStagingTest.java` covers the staged world copy, its frozen bytes, the save-generation and entry-set refusals, the store and allowance guards, and the read guards, with temp save and store directories.
 
 ## Notes
 
