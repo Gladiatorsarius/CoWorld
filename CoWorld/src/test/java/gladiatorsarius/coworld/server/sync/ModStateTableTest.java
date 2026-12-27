@@ -1,0 +1,91 @@
+package gladiatorsarius.coworld.server.sync;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.util.List;
+import java.util.UUID;
+
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ModStateVerdict;
+import gladiatorsarius.coworld.common.sync.ExecutionRoot;
+import org.junit.jupiter.api.Test;
+
+class ModStateTableTest {
+    private static final UUID SESSION = UUID.randomUUID();
+    private static final String DIGEST = "a".repeat(64);
+    private static final String OTHER = "b".repeat(64);
+
+    @Test
+    void anEmptyTableRefusesAModItDoesNotKnow() {
+        var evidence = TableModStateEvidence.of(ModStateTable.empty(), List.of(mod("sodium.jar", DIGEST)));
+
+        assertEquals(ModStateVerdict.VETOED, evidence.verdict(SESSION));
+    }
+
+    @Test
+    void anEmptyModsRootHasNothingToVeto() {
+        var evidence = TableModStateEvidence.of(ModStateTable.empty(), List.of());
+
+        assertEquals(ModStateVerdict.COMPATIBLE, evidence.verdict(SESSION),
+            "with no mod files there is no mod behavior to offload");
+    }
+
+    @Test
+    void anExactEntryPermitsTheLaunch() {
+        var table = ModStateTable.parse("""
+            {"mods": [{"sha256": "%s", "behaviors": {"block-ticks": "TRANSFERABLE_SIMULATION"}}]}
+            """.formatted(DIGEST));
+
+        assertEquals(ModStateVerdict.COMPATIBLE,
+            TableModStateEvidence.of(table, List.of(mod("sodium.jar", DIGEST))).verdict(SESSION));
+    }
+
+    @Test
+    void aDifferentRevisionOfAKnownFileIsRefused() {
+        var table = ModStateTable.parse("""
+            {"mods": [{"sha256": "%s", "behaviors": {"block-ticks": "TRANSFERABLE_SIMULATION"}}]}
+            """.formatted(DIGEST));
+
+        assertEquals(ModStateVerdict.VETOED,
+            TableModStateEvidence.of(table, List.of(mod("sodium.jar", OTHER))).verdict(SESSION),
+            "a pin is exact, so another revision of the same file is unknown");
+    }
+
+    @Test
+    void aPrefixEntryCoversThisModsOwnJar() {
+        var table = ModStateTable.parse("""
+            {"mods": [{"file_prefix": "coworld-", "behaviors": {"chunk-simulation": "TRANSFERABLE_SIMULATION"}}]}
+            """);
+
+        assertEquals(ModStateVerdict.COMPATIBLE,
+            TableModStateEvidence.of(table, List.of(mod("coworld-1.0.0.jar", OTHER))).verdict(SESSION));
+    }
+
+    @Test
+    void oneUnknownFileVetoesTheLaunchEvenBesideAKnownOne() {
+        var table = ModStateTable.parse("""
+            {"mods": [{"sha256": "%s", "behaviors": {"block-ticks": "TRANSFERABLE_SIMULATION"}}]}
+            """.formatted(DIGEST));
+
+        assertEquals(ModStateVerdict.VETOED,
+            TableModStateEvidence.of(table, List.of(mod("known.jar", DIGEST), mod("unknown.jar", OTHER)))
+                .verdict(SESSION));
+    }
+
+    @Test
+    void aMalformedTableIsRefusedRatherThanGuessed() {
+        assertThrows(IllegalArgumentException.class, () -> ModStateTable.parse("{\"mods\": [{\"sha256\": \"%s\"}]}".formatted(DIGEST)));
+        assertThrows(IllegalArgumentException.class, () -> ModStateTable.parse("""
+            {"mods": [{"sha256": "%s", "behaviors": {"x": "MAKE_IT_WORK"}}]}
+            """.formatted(DIGEST)));
+        assertThrows(IllegalArgumentException.class, () -> ModStateTable.parse("{\"mods\": [{\"sha256\": \"%s\", \"file_prefix\": \"a\"}]}".formatted(DIGEST)));
+        assertThrows(IllegalArgumentException.class, () -> ModStateTable.parse("{}"));
+        assertThrows(IllegalArgumentException.class, () -> ModStateTable.parse("not json"));
+    }
+
+    /** A manifest entry whose hex digest is exactly the one the table pins. */
+    private static ManifestEntry mod(String path, String digest) {
+        return new ManifestEntry(ExecutionRoot.MODS, path, 1, java.util.HexFormat.of().parseHex(digest));
+    }
+}
