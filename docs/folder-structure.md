@@ -14,6 +14,7 @@ common/
 ├── protocol/                           # wire format, one definition for both sides
 │   ├── CoWorldPackets.java             # handshake payloads and the shared cache declaration types
 │   ├── HandoverPackets.java            # offer, readiness, stop, final marker, installation, commit and abort payloads
+│   ├── InputPackets.java               # sequenced input delivery and the owner's applied watermark
 │   ├── RedstonePackets.java            # one captured border-band side as a bounded payload
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
 ├── simdistance/                        # coremodel.md simulation-distance update
