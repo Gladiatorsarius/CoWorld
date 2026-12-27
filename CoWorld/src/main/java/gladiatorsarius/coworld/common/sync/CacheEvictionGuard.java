@@ -10,14 +10,14 @@ import java.util.Objects;
 import java.util.Optional;
 
 /** Admission only. This helper neither deletes cache data nor reports reclaimed space. */
-final class CacheEvictionGuard {
+public final class CacheEvictionGuard {
 	private final Path root;
 	private final CacheUseIndex uses;
 	private final CachePins pins;
 	private final CacheEvictionOrder order;
 
 	/** The index and pin registry must be the same instances used by the serialized cache worker. */
-	CacheEvictionGuard(Path root, CacheUseIndex uses, CachePins pins) {
+	public CacheEvictionGuard(Path root, CacheUseIndex uses, CachePins pins) {
 		if (!root.isAbsolute() || !root.equals(root.normalize()) || root.getParent() == null) {
 			throw new IllegalArgumentException("cache root must be a normalized absolute directory below the filesystem root");
 		}

@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Deletes admitted whole cache directories and settles only the bytes the allowance ledger counts.
@@ -29,12 +30,13 @@ import java.util.Optional;
  * abandoned staging with no active writer has been swept: staging bytes are counted, so evicting
  * whole caches first would delete caches that a sweep would have spared.
  */
-final class CacheEvictionFlow {
+public final class CacheEvictionFlow {
 	private final Path root;
 	private final CacheEvictionGuard guard;
 	private final SyncAllowance allowance;
+	private final CachePins pins;
 
-	CacheEvictionFlow(Path root, CacheEvictionGuard guard, SyncAllowance allowance) {
+	public CacheEvictionFlow(Path root, CacheEvictionGuard guard, SyncAllowance allowance, CachePins pins) {
 		if (!root.isAbsolute() || !root.equals(root.normalize()) || root.getParent() == null) {
 			throw new IllegalArgumentException(
 				"cache root must be a normalized absolute directory below the filesystem root");
@@ -42,6 +44,7 @@ final class CacheEvictionFlow {
 		this.root = root;
 		this.guard = Objects.requireNonNull(guard);
 		this.allowance = Objects.requireNonNull(allowance);
+		this.pins = Objects.requireNonNull(pins);
 	}
 
 	/**
@@ -50,7 +53,7 @@ final class CacheEvictionFlow {
 	 * progress, so an admitted directory that cannot be removed cannot spin this call. The caller
 	 * pins every directory it is still using and decides whether the remaining data can fit.
 	 */
-	Result evictFor(long requiredBytes) throws IOException {
+	public Result evictFor(long requiredBytes) throws IOException {
 		if (requiredBytes < 0) throw new IllegalArgumentException("negative required bytes");
 		long reclaimed = 0;
 		long credited = 0;
@@ -65,6 +68,79 @@ final class CacheEvictionFlow {
 			if (!pass.admitted() || (pass.reclaimedBytes() == 0 && !pass.removed())) break;
 		}
 		return new Result(reclaimed, credited, removed);
+	}
+
+	/**
+	 * Deletes staging revisions that no writer is using, and credits the counted bytes it confirmed.
+	 * Run this before {@link #evictFor}: staging bytes are counted, so evicting whole caches first
+	 * would delete caches that a sweep would have spared.
+	 *
+	 * <p>A name in {@code activeRevisions} is left alone; every other revision directory in a
+	 * world's staging store is deleted. A pinned world directory is skipped, and a name that is not
+	 * a directory is left alone rather than followed.
+	 */
+	public long sweepAbandonedStaging(Set<String> activeRevisions) throws IOException {
+		Objects.requireNonNull(activeRevisions);
+		long credited = 0;
+		try (var rootHandle = CacheEvictionInventory.openRoot(root)) {
+			for (SyncIdentity identity : CacheEvictionInventory.read(rootHandle)) {
+				Path world = directory(identity);
+				synchronized (pins) {
+					if (pins.isPinned(world)) continue;
+				}
+				credited = Math.addExact(credited, sweepWorld(rootHandle, identity, activeRevisions));
+			}
+		}
+		return credited;
+	}
+
+	/** One world's staging store, opened by name from the caller's verified root handle. */
+	private long sweepWorld(SecureDirectoryStream<Path> rootHandle, SyncIdentity identity,
+							Set<String> activeRevisions) throws IOException {
+		var fileSystem = root.getFileSystem();
+		SecureDirectoryStream<Path> server;
+		try {
+			server = rootHandle.newDirectoryStream(fileSystem.getPath(identity.serverId().toString()),
+				LinkOption.NOFOLLOW_LINKS);
+		} catch (NoSuchFileException vanished) {
+			return 0;
+		}
+		try (server) {
+			SecureDirectoryStream<Path> world;
+			try {
+				world = server.newDirectoryStream(fileSystem.getPath(identity.worldId().toString()),
+					LinkOption.NOFOLLOW_LINKS);
+			} catch (NoSuchFileException vanished) {
+				return 0;
+			}
+			try (world) {
+				return sweepStaging(world, fileSystem, activeRevisions);
+			}
+		}
+	}
+
+	private long sweepStaging(SecureDirectoryStream<Path> world, java.nio.file.FileSystem fileSystem,
+							  Set<String> activeRevisions) throws IOException {
+		SecureDirectoryStream<Path> staging;
+		try {
+			staging = world.newDirectoryStream(fileSystem.getPath(CachePublisher.STAGING),
+				LinkOption.NOFOLLOW_LINKS);
+		} catch (NoSuchFileException absent) {
+			return 0;
+		}
+		try (staging) {
+			var settlement = new Settlement();
+			for (Path name : names(staging)) {
+				if (activeRevisions.contains(name.toString()) || !attributes(staging, name).isDirectory()) {
+					continue;
+				}
+				try (var revision = staging.newDirectoryStream(name, LinkOption.NOFOLLOW_LINKS)) {
+					deleteContents(revision, true, false, settlement);
+				}
+				staging.deleteDirectory(name);
+			}
+			return settlement.credited;
+		}
 	}
 
 	private Pass evict(CacheEvictionGuard.Candidate candidate) throws IOException {
@@ -190,7 +266,7 @@ final class CacheEvictionFlow {
 	}
 
 	/** Confirmed reclaimed and credited bytes plus the directories this pass removed. */
-	record Result(long reclaimedBytes, long creditedBytes, int removedDirectories) {
+	public record Result(long reclaimedBytes, long creditedBytes, int removedDirectories) {
 	}
 
 	private record Pass(long reclaimedBytes, long creditedBytes, boolean removed, boolean admitted) {
