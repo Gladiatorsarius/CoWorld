@@ -7,7 +7,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.Arrays;
@@ -70,7 +72,7 @@ public final class ResidentChunkSnapshotInstall {
 		if (target.getBlockState(slot) != expected.oldState()) throw new IllegalArgumentException("resident snapshot old state mismatch");
 		if (!Arrays.equals(beforeBytes, wantedBytes)) {
 			var before = SnapshotAdapter.decodeRoot(beforeBytes, limits, dimension, pos);
-			int index = (slot.getY() - target.getMinY()) * 256 + (slot.getZ() & 15) * 16 + (slot.getX() & 15);
+			int index = blockIndex(target, slot);
 			var incomingBlocks = input.getList("blocks").orElseThrow();
 			var nativeBlocks = before.getList("blocks").orElseThrow();
 			if (incomingBlocks.size() != nativeBlocks.size() || index < 0 || index >= nativeBlocks.size()) {
@@ -92,6 +94,27 @@ public final class ResidentChunkSnapshotInstall {
 		if (!session.noteInstalled(scope, sourceBoundary)) {
 			throw new IllegalStateException("resident snapshot session changed during install; keep the destination paused");
 		}
+	}
+
+	/**
+	 * The index of a slot in a chunk's flat block list, which is the order the canonical root carries. One place
+	 * decides this: the install compares at this index, and a caller that has to find a differing slot asks here
+	 * rather than re-deriving the arithmetic.
+	 */
+	public static int blockIndex(LevelHeightAccessor level, BlockPos slot) {
+		Objects.requireNonNull(level, "level");
+		Objects.requireNonNull(slot, "slot");
+		return (slot.getY() - level.getMinY()) * 256 + (slot.getZ() & 15) * 16 + (slot.getX() & 15);
+	}
+
+	/** The slot a block-list index names in this chunk, the inverse of {@link #blockIndex}. */
+	public static BlockPos slotOf(LevelHeightAccessor level, ChunkPos chunk, int index) {
+		Objects.requireNonNull(level, "level");
+		Objects.requireNonNull(chunk, "chunk");
+		if (index < 0) throw new IllegalArgumentException("negative block index");
+		int within = index % 256;
+		return new BlockPos(chunk.getMinBlockX() + within % 16, level.getMinY() + index / 256,
+			chunk.getMinBlockZ() + within / 16);
 	}
 
 	private static byte[] encode(CompoundTag root) {
