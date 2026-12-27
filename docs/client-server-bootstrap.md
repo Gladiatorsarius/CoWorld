@@ -4,7 +4,7 @@ For the complete startup and continuous-sync sequence, see [syncing order](synci
 
 ## Start conditions
 
-After an accepted [handshake](handshake.md), sync the complete server mods/config/versions/libraries folders, all player files and required world metadata/chunks through [initial sync](sync.md) or [rejoin](rejoin.md). Start a sub-server inside the running Minecraft process, like an integrated singleplayer server, without giving it chunk ownership yet.
+After an accepted [handshake](handshake.md), sync the complete server mods/config/versions/libraries folders, all player files and required world metadata/chunks through [initial sync](sync.md) or [rejoin](rejoin.md). Launch the sub-server process from that synced revision, without giving it chunk ownership yet.
 
 Required chunks must have a verified snapshot plus ordered changes through an identified completed tick/version. A completed download or hash match alone is not enough. Existing owners keep ticking until [handover](handover.md) commits each eligible chunk or whole redstone set.
 
@@ -16,11 +16,19 @@ Load world data and the server-sent mods from this connection's isolated server/
 
 The rest of the world can keep streaming in the background. Requiring every distant chunk before startup would delay offloading without making the owned region safer.
 
-## Same-process mod environment
+## Sub-server process
 
-CoWorld is one mod with server and client sides. Together they are responsible for creating the sub-server's isolated dedicated-server-compatible environment inside the existing Minecraft process. Merely copying JARs or starting a normal integrated server is not that mechanism: Fabric's physical server-only environment excludes integrated servers, and normal Loader resolution permits one version per mod ID.
+CoWorld is one mod with server and client sides. The sub-server is a **forked dedicated JVM** that the client launches from the synced execution revision: the client's own `java.home`, the main class and classpath taken from the revision's `versions/` and `libraries/` entries, the per-server/world cache directory as working directory, a heap cap (`subserver_max_heap_mb`), the `coworld.role=subserver` system property and a per-launch link token handed over in a file, never on the command line. Because the child is a real dedicated server, the loader, mixins, registries and mod set are the server's own, including `environment: server` mods: the revision's `mods/` entries are passed as `-Dfabric.addMods` (never written into the revision directory), and its `config/` entries are staged into the child's game directory before launch, with files the revision no longer has removed. Without both, the child would boot vanilla and run fresh defaults instead of the real server's settings.
 
-Preserve the same-process requirement. Before declaring a mod set supported, CoWorld must provide and validate its loading/isolation mechanism for that exact set, including server entrypoints, mixins, dependencies, registries, exact selected server runtime/libraries and separate configuration paths, without mutating the running player's own client environment. This document assigns that requirement to CoWorld's combined sides; it does not specify an already working alternate loader. Incompatible or unsupported sets decline offloading and keep normal play on the real server. A complete folder download is not a compatibility proof. See [Fabric metadata](https://docs.fabricmc.net/develop/loader/fabric-mod-json) and [Loader constraints](https://docs.fabricmc.net/develop/loader/).
+This replaces the earlier same-process requirement (decided 2026-11-21 as "not a separate process"; changed 2026-12-27). The child is still created by and closes with the client, stays invisible to the player, and never outlives the Minecraft process, but it does not share the client's address space. A same-PID environment is not available: Fabric Loader, Mixin and the vanilla server bootstrap are process-global, and a class loader is not a sandbox for downloaded mods. The child gets its own heap, GC and crash domain, and the reportable sub-server-only failure in [disconnect](disconnect.md) becomes implementable. The process boundary is not a security sandbox: it runs as the same user on the same filesystem.
+
+The client stays the single endpoint on the real server. The child never learns the real server's address: it binds a loopback socket on an ephemeral port, announces the port on its stdout, and the client connects and proves the launch token before any frame is exchanged. After the handshake the link carries the existing `common/protocol` payloads; it is not a second message format and it never carries the play connection. The child accepts no player connection and exits on stdin EOF or when the link closes.
+
+The launch scaffold is written into the cache directory by the client and is never synced: a derived `server.properties` (`server-ip=127.0.0.1`, `server-port=0`, `online-mode=false`, level name from the world identity), `eula=true`, the staged `config/` and the token file, which is restricted to the launching user (0600) where the filesystem supports POSIX permissions and otherwise keeps the filesystem's own default. The real server's own `server.properties` must not be copied, because the child's listener settings have to differ from it. `coworld.role` is a reserved system property: only the client that launches a child sets it.
+
+The child's game directory is the cache directory, so `logs/`, `crash-reports/`, `usercache.json` and a generated `world-<worldUuid>` land beside `revisions/`. Until the world staging lane publishes the synced save there, the child generates a fresh world; a generated world is never synced world data and must never be reused as one. The whole-revision rehash and the config copy of one launch run on the sync file worker, not on the client thread.
+
+Any missing artifact, hash mismatch, mod-state veto or heap outside `subserver_max_heap_mb`'s 256..1048576 range refuses the launch; offloading is declined and normal play on the real server continues. The client config keeps its 1024 default for an unusable heap value, so the range check at launch is a second, defensive gate rather than the only one. A complete folder download is not a compatibility proof.
 
 ## Lifecycle and networking
 

@@ -15,7 +15,7 @@ public final class ExecutionFileInspection {
 	private final CachePins pins;
 
 	public ExecutionFileInspection() {
-		this(new CachePins());
+		this(CachePins.SHARED);
 	}
 
 	ExecutionFileInspection(CachePins pins) {

@@ -11,8 +11,8 @@ Server settings may be overridden in `config/coworld-server.properties`:
 post-accept hand-back and is not read by V1. Integer values must be
 nonnegative; malformed files fail at server startup. Client settings may be set in
 `config/coworld-client.properties` with `offloading=true|false`,
-`disk_allowance=<nonnegative bytes>` and `log_level=normal|debug` (any other
-value is treated as `normal`). A malformed client config fails closed
+`disk_allowance=<nonnegative bytes>`, `subserver_max_heap_mb=<integer, 256..1048576>`
+and `log_level=normal|debug` (any other value is treated as `normal`). A malformed client config fails closed
 by disabling offloading for that connection.
 
 If a file is absent, CoWorld writes the documented defaults on first startup.
@@ -46,6 +46,7 @@ disabling offloading; an invalid client `log_level` only falls back to `normal`.
 
 ## Performance and verification
 
+- `subserver_max_heap_mb`: Heap cap, in MB, of the sub-server process this client launches. It is a client setting because the client owns that process. A value below 256, above 1,048,576 or malformed keeps the default instead of guessing; 256 is the validation floor. **Unit:** megabytes. **Default:** 1024.
 - `min_subserver_tps`: Minimum completed sub-server ticks per elapsed second over the measurement window. Equality passes; below the threshold fails. **Unit:** ticks/second. **Default:** 20.
 - `subserver_tps_window_ticks`: Non-overlapping observation windows of this many real-server ticks. TPS is completed sub-server ticks divided by the window's actual elapsed seconds, not an assumption that the window lasted five seconds. Each failed window adds one chunk of session-local radius reduction. Successful windows do not remove that reduction. Effective requested radius is `max(0, min(client simulation distance, max_ownership_radius) - reduction)`; changing either distance does not clear the reduction. Reset it to zero only on a new accepted offloading session. At zero, hand back remaining ownership. Actual transfers obey the occupied-chunk and whole-set rules. **Default:** 100 (5 seconds at 20 server TPS).
 - `player_handover_prediction_ticks`: Predicted time-to-crossing threshold, in simulation ticks. A crossing at or within the threshold starts player warm standby. **Default:** 40 (2 seconds).

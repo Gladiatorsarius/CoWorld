@@ -5,17 +5,23 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** In-process holder count for whole cache directories. A cooperating evictor must share this registry. */
-final class CachePins {
+/**
+ * In-process holder count for whole cache directories. A cooperating evictor must share the same
+ * registry, so every live holder uses {@link #SHARED} unless a test needs its own.
+ */
+public final class CachePins {
+	/** The registry every live cache user shares. */
+	public static final CachePins SHARED = new CachePins();
+
 	private final Map<Path, Integer> holders = new HashMap<>();
 
-	synchronized Pin acquire(Path directory) {
+	public synchronized Pin acquire(Path directory) {
 		Path key = key(directory);
 		holders.merge(key, 1, Math::addExact);
 		return new Pin(key);
 	}
 
-	synchronized boolean isPinned(Path directory) {
+	public synchronized boolean isPinned(Path directory) {
 		return holders.containsKey(key(directory));
 	}
 
@@ -28,7 +34,7 @@ final class CachePins {
 		holders.computeIfPresent(key, (ignored, count) -> count == 1 ? null : count - 1);
 	}
 
-	final class Pin implements AutoCloseable {
+	public final class Pin implements AutoCloseable {
 		private final Path directory;
 		private final AtomicBoolean open = new AtomicBoolean(true);
 

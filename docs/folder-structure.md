@@ -168,6 +168,9 @@ server/
 ├── bootstrap/                          # client-server-bootstrap.md, server side
 │   ├── SubServerRegistry.java          # live sub-servers, max_sub_servers cap
 │   └── TpsGuard.java                   # windowed TPS check, radius reduction
+├── subserver/                          # client-server-bootstrap.md, the child process's own role
+│   ├── SubServerAgent.java             # role switch, loopback link, login rejection, failure report
+│   └── OwnedChunkTickets.java          # owned chunk set per dimension as forced tickets, no player needed
 ├── deltasync/                          # delta-sync.md
 │   ├── InputSequencer.java             # per-chunk input sequences, action IDs, dedup
 │   ├── BaselineInputFloors.java        # project acknowledged input floors for a baseline
@@ -246,12 +249,12 @@ client/                                 # src/main
 │   ├── ChunkInstallPipeline.java       # installs snapshot, then ordered deltas
 │   └── BackgroundSyncManager.java      # view/background chunks, pauses on disk pressure
 ├── subserver/                          # client-server-bootstrap.md
-│   ├── SubServerBootstrap.java         # starts the in-process sub-server without ownership
-│   ├── IsolatedRuntimeLoader.java      # isolated server runtime/mod loading, mechanism open
-│   ├── SubServerLifecycle.java         # startup, active, hand-back, shutdown stages
+│   ├── SubServerRuntime.java           # launch plan from the verified revision, mods, config, scaffold, token
+│   ├── SubServerProcess.java           # child process, [subserver] log pump, start timeout, stop then kill
+│   ├── SubServerLauncher.java          # production launcher: the plan in the cache directory, pipes for the pump
+│   ├── SubServerTransport.java         # loopback link, launch-token handshake, framed payloads
+│   ├── SubServerLifecycle.java         # documented stages, link reader, hand-back and shutdown
 │   └── SubServerTpsMeter.java          # own completed ticks per elapsed second
-├── simulation/                         # coremodel.md
-│   └── OwnedChunkTicker.java           # ticks only committed chunks
 ├── deltasync/                          # delta-sync.md
 │   ├── DeltaProducer.java              # per-tick change records with versions/generation
 │   ├── HeartbeatEmitter.java           # exactly one heartbeat per completed cycle
@@ -291,7 +294,7 @@ client/                                 # src/client
 ## Notes
 
 - `protocol/` and `hash/` exist only in the common package. The server and client packages import them, so packet formats and the canonical chunk hash cannot drift apart.
-- The sub-server lives in the client package's `src/main`: it runs a dedicated-server environment inside the client process and must not touch client-only classes. Only the thin `ClientNetworkBridge` sits in `src/client`, because Fabric's client networking API is client-only.
+- The client side of the sub-server lives in the client package's `src/main`: it launches and supervises the child process and never touches client-only classes. The child runs the same jar as a real dedicated server, so its own role lives in the server package (`server/subserver`), which the dedicated server entrypoint selects through the reserved `coworld.role=subserver` property. Only the thin `ClientNetworkBridge` sits in `src/client`, because Fabric's client networking API is client-only.
 - One `fabric.mod.json` with environment `*` declares three entrypoints: `main` (`CoWorldCommon`), `server` (`CoWorldServer`) and `client` (`CoWorldClientClient`). Separate mixin configs hold the server keepalive mixins and the common snapshot accessor.
 - `CoWorld/` carries the template's own `README.md`, `LICENSE` (CC0), `.gitignore`, and `.gitattributes`, local to the project.
 - The build needs JDK 25 (`./gradlew build` in `CoWorld/`). Template placeholders (description, authors, contact links) are unchanged from the generator.
