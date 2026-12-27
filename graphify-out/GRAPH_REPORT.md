@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-27)
 
 ## Corpus Check
-- 462 files · ~302,153 words
+- 462 files · ~302,186 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0d8d6c3d`
+- Built from commit: `dd6d01b5`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -941,7 +941,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `ResidentBorderBandCaptureTest` be split into smaller, more focused modules?**
   _Cohesion score 0.11600279524807827 - nodes in this community are weakly interconnected._
 - **Why does `FieldAccessor` connect `net.minecraft.nbt.Tag` to `BlockEntityCapture`, `net.minecraft.world.entity.ai.behavior.BehaviorControl`, `BrainCaptureTest.java`, `ScheduledTickCapture`, `State`, `VillagerBehaviorCapture`, `BlockEventCapture`, `SensingCapture.java`, `net.minecraft.nbt.CompoundTag`, `ResidentChunkLightBoundary.java`, `.field`, `GoalCoverage.java`, `ChestInventoryRestore.java`, `OneShotFixture`, `ExtraCapture`, `NavigationCapture`, `list`, `NativeScheduledTickBoundary.java`?**
-  _High betweenness centrality (0.015) - this node is a cross-community bridge._
+  _High betweenness centrality (0.014) - this node is a cross-community bridge._
 - **Should `net.minecraft.network.FriendlyByteBuf` be split into smaller, more focused modules?**
   _Cohesion score 0.112375533428165 - nodes in this community are weakly interconnected._
 - **Why does `ManifestEntry` connect `ManifestEntry` to `HelloTest`, `SyncIdentity`, `ManifestBuilder`, `CacheCompatibilityValidatorTest`, `.write`, `CacheMetadata`, `.committedBytes`, `.prepare`, `ManifestValidatorTest`, `CachePublisher`, `.of`, `uuid`, `arrays`, `ServerSyncCoordinator.java`?**
