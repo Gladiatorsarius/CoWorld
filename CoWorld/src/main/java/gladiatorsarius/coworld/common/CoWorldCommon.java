@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.hash.NativeTailCapture;
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.RedstonePackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import net.fabricmc.api.ModInitializer;
@@ -30,6 +31,10 @@ public class CoWorldCommon implements ModInitializer {
 			SyncPackets.SyncAdmissionResult.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SimulationDistanceUpdate.TYPE,
 			SimulationDistanceUpdate.CODEC);
+		PayloadTypeRegistry.clientboundPlay().registerLarge(RedstonePackets.Band.TYPE,
+			RedstonePackets.Band.CODEC, RedstonePackets.BAND_SUMMARY_LIMIT);
+		PayloadTypeRegistry.serverboundPlay().registerLarge(RedstonePackets.Band.TYPE,
+			RedstonePackets.Band.CODEC, RedstonePackets.BAND_SUMMARY_LIMIT);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Offer.TYPE, HandoverPackets.Offer.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Stop.TYPE, HandoverPackets.Stop.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.FinalMarker.TYPE,
