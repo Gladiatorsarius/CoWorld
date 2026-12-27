@@ -277,6 +277,20 @@ public final class CompletedCycles {
 		return true;
 	}
 
+	/** Point-in-time installed metadata, not proof that the live source has stopped or caught up. */
+	public record InstalledScope(long sequence, Map<History, Frontier> frontiers, Set<History> paused) {
+		public InstalledScope {
+			frontiers = Map.copyOf(frontiers);
+			paused = Set.copyOf(paused);
+		}
+	}
+
+	/** Read on the owner thread, serialized with installation, baseline fences and ownership changes. */
+	public Optional<InstalledScope> installedScope(UUID expectedSession) {
+		if (!session.equals(expectedSession) || needsSnapshot || baselineFence != null) return Optional.empty();
+		return Optional.of(new InstalledScope(installedSequence, installed, paused));
+	}
+
 	public Map<History, Frontier> installed() { return installed; }
 	public long installedSequence() { return installedSequence; }
 	public Optional<Header> advertised() { return Optional.ofNullable(advertised); }
