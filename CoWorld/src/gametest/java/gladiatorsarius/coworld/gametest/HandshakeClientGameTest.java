@@ -54,6 +54,9 @@ public final class HandshakeClientGameTest implements FabricClientGameTest {
 					client.getConnection().getConnection().disconnect(Component.literal("coworld gametest done"));
 				}
 			});
+			// The harness fails a test that finishes while still connected, and the disconnect is asynchronous,
+			// so wait for the client to actually leave before returning.
+			context.waitFor(client -> client.player == null, HANDSHAKE_TIMEOUT_TICKS);
 		} finally {
 			root.removeAppender(capture);
 			capture.stop();
