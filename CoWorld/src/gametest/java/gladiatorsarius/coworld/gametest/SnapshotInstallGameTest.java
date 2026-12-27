@@ -40,15 +40,21 @@ public final class SnapshotInstallGameTest {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunk = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var problem = new AtomicReference<String>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+			if (result.get() != null || problem.get() != null) return;
 			var level = helper.getLevel();
+			if (!resident(level, chunk)) {
+				problem.set("the chunk is not resident at the tail: " + chunk);
+				return;
+			}
 			var bytes = capture(level, chunk);
 			result.set(SubServerSnapshotInstall.install(level, owning(chunk), snapshot(level, chunk, bytes),
 				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of()));
 		});
 
 		helper.runAfterDelay(4, () -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the install refused: " + install.outcome());
@@ -62,11 +68,22 @@ public final class SnapshotInstallGameTest {
 		var position = helper.absolutePos(new BlockPos(1, 1, 1));
 		var chunk = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var problem = new AtomicReference<String>();
 		var placed = new AtomicReference<BlockPos>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+			if (result.get() != null || problem.get() != null) return;
 			var level = helper.getLevel();
+			if (!resident(level, chunk)) {
+				problem.set("the chunk is not resident at the tail: " + chunk);
+				return;
+			}
 			var slot = position.above();
+			int localX = slot.getX() - chunk.getMinBlockX();
+			int localZ = slot.getZ() - chunk.getMinBlockZ();
+			if (localX < 1 || localX > 14 || localZ < 1 || localZ > 14) {
+				problem.set("the slot is not interior to its chunk: " + slot + " in " + chunk);
+				return;
+			}
 			// The one-slot restore handles exactly stone and andesite, so the pair the test moves between is that one.
 			level.setBlockAndUpdate(slot, Blocks.STONE.defaultBlockState());
 			var bytes = capture(level, chunk);
@@ -77,6 +94,7 @@ public final class SnapshotInstallGameTest {
 		});
 
 		helper.runAfterDelay(4, () -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the install refused: " + install.outcome());
@@ -84,6 +102,12 @@ public final class SnapshotInstallGameTest {
 				"the one differing slot went back to the snapshot's state");
 			helper.succeed();
 		});
+	}
+
+	/** The install only runs on a resident chunk, so the test says so rather than failing with an opaque outcome. */
+	private static boolean resident(ServerLevel level, ChunkPos position) {
+		level.getChunk(position.x(), position.z());
+		return level.getChunkSource().getChunkNow(position.x(), position.z()) != null;
 	}
 
 	private static byte[] capture(ServerLevel level, ChunkPos position) {
