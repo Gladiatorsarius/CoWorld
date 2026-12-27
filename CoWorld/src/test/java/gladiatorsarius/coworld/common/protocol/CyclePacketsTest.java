@@ -212,6 +212,145 @@ class CyclePacketsTest {
 		assertEquals(Cycle.TYPE, new Cycle(1, Map.of(), Map.of()).type());
 	}
 
+	@Test
+	void rejectsARepeatedHistory() {
+		FriendlyByteBuf buf = Wire.buffer();
+		buf.writeVarLong(1);
+		buf.writeVarInt(2);
+		history(buf, OVERWORLD, HISTORY, 0, 1, 0);
+		history(buf, OVERWORLD, HISTORY, 0, 1, 0);
+		buf.writeVarInt(0);
+
+		Check.rejects(() -> Cycle.CODEC.decode(buf));
+	}
+
+	@Test
+	void rejectsARepeatedEntityGroup() {
+		FriendlyByteBuf buf = Wire.buffer();
+		buf.writeVarLong(1);
+		buf.writeVarInt(1);
+		buf.writeUtf(OVERWORLD);
+		buf.writeUUID(HISTORY);
+		buf.writeVarLong(0);
+		buf.writeVarLong(1);
+		buf.writeVarInt(0);
+		buf.writeVarInt(2);
+		buf.writeUUID(GROUP);
+		buf.writeUUID(GROUP);
+		buf.writeVarInt(0);
+
+		Check.rejects(() -> Cycle.CODEC.decode(buf));
+	}
+
+	@Test
+	void rejectsARepeatedRecordTarget() {
+		FriendlyByteBuf buf = recordCycle(WEST);
+		record(buf, WEST);
+
+		Check.rejects(() -> Cycle.CODEC.decode(buf));
+	}
+
+	@Test
+	void rejectsFrontierChunksOutOfOrder() {
+		FriendlyByteBuf buf = Wire.buffer();
+		buf.writeVarLong(1);
+		buf.writeVarInt(1);
+		buf.writeUtf(OVERWORLD);
+		buf.writeUUID(HISTORY);
+		buf.writeVarLong(0);
+		buf.writeVarLong(1);
+		buf.writeVarInt(2);
+		chunk(buf, EAST);
+		chunk(buf, WEST);
+		buf.writeVarInt(0);
+		buf.writeVarInt(0);
+
+		Check.rejects(() -> Cycle.CODEC.decode(buf));
+	}
+
+	@Test
+	void rejectsEntityGroupsOutOfOrder() {
+		FriendlyByteBuf buf = Wire.buffer();
+		buf.writeVarLong(1);
+		buf.writeVarInt(1);
+		buf.writeUtf(OVERWORLD);
+		buf.writeUUID(HISTORY);
+		buf.writeVarLong(0);
+		buf.writeVarLong(1);
+		buf.writeVarInt(0);
+		buf.writeVarInt(2);
+		buf.writeUUID(new UUID(0L, 9L));
+		buf.writeUUID(new UUID(0L, 8L));
+		buf.writeVarInt(0);
+
+		Check.rejects(() -> Cycle.CODEC.decode(buf));
+	}
+
+	@Test
+	void rejectsRecordsOutOfOrder() {
+		FriendlyByteBuf buf = recordCycle(EAST);
+		record(buf, WEST);
+
+		Check.rejects(() -> Cycle.CODEC.decode(buf));
+	}
+
+	@Test
+	void roundTripsGroupsInTheDefinedOrder() {
+		// Two pairs: one differing only in the low bits, one only in the high bits, so both halves of the
+		// comparator decide an order that the decoder then has to accept.
+		var groups = Set.of(new UUID(0L, 1L), new UUID(0L, 2L), new UUID(1L, 0L), new UUID(2L, 0L));
+		var cycle = new Cycle(6, Map.of(new History(OVERWORLD, HISTORY),
+			new Frontier(1, 4, Map.of(WEST, new Boundary(1, 1)), groups)), Map.of());
+
+		var decoded = decode(encode(cycle));
+
+		assertEquals(groups, decoded.frontiers().get(new History(OVERWORLD, HISTORY)).entityGroups());
+	}
+
+	@Test
+	void acceptsACountExactlyAtTheBound() {
+		var groups = new java.util.LinkedHashSet<UUID>();
+		for (long index = 0; index < CyclePackets.MAX_GROUPS; index++) {
+			groups.add(new UUID(0L, index));
+		}
+		var cycle = new Cycle(7, Map.of(new History(OVERWORLD, HISTORY),
+			new Frontier(1, 4, Map.of(WEST, new Boundary(1, 1)), groups)), Map.of());
+
+		var decoded = decode(encode(cycle));
+
+		assertEquals(CyclePackets.MAX_GROUPS, decoded.frontiers().get(new History(OVERWORLD, HISTORY)).entityGroups().size());
+	}
+
+	/** A cycle whose frontier advertises one chunk, with a record section the caller fills. */
+	private static FriendlyByteBuf recordCycle(Chunk advertised) {
+		FriendlyByteBuf buf = Wire.buffer();
+		buf.writeVarLong(1);
+		buf.writeVarInt(1);
+		buf.writeUtf(OVERWORLD);
+		buf.writeUUID(HISTORY);
+		buf.writeVarLong(0);
+		buf.writeVarLong(1);
+		buf.writeVarInt(2);
+		chunk(buf, WEST);
+		chunk(buf, EAST);
+		buf.writeVarInt(0);
+		buf.writeVarInt(2);
+		record(buf, advertised);
+		return buf;
+	}
+
+	private static void record(FriendlyByteBuf buf, Chunk chunk) {
+		buf.writeByte(0);
+		buf.writeUtf(chunk.dimension());
+		buf.writeInt(chunk.x());
+		buf.writeInt(chunk.z());
+		buf.writeVarLong(0);
+		buf.writeVarLong(1);
+		buf.writeBoolean(true);
+		buf.writeVarLong(0);
+		buf.writeByteArray(new byte[] {1});
+	}
+
 	private static void history(FriendlyByteBuf buf, String dimension, UUID id, long generation, long tick,
 								int chunks) {
 		buf.writeUtf(dimension);

@@ -37,7 +37,8 @@ import java.util.UUID;
  *
  * <p>Encodings are canonical and fail closed: histories, chunks, entity groups and records travel in one defined
  * order, a payload out of that order, repeating a key, exceeding a bound or leaving trailing bytes is refused as a
- * whole.
+ * whole. The order check refuses a repeat and a regression alike, so one comparison decides both instead of two
+ * guards that could disagree.
  */
 public final class CyclePackets {
 	/** Envelope bound for one cycle. A cycle is one tick's changes, not a resend history. */
@@ -157,9 +158,7 @@ public final class CyclePackets {
 				var chunk = new Chunk(buf.readUtf(MAX_DIMENSION_CHARS), buf.readInt(), buf.readInt());
 				requireOrder(previousChunk, chunk, CHUNK_ORDER, "frontier chunks");
 				previousChunk = chunk;
-				if (chunks.put(chunk, new Boundary(buf.readVarLong(), buf.readVarLong())) != null) {
-					throw new IllegalArgumentException("repeated frontier chunk");
-				}
+				chunks.put(chunk, new Boundary(buf.readVarLong(), buf.readVarLong()));
 			}
 			int groupCount = count(buf, MAX_GROUPS, "entity groups");
 			var groups = new LinkedHashSet<UUID>();
@@ -168,7 +167,7 @@ public final class CyclePackets {
 				var group = buf.readUUID();
 				requireOrder(previousGroup, group, UUID_ORDER, "entity groups");
 				previousGroup = group;
-				if (!groups.add(group)) throw new IllegalArgumentException("repeated entity group");
+				groups.add(group);
 			}
 			frontiers.put(history, new Frontier(generation, tick, chunks, groups));
 		}
@@ -183,9 +182,7 @@ public final class CyclePackets {
 			long tick = buf.readVarLong();
 			OptionalLong base = buf.readBoolean() ? OptionalLong.of(buf.readVarLong()) : OptionalLong.empty();
 			byte[] encoded = buf.readByteArray(MAX_RECORD_BYTES);
-			if (records.put(target, new Change(target, generation, tick, base, encoded)) != null) {
-				throw new IllegalArgumentException("repeated record target");
-			}
+			records.put(target, new Change(target, generation, tick, base, encoded));
 		}
 		if (buf.isReadable()) throw new IllegalArgumentException("trailing cycle bytes");
 		return new Cycle(sequence, frontiers, records);
