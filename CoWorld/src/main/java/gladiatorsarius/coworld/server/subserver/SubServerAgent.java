@@ -261,6 +261,12 @@ public final class SubServerAgent {
 	 * damaged frame from one it does not know yet.
 	 */
 	private void receive(byte[] frame) {
+		var accepted = SubServerLink.sessionOf(frame);
+		if (accepted != null) {
+			ownership.session(accepted);
+			CoWorldLog.debug("[subserver] session accepted session={}", accepted);
+			return;
+		}
 		CustomPacketPayload payload;
 		try {
 			payload = HandoverRelay.payload(frame);

@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * What this child owns, as the real server told it.
@@ -36,6 +37,7 @@ public final class SubServerOwnership {
 	private final Tickets tickets;
 	private final Map<Long, TransferUnit> pending = new HashMap<>();
 	private final Map<TransferUnit, Long> owned = new HashMap<>();
+	private UUID session;
 
 	public SubServerOwnership(Tickets tickets) {
 		this.tickets = Objects.requireNonNull(tickets, "tickets");
@@ -56,21 +58,34 @@ public final class SubServerOwnership {
 	}
 
 	/**
-	 * The real server committed this attempt. A sub-server commit makes the unit this child's at that generation and
-	 * retains its chunks; a commit naming the real server means the hand-back completed and the unit is dropped.
+	 * The session the real server accepted for this connection, sent by the client once the link is up. Without it a
+	 * commit cannot be attributed: a sub-to-sub handover sends the same commit to both children, and the source would
+	 * otherwise claim the unit it just lost.
+	 */
+	public boolean session(UUID accepted) {
+		if (accepted == null) return false;
+		session = accepted;
+		return true;
+	}
+
+	/**
+	 * The real server committed this attempt. A commit naming this child's session makes the unit its own at that
+	 * generation and retains its chunks; a commit naming anybody else - the real server, or the other sub-server in
+	 * a sub-to-sub handover - drops the unit, because the child is then the source and no longer owns it.
 	 *
-	 * @return false when this attempt was never stopped for this child, or the generation is unusable
+	 * @return false when this attempt was never stopped for this child, the generation is unusable, or the child
+	 *         does not know its own session yet
 	 */
 	public boolean committed(long attemptId, OwnerRef owner, long generation) {
-		if (owner == null || generation <= 0) return false;
+		if (owner == null || generation <= 0 || session == null) return false;
 		TransferUnit unit = pending.remove(attemptId);
 		if (unit == null) return false;
-		if (owner == OwnerRef.REAL_SERVER || owner.sessionId() == null) {
-			if (owned.remove(unit) != null) tickets.release(unit);
+		if (session.equals(owner.sessionId())) {
+			owned.put(unit, generation);
+			tickets.retain(unit);
 			return true;
 		}
-		owned.put(unit, generation);
-		tickets.retain(unit);
+		if (owned.remove(unit) != null) tickets.release(unit);
 		return true;
 	}
 

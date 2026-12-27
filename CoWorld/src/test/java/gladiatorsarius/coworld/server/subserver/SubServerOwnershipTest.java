@@ -37,6 +37,11 @@ class SubServerOwnershipTest {
 		}
 	});
 
+	@org.junit.jupiter.api.BeforeEach
+	void knowsItsSession() {
+		ownership.session(CHILD.sessionId());
+	}
+
 	@Test
 	void aUnitIsOwnedOnlyFromItsCommit() {
 		assertTrue(ownership.stopped(3, UNIT));
@@ -50,6 +55,39 @@ class SubServerOwnershipTest {
 		assertEquals(Set.of(UNIT), ownership.units());
 		assertEquals(List.of(UNIT), retained);
 		assertTrue(ownership.pendingAttempts().isEmpty(), "the attempt is spent by its commit");
+	}
+
+	@Test
+	void aCommitNamingTheOtherSubServerDropsTheUnitThisChildLost() {
+		// A sub-to-sub handover sends the same commit to both children: the source must not claim what it lost.
+		ownership.stopped(3, UNIT);
+		ownership.committed(3, CHILD, 7);
+		ownership.stopped(4, UNIT);
+
+		assertTrue(ownership.committed(4, new OwnerRef(new UUID(0L, 0xBB)), 8));
+
+		assertEquals(OptionalLong.empty(), ownership.generation(UNIT));
+		assertEquals(List.of(UNIT), released);
+	}
+
+	@Test
+	void aCommitBeforeTheChildKnowsItsSessionIsRefused() {
+		var unknown = new SubServerOwnership(new SubServerOwnership.Tickets() {
+			@Override
+			public void retain(TransferUnit unit) {
+				retained.add(unit);
+			}
+
+			@Override
+			public void release(TransferUnit unit) {
+				released.add(unit);
+			}
+		});
+		unknown.stopped(3, UNIT);
+
+		assertFalse(unknown.committed(3, CHILD, 7), "an unattributable commit grants nothing");
+		assertTrue(unknown.units().isEmpty());
+		assertTrue(retained.isEmpty());
 	}
 
 	@Test

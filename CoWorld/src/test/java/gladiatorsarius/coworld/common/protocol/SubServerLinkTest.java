@@ -28,6 +28,24 @@ class SubServerLinkTest {
 	}
 
 	@Test
+	void aSessionFrameCarriesTheAcceptedSession() {
+		var session = java.util.UUID.fromString("00000000-0000-0000-0000-0000000000aa");
+
+		var frame = SubServerLink.sessionFrame(session);
+
+		assertEquals(SubServerLink.FRAME_SESSION, frame[0]);
+		assertEquals(session, SubServerLink.sessionOf(frame));
+	}
+
+	@Test
+	void aFrameOfAnotherKindIsNotASessionFrame() {
+		assertNull(SubServerLink.sessionOf(SubServerLink.failureFrame(1)));
+		assertNull(SubServerLink.sessionOf(null));
+		assertNull(SubServerLink.sessionOf(new byte[] {SubServerLink.FRAME_SESSION, 0}));
+		assertThrows(IllegalArgumentException.class, () -> SubServerLink.sessionFrame(null));
+	}
+
+	@Test
 	void announcesTheLoopbackPort() {
 		assertEquals("coworld-link port=25565", SubServerLink.announcement(25565));
 	}
