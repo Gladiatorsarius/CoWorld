@@ -204,6 +204,7 @@ server/
 │   ├── VanillaPistonMoveFootprint.java # detached projection of a resolved piston proposal onto the border bands
 │   ├── VanillaPistonMoveRule.java      # partial vanilla piston move: base/head, pushed and pulled cells, stationary observer inputs, cross-owner deferral
 │   ├── VanillaNeighborNotificationRule.java # partial vanilla one-step neighbour notifications into reacting redstone components
+│   ├── VanillaRepeaterComparatorRule.java # partial vanilla repeater/comparator paths: analog rear read, through-one-conductor analog read, side locking and comparison inputs, forward output
 │   ├── RedstoneSetGraph.java           # connected components, set membership, size cap
 │   ├── TopologyChangeDecision.java     # read-only consolidation classification for one proposed boundary
 │   ├── ConsolidationSourcePlanner.java # groups consolidation members by committed source role
