@@ -11,6 +11,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | — | `Server loading` | Confirm the dedicated server entrypoint initialized. |
 | `CoWorldServer` | `[handshake]` | `accepted player={} radius={}` | Server terminal result for an accepted handshake. |
 | `CoWorldServer` | `[handshake]` | `declined player={} reason={}` | Server terminal result for a declined handshake. |
+| `CoWorldServer` | `[handshake]` | `rejected player={} reason={}` | `require_coworld` refused a login that sent no Hello; no CoWorld client is present. |
 | `CoWorldClient` | `[handshake]` | `accepted` | Client confirmation of an Accept payload. |
 | `CoWorldClient` | `[handshake]` | `declined reason={}` | Client confirmation of a Decline payload. |
 | `CoWorldServer` | `[sync]` | `execution files admitted player={}` | The client verified and published the offered execution-file revision. |
@@ -52,6 +53,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[handshake]` | `decision player={} samples_ms={} median_ms={} max_ping_ms={} result={}` | Final samples, median, cap, and result. |
 | `CoWorldServer` | `[handshake]` | `probe deadline expired player={} sequence={} tick={}` | Per-probe timeout. |
 | `CoWorldServer` | `[handshake]` | `decline player={} reason={}` | Decline reason on a terminal path. |
+| `CoWorldServer` | `[handshake]` | `required client missing player={} deadline_tick={} tick={}` | The Hello window closed with no Hello while `require_coworld` is on, with the deadline that fired. |
 | `CoWorldServer` | `[handshake]` | `discarded player={} reason=disconnect` | Connection closed; active and retired probe IDs are cleared. |
 | `CoWorldServer` | `[handshake]` | `echo consumed after discard player={} id={}` | Late or duplicate echo canceled instead of reaching vanilla. |
 | `CoWorldServer` | `[handshake]` | `echo forwarded to vanilla player={} id={}` | Unknown keepalive ID left to vanilla handling. |

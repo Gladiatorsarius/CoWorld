@@ -140,6 +140,8 @@ server/
 ├── handshake/                          # handshake.md
 │   ├── HandshakeHandler.java           # Hello/Accept/Decline exchange, timeouts, probe drain
 │   ├── PingProber.java                 # three vanilla keepalive probes, network-thread RTT, median
+│   ├── Rejection.java                  # a login refused before any handshake outcome (require_coworld)
+│   ├── RequiredClient.java             # require_coworld decision and disconnect message
 │   └── SessionManager.java             # accepted session IDs, planned high-ping tracking
 ├── log/                                # configs.md log_level
 │   └── CoWorldLog.java                 # CoWorldServer logger, shared debug switch
