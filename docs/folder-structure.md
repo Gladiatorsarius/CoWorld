@@ -122,7 +122,9 @@ common/
 ├── entityhandover/
 │   └── EntityGroupMath.java            # group membership; lowest unsigned eligible lead, or lowest member if none
 └── redstone/
-    └── BandSummary.java                # two-column border-band summary record + codec
+    ├── BandSummary.java                # two-column border-band summary record + codec
+    ├── BandTokens.java                 # canonical band state token writer and reader
+    └── ModSetIdentity.java             # registry mod-set identity from the execution manifest
 ```
 
 ## Server package
