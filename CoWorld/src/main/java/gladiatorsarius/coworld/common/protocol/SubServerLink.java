@@ -37,6 +37,12 @@ public final class SubServerLink {
 	 * shape from being read as a failure report.
 	 */
 	public static final byte FRAME_FAILURE = 1;
+	/**
+	 * A frame the client writes once the link is up, naming the session the real server accepted. The child has no
+	 * other way to learn who it is, and without it a commit naming another sub-server would look like its own.
+	 * {@code 2} is reserved for this link control message like {@code 1}.
+	 */
+	public static final byte FRAME_SESSION = 2;
 
 	public static final int REFUSE_TOKEN = 1;
 	public static final int REFUSE_VERSION = 2;
@@ -231,6 +237,25 @@ public final class SubServerLink {
 	/** One failure frame: the kind byte, then the reason. */
 	public static byte[] failureFrame(int reason) {
 		return new byte[]{FRAME_FAILURE, (byte) reason};
+	}
+
+	/** One session frame: the kind byte, then the session the real server accepted. */
+	public static byte[] sessionFrame(java.util.UUID session) {
+		if (session == null) throw new IllegalArgumentException("no session to send");
+		byte[] frame = new byte[17];
+		frame[0] = FRAME_SESSION;
+		java.nio.ByteBuffer.wrap(frame, 1, 16).putLong(session.getMostSignificantBits())
+			.putLong(session.getLeastSignificantBits());
+		return frame;
+	}
+
+	/** The session a frame names, or null for a frame that is not a session frame. */
+	public static java.util.UUID sessionOf(byte[] frame) {
+		if (frame == null || frame.length != 17 || frame[0] != FRAME_SESSION) {
+			return null;
+		}
+		var buffer = java.nio.ByteBuffer.wrap(frame, 1, 16);
+		return new java.util.UUID(buffer.getLong(), buffer.getLong());
 	}
 
 	/** The failure reason of a frame, or -1 for a frame that is not a failure report. */

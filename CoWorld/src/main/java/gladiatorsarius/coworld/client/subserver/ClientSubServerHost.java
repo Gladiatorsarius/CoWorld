@@ -1,9 +1,12 @@
 package gladiatorsarius.coworld.client.subserver;
 
+import gladiatorsarius.coworld.common.protocol.SubServerLink;
+
 import java.io.IOException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -40,6 +43,7 @@ public final class ClientSubServerHost implements AutoCloseable {
 	};
 	private volatile Consumer<byte[]> cycleHandler = frame -> {
 	};
+	private volatile UUID session;
 
 	public ClientSubServerHost(ProcessFactory processes, SubServerLifecycle.LinkFactory links,
 							   SubServerProcess.Log log, long connectTimeoutMillis) {
@@ -70,8 +74,14 @@ public final class ClientSubServerHost implements AutoCloseable {
 		lifecycle.onCycle(frame -> cycleHandler.accept(frame));
 		current.set(lifecycle);
 		lifecycle.planned();
+		if (session == null) {
+			lifecycle.close();
+			current.compareAndSet(lifecycle, null);
+			throw new IllegalStateException("no accepted session to send the child");
+		}
 		try {
 			lifecycle.launch(plan.token(), plan.retention());
+			lifecycle.send(SubServerLink.sessionFrame(session));
 		} catch (IOException | RuntimeException exception) {
 			current.compareAndSet(lifecycle, null);
 			lifecycle.close();
@@ -83,6 +93,14 @@ public final class ClientSubServerHost implements AutoCloseable {
 	/** Receives the reason of a failure the running child reported, for a lane that must tell the real server. */
 	public void onFailure(IntConsumer handler) {
 		this.failureHandler = Objects.requireNonNull(handler, "failure handler");
+	}
+
+	/**
+	 * The session the real server accepted for this connection. The child is told it as soon as the link is up, so a
+	 * commit can be attributed to this child rather than to the other sub-server of a sub-to-sub handover.
+	 */
+	public void session(UUID accepted) {
+		this.session = Objects.requireNonNull(accepted, "session");
 	}
 
 	/** Receives the running child's completed-cycle frames, for a lane that relays them to the real server. */
