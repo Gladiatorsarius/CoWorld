@@ -66,6 +66,11 @@ public final class TableModStateEvidence implements ModStateEvidence {
                 selected.add(new RequiredMod(revision, Map.of()));
                 continue;
             }
+            if (entry.get().noSimulationState()) {
+                // A file with no simulation behavior of its own - a library - has nothing to classify and nothing
+                // to carry, so it neither contributes requirements nor needs a policy.
+                continue;
+            }
             var behaviors = new LinkedHashMap<String, java.util.Set<gladiatorsarius.coworld.common.types.TransferUnit>>();
             for (var behavior : entry.get().behaviors().keySet()) {
                 behaviors.put(behavior, java.util.Set.of());
