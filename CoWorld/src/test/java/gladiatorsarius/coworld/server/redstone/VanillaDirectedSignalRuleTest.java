@@ -195,10 +195,11 @@ class VanillaDirectedSignalRuleTest {
     }
 
     @Test
-    void redstoneBlockDoesNotFeedComparatorOutputFace() {
+    void refusesTheSeamWhenAComparatorOutputsIntoARedstoneBlock() {
+        // The block cannot feed the output face, but the reverse edge has no receiver predicate.
         var result = across(X, WEST, EAST, Blocks.REDSTONE_BLOCK.defaultBlockState(), comparator(Direction.EAST));
 
-        assertEquals(NO_MATCH, result);
+        assertEquals(REFUSED, result);
     }
 
     @ParameterizedTest
