@@ -119,6 +119,10 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `inbound frame bytes={}` | One frame arrived on the client's link to the child. |
 | `CoWorldServer` | `[subserver]` | `role started radius_cap={}` | The child took the sub-server role with this ownership radius cap. |
 | `CoWorldServer` | `[subserver]` | `link listening port={}` | The loopback link socket is bound and announced. |
+| `CoWorldServer` | `[subserver]` | `snapshot received chunk={} version={} bytes={}` | One chunk snapshot arrived for this child: its coordinates, the version the boundary carries and the canonical byte count. Nothing installs it yet. |
+| `CoWorldServer` | `[subserver]` | `snapshot dropped reason={}` | A snapshot frame did not decode; it is dropped and the child keeps running. |
+| `CoWorldClient` | `[subserver]` | `no child to send a snapshot to` | A snapshot arrived from the real server while this client runs no child; it is dropped rather than queued. |
+| `CoWorldClient` | `[subserver]` | `snapshot to the child failed reason={}` | The loopback link refused a snapshot frame; the child will ask for it again with a fresh attempt. |
 | `CoWorldServer` | `[subserver]` | `session accepted session={}` | The client told the child which session the real server accepted, so a commit can be attributed to this child rather than to the other sub-server of a sub-to-sub handover. |
 | `CoWorldServer` | `[subserver]` | `frame dropped bytes={} reason={}` | A frame the client relayed did not decode as a handover message; it is dropped and the link stays up. |
 | `CoWorldServer` | `[subserver]` | `stop attempt={} unit={}` | The real server asked this child to stop this unit for an attempt; the unit is remembered for its commit and nothing is loaded yet. |

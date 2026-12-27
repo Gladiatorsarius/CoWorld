@@ -30,6 +30,8 @@ import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 
@@ -90,6 +92,20 @@ public final class ClientNetworkBridge {
 		distanceUpdates.hello(settings.simulationDistance());
 		syncBridge.sendHello(listener, new HelloSender(CoWorldDefaults.releaseVersion(),
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION).build(settings, cached));
+	}
+
+	/** One frame goes to the child, or nowhere when this client runs none; a failed write is a dropped frame. */
+	private void toChild(byte[] frame) {
+		SubServerHandoverRelay.Link link = childLink;
+		if (link == null) {
+			CoWorldLog.debug("[subserver] no child to send a snapshot to");
+			return;
+		}
+		try {
+			link.send(frame);
+		} catch (java.io.IOException | RuntimeException exception) {
+			CoWorldLog.debug("[subserver] snapshot to the child failed reason={}", exception.getMessage());
+		}
 	}
 
 	/** The loopback link to this client's child, installed by the lane that launches it. */
@@ -188,6 +204,8 @@ public final class ClientNetworkBridge {
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Decline.TYPE, (payload, context) ->
 			CoWorldLog.info("[handshake] declined reason={}", payload.reasonName()));
+		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
+			(payload, context) -> toChild(SnapshotRelay.frame(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Offer.TYPE,
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Stop.TYPE,

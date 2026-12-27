@@ -1,0 +1,82 @@
+package gladiatorsarius.coworld.common.protocol;
+
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+
+import java.util.UUID;
+
+/**
+ * One chunk snapshot as the real server sends it to a client's child, designed in docs/rejoin.md.
+ *
+ * <p>The content is the format-1 canonical byte encoding and nothing else. The boundary numbers - completed tick,
+ * version and owner generation - travel beside it, not inside it, because rejoin.md excludes versions, generations
+ * and boundary tick envelopes from the hashed content: the bytes must hash the same on both sides, and the
+ * boundary is what catch-up needs to continue from.
+ *
+ * <p>Nothing here installs or validates chunk state. The receiver supplies the envelope it measured and decides
+ * whether the snapshot is the one it asked for.
+ */
+public final class SnapshotPackets {
+	/** One snapshot is one chunk's complete state; a chunk that does not fit this is not transportable here. */
+	public static final int SNAPSHOT_LIMIT = 16 * 1024 * 1024;
+	public static final int MAX_DIMENSION_CHARS = 256;
+
+	private SnapshotPackets() {
+	}
+
+	/** One chunk's canonical state at one boundary. */
+	public record Snapshot(UUID sessionId, Identifier dimension, int x, int z, long completedTick, long version,
+						   long generation, byte[] canonical) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "chunk_snapshot");
+		public static final Type<Snapshot> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, Snapshot> CODEC = StreamCodec.of(
+			Snapshot::encode, Snapshot::decode);
+
+		public Snapshot {
+			if (sessionId == null || dimension == null) throw new IllegalArgumentException("missing snapshot identity");
+			if (canonical == null || canonical.length == 0 || canonical.length > SNAPSHOT_LIMIT) {
+				throw new IllegalArgumentException("invalid snapshot size");
+			}
+			if (completedTick < 0 || version < 0 || generation < 0) {
+				throw new IllegalArgumentException("negative snapshot boundary");
+			}
+			canonical = canonical.clone();
+		}
+
+		@Override
+		public byte[] canonical() {
+			return canonical.clone();
+		}
+
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+
+		private static void encode(FriendlyByteBuf buf, Snapshot value) {
+			buf.writeUUID(value.sessionId);
+			buf.writeUtf(value.dimension.toString(), MAX_DIMENSION_CHARS);
+			buf.writeInt(value.x);
+			buf.writeInt(value.z);
+			buf.writeVarLong(value.completedTick);
+			buf.writeVarLong(value.version);
+			buf.writeVarLong(value.generation);
+			buf.writeByteArray(value.canonical);
+		}
+
+		private static Snapshot decode(FriendlyByteBuf buf) {
+			UUID session = buf.readUUID();
+			Identifier dimension = Identifier.parse(buf.readUtf(MAX_DIMENSION_CHARS));
+			int x = buf.readInt();
+			int z = buf.readInt();
+			long completedTick = buf.readVarLong();
+			long version = buf.readVarLong();
+			long generation = buf.readVarLong();
+			int length = buf.readVarInt();
+			if (length < 1 || length > SNAPSHOT_LIMIT) throw new IllegalArgumentException("invalid snapshot size");
+			byte[] canonical = new byte[length];
+			buf.readBytes(canonical);
+			if (buf.isReadable()) throw new IllegalArgumentException("trailing snapshot bytes");
+			return new Snapshot(session, dimension, x, z, completedTick, version, generation, canonical);
+		}
+	}
+}

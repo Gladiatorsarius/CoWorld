@@ -15,6 +15,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.common.protocol.SubServerLink.LinkException;
@@ -261,6 +263,10 @@ public final class SubServerAgent {
 	 * damaged frame from one it does not know yet.
 	 */
 	private void receive(byte[] frame) {
+		if (SnapshotRelay.isSnapshotFrame(frame)) {
+			receiveSnapshot(frame);
+			return;
+		}
 		var accepted = SubServerLink.sessionOf(frame);
 		if (accepted != null) {
 			ownership.session(accepted);
@@ -290,6 +296,23 @@ public final class SubServerAgent {
 			}
 			default -> CoWorldLog.debug("[subserver] handover step ignored kind={}", payload.type().id());
 		}
+	}
+
+	/**
+	 * One chunk snapshot the client relayed. Nothing installs it yet: the install needs a paused chunk at a completed
+	 * tail and the attempt's own boundary, which the packet after this one brings. Recording the arrival is enough
+	 * here, and an undecodable one is dropped with a line.
+	 */
+	private void receiveSnapshot(byte[] frame) {
+		SnapshotPackets.Snapshot snapshot;
+		try {
+			snapshot = SnapshotRelay.payload(frame);
+		} catch (RuntimeException undecodable) {
+			CoWorldLog.debug("[subserver] snapshot dropped reason={}", undecodable.getMessage());
+			return;
+		}
+		CoWorldLog.debug("[subserver] snapshot received chunk={} version={} bytes={}",
+			snapshot.x() + "," + snapshot.z(), snapshot.version(), snapshot.canonical().length);
 	}
 
 	/** The units this child currently owns, as the real server committed them. */
