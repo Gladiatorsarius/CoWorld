@@ -8,14 +8,17 @@ import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint.Refuse
 import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint.Result;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.piston.PistonStructureResolver;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
-/** Translates a detached vanilla piston proposal without reading or changing the world. */
+/** Translates a vanilla piston proposal without reading blocks or changing the world. */
 public final class NativePistonProposalAdapter {
     private NativePistonProposalAdapter() {}
 
@@ -31,13 +34,38 @@ public final class NativePistonProposalAdapter {
                                    Direction resolverPushDirection, List<BlockPos> pushProposalOrder,
                                    List<BlockPos> destroyProposalOrder, int minY, int maxYExclusive,
                                    Map<Position, Status> coverage) {
+        if (coverage == null || nativeBase == null || facing == null || resolverPushDirection == null
+                || pushProposalOrder == null || destroyProposalOrder == null) return new Refused(Status.MISSING, null);
+        if (minY >= maxYExclusive) return new Refused(Status.UNSUPPORTED, position(nativeBase));
+        return preflightWithProposal(nativeBase, facing, extending, resolved, resolverPushDirection, pushProposalOrder,
+                destroyProposalOrder, proposal -> proposal.preflight(minY, maxYExclusive, coverage));
+    }
+
+    /**
+     * Use only on the bound server level's owner thread, synchronously with the one pending resolver operation.
+     * The same resolver-input contract as {@link #preflight} applies. The caller's proof must tie those inputs
+     * to that exact operation and prove current chunk residency; cached FULL chunks alone are not that proof.
+     * This returns a detached footprint or refusal, never permission to execute the move.
+     */
+    public static Result preflightOnOwnerThread(ServerLevel level, Object pendingOperation,
+                                               ResidentPositionCoverage.Proof proof, BlockPos nativeBase,
+                                               Direction facing, boolean extending, boolean resolved,
+                                               Direction resolverPushDirection, List<BlockPos> pushProposalOrder,
+                                               List<BlockPos> destroyProposalOrder) {
+        if (level == null || pendingOperation == null || proof == null) return new Refused(Status.MISSING, null);
+        return preflightWithProposal(nativeBase, facing, extending, resolved, resolverPushDirection, pushProposalOrder,
+                destroyProposalOrder, proposal -> ResidentPositionCoverage.preflight(level, pendingOperation, proof, proposal));
+    }
+
+    static Result preflightWithProposal(BlockPos nativeBase, Direction facing, boolean extending, boolean resolved,
+                                        Direction resolverPushDirection, List<BlockPos> pushProposalOrder,
+                                        List<BlockPos> destroyProposalOrder, Function<Proposal, Result> preflight) {
         if (nativeBase == null || facing == null || resolverPushDirection == null || pushProposalOrder == null
-                || destroyProposalOrder == null || coverage == null) return new Refused(Status.MISSING, null);
+                || destroyProposalOrder == null) return new Refused(Status.MISSING, null);
 
         var base = position(nativeBase);
         var movement = extending ? facing : facing.getOpposite();
-        if (!resolved || movement != resolverPushDirection || minY >= maxYExclusive
-                || pushProposalOrder.size() > PistonStructureResolver.MAX_PUSH_DEPTH) {
+        if (!resolved || movement != resolverPushDirection || pushProposalOrder.size() > PistonStructureResolver.MAX_PUSH_DEPTH) {
             return new Refused(Status.UNSUPPORTED, base);
         }
 
@@ -64,7 +92,25 @@ public final class NativePistonProposalAdapter {
             if (!sources.add(position)) return new Refused(Status.UNSUPPORTED, position);
             destroyed.add(position);
         }
-        return VanillaPistonMoveFootprint.preflight(base, head, moves, destroyed, minY, maxYExclusive, coverage);
+        return preflight.apply(new Proposal(base, head, moves, destroyed));
+    }
+
+    record Proposal(Position base, Position head, List<Move> moves, List<Position> destroyed) {
+        List<Position> positions() {
+            var positions = new LinkedHashSet<Position>();
+            positions.add(base);
+            positions.add(head);
+            for (var move : moves) {
+                positions.add(move.source());
+                positions.add(move.destination());
+            }
+            positions.addAll(destroyed);
+            return List.copyOf(positions);
+        }
+
+        Result preflight(int minY, int maxYExclusive, Map<Position, Status> coverage) {
+            return VanillaPistonMoveFootprint.preflight(base, head, moves, destroyed, minY, maxYExclusive, coverage);
+        }
     }
 
     private static Position position(BlockPos nativePosition) {
