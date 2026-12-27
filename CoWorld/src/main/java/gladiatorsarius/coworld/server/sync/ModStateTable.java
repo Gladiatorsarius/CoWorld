@@ -27,8 +27,11 @@ import java.util.Optional;
  * with no entry is refused rather than assumed harmless.
  */
 public final class ModStateTable {
-    /** One curated entry. Exactly one of {@code sha256} and {@code filePrefix} is set. */
-    public record Entry(String sha256, String filePrefix, Map<String, Policy> behaviors) {
+    /**
+     * One curated entry. Exactly one of {@code sha256} and {@code filePrefix} is set, and an entry either declares
+     * behaviors or declares that the file has no simulation behavior of its own, which is what a library is.
+     */
+    public record Entry(String sha256, String filePrefix, Map<String, Policy> behaviors, boolean noSimulationState) {
         public Entry {
             if ((sha256 == null) == (filePrefix == null)) {
                 throw new IllegalArgumentException("an entry needs exactly one of sha256 and file_prefix");
@@ -40,9 +43,10 @@ public final class ModStateTable {
                 throw new IllegalArgumentException("file_prefix must not be blank");
             }
             behaviors = Map.copyOf(Objects.requireNonNull(behaviors));
-            if (behaviors.isEmpty()) {
-                // An entry that declares nothing is a mistake, and an empty inventory means unknown behavior.
-                throw new IllegalArgumentException("an entry must declare at least one behavior");
+            if (behaviors.isEmpty() == !noSimulationState) {
+                // Either the file has behaviors or it is declared to have none; an entry that says neither, or both,
+                // is a mistake, and an empty inventory alone means unknown behavior.
+                throw new IllegalArgumentException("an entry must declare behaviors or simulation_state none");
             }
         }
 
@@ -119,7 +123,12 @@ public final class ModStateTable {
         }
         var sha256 = object.has("sha256") ? object.get("sha256").getAsString() : null;
         var prefix = object.has("file_prefix") ? object.get("file_prefix").getAsString() : null;
-        return new Entry(sha256, prefix, behaviors);
+        var none = object.has("simulation_state")
+            && "none".equals(object.get("simulation_state").getAsString());
+        if (object.has("simulation_state") && !none) {
+            throw new IllegalArgumentException("simulation_state is either none or absent");
+        }
+        return new Entry(sha256, prefix, behaviors, none);
     }
 
     /** The entry for this mod file, exact pin first, then a prefix entry. */

@@ -6,6 +6,10 @@
         "chunk-simulation": "TRANSFERABLE_SIMULATION",
         "loopback-link": "HOST_ONLY_SERVICE"
       }
+    },
+    {
+      "sha256": "ec6c9dbd884d68ae071fdc96cbdd91f2a5256bf3085a3b457e475827b31cad19",
+      "simulation_state": "none"
     }
   ]
 }
