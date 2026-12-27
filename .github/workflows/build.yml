@@ -115,7 +115,7 @@ jobs:
         run: |
           mkdir -p run
           printf 'eula=true\n' > run/eula.txt
-          printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\n' > run/server.properties
+          printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\nwhite-list=false\nenforce-whitelist=false\n' > run/server.properties
       - name: start the dedicated server with CoWorld
         run: |
           timeout --kill-after=5s 900 ./gradlew runServer > server.log 2>&1 &
