@@ -66,6 +66,13 @@ class SnapshotRelayTest {
 	}
 
 	@Test
+	void aSnapshotWhoseBodyIsExactlyTheBoundIsRefused() {
+		var snapshot = snapshot(new byte[contentFor(SubServerLink.MAX_FRAME_BYTES)]);
+
+		assertThrows(IllegalArgumentException.class, () -> SnapshotRelay.frame(snapshot));
+	}
+
+	@Test
 	void aFrameOverTheLinkBoundIsRefusedEvenWhenItsBodyDecodes() {
 		// Exactly one byte over: the body alone is a valid snapshot, so only the frame bound can refuse it.
 		var snapshot = snapshot(new byte[contentFor(SubServerLink.MAX_FRAME_BYTES)]);
