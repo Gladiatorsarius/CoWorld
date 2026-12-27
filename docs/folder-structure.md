@@ -286,7 +286,7 @@ client/                                 # src/client
 
 `CoWorld/src/test/java/gladiatorsarius/coworld/common/sync/CacheEvictionFlowTest.java` covers whole-directory eviction through the guard and the confirmed-byte credit, with temp cache directories.
 `CoWorld/src/test/java/gladiatorsarius/coworld/common/sync/CacheEvictionGuardTest.java` covers whole-cache admission with temp directories and fake operations, without deleting cache data.
-`CoWorld/src/test/java/gladiatorsarius/coworld/common/sync/WorldBootstrapStagingTest.java` covers the staged world copy, its frozen bytes, the save-generation and entry-set refusals, the store and allowance guards, and the read guards, with temp save and store directories.
+`CoWorld/src/test/java/gladiatorsarius/coworld/common/sync/WorldBootstrapStagingTest.java` covers the staged world copy, its frozen bytes, the save-generation, entry-set and source-symlink refusals, the store and allowance guards, the staged read-back refusal, and the open guards, with temp save and store directories.
 
 ## Notes
 
