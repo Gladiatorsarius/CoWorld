@@ -6,10 +6,12 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import gladiatorsarius.coworld.server.redstone.VanillaObserverRule;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ComparatorBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ObserverBlock;
+import net.minecraft.world.level.block.PoweredBlock;
 import net.minecraft.world.level.block.RepeaterBlock;
 import net.minecraft.world.level.block.RedstoneWallTorchBlock;
 import net.minecraft.world.level.block.RedstoneTorchBlock;
@@ -25,6 +27,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Partial Minecraft 26.3 band facts: support, conductor and per-face signal answers for cells whose block
@@ -37,23 +41,40 @@ import java.util.Objects;
  * that resident chunk, never the level, so no read can load, alias or reach a neighbouring chunk. Any other
  * block keeps no facts at all: its boundary stays unresolved instead of receiving an optimistic answer.
  *
- * <p>This certified set is unpinned: its predicate behaviour was inspected once in the 26.3 bundle and is
- * not re-verified by a startup accessor or canary, so re-verify it per game version (S4 follow-up).
+ * <p>{@link BandFactCanary} pins this certified set and the declarations it calls against the running 26.3
+ * artifact at server start. A drift refuses every band fact, so no boundary receives an answer the adapter
+ * cannot still vouch for.
  *
  * <p>Block-entity cells always carry their collision shape, so a cell whose block entity opens or animates
  * is a different fact input without any block-state change. The facts themselves are still the game's own
  * answers, so the shape never has to be modelled here.
+ *
+ * <p>A redstone block is the one certified source whose answer is constant: it signals fifteen toward every
+ * face and zero as a direct signal, from its own state alone, so it carries a signal fact per face.
  */
 public final class VanillaBandFacts implements BandFactSource {
 	private static final Comparator<Position> BY_YZX = Comparator.comparingInt(Position::y)
 		.thenComparingInt(Position::z).thenComparingInt(Position::x);
+	private static final List<BandFacts.Face> ALL_FACES = List.of(BandFacts.Face.values());
+	private static final List<BandFacts.Face> DUST_FACES = List.of(BandFacts.Face.UP, BandFacts.Face.DOWN);
+	/** The certified classes, and the one set {@link BandFactCanary} iterates so none can slip through. */
+	private static final Set<Class<?>> CERTIFIED_CLASSES = Set.of(
+		Block.class, PoweredBlock.class, RedstoneWireBlock.class, RepeaterBlock.class,
+		ComparatorBlock.class, ObserverBlock.class, RedstoneTorchBlock.class,
+		RedstoneWallTorchBlock.class, ShulkerBoxBlock.class);
 
 	private final LevelChunk chunk;
 	private final VanillaObserverRule.StateResolver resolver;
+	private final Function<BlockPos, String> entityTypes;
 
 	public VanillaBandFacts(LevelChunk chunk, VanillaObserverRule.StateResolver resolver) {
 		this.chunk = Objects.requireNonNull(chunk);
 		this.resolver = Objects.requireNonNull(resolver);
+		// Plain map read, never the create-on-demand getter: a capture may not add a block entity.
+		this.entityTypes = pos -> {
+			var entity = this.chunk.getBlockEntities().get(pos);
+			return entity == null ? null : entity.getClass().getName();
+		};
 	}
 
 	@Override
@@ -64,11 +85,17 @@ public final class VanillaBandFacts implements BandFactSource {
 
 	@Override
 	public List<PlannedFact> plan(Map<Position, String> states, int minY, int maxYExclusive) {
-		return planFacts(states, minY, resolver);
+		return planVerified(BandFactCanary.certified(), states, minY, resolver);
+	}
+
+	/** A failed canary refuses the whole plan, which refuses the band instead of publishing guessed facts. */
+	static List<PlannedFact> planVerified(boolean canaryPassed, Map<Position, String> states, int minY,
+			VanillaObserverRule.StateResolver resolver) {
+		return canaryPassed ? planFacts(states, minY, resolver) : null;
 	}
 
 	/** The plan itself, free of the resident chunk so it can be checked without a running level. */
-	public static List<PlannedFact> planFacts(Map<Position, String> states, int minY,
+	static List<PlannedFact> planFacts(Map<Position, String> states, int minY,
 			VanillaObserverRule.StateResolver resolver) {
 		var facts = new ArrayList<PlannedFact>();
 		for (var cell : states.keySet().stream().sorted(BY_YZX).toList()) {
@@ -78,14 +105,12 @@ public final class VanillaBandFacts implements BandFactSource {
 			for (var face : BandFacts.Face.values()) {
 				facts.add(PlannedFact.of(new BandFacts.Fact(BandFacts.Query.SUPPORT, cell, cell, face)));
 			}
-			if (signals(state)) {
-				for (var face : BandFacts.Face.values()) {
-					facts.add(PlannedFact.of(new BandFacts.Fact(BandFacts.Query.SIGNAL, cell, cell, face)));
-					facts.add(PlannedFact.of(new BandFacts.Fact(BandFacts.Query.DIRECT_SIGNAL, cell, cell, face)));
-				}
+			for (var face : signalFaces(state)) {
+				facts.add(PlannedFact.of(new BandFacts.Fact(BandFacts.Query.SIGNAL, cell, cell, face)));
+				facts.add(PlannedFact.of(new BandFacts.Fact(BandFacts.Query.DIRECT_SIGNAL, cell, cell, face)));
 			}
 			// The shape check reads the state above a dust cell and asks it about the dust's own position.
-			// Inspected in the 26.3 bundle by the lane 9 analysis; re-verify with the S4 canary.
+			// BandFactCanary pins the UP step and the UP/DOWN opposition this below-cell key relies on.
 			if (cell.y() > minY && isWire(states.get(new Position(cell.x(), cell.y() - 1, cell.z())), resolver)) {
 				var below = new Position(cell.x(), cell.y() - 1, cell.z());
 				facts.add(PlannedFact.of(new BandFacts.Fact(BandFacts.Query.CONDUCTOR, cell, below, null)));
@@ -97,25 +122,35 @@ public final class VanillaBandFacts implements BandFactSource {
 
 	@Override
 	public BandFacts.Answer read(BandFacts.Fact fact) {
-		var state = chunk.getBlockState(at(fact.state()));
+		return read(chunk, fact);
+	}
+
+	/** The read path itself, so the canary and tests can drive it through any in-band block getter. */
+	static BandFacts.Answer read(BlockGetter getter, BandFacts.Fact fact) {
+		var state = getter.getBlockState(at(fact.state()));
 		var query = at(fact.queryPosition());
 		return switch (fact.query()) {
-			case CONDUCTOR -> BandFacts.Answer.flag(state.isRedstoneConductor(chunk, query));
-			case SUPPORT -> BandFacts.Answer.flag(state.isFaceSturdy(chunk, query, fact.face().direction()));
-			case SIGNAL -> signal(state.getSignal(chunk, query, fact.face().direction()));
-			case DIRECT_SIGNAL -> signal(state.getDirectSignal(chunk, query, fact.face().direction()));
+			case CONDUCTOR -> BandFacts.Answer.flag(state.isRedstoneConductor(getter, query));
+			case SUPPORT -> BandFacts.Answer.flag(state.isFaceSturdy(getter, query, fact.face().direction()));
+			case SIGNAL -> signal(state.getSignal(getter, query, fact.face().direction()));
+			case DIRECT_SIGNAL -> signal(state.getDirectSignal(getter, query, fact.face().direction()));
 		};
 	}
 
 	@Override
 	public BandFacts.BlockEntityShape blockEntity(Position position) {
+		return blockEntity(chunk, position, entityTypes);
+	}
+
+	/** The shape read itself, so tests can drive it through any in-band block getter and entity lookup. */
+	static BandFacts.BlockEntityShape blockEntity(BlockGetter getter, Position position,
+			Function<BlockPos, String> entityType) {
 		var at = at(position);
-		var state = chunk.getBlockState(at);
+		var state = getter.getBlockState(at);
 		if (!state.hasBlockEntity()) return null;
-		// Plain map read, never the create-on-demand getter: a capture may not add a block entity.
-		var entity = chunk.getBlockEntities().get(at);
-		if (entity == null) throw new BandFactSource.UnreadableFacts("block entity not materialised");
-		return new BandFacts.BlockEntityShape(entity.getClass().getName(), shape(state.getCollisionShape(chunk, at).bounds()));
+		var type = entityType.apply(at);
+		if (type == null) throw new BandFactSource.UnreadableFacts("block entity not materialised");
+		return new BandFacts.BlockEntityShape(type, shape(state.getCollisionShape(getter, at).bounds()));
 	}
 
 	private static boolean isWire(String token, VanillaObserverRule.StateResolver resolver) {
@@ -126,21 +161,36 @@ public final class VanillaBandFacts implements BandFactSource {
 
 	/**
 	 * The certified set, not an allow-list of what a boundary may contain: everything else keeps its facts
-	 * absent, which refuses. Families extend this set only with blocks whose four predicates they inspected.
+	 * absent, which refuses. Families extend this set only with blocks whose four predicates they inspected;
+	 * {@link BandFactCanary} iterates this same set, so a class added here without a canary sample drifts.
 	 */
-	private static boolean certified(BlockState state) {
-		var type = state.getBlock().getClass();
-		return type == Block.class || type == RedstoneWireBlock.class || type == RepeaterBlock.class
-			|| type == ComparatorBlock.class || type == ObserverBlock.class || type == RedstoneTorchBlock.class
-			|| type == RedstoneWallTorchBlock.class || type == ShulkerBoxBlock.class;
+	static Set<Class<?>> certifiedClasses() {
+		return CERTIFIED_CLASSES;
 	}
 
-	/** Certified blocks that are potential signal sources; planned by class so a false report cannot hide one. */
-	private static boolean signals(BlockState state) {
+	static boolean certified(BlockState state) {
+		return CERTIFIED_CLASSES.contains(state.getBlock().getClass());
+	}
+
+	/** Whether a certified cell plans any signal fact at all. */
+	static boolean signals(BlockState state) {
+		return !signalFaces(state).isEmpty();
+	}
+
+	/**
+	 * The faces whose signal answer the fact alone can prove in 26.3. A dust cell answers {@code UP} with its
+	 * power and {@code DOWN} with zero without walking its connections; its horizontal faces call the
+	 * connection state, which reads cells outside the fact. A comparator's output reads block-entity state
+	 * that the fact key does not carry. Both stay absent, so a boundary that needs them refuses instead of
+	 * receiving an answer from reads the fact never named. A redstone block answers from its own state alone,
+	 * so every face is provable.
+	 */
+	static List<BandFacts.Face> signalFaces(BlockState state) {
 		var type = state.getBlock().getClass();
-		return type == RedstoneWireBlock.class || type == RepeaterBlock.class || type == ComparatorBlock.class
-			|| type == ObserverBlock.class || type == RedstoneTorchBlock.class
-			|| type == RedstoneWallTorchBlock.class;
+		if (type == RedstoneWireBlock.class) return DUST_FACES;
+		if (type == PoweredBlock.class || type == RepeaterBlock.class || type == ObserverBlock.class
+			|| type == RedstoneTorchBlock.class || type == RedstoneWallTorchBlock.class) return ALL_FACES;
+		return List.of();
 	}
 
 	private static BandFacts.Answer signal(int value) {

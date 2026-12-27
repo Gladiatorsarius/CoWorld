@@ -211,12 +211,13 @@ class ResidentBorderBandCaptureTest {
 	}
 
 	@Test
-	void keepsABandWithoutAPlannedFactFreeOfFacts() {
+	void keepsABandWithAnEmptyPlanCaptured() {
 		var band = ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16,
 			new LevelChunkSection[]{emptySection()}, ResidentBorderBandCaptureTest::token,
 			source(List.of(), Map.of(), Map.of())).orElseThrow();
 
-		assertEquals(BandFacts.NONE, band.facts());
+		assertTrue(band.facts().captured());
+		assertTrue(band.facts().answers().isEmpty());
 	}
 
 	@Test
@@ -320,6 +321,7 @@ class ResidentBorderBandCaptureTest {
 			new LevelChunkSection[]{section}, ResidentBorderBandCaptureTest::shulkerToken,
 			source(List.of(), Map.of(), Map.of(cell, shape))).orElseThrow();
 
+		assertTrue(band.facts().captured());
 		assertEquals(shape, band.facts().blockEntities().get(cell));
 	}
 

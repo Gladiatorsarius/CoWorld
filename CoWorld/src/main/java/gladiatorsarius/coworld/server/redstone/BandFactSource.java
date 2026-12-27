@@ -24,7 +24,10 @@ public interface BandFactSource {
     /** The one resident chunk this source reads. The capture refuses a source bound to another chunk. */
     Chunk chunk();
 
-    /** Facts to capture for this band column, in a deterministic order. */
+    /**
+     * Facts to capture for this band column, in a deterministic order, or null when the startup canary has
+     * not certified this artifact, so the band refuses instead of publishing guessed facts.
+     */
     List<PlannedFact> plan(Map<Position, String> states, int minY, int maxYExclusive);
 
     /** The native answer for one planned fact, or {@link BandFacts.Answer.Unknown} when it cannot be read. */

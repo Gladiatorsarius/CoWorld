@@ -79,6 +79,11 @@ jobs:
             if grep -Fq '(CoWorldServer) Server loading' server.log \
               && grep -Fq '(CoWorldCommon) Common loading' server.log \
               && grep -Fq 'Done (' server.log; then
+              if grep -Fq '(CoWorldServer) [redstone] band facts canary drift' server.log; then
+                echo 'band fact canary drifted against the pinned 26.3 artifact'
+                cat server.log
+                exit 1
+              fi
               echo 'server started with CoWorld loaded'
               exit 0
             fi
