@@ -103,7 +103,7 @@ class ClientSubServerHostTest {
 
 	private ClientSubServerHost host(FakeChild child) {
 		AtomicReference<FakeChild> process = new AtomicReference<>(child);
-		return new ClientSubServerHost(
+		ClientSubServerHost host = new ClientSubServerHost(
 			plan -> new SubServerProcess(plan, (command, directory) -> process.get(), log::add,
 				new SubServerProcess.Limits(2_000, 20), (condition, timeoutMillis) -> {
 					long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
@@ -117,6 +117,8 @@ class ClientSubServerHostTest {
 				}),
 			(port, token, timeout) -> SubServerTransport.over(openLink(), outbound, token),
 			log::add, 1_000);
+		host.session(new java.util.UUID(0L, 0xAA));
+		return host;
 	}
 
 	private static InputStream openLink() {

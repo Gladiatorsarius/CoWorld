@@ -54,6 +54,8 @@ public final class ClientNetworkBridge {
 	private volatile int childHeapMb = CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB;
 	/** The verdict the last accept carried; unverified until a server sends one. */
 	private volatile CoWorldPackets.ModStateVerdict modState = CoWorldPackets.ModStateVerdict.UNVERIFIED;
+	/** The session the real server accepted for this connection; the child is told it at launch. */
+	private volatile java.util.UUID sessionId;
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
@@ -120,6 +122,9 @@ public final class ClientNetworkBridge {
 						}
 					},
 					syncBridge.cacheRoot(), childHeapMb);
+				if (sessionId != null) {
+					host.session(sessionId);
+				}
 				host.onFailure(reason -> Minecraft.getInstance().execute(
 					() -> ClientPlayNetworking.send(new CoWorldPackets.SubServerFailed(reason))));
 				host.onCycle(frame -> {
@@ -176,6 +181,7 @@ public final class ClientNetworkBridge {
 			modState = payload.modState();
 			PacketSender sender = context.responseSender();
 			context.client().execute(() -> {
+				sessionId = payload.sessionId();
 				distanceUpdates.accept(payload.sessionId());
 				syncBridge.accept(sender, payload.sessionId());
 			});

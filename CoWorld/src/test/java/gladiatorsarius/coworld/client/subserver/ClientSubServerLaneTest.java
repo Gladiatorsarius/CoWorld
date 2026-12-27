@@ -116,6 +116,7 @@ class ClientSubServerLaneTest {
 				}),
 			(port, token, timeout) -> SubServerTransport.over(openLink(), outbound, token),
 			log::add, 1_000);
+		host.session(new java.util.UUID(0L, 0xAA));
 		return new ClientSubServerLane(host, link -> {
 			installs.incrementAndGet();
 			installed.set(link);
