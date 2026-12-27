@@ -18,9 +18,12 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
  * {@code false}, {@code false}, {@code 0} and {@code 0}, so known air never needs a captured fact.
  */
 public record BandFacts(Map<Fact, Answer> answers, Map<Position, BlockEntityShape> blockEntities,
-                        Map<Position, ProposedCell> proposed) {
-    /** No captured facts; every consult refuses. */
-    public static final BandFacts NONE = new BandFacts(Map.of(), Map.of(), Map.of());
+                        Map<Position, ProposedCell> proposed, boolean captured) {
+    /**
+     * No captured facts at all; every consult refuses. Its empty block-entity map is not evidence that a
+     * cell has no block entity, which is why {@link #captured()} is part of the value.
+     */
+    public static final BandFacts NONE = new BandFacts(Map.of(), Map.of(), Map.of(), false);
 
     public BandFacts {
         answers = Map.copyOf(answers);
@@ -48,7 +51,7 @@ public record BandFacts(Map<Fact, Answer> answers, Map<Position, BlockEntityShap
 
     /** The completed facts with a proposal layer beside them; the completed answers stay untouched. */
     public static BandFacts withProposal(BandFacts completed, Map<Position, ProposedCell> proposed) {
-        return new BandFacts(completed.answers(), completed.blockEntities(), proposed);
+        return new BandFacts(completed.answers(), completed.blockEntities(), proposed, completed.captured());
     }
 
     /** The four native predicates a band can carry. Only the conductor predicate has no face. */

@@ -198,6 +198,8 @@ server/
 │   ├── ConsolidationSourcePlanner.java # groups consolidation members by committed source role
 │   ├── capture/
 │   │   ├── ResidentBorderBandCapture.java # reads one completed resident chunk's two-column band and its facts
+│   │   ├── BandFactCanary.java        # startup pin of the certified predicate and accessor set against the running artifact
+│   │   ├── ProbeGetter.java           # block getter over one fact's cells that fails on any other read
 │   │   ├── VanillaBandFacts.java       # partial 26.3 band facts: certified blocks, shapes, dust shape-check cells
 │   │   ├── NativePistonProposalAdapter.java # shares native proposal validation across detached and resident preflight
 │   │   └── ResidentPositionCoverage.java # no-load coverage for one operation, corroborated by the updating holder

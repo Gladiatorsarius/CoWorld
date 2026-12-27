@@ -48,6 +48,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[handshake]` | `discarded player={} reason=disconnect` | Connection closed; active and retired probe IDs are cleared. |
 | `CoWorldServer` | `[handshake]` | `echo consumed after discard player={} id={}` | Late or duplicate echo canceled instead of reaching vanilla. |
 | `CoWorldServer` | `[handshake]` | `echo forwarded to vanilla player={} id={}` | Unknown keepalive ID left to vanilla handling. |
+| `CoWorldServer` | `[redstone]` | `band facts verified certified={}` | The startup canary verified the certified set against the running artifact. |
 | `CoWorldCommon` | `[adapter]` | `manifest loaded schema={}:{} entries={}` | Validated manifest identity and entry count at startup. |
 | `CoWorldCommon` | `[adapter]` | `accessors active sites={}` | Accessor sites enabled for this run. |
 | `CoWorldCommon` | `[adapter]` | `capture start unit={} tick={}` | Capture began for a unit. |
@@ -66,6 +67,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 |---|---|---|---|
 | `CoWorldServer` | `[config]` | `invalid CoWorld server config {}: {}` | Server config could not be read or validated. |
 | `CoWorldServer` | `[config]` | `could not write CoWorld server config {}` | Server default config could not be written. |
+| `CoWorldServer` | `[redstone]` | `band facts canary drift target={} member={} reason={}` | The certified band-fact set no longer matches the running artifact; every band fact is refused. |
 | `CoWorldClient` | `[config]` | `invalid CoWorld client config {}; offloading disabled` | Client config failed closed. |
 | `CoWorldClient` | `[config]` | `could not write CoWorld client config {}` | Client default config could not be written. |
 | `CoWorldCommon` | `[adapter]` | `native tail capture failed in capture or its callback` | A native capture or its result callback threw unexpectedly. |
