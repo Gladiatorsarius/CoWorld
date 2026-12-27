@@ -1,0 +1,131 @@
+package gladiatorsarius.coworld.server.config;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+import java.util.function.ToLongFunction;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class CoWorldConfigTest {
+	@TempDir Path configDirectory;
+
+	private record Setting(String key, long defaultValue, long override, ToLongFunction<CoWorldConfig> read) {
+		@Override
+		public String toString() {
+			return key;
+		}
+	}
+
+	private static Stream<Setting> settings() {
+		return Stream.of(
+			new Setting("vanilla_player_handover_release_distance", 12, 16, CoWorldConfig::vanillaPlayerHandoverReleaseDistance),
+			new Setting("redstone_takeover_max_chunks", 64, 128, CoWorldConfig::redstoneTakeoverMaxChunks),
+			new Setting("handover_offer_timeout_ticks", 100, 120, CoWorldConfig::handoverOfferTimeoutTicks),
+			new Setting("disconnect_grace_ticks", 20, 40, CoWorldConfig::disconnectGraceTicks),
+			new Setting("resend_history_ticks", 200, 300, CoWorldConfig::resendHistoryTicks),
+			new Setting("resend_history_bytes", 64_000_000L, 3_000_000_000L, CoWorldConfig::resendHistoryBytes),
+			new Setting("disconnect_timeout_ticks", 600, 900, CoWorldConfig::disconnectTimeoutTicks),
+			new Setting("min_subserver_tps", 20, 17, CoWorldConfig::minSubserverTps),
+			new Setting("subserver_tps_window_ticks", 100, 60, CoWorldConfig::subserverTpsWindowTicks),
+			new Setting("player_handover_prediction_ticks", 40, 24, CoWorldConfig::playerHandoverPredictionTicks),
+			new Setting("handover_verification_ticks", 0, 10, CoWorldConfig::handoverVerificationTicks));
+	}
+
+	private static Stream<Arguments> invalidValues() {
+		return settings().flatMap(setting -> Stream.of("-1", "1.5", "9223372036854775808")
+			.map(value -> Arguments.of(setting.key(), value)));
+	}
+
+	private static Stream<Setting> positiveSettings() {
+		return settings().filter(setting -> setting.defaultValue() > 0);
+	}
+
+	@ParameterizedTest
+	@MethodSource("settings")
+	void writesDocumentedDefaultsOnFirstLoad(Setting setting) throws Exception {
+		CoWorldConfig.load(configDirectory);
+
+		assertEquals(Long.toString(setting.defaultValue()), readProperties().getProperty(setting.key()));
+	}
+
+	@ParameterizedTest
+	@MethodSource("settings")
+	void defaultsSettingsOmittedByExistingFiles(Setting setting) throws Exception {
+		Files.writeString(configFile(), "max_ping=64\n");
+
+		CoWorldConfig config = CoWorldConfig.load(configDirectory);
+
+		assertEquals(setting.defaultValue(), setting.read().applyAsLong(config));
+	}
+
+	@ParameterizedTest
+	@MethodSource("settings")
+	void loadsConfiguredOverride(Setting setting) throws Exception {
+		Files.writeString(configFile(), setting.key() + "=" + setting.override());
+
+		CoWorldConfig config = CoWorldConfig.load(configDirectory);
+
+		assertEquals(setting.override(), setting.read().applyAsLong(config));
+	}
+
+	@ParameterizedTest
+	@MethodSource("invalidValues")
+	void rejectsInvalidNumbers(String key, String value) throws Exception {
+		Files.writeString(configFile(), key + "=" + value);
+
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
+	}
+
+	@ParameterizedTest
+	@MethodSource("positiveSettings")
+	void rejectsZeroWhenTheSettingRequiresPositiveValues(Setting setting) throws Exception {
+		Files.writeString(configFile(), setting.key() + "=0");
+
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
+	}
+
+	@Test
+	void acceptsExplicitlyDisabledVerification() throws Exception {
+		Files.writeString(configFile(), "handover_verification_ticks=0");
+
+		CoWorldConfig config = CoWorldConfig.load(configDirectory);
+
+		assertEquals(0, config.handoverVerificationTicks());
+	}
+
+	@Test
+	void doesNotWriteReservedHighPingSetting() throws Exception {
+		CoWorldConfig.load(configDirectory);
+
+		assertFalse(readProperties().containsKey("high_ping_ticks"));
+	}
+
+	@Test
+	void ignoresReservedHighPingSetting() throws Exception {
+		Files.writeString(configFile(), "high_ping_ticks=not-a-number");
+
+		assertEquals(CoWorldConfig.defaults(), CoWorldConfig.load(configDirectory));
+	}
+
+	private Path configFile() {
+		return configDirectory.resolve("coworld-server.properties");
+	}
+
+	private Properties readProperties() throws Exception {
+		Properties properties = new Properties();
+		try (var reader = Files.newBufferedReader(configFile())) {
+			properties.load(reader);
+		}
+		return properties;
+	}
+}
