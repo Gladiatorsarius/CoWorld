@@ -18,8 +18,8 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 
 /**
- * Partial Minecraft 26.3 rule for horizontal signal edges from diodes, observers, redstone blocks
- * and torches into diode inputs.
+ * Partial Minecraft 26.3 rule for horizontal signal edges from diodes, observers, redstone blocks,
+ * torches and dust into diode inputs.
  * No matches does not establish that the boundary is disconnected.
  */
 public final class VanillaDirectedSignalRule implements Rule {
@@ -60,14 +60,18 @@ public final class VanillaDirectedSignalRule implements Rule {
             if (receiver.is(Blocks.AIR) || receiver.is(Blocks.CAVE_AIR) || receiver.is(Blocks.VOID_AIR)) continue;
             // Observers watch block changes, not signal input. Their UPDATE rules are separate.
             if (receiver.is(Blocks.OBSERVER)) continue;
+            // Dust reaches other blocks through its drawn connection shape, which this rule does not
+            // model, so a non-diode receiver stays unresolved instead of silently unmatched.
             if (!isVanillaDiode(receiver)) throw bands.unsupported();
 
             var rear = facing(bands, receiver, DiodeBlock.FACING);
             if (rear == across) continue; // A diode does not read input from its output face.
-            // Repeater sides take diodes only. Comparator sides also take direct observer output
-            // and the redstone-block special case, but not horizontal weak torch power.
+            // A diode's rear read falls back to a wire's own power, so dust feeds any diode rear.
+            // Repeater sides take diodes only. Comparator sides also take direct observer output,
+            // the redstone-block special case and wire power, but not horizontal weak torch power.
             if (rear == towardSource || diodeSource || (receiver.is(Blocks.COMPARATOR)
-                    && (source.is(Blocks.OBSERVER) || source.is(Blocks.REDSTONE_BLOCK)))) {
+                    && (source.is(Blocks.OBSERVER) || source.is(Blocks.REDSTONE_BLOCK)
+                    || source.is(Blocks.REDSTONE_WIRE)))) {
                 edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(from), Node.block(to))));
             }
         }
@@ -80,6 +84,9 @@ public final class VanillaDirectedSignalRule implements Rule {
         if (source.is(Blocks.REDSTONE_WALL_TORCH)) {
             return facing(bands, source, RedstoneWallTorchBlock.FACING) != towardSource;
         }
+        // Dust offers power to every horizontal neighbour. The diode rear fallback and the comparator
+        // side read take its power directly, so neither depends on its connection shape.
+        if (source.is(Blocks.REDSTONE_WIRE)) return true;
         return source.is(Blocks.REDSTONE_BLOCK) || source.is(Blocks.REDSTONE_TORCH);
     }
 
