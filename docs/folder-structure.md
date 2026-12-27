@@ -179,6 +179,7 @@ server/
 │   ├── DependencyRuleRegistry.java     # versioned rule families per MC/mod set
 │   ├── VanillaObserverRule.java        # partial vanilla observer watched-face update rule
 │   ├── VanillaObserverRearNotificationRule.java # partial vanilla observer rear update paths
+│   ├── VanillaDirectedSignalRule.java  # partial vanilla diode front-to-rear/side signal edges
 │   ├── RedstoneSetGraph.java           # connected components, set membership, size cap
 │   ├── TopologyChangeDecision.java     # read-only consolidation classification for one proposed boundary
 │   ├── ConsolidationSourcePlanner.java # groups consolidation members by committed source role
