@@ -19,11 +19,16 @@ class BandFactsTest {
     private static final Fact FROM_NEIGHBOUR = new Fact(Query.CONDUCTOR, CELL, NEIGHBOUR, null);
     private static final BlockEntityShape CLOSED = new BlockEntityShape("test:shulker", "0,0,0,1,0.5,1");
     private static final BlockEntityShape OPEN = new BlockEntityShape("test:shulker", "0,0,0,1,1,1");
+    private static BandFacts facts(Map<Fact, Answer> answers, Map<Position, BlockEntityShape> blockEntities,
+                                   Map<Position, ProposedCell> proposed) {
+        return new BandFacts(answers, blockEntities, proposed, true);
+    }
+
     private static final Detection REFUSED = new Detection(Status.UNSUPPORTED, List.of(), false);
 
     @Test
     void keysAConductorFactByItsStateAndQueryPositions() {
-        var facts = new BandFacts(Map.of(SELF, Answer.flag(true), FROM_NEIGHBOUR, Answer.flag(false)),
+        var facts = facts(Map.of(SELF, Answer.flag(true), FROM_NEIGHBOUR, Answer.flag(false)),
                 Map.of(), Map.of());
 
         var result = detect(bands -> bands.flag(SELF) && !bands.flag(FROM_NEIGHBOUR)
@@ -42,8 +47,8 @@ class BandFactsTest {
 
     @Test
     void keepsAnUnknownAnswerDistinctFromFalse() {
-        var unknown = new BandFacts(Map.of(SELF, Answer.unknown()), Map.of(), Map.of());
-        var no = new BandFacts(Map.of(SELF, Answer.flag(false)), Map.of(), Map.of());
+        var unknown = facts(Map.of(SELF, Answer.unknown()), Map.of(), Map.of());
+        var no = facts(Map.of(SELF, Answer.flag(false)), Map.of(), Map.of());
 
         var answeredFalse = detect(bands -> bands.flag(SELF) ? cross(bands.boundary()) : List.of(),
                 Map.of(), no, BandFacts.NONE);
@@ -69,7 +74,7 @@ class BandFactsTest {
     @Test
     void rejectsASummaryFactWhoseQueryLeavesItsOwnBand() {
         var outside = new Fact(Query.CONDUCTOR, CELL, new Position(-16, 3, -24), null);
-        var facts = new BandFacts(Map.of(outside, Answer.flag(true)), Map.of(), Map.of());
+        var facts = facts(Map.of(outside, Answer.flag(true)), Map.of(), Map.of());
 
         assertThrows(IllegalArgumentException.class,
                 () -> new Summary(DIMENSION, EAST, A, FIRST, ID, -64, 320, Map.of(), facts));
@@ -78,7 +83,7 @@ class BandFactsTest {
     @Test
     void readsACapturedSignalAnswer() {
         var toward = new Fact(Query.SIGNAL, CELL, CELL, Face.UP);
-        var signal = new BandFacts(Map.of(toward, Answer.level(9)), Map.of(), Map.of());
+        var signal = facts(Map.of(toward, Answer.level(9)), Map.of(), Map.of());
 
         var result = detect(bands -> bands.level(toward) == 9 ? cross(bands.boundary()) : List.of(),
                 Map.of(), signal, BandFacts.NONE);
@@ -89,7 +94,7 @@ class BandFactsTest {
     @Test
     void answersAProposedFactThroughTheProposedQueryCell() {
         var pair = new Fact(Query.SUPPORT, CELL, NEIGHBOUR, Face.UP);
-        var completed = new BandFacts(Map.of(pair, Answer.flag(true)), Map.of(), Map.of());
+        var completed = facts(Map.of(pair, Answer.flag(true)), Map.of(), Map.of());
         var proposed = BandFacts.withProposal(completed, Map.of(NEIGHBOUR,
                 new ProposedCell("minecraft:air", null, Map.of(pair, Answer.flag(false)))));
 
@@ -101,7 +106,7 @@ class BandFactsTest {
 
     @Test
     void rejectsAProposalWhoseAnswerLeavesTheBand() {
-        var completed = new BandFacts(Map.of(SELF, Answer.flag(true)), Map.of(), Map.of());
+        var completed = facts(Map.of(SELF, Answer.flag(true)), Map.of(), Map.of());
         var outside = new Fact(Query.CONDUCTOR, CELL, new Position(-16, 3, -24), null);
         var proposed = BandFacts.withProposal(completed,
                 Map.of(CELL, new ProposedCell("minecraft:air", null, Map.of(SELF, Answer.flag(false),
@@ -112,9 +117,9 @@ class BandFactsTest {
     }
 
     @Test
-    void reportsNoBlockEntityForACellWithoutOne() {
+    void reportsNoCapturedFactsForAnUncapturedBand() {
         var result = detect(bands -> {
-            assertNull(bands.blockEntityAt(CELL));
+            assertFalse(bands.hasFacts());
             return cross(bands.boundary());
         }, Map.of(), BandFacts.NONE, BandFacts.NONE);
 
@@ -122,8 +127,64 @@ class BandFactsTest {
     }
 
     @Test
+    void reportsCapturedFactsForACapturedFactFreeBand() {
+        var empty = facts(Map.of(), Map.of(), Map.of());
+
+        var result = detect(bands -> {
+            assertTrue(bands.hasFacts());
+            assertNull(bands.blockEntityAt(CELL));
+            return cross(bands.boundary());
+        }, Map.of(), empty, empty);
+
+        assertTrue(result.connected());
+    }
+
+    @Test
+    void reportsNoCapturedFactsWhenOneSideWasNotCaptured() {
+        var empty = facts(Map.of(), Map.of(), Map.of());
+
+        var result = detect(bands -> {
+            assertFalse(bands.hasFacts());
+            return cross(bands.boundary());
+        }, Map.of(), empty, BandFacts.NONE);
+
+        assertTrue(result.connected());
+    }
+
+    @Test
+    void keepsTheCapturedMarkerThroughAProposal() {
+        var completed = facts(Map.of(SELF, Answer.flag(true)), Map.of(CELL, CLOSED), Map.of());
+
+        assertTrue(BandFacts.withProposal(completed, Map.of(CELL,
+                new ProposedCell("minecraft:air", null, Map.of(SELF, Answer.flag(false))))).captured());
+        assertFalse(BandFacts.withProposal(BandFacts.NONE, Map.of()).captured());
+    }
+
+    @Test
+    void reportsNoBlockEntityForACapturedCellWithoutOne() {
+        var empty = facts(Map.of(), Map.of(), Map.of());
+
+        var result = detect(bands -> {
+            assertNull(bands.blockEntityAt(CELL));
+            return cross(bands.boundary());
+        }, Map.of(), empty, empty);
+
+        assertTrue(result.connected());
+    }
+
+    @Test
+    void refusesABlockEntityConsultOnAnUncapturedBand() {
+        var result = detect(bands -> {
+            bands.blockEntityAt(CELL);
+            return cross(bands.boundary());
+        }, Map.of(), BandFacts.NONE, BandFacts.NONE);
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
     void rejectsAProposedCellThatAnswersAnotherCellsFact() {
-        var completed = new BandFacts(Map.of(SELF, Answer.flag(true)), Map.of(), Map.of());
+        var completed = facts(Map.of(SELF, Answer.flag(true)), Map.of(), Map.of());
         var elsewhere = new Fact(Query.CONDUCTOR, NEIGHBOUR, NEIGHBOUR, null);
 
         assertThrows(IllegalArgumentException.class, () -> BandFacts.withProposal(completed,
@@ -141,7 +202,7 @@ class BandFactsTest {
     @Test
     void rejectsASummaryFactOutsideItsOwnBand() {
         var outside = new Fact(Query.CONDUCTOR, new Position(-19, 3, -24), new Position(-19, 3, -24), null);
-        var facts = new BandFacts(Map.of(outside, Answer.flag(true)), Map.of(), Map.of());
+        var facts = facts(Map.of(outside, Answer.flag(true)), Map.of(), Map.of());
 
         assertThrows(IllegalArgumentException.class,
                 () -> new Summary(DIMENSION, EAST, A, FIRST, ID, -64, 320, Map.of(), facts));
@@ -149,7 +210,7 @@ class BandFactsTest {
 
     @Test
     void readsASignalAnswerOnlyAsASignal() {
-        var signal = new BandFacts(Map.of(SELF, Answer.level(9)), Map.of(), Map.of());
+        var signal = facts(Map.of(SELF, Answer.level(9)), Map.of(), Map.of());
 
         var result = detect(bands -> {
             assertEquals(9, bands.level(SELF));
@@ -162,7 +223,7 @@ class BandFactsTest {
 
     @Test
     void keepsProposalFactsBesideTheCompletedFacts() {
-        var completed = new BandFacts(Map.of(SELF, Answer.flag(true)), Map.of(CELL, CLOSED), Map.of());
+        var completed = facts(Map.of(SELF, Answer.flag(true)), Map.of(CELL, CLOSED), Map.of());
         var proposed = BandFacts.withProposal(completed, Map.of(CELL, new ProposedCell(
                 "minecraft:shulker_box[open=true]", OPEN, Map.of(SELF, Answer.flag(false)))));
 
@@ -182,7 +243,7 @@ class BandFactsTest {
 
     @Test
     void carriesABlockEntityShapeChangeWithNoBlockStateChange() {
-        var completed = new BandFacts(Map.of(SELF, Answer.flag(true)), Map.of(CELL, CLOSED), Map.of());
+        var completed = facts(Map.of(SELF, Answer.flag(true)), Map.of(CELL, CLOSED), Map.of());
         var proposed = BandFacts.withProposal(completed, Map.of(CELL, new ProposedCell(
                 "minecraft:shulker_box[open=false]", OPEN, Map.of(SELF, Answer.flag(false)))));
 
@@ -199,7 +260,7 @@ class BandFactsTest {
 
     @Test
     void refusesAProposedFactForACellTheProposalDoesNotName() {
-        var completed = new BandFacts(Map.of(SELF, Answer.flag(true)), Map.of(), Map.of());
+        var completed = facts(Map.of(SELF, Answer.flag(true)), Map.of(), Map.of());
 
         assertRefusedOnlyByTheConsult(bands -> {
             bands.proposedFlag(SELF);
@@ -209,7 +270,7 @@ class BandFactsTest {
 
     @Test
     void rejectsAProposalThatDropsACompletedFact() {
-        var completed = new BandFacts(Map.of(SELF, Answer.flag(true)), Map.of(), Map.of());
+        var completed = facts(Map.of(SELF, Answer.flag(true)), Map.of(), Map.of());
 
         assertThrows(IllegalArgumentException.class, () -> BandFacts.withProposal(completed,
                 Map.of(CELL, new ProposedCell("minecraft:shulker_box", null, Map.of()))));

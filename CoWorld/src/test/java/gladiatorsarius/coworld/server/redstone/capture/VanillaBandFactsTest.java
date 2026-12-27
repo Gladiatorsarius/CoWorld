@@ -51,6 +51,27 @@ class VanillaBandFactsTest {
 	}
 
 	@Test
+	void plansOnlyTheUpAndDownSignalFactsForADustCell() {
+		assertEquals(11, plan(Map.of(BELOW, "minecraft:redstone_wire")).size());
+	}
+
+	@Test
+	void plansPerFaceSignalFactsForARedstoneBlock() {
+		var facts = plan(Map.of(CELL, "minecraft:redstone_block"));
+
+		assertEquals(19, facts.size());
+		for (var face : BandFacts.Face.values()) {
+			assertTrue(facts.contains(planned(new BandFacts.Fact(BandFacts.Query.SIGNAL, CELL, CELL, face))));
+			assertTrue(facts.contains(planned(new BandFacts.Fact(BandFacts.Query.DIRECT_SIGNAL, CELL, CELL, face))));
+		}
+	}
+
+	@Test
+	void plansNoSignalFactsForAComparator() {
+		assertEquals(7, plan(Map.of(BELOW, "minecraft:comparator")).size());
+	}
+
+	@Test
 	void plansNoFactsForATokenTheAdapterCannotResolve() {
 		assertEquals(List.of(), plan(Map.of(CELL, "test:unknown")));
 	}
@@ -85,6 +106,8 @@ class VanillaBandFactsTest {
 			case "minecraft:redstone_wire" -> Blocks.REDSTONE_WIRE.defaultBlockState();
 			case "minecraft:chest" -> Blocks.CHEST.defaultBlockState();
 			case "minecraft:repeater" -> Blocks.REPEATER.defaultBlockState();
+			case "minecraft:comparator" -> Blocks.COMPARATOR.defaultBlockState();
+			case "minecraft:redstone_block" -> Blocks.REDSTONE_BLOCK.defaultBlockState();
 			default -> null;
 		};
 	}

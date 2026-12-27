@@ -169,7 +169,7 @@ public final class ResidentBorderBandCapture {
 		} catch (BandFactSource.UnreadableFacts unreadable) {
 			return null;
 		}
-		return new BandFacts(answers, blockEntities, Map.of());
+		return new BandFacts(answers, blockEntities, Map.of(), true);
 	}
 
 	private static boolean contained(Request request, int minY, int maxYExclusive, BandFacts.Fact fact) {
