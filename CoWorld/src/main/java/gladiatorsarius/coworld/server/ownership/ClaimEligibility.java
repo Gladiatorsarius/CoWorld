@@ -105,7 +105,7 @@ public final class ClaimEligibility implements HandoverCoordinator.StopEligibili
      * <p>The old owner is read from the ledger, not from the sample: it is the committed owner the exception
      * measures from, and it has to be the one sub-server owning every member.
      */
-    private boolean occupiedMembersReleased(TransferUnit unit, Facts current) {
+    boolean occupiedMembersReleased(TransferUnit unit, Facts current) {
         var occupied = new ArrayList<ChunkPos>();
         for (var member : unit.chunks()) {
             if (current.occupiedByVanillaPlayer(unit, member)) {
