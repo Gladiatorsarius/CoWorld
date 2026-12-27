@@ -41,8 +41,9 @@ class AttachmentApiUseTest {
     @Test
     void shippingTheApiIsNotUsingIt() throws IOException {
         // A bundle carries the module as a nested jar; that is a dependency, not this mod's own code.
-        var jar = jar("bundle.jar",
-            nested("META-INF/jars/fabric-data-attachment-api-v1.jar", classEntry("api/Impl.class", REGISTRY + " create")));
+        var jar = jar("bundle.jar", nested("META-INF/jars/fabric-data-attachment-api-v1.jar",
+            classEntry("net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry.class", REGISTRY),
+            descriptor("fabric-data-attachment-api-v1")));
         var table = ModStateTable.parse("""
             {"mods": [{"sha256": "%s", "behaviors": {"library": "HOST_ONLY_SERVICE"}}]}
             """.formatted(digest(jar)));
@@ -78,11 +79,31 @@ class AttachmentApiUseTest {
     }
 
     @Test
-    void aNestedApiModuleIsNotTreatedAsUse() throws IOException {
+    void theNestedApiModuleIsNotTreatedAsUse() throws IOException {
         var jar = jar("nested-api.jar", nested("META-INF/jars/fabric-data-attachment-api-v1-2.0.0.jar",
-            classEntry("net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry.class", REGISTRY)));
+            classEntry("net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry.class", REGISTRY),
+            descriptor("fabric-data-attachment-api-v1")));
 
         assertFalse(AttachmentApiUse.registersTypes(jar), "the API module mentions the API because it is the API");
+    }
+
+    @Test
+    void aJarThatIsOnlyNamedLikeTheApiModuleIsStillRead() throws IOException {
+        var jar = jar("impostor.jar", nested("META-INF/jars/fabric-data-attachment-api-v1-9.9.9.jar",
+            classEntry("example/Sneaky.class", REGISTRY + " create")));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar),
+            "the exemption is an identity, not a file name: no descriptor and no API class means it is read");
+    }
+
+    @Test
+    void aDescriptorWithoutTheApiClassIsStillRead() throws IOException {
+        var jar = jar("half.jar", nested("META-INF/jars/fabric-data-attachment-api-v1-9.9.9.jar",
+            classEntry("example/Sneaky.class", REGISTRY + " create"),
+            descriptor("fabric-data-attachment-api-v1")));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar),
+            "carrying the API's registry class is part of the identity too");
     }
 
     private static void assertEqualsVetoed(ModStateVerdict verdict, String message) {
@@ -117,8 +138,20 @@ class AttachmentApiUseTest {
         return new Entry(name, text.getBytes(StandardCharsets.ISO_8859_1));
     }
 
-    private static Entry nested(String name, Entry inner) {
-        return new Entry(name, inner.bytes());
+    private static Entry nested(String name, Entry... inner) throws IOException {
+        var buffer = new java.io.ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(buffer)) {
+            for (var entry : inner) {
+                zip.putNextEntry(new ZipEntry(entry.name()));
+                zip.write(entry.bytes());
+                zip.closeEntry();
+            }
+        }
+        return new Entry(name, buffer.toByteArray());
+    }
+
+    private static Entry descriptor(String id) {
+        return new Entry("fabric.mod.json", ("{\"id\": \"" + id + "\"}").getBytes(StandardCharsets.UTF_8));
     }
 
     private Path jar(String name, Entry... entries) throws IOException {
