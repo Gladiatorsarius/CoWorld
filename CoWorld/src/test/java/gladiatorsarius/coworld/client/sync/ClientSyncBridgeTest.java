@@ -22,6 +22,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import gladiatorsarius.coworld.common.sync.CachePublisher;
 import gladiatorsarius.coworld.common.sync.ExecutionFileInspection;
 import gladiatorsarius.coworld.common.sync.SyncAdmission;
+import gladiatorsarius.coworld.common.sync.SyncAllowance;
 import gladiatorsarius.coworld.common.sync.SyncAttempt;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import org.junit.jupiter.api.Test;
@@ -39,6 +40,21 @@ final class ClientSyncBridgeTest {
 		() -> cache, clock::get);
 	private final Link a = new Link();
 	private final Link b = new Link();
+
+	@Test
+	void allowanceSeedsTheStoredCacheBytesSoACreditIsAccepted() throws Exception {
+		UUID server = UUID.fromString("00000000-0000-4000-8000-000000000011");
+		UUID worldId = UUID.fromString("00000000-0000-4000-8000-000000000012");
+		Path world = Files.createDirectories(cache.resolve(server.toString()).resolve(worldId.toString()));
+		Path revision = Files.createDirectories(world.resolve(CachePublisher.REVISIONS).resolve("rev"));
+		Files.write(revision.resolve("file"), new byte[64]);
+
+		SyncAllowance allowance = bridge.newAllowance(cache, world, 4096);
+
+		assertEquals(64, allowance.committed());
+		assertEquals(4096, allowance.capacity());
+		assertEquals(4032, allowance.remaining());
+	}
 
 	@Test
 	void preJoinDisconnectCancelsBindingEvenIfTheLiveProbeStillPasses() throws Exception {
