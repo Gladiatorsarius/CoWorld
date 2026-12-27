@@ -110,7 +110,7 @@ common/
 │   ├── SessionId.java                  # accepted offloading session identity
 │   └── CycleFrontier.java              # per-unit completed-tick/version progress
 ├── cyclesync/                          # completed-cycle admission, retained batches and envelope framing
-│   ├── CompletedCycles.java            # per-session header admission and exact-install receipts
+│   ├── CompletedCycles.java            # per-session header admission, heartbeat liveness and exact-install receipts
 │   ├── CycleResendHistory.java         # one producing session's retained complete batches
 │   ├── CycleEnvelopeCodec.java         # detached bounded header/record/marker envelope codec
 │   ├── FixedChunkCycleEnvelope.java    # assemble bounded envelope bytes from fixed chunk facts and opaque records
@@ -177,7 +177,6 @@ server/
 │   ├── InputSequencer.java             # per-chunk input sequences, action IDs, dedup
 │   ├── BaselineInputFloors.java        # project acknowledged input floors for a baseline
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
-│   ├── HeartbeatValidator.java         # only advancing per-cycle heartbeats count
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
 │   ├── HandoverCoordinator.java        # offer and adopt driver: readiness, stop, marker, install, commit, abort and its retry
@@ -268,7 +267,7 @@ client/                                 # src/main
 │   ├── HeartbeatEmitter.java           # exactly one heartbeat per completed cycle
 │   ├── InputApplier.java               # applies sequenced outside inputs at tick boundary
 │   ├── RemoteChunkApplier.java         # applies other owners' results to cached chunks
-│   └── ResendHistory.java              # bounded resend history (ticks + bytes)
+│   └── ResendHistory.java              # bounded retained cycles indexed by chunk version for resend
 ├── handover/                           # handover.md
 │   ├── HandoverParticipant.java        # source/destination roles, readiness, final stop
 │   └── ShadowVerifier.java             # optional non-authoritative shadow after commit
