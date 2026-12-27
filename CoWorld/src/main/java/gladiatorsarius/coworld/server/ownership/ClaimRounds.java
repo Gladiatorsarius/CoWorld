@@ -61,6 +61,18 @@ public final class ClaimRounds {
         Position ownerPosition(UUID sessionId);
     }
 
+    /**
+     * One reserved offer together with the exact sample it was ranked from. Eligibility and adoption both need
+     * the sample: a recheck at stop time has to compare the offer against the facts it won on, not against a
+     * fresh sample that could describe a different unit.
+     */
+    public record Won(Offer offer, Sample sample) {
+        public Won {
+            Objects.requireNonNull(offer);
+            Objects.requireNonNull(sample);
+        }
+    }
+
     /** One chunk to rank: the unit is the topology component that holds it. */
     public record Seed(Identifier dimension, ChunkPos member) {
         public Seed {
@@ -107,18 +119,29 @@ public final class ClaimRounds {
      * @return the offers this round reserved, empty when the round was refused, absent when a seed dimension
      *         has no graph yet or the round carried no claimable unit
      */
-    public Optional<List<Offer>> round(long tick, boolean completeAndJoinFree, List<Seed> seeds, Facts facts) {
+    public Optional<List<Won>> round(long tick, boolean completeAndJoinFree, List<Seed> seeds, Facts facts) {
         Objects.requireNonNull(seeds);
         Objects.requireNonNull(facts);
         var samples = new ArrayList<Sample>(seeds.size());
+        var byUnit = new HashMap<TransferUnit, Sample>(seeds.size());
         for (var seed : seeds) {
             var sample = sample(tick, seed, facts);
-            if (sample != null) samples.add(sample);
+            if (sample != null && byUnit.putIfAbsent(sample.unit(), sample) == null) {
+                samples.add(sample);
+            }
         }
         if (samples.isEmpty()) {
             return Optional.empty();
         }
-        return reservations(seeds).reserve(new Round(tick, completeAndJoinFree, samples));
+        return reservations(seeds).reserve(new Round(tick, completeAndJoinFree, samples))
+            .map(offers -> {
+                var won = new ArrayList<Won>(offers.size());
+                for (var offer : offers) {
+                    var sample = byUnit.get(offer.unit());
+                    if (sample != null) won.add(new Won(offer, sample));
+                }
+                return List.copyOf(won);
+            });
     }
 
     private Sample sample(long tick, Seed seed, Facts facts) {
