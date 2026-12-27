@@ -1,8 +1,12 @@
 package gladiatorsarius.coworld.client.sync;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.HexFormat;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -12,17 +16,22 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
+import gladiatorsarius.coworld.client.cache.CacheEvictor;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
+import gladiatorsarius.coworld.common.sync.CachePins;
 import gladiatorsarius.coworld.common.sync.CacheUsage;
+import gladiatorsarius.coworld.common.sync.CacheUseIndex;
 import gladiatorsarius.coworld.common.sync.ExecutionFileInspection;
 import gladiatorsarius.coworld.common.sync.SyncAdmission;
 import gladiatorsarius.coworld.common.sync.SyncAllowance;
 import gladiatorsarius.coworld.common.sync.SyncAttempt;
+import gladiatorsarius.coworld.common.sync.SyncFailure;
+import gladiatorsarius.coworld.common.sync.SyncIdentity;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -35,6 +44,10 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 /** Binds file admission and its replies to the play listener and addon that received the offer. */
 public final class ClientSyncBridge {
 	private static final int PENDING_PARTS = 256;
+
+	/** What one offer costs and which cache directory it belongs to. */
+	record Offer(byte[] revisionId, long storedBytes, UUID serverId, UUID worldId) {
+	}
 
 	// The liveness probe reads Minecraft's client-thread state. Netty retirement uses identity only.
 	private record Play(Object listener, Object sender, BooleanSupplier live,
@@ -59,6 +72,7 @@ public final class ClientSyncBridge {
 	private UUID acceptedSession;
 	private long generation;
 	private long lastProgress;
+	private CachePins.Pin sessionPin;
 
 	public ClientSyncBridge() {
 		this(new SyncAttempt.WriteQueue(Executors.newSingleThreadExecutor(task -> {
@@ -167,8 +181,12 @@ public final class ClientSyncBridge {
 				Path allCaches = caches.get();
 				Path cacheRoot = CacheDirectoryManager.directory(allCaches,
 					manifest.serverUuid(), manifest.worldUuid());
+				Offer offer = new Offer(manifest.revisionId(), storedBytes(manifest),
+					manifest.serverUuid(), manifest.worldUuid());
+				releaseSessionPin();
+				sessionPin = CachePins.SHARED.acquire(cacheRoot);
 				created = new SyncAttempt(offeredGeneration, manifest.sessionId(), cacheRoot,
-					() -> newAllowance(allCaches, cacheRoot, current.allowance()),
+					() -> newAllowance(allCaches, cacheRoot, current.allowance(), offer),
 					value -> isCurrent(current, value),
 					result -> sendCurrent(current, offeredGeneration, result),
 					status -> sendCurrent(current, offeredGeneration, status),
@@ -245,7 +263,8 @@ public final class ClientSyncBridge {
 	 * The shared ledger counts the bytes already stored, so a replacement or an eviction credit is
 	 * accepted, and its capacity keeps the same headroom under the declared allowance as before.
 	 */
-	SyncAllowance newAllowance(Path allCaches, Path cacheRoot, long declared) {
+	SyncAllowance newAllowance(Path allCaches, Path cacheRoot, long declared, Offer offer) {
+		makeRoom(allCaches, declared, offer);
 		try {
 			long usable = CacheUsage.usableBytes(cacheRoot);
 			long committed = CacheUsage.committedBytes(allCaches);
@@ -258,6 +277,57 @@ public final class ClientSyncBridge {
 		}
 	}
 
+	/**
+	 * Frees cache room for the offered revision before its allowance is computed. Best effort: a
+	 * cache that cannot be ranked or evicted leaves admission exactly as it was, because a full
+	 * allowance is the caller's failure to report, not this one.
+	 */
+	void makeRoom(Path allCaches, long declared, Offer offer) {
+		try {
+			CacheEvictor evictor = openEvictor(allCaches, declared);
+			// The directory is in use from this offer on, so it ranks newest before anything is evicted.
+			evictor.recordUse(new SyncIdentity(offer.serverId(), offer.worldId()));
+			CacheEvictor.Result result = evictor.makeRoom(offer.storedBytes(),
+				Set.of(HexFormat.of().formatHex(offer.revisionId())));
+			if (result.reclaimedBytes() > 0) {
+				CoWorldLog.debug("[cache] evicted bytes={} directories={} credited={}",
+					result.reclaimedBytes(), result.removedDirectories(), result.creditedBytes());
+			}
+		} catch (IOException | SyncFailure | RuntimeException exception) {
+			CoWorldLog.warn("[cache] eviction unavailable detail={}", exception.getMessage());
+		}
+	}
+
+	/** The worker over the cache root, set up on first use. */
+	private static CacheEvictor openEvictor(Path allCaches, long declared) throws IOException, SyncFailure {
+		try {
+			return CacheEvictor.open(allCaches, declared, CachePins.SHARED);
+		} catch (IOException unusable) {
+			// A root without an index is a first setup; a root with one needs repair, not a reset.
+			if (Files.exists(allCaches.resolve(CacheUseIndex.FILE), LinkOption.NOFOLLOW_LINKS)) {
+				throw unusable;
+			}
+		}
+		Files.createDirectories(allCaches);
+		return CacheEvictor.create(allCaches, declared, CachePins.SHARED);
+	}
+
+	/** Every stored byte the offered revision would take, counted the way the allowance counts it. */
+	static long storedBytes(SyncManifest manifest) {
+		long total = manifest.runtimeArtifact().storedLength();
+		for (var entry : manifest.manifest()) {
+			total = Math.addExact(total, entry.storedLength());
+		}
+		return total;
+	}
+
+	private void releaseSessionPin() {
+		if (sessionPin != null) {
+			sessionPin.close();
+			sessionPin = null;
+		}
+	}
+
 	private void clearSession() {
 		if (attempt != null) {
 			retention.retire();
@@ -267,5 +337,6 @@ public final class ClientSyncBridge {
 		retention = null;
 		generation++;
 		acceptedSession = null;
+		releaseSessionPin();
 	}
 }

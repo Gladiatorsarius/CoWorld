@@ -76,6 +76,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[adapter]` | `goal coverage miss goal_class={} entity_type={}` | A goal class had neither certified nor shared coverage. |
 | `CoWorldCommon` | `[adapter]` | `rng routing tick={} routed={} unscoped={}` | Per-tick RNG partition routing counts. |
 | `CoWorldCommon` | `[adapter]` | `native tail capture declined: light publication busy` | A one-shot capture yielded to an active native publication pass without bytes or retry. |
+| `CoWorldClient` | `[cache]` | `evicted bytes={} directories={} credited={}` | The cache worker freed room for an offered revision. |
 | `CoWorldClient` | `[subserver]` | `{child line}` | One stdout or stderr line of the child process. |
 | `CoWorldClient` | `[subserver]` | `child exited` | The child process ended. |
 | `CoWorldClient` | `[subserver]` | `child exited before its link was ready code={}` | The child died before announcing its port; the launch fails with that exit code. |
@@ -97,6 +98,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[config]` | `invalid CoWorld server config {}: {}` | Server config could not be read or validated. |
 | `CoWorldServer` | `[config]` | `could not write CoWorld server config {}` | Server default config could not be written. |
 | `CoWorldServer` | `[redstone]` | `band facts canary drift target={} member={} reason={}` | The certified band-fact set no longer matches the running artifact; every band fact is refused. |
+| `CoWorldClient` | `[cache]` | `eviction unavailable detail={}` | The cache could not be ranked or evicted; admission continues with the allowance it can compute. |
 | `CoWorldClient` | `[config]` | `invalid CoWorld client config {}; offloading disabled` | Client config failed closed. |
 | `CoWorldClient` | `[config]` | `could not write CoWorld client config {}` | Client default config could not be written. |
 | `CoWorldCommon` | `[adapter]` | `native tail capture failed in capture or its callback` | A native capture or its result callback threw unexpectedly. |

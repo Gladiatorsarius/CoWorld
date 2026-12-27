@@ -19,7 +19,11 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncCacheStatus;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
+import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
+import gladiatorsarius.coworld.common.sync.CachePins;
 import gladiatorsarius.coworld.common.sync.CachePublisher;
+import gladiatorsarius.coworld.common.sync.CacheUseIndex;
+import gladiatorsarius.coworld.common.sync.SyncIdentity;
 import gladiatorsarius.coworld.common.sync.ExecutionFileInspection;
 import gladiatorsarius.coworld.common.sync.SyncAdmission;
 import gladiatorsarius.coworld.common.sync.SyncAllowance;
@@ -49,11 +53,74 @@ final class ClientSyncBridgeTest {
 		Path revision = Files.createDirectories(world.resolve(CachePublisher.REVISIONS).resolve("rev"));
 		Files.write(revision.resolve("file"), new byte[64]);
 
-		SyncAllowance allowance = bridge.newAllowance(cache, world, 4096);
+		SyncAllowance allowance = bridge.newAllowance(cache, world, 4096, new ClientSyncBridge.Offer(
+			new byte[32], 0, server, worldId));
 
-		assertEquals(64, allowance.committed());
+		long index = Files.size(cache.resolve(CacheUseIndex.FILE));
+		assertEquals(64 + index, allowance.committed());
 		assertEquals(4096, allowance.capacity());
-		assertEquals(4032, allowance.remaining());
+		assertEquals(4096 - 64 - index, allowance.remaining());
+	}
+
+	@Test
+	void makeRoomRecordsTheUseOfTheOfferedRevisionsDirectory() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncIdentity identity = new SyncIdentity(manifest.serverUuid(), manifest.worldUuid());
+		Path world = Files.createDirectories(CacheDirectoryManager.directory(cache,
+			manifest.serverUuid(), manifest.worldUuid()));
+
+		bridge.makeRoom(cache, 4096, new ClientSyncBridge.Offer(manifest.revisionId(), 0,
+			manifest.serverUuid(), manifest.worldUuid()));
+
+		assertEquals(1L, new CacheUseIndex(cache).readUses().get(identity).longValue());
+		assertTrue(Files.isDirectory(world));
+	}
+
+	@Test
+	void makeRoomEvictsAStaleCacheForTheOfferedRevision() throws Exception {
+		SyncManifest manifest = manifest();
+		Path stale = Files.createDirectories(cache.resolve(manifest.serverUuid().toString())
+			.resolve(manifest.worldUuid().toString()).resolve(CachePublisher.REVISIONS).resolve("old"));
+		Files.write(stale.resolve("a.jar"), new byte[400]);
+
+		bridge.makeRoom(cache, 500, new ClientSyncBridge.Offer(manifest.revisionId(), 300,
+			manifest.serverUuid(), manifest.worldUuid()));
+
+		assertFalse(Files.exists(stale));
+	}
+
+	@Test
+	void makeRoomLeavesAdmissionAloneWhenTheCacheCannotBeRanked() throws Exception {
+		Path notADirectory = Files.write(cache.resolve("unusable"), new byte[0]);
+
+		assertDoesNotThrow(() -> bridge.makeRoom(notADirectory, 500, new ClientSyncBridge.Offer(
+			new byte[32], 300, UUID.randomUUID(), UUID.randomUUID())));
+	}
+
+	@Test
+	void theSessionPinsItsCacheDirectoryUntilItEnds() throws Exception {
+		SyncManifest manifest = manifest();
+		join(a);
+		bridge.acceptFrom(a.sender, manifest.sessionId());
+		bridge.onManifest(a.sender, manifest);
+		Path cacheRoot = CacheDirectoryManager.directory(cache, manifest.serverUuid(), manifest.worldUuid());
+
+		assertTrue(CachePins.SHARED.isPinned(cacheRoot));
+		bridge.disconnect(a.listener);
+		assertFalse(CachePins.SHARED.isPinned(cacheRoot));
+	}
+
+	@Test
+	void storedBytesCountsTheArtifactAndEveryEntry() throws Exception {
+		SyncManifest manifest = new SyncManifest(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+			"1.0.0", "26.3", 1, 1, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+			new RuntimeArtifact("server.jar", 7, MessageDigest.getInstance("SHA-256").digest(ARTIFACT)),
+			List.of(new gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry(1, "a.jar", 5,
+					MessageDigest.getInstance("SHA-256").digest(ARTIFACT)),
+				new gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry(2, "b.toml", 11,
+					MessageDigest.getInstance("SHA-256").digest(ARTIFACT))));
+
+		assertEquals(23, ClientSyncBridge.storedBytes(manifest));
 	}
 
 	@Test

@@ -28,7 +28,7 @@ import java.util.UUID;
  * allowance used by the other cache writers, seeded with the root's stored bytes.
  */
 public final class CacheUseIndex {
-	static final String FILE = ".use-index";
+	public static final String FILE = ".use-index";
 	static final String PENDING = ".use-index.pending";
 	private static final int FORMAT = 0x43575531; // CWU1
 	private static final long HEADER_BYTES = Integer.BYTES + Long.BYTES + Integer.BYTES;
