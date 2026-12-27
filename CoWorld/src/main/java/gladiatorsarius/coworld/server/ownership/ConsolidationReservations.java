@@ -9,7 +9,9 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
 import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner;
+import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner.Plan;
 import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph;
+import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph.BorderProposal;
 import gladiatorsarius.coworld.server.redstone.TopologyChangeDecision;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -41,7 +43,25 @@ public final class ConsolidationReservations {
     public Optional<ConsolidationHold> reserve(TransferUnit target, Boundary boundary, Summary first, Summary second,
                                                Map<Chunk, Revision> completedRevisions, long serverTick) {
         if (!dimension.equals(target.dimension())) return Optional.empty();
-        var plan = ConsolidationSourcePlanner.plan(decision, boundary, first, second, completedRevisions, serverTick);
+        return hold(target, ConsolidationSourcePlanner.plan(decision, boundary, first, second, completedRevisions,
+                serverTick));
+    }
+
+    /**
+     * Corner entry point for one shared-corner edit. Use on the ledger's owner thread with the same
+     * trusted completed-state sample and current tick as the single-border overload. The classifier
+     * validates both proposals against the graph's current revisions and recomputes the affected
+     * components, so neither an earlier plan nor a caller-built preview or source list is authority.
+     * One complete resulting unit only; two or more required consolidations are refused. Holding
+     * still publishes no topology and authorizes no stop, resume or clock change.
+     */
+    public Optional<ConsolidationHold> reserve(TransferUnit target, BorderProposal first, BorderProposal second,
+                                               Map<Chunk, Revision> completedRevisions, long serverTick) {
+        if (!dimension.equals(target.dimension())) return Optional.empty();
+        return hold(target, ConsolidationSourcePlanner.plan(decision, first, second, completedRevisions, serverTick));
+    }
+
+    private Optional<ConsolidationHold> hold(TransferUnit target, Plan plan) {
         if (plan.consolidations().size() != 1) return Optional.empty();
         var sources = plan.consolidations().get(target);
         if (sources == null) return Optional.empty();

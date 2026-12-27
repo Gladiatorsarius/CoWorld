@@ -6,7 +6,9 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
+import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph.BorderProposal;
 import gladiatorsarius.coworld.server.redstone.TopologyChangeDecision.Outcome;
+import gladiatorsarius.coworld.server.redstone.TopologyChangeDecision.Sample;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
@@ -43,7 +45,21 @@ public final class ConsolidationSourcePlanner {
      */
     public static Plan plan(TopologyChangeDecision decision, Boundary boundary, Summary first, Summary second,
                             Map<Chunk, Revision> completedRevisions, long serverTick) {
-        var sample = decision.sample(boundary, first, second, completedRevisions, serverTick);
+        return plan(decision.sample(boundary, first, second, completedRevisions, serverTick));
+    }
+
+    /**
+     * Corner entry point for one shared-corner edit. The classifier validates both proposals against
+     * the graph's current revisions and recomputes the affected components; a caller-built preview is
+     * never accepted as authority. Invoke under the same owner-thread serialization, trusted
+     * completed-revision and current-tick preconditions as the single-border overload.
+     */
+    public static Plan plan(TopologyChangeDecision decision, BorderProposal first, BorderProposal second,
+                            Map<Chunk, Revision> completedRevisions, long serverTick) {
+        return plan(decision.sample(first, second, completedRevisions, serverTick));
+    }
+
+    private static Plan plan(Sample sample) {
         var result = sample.result();
         if (result.requiresConsolidation().isEmpty()) {
             return new Plan(result.outcome(), result.resultingUnits(), Map.of());
