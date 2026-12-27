@@ -24,6 +24,11 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * that the boundary is disconnected.
  */
 public final class VanillaDirectedSignalRule implements Rule {
+    @Override
+    public Family family() {
+        return Family.SIGNAL;
+    }
+
     private static final String AIR = "minecraft:air";
 
     private final VanillaObserverRule.StateResolver resolver;

@@ -19,7 +19,11 @@ final class BorderRuleFixtures {
     static final String DIMENSION = "test:world";
 
     static DependencyRuleRegistry registry(Coverage coverage, Rule rule) {
-        return new DependencyRuleRegistry(ID, coverage, List.of(rule));
+        return switch (coverage) {
+            case COMPLETE -> TestRuleSets.complete(ID, rule);
+            case PARTIAL -> new DependencyRuleRegistry(ID, Reach.BOUNDED, vanillaFamilies(), List.of(rule));
+            case UNBOUNDED -> new DependencyRuleRegistry(ID, Reach.UNBOUNDED, vanillaFamilies(), List.of(rule));
+        };
     }
 
     static Summary band(Boundary side, Chunk chunk, Revision revision) {

@@ -68,6 +68,11 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * establish that the boundary is disconnected.
  */
 public final class VanillaNeighborNotificationRule implements Rule {
+    @Override
+    public Family family() {
+        return Family.UPDATES_OBSERVERS;
+    }
+
     private static final Direction[] FACES = Direction.values();
 
     private final VanillaObserverRule.StateResolver resolver;
@@ -158,5 +163,6 @@ public final class VanillaNeighborNotificationRule implements Rule {
             return state;
         }
     }
+
 
 }

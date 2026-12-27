@@ -55,6 +55,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[handshake]` | `echo consumed after discard player={} id={}` | Late or duplicate echo canceled instead of reaching vanilla. |
 | `CoWorldServer` | `[handshake]` | `echo forwarded to vanilla player={} id={}` | Unknown keepalive ID left to vanilla handling. |
 | `CoWorldServer` | `[redstone]` | `band facts verified certified={}` | The startup canary verified the certified set against the running artifact. |
+| `CoWorldServer` | `[redstone]` | `band rules incomplete coverage={} missing={}` | The dependency rule registry does not cover every family this mod set needs, so every boundary of that dimension stays server-owned. |
 | `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
 | `CoWorldServer` | `[handover]` | `stop attempt={} tick={}` | Readiness was accepted, eligibility rechecked and the stop sent to the source. |
 | `CoWorldServer` | `[handover]` | `final marker attempt={} tick={}` | The source's exact stop was accepted and relayed to the destination. |

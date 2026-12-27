@@ -44,6 +44,11 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * the boundary is disconnected.
  */
 public final class VanillaDustRule implements Rule {
+    @Override
+    public Family family() {
+        return Family.DUST;
+    }
+
     private static final String WIRE = "minecraft:redstone_wire";
 
     @Override
@@ -101,6 +106,7 @@ public final class VanillaDustRule implements Rule {
         if (air(token) || isWire(token)) return false;
         return bands.flag(new BandFacts.Fact(Query.CONDUCTOR, cell, cell, null));
     }
+
 
     private static boolean isWire(String token) {
         return token.startsWith(WIRE);

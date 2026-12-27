@@ -64,6 +64,11 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * never proves a boundary disconnected.
  */
 public final class VanillaConductorRule implements Rule {
+    @Override
+    public Family family() {
+        return Family.CONDUCTORS;
+    }
+
     private static final Direction[] FACES = Direction.values();
     private static final Direction[] HORIZONTAL = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
 
@@ -249,6 +254,7 @@ public final class VanillaConductorRule implements Rule {
         return state;
     }
 
+
     /**
      * Whether a horizontal face of a cell leaves the paired bands, which only a corner cell of a seam
      * column does. Only a horizontal step can reach the perpendicular chunk; a vertical step leaves the
@@ -265,6 +271,7 @@ public final class VanillaConductorRule implements Rule {
         return "minecraft:air".equals(token) || "minecraft:cave_air".equals(token)
                 || "minecraft:void_air".equals(token);
     }
+
 
     private static Direction facing(Bands bands, BlockState state, EnumProperty<Direction> property) {
         if (!state.hasProperty(property)) throw bands.unsupported();

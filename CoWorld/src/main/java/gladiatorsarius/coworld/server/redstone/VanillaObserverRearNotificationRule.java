@@ -15,6 +15,11 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 
 /** Detached, partial Minecraft 26.3 observer rear notifications. Not a signal or conductor rule. */
 public final class VanillaObserverRearNotificationRule implements Rule {
+    @Override
+    public Family family() {
+        return Family.UPDATES_OBSERVERS;
+    }
+
     private static final Direction[] FACES = Direction.values();
 
     private final VanillaObserverRule.StateResolver resolver;
@@ -56,5 +61,6 @@ public final class VanillaObserverRearNotificationRule implements Rule {
             }
         }
     }
+
 
 }

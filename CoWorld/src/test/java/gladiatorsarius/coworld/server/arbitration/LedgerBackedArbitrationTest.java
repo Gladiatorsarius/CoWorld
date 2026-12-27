@@ -25,6 +25,7 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Offer;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
+import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph;
@@ -317,8 +318,7 @@ class LedgerBackedArbitrationTest {
     }
 
     private static RedstoneSetGraph graph(Identifier dimension) {
-        var rules = new DependencyRuleRegistry(RULES, Coverage.COMPLETE,
-            List.of(bands -> LINK.equals(bands.boundary()) && "test:link".equals(bands.stateAt(LEFT_PIN)) ? List.of(CROSSING) : List.of()));
+        var rules = TestRuleSets.complete(RULES, (bands -> LINK.equals(bands.boundary()) && "test:link".equals(bands.stateAt(LEFT_PIN)) ? List.of(CROSSING) : List.of()));
         var result = new RedstoneSetGraph(new BorderBandIndex(dimension.toString(), -64, 320, rules));
         var borders = Stream.concat(Boundary.around(WEST).stream(), Boundary.around(EAST).stream()).distinct().toList();
         borders.forEach(border -> {
