@@ -13,7 +13,8 @@ Every feature gets a test, written before the feature.
 Some behavior only exists in a running game: the snapshot adapter resolves native 26.3 accessors at runtime, and block capture reads a loaded chunk. Those checks are game tests, not JUnit tests.
 
 - They live in `CoWorld/src/gametest/`, in their own source set and mod (`coworld-gametest`), and are listed under the `fabric-gametest` entrypoint of `CoWorld/src/gametest/resources/fabric.mod.json`.
-- Run them from `CoWorld/` with `./gradlew runGameTest`; `./gradlew build` runs them too.
+- Server game tests run from `CoWorld/` with `./gradlew runGameTest`; `./gradlew build` runs them too.
+- Client game tests join a real dedicated server from a real client, so they cover the handshake end to end. The server must be a separate process that runs the mod's server entrypoint; an in-process server inside the client JVM never loads it. Start one with `./gradlew runServer`, pass its address in `COWORLD_GAMETEST_SERVER` (default `127.0.0.1:25565`), then run `./gradlew runClientGameTest`, which needs a display; CI runs it under xvfb.
 - They run on a real headless dedicated server with the mod loaded, so they may assert real world and adapter state. Anything a JUnit test can cover stays in `CoWorld/src/test/`.
 - One behavior per test, named for what it checks, and no sleeping or waiting on wall-clock time.
 - A failing run leaves the server log in `CoWorld/build/run/gameTest/logs/`.

@@ -186,6 +186,18 @@ final class ClientSyncBridgeTest {
 	}
 
 	@Test
+	void reportsAnUnpairedJoinSoAMissingHelloIsNeverSilent() {
+		assertEquals(ClientSyncBridge.JoinOutcome.NOT_PAIRED, bindOutcome(a));
+	}
+
+	@Test
+	void reportsAJoinWhoseListenerIsNoLongerLive() throws Exception {
+		bridge.initialize(a.listener);
+		a.connected = false;
+		assertEquals(ClientSyncBridge.JoinOutcome.NOT_LIVE, bindOutcome(a));
+	}
+
+	@Test
 	void lateOldDisconnectAndOldIngressCannotAffectNewListenerEvenWithSameSession() throws Exception {
 		SyncManifest manifest = manifest();
 		join(a);
@@ -402,6 +414,10 @@ final class ClientSyncBridgeTest {
 	}
 
 	private boolean bind(Link link) {
+		return bindOutcome(link) == ClientSyncBridge.JoinOutcome.BOUND;
+	}
+
+	private ClientSyncBridge.JoinOutcome bindOutcome(Link link) {
 		return bridge.bind(link.listener, link.sender, link::live, link.sent::add, client::add, 1_000,
 			"test.example");
 	}
