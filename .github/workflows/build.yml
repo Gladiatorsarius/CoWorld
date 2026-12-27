@@ -82,9 +82,14 @@ jobs:
 
   client-gametest:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: CoWorld
+    env:
+      # The runner has no GPU: force Mesa's software rasterizer for both backends.
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
     steps:
       - name: checkout repository
         uses: actions/checkout@v6
@@ -100,11 +105,15 @@ jobs:
         with:
           cache-read-only: true
       - name: install headless display libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libgl1 libgl1-mesa-dri libopenal1
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libgles2 \
+            mesa-vulkan-drivers libopenal1
       - name: run client game tests
-        run: xvfb-run -a ./gradlew runClientGameTest
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
       - name: capture client game test logs
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: client-gametest-log
