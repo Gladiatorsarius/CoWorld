@@ -4,6 +4,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DiodeBlock;
 import net.minecraft.world.level.block.ObserverBlock;
+import net.minecraft.world.level.block.RedstoneWallTorchBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
 
@@ -17,7 +18,8 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 
 /**
- * Partial Minecraft 26.3 rule for direct repeater, comparator and observer output into diode inputs.
+ * Partial Minecraft 26.3 rule for horizontal signal edges from diodes, observers, redstone blocks
+ * and torches into diode inputs.
  * No matches does not establish that the boundary is disconnected.
  */
 public final class VanillaDirectedSignalRule implements Rule {
@@ -50,11 +52,7 @@ public final class VanillaDirectedSignalRule implements Rule {
 
             var source = resolve(bands, cell.getValue());
             boolean diodeSource = isVanillaDiode(source);
-            if (!diodeSource && !source.is(Blocks.OBSERVER)) continue;
-            // Both getSignal methods compare facing to the lookup direction (receiver to source).
-            // This is potential power, so current POWERED, LOCKED and comparator output do not gate it.
-            var outputLookup = diodeSource ? DiodeBlock.FACING : ObserverBlock.FACING;
-            if (facing(bands, source, outputLookup) != towardSource) continue;
+            if (!emitsAcross(bands, source, diodeSource, towardSource)) continue;
 
             // Paired seam columns are face adjacent and within the representable chunk range.
             var to = new Position(from.x() + across.getStepX(), from.y(), from.z() + across.getStepZ());
@@ -64,12 +62,25 @@ public final class VanillaDirectedSignalRule implements Rule {
             if (receiver.is(Blocks.OBSERVER)) continue;
             if (!isVanillaDiode(receiver)) throw bands.unsupported();
 
-            // Both read the rear. Only comparators read an observer's direct signal from the side.
             var rear = facing(bands, receiver, DiodeBlock.FACING);
-            if (rear == towardSource || (rear != across && (diodeSource || receiver.is(Blocks.COMPARATOR)))) {
+            if (rear == across) continue; // A diode does not read input from its output face.
+            // Repeater sides take diodes only. Comparator sides also take direct observer output
+            // and the redstone-block special case, but not horizontal weak torch power.
+            if (rear == towardSource || diodeSource || (receiver.is(Blocks.COMPARATOR)
+                    && (source.is(Blocks.OBSERVER) || source.is(Blocks.REDSTONE_BLOCK)))) {
                 edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(from), Node.block(to))));
             }
         }
+    }
+
+    private static boolean emitsAcross(Bands bands, BlockState source, boolean diode, Direction towardSource) {
+        // Vanilla looks up from receiver to source. Project possible output regardless of power or LIT.
+        if (diode) return facing(bands, source, DiodeBlock.FACING) == towardSource;
+        if (source.is(Blocks.OBSERVER)) return facing(bands, source, ObserverBlock.FACING) == towardSource;
+        if (source.is(Blocks.REDSTONE_WALL_TORCH)) {
+            return facing(bands, source, RedstoneWallTorchBlock.FACING) != towardSource;
+        }
+        return source.is(Blocks.REDSTONE_BLOCK) || source.is(Blocks.REDSTONE_TORCH);
     }
 
     private BlockState resolve(Bands bands, String token) {

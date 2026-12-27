@@ -6,6 +6,8 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DiodeBlock;
 import net.minecraft.world.level.block.ObserverBlock;
+import net.minecraft.world.level.block.RedstoneTorchBlock;
+import net.minecraft.world.level.block.RedstoneWallTorchBlock;
 import net.minecraft.world.level.block.RepeaterBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.BeforeAll;
@@ -164,6 +166,107 @@ class VanillaDirectedSignalRuleTest {
     }
 
     @Test
+    void redstoneBlockFeedsRepeaterRearAcrossNegativeX() {
+        var result = across(X, WEST, EAST, Blocks.REDSTONE_BLOCK.defaultBlockState(), repeater(Direction.WEST));
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void redstoneBlockFeedsComparatorRearFromSecondChunkAcrossNegativeZ() {
+        var result = across(Z, NORTH, SOUTH, comparator(Direction.SOUTH), Blocks.REDSTONE_BLOCK.defaultBlockState());
+
+        assertEquals(signal(SOUTH, NORTH), result);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Direction.class, names = {"NORTH", "SOUTH"})
+    void redstoneBlockFeedsEitherComparatorSide(Direction rear) {
+        var result = across(X, WEST, EAST, Blocks.REDSTONE_BLOCK.defaultBlockState(), comparator(rear));
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void redstoneBlockCannotLockRepeaterFromTheSide() {
+        var result = across(Z, NORTH, SOUTH, Blocks.REDSTONE_BLOCK.defaultBlockState(), repeater(Direction.EAST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void redstoneBlockDoesNotFeedComparatorOutputFace() {
+        var result = across(X, WEST, EAST, Blocks.REDSTONE_BLOCK.defaultBlockState(), comparator(Direction.EAST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void standingTorchFeedsRepeaterRearRegardlessOfWhetherLit(boolean lit) {
+        var result = across(X, WEST, EAST, standingTorch(lit), repeater(Direction.WEST));
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void wallTorchFeedsComparatorRearFromSecondChunkRegardlessOfWhetherLit(boolean lit) {
+        var result = across(Z, NORTH, SOUTH, comparator(Direction.SOUTH), wallTorch(Direction.NORTH, lit));
+
+        assertEquals(signal(SOUTH, NORTH), result);
+    }
+
+    @Test
+    void wallTorchAlsoFeedsRepeaterRearPerpendicularToItsAttachment() {
+        var result = across(X, WEST, EAST, wallTorch(Direction.NORTH, false), repeater(Direction.WEST));
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void wallTorchDoesNotEmitTowardItsAttachmentEvenWhenLit() {
+        var result = across(X, WEST, EAST, wallTorch(Direction.WEST, true), repeater(Direction.WEST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void litStandingTorchDoesNotFeedComparatorSide() {
+        var result = across(X, WEST, EAST, standingTorch(true), comparator(Direction.NORTH));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void litWallTorchDoesNotFeedComparatorSide() {
+        var result = across(Z, NORTH, SOUTH, wallTorch(Direction.SOUTH, true), comparator(Direction.WEST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void litStandingTorchCannotLockRepeaterFromTheSide() {
+        var result = across(Z, NORTH, SOUTH, standingTorch(true), repeater(Direction.WEST));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void litWallTorchCannotLockRepeaterFromTheSide() {
+        var result = across(X, WEST, EAST, wallTorch(Direction.EAST, true), repeater(Direction.SOUTH));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void refusesStandingTorchOutputAtAnOccupiedTargetWithoutAReceiverPredicate() {
+        var result = across(X, WEST, EAST, standingTorch(false), Blocks.REDSTONE_LAMP.defaultBlockState());
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
     void refusesObserverOutputWithAnUnresolvedReceiver() {
         var index = index(Map.of(FIRST_STATE, observer(Direction.WEST))::get);
 
@@ -260,6 +363,15 @@ class VanillaDirectedSignalRuleTest {
 
     private static BlockState observer(Direction watched) {
         return Blocks.OBSERVER.defaultBlockState().setValue(ObserverBlock.FACING, watched);
+    }
+
+    private static BlockState standingTorch(boolean lit) {
+        return Blocks.REDSTONE_TORCH.defaultBlockState().setValue(RedstoneTorchBlock.LIT, lit);
+    }
+
+    private static BlockState wallTorch(Direction facing, boolean lit) {
+        return Blocks.REDSTONE_WALL_TORCH.defaultBlockState().setValue(RedstoneWallTorchBlock.FACING, facing)
+                .setValue(RedstoneTorchBlock.LIT, lit);
     }
 
     private static BlockState repeater(Direction rear) {
