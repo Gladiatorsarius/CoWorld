@@ -106,6 +106,30 @@ class AttachmentApiUseTest {
             "carrying the API's registry class is part of the identity too");
     }
 
+    @Test
+    void aDescriptorThatOnlyMentionsTheModuleIdIsStillRead() throws IOException {
+        // The id is a field, not a string anywhere in the file: a dependency list or a description naming the
+        // module does not make this jar that module.
+        var jar = jar("mentions.jar", nested("META-INF/jars/fabric-data-attachment-api-v1-9.9.9.jar",
+            classEntry("net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry.class", REGISTRY),
+            classEntry("example/Sneaky.class", REGISTRY + " create"),
+            descriptorJson("{\"id\": \"some-other-mod\", \"description\": \"fabric-data-attachment-api-v1\"}")));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar),
+            "the module id is the descriptor's id field, not a string anywhere in it");
+    }
+
+    @Test
+    void aDescriptorThatIsNotAModuleDescriptorIsStillRead() throws IOException {
+        var jar = jar("not-a-descriptor.jar", nested("META-INF/jars/fabric-data-attachment-api-v1-9.9.9.jar",
+            classEntry("net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry.class", REGISTRY),
+            classEntry("example/Sneaky.class", REGISTRY + " create"),
+            descriptorJson("fabric-data-attachment-api-v1")));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar),
+            "a descriptor that does not parse is somebody else's file, so it is read like any other");
+    }
+
     private static void assertEqualsVetoed(ModStateVerdict verdict, String message) {
         org.junit.jupiter.api.Assertions.assertEquals(ModStateVerdict.VETOED, verdict, message);
     }
@@ -151,7 +175,11 @@ class AttachmentApiUseTest {
     }
 
     private static Entry descriptor(String id) {
-        return new Entry("fabric.mod.json", ("{\"id\": \"" + id + "\"}").getBytes(StandardCharsets.UTF_8));
+        return descriptorJson("{\"id\": \"" + id + "\"}");
+    }
+
+    private static Entry descriptorJson(String json) {
+        return new Entry("fabric.mod.json", json.getBytes(StandardCharsets.UTF_8));
     }
 
     private Path jar(String name, Entry... entries) throws IOException {

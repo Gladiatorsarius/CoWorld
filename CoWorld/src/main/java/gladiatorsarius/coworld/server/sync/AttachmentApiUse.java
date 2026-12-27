@@ -1,5 +1,8 @@
 package gladiatorsarius.coworld.server.sync;
 
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -95,12 +98,35 @@ public final class AttachmentApiUse {
             }
             try (InputStream stream = zip.getInputStream(descriptor)) {
                 var json = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-                return json.contains("\"id\"") && json.contains(API_MODULE);
+                return API_MODULE.equals(moduleId(json));
             }
         } catch (IOException | RuntimeException unreadable) {
             return false;
         } finally {
             deleteQuietly(file);
+        }
+    }
+
+    /**
+     * The descriptor's own {@code id} field, or null when this is not a module descriptor at all.
+     *
+     * <p>The id is a field, not a string somewhere in the file: a descriptor that merely mentions the module id, in
+     * a description or a dependency list, is not that module. Anything unparsable is somebody else's file, so it is
+     * read like any other jar rather than exempted.
+     */
+    private static String moduleId(String json) {
+        try {
+            var element = JsonParser.parseString(json);
+            if (!element.isJsonObject()) {
+                return null;
+            }
+            var id = element.getAsJsonObject().get("id");
+            if (id == null || !id.isJsonPrimitive() || !id.getAsJsonPrimitive().isString()) {
+                return null;
+            }
+            return id.getAsString();
+        } catch (JsonParseException | IllegalStateException malformed) {
+            return null;
         }
     }
 
