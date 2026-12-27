@@ -55,7 +55,7 @@ public final class VanillaRuleRegistry {
         Objects.requireNonNull(tokens);
         VanillaObserverRule.StateResolver resolver = tokens::resolve;
         return new VanillaRuleRegistry(tokens, new VanillaPistonMoveRule(resolver), List.of(
-                new VanillaDirectedSignalRule(resolver),
+                new VanillaDirectedSignalRule(resolver, true),
                 new VanillaConductorRule(resolver),
                 new VanillaDustRule(),
                 new VanillaRepeaterComparatorRule(resolver),
