@@ -88,6 +88,7 @@ common/
 ├── simulation/                         # adapter.md native simulation observations
 │   └── NativeSchedulerEligibility.java # exact resident native scheduled-dispatch predicate (not pause authority)
 ├── sync/                               # sync.md shared snapshot and transfer behavior
+│   ├── CacheEvictionFlow.java          # delete an admitted whole cache directory and credit the counted bytes it confirmed
 │   ├── CacheEvictionGuard.java         # bind and recheck one oldest unpinned whole-cache candidate for a scoped operation
 │   ├── ChunkCatchUp.java               # installed single-chunk changed-version cursor
 │   ├── WorldManifest.java              # one world/player bootstrap revision: entries, absent roots, stored bytes
@@ -273,6 +274,7 @@ client/                                 # src/client
 
 ## Shared tests
 
+`CoWorld/src/test/java/gladiatorsarius/coworld/common/sync/CacheEvictionFlowTest.java` covers whole-directory eviction through the guard and the confirmed-byte credit, with temp cache directories.
 `CoWorld/src/test/java/gladiatorsarius/coworld/common/sync/CacheEvictionGuardTest.java` covers whole-cache admission with temp directories and fake operations, without deleting cache data.
 
 ## Notes

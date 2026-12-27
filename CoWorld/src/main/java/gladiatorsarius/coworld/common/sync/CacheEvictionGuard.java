@@ -153,6 +153,11 @@ final class CacheEvictionGuard {
 			this.owner = owner;
 		}
 
+		/** The identity this selection was ranked for; the admission still rechecks both names. */
+		SyncIdentity identity() {
+			return identity;
+		}
+
 		@Override
 		public void close() throws IOException {
 			synchronized (owner.uses) {
