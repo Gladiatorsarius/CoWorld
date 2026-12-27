@@ -28,6 +28,8 @@ import gladiatorsarius.coworld.client.subserver.ClientSubServerLane;
 import gladiatorsarius.coworld.client.subserver.ClientSubServerHost;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
+import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
+import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 
@@ -120,6 +122,16 @@ public final class ClientNetworkBridge {
 					syncBridge.cacheRoot(), childHeapMb);
 				host.onFailure(reason -> Minecraft.getInstance().execute(
 					() -> ClientPlayNetworking.send(new CoWorldPackets.SubServerFailed(reason))));
+				host.onCycle(frame -> {
+					CyclePackets.Cycle cycle;
+					try {
+						cycle = CycleRelay.payload(frame);
+					} catch (RuntimeException undecodable) {
+						CoWorldLog.debug("[deltasync] child cycle dropped reason={}", undecodable.getMessage());
+						return;
+					}
+					Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(cycle));
+				});
 				subServers = lane;
 			}
 			lane.start(manifest, modState);
