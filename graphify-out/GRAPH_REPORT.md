@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-27)
 
 ## Corpus Check
-- 349 files · ~215,393 words
+- 349 files · ~215,471 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `b46793eb`
+- Built from commit: `88407fa3`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -780,8 +780,8 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `.rootCompound` be split into smaller, more focused modules?**
   _Cohesion score 0.1361344537815126 - nodes in this community are weakly interconnected._
 - **Why does `TransferUnit` connect `net.minecraft.world.level.ChunkPos` to `.rootCompound`, `LedgerBackedArbitrationTest`, `net.minecraft.nbt.CompoundTag`, `Ownership`, `.bind`, `TopologyChangeDecisionTest`, `list`, `Assignment`, `Attempt`, `assertequals`, `HandBackTrackerTest`, `ObservedStopProjectionTest`, `AdapterManifestTest`, `ConsolidationCornerReservationCompositionTest`, `Classified`, `Snapshot adapter`, `CompletedCycles`, `ModStateVetoEvidenceTest`, `net.minecraft.resources.Identifier`, `SnapshotEnvelopeBatch`, `ConsolidationScopeProjectionTest`, `SourceHandoverFenceTest`, `SubServer`, `.view`, `Chunk`, `.vetoes`, `ConsolidationSourcePlannerTest`, `SnapshotEntityGraph`, `ChunkCatchUpSession`, `OwnershipLedger`, `SnapshotEntityGraphTest`?**
-  _High betweenness centrality (0.042) - this node is a cross-community bridge._
+  _High betweenness centrality (0.043) - this node is a cross-community bridge._
 - **Should `CoWorldCommon` be split into smaller, more focused modules?**
   _Cohesion score 0.14166666666666666 - nodes in this community are weakly interconnected._
 - **Why does ``subTickCount`` connect `Snapshot adapter` to `net.minecraft.world.level.ChunkPos`?**
-  _High betweenness centrality (0.027) - this node is a cross-community bridge._
+  _High betweenness centrality (0.028) - this node is a cross-community bridge._
