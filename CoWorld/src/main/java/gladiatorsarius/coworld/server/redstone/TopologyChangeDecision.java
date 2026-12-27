@@ -10,6 +10,8 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
+import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph.BorderProposal;
+import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph.Preview;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
@@ -19,7 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** Read-only classification of the resulting sets for one pending boundary replacement. */
+/** Read-only classification of the resulting sets for one pending boundary replacement or shared-corner edit. */
 public final class TopologyChangeDecision {
     private final Identifier dimension;
     private final String graphDimension;
@@ -60,11 +62,33 @@ public final class TopologyChangeDecision {
         return sample(boundary, first, second, completedRevisions, serverTick).result();
     }
 
+    /**
+     * Two orthogonal band proposals that edit the shared corner overlap of one chunk. The graph
+     * validates both proposals against its current revisions and recomputes the complete affected
+     * components; a caller-built preview is never accepted as authority. The same owner-thread,
+     * trusted completed-revision and current-tick preconditions as the single-border overload apply,
+     * as do its sample, revision and reservation checks. The caller must account for every affected
+     * boundary of the pending operation.
+     */
+    public Result classify(BorderProposal first, BorderProposal second, Map<Chunk, Revision> completedRevisions,
+                           long serverTick) {
+        return sample(first, second, completedRevisions, serverTick).result();
+    }
+
     // Share the verified view with the planner without exposing it in the public classifier API.
     Sample sample(Boundary boundary, Summary first, Summary second, Map<Chunk, Revision> completedRevisions,
                   long serverTick) {
         if (serverTick < 0) throw new IllegalArgumentException("negative server tick");
-        var preview = graph.preview(boundary, first, second);
+        return sample(graph.preview(boundary, first, second), completedRevisions, serverTick);
+    }
+
+    Sample sample(BorderProposal first, BorderProposal second, Map<Chunk, Revision> completedRevisions,
+                  long serverTick) {
+        if (serverTick < 0) throw new IllegalArgumentException("negative server tick");
+        return sample(graph.preview(first, second), completedRevisions, serverTick);
+    }
+
+    private Sample sample(Preview preview, Map<Chunk, Revision> completedRevisions, long serverTick) {
         if (preview.status() != Status.RESOLVED) {
             return refused(preview.status() == Status.STALE ? Outcome.STALE_SAMPLE : Outcome.UNRESOLVED_TOPOLOGY);
         }
