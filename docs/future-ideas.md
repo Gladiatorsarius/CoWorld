@@ -29,3 +29,53 @@ Costs and open points:
 
 The settled behavior for now stays as it is: a login above `max_ping` is declined and plays through
 the real server.
+
+## Direct client-to-client connection
+
+Status: idea only, kept as a later idea on 2026-12-27. It was dropped on 2026-11-22 with the old v2
+wording and is back as an idea, not as a plan.
+
+Today every input and result goes through the real server, which relays both directions and stores
+the accepted results ([delta-sync](delta-sync.md)). A direct connection would carry the same payloads
+between two players' clients, with the server still authoritative and still storing the changes, and
+the relay as the fallback whenever the direct path does not exist or fails. It would be opt-in per
+player.
+
+Costs and open points:
+
+- NAT traversal: most players sit behind NAT, so a direct path needs hole punching with a discovery
+  service, plus the relay for the pairs where that fails. A QUIC carrier with connection migration is
+  the realistic option, and building transport, congestion control, migration and fallback is the
+  bulk of the work.
+- Home IP exposure: a direct connection tells each peer the other's address, which the relay never
+  does. That is why it can only be opt-in, and a server that allows it has to say so.
+- Ordering and failure: inputs and results already carry sequences and are applied by the owner
+  ([delta-sync](delta-sync.md)). A direct path must keep the same order guarantees and fall back to
+  the relay mid-tick instead of dropping a result.
+- Small gain: it saves one hop of latency and the server's bandwidth for that traffic. The server
+  keeps storing, arbitrating and answering for the world either way.
+
+## Cheat detection
+
+Status: idea only, a later idea by decision on 2026-12-27. Cheat prevention was deferred on
+2026-11-21, and the model has carried none since.
+
+An owner's client publishes the results the server stores, so a modified client can publish blocks
+and entity state the world never had. Detection rests on a property the design already has: every
+chunk gets its own random generator keyed by dimension and chunk position ([adapter](adapter.md)), so
+a correct result is reproducible instead of arbitrary. The real server could re-simulate a sampled
+chunk from its stored state plus the ordered inputs that owner had, compare the canonical chunk hash
+it already computes, and revoke that client's ownership on a mismatch, optionally kicking it.
+Inventory, XP and container contents would stay validated by the real server inside client-owned
+chunks; that part is cheap and can come first.
+
+Costs and open points:
+
+- Re-simulation spends exactly the server CPU this mod exists to save, so it has to be sampled and
+  bounded, and the sample rate is a real tradeoff.
+- It needs the exact ordered inputs, RNG keys and scheduled-tick order the owner had. Handover
+  already captures that state, so the pieces exist.
+- A mismatch can also be a mod bug, so a failure must fail closed, keep its evidence and be
+  diagnosable before it kicks anyone.
+- Anti-cheat is adversarial and never finished. It is only worth it on servers that do not trust
+  their players.
