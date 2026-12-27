@@ -41,6 +41,11 @@ public final class BorderBandIndex {
             return Math.abs((long) x - other.x) + Math.abs((long) y - other.y)
                     + Math.abs((long) z - other.z) == 1;
         }
+
+        /** Whether the two cells belong to different chunks, so a dependency between them spans a boundary. */
+        boolean crossesChunk(Position other) {
+            return (x >> 4) != (other.x >> 4) || (z >> 4) != (other.z >> 4);
+        }
     }
 
     /** Canonical ordering is west-to-east or north-to-south. */
