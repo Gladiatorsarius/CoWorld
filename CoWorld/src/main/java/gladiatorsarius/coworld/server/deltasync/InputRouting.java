@@ -130,6 +130,35 @@ public final class InputRouting {
 	}
 
 	/**
+	 * Move one target to a new owner generation, on the exact snapshot watermark the caller installed.
+	 *
+	 * <p>The installed watermark is the only evidence of what the new owner starts from, so it must name this target
+	 * and the session that is handing it over, and the sequencer refuses one that does not cover every payload it has
+	 * already discarded or that reaches past what it ever assigned. That is what keeps a handover from dropping an
+	 * input or handing one over twice.
+	 *
+	 * @return false when this target was never sequenced, is not routed to the expected session and generation, the
+	 * 	next scope does not advance the generation, or the installed watermark is not this target's own
+	 */
+	public boolean commit(ChunkHashComparer.ChunkKey chunk, UUID expectedSession, long expectedGeneration,
+			UUID nextSession, long nextGeneration, InputPackets.Watermark installed) {
+		Objects.requireNonNull(chunk, "chunk");
+		Objects.requireNonNull(expectedSession, "expectedSession");
+		Objects.requireNonNull(nextSession, "nextSession");
+		Objects.requireNonNull(installed, "installed");
+		var sequencer = sequencers.get(chunk);
+		if (sequencer == null) return false;
+		InputPackets.Scope baseline = installed.scope();
+		if (!baseline.dimension().equals(chunk.dimension()) || baseline.x() != chunk.position().x()
+			|| baseline.z() != chunk.position().z()) return false;
+		if (!baseline.ownerSession().equals(expectedSession)) return false;
+		return sequencer.commit(scopeOf(chunk, expectedSession, expectedGeneration),
+			scopeOf(chunk, nextSession, nextGeneration),
+			new InputWatermark<>(scopeOf(chunk, baseline.ownerSession(), baseline.generation()),
+				installed.lastAppliedSequence()));
+	}
+
+	/**
 	 * The acknowledged floor per target, which is the map {@link BaselineInputFloors#project} takes as its
 	 * authoritative watermarks. A target with nothing acknowledged yet reports a floor of zero, which is a real floor.
 	 */
