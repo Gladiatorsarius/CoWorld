@@ -96,6 +96,35 @@ public final class ManifestBuilder {
 		return new ExecutionSnapshot(entries, artifact, total);
 	}
 
+	/**
+	 * One root's entries, hashed by the same path a session manifest uses, in canonical manifest order.
+	 * The dependency-rule registry derives its mod-set identity from these entries instead of a second
+	 * description of the same mod set, so the identity a summary carries is the identity the manifest of
+	 * that revision carries. A caller that needs the whole artifact still builds the full manifest.
+	 */
+	public List<ManifestEntry> entries(ExecutionRoot root) throws IOException, SyncFailure {
+		return entries(root, SyncPackets.SYNC_MANIFEST_LIMIT);
+	}
+
+	public List<ManifestEntry> entries(ExecutionRoot root, int entryBudget) throws IOException, SyncFailure {
+		List<ManifestEntry> entries = new ArrayList<>();
+		Map<String, String> aliases = new HashMap<>();
+		Map<Path, Stamp> stamps = new HashMap<>();
+		EntryBudget budget = new EntryBudget(entryBudget);
+		try {
+			collect(root.rootKind(), root.base(), List.of(),
+				(kind, path, length, hash) -> entries.add(new ManifestEntry(kind, path, length, hash)),
+				aliases, stamps, budget);
+		} catch (UnsupportedEntryException exception) {
+			throw SyncFailure.unsupported(exception.getMessage(), exception.getCause());
+		} catch (ChangedDuringBuildException exception) {
+			throw SyncFailure.revisionChanged(exception.getMessage());
+		}
+		entries.sort(ORDER);
+		verifyUnchanged(stamps);
+		return List.copyOf(entries);
+	}
+
 	public WorldManifest buildWorld(WorldRoots roots) throws IOException, SyncFailure {
 		return buildWorld(roots, SyncPackets.SYNC_MANIFEST_LIMIT);
 	}
