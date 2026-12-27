@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BorderBandCaptureDriverTest {
@@ -43,6 +44,56 @@ class BorderBandCaptureDriverTest {
             return refuse ? Optional.empty() : Optional.of(new Summary(request.dimension(), request.boundary(),
                     request.chunk(), request.revision(), request.rules(), MIN_Y, MIN_Y + HEIGHT, Map.of()));
         });
+    }
+
+    @Test
+    void reMarksARefusedBoundaryOnceWhenTheMissingSideBecomesResident() {
+        var resident = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var counts = new java.util.ArrayList<BorderBandCaptureDriver.Request>();
+        driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
+            (server, request, tokens) -> {
+                counts.add(request);
+                return refuse ? Optional.empty() : Optional.of(new Summary(request.dimension(), request.boundary(),
+                    request.chunk(), request.revision(), request.rules(), MIN_Y, MIN_Y + HEIGHT, Map.of()));
+            },
+            (server, dimension, chunk) -> resident.get() || chunk.equals(A));
+        refuse = true;
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+
+        driver.tick(null);
+        int afterRefusal = counts.size();
+        driver.tick(null);
+
+        assertEquals(afterRefusal, counts.size(), "no retry while the missing side is not resident");
+
+        resident.set(true);
+        refuse = false;
+        driver.tick(null);
+
+        assertTrue(counts.size() > afterRefusal, "the boundary is re-marked once the missing side is resident");
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, EAST));
+    }
+
+    @Test
+    void doesNotReMarkARefusedBoundaryWhoseSidesAreBothResident() {
+        refuse = true;
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+
+        driver.tick(null);
+        int afterRefusal = requests.size();
+        driver.tick(null);
+
+        assertEquals(afterRefusal, requests.size(), "a band the rules refuse is not retried by the driver");
+    }
+
+    @Test
+    void refusesABandThatIsNotTheLevels() {
+        assertTrue(BorderBandCaptureDriver.bandMatchesLevel(-64, 384, -64, 384));
+        assertFalse(BorderBandCaptureDriver.bandMatchesLevel(192, 16, -64, 384),
+            "the resident capture reads the level's column, so another band cannot be published");
+        assertFalse(BorderBandCaptureDriver.bandMatchesLevel(-64, 384, 0, 256));
     }
 
     @Test
