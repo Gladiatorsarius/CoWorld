@@ -122,6 +122,16 @@ public final class BorderTopology {
         return evaluate(store, summary.boundary());
     }
 
+    /**
+     * The chunk graph of one dimension, or null while this server tracks no chunk in it. The claim path needs the
+     * same graph the capture filled, so a claim is ranked against the topology the server actually holds instead
+     * of a second copy that could disagree with it.
+     */
+    public RedstoneSetGraph graph(String dimension) {
+        var store = dimensions.get(dimension);
+        return store == null ? null : store.graph;
+    }
+
     /** The accepted summary of one side of a boundary, or null when that side has none. */
     public Summary summary(String dimension, Boundary boundary, Chunk chunk) {
         var store = dimensions.get(dimension);
