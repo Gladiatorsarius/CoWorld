@@ -1,0 +1,169 @@
+package gladiatorsarius.coworld.server.deltasync;
+
+import gladiatorsarius.coworld.common.inputsync.InputScope;
+import gladiatorsarius.coworld.common.inputsync.InputSequencer;
+import gladiatorsarius.coworld.common.inputsync.InputWatermark;
+import gladiatorsarius.coworld.common.protocol.InputPackets;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import io.netty.buffer.Unpooled;
+import net.minecraft.network.FriendlyByteBuf;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * The real server's side of the input lane: assign the sequence, forward the action, and keep the floor the owner
+ * acknowledged.
+ *
+ * <p>docs/delta-sync.md fixes the shape. Each target chunk has one authoritative sequence history that outlives an
+ * owner generation; the same action retried keeps its ID and sequence; and the owner's acknowledgement is what the
+ * real server holds it to. {@link InputSequencer} holds that history per target, and this class keeps one sequencer
+ * per chunk, turns a submitted action into the {@link InputPackets.Delivery} to forward, and turns the returned
+ * {@link InputPackets.Watermark} back into the acknowledged floor {@link BaselineInputFloors} projects from.
+ *
+ * <p>Forwarding is scoped: an action for a chunk this class has no route to, or for an owner session and generation
+ * that is not the one that target is routed to, is not forwarded at all rather than sent to an owner that would
+ * refuse it. A retry of an already acknowledged action has nothing to forward, because the owner has applied it; a
+ * retry of a retained one is forwarded again with its original sequence.
+ *
+ * <p>Moving a target to a new owner generation is a handover decision - the sequencer's {@code commit} with the exact
+ * installed snapshot's watermark - and this class does not take it. Nothing here sends a packet, owns a connection,
+ * proves the owner applied what it acknowledged, or installs anything; the caller owns all of that, and nothing
+ * constructs one yet.
+ */
+public final class InputRouting {
+	/** What happened to one submitted action. */
+	public enum Forwarded {
+		/** A delivery is ready to send to this target's owner. */
+		SENT,
+		/** This target is not routed to that owner session and generation, so nothing was assigned. */
+		UNROUTED,
+		/** The owner already acknowledged this action, so there is nothing left to forward. */
+		ALREADY_APPLIED,
+		/** The target is paused for a handover: the action is retained and forwarded once routing resumes. */
+		HELD
+	}
+
+	/** One submitted action and, when it is to be forwarded, the message that carries it. */
+	public record Result(Forwarded forwarded, Optional<InputPackets.Delivery> delivery) {
+		public Result {
+			Objects.requireNonNull(forwarded, "forwarded");
+			Objects.requireNonNull(delivery, "delivery");
+			if ((forwarded == Forwarded.SENT) != delivery.isPresent()) {
+				throw new IllegalArgumentException("a delivery is present exactly when one is forwarded");
+			}
+		}
+	}
+
+	private final Map<ChunkHashComparer.ChunkKey, InputSequencer<ChunkHashComparer.ChunkKey,
+		InputPackets.BlockUpdate>> sequencers = new HashMap<>();
+
+	/**
+	 * Assign this action a sequence for its target and produce the delivery for that target's owner.
+	 *
+	 * @param chunk the target chunk, which is the sequencer's target
+	 * @param ownerSession the owner session the target is routed to
+	 * @param generation that owner's generation
+	 * @param cause the stable cause ID the source supplied; a retry keeps it
+	 */
+	public Result forward(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation, UUID cause,
+			InputPackets.BlockUpdate update) {
+		Objects.requireNonNull(chunk, "chunk");
+		Objects.requireNonNull(ownerSession, "ownerSession");
+		Objects.requireNonNull(cause, "cause");
+		Objects.requireNonNull(update, "update");
+		var scope = new InputScope<>(chunk, ownerSession, generation);
+		var sequencer = sequencers.get(chunk);
+		if (sequencer == null) {
+			sequencer = new InputSequencer<>(scope);
+			sequencers.put(chunk, sequencer);
+		}
+		boolean routed = sequencer.acknowledged().scope().equals(scope);
+		if (!routed) return new Result(Forwarded.UNROUTED, Optional.empty());
+		long sequence = sequencer.submit(cause, update);
+		var assigned = sequencer.delivery(scope, sequence);
+		if (assigned.isEmpty()) {
+			return new Result(sequence <= sequencer.acknowledged().lastAppliedSequence()
+				? Forwarded.ALREADY_APPLIED : Forwarded.HELD, Optional.empty());
+		}
+		var delivery = assigned.get();
+		return new Result(Forwarded.SENT, Optional.of(new InputPackets.Delivery(wireScope(delivery.scope()),
+			delivery.sequence(), delivery.cause(), encode(delivery.payload()))));
+	}
+
+	/**
+	 * Take one acknowledgement from an owner.
+	 *
+	 * @return false when the watermark names another target, a scope this target is not routed to, or a sequence the
+	 * 	sequencer never assigned, in which case nothing is acknowledged
+	 */
+	public boolean acknowledge(InputPackets.Watermark watermark) {
+		Objects.requireNonNull(watermark, "watermark");
+		InputPackets.Scope scope = watermark.scope();
+		var chunk = new ChunkHashComparer.ChunkKey(scope.dimension(),
+			new net.minecraft.world.level.ChunkPos(scope.x(), scope.z()));
+		var sequencer = sequencers.get(chunk);
+		if (sequencer == null) return false;
+		return sequencer.acknowledge(new InputWatermark<>(
+			new InputScope<>(chunk, scope.ownerSession(), scope.generation()),
+			watermark.lastAppliedSequence()));
+	}
+
+	/**
+	 * Hold this target's inputs for a handover. Actions submitted while paused keep their sequence and are forwarded
+	 * once routing resumes; the owner that ends up committed receives them.
+	 *
+	 * @return false when this target is not routed to that owner session and generation
+	 */
+	public boolean pause(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+		var sequencer = sequencers.get(Objects.requireNonNull(chunk, "chunk"));
+		return sequencer != null && sequencer.pause(scopeOf(chunk, ownerSession, generation));
+	}
+
+	/** Resume a paused target without reassigning it. */
+	public boolean resume(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+		var sequencer = sequencers.get(Objects.requireNonNull(chunk, "chunk"));
+		return sequencer != null && sequencer.resume(scopeOf(chunk, ownerSession, generation));
+	}
+
+	/**
+	 * The acknowledged floor per target, which is the map {@link BaselineInputFloors#project} takes as its
+	 * authoritative watermarks. A target with nothing acknowledged yet reports a floor of zero, which is a real floor.
+	 */
+	public Map<ChunkHashComparer.ChunkKey, InputWatermark<ChunkHashComparer.ChunkKey>> floors() {
+		var floors = new HashMap<ChunkHashComparer.ChunkKey, InputWatermark<ChunkHashComparer.ChunkKey>>();
+		for (var entry : sequencers.entrySet()) floors.put(entry.getKey(), entry.getValue().acknowledged());
+		return Map.copyOf(floors);
+	}
+
+	/** The scope one target is routed to, or empty when nothing has been submitted for it. */
+	public Optional<InputScope<ChunkHashComparer.ChunkKey>> route(ChunkHashComparer.ChunkKey chunk) {
+		var sequencer = sequencers.get(Objects.requireNonNull(chunk, "chunk"));
+		return sequencer == null ? Optional.empty() : Optional.of(sequencer.acknowledged().scope());
+	}
+
+	private static InputScope<ChunkHashComparer.ChunkKey> scopeOf(ChunkHashComparer.ChunkKey chunk, UUID ownerSession,
+			long generation) {
+		return new InputScope<>(chunk, Objects.requireNonNull(ownerSession, "ownerSession"), generation);
+	}
+
+	private static InputPackets.Scope wireScope(InputScope<ChunkHashComparer.ChunkKey> scope) {
+		return new InputPackets.Scope(scope.target().dimension(), scope.target().position().x(),
+			scope.target().position().z(), scope.ownerSession(), scope.generation());
+	}
+
+	private static byte[] encode(InputPackets.BlockUpdate update) {
+		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+		try {
+			InputPackets.BlockUpdate.CODEC.encode(buf, update);
+			byte[] bytes = new byte[buf.readableBytes()];
+			buf.readBytes(bytes);
+			return bytes;
+		} finally {
+			buf.release();
+		}
+	}
+}
