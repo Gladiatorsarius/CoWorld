@@ -69,6 +69,9 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[redstone]` | `band facts verified certified={}` | The startup canary verified the certified set against the running artifact. |
 | `CoWorldServer` | `[redstone]` | `band rules incomplete coverage={} missing={}` | The dependency rule registry does not cover every family this mod set needs, so every boundary of that dimension stays server-owned. |
 | `CoWorldServer` | `[redstone]` | `rule registry game={} mods={} rule_version={} coverage={} entries={} elapsed_us={}` | The server's one dependency-rule registry was built from the rule set and the execution manifest's mod-set identity, with the time the mods root took to hash. |
+| `CoWorldServer` | `[redstone]` | `bands captured count={} refused={} queued={} elapsed_us={}` | One tick's border capture pass, with the bands it captured, the ones it could not, and what is still queued. |
+| `CoWorldServer` | `[redstone]` | `band capture refused dimension={} boundary={} chunk={}` | A boundary side could not be read at the completed tail; nothing is published for it. |
+| `CoWorldServer` | `[redstone]` | `band evaluated dimension={} boundary={} status={}` | A boundary's status changed after a capture, with the dependency-rule verdict for it. |
 | `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
 | `CoWorldServer` | `[handover]` | `stop attempt={} tick={}` | Readiness was accepted, eligibility rechecked and the stop sent to the source. |
 | `CoWorldServer` | `[handover]` | `final marker attempt={} tick={}` | The source's exact stop was accepted and relayed to the destination. |
