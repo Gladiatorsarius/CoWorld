@@ -664,6 +664,58 @@ public final class OwnershipLedger {
 		return true;
 	}
 
+	/** One member a reclaim did or did not take back, with the generation it carries now. */
+	public record ReclaimedMember(Identifier dimension, ChunkPos position, long generation) {
+		public ReclaimedMember {
+			Objects.requireNonNull(dimension, "dimension");
+			Objects.requireNonNull(position, "position");
+		}
+	}
+
+	/**
+	 * What one reclaim took back from a vanished session, and what it left alone.
+	 *
+	 * <p>A {@code kept} member was not reclaimed: a live attempt still fences it, or its generation is already the
+	 * newest this ledger can represent. The caller retires the fence and asks again; a kept member never changes
+	 * owner here.
+	 */
+	public record Reclaimed(SubServer gone, List<ReclaimedMember> reclaimed, List<ReclaimedMember> kept) {
+		public Reclaimed {
+			Objects.requireNonNull(gone, "session");
+			reclaimed = List.copyOf(reclaimed);
+			kept = List.copyOf(kept);
+		}
+	}
+
+	/**
+	 * Returns every committed chunk of a vanished session to the real server, at a generation newer than the
+	 * session's own and keeping each chunk's frontier, so the real server resumes from the state it already
+	 * installed. This is the ownership half of failure recovery: it does not decide that a session is gone, and it
+	 * fabricates no abort acknowledgement.
+	 *
+	 * <p>Fail closed: a session that owns nothing reclaims nothing, and a member a live attempt still fences, or
+	 * one already at the newest generation this ledger can represent, is left with its owner and reported back.
+	 */
+	public Reclaimed reclaim(SubServer gone) {
+		Objects.requireNonNull(gone, "session");
+		var reclaimed = new ArrayList<ReclaimedMember>();
+		var kept = new ArrayList<ReclaimedMember>();
+		for (var entry : committed.entrySet()) {
+			var chunk = entry.getKey();
+			var current = entry.getValue();
+			if (!gone.equals(current.ownership().owner())) continue;
+			long generation = current.ownership().generation();
+			if (reserved.containsKey(chunk) || generation == Long.MAX_VALUE) {
+				kept.add(new ReclaimedMember(chunk.dimension(), chunk.position(), generation));
+				continue;
+			}
+			long next = generation + 1;
+			entry.setValue(new Committed(new Ownership(RealServer.INSTANCE, next), current.frontier()));
+			reclaimed.add(new ReclaimedMember(chunk.dimension(), chunk.position(), next));
+		}
+		return new Reclaimed(gone, reclaimed, kept);
+	}
+
 	/** Process on server ticks and dispatch every returned abort. Unsent expiry cannot authorize commit. */
 	public List<Abort> expire(long now) {
 		if (attempts.isEmpty()) return List.of();

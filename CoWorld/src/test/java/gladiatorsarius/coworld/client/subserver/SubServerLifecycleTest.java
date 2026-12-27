@@ -127,6 +127,48 @@ class SubServerLifecycleTest {
 	}
 
 	@Test
+	void aReportedFailureReachesTheFailureHandler() {
+		FakeChild child = FakeChild.announcing(1);
+		List<Integer> reported = new java.util.concurrent.CopyOnWriteArrayList<>();
+		SubServerLifecycle lifecycle = lifecycle(child, (port, token, timeout) -> SubServerTransport.over(
+			new ByteArrayInputStream(concat(SubServerTransport.acceptBytes(), failureFrame(2))),
+			new ByteArrayOutputStream(), token));
+		lifecycle.onFailure(reported::add);
+		lifecycle.planned();
+		launch(lifecycle);
+
+		awaitStage(lifecycle, SubServerLifecycle.Stage.FAILED);
+
+		assertEquals(List.of(2), reported, "the client has to hear the reason before the child is stopped");
+	}
+
+	@Test
+	void aFailureHandlerThatThrowsStillStopsTheChild() {
+		FakeChild child = FakeChild.announcing(1);
+		SubServerLifecycle lifecycle = lifecycle(child, (port, token, timeout) -> SubServerTransport.over(
+			new ByteArrayInputStream(concat(SubServerTransport.acceptBytes(), failureFrame(3))),
+			new ByteArrayOutputStream(), token));
+		lifecycle.onFailure(reason -> {
+			throw new IllegalStateException("no connection");
+		});
+		lifecycle.planned();
+		launch(lifecycle);
+
+		awaitStage(lifecycle, SubServerLifecycle.Stage.FAILED);
+		awaitChildStopped(child);
+	}
+
+	private static byte[] failureFrame(int reason) {
+		ByteArrayOutputStream framed = new ByteArrayOutputStream();
+		try {
+			SubServerLink.writeFrame(framed, SubServerLink.failureFrame(reason));
+		} catch (IOException exception) {
+			throw new AssertionError(exception);
+		}
+		return framed.toByteArray();
+	}
+
+	@Test
 	void failsWhenTheLinkClosesUnexpectedly() {
 		FakeChild child = FakeChild.announcing(1);
 		SubServerLifecycle lifecycle = lifecycle(child, (port, token, timeout) -> SubServerTransport.over(
