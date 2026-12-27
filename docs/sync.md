@@ -105,21 +105,48 @@ The classification is curated, in `CoWorld/src/main/resources/coworld-modstate.j
 ]}
 ```
 
-`sha256` pins one exact file: it is the SHA-256 of the file in `mods/`, so any update to that mod stops matching and the mod becomes unknown again. `file_prefix` matches by file name and exists only for this mod's own jar, whose hash changes with every build; nothing else may use it. `behaviors` maps a behavior name to one of the classifier's policies (`TRANSFERABLE_SIMULATION`, `AUTHORITATIVE_ORDERED_INPUTS_RESULTS`, `AUTHORITATIVE_PARTITION_TRANSFER`, `HOST_ONLY_SERVICE`), and an entry must declare at least one.
+`sha256` pins one exact file: it is the SHA-256 of the file in `mods/`, so any update to that mod stops matching and the mod becomes unknown again. `file_prefix` matches by file name and exists only for this mod's own jar, whose hash changes with every build; nothing else may use it. `behaviors` maps a behavior name to one of the classifier's policies (`TRANSFERABLE_SIMULATION`, `AUTHORITATIVE_ORDERED_INPUTS_RESULTS`, `AUTHORITATIVE_PARTITION_TRANSFER`, `HOST_ONLY_SERVICE`). An entry either declares at least one behavior or declares `"simulation_state": "none"`, which is how a library with no simulation behavior of its own is certified: it contributes no requirement and no policy, because there is nothing about it to carry. An entry that declares neither, or both, is refused.
 
 The rule is fail-closed: a file with no entry is unknown behavior, unknown behavior is declined, and a declined classification vetoes the child launch. So a server can only launch a child once every file in its `mods/` root has an entry, including this mod's own jar. The shipped table carries that one entry, so a server whose `mods/` root holds only this mod can launch a child, and any other file in that root vetoes it.
 
-The table ships with one entry, this mod's own jar, and nothing else:
+The table ships with two entries: this mod's own jar, and one Fabric API build.
 
 ```json
-{"mods": [{"file_prefix": "coworld-", "behaviors": {"chunk-simulation": "TRANSFERABLE_SIMULATION", "loopback-link": "HOST_ONLY_SERVICE"}}]}
+{"mods": [
+  {"file_prefix": "coworld-", "behaviors": {"chunk-simulation": "TRANSFERABLE_SIMULATION", "loopback-link": "HOST_ONLY_SERVICE"}},
+  {"sha256": "ec6c9dbd884d68ae071fdc96cbdd91f2a5256bf3085a3b457e475827b31cad19", "simulation_state": "none"}
+]}
 ```
 
-How that entry was checked: `chunk-simulation` is the chunk simulation this mod offloads, and a child runs the same mod in the sub-server role, so it stays transferable simulation. `loopback-link` is the child's own link listener, which is a `ServerSocket` bound to an ephemeral port on the loopback address in `SubServerAgent`, and the server entry point returns into the sub-server role before it builds any session, sync or ownership state, so nothing world-global is duplicated by a child. No third-party mod is certified yet, including Fabric API: certifying it needs a per-module reading of the modules that hold or mutate simulation state (at minimum the data-attachment, item, content-registry, entity-event and block modules) and a test that the snapshot's `mod_data` root actually carries what those modules attach across a handover, which is a test rather than a reading. Until then a server running Fabric API in `mods/` cannot launch a child, and that is the table working as intended rather than a bug.
+How that entry was checked: `chunk-simulation` is the chunk simulation this mod offloads, and a child runs the same mod in the sub-server role, so it stays transferable simulation. `loopback-link` is the child's own link listener, which is a `ServerSocket` bound to an ephemeral port on the loopback address in `SubServerAgent`, and the server entry point returns into the sub-server role before it builds any session, sync or ownership state, so nothing world-global is duplicated by a child. 
 
 To add an entry: read the mod, write down the behaviors it has and the policy each one needs, take the file's SHA-256, and add one object to the array. Do not add an entry for a mod nobody has read: the entry is a claim that offloading that mod's behavior is safe, and a wrong entry permits something nobody checked. A malformed table (unknown policy, an entry with no behaviors, both pin kinds, a duplicate pin) is refused at startup rather than guessed at, and a server whose table or mods root cannot be read reports no evidence, which also vetoes the launch.
 
 A mod that uses Fabric's data attachment API is never certifiable, whatever the table says: the V1 snapshot cannot carry an attachment and Fabric's API cannot enumerate a target's attachments, so offloading such a mod's chunks would lose them silently. `AttachmentApiUse` reads every class in the mod file at any package depth, and every nested jar except the attachment API's own module - and that exception is decided by what the nested jar is, not what it is called: its own module descriptor's `id` field must be that module and it must carry the API's registry class, so a jar with a matching file name and no descriptor is read like any other - and declines the mod when any of them references the attachment registry, the target interface or the type interface. Any use counts, not only registering a type, because a mod can attach a value to a type another mod declared. Two ways to use the API still escape the check - a shaded copy under another package, and reflective access - so it guards ordinary use rather than proving its absence. The check is conservative on purpose: a false positive costs an offload, a false negative loses state.
+
+One third-party file is certified, the Fabric API bundle, and only as a library with no simulation state of its own: the entry above pins one build by its SHA-256 and says `"simulation_state": "none"`. The pin is `0.167.0+26.3`, the version this mod compiles against (`fabric_api_version` in `CoWorld/gradle.properties`), and the hash is the hash of the jar that version resolves to: `ec6c9dbd884d68ae071fdc96cbdd91f2a5256bf3085a3b457e475827b31cad19`. Any other Fabric API jar is unknown and declines the launch until it is read the same way.
+
+**This is a static reading of that exact jar, not an end-to-end test.** Nothing here plays a chunk across a boundary with Fabric API loaded; the claim is about what the classes in that build do. It also does not cover a server-side attachment registered by some other mod: that mod is refused by the attachment rule above, before the table is consulted.
+
+How the build was read, module by module. The bundle has no top-level classes of its own; it is 45 nested module jars, and every class in every one was scanned for references to chunk classes (`LevelChunk`, `ChunkSection`, `ChunkAccess`, `ChunkMap`, `SerializableChunkData`, `ChunkPos`, and the `net/minecraft/world/level/chunk/` package) and to the attachment registry. Only `data-attachment-api-v1` references the attachment API, and it registers no type of its own, so the attachment rule does not veto the bundle.
+
+Thirty-five modules reference no chunk class at all: the registry, tag, recipe, loot, resource-loader, serialization, data-generation and command surfaces; the event and inventory plumbing; the permission, message, game-rule, advancement, creative-tab, debug and mod-protocol APIs; the base, lookup, object-builder and widener plumbing; and the client rendering, input, screen and model modules.
+
+Ten reference chunk classes. Eight of them are server-relevant and were read one by one:
+
+| Module | What it does with a chunk | State a handover could lose |
+| --- | --- | --- |
+| `biome-api-v1` | applies biome modifications while a chunk is generated, through a selection context | none: it runs at generation on the server that generates, and a modified biome is in the chunk's saved data |
+| `block-api-v1` | `LevelChunkSectionMixin` and `ChunkSectionBlockStateCounterMixin` on the air check, plus a block-entity ticker hook | none: the mixins hold no fields and change no stored state |
+| `block-getter-api-v2` | chunk lookups, client code only | none on a server |
+| `networking-api-v1` | a chunk-map accessor mixin so a packet can name a chunk by position | none: it reads the map, it does not keep state in it |
+| `registry-sync-v0` | a log helper on chunk serialization, `SerializableChunkDataMixin`, and a dynamic-registry sync at join | none: the mixin logs, the sync copies registry entries |
+| `lifecycle-events-v1` | `LoadedChunksCache` keeps the set of loaded chunks for `CHUNK_LOAD`/`CHUNK_UNLOAD` | none: the set is rebuilt from the chunks that actually load, so a child that loads a chunk reports it |
+| `data-attachment-api-v1` | the attachment mechanism itself: registry, target interface, per-target map, `ChunkAccessMixin` and `ChunkHolderMixin` | none in this build, because no module registers a type and the map is empty |
+| `renderer-api-v1` | chunk model and buffer building, client code only | none on a server |
+
+The remaining two, `renderer-indigo` and `rendering-v1`, are the client rendering modules already listed above: they reference chunk classes to build models and render, and neither runs on a dedicated server.
+
 
 This classification does not narrow the complete `mods/`, `config/`, `versions/` or `libraries/` folder-copy scope, and does not sanitize their contents. Files in those roots still transfer even if the corresponding behavior remains server-owned. World-level audit/history databases are not required chunk state and do not join the background chunk stream merely because they sit under the world save. A supported local singleplayer copy may lack these real-server services; it is not proof that the whole server installation was reproduced.
 

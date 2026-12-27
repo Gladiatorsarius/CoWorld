@@ -74,6 +74,31 @@ class ModStateTableTest {
     }
 
     @Test
+    void aLibraryEntryDeclaresNoSimulationStateAndIsSkipped() {
+        var table = ModStateTable.parse("""
+            {"mods": [{"sha256": "%s", "simulation_state": "none"}]}
+            """.formatted(DIGEST));
+
+        assertEquals(ModStateVerdict.COMPATIBLE,
+            TableModStateEvidence.of(table, List.of(mod("library.jar", DIGEST))).verdict(SESSION),
+            "a file with no simulation behavior has nothing to carry and nothing to veto");
+        assertEquals(ModStateVerdict.VETOED,
+            TableModStateEvidence.of(table, List.of(mod("library.jar", DIGEST), mod("unknown.jar", OTHER)))
+                .verdict(SESSION),
+            "a library entry does not make another file known");
+    }
+
+    @Test
+    void anEntryCannotDeclareBehaviorsAndNoSimulationStateAtOnce() {
+        assertThrows(IllegalArgumentException.class, () -> ModStateTable.parse("""
+            {"mods": [{"sha256": "%s", "simulation_state": "none", "behaviors": {"x": "HOST_ONLY_SERVICE"}}]}
+            """.formatted(DIGEST)));
+        assertThrows(IllegalArgumentException.class, () -> ModStateTable.parse("""
+            {"mods": [{"sha256": "%s", "simulation_state": "some"}]}
+            """.formatted(DIGEST)));
+    }
+
+    @Test
     void aMalformedTableIsRefusedRatherThanGuessed() {
         assertThrows(IllegalArgumentException.class, () -> ModStateTable.parse("{\"mods\": [{\"sha256\": \"%s\"}]}".formatted(DIGEST)));
         assertThrows(IllegalArgumentException.class, () -> ModStateTable.parse("""
