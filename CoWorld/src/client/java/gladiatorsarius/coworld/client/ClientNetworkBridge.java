@@ -70,6 +70,8 @@ public final class ClientNetworkBridge {
 		distanceUpdates.hello(settings.simulationDistance());
 		syncBridge.sendHello(listener, new HelloSender(CoWorldDefaults.releaseVersion(),
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION).build(settings, cached));
+	}
+
 	/** The loopback link to this client's child, installed by the lane that launches it. */
 	public void childLink(SubServerHandoverRelay.Link link) {
 		this.childLink = link;
