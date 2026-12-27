@@ -1,0 +1,119 @@
+package gladiatorsarius.coworld.gametest;
+
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
+import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
+import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
+
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * The child's snapshot install against a real chunk.
+ *
+ * <p>A unit test cannot reach this: the capture reads a live level at a completed tail, and the random adapter
+ * resolves native fields at runtime. Both cases run their work inside the end-of-tick event, because that is the
+ * only place the install accepts - the level must not be handling a tick.
+ */
+public final class SnapshotInstallGameTest {
+	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final long GENERATION = 3;
+
+	@GameTest
+	public void anExactSnapshotInstallsAtTheTickEnd(GameTestHelper helper) {
+		var position = helper.absolutePos(new BlockPos(0, 1, 0));
+		var chunk = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
+		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			var level = helper.getLevel();
+			var bytes = capture(level, chunk);
+			result.set(SubServerSnapshotInstall.install(level, owning(chunk), snapshot(level, chunk, bytes),
+				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of()));
+		});
+
+		helper.runAfterDelay(4, () -> {
+			var install = result.get();
+			helper.assertTrue(install != null, "the install never ran");
+			helper.assertTrue(install.installed(), "the install refused: " + install.outcome());
+			helper.assertTrue(chunk.equals(install.anchor().position()), "the anchor names the chunk it installed into");
+			helper.succeed();
+		});
+	}
+
+	@GameTest
+	public void oneDifferingSlotIsRestoredFromTheSnapshot(GameTestHelper helper) {
+		var position = helper.absolutePos(new BlockPos(1, 1, 1));
+		var chunk = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
+		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var placed = new AtomicReference<BlockPos>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			var level = helper.getLevel();
+			var bytes = capture(level, chunk);
+			var slot = position.above();
+			level.setBlockAndUpdate(slot, Blocks.GOLD_BLOCK.defaultBlockState());
+			placed.set(slot);
+			result.set(SubServerSnapshotInstall.install(level, owning(chunk), snapshot(level, chunk, bytes),
+				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of()));
+		});
+
+		helper.runAfterDelay(4, () -> {
+			var install = result.get();
+			helper.assertTrue(install != null, "the install never ran");
+			helper.assertTrue(install.installed(), "the install refused: " + install.outcome());
+			helper.assertFalse(helper.getLevel().getBlockState(placed.get()).is(Blocks.GOLD_BLOCK),
+				"the one differing slot went back to the snapshot's state");
+			helper.succeed();
+		});
+	}
+
+	private static byte[] capture(ServerLevel level, ChunkPos position) {
+		var partitions = new RngCapture.Partitions();
+		var random = new LegacyRandomSource(42);
+		partitions.install(position, new RngCapture.PartitionState(
+			RngCapture.capture(random).orElseThrow(), 0));
+		LevelChunk chunk = level.getChunk(position.x(), position.z());
+		return ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(), partitions);
+	}
+
+	private static Snapshot snapshot(ServerLevel level, ChunkPos position, byte[] bytes) {
+		return new Snapshot(new UUID(0L, 0xAA), level.dimension().identifier(), position.x(), position.z(),
+			level.getGameTime(), 1, GENERATION, bytes);
+	}
+
+	private static SubServerOwnership owning(ChunkPos position) {
+		var session = new UUID(0L, 0xAA);
+		var ownership = new SubServerOwnership(new SubServerOwnership.Tickets() {
+			@Override
+			public void retain(TransferUnit unit) {
+			}
+
+			@Override
+			public void release(TransferUnit unit) {
+			}
+		});
+		ownership.session(session);
+		var unit = new TransferUnit(net.minecraft.resources.Identifier.withDefaultNamespace("overworld"),
+			Set.of(position));
+		ownership.stopped(1, unit);
+		ownership.committed(1, new OwnerRef(session), GENERATION);
+		return ownership;
+	}
+}
