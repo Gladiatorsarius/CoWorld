@@ -1,0 +1,171 @@
+package gladiatorsarius.coworld.server.redstone;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
+import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
+import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
+import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
+import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
+
+/**
+ * The server's border topology as metadata: one index and one chunk graph per dimension, the revision each
+ * tracked chunk is at, and the last accepted completed-state summary of each side of each boundary.
+ *
+ * <p>Ownership is not granted here. A boundary's status is a preview of whether its two bands could be read
+ * consistently under the registry's rules, and an accepted summary is evidence, never permission.
+ *
+ * <p>Every chunk is tracked at a fresh revision when it starts being observed, so a summary captured before
+ * a reload cannot be accepted afterwards: its revision no longer matches. A summary from an untracked chunk
+ * is dropped rather than evaluated, because a band of a chunk this server does not hold cannot be proven
+ * current. A boundary is evaluated only once both of its sides have a current summary.
+ *
+ * <p>One instance is confined to the server thread that captures and evaluates bands.
+ */
+public final class BorderTopology {
+    private final DependencyRuleRegistry registry;
+    private final Map<String, DimensionStore> dimensions = new HashMap<>();
+
+    public BorderTopology(DependencyRuleRegistry registry) {
+        this.registry = Objects.requireNonNull(registry);
+    }
+
+    /** One band summary's place in the store: one side of one boundary. */
+    private record Band(Boundary boundary, Chunk chunk) {
+        private Band {
+            Objects.requireNonNull(boundary);
+            Objects.requireNonNull(chunk);
+        }
+    }
+
+    private static final class DimensionStore {
+        private final BorderBandIndex index;
+        private final RedstoneSetGraph graph;
+        private final int minY;
+        private final int height;
+        private final Map<Chunk, Revision> revisions = new HashMap<>();
+        private final Map<Band, Summary> accepted = new HashMap<>();
+        private final Map<Boundary, Status> statuses = new HashMap<>();
+        private long version;
+
+        private DimensionStore(String dimension, int minY, int height, DependencyRuleRegistry registry) {
+            this.index = new BorderBandIndex(dimension, minY, minY + height, registry);
+            this.graph = new RedstoneSetGraph(index);
+            this.minY = minY;
+            this.height = height;
+        }
+    }
+
+    /**
+     * Starts tracking a chunk at a fresh revision, or answers the revision it is already at. {@code height}
+     * is the dimension's build height, as the index needs it; a later call for the same dimension must agree.
+     */
+    public Revision observe(String dimension, int minY, int height, Chunk chunk) {
+        var store = store(dimension, minY, height);
+        var tracked = store.revisions.get(chunk);
+        if (tracked != null) {
+            return tracked;
+        }
+        var revision = new Revision(0, ++store.version);
+        store.revisions.put(chunk, revision);
+        store.graph.observe(chunk, revision);
+        return revision;
+    }
+
+    /** Stops tracking a chunk and drops its summaries, so a boundary it was part of refuses again. */
+    public void retire(String dimension, Chunk chunk) {
+        var store = dimensions.get(dimension);
+        if (store == null || store.revisions.remove(chunk) == null) {
+            return;
+        }
+        store.graph.retire(chunk);
+        for (var boundary : Boundary.around(chunk)) {
+            store.accepted.remove(new Band(boundary, chunk));
+            store.statuses.remove(boundary);
+        }
+    }
+
+    /** The revision a tracked chunk is at, or null when this server does not track it. */
+    public Revision revision(String dimension, Chunk chunk) {
+        var store = dimensions.get(dimension);
+        return store == null ? null : store.revisions.get(chunk);
+    }
+
+    /**
+     * Accepts one side's completed summary and evaluates its boundary once both sides are current. A summary
+     * of an untracked chunk is {@code MISSING} and a summary of an older revision is {@code STALE}; neither is
+     * stored, so a stale band can never stand beside a current one.
+     */
+    public Status accept(Summary summary) {
+        Objects.requireNonNull(summary);
+        var store = dimensions.get(summary.dimension());
+        if (store == null) {
+            return Status.MISSING;
+        }
+        var tracked = store.revisions.get(summary.chunk());
+        if (tracked == null) {
+            return Status.MISSING;
+        }
+        if (!tracked.equals(summary.revision())) {
+            return Status.STALE;
+        }
+        store.accepted.put(new Band(summary.boundary(), summary.chunk()), summary);
+        return evaluate(store, summary.boundary());
+    }
+
+    /** The last evaluated status of a boundary, or {@code MISSING} when one of its sides is not held. */
+    public Status status(String dimension, Boundary boundary) {
+        var store = dimensions.get(dimension);
+        if (store == null) {
+            return Status.MISSING;
+        }
+        var status = store.statuses.get(boundary);
+        return status == null ? Status.MISSING : status;
+    }
+
+    /** The boundaries of one dimension whose two chunks are both tracked, in chunk order. */
+    public List<Boundary> tracked(String dimension) {
+        var store = dimensions.get(dimension);
+        if (store == null) {
+            return List.of();
+        }
+        var boundaries = new ArrayList<Boundary>();
+        for (var chunk : store.revisions.keySet()) {
+            for (var boundary : Boundary.around(chunk)) {
+                if (store.revisions.containsKey(boundary.first()) && store.revisions.containsKey(boundary.second())
+                        && !boundaries.contains(boundary)) {
+                    boundaries.add(boundary);
+                }
+            }
+        }
+        return List.copyOf(boundaries);
+    }
+
+    private Status evaluate(DimensionStore store, Boundary boundary) {
+        var first = store.accepted.get(new Band(boundary, boundary.first()));
+        var second = store.accepted.get(new Band(boundary, boundary.second()));
+        var status = first == null || second == null
+                ? Status.MISSING
+                : store.graph.update(boundary, first, second).status();
+        store.statuses.put(boundary, status);
+        return status;
+    }
+
+    private DimensionStore store(String dimension, int minY, int height) {
+        Objects.requireNonNull(dimension);
+        var store = dimensions.get(dimension);
+        if (store == null) {
+            store = new DimensionStore(dimension, minY, height, registry);
+            dimensions.put(dimension, store);
+            return store;
+        }
+        if (store.minY != minY || store.height != height) {
+            throw new IllegalArgumentException("Dimension build height changed while tracked");
+        }
+        return store;
+    }
+}
