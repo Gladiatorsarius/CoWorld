@@ -1,0 +1,139 @@
+package gladiatorsarius.coworld.client.subserver;
+
+import java.io.IOException;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+/**
+ * The client's one child sub-server: it starts the child for an accepted handshake, keeps the lifecycle, and
+ * gives the handover lane a link to write into.
+ *
+ * <p>Nothing else on the client may start a child. A client owns at most one, so a second start while one runs
+ * is refused rather than replacing it: replacing would strand the running child's ownership, and the real server
+ * has already been told which session it handed to.
+ *
+ * <p>The host owns the child's whole life: start, tick, handover commit, hand-back and close. The handover lane
+ * only ever holds {@link #send}, which answers "no child" while none runs, so a message that arrives before the
+ * child exists is dropped by the relay instead of being replayed later against a transfer the server may have
+ * aborted.
+ *
+ * <p>Client thread only, like the lifecycle it wraps.
+ */
+public final class ClientSubServerHost implements AutoCloseable {
+	/** Builds the process for one plan. Production passes the real launcher; tests pass a fake child. */
+	@FunctionalInterface
+	public interface ProcessFactory {
+		SubServerProcess create(SubServerRuntime.Plan plan);
+	}
+
+	private final ProcessFactory processes;
+	private final SubServerLifecycle.LinkFactory links;
+	private final SubServerProcess.Log log;
+	private final long connectTimeoutMillis;
+	private final AtomicReference<SubServerLifecycle> current = new AtomicReference<>();
+	private volatile Consumer<byte[]> frameHandler = frame -> {
+	};
+
+	public ClientSubServerHost(ProcessFactory processes, SubServerLifecycle.LinkFactory links,
+							   SubServerProcess.Log log, long connectTimeoutMillis) {
+		this.processes = Objects.requireNonNull(processes, "processes");
+		this.links = Objects.requireNonNull(links, "links");
+		this.log = Objects.requireNonNull(log, "log");
+		if (connectTimeoutMillis <= 0) {
+			throw new IllegalArgumentException("invalid link timeout");
+		}
+		this.connectTimeoutMillis = connectTimeoutMillis;
+	}
+
+	/**
+	 * Starts the child for this plan and opens its link. The plan carries the token and the revision retention,
+	 * so the child starts from exactly the revision the handshake admitted.
+	 *
+	 * @return false when a child is already running, so the caller keeps the one it has
+	 */
+	public boolean start(SubServerRuntime.Plan plan) throws IOException {
+		Objects.requireNonNull(plan, "plan");
+		if (running()) {
+			return false;
+		}
+		SubServerLifecycle lifecycle = new SubServerLifecycle(processes.create(plan), links,
+			new SubServerTpsMeter(1), log, connectTimeoutMillis);
+		lifecycle.onFrame(frame -> frameHandler.accept(frame));
+		current.set(lifecycle);
+		lifecycle.planned();
+		try {
+			lifecycle.launch(plan.token(), plan.retention());
+		} catch (IOException | RuntimeException exception) {
+			current.compareAndSet(lifecycle, null);
+			lifecycle.close();
+			throw exception;
+		}
+		return true;
+	}
+
+	/** Whether a child is running and has not failed or closed. */
+	public boolean running() {
+		SubServerLifecycle lifecycle = current.get();
+		return lifecycle != null && lifecycle.stage() != SubServerLifecycle.Stage.FAILED
+			&& lifecycle.stage() != SubServerLifecycle.Stage.CLOSED;
+	}
+
+	/** Writes one handover frame to the child, or refuses when no child link exists. */
+	public void send(byte[] frame) throws IOException {
+		SubServerLifecycle lifecycle = current.get();
+		if (lifecycle == null) {
+			throw new IOException("no child");
+		}
+		lifecycle.send(frame);
+	}
+
+	/** Frames the child sends that are not a reported failure, on the link's reader thread. */
+	public void onFrame(Consumer<byte[]> handler) {
+		this.frameHandler = Objects.requireNonNull(handler, "handler");
+	}
+
+	/** Measures one tick of the child's reported TPS, while it is active. */
+	public Optional<SubServerTpsMeter.Sample> tick(long nowNanos) {
+		SubServerLifecycle lifecycle = current.get();
+		return lifecycle == null ? Optional.empty() : lifecycle.tick(nowNanos);
+	}
+
+	/** The handover committed, so the child now simulates the unit it was handed. */
+	public void handoverCommitted() {
+		SubServerLifecycle lifecycle = current.get();
+		if (lifecycle != null) {
+			lifecycle.handoverCommitted();
+		}
+	}
+
+	/** Hands the unit back: the child stops and the client keeps running. */
+	public void handBack() {
+		SubServerLifecycle lifecycle = current.get();
+		if (lifecycle != null) {
+			lifecycle.handBack();
+		}
+	}
+
+	/** The child failed: it stops, and the client keeps running without one. */
+	public void fail(String reason) {
+		SubServerLifecycle lifecycle = current.get();
+		if (lifecycle != null) {
+			lifecycle.fail(reason);
+		}
+	}
+
+	public Optional<SubServerLifecycle.Stage> stage() {
+		SubServerLifecycle lifecycle = current.get();
+		return lifecycle == null ? Optional.empty() : Optional.of(lifecycle.stage());
+	}
+
+	@Override
+	public void close() {
+		SubServerLifecycle lifecycle = current.getAndSet(null);
+		if (lifecycle != null) {
+			lifecycle.close();
+		}
+	}
+}
