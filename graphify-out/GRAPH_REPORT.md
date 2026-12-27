@@ -1,17 +1,17 @@
 # Graph Report - CoWorld  (2026-12-27)
 
 ## Corpus Check
-- 497 files · ~319,703 words
+- 497 files · ~319,767 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
 ## Summary
-- 8630 nodes · 33265 edges · 418 communities (174 shown, 244 thin omitted)
+- 8630 nodes · 33267 edges · 418 communities (174 shown, 244 thin omitted)
 - Extraction: 90% EXTRACTED · 10% INFERRED · 0% AMBIGUOUS · INFERRED: 3175 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `f85802d4`
+- Built from commit: `7a651c46`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -208,7 +208,6 @@
 - Reason
 - ChunkSectionRestoreTest
 - SourceHandoverFenceTest
-- GoalCoverage.java
 - .reason
 - CacheEvictionOrder
 - .read
@@ -305,8 +304,8 @@ Cohesion: 0.06
 Nodes (10): ChunkSnapshotCapture, RngCapture, Partition, Partitions, PartitionState, PositionRandom, State, RngCaptureTest (+2 more)
 
 ### Community 3 - "SyncIdentity"
-Cohesion: 0.04
-Nodes (11): CoWorldLog, SubServerLauncher, CoWorldDefaults, CacheDeclaration, ProtocolVersion, Hello, SyncAdmission, SyncFailure (+3 more)
+Cohesion: 0.03
+Nodes (13): CoWorldLog, SubServerLauncher, CoWorldDefaults, CoWorldLog, CacheDeclaration, ProtocolVersion, Hello, SyncAdmission (+5 more)
 
 ### Community 4 - "net.minecraft.network.protocol.common.custom.CustomPacketPayload"
 Cohesion: 0.06
