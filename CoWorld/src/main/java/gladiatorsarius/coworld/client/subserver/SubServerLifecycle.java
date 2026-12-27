@@ -168,6 +168,18 @@ public final class SubServerLifecycle implements AutoCloseable {
 	}
 
 	/**
+	 * Writes one frame to the child over the loopback link. Refuses before the link exists and after it is gone,
+	 * so a caller cannot write into a child that is not there.
+	 */
+	public void send(byte[] frame) throws IOException {
+		SubServerTransport current = link;
+		if (current == null) {
+			throw new IOException("no child link");
+		}
+		current.send(frame);
+	}
+
+	/**
 	 * Hands every frame that is not a reported failure to {@code handler}, on the reader thread. The handover
 	 * lane sets this so the child's messages reach the real server; until it does, frames are only logged.
 	 */
