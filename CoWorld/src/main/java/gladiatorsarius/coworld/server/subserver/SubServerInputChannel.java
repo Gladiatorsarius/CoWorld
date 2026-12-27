@@ -1,0 +1,137 @@
+package gladiatorsarius.coworld.server.subserver;
+
+import gladiatorsarius.coworld.common.protocol.InputPackets;
+import gladiatorsarius.coworld.common.protocol.InputRelay;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * The child's input lane for every chunk it owns: a link frame in, the owning lane's answer, and one watermark frame
+ * per lane that applied something at a completed tick.
+ *
+ * <p>This is the join between the loopback link and {@link SubServerInputLane}, and it owns exactly two decisions. The
+ * first is which lane a delivery belongs to: the lane is created on demand through {@link Lanes}, which is the child's
+ * own ownership and world edit, so a delivery for a chunk this child does not own at that session and generation gets
+ * no lane and is refused rather than creating one. The second is when a lane applies: only when the caller says a tick
+ * completed, which keeps application at the boundary the docs require.
+ *
+ * <p>A lane, once created for a chunk, answers for that chunk: a later frame for the same chunk at another session
+ * or generation reaches the existing lane and is refused as the wrong scope rather than replacing it, because a
+ * second lane would be a second history the real server never sequenced.
+ *
+ * <p>Nothing here reads the link, owns a thread, decides that a tick completed or proves that the applied inputs match
+ * the world. A frame that is not a delivery is refused before it reaches a lane, and a lane that has retired stays
+ * retired: a later delivery for the same chunk reports that rather than starting a fresh history the real server does
+ * not know about.
+ *
+ * <p>Server thread only. No production caller constructs one yet.
+ */
+public final class SubServerInputChannel {
+	/** How the child answers one delivery frame. */
+	public enum Routed {
+		/** The owning lane holds the action now. */
+		ACCEPTED,
+		/** The owning lane already holds or applied this exact action. */
+		DUPLICATE,
+		/** The sequence or cause contradicts what the lane knows. */
+		CONFLICT,
+		/** The frame's scope is not the lane's, which the lane refuses without applying. */
+		WRONG_SCOPE,
+		/** The action bytes are not one block update. */
+		MALFORMED,
+		/** The lane for this chunk is retired. */
+		RETIRED,
+		/** No lane exists for this chunk at that owner session and generation. */
+		UNOWNED,
+		/** The frame is not an input delivery. */
+		NOT_A_DELIVERY
+	}
+
+	/** The child's own ownership and world edit, asked for one chunk's lane. */
+	public interface Lanes {
+		/**
+		 * The lane for one chunk at the owner session and generation a delivery names, or empty when this child does
+		 * not own that chunk at that generation.
+		 */
+		Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, java.util.UUID ownerSession,
+			long generation);
+	}
+
+	private final Lanes lanes;
+	private final Map<ChunkHashComparer.ChunkKey, SubServerInputLane> open = new HashMap<>();
+
+	public SubServerInputChannel(Lanes lanes) {
+		this.lanes = Objects.requireNonNull(lanes, "lanes");
+	}
+
+	/**
+	 * Take one frame from the link. A frame that is not a delivery is refused before any lane sees it, and a chunk
+	 * with no lane at the frame's owner session and generation is refused rather than given one.
+	 */
+	public Routed receive(byte[] frame) {
+		if (!InputRelay.isDeliveryFrame(frame)) return Routed.NOT_A_DELIVERY;
+		InputPackets.Delivery delivery;
+		try {
+			delivery = InputRelay.delivery(frame);
+		} catch (RuntimeException undecodable) {
+			return Routed.MALFORMED;
+		}
+		var scope = delivery.scope();
+		var chunk = new ChunkHashComparer.ChunkKey(scope.dimension(),
+			new net.minecraft.world.level.ChunkPos(scope.x(), scope.z()));
+		SubServerInputLane lane = open.get(chunk);
+		if (lane == null) {
+			var found = lanes.laneFor(chunk, scope.ownerSession(), scope.generation());
+			if (found.isEmpty()) return Routed.UNOWNED;
+			lane = found.get();
+			open.put(chunk, lane);
+		}
+		return switch (lane.accept(delivery)) {
+			case ACCEPTED -> Routed.ACCEPTED;
+			case DUPLICATE -> Routed.DUPLICATE;
+			case CONFLICT -> Routed.CONFLICT;
+			case WRONG_SCOPE -> Routed.WRONG_SCOPE;
+			case MALFORMED -> Routed.MALFORMED;
+			case RETIRED -> Routed.RETIRED;
+		};
+	}
+
+	/**
+	 * Apply every lane at one completed tick boundary and return the frames to send back, in a stable order so a
+	 * caller's log and a test's expectation agree. Only a lane whose applied floor advanced produces a frame: a tick
+	 * that applied nothing, or one whose next input is still behind a gap, says nothing new to the real server.
+	 */
+	public List<byte[]> tick(long completedTick) {
+		var chunks = new ArrayList<>(open.keySet());
+		chunks.sort(Comparator.comparing((ChunkHashComparer.ChunkKey chunk) -> chunk.dimension().toString())
+			.thenComparingInt(chunk -> chunk.position().x())
+			.thenComparingInt(chunk -> chunk.position().z()));
+		var frames = new ArrayList<byte[]>();
+		for (ChunkHashComparer.ChunkKey chunk : chunks) {
+			SubServerInputLane lane = open.get(chunk);
+			long before = lane.appliedSequence();
+			lane.applyAtTick(completedTick)
+				.filter(watermark -> watermark.lastAppliedSequence() > before)
+				.ifPresent(watermark -> frames.add(InputRelay.watermarkFrame(watermark)));
+		}
+		return frames;
+	}
+
+	/** Stop keeping this chunk's lane; the caller has already decided it no longer owns the chunk. */
+	public void forget(ChunkHashComparer.ChunkKey chunk) {
+		var lane = open.remove(Objects.requireNonNull(chunk, "chunk"));
+		if (lane != null) lane.retire();
+	}
+
+	/** How many chunks this channel holds a lane for. */
+	public int laneCount() {
+		return open.size();
+	}
+}
