@@ -90,7 +90,7 @@ Routine handovers in either direction must not move a chunk containing an unmodd
 
 The four exceptions are clean owner shutdown, failure recovery, required conflicting-redstone consolidation, and transfer when the old sub-server owner's player has moved more than `vanilla_player_handover_release_distance` chunks away from the occupied chunk. That last transfer can go to the real server or to another eligible sub-server; distance is measured from the old owner's player, never the incoming owner's player. Use `max(abs(dx), abs(dz))` between the old player's chunk and the occupied chunk in the same dimension. The default is 12: exactly 12 stays protected, and 13 or more permits transfer. The real server has no owning player position, so a server-owned chunk cannot qualify through this distance exception alone. For a set, every occupied member must satisfy the distance exception before that exception releases the whole set. Required shutdown/recovery rules are in [disconnect](disconnect.md) and [redstone](redstone.md).
 
-The distance exception releases the old claim; it does not grant the incoming sub-server ownership before sync, readiness, and the coordinated commit. Resolve competing eligible new claimants through [arbitration](multi-client-arbitration.md).
+The distance exception releases the old claim; it does not grant the incoming sub-server ownership before sync, readiness, and the coordinated commit. Eligibility is decided again before the stop, against the facts at that moment: the exception has to hold for every occupied member then too, with the unit's committed owner as the one sub-server measured from. Resolve competing eligible new claimants through [arbitration](multi-client-arbitration.md).
 
 ## Optional verification
 

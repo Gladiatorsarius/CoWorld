@@ -112,8 +112,6 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 		Owner source = null;
 		boolean occupied = false;
 		Position oldPosition = null;
-		int oldX = 0;
-		int oldZ = 0;
 		for (ChunkPos chunk : unit.chunks()) {
 			State state = view.state(unit.dimension(), chunk);
 			if (state == null || state.reserved) return null;
@@ -130,10 +128,8 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 			if (oldPosition == null) {
 				oldPosition = view.ownerPosition(source.sessionId);
 				if (oldPosition == null || !unit.dimension().equals(oldPosition.dimension)) return null;
-				oldX = chunkCoordinate(oldPosition.x);
-				oldZ = chunkCoordinate(oldPosition.z);
 			}
-			if (chunkDistance(oldX, oldZ, chunk) <= occupiedReleaseDistance) return null;
+			if (!movedBeyond(chunk, oldPosition, occupiedReleaseDistance)) return null;
 		}
 		// A newcomer cannot take an existing claim merely because its old owner moved.
 		return claim && source != null && source.sessionId != null && !occupied ? null : source;
@@ -145,6 +141,20 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 			throw new IllegalArgumentException("position outside chunk coordinate range");
 		}
 		return (int) chunk;
+	}
+
+	/**
+	 * Whether the old owner's player has moved strictly farther than {@code distance} chunks from this member:
+	 * {@code max(abs(dx), abs(dz))} between chunk coordinates, so equality stays protected. The caller checks that
+	 * the position is in the unit's dimension; a position in another dimension measures nothing.
+	 */
+	public static boolean movedBeyond(ChunkPos member, Position ownerPosition, int distance) {
+		return chunkDistance(member, ownerPosition) > distance;
+	}
+
+	/** {@code max(abs(dx), abs(dz))} in chunks between a member and a position, floored for negatives too. */
+	public static long chunkDistance(ChunkPos member, Position position) {
+		return chunkDistance(chunkCoordinate(position.x()), chunkCoordinate(position.z()), member);
 	}
 
 	private static long chunkDistance(int x, int z, ChunkPos chunk) {
