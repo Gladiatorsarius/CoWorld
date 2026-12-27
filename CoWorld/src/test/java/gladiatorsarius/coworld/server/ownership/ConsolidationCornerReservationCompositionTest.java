@@ -13,6 +13,7 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
 import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner;
+import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Coverage;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Dependency;
@@ -282,7 +283,7 @@ class ConsolidationCornerReservationCompositionTest {
     }
 
     private static DependencyRuleRegistry registry() {
-        return new DependencyRuleRegistry(RULES, Coverage.COMPLETE, List.of(bands -> {
+        return TestRuleSets.complete(RULES, (bands -> {
             var boundary = bands.boundary();
             Position source;
             if (boundary.equals(X) || boundary.equals(Z)) {

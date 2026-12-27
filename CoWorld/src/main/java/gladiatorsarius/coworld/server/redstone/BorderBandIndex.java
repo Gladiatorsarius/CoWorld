@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.redstone;
 
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,12 @@ public final class BorderBandIndex {
         }
         this.minY = minY;
         this.maxYExclusive = maxYExclusive;
+        // A partial or unbounded registry refuses every boundary of this dimension, so a server owner
+        // learns at startup why no redstone set can be offloaded, instead of inferring it from silence.
+        if (registry.coverage() != Coverage.COMPLETE) {
+            CoWorldLog.warn("[redstone] band rules incomplete coverage={} missing={}",
+                    registry.coverage(), registry.missingFamilies());
+        }
     }
 
     private static final int MIN_CHUNK = Integer.MIN_VALUE >> 4;

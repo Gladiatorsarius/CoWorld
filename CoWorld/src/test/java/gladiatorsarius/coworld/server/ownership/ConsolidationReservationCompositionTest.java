@@ -18,6 +18,7 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
+import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Coverage;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Dependency;
@@ -174,7 +175,7 @@ class ConsolidationReservationCompositionTest {
     }
 
     private static RedstoneSetGraph disconnectedGraph() {
-        var rules = new DependencyRuleRegistry(RULES, Coverage.COMPLETE, List.of(bands ->
+        var rules = TestRuleSets.complete(RULES, (bands ->
                 JOIN.equals(bands.boundary()) && "test:link".equals(bands.stateAt(WEST_PIN)) ? List.of(CROSSING) : List.of()));
         var graph = new RedstoneSetGraph(new BorderBandIndex(WORLD.toString(), -64, 320, rules));
         var borders = Stream.concat(Boundary.around(WEST).stream(), Boundary.around(EAST).stream()).distinct().toList();

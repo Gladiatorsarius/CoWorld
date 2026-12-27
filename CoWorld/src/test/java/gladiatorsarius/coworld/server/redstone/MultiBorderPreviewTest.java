@@ -207,7 +207,7 @@ class MultiBorderPreviewTest {
     }
 
     private static RedstoneSetGraph emptyGraph() {
-        var registry = new DependencyRuleRegistry(RULES, Coverage.COMPLETE, List.of(bands -> {
+        var registry = TestRuleSets.complete(RULES, (bands -> {
             var boundary = bands.boundary();
             Position source;
             if (boundary.equals(X) || boundary.equals(Z)) {

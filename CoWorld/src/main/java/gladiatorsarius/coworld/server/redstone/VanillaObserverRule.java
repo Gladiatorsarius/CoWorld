@@ -19,6 +19,11 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * must cover the observer's rear output before the registry can be marked complete.
  */
 public final class VanillaObserverRule implements Rule {
+    @Override
+    public Family family() {
+        return Family.UPDATES_OBSERVERS;
+    }
+
     @FunctionalInterface
     public interface StateResolver {
         /**
