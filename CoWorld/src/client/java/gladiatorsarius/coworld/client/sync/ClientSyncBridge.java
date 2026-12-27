@@ -17,7 +17,10 @@ import java.util.function.Supplier;
 
 import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
 import gladiatorsarius.coworld.client.cache.CacheEvictor;
+import gladiatorsarius.coworld.client.cache.CacheMetadata;
+import gladiatorsarius.coworld.client.cache.ManifestValidator;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
@@ -51,7 +54,8 @@ public final class ClientSyncBridge {
 
 	// The liveness probe reads Minecraft's client-thread state. Netty retirement uses identity only.
 	private record Play(Object listener, Object sender, BooleanSupplier live,
-						Consumer<CustomPacketPayload> send, Executor clientExecutor, long allowance) { }
+						Consumer<CustomPacketPayload> send, Executor clientExecutor, long allowance,
+						String address) { }
 
 	private static final class Retention {
 		private volatile boolean active = true;
@@ -109,19 +113,22 @@ public final class ClientSyncBridge {
 	}
 
 	public boolean join(ClientPacketListener listener, PacketSender sender, Minecraft client,
-						long declaredAllowance) {
+						long declaredAllowance, String address) {
 		return bind(listener, sender, () -> client.getConnection() == listener
 			&& listener.getConnection().getPacketListener() == listener
-			&& listener.getConnection().isConnected(), sender::sendPacket, client::execute, declaredAllowance);
+			&& listener.getConnection().isConnected(), sender::sendPacket, client::execute, declaredAllowance,
+			address);
 	}
 
 	synchronized boolean bind(Object listener, Object sender, BooleanSupplier live,
-							  Consumer<CustomPacketPayload> send, Executor clientExecutor, long declaredAllowance) {
+							  Consumer<CustomPacketPayload> send, Executor clientExecutor, long declaredAllowance,
+							  String address) {
 		if (pendingListener != listener) return false;
 		pendingListener = null;
 		if (!live.getAsBoolean()) return false;
 		clearSession();
-		play = new Play(listener, sender, live, send, clientExecutor, Math.max(0, declaredAllowance));
+		play = new Play(listener, sender, live, send, clientExecutor, Math.max(0, declaredAllowance),
+			address);
 		return true;
 	}
 
@@ -188,7 +195,7 @@ public final class ClientSyncBridge {
 				created = new SyncAttempt(offeredGeneration, manifest.sessionId(), cacheRoot,
 					() -> newAllowance(allCaches, cacheRoot, current.allowance(), offer),
 					value -> isCurrent(current, value),
-					result -> sendCurrent(current, offeredGeneration, result),
+					result -> accepted(current, offeredGeneration, result, manifest),
 					status -> sendCurrent(current, offeredGeneration, status),
 					writes, current.clientExecutor());
 				lastProgress = clock.getAsLong();
@@ -266,14 +273,75 @@ public final class ClientSyncBridge {
 	SyncAllowance newAllowance(Path allCaches, Path cacheRoot, long declared, Offer offer) {
 		makeRoom(allCaches, declared, offer);
 		try {
-			long usable = CacheUsage.usableBytes(cacheRoot);
-			long committed = CacheUsage.committedBytes(allCaches);
-			long headroom = Math.min(declared - Math.min(declared, committed), usable);
-			return new SyncAllowance(committed + headroom, committed);
+			return ledger(allCaches, cacheRoot, declared);
 		} catch (IOException exception) {
 			CoWorldLog.warn("[sync] cache usage unavailable, refusing the offer detail={}",
 				exception.getMessage());
 			throw new IllegalStateException("cache usage unavailable", exception);
+		}
+	}
+
+	/** The one allowance shape: the stored bytes plus the headroom under the declared allowance. */
+	private static SyncAllowance ledger(Path allCaches, Path cacheRoot, long declared) throws IOException {
+		long usable = CacheUsage.usableBytes(cacheRoot);
+		long committed = CacheUsage.committedBytes(allCaches);
+		long headroom = Math.min(declared - Math.min(declared, committed), usable);
+		return new SyncAllowance(committed + headroom, committed);
+	}
+
+	/** Sends the single result, then records the revision the client now holds for the next join. */
+	private void accepted(Play expected, long value, SyncAdmissionResult result, SyncManifest manifest) {
+		sendCurrent(expected, value, result);
+		if (result.accepted() && expected.address() != null) {
+			writes.submit(() -> record(manifest, expected.address(), expected.allowance()));
+		}
+	}
+
+	/**
+	 * Persists what the client holds after an accepted revision. The record is the client's own
+	 * claim for the next join, so it is written only here, once the bytes are published and verified.
+	 */
+	void record(SyncManifest manifest, String address, long declared) {
+		try {
+			Path allCaches = caches.get();
+			Path world = CacheDirectoryManager.directory(allCaches, manifest.serverUuid(),
+				manifest.worldUuid());
+			CacheMetadata metadata = new CacheMetadata(address,
+				new SyncIdentity(manifest.serverUuid(), manifest.worldUuid()), manifest.coworldVersion(),
+				manifest.minecraftVersion(), manifest.cacheFormatVersion(), manifest.hashFormatVersion(),
+				manifest.schemaId(), manifest.schemaVersion(), manifest.revisionId(),
+				manifest.runtimeArtifact(), manifest.manifest());
+			ManifestValidator.record(world, metadata, ledger(allCaches, world, declared));
+			CoWorldLog.debug("[cache] recorded revision={} entries={}",
+				HexFormat.of().formatHex(manifest.revisionId()), manifest.manifest().size());
+		} catch (IOException | SyncFailure | RuntimeException exception) {
+			CoWorldLog.warn("[cache] metadata write failed detail={}", exception.getMessage());
+		}
+	}
+
+	/**
+	 * The cache this client can declare for an address, or null. The record is checked against the
+	 * files it describes first: a record that no longer matches its directory is not declared, and
+	 * the join then costs a full sync rather than a claim the server would have to catch.
+	 */
+	public CacheDeclaration declaredCache(String address) {
+		if (address == null) return null;
+		try {
+			Path allCaches = caches.get();
+			Optional<CacheMetadata> found = ManifestValidator.find(allCaches, address);
+			if (found.isEmpty()) return null;
+			CacheMetadata metadata = found.get();
+			Path world = CacheDirectoryManager.directory(allCaches, metadata.identity().serverId(),
+				metadata.identity().worldId());
+			ManifestValidator.Verdict verdict = ManifestValidator.validate(world, metadata);
+			if (!verdict.intact()) {
+				CoWorldLog.debug("[cache] cached revision not declared reason={}", verdict.reason());
+				return null;
+			}
+			return metadata.declaration();
+		} catch (IOException | RuntimeException exception) {
+			CoWorldLog.warn("[cache] declared cache unavailable detail={}", exception.getMessage());
+			return null;
 		}
 	}
 

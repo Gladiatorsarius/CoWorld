@@ -77,25 +77,34 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			HandshakeHandler handler = HANDSHAKES.computeIfAbsent(context.player(),
 				player -> new HandshakeHandler(config, sessions, player.connection,
 					ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION));
-			sendHandshakeResult(context.player(), context.responseSender(), handler.receiveHello(payload));
+			Object result = handler.receiveHello(payload);
+		sendHandshakeResult(context.player(), context.responseSender(), result,
+			handler.declaredCache());
 		});
 	}
 
 	private static void sendHandshakeResult(ServerPlayer player, PacketSender sender, Object result) {
+		sendHandshakeResult(player, sender, result, null);
+	}
+
+	private static void sendHandshakeResult(ServerPlayer player, PacketSender sender, Object result,
+											CoWorldPackets.CacheDeclaration declared) {
 		switch (result) {
 			case null -> { }
-			case CoWorldPackets.Accept accept -> sendAccepted(player, sender, accept);
+			case CoWorldPackets.Accept accept -> sendAccepted(player, sender, accept, declared);
 			case CoWorldPackets.Decline decline -> sendDeclined(player, sender, decline);
 			case ClientboundKeepAlivePacket keepAlive -> sendPacket(player, sender, keepAlive);
 			default -> throw new IllegalStateException("invalid handshake result");
 		}
 	}
 
-	private static void sendAccepted(ServerPlayer player, PacketSender sender, CoWorldPackets.Accept accept) {
+	private static void sendAccepted(ServerPlayer player, PacketSender sender, CoWorldPackets.Accept accept,
+									 CoWorldPackets.CacheDeclaration declared) {
 		CoWorldLog.info("[handshake] accepted player={} radius={}", player.getGameProfile().name(), accept.requestedRadius());
 		sendPayload(player, sender, accept);
 		if (player.level().getServer() != null) {
-			sync.start(player.level().getServer(), player, accept.sessionId(), accept.syncSpeedLimit());
+			sync.start(player.level().getServer(), player, accept.sessionId(), accept.syncSpeedLimit(),
+				declared);
 		}
 	}
 

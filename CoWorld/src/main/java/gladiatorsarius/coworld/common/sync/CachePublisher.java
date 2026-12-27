@@ -30,6 +30,9 @@ public final class CachePublisher {
 	public static final String STAGING = ".staging";
 	public static final String REVISIONS = "revisions";
 	public static final String RUNTIME = "runtime";
+	/** The compatibility record a cache directory keeps, and its interrupted publication. */
+	public static final String RECORD = "cache-metadata";
+	public static final String RECORD_PENDING = "cache-metadata.pending";
 
 	private final Path cacheRoot;
 
