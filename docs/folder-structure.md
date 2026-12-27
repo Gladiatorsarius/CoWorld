@@ -185,6 +185,8 @@ server/
 │   ├── LedgerOwnerLookup.java          # committed chunk owner and generation for player policy
 │   └── TeleportTransferHandler.java    # teleport boundary transfer
 ├── redstone/                           # redstone.md
+│   ├── BandFacts.java                  # captured native predicate answers, block-entity shapes and proposal facts
+│   ├── BandFactSource.java             # version-specific fact plan, reader and shapes for one band
 │   ├── BorderBandIndex.java            # versioned band summaries per boundary
 │   ├── DependencyRuleRegistry.java     # versioned rule families per MC/mod set
 │   ├── VanillaObserverRule.java        # partial vanilla observer watched-face update rule
@@ -194,7 +196,8 @@ server/
 │   ├── TopologyChangeDecision.java     # read-only consolidation classification for one proposed boundary
 │   ├── ConsolidationSourcePlanner.java # groups consolidation members by committed source role
 │   ├── capture/
-│   │   ├── ResidentBorderBandCapture.java # reads one completed resident chunk's two-column band
+│   │   ├── ResidentBorderBandCapture.java # reads one completed resident chunk's two-column band and its facts
+│   │   ├── VanillaBandFacts.java       # partial 26.3 band facts: certified blocks, shapes, dust shape-check cells
 │   │   ├── NativePistonProposalAdapter.java # shares native proposal validation across detached and resident preflight
 │   │   └── ResidentPositionCoverage.java # no-load coverage for one operation, corroborated by the updating holder
 │   └── ConsolidationCoordinator.java   # merge/split/oversize consolidation onto server
