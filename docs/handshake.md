@@ -16,6 +16,7 @@ of a CoWorld payload, so no client-mod probe handler is needed.
 3. Accept supplies the agreed protocol, requested ownership radius in chunks, sync speed limit, and a new session ID. The radius is `min(client simulation distance, max_ownership_radius)`. Accept binds an execution-file admission attempt to that session. It does not start world sync, rejoin, ticking, or ownership.
 4. Decline supplies a reason: offloading disabled, client opted out, capacity reached, ping above the cap, incompatible versions, or failed negotiation. The client logs the reason and continues normal play. No Decline is sent for a missing Hello or a disconnect.
 5. No cache metadata is exchanged inside the handshake, and no rejoin path is selected. The execution-file admission exchange follows Accept (see below); it transfers only the selected execution files, never chunks. The declared cache fields and the [rejoin](rejoin.md) / world [sync](sync.md) flows remain future work.
+6. After Accept, a changed client simulation distance is reported as a separate `coworld:simulation_distance_update` payload ([coremodel](coremodel.md#simulation-distance-update)). It is not part of the handshake, carries no result and grants no ownership.
 
 ## Compatibility and cache validity
 
@@ -49,7 +50,7 @@ Because the rule waits for the Hello window, an unmodded player is removed a few
 
 Every join runs a fresh handshake. Pending probes and negotiation state are connection-scoped and discarded on disconnect. The accepted session ID is a random UUID for the live session; it is not a persistent cache key and is not resumed after reconnect. Accept's requested radius is only carried to the client; no candidate area is allocated and no ownership decision is made from it.
 
-Simulation distance is read once when the client joins and sent in Hello. The client does not report later changes, the server does not recompute the requested radius, and no [handover](handover.md) is started for a mid-session change. Execution-file caches persist under stable server and world identities as described in [sync](sync.md), independently of the session ID. World and player caches are not part of this step.
+Simulation distance is sent in Hello and reported again after Accept whenever it changes, as a [simulation-distance update](coremodel.md#simulation-distance-update) bound to the accepted session. The server records the new requested radius on that session; no [handover](handover.md) is started for a mid-session change yet, because the ownership path that consumes the radius is not live. Execution-file caches persist under stable server and world identities as described in [sync](sync.md), independently of the session ID. World and player caches are not part of this step.
 
 ## Execution-file admission
 

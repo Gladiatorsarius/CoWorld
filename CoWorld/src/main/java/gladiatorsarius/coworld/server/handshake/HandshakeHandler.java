@@ -6,6 +6,7 @@ import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
@@ -26,6 +27,7 @@ public final class HandshakeHandler {
 	private final PingProber prober;
 	private final String player;
 	private State state = State.WAITING_FOR_HELLO;
+	private int helloSimulationDistance;
 	private int requestedRadius;
 	private final String releaseVersion;
 	private final String schemaId;
@@ -113,6 +115,7 @@ public final class HandshakeHandler {
 		}
 		acceptedDiskAllowance = hello.diskAllowance();
 		declaredCache = hello.cache();
+		helloSimulationDistance = hello.simulationDistance();
 		requestedRadius = Math.min(hello.simulationDistance(), config.maxOwnershipRadius());
 		if (requestedRadius <= 0) return decline(Decline.OFFLOADING_DISABLED);
 		CoWorldLog.debug("[handshake] hello accepted player={} radius={} schema={}:{} protocol={}",
@@ -146,7 +149,7 @@ public final class HandshakeHandler {
 		if (median > config.maxPing()) {
 			return decline(Decline.PING_ABOVE_CAP);
 		}
-		UUID sessionId = sessions.acceptSession();
+		UUID sessionId = sessions.acceptSession(helloSimulationDistance, requestedRadius);
 		if (sessionId == null) {
 			return decline(Decline.CAPACITY_REACHED);
 		}
@@ -157,9 +160,36 @@ public final class HandshakeHandler {
 		return new Accept(ProtocolVersion.V1, requestedRadius, config.syncSpeedLimit(), sessionId);
 	}
 
+	/**
+	 * Applies one post-Accept simulation-distance update. A wrong-session, malformed, stale or
+	 * out-of-order update is ignored: it has no terminal result and changes nothing.
+	 */
+	public void receiveSimulationDistance(SimulationDistanceUpdate update) {
+		if (state != State.ACCEPTED || activeSession == null) return;
+		if (!update.valid()) {
+			CoWorldLog.debug("[simdistance] ignored player={} reason=malformed", player);
+			return;
+		}
+		if (!activeSession.equals(update.sessionId())) {
+			CoWorldLog.debug("[simdistance] ignored player={} reason=wrong session sequence={}",
+				player, update.sequence());
+			return;
+		}
+		SessionManager.UpdateResult result = sessions.applySimulationDistance(activeSession,
+			update.simulationDistance(), update.sequence(), config.maxOwnershipRadius());
+		if (result == SessionManager.UpdateResult.ACCEPTED) {
+			SessionManager.Session session = sessions.session(activeSession);
+			CoWorldLog.debug("[simdistance] accepted player={} distance={} radius={} sequence={}",
+				player, update.simulationDistance(), session.requestedRadius(), update.sequence());
+			return;
+		}
+		CoWorldLog.debug("[simdistance] ignored player={} reason={} distance={} sequence={}",
+			player, result.name().toLowerCase(java.util.Locale.ROOT), update.simulationDistance(), update.sequence());
+	}
+
 	public void disconnect() {
 		CoWorldLog.debug("[handshake] discarded player={} reason=disconnect", player);
-		if (sessionAccepted) sessions.releaseCapacity();
+		if (sessionAccepted) sessions.endSession(activeSession);
 		sessionAccepted = false;
 		activeSession = null;
 		prober.close();

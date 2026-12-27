@@ -500,8 +500,9 @@ Common CoWorldPackets <----> Server HandshakeHandler
   versioned adapter manifest if adapter readiness must be checked.
 * Add an explicit protocol capability negotiation only if a future wire format
   requires compatible feature subsets; V1 deliberately requires exact matching.
-* Mid-session simulation-distance changes are not implemented on this branch;
-  `docs/coremodel.md` describes future behavior.
+* Mid-session simulation-distance changes are implemented as a post-Accept payload;
+  `docs/coremodel.md` describes the behavior and the parts that still wait on the
+  ownership path.
 
 ## Detailed Implementation Plan
 

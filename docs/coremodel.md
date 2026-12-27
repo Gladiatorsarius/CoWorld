@@ -24,7 +24,7 @@ Every chunk has exactly one authoritative owner. Only that owner's results modif
 
 ### Simulation distance update
 
-Status: designed, not implemented in V1. No `coworld:simulation_distance_update` payload is registered, `HelloSender` sends only the join-time Hello, and `SessionManager` validates no updates. The client reads its simulation distance once at join and does not report later changes ([handshake](handshake.md#session-state)), so the server never recomputes the requested radius mid-session. Everything below in this section is the design for the later implementation.
+Status: payload, sender and server validation are implemented. `coworld:simulation_distance_update` is registered in `CoWorldCommon`, `SimulationDistanceSender` reports a change on the client tick, and `HandshakeHandler` with `SessionManager` validates it against the active session and the monotonic sequence. An accepted update records the new distance and the pre-reduction requested radius. Nothing consumes that radius yet: the handover and cache-coverage paths it feeds are not live, so a mid-session change currently changes no ownership.
 
 Fabric custom payload ID: `coworld:simulation_distance_update`. It is a post-Accept payload, separate from the three handshake payloads (Hello, Accept, Decline) and the vanilla keepalive RTT probes. It is a bounded, session-bound follow-up, not an ownership-grant packet.
 
@@ -34,15 +34,15 @@ Fields:
 - Simulation distance: u32, in chunks. Reject values outside the signed 32-bit server model. Zero is valid.
 - Update sequence: u64, monotonic per live session. Stale or out-of-order updates are ignored.
 
-Behavior: if the client simulation distance changes after Accept, HelloSender sends the update with the active session ID, the bounded distance and a monotonic sequence. An accepted update recomputes the requested ownership radius as `min(client simulation distance, max_ownership_radius)`, applies the session-local TPS reduction, and uses the normal [handover](handover.md) and cache-coverage ([rejoin](rejoin.md)) rules. It never reallocates or revokes committed ownership directly.
+Behavior: if the client simulation distance changes after Accept, `SimulationDistanceSender` sends the update with the active session ID, the bounded distance and a monotonic sequence. The client compares against the distance the session was accepted with, so the join-time Hello is never repeated as an update, and it sends again only when the value changes. An accepted update recomputes the requested ownership radius as `min(client simulation distance, max_ownership_radius)` and records it on the session. The session-local TPS reduction is applied by the ownership path when it consumes that radius, so the recorded value is pre-reduction. Once that path is live the update uses the normal [handover](handover.md) and cache-coverage ([rejoin](rejoin.md)) rules; it never reallocates or revokes committed ownership directly.
 
 Routing: a valid update on the accepted session has no terminal result. The server recomputes the candidate radius and follows the normal handover rules. A stale, out-of-order, malformed or wrong-session update gets no result: the server ignores it and keeps the active session and the last accepted distance.
 
-Server validation: reject stale or out-of-order sequences, and ignore other or missing session IDs. A wrong-session, malformed, replayed or invalid update never alters the active session or committed ownership.
+Server validation: reject stale or out-of-order sequences, and ignore other or missing session IDs. A wrong-session, malformed, replayed or invalid update never alters the active session or committed ownership. The sequence is compared unsigned and advances only on acceptance, so a refused update leaves the session exactly as it was.
 
 Risks and mitigations: bind every update to the active session ID, enforce the monotonic sequence, and ignore bad updates without changing ownership.
 
-Implementation: `SessionManager` would validate each update against the active session and the monotonic sequence, then recompute the radius through the normal handover rules. `HelloSender` would add a post-Accept sender. Neither exists yet; this behavior needs manual or in-game verification once it does. See [testing.md](testing.md) for the automated test policy.
+Implementation: `SessionManager` holds the accepted sessions, validates each update against the active session and the monotonic sequence, and recomputes the radius; `HandshakeHandler.receiveSimulationDistance` ignores updates outside an accepted session. `SimulationDistanceSender` is the post-Accept sender. The ownership path that consumes the recorded radius does not exist yet, so the change is verified by unit tests over the payload, the sender and the session state, and the in-game check stays open until that path is live. See [testing.md](testing.md) for the automated test policy.
 
 Use `floor(x/16)` and `floor(z/16)` for position-to-chunk membership, including negative coordinates. A chunk includes its lower boundary and excludes its upper one. Entity/player position, not bounding-box overlap, determines membership. Non-player riding/leash groups are the explicit entity-authority exception: all members follow their deterministic lead's position chunk, even when trailing members occupy other chunks. This does not move those chunks' block ownership. Players keep their own position-based authority. See [entity groups](entity-handover.md#related-entities-and-block-references).
 
