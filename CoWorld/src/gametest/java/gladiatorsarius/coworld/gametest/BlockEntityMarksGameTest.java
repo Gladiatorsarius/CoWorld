@@ -40,19 +40,27 @@ public final class BlockEntityMarksGameTest {
 			marks.watch(chunk);
 			ServerChunkMarks.install(marks);
 
-			// First the entry point on its own, so a failure says whether the chunk key or the hook is at fault.
+			// Three readings, so a failure says which link in the chain is broken.
 			ServerChunkMarks.onBlockEntityChanged(helper.getLevel(), position);
 			var direct = marks.marked(chunk);
 			marks.takeChanged(chunk);
 
+			chest.setChanged();
+			var viaSetChanged = marks.marked(chunk);
+			marks.takeChanged(chunk);
+
 			chest.setItem(0, new ItemStack(Items.STONE, 1));
-			var throughTheHook = marks.marked(chunk);
+			var viaSetItem = marks.marked(chunk);
 			ServerChunkMarks.clear();
 
 			helper.assertTrue(direct.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
 				"the entry point did not mark the chunk it was given, marks were " + direct);
-			helper.assertTrue(throughTheHook.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
-				"a chest insert did not mark its chunk as a block-entity change, marks were " + throughTheHook);
+			helper.assertTrue(viaSetChanged.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
+				"calling setChanged did not mark, marks were " + viaSetChanged
+					+ " marks loader=" + ServerChunkMarks.class.getClassLoader()
+					+ " block entity loader=" + net.minecraft.world.level.block.entity.BlockEntity.class.getClassLoader());
+			helper.assertTrue(viaSetItem.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
+				"a chest insert did not mark, marks were " + viaSetItem);
 			helper.succeed();
 		});
 	}
