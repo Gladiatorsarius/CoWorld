@@ -40,9 +40,14 @@ public final class BlockEntityMarksGameTest {
 			marks.watch(chunk);
 			ServerChunkMarks.install(marks);
 
-			// Three readings, so a failure says which link in the chain is broken.
+			// Four readings, so a failure says which link in the chain is broken. The block state change is the
+			// control: it goes through a mixin in the same config, so it says whether the config applies at all.
 			ServerChunkMarks.onBlockEntityChanged(helper.getLevel(), position);
 			var direct = marks.marked(chunk);
+			marks.takeChanged(chunk);
+
+			helper.setBlock(position.offset(1, 0, 0), Blocks.STONE);
+			var viaBlockState = marks.marked(chunk);
 			marks.takeChanged(chunk);
 
 			chest.setChanged();
@@ -55,8 +60,12 @@ public final class BlockEntityMarksGameTest {
 
 			helper.assertTrue(direct.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
 				"the entry point did not mark the chunk it was given, marks were " + direct);
+			helper.assertTrue(viaBlockState.contains(ServerChunkMarks.Family.BLOCK),
+				"a block state change did not mark, so the mixin config itself may not apply here, marks were "
+					+ viaBlockState);
 			helper.assertTrue(viaSetChanged.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
-				"calling setChanged did not mark, marks were " + viaSetChanged
+				"calling setChanged did not mark, chest level=" + chest.getLevel()
+					+ " marks were " + viaSetChanged
 					+ " marks loader=" + ServerChunkMarks.class.getClassLoader()
 					+ " block entity loader=" + net.minecraft.world.level.block.entity.BlockEntity.class.getClassLoader());
 			helper.assertTrue(viaSetItem.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
