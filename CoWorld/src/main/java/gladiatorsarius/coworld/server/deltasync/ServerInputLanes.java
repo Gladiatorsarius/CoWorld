@@ -1,0 +1,91 @@
+package gladiatorsarius.coworld.server.deltasync;
+
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
+import gladiatorsarius.coworld.common.inputsync.InputScope;
+import gladiatorsarius.coworld.common.protocol.InputPackets;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * The real server's input routes, one per accepted session, and the floors they become for that session's next cycle.
+ *
+ * <p>docs/delta-sync.md gives the owner's acknowledgement one job beyond ordering: the applied sequence is the floor
+ * the real server holds the owner to, and it travels with the next completed cycle's frontier. {@link InputRouting}
+ * keeps the sequences and the acknowledged floor per target; this class keeps one routing per session, takes the
+ * watermarks the owner sends, and projects those floors onto the chunks a cycle advertises.
+ *
+ * <p>A chunk nothing has ever been sequenced for has a real floor of zero: no input was assigned to it, so no applied
+ * sequence can exist. A chunk routed to another session or generation is a different case and is left out of the map
+ * entirely, which makes {@link CycleInstaller} refuse the cycle instead of installing state whose input bookkeeping
+ * does not match the owner that produced it.
+ *
+ * <p>This is the receive half only. Nothing here intercepts a real-server action: which vanilla paths are the external
+ * actions the docs list is still undecided, so {@link ServerInputForwarding} is not constructed and no action is
+ * turned into a delivery. Server thread only.
+ */
+public final class ServerInputLanes {
+	private final Map<UUID, InputRouting> routes = new HashMap<>();
+
+	/** A session that owns something may receive and acknowledge inputs; its routing starts empty. */
+	public void joined(UUID session) {
+		routes.computeIfAbsent(Objects.requireNonNull(session, "session"), ignored -> new InputRouting());
+	}
+
+	/** Forget a session's routes. Its sequences do not outlive the session they were assigned for. */
+	public void disconnect(UUID session) {
+		routes.remove(Objects.requireNonNull(session, "session"));
+	}
+
+	/** This session's routing, or empty when it has none. */
+	public Optional<InputRouting> routing(UUID session) {
+		return Optional.ofNullable(routes.get(session));
+	}
+
+	/**
+	 * Take one acknowledgement from an owner. The watermark names its own target, session and generation, and a
+	 * session can only acknowledge its own routing.
+	 */
+	public boolean acknowledge(UUID session, InputPackets.Watermark watermark) {
+		Objects.requireNonNull(watermark, "watermark");
+		var routing = routes.get(Objects.requireNonNull(session, "session"));
+		return routing != null && routing.acknowledge(watermark);
+	}
+
+	/**
+	 * The floor every chunk of one cycle has to carry. A chunk with no route has never been sequenced and floors at
+	 * zero; a chunk routed to this session at this generation floors at the sequence it acknowledged; a chunk routed
+	 * elsewhere is absent, so the install refuses the cycle rather than guessing.
+	 */
+	public Map<Chunk, Long> floors(UUID session, Map<CompletedCycles.History, CompletedCycles.Frontier> installed) {
+		Objects.requireNonNull(installed, "installed");
+		var routing = routes.get(Objects.requireNonNull(session, "session"));
+		var floors = new HashMap<Chunk, Long>();
+		for (var frontier : installed.values()) {
+			for (var chunk : frontier.chunks().keySet()) {
+				var key = key(chunk);
+				Optional<InputScope<ChunkHashComparer.ChunkKey>> route = routing == null ? Optional.empty()
+					: routing.route(key);
+				if (route.isEmpty()) {
+					floors.put(chunk, 0L);
+					continue;
+				}
+				var scope = route.get();
+				if (!scope.ownerSession().equals(session) || scope.generation() != frontier.generation()) continue;
+				floors.put(chunk, routing.floors().get(key).lastAppliedSequence());
+			}
+		}
+		return Map.copyOf(floors);
+	}
+
+	private static ChunkHashComparer.ChunkKey key(Chunk chunk) {
+		return new ChunkHashComparer.ChunkKey(Identifier.parse(chunk.dimension()), new ChunkPos(chunk.x(), chunk.z()));
+	}
+}

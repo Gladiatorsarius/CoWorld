@@ -1,0 +1,92 @@
+package gladiatorsarius.coworld.server.deltasync;
+
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Boundary;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History;
+import gladiatorsarius.coworld.common.protocol.InputPackets;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ServerInputLanesTest {
+	private static final Identifier WORLD = Identifier.withDefaultNamespace("overworld");
+	private static final ChunkPos POSITION = new ChunkPos(1, 2);
+	private static final ChunkHashComparer.ChunkKey KEY = new ChunkHashComparer.ChunkKey(WORLD, POSITION);
+	private static final Chunk CHUNK = new Chunk(WORLD.toString(), 1, 2);
+	private static final UUID SESSION = new UUID(0L, 0xAA);
+	private static final UUID HISTORY = new UUID(0L, 7L);
+
+	private static Map<History, Frontier> frontier(long generation, long appliedInput) {
+		return Map.of(new History(WORLD.toString(), HISTORY),
+			new Frontier(generation, 5, Map.of(CHUNK, new Boundary(3, appliedInput)), Set.of()));
+	}
+
+	private static InputPackets.Watermark watermark(long generation, long sequence) {
+		return new InputPackets.Watermark(new InputPackets.Scope(WORLD, 1, 2, SESSION, generation), sequence);
+	}
+
+	private static InputPackets.BlockUpdate update() {
+		return new InputPackets.BlockUpdate(17, 70, 34, "minecraft:andesite");
+	}
+
+	@Test
+	void aChunkNothingWasEverSequencedForFloorsAtZero() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+
+		assertEquals(Map.of(CHUNK, 0L), lanes.floors(SESSION, frontier(4, 0)));
+	}
+
+	@Test
+	void anAcknowledgedSequenceBecomesTheFloorOfTheNextCycle() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		lanes.routing(SESSION).orElseThrow().forward(KEY, SESSION, 4, new UUID(0L, 1L), update());
+
+		assertTrue(lanes.acknowledge(SESSION, watermark(4, 1)), "the owner's own route accepts its watermark");
+
+		assertEquals(Map.of(CHUNK, 1L), lanes.floors(SESSION, frontier(4, 1)),
+			"the next cycle has to carry the sequence the owner acknowledged");
+	}
+
+	@Test
+	void aRouteAtAnotherGenerationLeavesTheChunkOutSoTheCycleIsRefused() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		lanes.routing(SESSION).orElseThrow().forward(KEY, SESSION, 4, new UUID(0L, 1L), update());
+
+		assertTrue(lanes.floors(SESSION, frontier(5, 0)).isEmpty(),
+			"a chunk routed to another generation has no floor this cycle may claim");
+	}
+
+	@Test
+	void aWatermarkForARouteThisSessionDoesNotHaveIsRefused() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+
+		assertFalse(lanes.acknowledge(SESSION, watermark(4, 1)));
+		assertFalse(lanes.acknowledge(new UUID(0L, 0xBB), watermark(4, 1)));
+	}
+
+	@Test
+	void aDisconnectDropsTheRoutes() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		lanes.routing(SESSION).orElseThrow().forward(KEY, SESSION, 4, new UUID(0L, 1L), update());
+
+		lanes.disconnect(SESSION);
+
+		assertTrue(lanes.routing(SESSION).isEmpty());
+		assertFalse(lanes.acknowledge(SESSION, watermark(4, 1)));
+	}
+}

@@ -46,6 +46,7 @@ public final class ServerCycleLanes {
 	private final LongSupplier ticks;
 	private final Map<UUID, ServerCycleLane> lanes = new HashMap<>();
 	private Relay relay = (producer, cycle, header) -> { };
+	private ServerInputLanes inputs;
 
 	public ServerCycleLanes(OwnershipLedger ledger, HandoverCoordinator handovers, ServerChunkInstall install,
 			int timeoutTicks, LongSupplier ticks) {
@@ -65,6 +66,15 @@ public final class ServerCycleLanes {
 	public interface Relay {
 		/** One installed cycle, the session that produced it and the header it was admitted as. */
 		void installed(UUID producer, CyclePackets.Cycle cycle, CompletedCycles.Header header);
+	}
+
+	/**
+	 * Take each cycle's input floors from this session's input routing, so a cycle that does not carry the sequence the
+	 * owner acknowledged is refused instead of installed. Without one, every floor stays zero, which is true while no
+	 * input has been sequenced for any chunk.
+	 */
+	public void inputs(ServerInputLanes inputs) {
+		this.inputs = Objects.requireNonNull(inputs, "inputs");
 	}
 
 	/** Route every installed cycle to this relay; the default relay sends nothing. */
@@ -140,6 +150,8 @@ public final class ServerCycleLanes {
 	/** Forget a session's lane. Its chunks stay the session's until the ledger reclaims them. */
 	public void disconnect(UUID session) {
 		lanes.remove(Objects.requireNonNull(session, "session"));
+		var routing = inputs;
+		if (routing != null) routing.disconnect(session);
 	}
 
 	/** Whether this session currently has a lane, which is what makes its cycles admissible at all. */
@@ -153,7 +165,13 @@ public final class ServerCycleLanes {
 	}
 
 	private ServerCycleLane open(OwnershipLedger.SubServer session, Map<History, Frontier> baseline, long sequence) {
-		return ServerCycleLane.opened(session, baseline, sequence, ticks.getAsLong(), ledger, handovers, install,
+		var lane = ServerCycleLane.opened(session, baseline, sequence, ticks.getAsLong(), ledger, handovers, install,
 			timeoutTicks, MAX_BUFFERED_CYCLES, MAX_BUFFERED_BYTES);
+		var routing = inputs;
+		if (routing != null) {
+			routing.joined(session.sessionId());
+			lane.floors(installed -> routing.floors(session.sessionId(), installed));
+		}
+		return lane;
 	}
 }

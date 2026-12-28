@@ -28,10 +28,11 @@ import java.util.UUID;
  * refusal is logged and leaves the installed boundary where it was, exactly as docs/delta-sync.md requires; the owner
  * then needs a fresh snapshot.
  *
- * <p>The input floor is zero for every chunk today, and that is a fact rather than a default: no input sequencer is
- * live, so no sequenced outside input has been assigned to any chunk and none can have been applied. When the input
- * path goes live this becomes the acknowledged floor per target, and a missing floor must then refuse the cycle
- * instead of reading as zero.
+ * <p>The input floor is zero for every chunk until {@link ServerCycleLanes} supplies the session's own routing: with
+ * routing, the floor is the sequence the owner acknowledged for that chunk at that generation. Zero is a real floor
+ * only while nothing has been sequenced for the chunk, so a chunk the routing leaves out is never read as zero; the
+ * install refuses the cycle instead, because a missing floor means the chunk belongs to another session or another
+ * generation.
  *
  * <p>Server thread only, like the ledger and the coordinator it drives.
  */
@@ -72,10 +73,20 @@ public final class ServerCycleLane {
 		}
 	};
 
+	/**
+	 * The floor each chunk of a cycle has to carry: the owner's acknowledged input sequence once the session's routing
+	 * supplies it, and zero for every chunk before then.
+	 */
+	@FunctionalInterface
+	public interface Floors {
+		java.util.Map<CompletedCycles.Chunk, Long> forFrontier(Map<History, Frontier> installed);
+	}
+
 	private final OwnershipLedger.SubServer session;
 	private final SessionCycles cycles;
 	private final ServerChunkInstall install;
 	private final Map<History, Frontier> baseline;
+	private Floors floors = installed -> NO_INPUTS_ASSIGNED;
 
 	private ServerCycleLane(OwnershipLedger.SubServer session, SessionCycles cycles, ServerChunkInstall install,
 			Map<History, Frontier> baseline) {
@@ -138,7 +149,8 @@ public final class ServerCycleLane {
 	 */
 	public Installed installNext() {
 		try {
-			return new Installed(cycles.installNext(ServerCycleLane::decodes, NO_INPUTS_ASSIGNED, candidate -> {
+			return new Installed(cycles.installNext(ServerCycleLane::decodes,
+				floors.forFrontier(cycles.installed()), candidate -> {
 				var plan = ServerChunkInstall.plan(candidate.header(), candidate.records());
 				install.apply(plan);
 			}), null);
@@ -152,6 +164,11 @@ public final class ServerCycleLane {
 		public Installed {
 			Objects.requireNonNull(outcome, "outcome");
 		}
+	}
+
+	/** Take the floors from wherever the session's input routing lives; the default is the zero floor above. */
+	public void floors(Floors floors) {
+		this.floors = Objects.requireNonNull(floors, "floors");
 	}
 
 	/** Ages the liveness timer; a reclaim means this lane is done and the registry drops it. */
