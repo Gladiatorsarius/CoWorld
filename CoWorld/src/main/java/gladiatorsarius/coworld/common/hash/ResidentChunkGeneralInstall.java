@@ -39,6 +39,9 @@ public final class ResidentChunkGeneralInstall {
 	/** What one general install did. Only {@link #INSTALLED} means the chunk now holds the snapshot. */
 	public enum Outcome {
 		INSTALLED,
+		/** Everything is written and the light is queued; the engine publishes it on its own thread, so the
+		 * verification has to happen at a later paused tail. */
+		PENDING_VERIFICATION,
 		/** The snapshot's terrain could not be staged or written; nothing was written. */
 		REFUSED_TERRAIN,
 		/** Heightmaps or chunk metadata could not be restored; terrain was already written. */
@@ -111,10 +114,6 @@ public final class ResidentChunkGeneralInstall {
 		}
 		try {
 			restoreLight(level, target, root);
-			// The snapshot carries the chunk's light flag, and the engine publishes the queued layers only when it
-			// runs. Until the flag is the snapshot's, a recapture states a different light state than the snapshot
-			// did, so the verification would refuse an install that is in fact the snapshot's.
-			ResidentChunkLightBoundary.restoreFlagAtPausedTickTail(level, target, batch);
 		} catch (RuntimeException light) {
 			CoWorldLog.info("[install] section refused chunk={} section=light reason={}",
 				position.x() + "," + position.z(), light);
@@ -133,6 +132,44 @@ public final class ResidentChunkGeneralInstall {
 			CoWorldLog.info("[install] section refused chunk={} section=entities reason={}",
 				position.x() + "," + position.z(), refusal);
 			return Outcome.REFUSED_ENTITIES;
+		}
+		// The light the install queued is published by the engine on its own worker thread, so nothing here can
+		// recapture it yet: the caller verifies at a later paused tail.
+		return Outcome.PENDING_VERIFICATION;
+	}
+
+	/**
+	 * The verification the install defers: the engine has published the queued light by now, so the chunk's light
+	 * flag is restored from the snapshot and the chunk is recaptured and compared with it byte for byte.
+	 *
+	 * @return {@link Outcome#PENDING_VERIFICATION} while the engine has not published the light yet, then
+	 * {@link Outcome#INSTALLED}, {@link Outcome#REFUSED_LIGHT} or {@link Outcome#REFUSED_VERIFICATION}
+	 */
+	public static Outcome verifyAtPausedTickTail(ServerLevel level, LevelChunk target, CompoundTag root, byte[] wanted,
+			SnapshotEnvelopeBatch batch, CanonicalReader.Limits limits, List<? extends Entity> entities,
+			RngCapture.Partitions partitions) {
+		Objects.requireNonNull(level, "level");
+		Objects.requireNonNull(target, "target");
+		Objects.requireNonNull(wanted, "wanted");
+		Objects.requireNonNull(batch, "batch");
+		Objects.requireNonNull(limits, "limits");
+		Objects.requireNonNull(entities, "entities");
+		Objects.requireNonNull(partitions, "partitions");
+		ChunkPos position = target.getPos();
+		if (!level.getServer().isSameThread() || level.isHandlingTick() || target.getLevel() != level
+			|| level.getChunkSource().getChunkNow(position.x(), position.z()) != target) {
+			throw new IllegalStateException("not the resident destination chunk at its paused verify boundary");
+		}
+		var lightRows = root.getCompound("extra").orElseThrow().getList("light").orElseThrow();
+		if (!ResidentChunkLightBoundary.layersPublished(level, position, lightRows)) {
+			return Outcome.PENDING_VERIFICATION;
+		}
+		try {
+			ResidentChunkLightBoundary.restoreFlagAtPausedTickTail(level, target, batch);
+		} catch (RuntimeException light) {
+			CoWorldLog.info("[install] section refused chunk={} section=light reason={}",
+				position.x() + "," + position.z(), light);
+			return Outcome.REFUSED_LIGHT;
 		}
 		try {
 			// The sub-tick counter belongs to the level, not the chunk: the restore raises it to the larger of the

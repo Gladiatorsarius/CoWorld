@@ -46,6 +46,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -55,21 +56,19 @@ public final class SnapshotGeneralInstallGameTest {
 				problem.set("the chunk is not resident at the tail: " + chunk);
 				return;
 			}
-			// The source state the snapshot carries: whatever the test's structure left in the chunk.
-			var source = capture(level, chunk);
-			snapshotBytes.set(source);
-			// Now make the destination differ in more than one slot, which is what the one-slot path refuses, and
-			// add the state a general restore has to replace rather than merge: a block entity and a scheduled tick.
-			var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
-			var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
-			level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
-			level.setBlockAndUpdate(second, Blocks.GRAVEL.defaultBlockState());
-			level.setBlockAndUpdate(new BlockPos(first.getX(), first.getY() + 1, first.getZ()),
-				Blocks.DIRT.defaultBlockState());
-			result.set(SubServerSnapshotInstall.install(level,
-				SubServerSnapshotInstall.ownership(owning(chunk)),
-				snapshot(level, chunk, source), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS,
-				entitiesOf(level, chunk), new SubServerChunkRandoms()));
+			if (snapshotBytes.get() == null) {
+				// The source state the snapshot carries: whatever the test's structure left in the chunk.
+				snapshotBytes.set(capture(level, chunk));
+				// Now make the destination differ in more than one slot, which is what the one-slot path refuses,
+				// and add the state a general restore has to replace rather than merge.
+				var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
+				var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
+				level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
+				level.setBlockAndUpdate(second, Blocks.GRAVEL.defaultBlockState());
+				level.setBlockAndUpdate(new BlockPos(first.getX(), first.getY() + 1, first.getZ()),
+					Blocks.DIRT.defaultBlockState());
+			}
+			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
 		});
 
 		helper.runAfterDelay(4, () -> {
@@ -91,6 +90,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
 		var carried = new AtomicReference<UUID>();
@@ -101,22 +101,20 @@ public final class SnapshotGeneralInstallGameTest {
 				problem.set("the chunk is not resident at the tail: " + chunk);
 				return;
 			}
-			// The snapshot carries this armor stand: it exists before the capture and is gone by the install.
-			var inSnapshot = stand(level, chunk, origin.getY() + 1, 6);
-			carried.set(inSnapshot.getUUID());
-			var source = capture(level, chunk, List.of(inSnapshot));
-			snapshotBytes.set(source);
-			inSnapshot.discard();
-			// The destination carries one the snapshot does not, so the install has to remove it.
-			stand(level, chunk, origin.getY() + 1, 10);
-			level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, origin.getY() + 1,
-				chunk.getMinBlockZ() + 4), Blocks.DIRT.defaultBlockState());
-			level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, origin.getY() + 1,
-				chunk.getMinBlockZ() + 11), Blocks.GRAVEL.defaultBlockState());
-			result.set(SubServerSnapshotInstall.install(level,
-				SubServerSnapshotInstall.ownership(owning(chunk)),
-				snapshot(level, chunk, source), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS,
-				List.of(), new SubServerChunkRandoms()));
+			if (snapshotBytes.get() == null) {
+				// The snapshot carries this armor stand: it exists before the capture and is gone by the install.
+				var inSnapshot = stand(level, chunk, origin.getY() + 1, 6);
+				carried.set(inSnapshot.getUUID());
+				snapshotBytes.set(capture(level, chunk, List.of(inSnapshot)));
+				inSnapshot.discard();
+				// The destination carries one the snapshot does not, so the install has to remove it.
+				stand(level, chunk, origin.getY() + 1, 10);
+				level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, origin.getY() + 1,
+					chunk.getMinBlockZ() + 4), Blocks.DIRT.defaultBlockState());
+				level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, origin.getY() + 1,
+					chunk.getMinBlockZ() + 11), Blocks.GRAVEL.defaultBlockState());
+			}
+			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
 		});
 
 		helper.runAfterDelay(4, () -> {
@@ -231,6 +229,32 @@ public final class SnapshotGeneralInstallGameTest {
 		stand.setPos(chunk.getMinBlockX() + offset + 0.5, y, chunk.getMinBlockZ() + offset + 0.5);
 		level.addFreshEntity(stand);
 		return stand;
+	}
+
+	/**
+	 * One install driven to its verdict across tails: the tail that installs writes the chunk and queues the light,
+	 * and a later tail verifies it once the engine has published that light.
+	 */
+	private static void installThenVerify(ServerLevel level, ChunkPos chunk, byte[] source,
+			java.util.List<? extends net.minecraft.world.entity.Entity> entities,
+			AtomicReference<SubServerSnapshotInstall.Result> result,
+			AtomicReference<SubServerSnapshotInstall.Pending> pending) {
+		if (result.get() != null) return;
+		if (pending.get() == null) {
+			var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)),
+				snapshot(level, chunk, source), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, entities,
+				new SubServerChunkRandoms());
+			if (install.awaitsVerification()) {
+				pending.set(install.pending());
+				return;
+			}
+			result.set(install);
+			return;
+		}
+		var verified = SubServerSnapshotInstall.verify(level, pending.get());
+		if (!verified.awaitsVerification()) {
+			result.set(verified);
+		}
 	}
 
 	/** The entities the destination chunk holds now, which a capture and the install both compare as part of it. */

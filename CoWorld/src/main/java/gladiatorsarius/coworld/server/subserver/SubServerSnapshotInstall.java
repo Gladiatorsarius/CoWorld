@@ -27,6 +27,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalLong;
@@ -61,6 +63,11 @@ public final class SubServerSnapshotInstall {
 	/** What one install attempt did. Only {@link #INSTALLED} means any state changed. */
 	public enum Outcome {
 		INSTALLED,
+		/**
+		 * Written, with its light queued: the engine publishes the light on its own thread, so the chunk is verified
+		 * at a later paused tail before it counts as installed or is advertised as caught up.
+		 */
+		PENDING_VERIFICATION,
 		/** The child is not authorized for this unit at the generation the snapshot names. */
 		REFUSED_NOT_OWNED,
 		/** The level is handling a tick, so there is no paused tail to install at. */
@@ -94,14 +101,46 @@ public final class SubServerSnapshotInstall {
 		}
 	}
 
-	/** One attempt's answer: the outcome, and the anchor only when something was installed. */
-	public record Result(Outcome outcome, Anchor anchor) {
+	/**
+	 * What a deferred install needs to finish at a later tail: the snapshot it came from, the bytes it has to equal,
+	 * and the bookkeeping that only becomes true once the verification passes.
+	 */
+	public record Pending(SnapshotPackets.Snapshot snapshot, byte[] wanted, CompoundTag root,
+			List<? extends Entity> entities, SnapshotEnvelopeBatch batch, CanonicalReader.Limits limits,
+			ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary boundary, RngCapture.Partitions partitions,
+			RngCapture.PartitionState partition, ChunkCatchUpSession session, SubServerChunkRandoms randoms,
+			BlockPos selected) {
+		public Pending {
+			// These four are read before the verification runs, so they are always the installer's own.
+			Objects.requireNonNull(snapshot, "snapshot");
+			Objects.requireNonNull(wanted, "wanted");
+			Objects.requireNonNull(root, "root");
+			Objects.requireNonNull(session, "session");
+		}
+
+		public ChunkPos position() {
+			return new ChunkPos(snapshot.x(), snapshot.z());
+		}
+	}
+
+	/** One attempt's answer: the outcome, the anchor only when something was installed, and the state a deferred
+	 * install still needs. */
+	public record Result(Outcome outcome, Anchor anchor, Pending pending) {
 		public Result {
 			Objects.requireNonNull(outcome, "outcome");
 		}
 
+		public Result(Outcome outcome, Anchor anchor) {
+			this(outcome, anchor, null);
+		}
+
 		public boolean installed() {
 			return outcome == Outcome.INSTALLED && anchor != null;
+		}
+
+		/** Whether the chunk is written and waiting for its light to publish before the verification. */
+		public boolean awaitsVerification() {
+			return outcome == Outcome.PENDING_VERIFICATION && pending != null;
 		}
 	}
 
@@ -242,8 +281,16 @@ public final class SubServerSnapshotInstall {
 		var partition = RngCapture.PartitionState.read(wantedRoot.getCompound("random")
 			.orElseThrow(() -> new IllegalArgumentException("the snapshot carries no random root")));
 		partitions.install(position, partition);
+		var pending = new Pending(snapshot, wanted, wantedRoot, entities, batch, limits, scope, boundary, partitions,
+			partition, session, randoms,
+			new BlockPos(position.getMinBlockX(), level.getMinY(), position.getMinBlockZ()));
 		var outcome = ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, wantedRoot, wanted, batch,
 			limits, entities, partitions);
+		if (outcome == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
+			// The light is queued and the engine publishes it on its own thread, so this chunk is not the snapshot's
+			// yet: nothing is published, anchored or adopted until a later tail verifies it.
+			return new Result(Outcome.PENDING_VERIFICATION, null, pending);
+		}
 		if (outcome != ResidentChunkGeneralInstall.Outcome.INSTALLED) {
 			CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 				position.x() + "," + position.z(), outcome);
@@ -252,16 +299,44 @@ public final class SubServerSnapshotInstall {
 			return new Result(outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_TERRAIN
 				? Outcome.REFUSED_NOT_ONE_SLOT : Outcome.REFUSED_UNVERIFIED, null);
 		}
-		if (!session.noteInstalled(scope, boundary)) {
+		return verified(pending);
+	}
+
+	/**
+	 * Finishes a deferred install at a paused tail. While the engine has not published the queued light the chunk
+	 * stays pending; once it has, the recapture either anchors the chunk or drops it.
+	 */
+	public static Result verify(ServerLevel level, Pending pending) {
+		Objects.requireNonNull(level, "level");
+		Objects.requireNonNull(pending, "pending");
+		var position = pending.position();
+		LevelChunk chunk = level.getChunk(position.x(), position.z());
+		var outcome = ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, chunk, pending.root(),
+			pending.wanted(), pending.batch(), pending.limits(), pending.entities(), pending.partitions());
+		if (outcome == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
+			return new Result(Outcome.PENDING_VERIFICATION, null, pending);
+		}
+		if (outcome != ResidentChunkGeneralInstall.Outcome.INSTALLED) {
+			CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+				position.x() + "," + position.z(), outcome);
+			return new Result(Outcome.REFUSED_UNVERIFIED, null);
+		}
+		return verified(pending);
+	}
+
+	/** The bookkeeping a verified install leaves behind: the session's boundary, the anchor and the chunk's streams. */
+	private static Result verified(Pending pending) {
+		var position = pending.position();
+		if (!pending.session().noteInstalled(pending.scope(), pending.boundary())) {
 			throw new IllegalStateException("resident snapshot session changed during install; keep the destination paused");
 		}
-		if (randoms.holds(position)) {
-			randoms.release(position);
+		if (pending.randoms().holds(position)) {
+			pending.randoms().release(position);
 		}
-		randoms.adopt(position, partition);
-		return new Result(Outcome.INSTALLED,
-			new Anchor(position, snapshot.completedTick(), snapshot.version(), snapshot.generation(),
-				new BlockPos(position.getMinBlockX(), level.getMinY(), position.getMinBlockZ())));
+		pending.randoms().adopt(position, pending.partition());
+		var snapshot = pending.snapshot();
+		return new Result(Outcome.INSTALLED, new Anchor(position, snapshot.completedTick(), snapshot.version(),
+			snapshot.generation(), pending.selected()));
 	}
 
 	private static Result refuse(Outcome outcome, SnapshotPackets.Snapshot snapshot, String reason) {
@@ -311,11 +386,26 @@ public final class SubServerSnapshotInstall {
 			Result install(SnapshotPackets.Snapshot snapshot, ChunkCatchUpSession session);
 		}
 
+		/**
+		 * Finishes one deferred install at this paused tail. The state is the one the installer handed back, so the
+		 * same caller that installs is the one that verifies, and nobody else can produce or interpret it.
+		 */
+		@FunctionalInterface
+		public interface Verifier {
+			Result verify(Object state);
+		}
+
+		/** What a pending install is keyed by: one chunk of one dimension. */
+		private record Key(String dimension, ChunkPos position) {
+		}
+
 		private final SubServerOwnership ownership;
 		private final Authority authority;
 		private final SubServerChunkVersions versions;
 		private final int capacity;
 		private final ArrayDeque<SnapshotPackets.Snapshot> waiting = new ArrayDeque<>();
+		/** Installs that wrote their chunk and are waiting for the engine to publish the light they queued. */
+		private final Map<Key, Object> pending = new LinkedHashMap<>();
 
 		public Intake(SubServerOwnership ownership, SubServerOffers offers, SubServerChunkVersions versions,
 				int capacity) {
@@ -343,6 +433,11 @@ public final class SubServerSnapshotInstall {
 				if (sameBoundary(queued, snapshot)) return false;
 			}
 			if (installed(snapshot)) return false;
+			// A snapshot for a chunk this child is still verifying supersedes that attempt: the chunk is written
+			// again from the newer snapshot, and the older one's verification would judge state it no longer holds.
+			synchronized (this) {
+				pending.remove(new Key(snapshot.dimension().toString(), new ChunkPos(snapshot.x(), snapshot.z())));
+			}
 			if (waiting.size() >= capacity) {
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 					snapshot.x() + "," + snapshot.z(), "the intake is full");
@@ -390,6 +485,14 @@ public final class SubServerSnapshotInstall {
 			}
 			var catchUp = new ChunkCatchUpSession(UUID.randomUUID());
 			Result result = installer.install(snapshot, catchUp);
+			if (result != null && result.awaitsVerification()) {
+				synchronized (this) {
+					pending.put(new Key(snapshot.dimension().toString(), position), result.pending());
+				}
+				CoWorldLog.debug("[subserver] snapshot pending verification chunk={} tick={}",
+					snapshot.x() + "," + snapshot.z(), snapshot.completedTick());
+				return new Attempt(snapshot, null, Outcome.PENDING_VERIFICATION);
+			}
 			if (result == null || !result.installed()) {
 				var outcome = result == null ? Outcome.REFUSED_MALFORMED : result.outcome();
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
@@ -401,6 +504,74 @@ public final class SubServerSnapshotInstall {
 			CoWorldLog.debug("[subserver] snapshot installed chunk={} tick={} version={} generation={}",
 				snapshot.x() + "," + snapshot.z(), anchor.completedTick(), anchor.version(), anchor.generation());
 			return new Attempt(snapshot, new Installed(snapshot, anchor), null);
+		}
+
+		/**
+		 * Every deferred install, verified at this paused tail. A chunk whose light the engine has not published stays
+		 * pending; one that verifies is anchored and becomes an install; one that refuses is dropped. A pending chunk
+		 * whose session has changed is dropped without touching it, because this child no longer owns it.
+		 */
+		public List<Attempt> verifyAtTickTail(Verifier verifier) {
+			Objects.requireNonNull(verifier, "verifier");
+			List<Map.Entry<Key, Object>> taken;
+			synchronized (this) {
+				taken = new ArrayList<>(pending.entrySet());
+			}
+			var settled = new ArrayList<Attempt>();
+			for (var entry : taken) {
+				var state = entry.getValue();
+				var snapshot = snapshotOf(state);
+				var session = ownership.session();
+				if (snapshot == null || session.isEmpty() || !session.get().equals(snapshot.sessionId())) {
+					synchronized (this) {
+						pending.remove(entry.getKey(), state);
+					}
+					continue;
+				}
+				Result result = verifier.verify(state);
+				if (result != null && result.awaitsVerification()) {
+					continue;
+				}
+				synchronized (this) {
+					pending.remove(entry.getKey(), state);
+				}
+				if (result == null || !result.installed()) {
+					var outcome = result == null ? Outcome.REFUSED_MALFORMED : result.outcome();
+					CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+						entry.getKey().position().x() + "," + entry.getKey().position().z(), outcome);
+					settled.add(new Attempt(snapshot, null, outcome));
+					continue;
+				}
+				var anchor = result.anchor();
+				versions.anchor(entry.getKey().position(), anchor.completedTick(), anchor.version());
+				CoWorldLog.debug("[subserver] snapshot verified chunk={} tick={} version={}",
+					entry.getKey().position().x() + "," + entry.getKey().position().z(), anchor.completedTick(),
+					anchor.version());
+				settled.add(new Attempt(snapshot, new Installed(snapshot, anchor), null));
+			}
+			return settled;
+		}
+
+		/** How many installs are waiting for their light to publish and their verification. */
+		public synchronized int pendingCount() {
+			return pending.size();
+		}
+
+		/** Drop one chunk's deferred install: this child released it, or the session it belonged to ended. */
+		public synchronized boolean dropPending(String dimension, ChunkPos position) {
+			return pending.remove(new Key(dimension, position)) != null;
+		}
+
+		/** Drop every deferred install, for a session that stopped or a commit that supersedes them. */
+		public synchronized int dropAllPending() {
+			int dropped = pending.size();
+			pending.clear();
+			return dropped;
+		}
+
+		/** The snapshot a pending state came from, or null when it is not one this intake stored. */
+		private static SnapshotPackets.Snapshot snapshotOf(Object state) {
+			return state instanceof Pending pendingState ? pendingState.snapshot() : null;
 		}
 
 		/** A snapshot this child already installed: same chunk, generation, boundary and version. */
