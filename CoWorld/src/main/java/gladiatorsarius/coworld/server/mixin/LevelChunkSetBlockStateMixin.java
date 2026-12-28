@@ -33,7 +33,7 @@ public final class LevelChunkSetBlockStateMixin {
 		LevelChunk chunk = (LevelChunk) (Object) this;
 		if (!gladiatorsarius.coworld.server.deltasync.PlayerInputAction.active()) return;
 		if (gladiatorsarius.coworld.server.CoWorldServer.forwardPlayerAction(
-				chunk.getLevel().dimension().identifier(), pos, state)) {
+				chunk.getLevel().dimension().identifier(), pos, chunk.getBlockState(pos), state)) {
 			cir.setReturnValue(null);
 		}
 	}

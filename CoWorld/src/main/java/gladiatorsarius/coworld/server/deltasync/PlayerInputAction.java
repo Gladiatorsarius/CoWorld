@@ -44,6 +44,13 @@ public final class PlayerInputAction {
 		CURRENT.remove();
 	}
 
+	/** The player whose action is in progress. Only meaningful while an action is in progress. */
+	public static UUID player() {
+		var action = CURRENT.get();
+		if (action == null) throw new IllegalStateException("no player action in progress");
+		return action.player();
+	}
+
 	/** Whether the write being made right now is one a player action caused. */
 	public static boolean active() {
 		return CURRENT.get() != null;
