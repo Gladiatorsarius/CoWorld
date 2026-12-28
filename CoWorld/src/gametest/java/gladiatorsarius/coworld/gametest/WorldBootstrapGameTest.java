@@ -25,8 +25,11 @@ public final class WorldBootstrapGameTest {
 	public void theRunningServersWorldIsStagedIntoALevelDirectory(GameTestHelper helper) {
 		try {
 			var server = helper.getLevel().getServer();
-			// The game test server runs from a relative directory, and the staging requires an absolute save path.
+			// A save that has never been flushed has no level.dat to stage, and the staging needs an absolute path.
+			server.saveEverything(true, true, true);
 			Path save = server.getWorldPath(LevelResource.ROOT).toAbsolutePath();
+			helper.assertTrue(Files.isRegularFile(save.resolve("level.dat")),
+				"the server has no level.dat to stage at " + save);
 			Path store = Files.createTempDirectory("coworld-world-bootstrap");
 			Path level = store.resolve("world-test");
 			var roots = WorldRoots.forSave(save);
