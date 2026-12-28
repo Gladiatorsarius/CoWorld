@@ -30,6 +30,11 @@ public final class WorldBootstrapGameTest {
 			Path save = server.getWorldPath(LevelResource.ROOT).toAbsolutePath();
 			helper.assertTrue(Files.isRegularFile(save.resolve("level.dat")),
 				"the server has no level.dat to stage at " + save);
+			// A save no player has written to has neither player-data layout, and WorldRoots declines such a save;
+			// the modern layout is the one a running server uses.
+			if (!Files.isDirectory(save.resolve("players")) && !Files.isDirectory(save.resolve("playerdata"))) {
+				Files.createDirectories(save.resolve("playerdata"));
+			}
 			Path store = Files.createTempDirectory("coworld-world-bootstrap");
 			Path level = store.resolve("world-test");
 			var roots = WorldRoots.forSave(save);
