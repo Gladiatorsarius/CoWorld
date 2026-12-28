@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 
@@ -33,8 +34,27 @@ public final class ServerInputPath {
 	private static final ServerInputForwarding.Forwarding REFUSED =
 		new ServerInputForwarding.Forwarding(ServerInputForwarding.Decision.REFUSED, Optional.empty());
 
+	/** How long an unacknowledged action waits before it is sent again, in server ticks. */
+	public static final int RESEND_TIMEOUT_TICKS = 20;
+	/** The longest a resend waits, so a session that stays silent is not retried forever at full rate. */
+	public static final int RESEND_BACKOFF_CAP_TICKS = 200;
+
+	/** One unacknowledged action: when it is next due, and how many times it has been sent. */
+	private record Retry(long dueAt, int attempts) {
+		private Retry resent(long now) {
+			int next = Math.min(attempts + 1, 4);
+			return new Retry(now + Math.min(RESEND_TIMEOUT_TICKS << (next - 1), RESEND_BACKOFF_CAP_TICKS), next);
+		}
+	}
+
+	/** One target's sequence, which is the identity of an action across its resends. */
+	private record Sent(ChunkHashComparer.ChunkKey chunk, long sequence) {
+	}
+
 	private final ServerInputForwarding.Owners owners;
 	private final ServerInputLanes lanes;
+	private final Map<UUID, Map<Sent, Retry>> retries = new java.util.HashMap<>();
+	private long now;
 
 	public ServerInputPath(ServerInputForwarding.Owners owners, ServerInputLanes lanes) {
 		this.owners = Objects.requireNonNull(owners, "owners");
@@ -52,12 +72,71 @@ public final class ServerInputPath {
 		if (owner.isEmpty()) return LEFT_ALONE;
 		var routing = lanes.routing(owner.get().ownerSession());
 		if (routing.isEmpty()) return REFUSED;
-		return new ServerInputForwarding(owners, routing.get()).action(dimension, position, cause, update);
+		var forwarding = new ServerInputForwarding(owners, routing.get()).action(dimension, position, cause, update);
+		if (forwarding.decision() == ServerInputForwarding.Decision.FORWARDED) {
+			var delivery = gladiatorsarius.coworld.common.protocol.InputRelay.delivery(forwarding.frame().orElseThrow());
+			retries.computeIfAbsent(owner.get().ownerSession(), ignored -> new java.util.HashMap<>())
+				.put(new Sent(chunk, delivery.sequence()), new Retry(now + RESEND_TIMEOUT_TICKS, 1));
+		}
+		return forwarding;
+	}
+
+	/** Move this path's clock, which is what decides when an unacknowledged action is due again. */
+	public void tick(long serverTick) {
+		this.now = serverTick;
+	}
+
+	/** The sessions with a route, which are the ones a resend has to look at. */
+	public java.util.Set<UUID> sessions() {
+		return lanes.sessions();
+	}
+
+	/**
+	 * What this session has not acknowledged yet: the actions that were sequenced for it and never came back. A
+	 * delivery that was lost on the way is still here, with the sequence and cause it was given, so resending it cannot
+	 * turn one action into two.
+	 */
+	public java.util.List<InputPackets.Delivery> replay(UUID session) {
+		var pending = retries.get(session);
+		if (pending == null || pending.isEmpty()) return java.util.List.of();
+		boolean due = false;
+		for (var retry : pending.values()) {
+			if (retry.dueAt() <= now) {
+				due = true;
+				break;
+			}
+		}
+		if (!due) return java.util.List.of();
+		var routing = lanes.routing(session);
+		if (routing.isEmpty()) return java.util.List.of();
+		var deliveries = new java.util.ArrayList<InputPackets.Delivery>();
+		for (var delivery : routing.get().replay(session)) {
+			var key = new Sent(new ChunkHashComparer.ChunkKey(delivery.scope().dimension(),
+				new net.minecraft.world.level.ChunkPos(delivery.scope().x(), delivery.scope().z())), delivery.sequence());
+			var retry = pending.get(key);
+			if (retry == null || retry.dueAt() > now) continue;
+			deliveries.add(delivery);
+			pending.put(key, retry.resent(now));
+		}
+		return deliveries;
 	}
 
 	/** Take one acknowledgement from an owner; only its own route can accept it. */
 	public boolean acknowledge(UUID session, InputPackets.Watermark watermark) {
-		return lanes.acknowledge(session, watermark);
+		boolean acknowledged = lanes.acknowledge(session, watermark);
+		if (acknowledged) forgetAcknowledged(session, watermark);
+		return acknowledged;
+	}
+
+	/** Nothing below the watermark can still be waiting for an answer. */
+	private void forgetAcknowledged(UUID session, InputPackets.Watermark watermark) {
+		var pending = retries.get(session);
+		if (pending == null) return;
+		var chunk = new ChunkHashComparer.ChunkKey(watermark.scope().dimension(),
+			new net.minecraft.world.level.ChunkPos(watermark.scope().x(), watermark.scope().z()));
+		pending.keySet().removeIf(sent -> sent.chunk().equals(chunk)
+			&& sent.sequence() <= watermark.lastAppliedSequence());
+		if (pending.isEmpty()) retries.remove(session);
 	}
 
 	/** The floor each chunk of one cycle has to carry, from the sequences its owner acknowledged. */

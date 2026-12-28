@@ -285,6 +285,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (driver != null) driver.tick(server);
 			var lanes = cycleLanes;
 			if (lanes != null) lanes.tick(server.getTickCount());
+			resendUnacknowledgedInputs(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
@@ -504,6 +505,31 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		CoWorldLog.debug("[deltasync] watermark session={} chunk={},{},{} sequence={} accepted={}", session,
 			watermark.scope().x(), watermark.scope().z(), watermark.scope().generation(),
 			watermark.lastAppliedSequence(), acknowledged);
+	}
+
+	/**
+	 * Send again what an owner has not acknowledged. A delivery lost on the way leaves its sequence unacknowledged, and
+	 * retention still holds the action with the sequence and cause it was given, so this resends the same action rather
+	 * than a new one; the owner's deduplication turns the repeat into one application. Each message pays the receiving
+	 * session's budget like any other bulk frame, and a session that cannot afford one waits for a later tick.
+	 */
+	private static void resendUnacknowledgedInputs(long serverTick) {
+		var path = inputPath;
+		var view = snapshotSessions;
+		if (path == null || view == null) return;
+		path.tick(serverTick);
+		for (var session : path.sessions()) {
+			for (var delivery : path.replay(session)) {
+				var player = view.player(session);
+				if (player == null) break;
+				long bytes = InputPackets.accountedBytes(delivery);
+				var sync = CoWorldServer.sync;
+				if (sync == null || !sync.chargeRelay(player, (int) Math.min(Integer.MAX_VALUE, bytes))) break;
+				ServerPlayNetworking.send(player, delivery);
+				CoWorldLog.debug("[deltasync] input resent session={} chunk={},{} sequence={} bytes={}", session,
+					delivery.scope().x(), delivery.scope().z(), delivery.sequence(), bytes);
+			}
+		}
 	}
 
 	/**

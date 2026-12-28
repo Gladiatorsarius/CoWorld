@@ -95,6 +95,26 @@ public final class InputRouting {
 	}
 
 	/**
+	 * The deliveries this owner has not acknowledged yet, in target-local order, for a resend. Retention is the only
+	 * record of an action the owner never answered: a delivery lost on the way leaves the sequence unacknowledged, so
+	 * the same action goes out again with the same sequence and the same cause, and the owner's deduplication keeps it
+	 * to one application.
+	 */
+	public java.util.List<InputPackets.Delivery> replay(UUID ownerSession) {
+		Objects.requireNonNull(ownerSession, "ownerSession");
+		var deliveries = new java.util.ArrayList<InputPackets.Delivery>();
+		for (var sequencer : sequencers.values()) {
+			var scope = sequencer.acknowledged().scope();
+			if (!scope.ownerSession().equals(ownerSession)) continue;
+			for (var delivery : sequencer.replay(scope)) {
+				deliveries.add(new InputPackets.Delivery(wireScope(delivery.scope()), delivery.sequence(),
+					delivery.cause(), encode(delivery.payload())));
+			}
+		}
+		return deliveries;
+	}
+
+	/**
 	 * Take one acknowledgement from an owner.
 	 *
 	 * @return false when the watermark names another target, a scope this target is not routed to, or a sequence the
