@@ -91,7 +91,9 @@ public final class RejoinPackets {
 			if (entries == null || entries.size() > MAX_CHUNKS) {
 				throw new IllegalArgumentException("invalid rejoin hash count");
 			}
-			Set<Long> keys = new HashSet<>(entries.size() * 2);
+			// No capacity hint: the set holds at most MAX_CHUNKS entries, and a capacity derived from the count is
+			// arithmetic no test can observe, which makes it a mutation that survives for the wrong reason.
+			Set<Long> keys = new HashSet<>();
 			for (Entry entry : entries) {
 				Objects.requireNonNull(entry, "entry");
 				if (!keys.add(key(entry.x(), entry.z()))) {
