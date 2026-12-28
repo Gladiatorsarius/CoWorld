@@ -285,7 +285,7 @@ server/
 │   └── ChunkHashComparer.java          # client hashes vs authoritative state
 ├── disconnect/                         # disconnect.md
 │   ├── HeartbeatWatchdog.java          # disconnect_timeout_ticks from last heartbeat
-│   ├── OwnershipReclaimer.java         # reclaims a vanished owner's chunks
+│   ├── OwnershipReclaimer.java         # grace, then returns a disconnected owner's chunks
 │   └── HandBackTracker.java            # confirms clean hand-back after grace ticks
 └── arbitration/                        # multi-client-arbitration.md
     ├── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
