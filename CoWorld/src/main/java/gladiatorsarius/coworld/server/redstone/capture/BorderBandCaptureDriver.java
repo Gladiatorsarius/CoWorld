@@ -11,12 +11,16 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -35,8 +39,10 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
  * that has no summary at its current revision and stops there; the boundary's status is logged at debug only
  * when it changes, so a fast clock beside a border does not turn into a per-tick log stream.
  *
- * <p>The capture budget bounds the work one tick may spend on borders. The queue is drained in insertion
- * order, and a boundary whose capture is refused is dropped instead of retried: the next change in either
+ * <p>The capture budget bounds the work one tick may spend on borders. The queue is drained nearest a player's
+ * chunk first, in insertion order among equals, because the borders around where a player stands are the ones a
+ * claim can use: a boundary still queued has no edge, so draining it first is what lets the components beside a
+ * player resolve. A boundary whose capture is refused is dropped instead of retried: the next change in either
  * band or the next load marks it again, so a band that cannot be read cannot spin the server.
  *
  * <p>Owner-thread only: the queue, the topology and the token codec are confined to the thread that ticks the
@@ -166,8 +172,9 @@ public final class BorderBandCaptureDriver {
         int captured = 0;
         int refused = 0;
         long started = System.nanoTime();
+        var players = playerChunks(server);
         while (budget > 0 && !queue.isEmpty()) {
-            var next = queue.iterator().next();
+            var next = nearest(queue, Tracked::boundary, players);
             queue.remove(next);
             var outcome = visit(server, next, budget);
             captured += outcome.captured;
@@ -181,6 +188,49 @@ public final class BorderBandCaptureDriver {
     }
 
     private record Outcome(int captured, int refused) {
+    }
+
+    /** The chunk each connected player stands in, which is what the drain order is measured from. */
+    private static List<ChunkPos> playerChunks(MinecraftServer server) {
+        if (server == null) {
+            return List.of();
+        }
+        var chunks = new ArrayList<ChunkPos>();
+        for (var player : server.getPlayerList().getPlayers()) {
+            chunks.add(player.chunkPosition());
+        }
+        return chunks;
+    }
+
+    /**
+     * The queue entry to drain next: the one nearest a player's chunk, and the first inserted among equals. With no
+     * player to measure from, the queue keeps its insertion order, so a server with nobody on it drains exactly as
+     * it did before.
+     */
+    static <T> T nearest(Collection<T> entries, java.util.function.Function<T, Boundary> boundaryOf,
+                         List<ChunkPos> players) {
+        T best = null;
+        long bestDistance = Long.MAX_VALUE;
+        for (var entry : entries) {
+            if (best == null) {
+                best = entry;
+            }
+            if (players.isEmpty()) {
+                continue;
+            }
+            var boundary = boundaryOf.apply(entry);
+            long distance = Long.MAX_VALUE;
+            for (var player : players) {
+                long dx = Math.abs((long) boundary.first().x() - player.x());
+                long dz = Math.abs((long) boundary.first().z() - player.z());
+                distance = Math.min(distance, dx * dx + dz * dz);
+            }
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = entry;
+            }
+        }
+        return best;
     }
 
     /**
