@@ -41,8 +41,16 @@ import java.util.UUID;
 public final class RejoinHashExchange {
 	/** How many declared chunks one session may hold waiting for their capture. */
 	public static final int MAX_PENDING = RejoinPackets.MAX_CHUNKS * 4;
-	/** How long after a session joins its declaration still counts, in ticks: about five seconds at 20 TPS. */
-	public static final int DECLARATION_WINDOW_TICKS = 100;
+	/**
+	 * How long after a session joins its declaration still counts, in ticks.
+	 *
+	 * <p>Five seconds is too short for the path that produces a declaration: the client's child is launched after the
+	 * accept, its loopback link has an accept timeout of two minutes and its handshake one of ten seconds before it
+	 * runs at all, and only then can it name a chunk. A window that closed before the child existed would make the
+	 * whole exchange a no-op. Two minutes is that launch budget; a declaration inside it is harmless whenever it
+	 * arrives, because it only settles captures still to come, and one that arrives after it is ignored as before.
+	 */
+	public static final int DECLARATION_WINDOW_TICKS = 2400;
 
 	private record Key(Identifier dimension, int x, int z) {
 		private Key {
