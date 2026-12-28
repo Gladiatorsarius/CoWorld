@@ -38,12 +38,38 @@ public final class ServerInputPath {
 	public static final int RESEND_TIMEOUT_TICKS = 20;
 	/** The longest a resend waits, so a session that stays silent is not retried forever at full rate. */
 	public static final int RESEND_BACKOFF_CAP_TICKS = 200;
+	/** How many times an action is sent before the server stops trying to deliver it. */
+	public static final int MAX_RESEND_ATTEMPTS = 4;
+	/** How long an action is retried before it is given up, which is when its prediction is corrected. */
+	public static final int GIVE_UP_TICKS = 400;
 
-	/** One unacknowledged action: when it is next due, and how many times it has been sent. */
-	private record Retry(long dueAt, int attempts) {
+	/**
+	 * One unacknowledged action: when it is next due, how many times it was sent, when it was first sent, and the write
+	 * it carries. The position travels with the action rather than with the prediction the client drew from it, so the
+	 * correction a give-up owes outlives {@link #PREDICTED_TTL_TICKS} however long the retry window is.
+	 */
+	private record Retry(long dueAt, int attempts, long firstSentAt, Identifier dimension, BlockPos position) {
+		/** Whether every send this action is allowed has already gone out. */
+		private boolean lastAttemptSent() {
+			return attempts >= MAX_RESEND_ATTEMPTS;
+		}
+
 		private Retry resent(long now) {
-			int next = Math.min(attempts + 1, 4);
-			return new Retry(now + Math.min(RESEND_TIMEOUT_TICKS << (next - 1), RESEND_BACKOFF_CAP_TICKS), next);
+			return new Retry(now + Math.min(RESEND_TIMEOUT_TICKS << attempts, RESEND_BACKOFF_CAP_TICKS),
+				attempts + 1, firstSentAt, dimension, position);
+		}
+
+		/** Whether this action has had its last send and waited long enough to be given up. */
+		private boolean givenUp(long now) {
+			return lastAttemptSent() && now - firstSentAt >= GIVE_UP_TICKS;
+		}
+	}
+
+	/** One write a client predicted and this server will never confirm: the position it has to give back. */
+	public record GivenUp(Identifier dimension, BlockPos position) {
+		public GivenUp {
+			Objects.requireNonNull(dimension, "dimension");
+			Objects.requireNonNull(position, "position");
 		}
 	}
 
@@ -64,6 +90,8 @@ public final class ServerInputPath {
 
 	private final Map<UUID, Map<Sent, Retry>> retries = new java.util.HashMap<>();
 	private final Map<UUID, java.util.ArrayDeque<Predicted>> predicted = new java.util.HashMap<>();
+	/** The predictions this server has stopped trying to deliver, waiting for the caller to correct them. */
+	private final Map<UUID, java.util.List<GivenUp>> givenUp = new java.util.HashMap<>();
 	private long now;
 
 	public ServerInputPath(ServerInputForwarding.Owners owners, ServerInputLanes lanes) {
@@ -85,11 +113,13 @@ public final class ServerInputPath {
 		var forwarding = new ServerInputForwarding(owners, routing.get()).action(dimension, position, cause, update);
 		if (forwarding.decision() == ServerInputForwarding.Decision.FORWARDED) {
 			var delivery = gladiatorsarius.coworld.common.protocol.InputRelay.delivery(forwarding.frame().orElseThrow());
+			var sent = new Sent(chunk, delivery.sequence());
+			var immutable = position.immutable();
 			retries.computeIfAbsent(owner.get().ownerSession(), ignored -> new java.util.HashMap<>())
-				.put(new Sent(chunk, delivery.sequence()), new Retry(now + RESEND_TIMEOUT_TICKS, 1));
+				.put(sent, new Retry(now + RESEND_TIMEOUT_TICKS, 1, now, dimension, immutable));
 			var writes = predicted.computeIfAbsent(owner.get().ownerSession(), ignored -> new java.util.ArrayDeque<>());
 			if (writes.size() >= MAX_PREDICTED) writes.removeFirst();
-			writes.addLast(new Predicted(dimension, position.immutable(), now));
+			writes.addLast(new Predicted(dimension, immutable, now));
 		}
 		return forwarding;
 	}
@@ -131,9 +161,10 @@ public final class ServerInputPath {
 	public java.util.List<InputPackets.Delivery> replay(UUID session) {
 		var pending = retries.get(session);
 		if (pending == null || pending.isEmpty()) return java.util.List.of();
+		sweepGivenUp(session, pending);
 		boolean due = false;
 		for (var retry : pending.values()) {
-			if (retry.dueAt() <= now) {
+			if (retry.dueAt() <= now && !retry.lastAttemptSent()) {
 				due = true;
 				break;
 			}
@@ -146,11 +177,44 @@ public final class ServerInputPath {
 			var key = new Sent(new ChunkHashComparer.ChunkKey(delivery.scope().dimension(),
 				new net.minecraft.world.level.ChunkPos(delivery.scope().x(), delivery.scope().z())), delivery.sequence());
 			var retry = pending.get(key);
-			if (retry == null || retry.dueAt() > now) continue;
+			if (retry == null || retry.dueAt() > now || retry.lastAttemptSent()) continue;
 			deliveries.add(delivery);
 			pending.put(key, retry.resent(now));
 		}
 		return deliveries;
+	}
+
+	/**
+	 * Stops trying to deliver the actions that have had their last send and waited out the give-up window, and keeps
+	 * the write each of them carried. A given-up action is never retried again: the client's copy is corrected
+	 * instead, which is the only way it can be brought back to what the real server holds.
+	 */
+	private void sweepGivenUp(UUID session, Map<Sent, Retry> pending) {
+		for (var iterator = pending.entrySet().iterator(); iterator.hasNext(); ) {
+			var entry = iterator.next();
+			if (!entry.getValue().givenUp(now)) {
+				continue;
+			}
+			iterator.remove();
+			givenUp.computeIfAbsent(session, ignored -> new java.util.ArrayList<>())
+				.add(new GivenUp(entry.getValue().dimension(), entry.getValue().position()));
+		}
+		if (pending.isEmpty()) {
+			retries.remove(session);
+		}
+	}
+
+	/**
+	 * Everything this server has given up on since the last call, per session: every position whose action will never
+	 * be confirmed, which the caller corrects with the real server's own state. Taking it clears it for every session,
+	 * so a correction whose session has no client left is dropped here rather than held for a session that never comes
+	 * back.
+	 */
+	public Map<UUID, java.util.List<GivenUp>> takeGivenUp() {
+		if (givenUp.isEmpty()) return Map.of();
+		var taken = new java.util.HashMap<UUID, java.util.List<GivenUp>>(givenUp);
+		givenUp.clear();
+		return taken;
 	}
 
 	/** Take one acknowledgement from an owner; only its own route can accept it. */

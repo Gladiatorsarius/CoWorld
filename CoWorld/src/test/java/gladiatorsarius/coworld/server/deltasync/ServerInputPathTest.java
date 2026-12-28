@@ -20,6 +20,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ServerInputPathTest {
@@ -48,6 +49,91 @@ class ServerInputPathTest {
 	private static Map<History, Frontier> frontier(long appliedInput) {
 		return Map.of(new History(WORLD.toString(), HISTORY),
 			new Frontier(GENERATION, 5, Map.of(CHUNK, new Boundary(3, appliedInput)), Set.of()));
+	}
+
+	@Test
+	void givesUpAnActionNoOwnerAnsweredAndNamesThePredictionItLeft() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		path.action(WORLD, PLACE, CAUSE, update());
+
+		for (long tick = 0; tick < ServerInputPath.GIVE_UP_TICKS; tick += ServerInputPath.RESEND_TIMEOUT_TICKS) {
+			path.tick(tick);
+			path.replay(SESSION);
+			assertTrue(path.takeGivenUp().isEmpty(), "an action still inside its window is not given up");
+		}
+
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1);
+		path.replay(SESSION);
+		var gone = path.takeGivenUp().get(SESSION);
+
+		assertNotNull(gone, "an action the owner never answered is given up once its window passes");
+		assertEquals(1, gone.size(), "and it is given up once");
+		assertEquals(PLACE, gone.getFirst().position(), "the position it wrote is the one to correct");
+		assertEquals(WORLD, gone.getFirst().dimension());
+		assertTrue(path.takeGivenUp().isEmpty(), "taking them clears them");
+	}
+
+	@Test
+	void correctsAPredictionTheRelayPathHasAlreadyForgotten() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		path.action(WORLD, PLACE, CAUSE, update());
+
+		path.tick(ServerInputPath.PREDICTED_TTL_TICKS + 1);
+		path.replay(SESSION);
+		assertFalse(path.predicted(SESSION, WORLD, PLACE),
+			"the relay path stops treating this position as a prediction after its time to live");
+
+		for (long tick = ServerInputPath.PREDICTED_TTL_TICKS + 2;
+				tick <= ServerInputPath.GIVE_UP_TICKS + 1; tick++) {
+			path.tick(tick);
+			path.replay(SESSION);
+		}
+		var gone = path.takeGivenUp().get(SESSION);
+
+		assertNotNull(gone, "the correction is still owed after the prediction record itself is gone");
+		assertEquals(1, gone.size(), "one action gave up on is one position to correct");
+		assertEquals(PLACE, gone.getFirst().position(),
+			"the write the given-up action carried is the position to correct");
+	}
+
+	@Test
+	void sendsAnUnansweredActionItsAttemptsAndNoMore() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		path.action(WORLD, PLACE, CAUSE, update());
+
+		int sends = 1;
+		for (long tick = 1; tick <= ServerInputPath.GIVE_UP_TICKS; tick++) {
+			path.tick(tick);
+			sends += path.replay(SESSION).size();
+		}
+
+		assertEquals(ServerInputPath.MAX_RESEND_ATTEMPTS, sends,
+			"an action is sent its maximum number of times, not one time more");
+	}
+
+	@Test
+	void doesNotGiveUpAnActionTheOwnerAcknowledged() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		var sent = InputRelay.delivery(path.action(WORLD, PLACE, CAUSE, update()).frame().orElseThrow());
+		path.acknowledge(SESSION, new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x(), POSITION.z(), SESSION, GENERATION), sent.sequence()));
+
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1);
+		path.replay(SESSION);
+
+		assertTrue(path.takeGivenUp().isEmpty(), "an acknowledged action has nothing to correct");
 	}
 
 	@Test

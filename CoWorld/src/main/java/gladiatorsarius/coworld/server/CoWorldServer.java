@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -117,6 +118,7 @@ import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
 import gladiatorsarius.coworld.server.deltasync.CycleInstaller;
 import gladiatorsarius.coworld.server.deltasync.PendingDrops;
 import gladiatorsarius.coworld.server.deltasync.PlayerInputAction;
+import gladiatorsarius.coworld.server.deltasync.PredictionReverts;
 import gladiatorsarius.coworld.server.deltasync.ResultBroadcaster;
 import gladiatorsarius.coworld.server.deltasync.ServerInputForwarding;
 import gladiatorsarius.coworld.server.deltasync.ServerInputLanes;
@@ -191,6 +193,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ServerPlayerStateTransfer playerStateTransfers;
 	/** The breaks that left the real server and wait for the owner's cycle to confirm them before they drop. */
 	private static PendingDrops pendingDrops;
+	/** The predictions given up on, waiting to be corrected a few per tick. */
+	private static PredictionReverts predictionReverts;
 	/** The server's tick as of its last completed tick, which is the clock the input path ages by. */
 	private static long serverTick;
 	/** The facts of the last ranked round, so an eligibility check can ask what is true now. */
@@ -356,6 +360,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				inputPath = new ServerInputPath(
 					CoWorldServer::committedOwner, inputLanes);
 				pendingDrops = new PendingDrops();
+				predictionReverts = new PredictionReverts();
 				cycleLanes.inputs(inputLanes);
 			}
 			if (ownership != null) {
@@ -405,6 +410,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			playerCrossings = null;
 			playerFreezes = null;
 			rejoinHashes = null;
+			predictionReverts = null;
 			forwardPlayerInput = false;
 			playerPositions = null;
 			playerStateReturns = null;
@@ -440,6 +446,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (crossingsView != null) crossingsView.forget(listener.player.getUUID());
 			var positionsView = playerPositions;
 			if (positionsView != null) positionsView.forget(listener.player.getUUID());
+			var reverts = predictionReverts;
+			if (reverts != null) reverts.forgetPlayer(listener.player.getUUID());
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
 			if (handler != null) {
 				leaveChunkSnapshots(handler.activeSession());
@@ -524,6 +532,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var lanes = cycleLanes;
 			if (lanes != null) lanes.tick(server.getTickCount());
 			resendUnacknowledgedInputs(server.getTickCount());
+			revertGivenUpPredictions();
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
 			returnDisconnected(server.getTickCount());
@@ -1083,6 +1092,58 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		CoWorldLog.debug("[deltasync] watermark session={} chunk={},{},{} sequence={} accepted={}", session,
 			watermark.scope().x(), watermark.scope().z(), watermark.scope().generation(),
 			watermark.lastAppliedSequence(), acknowledged);
+	}
+
+	/**
+	 * Corrects the predictions this server has stopped trying to deliver: every position whose action will never be
+	 * confirmed gets the real server's own state there, as a vanilla block update, because the action was never
+	 * applied here. The queue is drained a few per tick, and what the cap defers stays queued for the next tick
+	 * rather than being dropped, so a large give-up is a slower correction and not a lost one. What a session gave up
+	 * on is taken whether or not its player is still here, so nothing waits for a client that cannot receive it, and
+	 * a correction for a level the player has left or a position whose chunk this server does not hold is dropped
+	 * rather than loading the chunk to answer it.
+	 */
+	private static void revertGivenUpPredictions() {
+		var path = inputPath;
+		var view = snapshotSessions;
+		var reverts = predictionReverts;
+		if (path == null || view == null || reverts == null) {
+			return;
+		}
+		for (var entry : path.takeGivenUp().entrySet()) {
+			var player = view.player(entry.getKey());
+			if (player == null) {
+				continue;
+			}
+			for (var givenUp : entry.getValue()) {
+				if (!reverts.revert(player.getUUID(), givenUp.dimension(), givenUp.position())) {
+					CoWorldLog.warn("[deltasync] prediction correction queued out player={} position={}",
+						player.getUUID(), givenUp.position());
+				}
+			}
+		}
+		for (var session : path.sessions()) {
+			var player = view.player(session);
+			if (player == null) {
+				continue;
+			}
+			for (var revert : reverts.drain(player.getUUID(),
+					PredictionReverts.MAX_PER_TICK)) {
+				var level = player.level();
+				if (!level.dimension().identifier().equals(revert.dimension())) {
+					continue;
+				}
+				var chunk = level.getChunkSource().getChunkNow(revert.position().getX() >> 4,
+					revert.position().getZ() >> 4);
+				if (chunk == null) {
+					continue;
+				}
+				player.connection.send(new ClientboundBlockUpdatePacket(
+					revert.position(), chunk.getBlockState(revert.position())));
+				CoWorldLog.debug("[deltasync] prediction reverted player={} dimension={} position={}",
+					player.getUUID(), revert.dimension(), revert.position());
+			}
+		}
 	}
 
 	/**

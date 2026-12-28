@@ -182,6 +182,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[deltasync]` | `input forwarded session={} chunk={},{} sequence={} bytes={}` | An action on an owned chunk went to that chunk's owner as its sequenced delivery. |
 | `CoWorldServer` | `[deltasync]` | `input drop confirmed player={} pos={},{},{}` | A break the real server forwarded was confirmed by the owner's cycle, so the drop the player was owed was produced from the confirmed state. |
 | `CoWorldServer` | `[deltasync]` | `input resent session={} chunk={},{} sequence={} bytes={}` | An action the owner had not acknowledged went out again, with the sequence and cause it was first given. |
+| `CoWorldServer` | `[deltasync]` | `prediction reverted player={} dimension={} position={}` | A prediction this server gave up on was corrected at that position with the real server's own block state. |
+| `CoWorldServer` | `[deltasync]` | `prediction correction queued out player={} position={}` | A given-up prediction could not be queued because the player's correction queue is full; the client keeps that prediction until the queue drains or the player relinks. |
 | `CoWorldServer` | `[deltasync]` | `input not sent session={} bytes={} reason=budget` | The owner's transfer budget could not pay for the delivery, so it was not sent. |
 | `CoWorldServer` | `[deltasync]` | `watermark session={} chunk={},{},{} sequence={} accepted={}` | An owner acknowledged the last input sequence it applied on one target, and whether the real server took it. |
 | `CoWorldServer` | `[deltasync]` | `relay session={} chunks={} bytes={}` | An installed cycle went to another session whose view holds a chunk it changed. |
