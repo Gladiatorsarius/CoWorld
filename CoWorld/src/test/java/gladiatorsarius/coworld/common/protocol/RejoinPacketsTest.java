@@ -180,6 +180,23 @@ class RejoinPacketsTest {
 	}
 
 	@Test
+	void anAnswerMessageCountsEveryWidthOfACoordinate() {
+		// Every width of a coordinate, and the widest values an int coordinate can take: a count that stops early, or
+		// that never stops, cannot equal what the encoder wrote here.
+		int[] coordinates = {0, 1, 127, 128, 16_383, 16_384, 2_097_151, 2_097_152, Integer.MAX_VALUE,
+			Integer.MIN_VALUE};
+		var answers = new java.util.ArrayList<Answer>();
+		for (int coordinate : coordinates) answers.add(new Answer(coordinate, -coordinate, Decision.REUSE));
+		var message = new ChunkAnswers(SESSION, OVERWORLD, answers);
+
+		long accounted = RejoinPackets.accountedBytes(message);
+		FriendlyByteBuf buf = Wire.buffer();
+		ChunkAnswers.CODEC.encode(buf, message);
+
+		assertEquals(buf.readableBytes(), accounted, "the count at every coordinate width");
+	}
+
+	@Test
 	void rejectsAnEmptyAnswerMessage() {
 		Check.rejects(() -> new ChunkAnswers(SESSION, OVERWORLD, List.of()));
 	}
