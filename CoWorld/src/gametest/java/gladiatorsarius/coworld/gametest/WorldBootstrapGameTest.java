@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.sync.SyncIdentity;
 import gladiatorsarius.coworld.common.sync.WorldBootstrapGeneration;
 import gladiatorsarius.coworld.common.sync.WorldBootstrapInstall;
 import gladiatorsarius.coworld.common.sync.WorldBootstrapStaging;
+import gladiatorsarius.coworld.common.sync.WorldRoot;
 import gladiatorsarius.coworld.common.sync.WorldRoots;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -24,7 +25,8 @@ public final class WorldBootstrapGameTest {
 	public void theRunningServersWorldIsStagedIntoALevelDirectory(GameTestHelper helper) {
 		try {
 			var server = helper.getLevel().getServer();
-			Path save = server.getWorldPath(LevelResource.ROOT);
+			// The game test server runs from a relative directory, and the staging requires an absolute save path.
+			Path save = server.getWorldPath(LevelResource.ROOT).toAbsolutePath();
 			Path store = Files.createTempDirectory("coworld-world-bootstrap");
 			Path level = store.resolve("world-test");
 			var roots = WorldRoots.forSave(save);
@@ -40,7 +42,8 @@ public final class WorldBootstrapGameTest {
 			helper.assertTrue(Files.isRegularFile(installedLevel), "the level data was installed");
 			helper.assertTrue(java.util.Arrays.equals(Files.readAllBytes(installedLevel),
 				Files.readAllBytes(save.resolve("level.dat"))), "the installed level data is the server's own");
-			helper.assertTrue(Files.isDirectory(level.resolve("playerdata")), "player data went where a server reads it");
+			String playerData = roots.root(WorldRoot.PLAYERS).base().getFileName().toString();
+			helper.assertTrue(Files.isDirectory(level.resolve(playerData)), "player data went where a server reads it");
 			helper.succeed();
 		} catch (Exception failure) {
 			helper.fail("world bootstrap failed: " + failure);
