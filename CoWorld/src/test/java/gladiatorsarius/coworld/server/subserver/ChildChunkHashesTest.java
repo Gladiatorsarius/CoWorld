@@ -1,0 +1,169 @@
+package gladiatorsarius.coworld.server.subserver;
+
+import gladiatorsarius.coworld.common.handover.HashRelay;
+import gladiatorsarius.coworld.common.protocol.RejoinPackets;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ChildChunkHashesTest {
+	private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
+
+	private final Map<ChunkPos, Boolean> onDisk = new HashMap<>();
+	private final Map<ChunkPos, byte[]> producible = new HashMap<>();
+	private final Set<ChunkPos> released = new HashSet<>();
+	private final List<HashRelay.Reply> replies = new ArrayList<>();
+	private final ChildChunkHashes hashes = new ChildChunkHashes(new ChildChunkHashes.Source() {
+		@Override
+		public boolean exists(Identifier dimension, ChunkPos position) {
+			return onDisk.getOrDefault(position, false);
+		}
+
+		@Override
+		public Optional<byte[]> digest(Identifier dimension, ChunkPos position) {
+			return Optional.ofNullable(producible.get(position));
+		}
+
+		@Override
+		public void release(Identifier dimension, ChunkPos position) {
+			released.add(position);
+		}
+	});
+
+	@Test
+	void aChunkThatIsNotOnDiskIsNeverAskedForAndNeverAnswered() {
+		producible.put(new ChunkPos(0, 0), digest(1));
+
+		assertEquals(0, hashes.accept(request(new ChunkPos(0, 0)), 0));
+		assertEquals(0, hashes.held());
+	}
+
+	@Test
+	void aChunkOnDiskIsAnsweredWithItsDigestAndReleased() {
+		var position = new ChunkPos(1, 2);
+		onDisk.put(position, true);
+		producible.put(position, digest(1));
+		hashes.accept(request(position), 0);
+
+		assertEquals(1, hashes.tick(1, replies::add));
+
+		assertEquals(1, replies.size());
+		assertEquals(1, replies.getFirst().chunks().size());
+		assertEquals(1, replies.getFirst().chunks().getFirst().x());
+		assertEquals(2, replies.getFirst().chunks().getFirst().z());
+		assertTrue(released.contains(position));
+		assertEquals(0, hashes.held());
+	}
+
+	@Test
+	void aChunkThatCannotBeCapturedYetKeepsItsHoldAndIsTriedAgain() {
+		var position = new ChunkPos(3, 4);
+		onDisk.put(position, true);
+		hashes.accept(request(position), 0);
+
+		assertEquals(0, hashes.tick(1, replies::add));
+		assertEquals(1, hashes.held());
+		assertTrue(replies.isEmpty(), "nothing is answered while a chunk is still being produced");
+
+		producible.put(position, digest(2));
+		assertEquals(1, hashes.tick(2, replies::add));
+		assertEquals(1, replies.getFirst().chunks().size());
+	}
+
+	@Test
+	void aHoldThatNeverProducesIsReleasedAtTheTimeout() {
+		var position = new ChunkPos(5, 6);
+		onDisk.put(position, true);
+		hashes.accept(request(position), 0);
+
+		assertEquals(0, hashes.tick(ChildChunkHashes.HOLD_TIMEOUT_TICKS, replies::add));
+		assertEquals(0, hashes.held());
+		assertTrue(released.contains(position));
+		assertEquals(1, replies.size(), "the answer goes out without the chunk that never arrived");
+		assertEquals(0, replies.getFirst().chunks().size());
+	}
+
+	@Test
+	void onlyAFewChunksAreStartedInOneTick() {
+		var positions = new ArrayList<ChunkPos>();
+		for (int index = 0; index < ChildChunkHashes.LOADS_PER_TICK * 2; index++) {
+			positions.add(new ChunkPos(index, 0));
+			onDisk.put(new ChunkPos(index, 0), true);
+			producible.put(new ChunkPos(index, 0), digest(index));
+		}
+		hashes.accept(request(positions.toArray(new ChunkPos[0])), 0);
+
+		assertEquals(ChildChunkHashes.LOADS_PER_TICK, hashes.tick(1, replies::add));
+		assertEquals(ChildChunkHashes.LOADS_PER_TICK, hashes.held());
+		assertTrue(replies.isEmpty(), "one reply only once the whole question is answered");
+
+		hashes.tick(2, replies::add);
+		assertEquals(1, replies.size());
+		assertEquals(positions.size(), replies.getFirst().chunks().size());
+	}
+
+	@Test
+	void theHeldChunksAreCappedWhateverTheClientAsksFor() {
+		var positions = new ArrayList<ChunkPos>();
+		for (int index = 0; index < ChildChunkHashes.MAX_HELD + 8; index++) {
+			positions.add(new ChunkPos(index, 1));
+			onDisk.put(new ChunkPos(index, 1), true);
+		}
+		var many = new ArrayList<HashRelay.Ask>();
+		for (var position : positions) many.add(new HashRelay.Ask(position.x(), position.z()));
+		// The payload allows 64 per message, so a client reaches the cap with several messages.
+		int accepted = 0;
+		for (int start = 0; start < many.size(); start += HashRelay.MAX_CHUNKS) {
+			var slice = many.subList(start, Math.min(many.size(), start + HashRelay.MAX_CHUNKS));
+			accepted += hashes.accept(new HashRelay.Request(OVERWORLD, List.copyOf(slice)), 0);
+		}
+
+		assertEquals(ChildChunkHashes.MAX_HELD, accepted);
+		assertEquals(ChildChunkHashes.MAX_HELD, hashes.held());
+	}
+
+	@Test
+	void clearingReleasesEverythingHeld() {
+		var position = new ChunkPos(7, 8);
+		onDisk.put(position, true);
+		hashes.accept(request(position), 0);
+
+		hashes.clear();
+
+		assertEquals(0, hashes.held());
+		assertTrue(released.contains(position));
+	}
+
+	@Test
+	void aChunkAlreadyHeldIsNotAskedForTwice() {
+		var position = new ChunkPos(9, 9);
+		onDisk.put(position, true);
+		hashes.accept(request(position), 0);
+
+		assertEquals(0, hashes.accept(request(position), 0));
+		assertEquals(1, hashes.held());
+	}
+
+	private static HashRelay.Request request(ChunkPos... positions) {
+		var asks = new ArrayList<HashRelay.Ask>(positions.length);
+		for (var position : positions) asks.add(new HashRelay.Ask(position.x(), position.z()));
+		return new HashRelay.Request(OVERWORLD, asks);
+	}
+
+	private static byte[] digest(int seed) {
+		byte[] digest = new byte[RejoinPackets.HASH_BYTES];
+		for (int index = 0; index < digest.length; index++) digest[index] = (byte) (seed * 7 + index);
+		return digest;
+	}
+}
