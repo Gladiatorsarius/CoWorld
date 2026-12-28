@@ -316,8 +316,12 @@ public final class SubServerSnapshotInstall {
 		var unit = new TransferUnit(pending.snapshot().dimension(), Set.of(position));
 		var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
 			level.getGameTime(), pending.snapshot().version(), pending.snapshot().generation(), pending.root())));
+		// The entities a capture compares are the chunk's own at this tail, not the list the install was given: the
+		// restore replaced that set with the snapshot's, so the install-time list is stale here.
+		var entities = level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
+			entity -> entity.chunkPosition().equals(position));
 		var outcome = ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, chunk, pending.root(),
-			pending.wanted(), batch, pending.limits(), pending.entities(), pending.partitions());
+			pending.wanted(), batch, pending.limits(), entities, pending.partitions());
 		if (outcome == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
 			return new Result(Outcome.PENDING_VERIFICATION, null, pending);
 		}

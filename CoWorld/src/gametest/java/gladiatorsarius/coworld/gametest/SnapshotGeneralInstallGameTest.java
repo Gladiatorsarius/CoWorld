@@ -148,13 +148,16 @@ public final class SnapshotGeneralInstallGameTest {
 		var outcomes = new AtomicReference<String>();
 		var problem = new AtomicReference<String>();
 		var phase = new java.util.concurrent.atomic.AtomicInteger();
+		// The collected outcomes outlive one tail: a case whose install queued light is settled at the next one.
+		var collected = new java.util.LinkedHashMap<String, ResidentChunkGeneralInstall.Outcome>();
+		var waiting = new java.util.LinkedHashMap<String, java.util.function.Supplier<
+			ResidentChunkGeneralInstall.Outcome>>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (outcomes.get() != null || problem.get() != null) return;
 			var level = helper.getLevel();
 			try {
-				var seen = new java.util.LinkedHashMap<String, ResidentChunkGeneralInstall.Outcome>();
-				var pending = new java.util.LinkedHashMap<String, java.util.function.Supplier<
-					ResidentChunkGeneralInstall.Outcome>>();
+				var seen = collected;
+				var pending = waiting;
 				if (phase.getAndSet(1) == 1) {
 					// The later tail: every install that queued light has published it, so each pending case gets
 					// its verdict now, and the case keeps its own expectation.
