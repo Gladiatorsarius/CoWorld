@@ -187,13 +187,26 @@ public final class ServerCycleLane {
 
 	/** One boundary of a committed unit as a completed cycle reports it. */
 	public static Frontier frontierOf(OwnershipLedger.Commit commit, long generation) {
+		return frontierOf(commit, generation, java.util.Map.of());
+	}
+
+	/**
+	 * The committed frontier, carrying the input sequence the owner acknowledged for each member.
+	 *
+	 * <p>The floor is what the session that held the unit said it applied, which is the same number the real server
+	 * holds that owner to. A member with no route at all floors at zero, which is a real floor: nothing was ever
+	 * sequenced for it.
+	 */
+	public static Frontier frontierOf(OwnershipLedger.Commit commit, long generation,
+									  java.util.Map<net.minecraft.world.level.ChunkPos, Long> appliedInputs) {
 		Objects.requireNonNull(commit, "commit");
+		Objects.requireNonNull(appliedInputs, "appliedInputs");
 		var dimension = commit.offer().unit().dimension().toString();
 		var chunks = new java.util.HashMap<Chunk, Boundary>();
 		long tick = 0;
 		for (var entry : commit.installed().boundary().chunks().entrySet()) {
 			chunks.put(new Chunk(dimension, entry.getKey().x(), entry.getKey().z()),
-				new Boundary(entry.getValue().version(), 0));
+				new Boundary(entry.getValue().version(), appliedInputs.getOrDefault(entry.getKey(), 0L)));
 			tick = Math.max(tick, entry.getValue().completedTick());
 		}
 		return new Frontier(generation, tick, chunks, Set.of());

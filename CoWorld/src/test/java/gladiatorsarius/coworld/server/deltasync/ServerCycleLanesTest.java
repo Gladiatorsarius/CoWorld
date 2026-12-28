@@ -109,6 +109,22 @@ class ServerCycleLanesTest {
 	}
 
 	@Test
+	void aCommitCarriesTheInputFloorTheHandingSessionAcknowledged() {
+		var fixture = new Fixture();
+		fixture.lanes.inputs(fixture.inputs);
+		fixture.lanes.committed(fixture.commit(OWNER));
+		fixture.acknowledge(1);
+
+		fixture.lanes.committed(fixture.commit(OWNER, OTHER));
+
+		var frontier = fixture.lanes.lane(OTHER_SESSION).orElseThrow().baseline().get(UnitHistory.of(UNIT));
+		assertEquals(1, frontier.chunks().get(wire(WEST)).lastAppliedInput(),
+			"the destination's baseline starts at the sequence the handing session acknowledged");
+		assertEquals(0, frontier.chunks().get(wire(EAST)).lastAppliedInput(),
+			"a member nothing was ever sequenced for floors at zero, which is a real floor");
+	}
+
+	@Test
 	void aCommitMovesTheHistoryOutOfTheSourceLaneAndIntoTheDestination() {
 		var fixture = new Fixture();
 		fixture.lanes.committed(fixture.commit(OWNER));
