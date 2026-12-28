@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 701 files · ~470,669 words
+- 701 files · ~470,740 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `14b2443e`
+- Built from commit: `4306709a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1238,11 +1238,11 @@ _Questions this graph is uniquely positioned to answer:_
   _308 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `ResidentBorderBandCaptureTest` be split into smaller, more focused modules?**
   _Cohesion score 0.0791476407914764 - nodes in this community are weakly interconnected._
-- **Why does `CacheDeclaration` connect `CacheDeclaration` to `HelloTest`, `HandshakeHandler`, `SyncIdentity`, `net.minecraft.network.FriendlyByteBuf`, `ServerSyncCoordinator`, `ClientSyncBridge`, `CacheMetadata`, `Technical Plan (Architecture)`, `Single implementation list`, `.startHandshake`, `ManifestEntry`, `Handshake`?**
+- **Why does `OwnershipLedger` connect `OwnershipLedger` to `net.minecraft.core.Direction`, `net.minecraft.resources.Identifier`, `LedgerBackedArbitrationTest`, `Assignment`, `.onInitializeServer`, `HistoryBoundary`, `net.minecraft.world.level.ChunkPos`, `HandoverCoordinatorTest`, `BorderTopology`, `.fixture`, `TopologyChangeDecisionTest`, `ConsolidationCornerReservationCompositionTest`, `.view`, `ConsolidationScopeProjectionTest`, `HandBackTrackerTest`, `HandBackSnapshotIntakeTest`, `Offer`, `HandoverCoordinator`, `ServerChunkVersions`, `History`, `HandBackEligibilityTest`, `VanillaPistonMoveRuleTest`, `ConsolidationSourcePlannerTest`, `assertequals`, `SessionTpsWindows`, `Chunk`, `Position`, `ChunkOwnershipTest`, `ServerCycleLanes`, `CoWorldServer.java`?**
   _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `VanillaRepeaterComparatorRuleTest` be split into smaller, more focused modules?**
   _Cohesion score 0.14709851551956815 - nodes in this community are weakly interconnected._
-- **Why does `OwnershipLedger` connect `OwnershipLedger` to `net.minecraft.core.Direction`, `net.minecraft.resources.Identifier`, `LedgerBackedArbitrationTest`, `Assignment`, `.onInitializeServer`, `HistoryBoundary`, `net.minecraft.world.level.ChunkPos`, `HandoverCoordinatorTest`, `BorderTopology`, `.fixture`, `TopologyChangeDecisionTest`, `ConsolidationCornerReservationCompositionTest`, `.view`, `ConsolidationScopeProjectionTest`, `HandBackTrackerTest`, `HandBackSnapshotIntakeTest`, `Offer`, `HandoverCoordinator`, `ServerChunkVersions`, `History`, `HandBackEligibilityTest`, `VanillaPistonMoveRuleTest`, `ConsolidationSourcePlannerTest`, `assertequals`, `SessionTpsWindows`, `Chunk`, `Position`, `ChunkOwnershipTest`, `ServerCycleLanes`, `CoWorldServer.java`?**
+- **Why does `CacheDeclaration` connect `CacheDeclaration` to `HelloTest`, `HandshakeHandler`, `SyncIdentity`, `net.minecraft.network.FriendlyByteBuf`, `ServerSyncCoordinator`, `ClientSyncBridge`, `CacheMetadata`, `Technical Plan (Architecture)`, `Single implementation list`, `.startHandshake`, `ManifestEntry`, `Handshake`?**
   _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `net.minecraft.core.BlockPos` be split into smaller, more focused modules?**
   _Cohesion score 0.04819665092314298 - nodes in this community are weakly interconnected._
