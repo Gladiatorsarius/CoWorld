@@ -1,0 +1,509 @@
+package gladiatorsarius.coworld.gametest;
+
+import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
+import gladiatorsarius.coworld.client.subserver.SubServerRuntime;
+import gladiatorsarius.coworld.client.subserver.SubServerTransport;
+import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
+import gladiatorsarius.coworld.common.protocol.SubServerLink;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
+import gladiatorsarius.coworld.common.sync.CachePublisher;
+import gladiatorsarius.coworld.common.sync.ExecutionRoot;
+import gladiatorsarius.coworld.common.sync.SyncFailure;
+import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
+import gladiatorsarius.coworld.server.arbitration.TpsGuard;
+import gladiatorsarius.coworld.server.handshake.SessionManager;
+import gladiatorsarius.coworld.server.ownership.LiveClaimFacts;
+import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
+import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
+import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.security.MessageDigest;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * The launch contract of {@code docs/client-server-bootstrap.md} on a real running server: the plan a client builds
+ * for its child, the scaffold it writes beside it, the refusals that keep a launch fail-closed, the cache the child
+ * runs out of, and the link it is reached on.
+ *
+ * <p>Everything here drives the production classes - {@link SubServerRuntime#prepare}, {@link CachePublisher},
+ * {@link CacheDirectoryManager} and {@link SubServerLink} - against a real filesystem and real loopback sockets on
+ * this server. The one thing a game test cannot do is start the child JVM itself: that needs a second Minecraft
+ * process, so the process boundary is the only seam a test stands in for, and the plan and the link either side of
+ * it are the real ones.
+ */
+public final class BootstrapContractGameTest {
+	private static final UUID SESSION = UUID.fromString("00000000-0000-4000-8000-000000000031");
+	private static final UUID SERVER = UUID.fromString("00000000-0000-4000-8000-000000000032");
+	private static final UUID WORLD = UUID.fromString("00000000-0000-4000-8000-000000000033");
+	private static final UUID OTHER_WORLD = UUID.fromString("00000000-0000-4000-8000-000000000034");
+	private static final int HEAP_MB = 1024;
+
+	/**
+	 * The child is the revision's own dedicated server: the running client's java, the revision's versions and
+	 * libraries as its classpath, the revision's mods as {@code -Dfabric.addMods}, the cache as its working directory.
+	 */
+	@GameTest
+	public void theChildRunsTheRevisionsOwnServer(GameTestHelper helper) {
+		try {
+			Path cache = Files.createTempDirectory("coworld-bootstrap-plan");
+			SyncManifest manifest = publish(cache);
+			SubServerRuntime.Plan plan = new SubServerRuntime().prepare(cache, manifest, HEAP_MB, () -> false);
+			try {
+				Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+				helper.assertTrue(Path.of(plan.command().getFirst()).equals(java),
+					"the child runs the client's own java, not a found one: " + plan.command().getFirst());
+				helper.assertTrue(plan.command().contains("-Xmx" + HEAP_MB + "m"),
+					"the plan carries the configured heap cap: " + plan.command());
+				helper.assertTrue(plan.command().contains("-Dcoworld.role=subserver"),
+					"the child learns its role from the plan: " + plan.command());
+				helper.assertTrue(argumentValue(plan, "-D" + SubServerRuntime.ADD_MODS_PROPERTY + "=")
+						.contains(plan.revisionDirectory().resolve("mods/coworld.jar").toString()),
+					"the revision's mods are passed as fabric.addMods, so the loader loads the server's own set");
+				List<String> classpath = classpathOf(plan);
+				helper.assertTrue(classpath.contains(
+						plan.revisionDirectory().resolve("versions/26.3.json").toString()),
+					"the classpath comes from the revision's versions entries: " + classpath);
+				helper.assertTrue(classpath.contains(
+						plan.revisionDirectory().resolve("libraries/loader.jar").toString()),
+					"the classpath comes from the revision's libraries entries: " + classpath);
+				helper.assertTrue(classpath.contains(
+						plan.revisionDirectory().resolve("runtime/server.jar").toString()),
+					"the classpath ends on the revision's own runtime artifact: " + classpath);
+				helper.assertTrue(classpath.stream().noneMatch(entry -> entry.contains("/mods/")
+						|| entry.contains("/config/")),
+					"no mod or config file is on the classpath: " + classpath);
+				helper.assertTrue(plan.workingDirectory().equals(cache),
+					"the child runs in the per-server/world cache directory, not the game directory");
+				helper.assertTrue(plan.command().get(plan.command().size() - 2)
+						.equals(SubServerRuntime.MAIN_CLASS) && plan.command().getLast().equals("nogui"),
+					"the child starts the dedicated server main class: " + plan.command());
+				String command = String.join(" ", plan.command());
+				helper.assertTrue(!command.contains(SubServerLink.tokenToText(plan.token())),
+					"the launch token is never on the command line");
+				helper.succeed();
+			} finally {
+				plan.retention().close();
+			}
+		} catch (Exception failure) {
+			helper.fail("the launch plan was refused or wrong: " + failure);
+		}
+	}
+
+	/**
+	 * The launch scaffold is derived per launch and never the real server's own settings: a child that inherited them
+	 * would bind the real server's address and stop ticking its level once it has been empty for a minute.
+	 */
+	@GameTest
+	public void theScaffoldIsDerivedPerLaunchAndNeverTheRealServers(GameTestHelper helper) {
+		try {
+			Path cache = Files.createTempDirectory("coworld-bootstrap-scaffold");
+			SyncManifest manifest = publish(cache);
+			SubServerRuntime.Plan plan = new SubServerRuntime().prepare(cache, manifest, HEAP_MB, () -> false);
+			try {
+				String properties = Files.readString(cache.resolve(SubServerRuntime.SERVER_PROPERTIES));
+				helper.assertTrue(properties.contains("server-ip=127.0.0.1"),
+					"the child binds loopback, never the real server's address: " + properties);
+				helper.assertTrue(properties.contains("server-port=0"),
+					"the child takes an ephemeral port, so two children never collide: " + properties);
+				helper.assertTrue(properties.contains("online-mode=false"),
+					"the child accepts no player, so it needs no authentication of its own: " + properties);
+				helper.assertTrue(properties.contains("level-name=" + SubServerRuntime.LEVEL_PREFIX
+						+ manifest.worldUuid()), "the child's level is the world it offloads: " + properties);
+				helper.assertTrue(properties.contains("pause-when-empty-seconds=0"),
+					"a child has no player, and the vanilla rule would stop ticking its level for good: " + properties);
+				helper.assertTrue(Files.readString(cache.resolve(SubServerRuntime.EULA)).contains("eula=true"),
+					"the child can boot without a human accepting the EULA again");
+				helper.assertTrue(Files.readString(cache.resolve(SubServerRuntime.CONFIG)
+						.resolve("coworld-server.properties")).equals("log_level=normal"),
+					"the revision's config is staged into the child's game directory");
+				helper.assertTrue(SubServerRuntime.levelDirectory(cache, manifest.worldUuid()).getParent()
+						.equals(cache), "the child's world lives in the cache beside revisions/, not inside one");
+				helper.succeed();
+			} finally {
+				plan.retention().close();
+			}
+		} catch (Exception failure) {
+			helper.fail("the launch scaffold was missing or wrong: " + failure);
+		}
+	}
+
+	/** The token reaches the child through a file only its owner can read, and the file is written before launch. */
+	@GameTest
+	public void theLinkTokenIsHandedOverInAnOwnerOnlyFile(GameTestHelper helper) {
+		try {
+			Path cache = Files.createTempDirectory("coworld-bootstrap-token");
+			SyncManifest manifest = publish(cache);
+			SubServerRuntime.Plan plan = new SubServerRuntime().prepare(cache, manifest, HEAP_MB, () -> false);
+			try {
+				helper.assertTrue(plan.tokenFile().equals(cache.resolve(SubServerRuntime.TOKEN_FILE)),
+					"the token file sits in the child's working directory: " + plan.tokenFile());
+				byte[] written = SubServerLink.tokenFromText(Files.readString(plan.tokenFile()));
+				helper.assertTrue(java.util.Arrays.equals(written, plan.token()),
+					"the file carries exactly the launch's token, which is how the child proves the link");
+				Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(plan.tokenFile());
+				helper.assertTrue(permissions.equals(Set.of(PosixFilePermission.OWNER_READ,
+						PosixFilePermission.OWNER_WRITE)),
+					"another user on the machine cannot read the token: " + permissions);
+				helper.succeed();
+			} finally {
+				plan.retention().close();
+			}
+		} catch (Exception failure) {
+			helper.fail("the link token was not handed over safely: " + failure);
+		}
+	}
+
+	/** A revision whose bytes no longer match its manifest refuses the launch instead of running unknown code. */
+	@GameTest
+	public void aRevisionThatDoesNotVerifyRefusesTheLaunch(GameTestHelper helper) {
+		try {
+			Path cache = Files.createTempDirectory("coworld-bootstrap-tampered");
+			SyncManifest manifest = publish(cache);
+			Path mod = new CachePublisher(cache).revisionPath(manifest.revisionId()).resolve("mods/coworld.jar");
+			Files.writeString(mod, "tampered");
+			expectRefusal(helper, cache, manifest, HEAP_MB, () -> false, "a tampered revision must not launch");
+			helper.succeed();
+		} catch (Exception failure) {
+			helper.fail("a tampered revision did not refuse the launch: " + failure);
+		}
+	}
+
+	/** A revision missing the artifact the child runs from refuses the launch instead of starting without it. */
+	@GameTest
+	public void aMissingRevisionArtifactRefusesTheLaunch(GameTestHelper helper) {
+		try {
+			Path cache = Files.createTempDirectory("coworld-bootstrap-missing");
+			SyncManifest manifest = publish(cache);
+			Path runtime = new CachePublisher(cache).revisionPath(manifest.revisionId()).resolve("runtime/server.jar");
+			Files.delete(runtime);
+			expectRefusal(helper, cache, manifest, HEAP_MB, () -> false,
+				"a revision whose runtime artifact is gone must not launch");
+			helper.succeed();
+		} catch (Exception failure) {
+			helper.fail("a missing runtime artifact did not refuse the launch: " + failure);
+		}
+	}
+
+	/** A heap the child cannot be given refuses the launch; the range is the one the config documents. */
+	@GameTest
+	public void aHeapOutsideTheSupportedRangeRefusesTheLaunch(GameTestHelper helper) {
+		try {
+			Path cache = Files.createTempDirectory("coworld-bootstrap-heap");
+			SyncManifest manifest = publish(cache);
+			expectRefusal(helper, cache, manifest, CoWorldDefaults.SUBSERVER_MIN_HEAP_MB - 1, () -> false,
+				"a heap below the minimum must not launch");
+			expectRefusal(helper, cache, manifest, CoWorldDefaults.SUBSERVER_MAX_HEAP_MB + 1, () -> false,
+				"a heap above the maximum must not launch");
+			helper.succeed();
+		} catch (Exception failure) {
+			helper.fail("an unusable heap did not refuse the launch: " + failure);
+		}
+	}
+
+	/** The server's mod-state decision refuses the launch; a missing decision never permits it either. */
+	@GameTest
+	public void aModStateVetoRefusesTheLaunch(GameTestHelper helper) {
+		try {
+			Path cache = Files.createTempDirectory("coworld-bootstrap-veto");
+			SyncManifest manifest = publish(cache);
+			expectRefusal(helper, cache, manifest, HEAP_MB, () -> true, "a vetoed mod set must not launch");
+			helper.succeed();
+		} catch (Exception failure) {
+			helper.fail("a mod-state veto did not refuse the launch: " + failure);
+		}
+	}
+
+	/** One cache per server and world, with the synced revision and the child's own world kept apart. */
+	@GameTest
+	public void theCacheIsOnePerServerAndWorld(GameTestHelper helper) {
+		try {
+			Path gameDirectory = Files.createTempDirectory("coworld-bootstrap-cache");
+			CacheDirectoryManager caches = new CacheDirectoryManager(CacheDirectoryManager.rootFor(gameDirectory));
+			SyncIdentity first = new SyncIdentity(SERVER, WORLD);
+			SyncIdentity second = new SyncIdentity(SERVER, OTHER_WORLD);
+			Path firstCache = caches.ensureDirectory(first);
+			Path secondCache = caches.ensureDirectory(second);
+			helper.assertTrue(!firstCache.equals(secondCache),
+				"two worlds of one server never share a cache directory: " + firstCache + " and " + secondCache);
+			helper.assertTrue(firstCache.startsWith(caches.root()) && secondCache.startsWith(caches.root()),
+				"every cache lives under the game directory's cache root: " + caches.root());
+			SyncManifest manifest = publish(firstCache);
+			Path revision = new CachePublisher(firstCache).revisionPath(manifest.revisionId());
+			helper.assertTrue(Files.isRegularFile(revision.resolve("mods/coworld.jar")),
+				"the revision's mods are its own copy under the cache");
+			helper.assertTrue(Files.isRegularFile(revision.resolve("config/coworld-server.properties")),
+				"the revision's config is its own copy under the cache");
+			helper.assertTrue(Files.isRegularFile(revision.resolve("versions/26.3.json")),
+				"the revision's versions are its own copy under the cache");
+			helper.assertTrue(Files.isRegularFile(revision.resolve("runtime/server.jar")),
+				"the revision's runtime is its own copy under the cache");
+			Path childWorld = SubServerRuntime.levelDirectory(firstCache, manifest.worldUuid());
+			helper.assertTrue(!childWorld.startsWith(revision) && childWorld.startsWith(firstCache),
+				"the child's world is never written into the verified revision: " + childWorld);
+			helper.succeed();
+		} catch (Exception failure) {
+			helper.fail("the cache layout was wrong: " + failure);
+		}
+	}
+
+	/**
+	 * A chunk arrives as a snapshot the child is authorized for at that generation; a snapshot for a chunk it was
+	 * never given is refused, and no snapshot grants it the chunk. Ownership only ever comes from a handover commit.
+	 */
+	@GameTest
+	public void aSnapshotForAChunkTheChildWasNotGivenIsRefused(GameTestHelper helper) {
+		try {
+			ServerLevel level = helper.getLevel();
+			BlockPos position = helper.absolutePos(new BlockPos(0, 1, 0));
+			ChunkPos chunk = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
+			SubServerOwnership ownership = unowned();
+			Snapshot snapshot = new Snapshot(new UUID(0L, 0xAA), level.dimension().identifier(),
+				chunk.x(), chunk.z(), level.getGameTime(), 1, 3, new byte[]{0});
+			SubServerSnapshotInstall.Result result = SubServerSnapshotInstall.install(level,
+				SubServerSnapshotInstall.ownership(ownership), snapshot,
+				new gladiatorsarius.coworld.common.sync.ChunkCatchUpSession(new UUID(0L, 0xAB)),
+				new gladiatorsarius.coworld.common.hash.CanonicalReader.Limits(1024, 4, 16), List.of(),
+				new SubServerChunkRandoms());
+			helper.assertTrue(result.outcome() == SubServerSnapshotInstall.Outcome.REFUSED_NOT_OWNED,
+				"a snapshot for a chunk this child was never given is refused, not installed: " + result.outcome());
+			helper.assertTrue(ownership.units().isEmpty(),
+				"installing never makes the child the owner of the chunk: " + ownership.units());
+			helper.succeed();
+		} catch (Exception failure) {
+			helper.fail("a snapshot for an unowned chunk was not refused: " + failure);
+		}
+	}
+
+	/** The link accepts the launch's own token, so the client that started the child is the one it talks to. */
+	@GameTest
+	public void theLinkAcceptsTheLaunchToken(GameTestHelper helper) {
+		try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+			byte[] token = SubServerLink.randomToken(new java.security.SecureRandom());
+			AtomicReference<String> problem = new AtomicReference<>();
+			Thread child = new Thread(() -> serveOne(listener, token, problem), "coworld-gametest-link");
+			child.setDaemon(true);
+			child.start();
+			SubServerTransport link = SubServerTransport.connect(listener.getLocalPort(), token, 5000);
+			try {
+				helper.assertTrue(link != null, "the link with the launch's own token was accepted");
+			} finally {
+				link.close();
+			}
+			child.join(5000);
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			helper.assertTrue(SubServerLink.parseAnnouncement(SubServerLink.announcement(listener.getLocalPort()))
+					== listener.getLocalPort(),
+				"the port the child announces on its stdout is the port the client connects to");
+			helper.succeed();
+		} catch (Exception failure) {
+			helper.fail("the link refused the launch's own token: " + failure);
+		}
+	}
+
+	/** Another token is refused: a local process that did not launch this child cannot take the link. */
+	@GameTest
+	public void theLinkRefusesAnotherToken(GameTestHelper helper) {
+		try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+			byte[] token = SubServerLink.randomToken(new java.security.SecureRandom());
+			byte[] other = SubServerLink.randomToken(new java.security.SecureRandom());
+			AtomicReference<String> problem = new AtomicReference<>();
+			Thread child = new Thread(() -> serveOne(listener, token, problem), "coworld-gametest-link");
+			child.setDaemon(true);
+			child.start();
+			int reason = -1;
+			try {
+				SubServerTransport.connect(listener.getLocalPort(), other, 5000).close();
+			} catch (SubServerLink.LinkException refused) {
+				reason = refused.reason();
+			}
+			child.join(5000);
+			helper.assertTrue(reason == SubServerLink.REFUSE_TOKEN,
+				"a link with another token is refused for its token, not accepted: " + reason);
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			helper.succeed();
+		} catch (Exception failure) {
+			helper.fail("the link did not refuse another token: " + failure);
+		}
+	}
+
+	/**
+	 * The reach a session's claim candidates get is its own accepted radius, capped by the redstone claim reach and
+	 * shrunk by every chunk of TPS reduction it has earned, clamped at zero.
+	 */
+	@GameTest
+	public void theClaimReachIsTheSessionsRadiusLessItsReduction(GameTestHelper helper) {
+		SessionManager sessions = new SessionManager(4);
+		UUID session = sessions.acceptSession(10, 8);
+		LiveClaimFacts.ClaimRadius capped = LiveClaimFacts.effective(sessions, 6);
+		helper.assertTrue(capped.radiusOf(session) == 6,
+			"the reach is capped by the redstone claim reach, got " + capped.radiusOf(session));
+		LiveClaimFacts.ClaimRadius reach = LiveClaimFacts.effective(sessions, 8);
+		helper.assertTrue(reach.radiusOf(session) == 8,
+			"without a cap the reach is the session's own accepted radius, got " + reach.radiusOf(session));
+		sessions.session(session).applyReduction(2);
+		helper.assertTrue(reach.radiusOf(session) == 6,
+			"a TPS reduction really shrinks what the session may claim next, got " + reach.radiusOf(session));
+		sessions.session(session).applyReduction(99);
+		helper.assertTrue(reach.radiusOf(session) == 0,
+			"the reach clamps at zero instead of going negative, got " + reach.radiusOf(session));
+		helper.succeed();
+	}
+
+	/**
+	 * One window of completed sub-server ticks: a window below {@code min_subserver_tps} costs the session a chunk of
+	 * radius, and a window that meets it never gives one back.
+	 */
+	@GameTest
+	public void aFailedWindowShrinksTheSessionsRadius(GameTestHelper helper) {
+		SessionManager sessions = new SessionManager(4);
+		UUID session = sessions.acceptSession(10, 8);
+		SessionTpsWindows windows = new SessionTpsWindows(new TpsGuard(CoWorldDefaults.MIN_SUBSERVER_TPS,
+			CoWorldDefaults.SUBSERVER_TPS_WINDOW_TICKS));
+		Set<UUID> live = Set.of(session);
+		helper.assertTrue(windows.tick(0, 0L, live, id -> 0L).isEmpty(),
+			"the first tick a session is seen on opens its window instead of measuring it");
+		List<SessionTpsWindows.Window> failed = windows.tick(CoWorldDefaults.SUBSERVER_TPS_WINDOW_TICKS,
+			5_000_000_000L, live, id -> 50L);
+		helper.assertTrue(failed.size() == 1 && failed.getFirst().reduced(),
+			"a window that completed ten sub-server ticks per second fails the twenty minimum: " + failed);
+		sessions.session(session).applyReduction(failed.getFirst().reduction());
+		helper.assertTrue(sessions.session(session).requestedRadius() == 7,
+			"the failed window costs the session one chunk of radius, got "
+				+ sessions.session(session).requestedRadius());
+		List<SessionTpsWindows.Window> passed = windows.tick(2 * CoWorldDefaults.SUBSERVER_TPS_WINDOW_TICKS,
+			10_000_000_000L, live, id -> 250L);
+		helper.assertTrue(passed.size() == 1 && !passed.getFirst().reduced(),
+			"a window that met the minimum adds no reduction: " + passed);
+		helper.assertTrue(sessions.session(session).requestedRadius() == 7,
+			"a passing window never gives radius back, got " + sessions.session(session).requestedRadius());
+		helper.succeed();
+	}
+
+	/** The child side of one link: serve the handshake, then hold the socket open until the client closes it. */
+	private static void serveOne(ServerSocket listener, byte[] token, AtomicReference<String> problem) {
+		try (Socket accepted = listener.accept()) {
+			SubServerLink.serveHandshake(accepted.getInputStream(), accepted.getOutputStream(), token);
+			while (accepted.getInputStream().read() >= 0) {
+				// The link carries frames the client writes; holding it open is what a running child does.
+			}
+		} catch (SubServerLink.LinkException refused) {
+			// The child side refused this hello, which is the answer the client reads on its own side.
+		} catch (Exception failure) {
+			problem.set("the child side of the link ended: " + failure);
+		}
+	}
+
+	private static void expectRefusal(GameTestHelper helper, Path cache, SyncManifest manifest, int heapMb,
+									  java.util.function.BooleanSupplier veto, String message) throws Exception {
+		try {
+			SubServerRuntime.Plan plan = new SubServerRuntime().prepare(cache, manifest, heapMb, veto);
+			plan.retention().close();
+			helper.fail(message + " (it built a plan instead)");
+		} catch (SyncFailure refused) {
+			helper.assertTrue(refused.getMessage() != null && !refused.getMessage().isBlank(),
+				message + ": a refusal names its reason");
+		}
+	}
+
+	private static SubServerOwnership unowned() {
+		SubServerOwnership ownership = new SubServerOwnership(new SubServerOwnership.Tickets() {
+			@Override
+			public void retain(gladiatorsarius.coworld.common.types.TransferUnit unit) {
+			}
+
+			@Override
+			public void release(gladiatorsarius.coworld.common.types.TransferUnit unit) {
+			}
+		});
+		ownership.session(new UUID(0L, 0xAA));
+		return ownership;
+	}
+
+	private static String argumentValue(SubServerRuntime.Plan plan, String prefix) {
+		for (String argument : plan.command()) {
+			if (argument.startsWith(prefix)) {
+				return argument.substring(prefix.length());
+			}
+		}
+		throw new IllegalArgumentException("missing argument " + prefix);
+	}
+
+	private static List<String> classpathOf(SubServerRuntime.Plan plan) {
+		int separator = plan.command().indexOf("-cp");
+		return List.of(plan.command().get(separator + 1).split(java.io.File.pathSeparator));
+	}
+
+	/** Publishes one real revision into this cache: mods, config, versions, libraries and a runtime artifact. */
+	private static SyncManifest publish(Path cache) throws Exception {
+		List<ManifestEntry> entries = List.of(
+			entry(ExecutionRoot.MODS, "coworld.jar", "mod"),
+			entry(ExecutionRoot.CONFIG, "coworld-server.properties", "log_level=normal"),
+			entry(ExecutionRoot.VERSIONS, "26.3.json", "version"),
+			entry(ExecutionRoot.LIBRARIES, "loader.jar", "loader"));
+		RuntimeArtifact artifact = artifact("server.jar", "server");
+		SyncManifest manifest = new SyncManifest(SESSION, SERVER, WORLD, "0.95.0", "26.3", 1, 1,
+			"coworld-v1", 1, artifact, entries);
+		CachePublisher publisher = new CachePublisher(cache);
+		publisher.beginRevision(manifest.revisionId());
+		for (ManifestEntry entry : entries) {
+			Path path = publisher.entryPath(manifest.revisionId(), entry);
+			Files.createDirectories(path.getParent());
+			Files.writeString(path, contentOf(entry.rootKind(), entry.path()));
+		}
+		Path artifactPath = publisher.artifactPath(manifest.revisionId(), artifact);
+		Files.createDirectories(artifactPath.getParent());
+		Files.writeString(artifactPath, "server");
+		publisher.publish(manifest.revisionId(), entries, artifact);
+		return manifest;
+	}
+
+	private static String contentOf(int rootKind, String path) {
+		if (rootKind == ExecutionRoot.VERSIONS) {
+			return "version";
+		}
+		if (rootKind == ExecutionRoot.LIBRARIES) {
+			return "loader";
+		}
+		if (rootKind == ExecutionRoot.MODS) {
+			return "mod";
+		}
+		return path.equals("coworld-server.properties") ? "log_level=normal" : "log_level=debug";
+	}
+
+	private static ManifestEntry entry(int rootKind, String path, String content) {
+		byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+		return new ManifestEntry(rootKind, path, bytes.length, sha256(bytes));
+	}
+
+	private static RuntimeArtifact artifact(String name, String content) {
+		byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+		return new RuntimeArtifact(name, bytes.length, sha256(bytes));
+	}
+
+	private static byte[] sha256(byte[] bytes) {
+		try {
+			return MessageDigest.getInstance("SHA-256").digest(bytes);
+		} catch (Exception exception) {
+			throw new IllegalStateException(exception);
+		}
+	}
+}
