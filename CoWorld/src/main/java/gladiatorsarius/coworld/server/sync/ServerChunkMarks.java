@@ -2,6 +2,8 @@ package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.EnumSet;
@@ -67,6 +69,16 @@ public final class ServerChunkMarks {
 		ServerChunkMarks marks = installed;
 		if (marks == null || marks.marks.isEmpty()) return;
 		marks.mark(new ChunkHashComparer.ChunkKey(chunk.getLevel().dimension().identifier(), chunk.getPos()), Family.BLOCK);
+	}
+
+	/**
+	 * A block entity's data changed, from the block entity's own {@code setChanged}. It is separate from the block
+	 * state hook because an inventory or a sign changes the chunk without changing any block state.
+	 */
+	public static void onBlockEntityChanged(Level level, BlockPos pos) {
+		ServerChunkMarks marks = installed;
+		if (marks == null || marks.marks.isEmpty()) return;
+		marks.mark(new ChunkHashComparer.ChunkKey(level.dimension().identifier(), new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4)), Family.BLOCK_ENTITY);
 	}
 
 	/** Record that this chunk changed in this family. An unwatched chunk records nothing. */
