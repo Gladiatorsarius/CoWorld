@@ -85,4 +85,98 @@ class ServerChunkMarksTest {
 		assertThrows(NullPointerException.class, () -> marks.marked(null));
 		assertThrows(NullPointerException.class, () -> marks.watching(null));
 	}
+
+	@Test
+	void anArrivalMarksTheChunkItReached() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		marks.watch(CHUNK);
+
+		ServerChunkMarks.onEntityArrived(DIMENSION, java.util.UUID.randomUUID(), 16, 16);
+
+		assertEquals(Set.of(ServerChunkMarks.Family.ENTITY), marks.marked(CHUNK));
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void aRecordedDepartureIsMarkedWithTheArrivalAndOnlyOnce() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		var entity = java.util.UUID.randomUUID();
+		var left = new ChunkHashComparer.ChunkKey(DIMENSION, new ChunkPos(0, 0));
+		marks.watch(left);
+		marks.watch(CHUNK);
+		ServerChunkMarks.recordDeparture(entity, 0, 0);
+
+		ServerChunkMarks.onEntityArrived(DIMENSION, entity, 16, 16);
+		assertEquals(Set.of(ServerChunkMarks.Family.ENTITY), marks.marked(left));
+		assertEquals(Set.of(ServerChunkMarks.Family.ENTITY), marks.marked(CHUNK));
+
+		marks.takeChanged(left);
+		ServerChunkMarks.onEntityArrived(DIMENSION, entity, 48, 16);
+		assertTrue(marks.marked(left).isEmpty(), "a used departure must not be replayed");
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void aDepartureSectionMapsToItsOwnChunk() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		var entity = java.util.UUID.randomUUID();
+		var left = new ChunkHashComparer.ChunkKey(DIMENSION, new ChunkPos(2, 3));
+		marks.watch(left);
+		ServerChunkMarks.recordDeparture(entity, 2, 3);
+
+		ServerChunkMarks.onEntityArrived(DIMENSION, entity, 16, 16);
+
+		assertEquals(Set.of(ServerChunkMarks.Family.ENTITY), marks.marked(left));
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void anArrivalWithoutAnEntityMarksOnlyTheChunkItReached() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		marks.watch(CHUNK);
+
+		ServerChunkMarks.onEntityArrived(DIMENSION, null, 16, 16);
+
+		assertEquals(Set.of(ServerChunkMarks.Family.ENTITY), marks.marked(CHUNK));
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void aClearedDepartureIsForgotten() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		var entity = java.util.UUID.randomUUID();
+		var left = new ChunkHashComparer.ChunkKey(DIMENSION, new ChunkPos(0, 0));
+		marks.watch(left);
+		ServerChunkMarks.recordDeparture(entity, 0, 0);
+		assertEquals(1, ServerChunkMarks.departures());
+
+		ServerChunkMarks.clearDeparture(entity);
+		ServerChunkMarks.onEntityArrived(DIMENSION, entity, 16, 16);
+
+		assertEquals(0, ServerChunkMarks.departures());
+		assertTrue(marks.marked(left).isEmpty(), "a cleared departure must not mark anything");
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void clearingTheMarksForgetsEveryDeparture() {
+		ServerChunkMarks.recordDeparture(java.util.UUID.randomUUID(), 0, 0);
+		ServerChunkMarks.recordDeparture(java.util.UUID.randomUUID(), 1, 1);
+
+		ServerChunkMarks.clear();
+
+		assertEquals(0, ServerChunkMarks.departures());
+	}
+
+	@Test
+	void clearingADepartureWithoutAnEntityIsIgnored() {
+		ServerChunkMarks.clearDeparture(null);
+		ServerChunkMarks.recordDeparture(null, 0, 0);
+		assertEquals(0, ServerChunkMarks.departures());
+	}
 }

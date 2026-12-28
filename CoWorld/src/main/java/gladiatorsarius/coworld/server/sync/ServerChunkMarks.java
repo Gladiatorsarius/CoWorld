@@ -58,6 +58,7 @@ public final class ServerChunkMarks {
 	/** Stops reporting, so a stopped server marks nothing. */
 	public static void clear() {
 		installed = null;
+		DEPARTURES.clear();
 	}
 
 	/**
@@ -100,6 +101,52 @@ public final class ServerChunkMarks {
 		if (marks == null || marks.marks.isEmpty() || entity == null) return;
 		marks.mark(new ChunkHashComparer.ChunkKey(level.dimension().identifier(),
 			new ChunkPos(entity.getBlockX() >> 4, entity.getBlockZ() >> 4)), Family.ENTITY);
+	}
+
+	private static final Map<java.util.UUID, long[]> DEPARTURES = new HashMap<>();
+
+	/**
+	 * Remember the section an entity is leaving, from the section manager's own record of it.
+	 *
+	 * <p>The manager knows the section an entity was registered in; the entity does not, because a move updates its own
+	 * position and chunk before the callback runs. The record is consumed by the level's section-change callback, which
+	 * is what can name a dimension, and it is dropped when the entity stops being tracked, so a record cannot outlive
+	 * the entity it describes.
+	 */
+	public static void recordDeparture(java.util.UUID entity, int sectionX, int sectionZ) {
+		if (entity == null) return;
+		DEPARTURES.put(entity, new long[]{sectionX, sectionZ});
+	}
+
+	/** Forgets one entity's recorded departure: it was removed, or it stopped being tracked. */
+	public static void clearDeparture(java.util.UUID entity) {
+		if (entity == null) return;
+		DEPARTURES.remove(entity);
+	}
+
+	/** How many departures are recorded, so a caller can tell that cleanup works. */
+	static int departures() {
+		return DEPARTURES.size();
+	}
+
+	/**
+	 * An entity arrived in a chunk, from the level's section-change callback.
+	 *
+	 * <p>Marks the chunk it arrived in and, when the section manager recorded one, the chunk it left. A departure is
+	 * dropped once it has been used, so a later arrival cannot mark a chunk the entity left long ago.
+	 */
+	public static void onEntityArrived(net.minecraft.resources.Identifier dimension, java.util.UUID entity,
+									   int blockX, int blockZ) {
+		markEntityChunk(dimension, blockX, blockZ);
+		long[] departure = entity == null ? null : DEPARTURES.remove(entity);
+		if (departure == null) return;
+		markEntityChunk(dimension, (int) departure[0] << 4, (int) departure[1] << 4);
+	}
+
+	private static void markEntityChunk(net.minecraft.resources.Identifier dimension, int blockX, int blockZ) {
+		ServerChunkMarks marks = installed;
+		if (marks == null || marks.marks.isEmpty()) return;
+		marks.mark(new ChunkHashComparer.ChunkKey(dimension, new ChunkPos(blockX >> 4, blockZ >> 4)), Family.ENTITY);
 	}
 
 	/** Start watching this chunk. */

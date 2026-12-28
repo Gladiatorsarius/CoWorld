@@ -29,9 +29,18 @@ public final class ServerLevelEntityCallbacksMixin {
 	@Final
 	private ServerLevel this$0;
 
+	/**
+	 * The entity changed section, which is where a cross-chunk move shows up. The chunk it left comes from the section
+	 * manager's own record, because a move rewrites the entity's position before this callback runs, and every
+	 * passenger riding it changed chunk without ticking itself.
+	 */
 	@Inject(method = "onSectionChange(Lnet/minecraft/world/entity/Entity;)V", at = @At("RETURN"))
 	private void coworld$markEntityMoved(Entity entity, CallbackInfo ci) {
-		ServerChunkMarks.onEntityChanged(this$0, entity);
+		var dimension = this$0.dimension().identifier();
+		ServerChunkMarks.onEntityArrived(dimension, entity.getUUID(), entity.getBlockX(), entity.getBlockZ());
+		for (Entity passenger : entity.getPassengers()) {
+			ServerChunkMarks.onEntityChanged(this$0, passenger);
+		}
 	}
 
 	@Inject(method = "onTrackingStart(Lnet/minecraft/world/entity/Entity;)V", at = @At("RETURN"))
@@ -42,5 +51,12 @@ public final class ServerLevelEntityCallbacksMixin {
 	@Inject(method = "onTrackingEnd(Lnet/minecraft/world/entity/Entity;)V", at = @At("RETURN"))
 	private void coworld$markEntityUntracked(Entity entity, CallbackInfo ci) {
 		ServerChunkMarks.onEntityChanged(this$0, entity);
+		// An entity that stopped being tracked will not arrive anywhere: its recorded departure is dead weight.
+		ServerChunkMarks.clearDeparture(entity.getUUID());
+	}
+
+	@Inject(method = "onDestroyed(Lnet/minecraft/world/entity/Entity;)V", at = @At("RETURN"))
+	private void coworld$forgetDestroyedEntity(Entity entity, CallbackInfo ci) {
+		ServerChunkMarks.clearDeparture(entity.getUUID());
 	}
 }
