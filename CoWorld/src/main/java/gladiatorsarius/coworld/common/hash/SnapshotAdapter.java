@@ -64,7 +64,7 @@ public final class SnapshotAdapter {
 	/** Checks the decoded format-1 envelope before interpreting or installing its sections. */
 	public static void validateRootEnvelope(CompoundTag root, Identifier dimension, ChunkPos chunk) {
 		if (root.size() != AdapterManifest.ROOTS.size() + 4
-			|| !IntTag.valueOf(1).equals(root.get("hash_format"))
+			|| !IntTag.valueOf(2).equals(root.get("hash_format"))
 			|| !StringTag.valueOf(dimension.toString()).equals(root.get("dimension"))
 			|| !IntTag.valueOf(chunk.x()).equals(root.get("chunk_x"))
 			|| !IntTag.valueOf(chunk.z()).equals(root.get("chunk_z"))) {
