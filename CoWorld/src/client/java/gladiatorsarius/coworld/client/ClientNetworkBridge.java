@@ -259,6 +259,11 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
 			(payload, context) -> toChild(SnapshotRelay.frame(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE, (payload, context) -> {
+			// A part names the session it belongs to, and this client serves exactly one: anything else is not ours.
+			if (!SnapshotParts.belongsToSession(sessionId, payload)) {
+				CoWorldLog.debug("[subserver] snapshot part for another session refused");
+				return;
+			}
 			// The child receives one snapshot, never a part stream: a set is relayed only once it is complete.
 			SnapshotParts.Result result = snapshotAssemblies.accept(payload);
 			switch (result.outcome()) {

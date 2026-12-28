@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SnapshotPartsTest {
 	private static final Identifier DIMENSION = Identifier.fromNamespaceAndPath("minecraft", "overworld");
 	private static final UUID SESSION = new UUID(0L, 91L);
+	private static final UUID OTHER_SESSION = new UUID(0L, 92L);
 	private static final long SNAPSHOT_ID = 7L;
 
 	private static SnapshotPackets.Snapshot snapshot(int size) {
@@ -181,7 +182,21 @@ class SnapshotPartsTest {
 		assertEquals(32 * 1024, SnapshotParts.partBytes(0L));
 		assertEquals(32 * 1024, SnapshotParts.partBytes(1_000_000L));
 		assertEquals(4096 - SnapshotParts.headerBytes(), SnapshotParts.partBytes(4096L));
-		assertTrue(SnapshotParts.partBytes(1L) >= 1);
+		// A limit that cannot pay one header and one byte is a configuration refusal, not a part of one byte.
+		assertEquals(0, SnapshotParts.partBytes(1L));
+		assertEquals(0, SnapshotParts.partBytes(SnapshotParts.headerBytes()));
+		assertEquals(1, SnapshotParts.partBytes(SnapshotParts.headerBytes() + 1L));
+		assertThrows(IllegalArgumentException.class, () -> SnapshotParts.partBytes(-1L));
+	}
+
+	@Test
+	void onlyTheReceiversOwnSessionBelongsToIt() {
+		var part = SnapshotParts.split(snapshot(100), SNAPSHOT_ID, 32 * 1024).get(0);
+
+		assertTrue(SnapshotParts.belongsToSession(SESSION, part));
+		assertFalse(SnapshotParts.belongsToSession(OTHER_SESSION, part));
+		assertFalse(SnapshotParts.belongsToSession(null, part));
+		assertFalse(SnapshotParts.belongsToSession(SESSION, null));
 	}
 
 	@Test
