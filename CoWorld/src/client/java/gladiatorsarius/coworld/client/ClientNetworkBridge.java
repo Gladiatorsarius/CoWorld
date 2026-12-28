@@ -45,6 +45,14 @@ import gladiatorsarius.coworld.common.protocol.SnapshotParts;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
+import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
+import gladiatorsarius.coworld.common.protocol.RejoinPackets;
+import gladiatorsarius.coworld.client.rejoin.CachedChunkDeclaration;
+import gladiatorsarius.coworld.client.rejoin.CachedChunkDigests;
+import gladiatorsarius.coworld.server.rejoin.ActiveCacheArea;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.resources.Identifier;
 
 public final class ClientNetworkBridge {
 	/** Where the staged world copy lives inside the child's working directory. */
@@ -65,6 +73,13 @@ public final class ClientNetworkBridge {
 
 	private final SnapshotParts.Assembler snapshotAssemblies =
 		new SnapshotParts.Assembler(SNAPSHOT_ASSEMBLY_IDLE_NANOS, System::nanoTime);
+
+	/**
+	 * The digests this client may declare on a rejoin, for this connection only. A rejoin starts a new child whose
+	 * world this client has not seen, so nothing from the last connection can be declared until that child names the
+	 * chunk again.
+	 */
+	private final CachedChunkDigests digests = new CachedChunkDigests();
 
 	/**
 	 * Handover messages cross this client in one hop: the real server reaches the connection, and the child is
@@ -130,6 +145,24 @@ public final class ClientNetworkBridge {
 		distanceUpdates.hello(settings.simulationDistance());
 		syncBridge.sendHello(listener, new HelloSender(CoWorldDefaults.releaseVersion(),
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION).build(settings, cached));
+	}
+
+	/**
+	 * Declare what this client can still restore, once the server accepted the session: the active cache area of
+	 * docs/rejoin.md, bounded messages, and nothing for a chunk whose copy is not the child's.
+	 */
+	private void declareCachedChunks(Accept accept) {
+		Minecraft client = Minecraft.getInstance();
+		if (client.player == null || client.level == null) return;
+		int simulation = client.options.simulationDistance().get();
+		// The client's render distance is the view area it keeps chunks for.
+		int view = client.options.renderDistance().get();
+		var area = ActiveCacheArea.around(client.level.dimension().identifier(), client.player.getX(),
+			client.player.getZ(), simulation, accept.requestedRadius(), view, view);
+		int declared = CachedChunkDeclaration.declare(digests, area, accept.sessionId(),
+			RejoinPackets.MAX_CHUNKS, ClientPlayNetworking::send);
+		CoWorldLog.debug("[rejoin] declared cached chunks count={} radius={} view={}", declared,
+			Math.max(area.baseOwnershipRadius(), area.viewRadius()), area.viewRadius());
 	}
 
 	/** One frame goes to the child, or nowhere when this client runs none; a failed write is a dropped frame. */
@@ -230,6 +263,9 @@ public final class ClientNetworkBridge {
 						CoWorldLog.debug("[deltasync] child cycle dropped reason={}", undecodable.getMessage());
 						return;
 					}
+					// A frontier names every chunk the child holds, which is what makes a snapshot's digest
+					// declarable; a record changes that chunk's copy, which takes the digest away again.
+					noteChildCycle(cycle);
 					Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(cycle));
 				});
 				subServers = lane;
@@ -263,7 +299,35 @@ public final class ClientNetworkBridge {
 	 * each dropped rather than forced; the level write is the only effect, so a relayed result never becomes a
 	 * simulated or owned chunk here.
 	 */
+	/**
+	 * The child reported its completed cycle: every chunk its frontiers name is a chunk it holds, and every record it
+	 * carries changed one. Both are read here, before the cycle is sent on, so a rejoin's declaration follows the
+	 * child's own view of what it has.
+	 */
+	private void noteChildCycle(CyclePackets.Cycle cycle) {
+		for (var frontier : cycle.frontiers().values()) {
+			for (var chunk : frontier.chunks().keySet()) {
+				var dimension = Identifier.tryParse(chunk.dimension());
+				if (dimension == null) continue;
+				digests.installed(dimension, new ChunkPos(chunk.x(), chunk.z()));
+			}
+		}
+		noteChanges(cycle);
+	}
+
+	/** A cycle's records changed these chunks' copies, wherever it came from. */
+	private void noteChanges(CyclePackets.Cycle cycle) {
+		for (var target : cycle.records().keySet()) {
+			if (!(target instanceof CompletedCycles.Chunk chunk)) continue;
+			var dimension = Identifier.tryParse(chunk.dimension());
+			if (dimension == null) continue;
+			digests.changed(dimension, new ChunkPos(chunk.x(), chunk.z()));
+		}
+	}
+
 	private void applyRelayed(CyclePackets.Cycle cycle, net.minecraft.client.Minecraft client) {
+		// A relayed result changed this client's copy of those chunks, so no digest for them survives.
+		noteChanges(cycle);
 		var applied = relayed.apply(cycle, (chunk, position, from, to) -> {
 			var level = client.level;
 			if (level == null || !level.dimension().identifier().toString().equals(chunk.dimension())) return false;
@@ -302,6 +366,7 @@ public final class ClientNetworkBridge {
 				sessionId = payload.sessionId();
 				distanceUpdates.accept(payload.sessionId());
 				syncBridge.accept(sender, payload.sessionId());
+				declareCachedChunks(payload);
 			});
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Decline.TYPE, (payload, context) ->
@@ -313,8 +378,14 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(
 			gladiatorsarius.coworld.common.protocol.InputPackets.Delivery.TYPE,
 			(payload, context) -> toChild(gladiatorsarius.coworld.common.protocol.InputRelay.deliveryFrame(payload)));
-		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
-			(payload, context) -> toChild(SnapshotRelay.frame(payload)));
+		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE, (payload, context) -> {
+			// Hash the canonical bytes here, on the connection's thread and before anything can change this chunk's
+			// copy: the digest then describes exactly the snapshot the child is about to receive. It is not
+			// declarable until the child reports holding the chunk.
+			digests.received(payload.dimension(), new ChunkPos(payload.x(), payload.z()),
+				CanonicalChunkHasher.hash(payload.canonical()));
+			toChild(SnapshotRelay.frame(payload));
+		});
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE, (payload, context) -> {
 			// A part names the session it belongs to, and this client serves exactly one: anything else is not ours.
 			if (!SnapshotParts.belongsToSession(sessionId, payload)) {
@@ -346,6 +417,9 @@ public final class ClientNetworkBridge {
 			snapshotAssemblies.clear();
 			// Clean shutdown (docs/disconnect.md): the child stops with the connection, not with the game process.
 			handBacks.onDisconnect();
+			// The child this connection launched is the only thing that could still hold those chunks, and the next
+			// connection starts another one, so nothing here may be declared again.
+			digests.clear();
 		});
 	}
 }
