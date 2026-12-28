@@ -20,7 +20,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 							int resendHistoryTicks, long resendHistoryBytes, int disconnectTimeoutTicks,
 							int minSubserverTps, int subserverTpsWindowTicks,
 							int playerHandoverPredictionTicks, int handoverVerificationTicks,
-							int redstoneClaimRadiusChunks) {
+							int redstoneClaimRadiusChunks, boolean forwardPlayerInput) {
 	public CoWorldConfig {
 		if (maxSubServers < 0 || maxPing < 0 || maxOwnershipRadius < 0
 			|| syncSpeedLimit < 0 || helloTimeoutTicks < 0 || pingProbeTimeoutTicks < 0
@@ -46,7 +46,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 			CoWorldDefaults.RESEND_HISTORY_TICKS, CoWorldDefaults.RESEND_HISTORY_BYTES, CoWorldDefaults.DISCONNECT_TIMEOUT_TICKS,
 			CoWorldDefaults.MIN_SUBSERVER_TPS, CoWorldDefaults.SUBSERVER_TPS_WINDOW_TICKS,
 			CoWorldDefaults.PLAYER_HANDOVER_PREDICTION_TICKS, CoWorldDefaults.HANDOVER_VERIFICATION_TICKS,
-			CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS);
+			CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS, CoWorldDefaults.FORWARD_PLAYER_INPUT);
 	}
 
 	public static CoWorldConfig load() {
@@ -94,7 +94,8 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 					defaults.playerHandoverPredictionTicks(), 1, Integer.MAX_VALUE),
 				intProperty(properties, "handover_verification_ticks", defaults.handoverVerificationTicks(), 0, Integer.MAX_VALUE),
 				intProperty(properties, "redstone_claim_radius_chunks", defaults.redstoneClaimRadiusChunks(),
-					1, Integer.MAX_VALUE));
+					1, Integer.MAX_VALUE),
+				booleanProperty(properties, "forward_player_input", defaults.forwardPlayerInput()));
 		} catch (IllegalArgumentException exception) {
 			CoWorldLog.error("[config] invalid CoWorld server config {}: {}", file, exception.getMessage());
 			throw new IllegalStateException("Invalid CoWorld server configuration " + file, exception);
@@ -131,6 +132,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				player_handover_prediction_ticks=%d
 				handover_verification_ticks=%d
 				redstone_claim_radius_chunks=%d
+				forward_player_input=%s
 				""", defaults.offloadEnabled(), defaults.requireCoworld(), defaults.maxSubServers(), defaults.maxPing(),
 				defaults.maxOwnershipRadius(), defaults.syncSpeedLimit(),
 				defaults.helloTimeoutTicks(), defaults.pingProbeTimeoutTicks(), defaults.highPingTicks(),
@@ -140,7 +142,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				defaults.resendHistoryTicks(), defaults.resendHistoryBytes(), defaults.disconnectTimeoutTicks(),
 				defaults.minSubserverTps(), defaults.subserverTpsWindowTicks(),
 				defaults.playerHandoverPredictionTicks(), defaults.handoverVerificationTicks(),
-				defaults.redstoneClaimRadiusChunks());
+				defaults.redstoneClaimRadiusChunks(), defaults.forwardPlayerInput());
 			Files.writeString(file, text, StandardCharsets.UTF_8);
 		} catch (IOException exception) {
 			CoWorldLog.error("[config] could not write CoWorld server config {}", file, exception);

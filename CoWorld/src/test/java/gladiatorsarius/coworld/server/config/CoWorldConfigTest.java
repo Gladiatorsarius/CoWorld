@@ -98,6 +98,16 @@ class CoWorldConfigTest {
 	}
 
 	@Test
+	void forwardsPlayerInputOnlyWhenItIsTurnedOn() throws Exception {
+		assertFalse(CoWorldConfig.defaults().forwardPlayerInput(),
+			"a player action never leaves the real server unless the server is told to forward it");
+
+		Files.writeString(configFile(), "forward_player_input=true");
+
+		assertTrue(CoWorldConfig.load(configDirectory).forwardPlayerInput());
+	}
+
+	@Test
 	void acceptsExplicitlyDisabledVerification() throws Exception {
 		Files.writeString(configFile(), "handover_verification_ticks=0");
 
