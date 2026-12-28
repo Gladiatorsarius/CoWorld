@@ -56,6 +56,7 @@ import gladiatorsarius.coworld.server.deltasync.ServerCycleLanes;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
+import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
@@ -98,6 +99,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ServerCycleLanes cycleLanes;
 	/** Routes one installed cycle's changed chunks to the other sessions whose view holds them. */
 	private static gladiatorsarius.coworld.server.deltasync.ResultBroadcaster cycleRelays;
+	/** The input routes and acknowledged floors of every session that owns something. */
+	private static gladiatorsarius.coworld.server.deltasync.ServerInputLanes inputLanes;
 	/** The facts of the last ranked round, so an eligibility check can ask what is true now. */
 	private static volatile ClaimRounds.Facts lastClaimFacts;
 	/** Whether a won claim may be handed over, from the server config. */
@@ -168,6 +171,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					config.disconnectTimeoutTicks(), server::getTickCount);
 				ownership.ledger().onCommit(cycleLanes::committed);
 				cycleLanes.relay(CoWorldServer::relayInstalled);
+				inputLanes = new gladiatorsarius.coworld.server.deltasync.ServerInputLanes();
+				cycleLanes.inputs(inputLanes);
 			}
 			if (ownership != null) {
 				CoWorldLog.debug("[ownership] spine ready max_set_chunks={} release_distance={} offer_timeout_ticks={}",
@@ -191,6 +196,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			lastClaimFacts = null;
 			cycleLanes = null;
 			cycleRelays = null;
+			inputLanes = null;
 			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
 		});
@@ -285,6 +291,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveChildFailure(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE,
 			(payload, context) -> receiveCycle(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(InputPackets.Watermark.TYPE,
+			(payload, context) -> receiveWatermark(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SimulationDistanceUpdate.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
@@ -422,6 +430,23 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var lane = received.get();
 		CoWorldLog.debug("[deltasync] cycle session={} sequence={} admission={} install={} refused={}",
 			session, cycle.sequence(), lane.admission().admission(), lane.install(), lane.refusal());
+	}
+
+	/**
+	 * One acknowledgement from an owner: the last input sequence it applied on one target. The session comes from the
+	 * connection, and a session can only acknowledge its own route. The acknowledged floor is what its next completed
+	 * cycle has to carry, so a cycle that falls behind it is refused rather than installed.
+	 */
+	private static void receiveWatermark(ServerPlayer player, InputPackets.Watermark watermark) {
+		var lanes = inputLanes;
+		var owned = ownershipSessions;
+		if (lanes == null || owned == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		boolean acknowledged = lanes.acknowledge(session, watermark);
+		CoWorldLog.debug("[deltasync] watermark session={} chunk={},{},{} sequence={} accepted={}", session,
+			watermark.scope().x(), watermark.scope().z(), watermark.scope().generation(),
+			watermark.lastAppliedSequence(), acknowledged);
 	}
 
 	/**
