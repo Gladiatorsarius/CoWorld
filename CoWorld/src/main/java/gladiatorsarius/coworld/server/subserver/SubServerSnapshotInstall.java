@@ -3,6 +3,8 @@ package gladiatorsarius.coworld.server.subserver;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore;
+import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
+import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSnapshotInstall;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.hash.ScheduledTickClock;
@@ -14,6 +16,7 @@ import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -188,7 +191,10 @@ public final class SubServerSnapshotInstall {
 					.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
 				var only = SnapshotSlotDiff.between(level, position, beforeBlocks, wantedBlocks).only().orElse(null);
 				if (only == null) {
-					return refuse(Outcome.REFUSED_NOT_ONE_SLOT, snapshot, "more than one block slot differs");
+					// More than one slot differs, so this destination never held the source's state: the general
+					// install replaces terrain, block entities, metadata, scheduled queues and light instead.
+					return generalInstall(level, chunk, position, snapshot, session, limits, entities, randoms,
+						wanted, wantedRoot, captureTick, scope, boundary);
 				}
 				slot = only.slot();
 			}
@@ -212,6 +218,42 @@ public final class SubServerSnapshotInstall {
 				position.x() + "," + position.z(), failure);
 			return new Result(Outcome.FAILED, null);
 		}
+	}
+
+	/**
+	 * The general step for a destination that never held the source's state. It writes the snapshot's terrain, block
+	 * entities, metadata, scheduled queues and light, then verifies by recapturing the chunk, and only a verified
+	 * install publishes the catch-up session and adopts the baseline's streams.
+	 */
+	private static Result generalInstall(ServerLevel level, LevelChunk chunk, ChunkPos position,
+			SnapshotPackets.Snapshot snapshot, ChunkCatchUpSession session, CanonicalReader.Limits limits,
+			List<? extends Entity> entities, SubServerChunkRandoms randoms, byte[] wanted, CompoundTag wantedRoot,
+			long captureTick, ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary boundary) {
+		var unit = new TransferUnit(snapshot.dimension(), Set.of(position));
+		var envelope = new SnapshotEnvelopeBatch.Envelope(position, captureTick, snapshot.version(),
+			snapshot.generation(), wantedRoot);
+		var batch = SnapshotEnvelopeBatch.stage(unit, List.of(envelope));
+		var partitions = new RngCapture.Partitions();
+		var partition = RngCapture.PartitionState.read(wantedRoot.getCompound("random")
+			.orElseThrow(() -> new IllegalArgumentException("the snapshot carries no random root")));
+		partitions.install(position, partition);
+		var outcome = ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, wantedRoot, wanted, batch,
+			limits, entities, partitions);
+		if (outcome != ResidentChunkGeneralInstall.Outcome.INSTALLED) {
+			CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+				position.x() + "," + position.z(), outcome);
+			return new Result(Outcome.FAILED, null);
+		}
+		if (!session.noteInstalled(scope, boundary)) {
+			throw new IllegalStateException("resident snapshot session changed during install; keep the destination paused");
+		}
+		if (randoms.holds(position)) {
+			randoms.release(position);
+		}
+		randoms.adopt(position, partition);
+		return new Result(Outcome.INSTALLED,
+			new Anchor(position, snapshot.completedTick(), snapshot.version(), snapshot.generation(),
+				new BlockPos(position.getMinBlockX(), level.getMinY(), position.getMinBlockZ())));
 	}
 
 	private static Result refuse(Outcome outcome, SnapshotPackets.Snapshot snapshot, String reason) {

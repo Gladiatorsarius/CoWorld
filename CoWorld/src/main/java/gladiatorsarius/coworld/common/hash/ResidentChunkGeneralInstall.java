@@ -1,0 +1,132 @@
+package gladiatorsarius.coworld.common.hash;
+
+import net.minecraft.core.SectionPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Installs a snapshot into a paused, resident chunk that does not already match it.
+ *
+ * <p>{@link ResidentChunkSnapshotInstall} proves that a destination continues a source exactly, and can only accept a
+ * chunk that already agrees everywhere but one block slot. A destination that was never that source agrees nowhere, so
+ * this is the general step: terrain, block entities, heightmaps and chunk metadata, scheduled block and fluid ticks,
+ * and light all come from the snapshot, in the order their dependencies run.
+ *
+ * <p>Order matters and is the reason this class exists rather than the caller calling each piece: light is computed
+ * from terrain, heightmaps are derived from terrain, and the scheduled queues are indexed against the sections they
+ * point into. The steps run terrain, metadata, scheduled queues, light, and only then the verification, which
+ * recaptures the chunk and requires it to equal the snapshot byte for byte.
+ *
+ * <p>Fail closed, and honestly: every step stages and checks what it needs before it writes, so a refusal before the
+ * first write leaves the destination exactly as it was. A failure after a write has already changed the chunk, so the
+ * caller must treat {@link Outcome#FAILED} and {@link Outcome#REFUSED_VERIFICATION} as "this chunk's state is no
+ * longer trustworthy": stop ticking it and let the real server reclaim it, rather than resuming a chunk that is
+ * neither the old state nor the snapshot's.
+ *
+ * <p>Server thread only, at a paused tail. Nothing here decides ownership, publishes a result, or acknowledges a cycle.
+ */
+public final class ResidentChunkGeneralInstall {
+	/** What one general install did. Only {@link #INSTALLED} means the chunk now holds the snapshot. */
+	public enum Outcome {
+		INSTALLED,
+		/** The snapshot's terrain could not be staged or written; nothing was written. */
+		REFUSED_TERRAIN,
+		/** Heightmaps or chunk metadata could not be restored; terrain was already written. */
+		REFUSED_METADATA,
+		/** The scheduled queues could not be replaced; terrain and metadata were already written. */
+		REFUSED_SCHEDULED,
+		/** The light layers could not be queued; the chunk's state is already partly the snapshot's. */
+		REFUSED_LIGHT,
+		/** The recapture does not equal the snapshot: the chunk is neither its old state nor the snapshot's. */
+		REFUSED_VERIFICATION,
+		/** A step threw; the same warning as a refusal after a write applies. */
+		FAILED
+	}
+
+	private ResidentChunkGeneralInstall() {
+	}
+
+	/**
+	 * Installs this snapshot into the chunk and verifies the result.
+	 *
+	 * @param wanted the snapshot's canonical bytes, already corrected onto this level's clock
+	 * @param entities the chunk's own entities, which the verification capture compares as part of the chunk
+	 */
+	public static Outcome installAtPausedTickTail(ServerLevel level, LevelChunk target, CompoundTag root, byte[] wanted,
+			SnapshotEnvelopeBatch batch, CanonicalReader.Limits limits, List<? extends Entity> entities,
+			RngCapture.Partitions partitions) {
+		Objects.requireNonNull(level, "level");
+		Objects.requireNonNull(target, "target");
+		Objects.requireNonNull(root, "root");
+		Objects.requireNonNull(wanted, "wanted");
+		Objects.requireNonNull(batch, "batch");
+		Objects.requireNonNull(limits, "limits");
+		Objects.requireNonNull(entities, "entities");
+		Objects.requireNonNull(partitions, "partitions");
+		ChunkPos position = target.getPos();
+		if (!level.getServer().isSameThread() || level.isHandlingTick() || target.getLevel() != level
+			|| target.getClass() != LevelChunk.class
+			|| level.getChunkSource().getChunkNow(position.x(), position.z()) != target) {
+			throw new IllegalStateException("not the resident destination chunk at its paused install boundary");
+		}
+		if (!batch.unit().dimension().equals(level.dimension().identifier())
+			|| !batch.unit().chunks().equals(Set.of(position))) {
+			throw new IllegalArgumentException("general install requires the exact singleton unit");
+		}
+		if (batch.blockRowsTick(position) != level.getGameTime()) {
+			throw new IllegalArgumentException("general install tick mismatch");
+		}
+		try {
+			ResidentChunkTerrainInstall.replaceAtPausedTickTail(level, target, root, batch);
+		} catch (RuntimeException terrain) {
+			return Outcome.REFUSED_TERRAIN;
+		}
+		try {
+			ResidentChunkMetadataRestore.replaceAtPausedTickTail(level, target, batch);
+		} catch (RuntimeException metadata) {
+			return Outcome.REFUSED_METADATA;
+		}
+		try {
+			NativeScheduledQueueRestore.replaceAtPausedTickTail(level, target, batch);
+		} catch (RuntimeException scheduled) {
+			return Outcome.REFUSED_SCHEDULED;
+		}
+		try {
+			restoreLight(level, target, root);
+		} catch (RuntimeException light) {
+			return Outcome.REFUSED_LIGHT;
+		}
+		try {
+			byte[] after = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), entities,
+				partitions);
+			return Arrays.equals(after, wanted) ? Outcome.INSTALLED : Outcome.REFUSED_VERIFICATION;
+		} catch (RuntimeException failure) {
+			return Outcome.FAILED;
+		}
+	}
+
+	/**
+	 * Queues the snapshot's light layers into the level's light engine, then runs the queued updates. The engine is the
+	 * only writer of stored light, so this goes through its own queue rather than into the storage.
+	 */
+	private static void restoreLight(ServerLevel level, LevelChunk target, CompoundTag root) {
+		ChunkPos position = target.getPos();
+		var engine = level.getChunkSource().getLightEngine();
+		var layers = ChunkLightRestore.stage(root.getCompound("extra").orElseThrow()
+			.getList("light").orElseThrow(), engine);
+		if (layers.isEmpty()) throw new IllegalArgumentException("snapshot carries no light layers");
+		for (var layer : layers) {
+			if (layer.data() == null) throw new IllegalArgumentException("snapshot light layer has no data");
+			engine.queueSectionData(layer.light(), SectionPos.of(position, layer.sectionY()), layer.data());
+		}
+		engine.runLightUpdates();
+	}
+}
