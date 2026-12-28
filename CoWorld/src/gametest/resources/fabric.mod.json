@@ -21,6 +21,7 @@
 			"gladiatorsarius.coworld.gametest.SnapshotSectionsGameTest",
 			"gladiatorsarius.coworld.gametest.LevelBlockEditGameTest",
 			"gladiatorsarius.coworld.gametest.MixinAppliedGameTest",
+			"gladiatorsarius.coworld.gametest.ServerRuntimeGameTest",
 			"gladiatorsarius.coworld.gametest.ServerSeedCaptureGameTest",
 			"gladiatorsarius.coworld.gametest.ServerConfigFileGameTest",
 			"gladiatorsarius.coworld.gametest.WorldBootstrapGameTest"
