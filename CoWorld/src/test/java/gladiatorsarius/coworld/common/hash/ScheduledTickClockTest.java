@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -120,5 +122,16 @@ class ScheduledTickClockTest {
 		assertThrows(NullPointerException.class, () -> ScheduledTickClock.shifted(null, 1L, LIMITS));
 		assertThrows(NullPointerException.class, () -> ScheduledTickClock.shifted(root(1L, 1L), 1L, null));
 		assertThrows(NullPointerException.class, () -> ScheduledTickClock.shift(null, 1L));
+	}
+
+	@Test
+	void aScheduledTickThatIsNotACompoundIsRefused() {
+		CompoundTag root = new CompoundTag();
+		var blocks = new ListTag();
+		blocks.add(StringTag.valueOf("not a tick"));
+		root.put("block_ticks", blocks);
+		root.put("fluid_ticks", new ListTag());
+
+		assertThrows(IllegalArgumentException.class, () -> ScheduledTickClock.shift(root, 3L));
 	}
 }
