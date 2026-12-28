@@ -247,7 +247,14 @@ public final class ClientNetworkBridge {
 			var blocks = level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK);
 			var expected = from.parse(blocks);
 			var next = to.parse(blocks);
-			if (level.getBlockState(position) != expected) return false;
+			var decision = gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.decide(
+				level.getBlockState(position), expected, next);
+			// A player's own action was predicted here before the server answered, so the record may find its own
+			// target already in place. That is applied, not dropped; only a slot that holds neither state is refused.
+			if (decision == gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.Decision.ALREADY_APPLIED) {
+				return true;
+			}
+			if (decision == gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.Decision.REFUSED) return false;
 			level.setBlock(position, next, net.minecraft.world.level.block.Block.UPDATE_ALL);
 			return level.getBlockState(position) == next;
 		});
