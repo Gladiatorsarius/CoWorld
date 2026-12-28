@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 
@@ -101,6 +102,28 @@ public final class SubServerOffers {
 	/** The offer this attempt id names, if it is still active. */
 	public Optional<Active> active(long attemptId) {
 		return Optional.ofNullable(active.get(attemptId));
+	}
+
+	/**
+	 * The one active offer that authorizes preparing this chunk at this source generation, or empty when none does or
+	 * more than one does.
+	 *
+	 * <p>A snapshot names its chunk and the source generation it was captured at, not the attempt that carried it, so
+	 * the attempt is what this lookup resolves: the offer whose unit contains the chunk and whose offered source
+	 * generation for it is the generation the snapshot names. Two offers for the same chunk at the same generation
+	 * would make the attempt a guess, so that case authorizes nothing rather than picking one.
+	 */
+	public OptionalLong authorizedAttempt(UUID session, ChunkPos chunk, long generation) {
+		if (session == null || chunk == null) return OptionalLong.empty();
+		long found = Long.MIN_VALUE;
+		for (Active offer : active.values()) {
+			if (!offer.destinationSession().equals(session) || !offer.unit().chunks().contains(chunk)) continue;
+			// An offer covers every chunk of its unit, so a chunk it names always carries a generation.
+			if (!Long.valueOf(generation).equals(offer.sourceGenerations().get(chunk))) continue;
+			if (found != Long.MIN_VALUE) return OptionalLong.empty();
+			found = offer.attemptId();
+		}
+		return found == Long.MIN_VALUE ? OptionalLong.empty() : OptionalLong.of(found);
 	}
 
 	/** How many offers this child is preparing. */

@@ -42,10 +42,15 @@ public final class ResidentChunkSnapshotInstall {
 	 * This first-install slice allows an exact existing root or one supported slot replacement. No replacement
 	 * attempt, ownership change, delta application, client notification or general snapshot installation occurs here.
 	 * If the write path fails, keep the destination paused until the caller has verified it or recovered it.
+	 *
+	 * <p>{@code captureTick} is the destination level's own completed tick, which every native capture and restore
+	 * reads the level at; {@code sourceBoundary} is the boundary the source stated and the catch-up session records.
+	 * They are two clocks, and the canonical bytes carry neither.
 	 */
 	public static void installFirstAtPausedTickTail(ServerLevel level, LevelChunk target, ChunkCatchUpSession session,
-			ExpectedBaseline expected, long sourceGeneration, ChunkCatchUp.Boundary sourceBoundary, byte[] sourceBytes,
-			CanonicalReader.Limits limits, List<? extends Entity> entities, RngCapture.Partitions partitions) {
+			ExpectedBaseline expected, long sourceGeneration, ChunkCatchUp.Boundary sourceBoundary, long captureTick,
+			byte[] sourceBytes, CanonicalReader.Limits limits, List<? extends Entity> entities,
+			RngCapture.Partitions partitions) {
 		if (!level.getServer().isSameThread() || level.isHandlingTick() || target.getClass() != LevelChunk.class) {
 			throw new IllegalStateException("resident snapshot requires the paused native level tail");
 		}
@@ -67,7 +72,8 @@ public final class ResidentChunkSnapshotInstall {
 		var wantedBytes = sourceBytes.clone();
 		var input = SnapshotAdapter.decodeRoot(wantedBytes, limits, dimension, pos);
 		var nativeEntities = List.copyOf(entities);
-		long tick = sourceBoundary.completedTick();
+		if (captureTick < 0) throw new IllegalArgumentException("negative capture tick");
+		long tick = captureTick;
 		var beforeBytes = ChunkSnapshotCapture.captureAtTickTail(level, target, tick, nativeEntities, partitions);
 		if (target.getBlockState(slot) != expected.oldState()) throw new IllegalArgumentException("resident snapshot old state mismatch");
 		if (!Arrays.equals(beforeBytes, wantedBytes)) {

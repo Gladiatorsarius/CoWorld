@@ -1,0 +1,326 @@
+package gladiatorsarius.coworld.server.subserver;
+
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
+import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SubServerSnapshotIntakeTest {
+	private static final Identifier DIMENSION = Identifier.fromNamespaceAndPath("minecraft", "overworld");
+	private static final UUID SESSION = new UUID(0L, 0xAA);
+	private static final UUID OTHER_SESSION = new UUID(0L, 0xBB);
+	private static final long ATTEMPT = 7L;
+	private static final long GENERATION = 3L;
+	private static final ChunkPos CHUNK = new ChunkPos(4, 5);
+	private static final ChunkPos OTHER_CHUNK = new ChunkPos(6, 5);
+	private static final long TICK = 100L;
+	private static final long VERSION = 2L;
+
+	private final SubServerOwnership ownership = new SubServerOwnership(new SubServerOwnership.Tickets() {
+		@Override
+		public void retain(TransferUnit unit) {
+		}
+
+		@Override
+		public void release(TransferUnit unit) {
+		}
+	});
+	private final SubServerOffers offers = new SubServerOffers();
+	private final SubServerChunkVersions versions = new SubServerChunkVersions();
+	/** The chunks the fake install path was asked to install, in the order it was asked. */
+	private final List<ChunkPos> attempted = new ArrayList<>();
+	/** The outcome the fake install path answers per chunk; anything else is installed. */
+	private final Map<ChunkPos, SubServerSnapshotInstall.Outcome> outcomes = new HashMap<>();
+
+	private SubServerSnapshotInstall.Intake intake(int capacity) {
+		return new SubServerSnapshotInstall.Intake(ownership, offers, versions, capacity);
+	}
+
+	private static Snapshot snapshot(UUID session, ChunkPos chunk, long tick, long version, long generation) {
+		return new Snapshot(session, DIMENSION, chunk.x(), chunk.z(), tick, version, generation, new byte[] {1});
+	}
+
+	private static Snapshot snapshot(ChunkPos chunk) {
+		return snapshot(SESSION, chunk, TICK, VERSION, GENERATION);
+	}
+
+	/** Owns one unit at this generation, as a commit would. */
+	private void own(ChunkPos... chunks) {
+		ownership.session(SESSION);
+		var unit = new TransferUnit(DIMENSION, Set.of(chunks));
+		ownership.stopped(ATTEMPT, unit);
+		ownership.committed(ATTEMPT, new HandoverPackets.OwnerRef(SESSION), GENERATION);
+	}
+
+	/** One offer for this child's session, as a handover's preparation would send it. */
+	private void offer(ChunkPos... chunks) {
+		ownership.session(SESSION);
+		var generations = new HashMap<ChunkPos, Long>();
+		for (ChunkPos chunk : chunks) generations.put(chunk, GENERATION);
+		offers.offer(new HandoverPackets.Offer(ATTEMPT, new TransferUnit(DIMENSION, Set.of(chunks)),
+			new HandoverPackets.OwnerRef(OTHER_SESSION), new HandoverPackets.OwnerRef(SESSION), generations), SESSION);
+	}
+
+	private SubServerSnapshotInstall.Intake.Installer installer() {
+		return (snapshot, session) -> {
+			var chunk = new ChunkPos(snapshot.x(), snapshot.z());
+			attempted.add(chunk);
+			var outcome = outcomes.getOrDefault(chunk, SubServerSnapshotInstall.Outcome.INSTALLED);
+			if (outcome != SubServerSnapshotInstall.Outcome.INSTALLED) {
+				return new SubServerSnapshotInstall.Result(outcome, null);
+			}
+			return new SubServerSnapshotInstall.Result(outcome, new SubServerSnapshotInstall.Anchor(chunk,
+				snapshot.completedTick(), snapshot.version(), snapshot.generation(),
+				new BlockPos(chunk.getMinBlockX(), 0, chunk.getMinBlockZ())));
+		};
+	}
+
+	@Test
+	void aSnapshotForAnotherSessionNeverWaits() {
+		own(CHUNK);
+		var intake = intake(4);
+
+		assertFalse(intake.accept(snapshot(OTHER_SESSION, CHUNK, TICK, VERSION, GENERATION)));
+		assertEquals(0, intake.waiting());
+	}
+
+	@Test
+	void aChildWithoutASessionHoldsNothing() {
+		var intake = intake(4);
+
+		assertFalse(intake.accept(snapshot(CHUNK)));
+		assertEquals(0, intake.waiting());
+	}
+
+	@Test
+	void aNullSnapshotIsRefused() {
+		assertFalse(intake(4).accept(null));
+	}
+
+	@Test
+	void anIntakeNeedsRoomForOneSnapshot() {
+		assertThrows(IllegalArgumentException.class, () -> intake(0));
+	}
+
+	@Test
+	void snapshotsInstallAtTheTailInArrivalOrder() {
+		own(CHUNK, OTHER_CHUNK);
+		var intake = intake(4);
+		assertTrue(intake.accept(snapshot(OTHER_CHUNK)));
+		assertTrue(intake.accept(snapshot(CHUNK)));
+
+		var installed = intake.drainAtTickTail(installer());
+
+		assertEquals(List.of(OTHER_CHUNK, CHUNK), attempted);
+		assertEquals(2, installed.size());
+		assertEquals(0, intake.waiting());
+	}
+
+	@Test
+	void anInstallLeavesTheBoundaryTheProducerStartsFrom() {
+		own(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+
+		var installed = intake.drainAtTickTail(installer());
+
+		assertEquals(1, installed.size());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(CHUNK).orElseThrow());
+		assertEquals(VERSION, installed.getFirst().anchor().version());
+		assertEquals(GENERATION, installed.getFirst().anchor().generation());
+	}
+
+	@Test
+	void aRepeatOfAWaitingSnapshotIsRefused() {
+		own(CHUNK);
+		var intake = intake(4);
+
+		assertTrue(intake.accept(snapshot(CHUNK)));
+		assertFalse(intake.accept(snapshot(CHUNK)));
+		assertEquals(1, intake.waiting());
+	}
+
+	@Test
+	void aSnapshotAlreadyInstalledIsRefused() {
+		own(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		intake.drainAtTickTail(installer());
+
+		assertFalse(intake.accept(snapshot(CHUNK)));
+		assertEquals(0, intake.waiting());
+	}
+
+	@Test
+	void aFullIntakeRefusesTheExtra() {
+		own(CHUNK, OTHER_CHUNK);
+		var intake = intake(1);
+
+		assertTrue(intake.accept(snapshot(CHUNK)));
+		assertFalse(intake.accept(snapshot(OTHER_CHUNK)));
+		assertEquals(1, intake.waiting());
+	}
+
+	@Test
+	void anUnownedChunkNeverReachesTheInstallPath() {
+		ownership.session(SESSION);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+
+		var installed = intake.drainAtTickTail(installer());
+
+		assertTrue(installed.isEmpty());
+		assertTrue(attempted.isEmpty());
+		assertTrue(versions.boundary(CHUNK).isEmpty());
+	}
+
+	@Test
+	void anOfferedChunkAtItsOfferedGenerationIsInstalled() {
+		offer(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+
+		var installed = intake.drainAtTickTail(installer());
+
+		assertEquals(1, installed.size());
+		assertEquals(List.of(CHUNK), attempted);
+	}
+
+	@Test
+	void anOfferedChunkAtAnotherGenerationIsRefused() {
+		offer(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION + 1));
+
+		var installed = intake.drainAtTickTail(installer());
+
+		assertTrue(installed.isEmpty());
+		assertTrue(attempted.isEmpty());
+	}
+
+	@Test
+	void aRefusedInstallDoesNotStopTheSnapshotBehindIt() {
+		own(CHUNK, OTHER_CHUNK);
+		outcomes.put(CHUNK, SubServerSnapshotInstall.Outcome.REFUSED_NOT_ONE_SLOT);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		intake.accept(snapshot(OTHER_CHUNK));
+
+		var installed = intake.drainAtTickTail(installer());
+
+		assertEquals(List.of(CHUNK, OTHER_CHUNK), attempted);
+		assertEquals(1, installed.size());
+		assertTrue(versions.boundary(CHUNK).isEmpty());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(OTHER_CHUNK).orElseThrow());
+	}
+
+	@Test
+	void anInstallThatAnswersNothingInstallsNothing() {
+		own(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+
+		var installed = intake.drainAtTickTail((snapshot, session) -> null);
+
+		assertTrue(installed.isEmpty());
+		assertTrue(versions.boundary(CHUNK).isEmpty());
+	}
+
+	@Test
+	void theInstallPathIsAskedForTheAttemptItIsPreparing() {
+		own(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		var attempts = new ArrayList<UUID>();
+
+		intake.drainAtTickTail((snapshot, session) -> {
+			attempts.add(session.attempt());
+			assertEquals(ChunkCatchUpSession.State.AWAITING_SNAPSHOT, session.state());
+			return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.INSTALLED,
+				new SubServerSnapshotInstall.Anchor(CHUNK, TICK, VERSION, GENERATION, new BlockPos(64, 0, 80)));
+		});
+
+		assertEquals(1, attempts.size());
+		assertFalse(attempts.getFirst().equals(SESSION), "a baseline id is not the session id");
+	}
+
+	@Test
+	void drainingNothingAsksForNothing() {
+		own(CHUNK);
+
+		assertTrue(intake(4).drainAtTickTail(installer()).isEmpty());
+	}
+
+	@Test
+	void theIntakeRefusesToDrainWithoutAnInstallPath() {
+		assertThrows(NullPointerException.class, () -> intake(4).drainAtTickTail(null));
+	}
+
+	@Test
+	void theIntakeRefusesToWorkWithoutItsInputs() {
+		assertThrows(NullPointerException.class,
+			() -> new SubServerSnapshotInstall.Intake(null, offers, versions, 4));
+		assertThrows(NullPointerException.class,
+			() -> new SubServerSnapshotInstall.Intake(ownership, offers, null, 4));
+		assertThrows(NullPointerException.class,
+			() -> SubServerSnapshotInstall.ownedOrOffered(null, offers));
+		assertThrows(NullPointerException.class,
+			() -> SubServerSnapshotInstall.ownedOrOffered(ownership, null));
+	}
+
+	@Test
+	void ownershipAuthorizesOnlyTheGenerationItHolds() {
+		own(CHUNK);
+		var authority = SubServerSnapshotInstall.ownership(ownership);
+
+		assertTrue(authority.authorizes(DIMENSION, CHUNK, GENERATION));
+		assertFalse(authority.authorizes(DIMENSION, CHUNK, GENERATION + 1));
+		assertFalse(authority.authorizes(DIMENSION, OTHER_CHUNK, GENERATION));
+		assertFalse(authority.authorizes(Identifier.fromNamespaceAndPath("minecraft", "the_nether"), CHUNK,
+			GENERATION));
+	}
+
+	@Test
+	void aCommitOrAnOfferAuthorizesPreparation() {
+		var authority = SubServerSnapshotInstall.ownedOrOffered(ownership, offers);
+		ownership.session(SESSION);
+
+		assertFalse(authority.authorizes(DIMENSION, CHUNK, GENERATION));
+		offer(CHUNK);
+		assertTrue(authority.authorizes(DIMENSION, CHUNK, GENERATION));
+		assertFalse(authority.authorizes(DIMENSION, CHUNK, GENERATION + 1));
+
+		var owned = new SubServerOwnership(new SubServerOwnership.Tickets() {
+			@Override
+			public void retain(TransferUnit unit) {
+			}
+
+			@Override
+			public void release(TransferUnit unit) {
+			}
+		});
+		owned.session(SESSION);
+		owned.stopped(ATTEMPT, new TransferUnit(DIMENSION, Set.of(OTHER_CHUNK)));
+		owned.committed(ATTEMPT, new HandoverPackets.OwnerRef(SESSION), GENERATION);
+		var committed = SubServerSnapshotInstall.ownedOrOffered(owned, new SubServerOffers());
+
+		assertTrue(committed.authorizes(DIMENSION, OTHER_CHUNK, GENERATION));
+		assertFalse(committed.authorizes(DIMENSION, CHUNK, GENERATION));
+	}
+}

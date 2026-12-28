@@ -1,9 +1,6 @@
 package gladiatorsarius.coworld.server.subserver;
 
-import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.RngCapture;
-import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
-import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.List;
@@ -29,29 +26,14 @@ import java.util.Objects;
  */
 public final class SubServerChunkRandoms {
 	private final RngCapture.Partitions partitions = new RngCapture.Partitions();
-
-	/** The partition one installed snapshot carries for this chunk, without keeping it. */
-	public static RngCapture.PartitionState partitionOf(byte[] canonical, CanonicalReader.Limits limits,
-			Identifier dimension, ChunkPos position) {
-		Objects.requireNonNull(canonical, "canonical");
-		Objects.requireNonNull(limits, "limits");
-		Objects.requireNonNull(dimension, "dimension");
-		Objects.requireNonNull(position, "position");
-		var root = SnapshotAdapter.decodeRoot(canonical, limits, dimension, position);
-		return RngCapture.PartitionState.read(root.getCompound("random")
-			.orElseThrow(() -> new IllegalArgumentException("the snapshot carries no random root")));
-	}
-
-	/** Take ownership of the partition this chunk's installed baseline carries. */
-	public void adopt(Identifier dimension, ChunkPos position, byte[] canonical, CanonicalReader.Limits limits) {
-		adopt(position, partitionOf(canonical, limits, dimension, position));
-	}
+	private final java.util.Set<Long> held = new java.util.HashSet<>();
 
 	/** Take ownership of one chunk's partition. A chunk that already has one is refused. */
 	public void adopt(ChunkPos position, RngCapture.PartitionState state) {
 		Objects.requireNonNull(position, "position");
 		Objects.requireNonNull(state, "state");
 		partitions.install(position, state);
+		held.add(position.pack());
 	}
 
 	/** The streams this child owns, for a capture that needs to read them. */
@@ -64,8 +46,16 @@ public final class SubServerChunkRandoms {
 		return partitions.captureAll(Objects.requireNonNull(chunks, "chunks"));
 	}
 
+	/** Whether this child holds a partition for this chunk, which a baseline replaces rather than refuses. */
+	public boolean holds(ChunkPos position) {
+		return position != null && held.contains(position.pack());
+	}
+
 	/** Hand one chunk's partition back, so a later baseline installs a fresh stream. */
 	public RngCapture.PartitionState release(ChunkPos chunk) {
-		return partitions.release(Objects.requireNonNull(chunk, "chunk"));
+		Objects.requireNonNull(chunk, "chunk");
+		RngCapture.PartitionState state = partitions.release(chunk);
+		held.remove(chunk.pack());
+		return state;
 	}
 }
