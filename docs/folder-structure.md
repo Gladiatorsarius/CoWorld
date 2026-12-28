@@ -68,6 +68,8 @@ common/
 │   ├── ResidentChunkBlockRestore.java # one supported native block slot in a paused resident singleton
 │   ├── ResidentChunkDeltaBinding.java # keep the exact resident payload admitted by each receipt
 │   ├── ResidentChunkDeltaInstall.java # replay one admitted native block result and acknowledge after verification
+│   ├── ResidentChunkGeneralInstall.java # installs a snapshot into a chunk that never held it, then verifies
+│   ├── ResidentChunkTerrainInstall.java # sections and block entities written into a live paused chunk
 │   ├── ResidentChunkSnapshotInstall.java # verify/install a restricted resident baseline before receiver publication
 │   ├── ResidentChangeRecord.java       # canonical payload of one single-slot change, and its cycle record
 │   ├── PlainSlotState.java             # the plain states one block write may carry, and the pairs it may not
