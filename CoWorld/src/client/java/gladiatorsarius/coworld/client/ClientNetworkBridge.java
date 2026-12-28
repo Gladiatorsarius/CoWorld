@@ -49,6 +49,9 @@ import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.protocol.RejoinPackets;
 import gladiatorsarius.coworld.client.rejoin.CachedChunkDeclaration;
+import gladiatorsarius.coworld.client.rejoin.ChildHashQuestions;
+import gladiatorsarius.coworld.common.handover.HandoverRelay;
+import gladiatorsarius.coworld.common.handover.HashRelay;
 import gladiatorsarius.coworld.client.rejoin.CachedChunkDigests;
 import gladiatorsarius.coworld.server.rejoin.ActiveCacheArea;
 import net.minecraft.world.level.ChunkPos;
@@ -82,6 +85,14 @@ public final class ClientNetworkBridge {
 	private final CachedChunkDigests digests = new CachedChunkDigests();
 
 	/**
+	 * The questions this client has asked its own child about the chunks it cached. A chunk is only declared once the
+	 * child has said it can still produce it, so these come first and the declaration follows the last answer.
+	 */
+	private final ChildHashQuestions hashQuestions = new ChildHashQuestions();
+	/** The session the server accepted, kept so an answer that arrives later can still be declared. */
+	private volatile Accept accepted;
+
+	/**
 	 * Handover messages cross this client in one hop: the real server reaches the connection, and the child is
 	 * reachable only over its loopback link. The link is installed by whichever lane launches the child, so
 	 * before that every message is dropped instead of queued.
@@ -93,7 +104,15 @@ public final class ClientNetworkBridge {
 			if (link == null) throw new java.io.IOException("no child running");
 			link.send(frame);
 		},
-		payload -> Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(payload)));
+		payload -> Minecraft.getInstance().execute(() -> {
+			// The child's answer about the chunks it holds is for this client alone: it becomes the digests that may be
+			// declared, and the real server never sees it.
+			if (payload instanceof HashRelay.Reply reply) {
+				acceptChildAnswer(reply);
+				return;
+			}
+			ClientPlayNetworking.send(payload);
+		}));
 	private final SimulationDistanceSender distanceUpdates = new SimulationDistanceSender();
 	/** The child lane, built once this client first accepts a revision and the cache root is known. */
 	private volatile ClientSubServerLane subServers;
@@ -195,6 +214,41 @@ public final class ClientNetworkBridge {
 	/** The loopback link to this client's child, installed by the lane that launches it. */
 	public void childLink(SubServerHandoverRelay.Link link) {
 		this.childLink = link;
+		// The child is the only place the cached chunks still exist after a restart, so the questions go out as soon
+		// as there is somewhere to send them.
+		Minecraft.getInstance().execute(this::askChildForCachedChunks);
+	}
+
+	/**
+	 * Ask the child which of the chunks in this client's active area it can still produce. Nothing is declared on the
+	 * strength of what the client merely remembers holding.
+	 */
+	private void askChildForCachedChunks() {
+		Accept accept = accepted;
+		Minecraft client = Minecraft.getInstance();
+		if (accept == null || client.player == null || client.level == null || childLink == null) return;
+		int simulation = client.options.simulationDistance().get();
+		int view = client.options.renderDistance().get();
+		var area = ActiveCacheArea.around(client.level.dimension().identifier(), client.player.getX(),
+			client.player.getZ(), simulation, accept.requestedRadius(), view, view);
+		int sent = hashQuestions.ask(area, HashRelay.MAX_CHUNKS,
+			request -> toChild(HandoverRelay.frame(request)));
+		CoWorldLog.debug("[rejoin] asked child for cached chunks messages={} radius={}", sent, area.viewRadius());
+	}
+
+	/** One dimension's answer from the child: what it can still produce may be declared, once all of it is in. */
+	private void acceptChildAnswer(HashRelay.Reply reply) {
+		for (HashRelay.Held held : reply.chunks()) {
+			var position = new ChunkPos(held.x(), held.z());
+			digests.received(reply.dimension(), position, held.digest());
+			// The child is saying it holds this chunk, which is what makes the digest declarable at all.
+			digests.installed(reply.dimension(), position);
+		}
+		CoWorldLog.debug("[rejoin] child answered cached chunks dimension={} chunks={}", reply.dimension(),
+			reply.chunks().size());
+		if (hashQuestions.answered(reply).isEmpty()) return;
+		Accept accept = accepted;
+		if (accept != null) declareCachedChunks(accept);
 	}
 
 	/**
@@ -334,7 +388,14 @@ public final class ClientNetworkBridge {
 			var blocks = level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK);
 			var expected = from.parse(blocks);
 			var next = to.parse(blocks);
-			if (level.getBlockState(position) != expected) return false;
+			var decision = gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.decide(
+				level.getBlockState(position), expected, next);
+			// A player's own action was predicted here before the server answered, so the record may find its own
+			// target already in place. That is applied, not dropped; only a slot that holds neither state is refused.
+			if (decision == gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.Decision.ALREADY_APPLIED) {
+				return true;
+			}
+			if (decision == gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.Decision.REFUSED) return false;
 			level.setBlock(position, next, net.minecraft.world.level.block.Block.UPDATE_ALL);
 			return level.getBlockState(position) == next;
 		});
@@ -364,9 +425,11 @@ public final class ClientNetworkBridge {
 			PacketSender sender = context.responseSender();
 			context.client().execute(() -> {
 				sessionId = payload.sessionId();
+				accepted = payload;
 				distanceUpdates.accept(payload.sessionId());
 				syncBridge.accept(sender, payload.sessionId());
-				declareCachedChunks(payload);
+				// Nothing is declared here: at this point the child has not said what it still holds, and a hash this
+				// client cannot stand behind would make the server skip a send. The declaration follows its answer.
 			});
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Decline.TYPE, (payload, context) ->
@@ -420,6 +483,9 @@ public final class ClientNetworkBridge {
 			// The child this connection launched is the only thing that could still hold those chunks, and the next
 			// connection starts another one, so nothing here may be declared again.
 			digests.clear();
+
+			hashQuestions.clear();
+			accepted = null;>>>>>>> origin/feat/handover-member-install
 		});
 	}
 }

@@ -405,6 +405,10 @@ public final class HandoverPackets {
 			buf.writeInt(chunk.x());
 			buf.writeInt(chunk.z());
 		}
+		// The entity groups this unit carries, in the same canonical order the cycle frontier uses.
+		List<UUID> groups = unit.entityGroups().stream().sorted(GroupPackets.ORDER).toList();
+		writeCount(buf, groups.size(), "transfer unit groups");
+		for (UUID group : groups) buf.writeUUID(group);
 	}
 
 	private static TransferUnit readUnit(FriendlyByteBuf buf) throws CharacterCodingException {
@@ -423,7 +427,18 @@ public final class HandoverPackets {
 			previousX = x;
 			previousZ = z;
 		}
-		return new TransferUnit(dimension, chunks);
+		int groups = readCount(buf, "transfer unit groups");
+		Set<UUID> entityGroups = new HashSet<>();
+		UUID previousGroup = null;
+		for (int index = 0; index < groups; index++) {
+			UUID group = buf.readUUID();
+			if (previousGroup != null && GroupPackets.ORDER.compare(previousGroup, group) >= 0) {
+				throw new IllegalArgumentException("transfer unit groups are not canonical");
+			}
+			entityGroups.add(group);
+			previousGroup = group;
+		}
+		return new TransferUnit(dimension, chunks, entityGroups);
 	}
 
 	private static void writeGenerations(FriendlyByteBuf buf, TransferUnit unit, Map<ChunkPos, Long> generations) {
