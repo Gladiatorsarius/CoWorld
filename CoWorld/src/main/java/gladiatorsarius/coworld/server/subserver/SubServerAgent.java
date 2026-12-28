@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,6 +24,10 @@ import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.InputRelay;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
+import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
+import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import gladiatorsarius.coworld.common.protocol.GroupRelay;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
@@ -71,6 +76,11 @@ public final class SubServerAgent {
 		new CanonicalReader.Limits(SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
 	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
 	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
+	/** Entity groups that may wait for one tail, on the same rule as a snapshot: refused rather than unbounded. */
+	private static final int GROUP_INTAKE_CAPACITY = 64;
+	/** The bounds one member's complete state is decoded under when a relayed group is installed. */
+	private static final CanonicalReader.Limits GROUP_LIMITS =
+		new CanonicalReader.Limits(GroupPackets.MAX_MEMBER_BYTES, 32, 4_000_000);
 
 	/** The one agent of this process, for callers that report a failure from elsewhere. */
 	private static volatile SubServerAgent instance;
@@ -102,6 +112,8 @@ public final class SubServerAgent {
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	/** The random partitions those baselines carry, one per installed chunk. */
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
+	/** Entity groups the client relayed, installed at the paused tail of this child's next tick. */
+	private final SubServerGroupInstall groups = new SubServerGroupInstall(GROUP_INTAKE_CAPACITY);
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
@@ -327,6 +339,10 @@ public final class SubServerAgent {
 			receiveSnapshot(frame);
 			return;
 		}
+		if (GroupRelay.isGroupFrame(frame)) {
+			receiveGroup(frame);
+			return;
+		}
 		var accepted = SubServerLink.sessionOf(frame);
 		if (accepted != null) {
 			ownership.session(accepted);
@@ -388,6 +404,54 @@ public final class SubServerAgent {
 	}
 
 	/**
+	 * One entity group the client relayed. It waits for this child's next paused tail, because the install creates
+	 * entities in a level that must not be handling a tick; an undecodable frame is dropped with a line, like a
+	 * snapshot the child cannot read.
+	 */
+	private void receiveGroup(byte[] frame) {
+		GroupPackets.EntityGroupState group;
+		try {
+			group = GroupRelay.payload(frame);
+		} catch (RuntimeException undecodable) {
+			CoWorldLog.debug("[subserver] entity group dropped reason={}", undecodable.getMessage());
+			return;
+		}
+		if (!groups.accept(group)) {
+			CoWorldLog.debug("[subserver] entity group refused lead={} reason=intake full", group.lead());
+			return;
+		}
+		CoWorldLog.debug("[subserver] entity group received dimension={} lead={} members={} generation={}",
+			group.dimension(), group.lead(), group.members().size(), group.generation());
+	}
+
+	/**
+	 * Install one relayed group at this tail. The child installs only a group whose lead chunk it owns at exactly the
+	 * generation the payload names: a group for another owner's chunk, or for an older generation, is not this
+	 * child's to install. Everything the level holds in the lead's chunk that the group does not carry leaves, because
+	 * the group is the authority for those entities now.
+	 */
+	private SubServerGroupInstall.Outcome installGroup(GroupPackets.EntityGroupState group) {
+		var level = levelFor(group.dimension());
+		if (level == null) return SubServerGroupInstall.Outcome.REFUSED_NOT_PAUSED;
+		var owned = ownership.generationOf(group.dimension(), group.leadChunk());
+		if (owned.isEmpty() || owned.getAsLong() != group.generation()) {
+			return SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED;
+		}
+		if (level.isHandlingTick()) return SubServerGroupInstall.Outcome.REFUSED_NOT_PAUSED;
+		var residents = new HashSet<UUID>();
+		for (var entity : level.getEntities(EntityTypeTest.forClass(Entity.class),
+				entity -> entity.chunkPosition().equals(group.leadChunk()))) {
+			// A player is never a member and never something a group replaces.
+			if (entity instanceof net.minecraft.server.level.ServerPlayer) continue;
+			residents.add(entity.getUUID());
+		}
+		var outcome = EntityGroupInstall.install(new ServerEntityGroupSlots(level, GROUP_LIMITS), group.members(),
+			residents);
+		return outcome == EntityGroupInstall.Outcome.INSTALLED
+			? SubServerGroupInstall.Outcome.INSTALLED : SubServerGroupInstall.Outcome.FAILED;
+	}
+
+	/**
 	 * The producing side of the child's tail, in the order the two halves depend on each other: every chunk tracked
 	 * before this tick produces its row and the tick's one cycle goes out, and only then are the snapshots that
 	 * arrived since the last tail installed, so a chunk tracked at this tail starts producing on the next one. The
@@ -402,6 +466,12 @@ public final class SubServerAgent {
 			// fails is dropped rather than advertised as caught up.
 			for (var attempt : snapshots.verifyAtTickTail(this::verifySnapshot)) {
 				settle(attempt);
+			}
+			// A relayed entity group installs at the same paused tail, after the chunks it may sit in.
+			for (var outcome : groups.drainAtTickTail(this::installGroup)) {
+				if (outcome != SubServerGroupInstall.Outcome.INSTALLED) {
+					CoWorldLog.debug("[subserver] entity group not installed outcome={}", outcome);
+				}
 			}
 			if (snapshots.waiting() == 0) {
 				return;

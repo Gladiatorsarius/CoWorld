@@ -1,0 +1,85 @@
+package gladiatorsarius.coworld.server.subserver;
+
+import gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupState;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * The entity groups the client relayed, waiting for this child's next paused tail.
+ *
+ * <p>[Entity handover](../../../../../docs/entity-handover.md) has the destination install the whole group before any
+ * member ticks, and the install reads and writes a level that must not be handling a tick. So a group arriving on the
+ * link's reader thread is queued here and drained at the end-of-tick event, in arrival order, one group per tail -
+ * the same shape {@link SubServerSnapshotInstall.Intake} gives a chunk snapshot.
+ *
+ * <p>The intake owns only the queue: whether a group may be installed here, and what installing it means, is the
+ * caller's seam. A full intake refuses the extra group rather than growing without a bound, because a group that
+ * cannot be queued is one the real server will retry.
+ */
+public final class SubServerGroupInstall {
+	/** How one group's install ended. */
+	public enum Outcome {
+		/** The group is in this level now. */
+		INSTALLED,
+		/** This child does not own the lead chunk at the generation the group names, so it must not install it. */
+		REFUSED_NOT_OWNED,
+		/** The level is missing, or is handling a tick, so there is no paused tail to install at. */
+		REFUSED_NOT_PAUSED,
+		/** The install itself failed; the destination holds neither the old nor the new state. */
+		FAILED
+	}
+
+	/** Where one group's install actually happens, at the tail the caller established. */
+	public interface Install {
+		Outcome install(EntityGroupState group);
+	}
+
+	private final ArrayDeque<EntityGroupState> waiting = new ArrayDeque<>();
+	private final int capacity;
+
+	public SubServerGroupInstall(int capacity) {
+		if (capacity < 1) throw new IllegalArgumentException("capacity must be positive");
+		this.capacity = capacity;
+	}
+
+	/** Take one relayed group, or refuse it when the intake is full. */
+	public boolean accept(EntityGroupState group) {
+		Objects.requireNonNull(group, "group");
+		if (waiting.size() >= capacity) return false;
+		waiting.addLast(group);
+		return true;
+	}
+
+	/** How many groups are waiting for a tail. */
+	public int waiting() {
+		return waiting.size();
+	}
+
+	/** Install every group that arrived since the last tail, in arrival order. */
+	public List<Outcome> drainAtTickTail(Install install) {
+		Objects.requireNonNull(install, "install");
+		var outcomes = new ArrayList<Outcome>(waiting.size());
+		EntityGroupState group;
+		while ((group = waiting.pollFirst()) != null) {
+			Outcome outcome;
+			try {
+				outcome = install.install(group);
+			} catch (RuntimeException failure) {
+				CoWorldLog.debug("[subserver] entity group install failed lead={} reason={}", group.lead(),
+					failure.getMessage());
+				outcome = Outcome.FAILED;
+			}
+			outcomes.add(outcome);
+		}
+		return List.copyOf(outcomes);
+	}
+
+	/** Forget every queued group, for a link that ended rather than a tail that installed. */
+	public void clear() {
+		waiting.clear();
+	}
+}
