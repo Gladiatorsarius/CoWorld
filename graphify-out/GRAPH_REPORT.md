@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 645 files · ~430,937 words
+- 645 files · ~430,983 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 13 file(s) not represented in the graph (top: (none) 6, .gz 4, .properties 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `8d82a349`
+- Built from commit: `dd1a229d`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1161,4 +1161,4 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `VanillaRepeaterComparatorRuleTest` be split into smaller, more focused modules?**
   _Cohesion score 0.14709851551956815 - nodes in this community are weakly interconnected._
 - **Why does `TransferUnit` connect `TransferUnit` to `list`, `SubServer`, `LedgerBackedArbitrationTest`, `SyncIdentity`, `net.minecraft.nbt.CompoundTag`, `History`, `net.minecraft.network.FriendlyByteBuf`, `SubServerAgent.java`, `SubServerSnapshotIntakeTest`, `.view`, `Attempt`, `HandoverCoordinatorTest`, `Claimant`, `ServerCycleLanesTest`, `HandoverRelayTest`, `Position`, `SubServerSnapshotInstall`, `.fixture`, `TopologyChangeDecisionTest`, `ModStateVetoEvidenceTest`, `ClaimArbiterTest`, `ConsolidationSourcePlannerTest`, `Snapshot adapter`, `net.minecraft.core.BlockPos`, `ConsolidationScopeProjectionTest`, `AdapterManifestTest`, `HandBackTrackerTest`, `HandBackSnapshotIntakeTest`, `uuid`, `.accepts`, `Owner`, `ClaimRoundsTest`, `SubServerOwnership`, `VanillaPistonMoveRuleTest`, `SubServerAgent`, `SubServerOffers`, `OwnershipSessions`, `net.minecraft.world.level.ChunkPos`, `net.minecraft.network.protocol.common.custom.CustomPacketPayload`, `SnapshotEnvelopeBatch`, `Chunk`, `Classified`, `ObservedStopProjectionTest`, `net.minecraft.server.level.ServerLevel`, `ConsolidationCornerReservationCompositionTest`, `.vetoes`, `OwnershipReclaimer`, `OwnershipLedger`, `SourceHandoverFenceTest`, `OwnedChunkLanesTest`, `SnapshotEntityGraphTest`, `SubServerSnapshotInstall.java`, `HandBackTrackerTest.java`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
