@@ -37,6 +37,12 @@ public final class SessionSnapshots {
 		void send(UUID session, SnapshotPackets.Snapshot snapshot);
 	}
 
+	/**
+	 * The furthest a player can legitimately travel in one tick. Vanilla's fastest movement (riptide, elytra dives)
+	 * stays well under this; a sample that jumps further did not move there, it was placed there.
+	 */
+	static final double MAX_STEP = 16.0;
+
 	private final ChunkSnapshotSender sender;
 	private final Chunks chunks;
 	private final Map<UUID, BackgroundSyncQueue.PlayerSample> last = new HashMap<>();
@@ -57,13 +63,32 @@ public final class SessionSnapshots {
 		Objects.requireNonNull(current, "current sample");
 		Objects.requireNonNull(sends, "sends");
 		BackgroundSyncQueue.PlayerSample previous = last.get(session);
+		BackgroundSyncQueue.PlayerSample authoritative = withDiscontinuity(previous, current);
 		var center = new ChunkPos((int) Math.floor(current.x()) >> 4, (int) Math.floor(current.z()) >> 4);
 		var sets = chunks.forSession(session, current.dimension(), center);
-		var snapshot = sender.next(session, previous, current, sets.ownership(), sets.view(), Map.of());
-		last.put(session, current);
+		var snapshot = sender.next(session, previous, authoritative, sets.ownership(), sets.view(), Map.of());
+		last.put(session, authoritative);
 		if (snapshot.isEmpty()) return false;
 		sends.send(session, snapshot.get());
 		return true;
+	}
+
+	/**
+	 * Mark this sample discontinuous when the previous one cannot be used to infer velocity.
+	 *
+	 * <p>A dimension change or a step no player can walk, fly or be knocked covers a teleport, a respawn and a portal
+	 * hop alike; the queue then treats the player as stationary instead of reading the jump as speed. A sample the
+	 * caller already marked stays marked.
+	 */
+	public static BackgroundSyncQueue.PlayerSample withDiscontinuity(BackgroundSyncQueue.PlayerSample previous,
+			BackgroundSyncQueue.PlayerSample current) {
+		Objects.requireNonNull(current, "current sample");
+		if (current.discontinuous() || previous == null) return current;
+		boolean jumped = !previous.dimension().equals(current.dimension())
+			|| Math.abs(current.x() - previous.x()) > MAX_STEP
+			|| Math.abs(current.z() - previous.z()) > MAX_STEP;
+		if (!jumped) return current;
+		return new BackgroundSyncQueue.PlayerSample(current.tick(), current.dimension(), current.x(), current.z(), true);
 	}
 
 	/** Forget this session: it disconnected, or it will receive nothing more. */
