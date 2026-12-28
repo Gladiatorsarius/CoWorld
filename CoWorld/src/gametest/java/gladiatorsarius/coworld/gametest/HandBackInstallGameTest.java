@@ -28,11 +28,15 @@ import net.minecraft.world.level.block.state.BlockState;
  * after the capture, and the captured state is installed back over it through {@link HandBackMemberInstall}.
  *
  * <p>Only a real level can prove this. The capture and the install both refuse while the level is handling a tick, the
- * install verifies by recapturing the chunk, and the light it queues is published by the engine on its own thread, so
- * every step runs inside the end-of-tick event and a pending verification is retried at a later paused tail.
+ * install verifies by recapturing the chunk, and the light it queues is published by the engine on its own worker, so
+ * every step runs inside the end-of-tick event and a pending verification is retried at a later tail. The publish time
+ * is not fixed, so the test waits for the verdict with {@code succeedWhen} instead of counting ticks, and its bound is
+ * the production verdict bound rather than the framework's default of 20 ticks, which a loaded runner can exhaust.
  */
 public final class HandBackInstallGameTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	/** Twice the production verdict bound, so a slow light publish cannot fail the test on a loaded runner. */
+	private static final int VERDICT_TICKS = 200;
 	/** One fixed seed, so the captured random state is comparable with the one the install writes back. */
 	private static final long SEED = 4711L;
 
@@ -46,7 +50,7 @@ public final class HandBackInstallGameTest {
 		return RngCapture.PartitionState.read(draws);
 	}
 
-	@GameTest
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aHandBackMemberIsInstalledOnTheRealServer(GameTestHelper helper) {
 		var level = helper.getLevel();
 		var origin = helper.absolutePos(new BlockPos(0, 2, 0));
@@ -55,52 +59,56 @@ public final class HandBackInstallGameTest {
 		var chunk = new ChunkHashComparer.ChunkKey(dimension, chunkPos);
 		var target = new BlockPos(chunkPos.getMinBlockX() + 2, origin.getY(), chunkPos.getMinBlockZ() + 2);
 		var captured = new AtomicReference<HandBackSnapshotAssembly.Assembled>();
-		var result = new AtomicReference<HandBackMemberInstall.Result>();
 		var before = new AtomicReference<BlockState>();
+		var result = new AtomicReference<HandBackMemberInstall.Result>();
+		var written = new AtomicReference<Boolean>();
+		var problem = new AtomicReference<String>();
 		var step = new AtomicInteger();
-		var failed = new AtomicReference<Throwable>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (failed.get() != null) return;
+			if (problem.get() != null || (result.get() != null && result.get().installed())) return;
 			try {
-				switch (step.getAndIncrement()) {
-					case 0 -> {
-						var bytes = new ServerChunkCaptures(
-							d -> server.getLevel(ResourceKey.create(Registries.DIMENSION, d)),
-							new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed()), LIMITS)
-							.capture(chunk, new ChunkSnapshotSender.Boundary(level.getGameTime(), 0L, 0L))
-							.orElseThrow(() -> new IllegalStateException("the chunk was not captured"));
-						before.set(level.getBlockState(target));
-						captured.set(new HandBackSnapshotAssembly.Assembled(1L, dimension, chunkPos,
-							level.getGameTime(), 0L, 0L, bytes));
-						// A write the install has to undo, so the test proves a real write and not a no-op.
-						level.setBlock(target, before.get().isAir()
-							? Blocks.DIRT.defaultBlockState() : Blocks.AIR.defaultBlockState(), 3);
-					}
-					case 1 -> {
-						var state = captured.get();
-						var entities = new ServerChunkEntities().entities(level, chunkPos);
-						var installed = HandBackMemberInstall.install(level, state, LIMITS, entities);
-						result.set(installed.pending()
-							? HandBackMemberInstall.verify(level, state, LIMITS,
-								new ServerChunkEntities().entities(level, chunkPos))
-							: installed);
-					}
-					default -> { }
+				var tick = step.getAndIncrement();
+				if (captured.get() == null) {
+					var bytes = new ServerChunkCaptures(
+						d -> server.getLevel(ResourceKey.create(Registries.DIMENSION, d)),
+						new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed()), LIMITS)
+						.capture(chunk, new ChunkSnapshotSender.Boundary(level.getGameTime(), 0L, 0L))
+						.orElseThrow(() -> new IllegalStateException("the chunk was not captured"));
+					before.set(level.getBlockState(target));
+					captured.set(new HandBackSnapshotAssembly.Assembled(1L, dimension, chunkPos, level.getGameTime(),
+						0L, 0L, bytes));
+					// A write the install has to undo, so the test proves a real write and not a no-op.
+					level.setBlock(target, before.get().isAir()
+						? Blocks.DIRT.defaultBlockState() : Blocks.AIR.defaultBlockState(), 3);
+					return;
+				}
+				if (tick < 2) return;
+				var state = captured.get();
+				if (written.get() == null) {
+					var installed = HandBackMemberInstall.install(level, state, LIMITS,
+						new ServerChunkEntities().entities(level, chunkPos));
+					result.set(installed);
+					written.set(Boolean.TRUE);
+					return;
+				}
+				if (result.get() != null && result.get().pending()) {
+					result.set(HandBackMemberInstall.verify(level, state, LIMITS,
+						new ServerChunkEntities().entities(level, chunkPos)));
 				}
 			} catch (Throwable thrown) {
-				failed.set(thrown);
+				problem.set(thrown.getClass().getName() + ": " + thrown.getMessage());
 			}
 		});
 
-		helper.runAfterDelay(8, () -> {
-			helper.assertTrue(failed.get() == null, "the hand-back install failed: " + failed.get());
-			helper.assertTrue(captured.get() != null, "the chunk was never captured");
+		// The light worker's publish time is not fixed, so the test waits for the verdict rather than counting ticks.
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var outcome = result.get();
-			helper.assertTrue(outcome != null && outcome.installed(),
-				"the member did not install: " + (outcome == null ? "no attempt" : outcome.outcome() + " " + outcome.reason()));
+			helper.assertTrue(outcome != null, "the install never ran");
+			helper.assertTrue(outcome.installed(), "the member did not install: " + outcome.outcome() + " "
+				+ outcome.reason());
 			helper.assertTrue(level.getBlockState(target) == before.get(),
 				"the chunk does not hold the installed state at the changed block");
-			helper.succeed();
 		});
 	}
 }
