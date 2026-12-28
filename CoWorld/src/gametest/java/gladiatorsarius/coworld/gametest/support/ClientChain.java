@@ -47,6 +47,11 @@ public final class ClientChain {
 	public static final String HANDSHAKE_FAILED = "[handshake] hello failed";
 	/** The client verified and published the revision the server offered. */
 	public static final String REVISION_PUBLISHED = "[cache] recorded revision=";
+	/**
+	 * The client found its cached record but could not stand behind it, so the join syncs in full. A second join to the
+	 * same address must not log this: the record is what the Hello declares, and it has to hold.
+	 */
+	public static final String CACHE_NOT_DECLARED = "[cache] cached revision not declared";
 	/** Every client-side sync refusal starts with this tag; none of them belongs to a healthy admission. */
 	public static final String SYNC_REFUSED = "[sync] ";
 	/** The client could not prepare or start its child for the accepted revision. */
@@ -287,6 +292,46 @@ public final class ClientChain {
 			return Files.isRegularFile(file) ? Files.readString(file, StandardCharsets.UTF_8) : null;
 		} catch (IOException exception) {
 			return null;
+		}
+	}
+
+	/**
+	 * The session's cache directory: the one that holds the record this client wrote for the joined server and world.
+	 * It is where the child runs and where the verified revision stays after the connection ends.
+	 */
+	public static Path sessionCacheDirectory() {
+		Path root = cacheRoot();
+		if (!Files.isDirectory(root)) {
+			return null;
+		}
+		try (Stream<Path> paths = Files.walk(root, 4)) {
+			return paths
+				.filter(path -> path.getFileName() != null && "cache-metadata".equals(path.getFileName().toString()))
+				.map(Path::getParent)
+				.max(Comparator.comparingLong(ClientChain::lastModified))
+				.orElse(null);
+		} catch (IOException exception) {
+			return null;
+		}
+	}
+
+	/**
+	 * Whether the verified revision is still on disk: the client's record for the session and at least one published
+	 * revision beside it. A clean hand-back keeps both, so the next join can reuse them instead of syncing in full.
+	 */
+	public static boolean verifiedCacheKept() {
+		Path session = sessionCacheDirectory();
+		if (session == null || !Files.isRegularFile(session.resolve("cache-metadata"))) {
+			return false;
+		}
+		Path revisions = session.resolve("revisions");
+		if (!Files.isDirectory(revisions)) {
+			return false;
+		}
+		try (Stream<Path> children = Files.list(revisions)) {
+			return children.anyMatch(Files::isDirectory);
+		} catch (IOException exception) {
+			return false;
 		}
 	}
 
