@@ -508,11 +508,9 @@ public final class ClientNetworkBridge {
 		// The real server took this session's chunks back: the close the player asked for runs now.
 		ClientPlayNetworking.registerGlobalReceiver(CoWorldPackets.Left.TYPE, (payload, context) ->
 			context.client().execute(() -> {
-				if (CleanShutdownGate.replied()) {
-					CoWorldLog.debug("[disconnect] left received, closing");
-				} else {
-					handBacks.onDisconnect();
-				}
+				// Info: the client gametest that proves the real server answers a leaving marker reads this line.
+				CoWorldLog.info("[disconnect] left received");
+				if (!CleanShutdownGate.replied()) handBacks.onDisconnect();
 			}));
 		CleanShutdownGate.install(new CleanShutdown(CLEAN_SHUTDOWN_TIMEOUT_TICKS), this::canHandBack,
 			() -> ClientPlayNetworking.send(new CoWorldPackets.Leaving()));
