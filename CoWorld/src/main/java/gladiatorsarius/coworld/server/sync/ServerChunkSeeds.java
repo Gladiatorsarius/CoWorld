@@ -15,6 +15,13 @@ import net.minecraft.util.RandomSource;
  * <p>Server thread only.
  */
 public final class ServerChunkSeeds implements ServerChunkRandoms.Seeds {
+	/**
+	 * The seed a legacy random state keeps. {@link RngCapture} refuses a partition state outside this range, and
+	 * {@code LegacyRandomSource} masks its own constructor the same way, so drawing a full {@code nextLong()} and
+	 * handing it over unmasked throws on every call.
+	 */
+	private static final long LEGACY_SEED_MASK = (1L << 48) - 1;
+
 	private final RandomSource source;
 
 	public ServerChunkSeeds(RandomSource source) {
@@ -25,6 +32,7 @@ public final class ServerChunkSeeds implements ServerChunkRandoms.Seeds {
 	public RngCapture.PartitionState seedFor(ChunkHashComparer.ChunkKey chunk) {
 		java.util.Objects.requireNonNull(chunk, "chunk");
 		return new RngCapture.PartitionState(
-			new RngCapture.State(RngCapture.State.LEGACY, source.nextLong(), false, 0.0), source.nextInt());
+			new RngCapture.State(RngCapture.State.LEGACY, (source.nextLong() & LEGACY_SEED_MASK), false, 0.0),
+			source.nextInt());
 	}
 }
