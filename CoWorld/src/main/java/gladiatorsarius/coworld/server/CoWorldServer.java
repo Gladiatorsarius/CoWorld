@@ -455,7 +455,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			});
 		}
 		var facts = new LiveClaimFacts(standing, sessions, sync == null ? SessionReadiness.NONE : sync,
-			claimRadiusChunks);
+			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks));
 		lastClaimFacts = facts;
 		var eligibility = claimEligibility;
 		var coordinator = handovers;
