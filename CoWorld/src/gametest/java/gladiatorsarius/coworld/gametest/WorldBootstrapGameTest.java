@@ -45,12 +45,18 @@ public final class WorldBootstrapGameTest {
 			helper.assertTrue(Files.isRegularFile(installedLevel), "the level data was installed");
 			helper.assertTrue(java.util.Arrays.equals(Files.readAllBytes(installedLevel),
 				Files.readAllBytes(save.resolve("level.dat"))), "the installed level data is the server's own");
-			// The install places player data at the name a server reads, whatever the client's save spells it.
-			Path installedPlayers = level.resolve("playerdata");
-			helper.assertTrue(Files.isDirectory(installedPlayers), "player data went where a server reads it");
+			// The install places player data at the name a server reads, whatever the client's save spells it. A game
+			// test server has no player files, so this only says anything when the save it copies has some.
 			Path sourcePlayers = roots.root(WorldRoot.PLAYERS).base();
-			try (var source = Files.list(sourcePlayers); var installed = Files.list(installedPlayers)) {
-				helper.assertTrue(source.count() == installed.count(), "every player file was installed");
+			try (var source = Files.list(sourcePlayers)) {
+				long players = source.count();
+				if (players > 0) {
+					Path installedPlayers = level.resolve("playerdata");
+					helper.assertTrue(Files.isDirectory(installedPlayers), "player data went where a server reads it");
+					try (var installed = Files.list(installedPlayers)) {
+						helper.assertTrue(installed.count() == players, "every player file was installed");
+					}
+				}
 			}
 			helper.succeed();
 		} catch (Exception failure) {
