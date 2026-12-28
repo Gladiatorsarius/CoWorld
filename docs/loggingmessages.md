@@ -115,6 +115,9 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[handover]` | `relay to the child failed reason={}` | The loopback link refused the frame; the real server's attempt times out on its own. |
 | `CoWorldServer` | `[deltasync]` | `cycle without a committed unit session={} sequence={}` | A cycle arrived from a session that owns nothing; there is no frontier it could continue. |
 | `CoWorldServer` | `[deltasync]` | `cycle session={} sequence={} admission={} install={} refused={}` | What one reported cycle was admitted as, what its install decided, and which step refused it. |
+| `CoWorldServer` | `[deltasync]` | `relay session={} chunks={} bytes={}` | An installed cycle went to another session whose view holds a chunk it changed. |
+| `CoWorldServer` | `[deltasync]` | `relay not sent session={} bytes={} reason=budget` | The receiving session's transfer budget could not pay for the relayed cycle, so it was not sent. |
+| `CoWorldClient` | `[deltasync]` | `relayed cycle applied={} dropped={}` | A relayed cycle from another owner was applied to this client's level copy, with the records it had to drop. |
 | `CoWorldClient` | `[deltasync]` | `child cycle dropped reason={}` | A frame the child sent as a completed cycle did not decode as one; it was dropped and the real server simply does not get that heartbeat. |
 | `CoWorldClient` | `[handover]` | `relay from the child failed reason={}` | A frame from the child did not decode and was dropped without taking the link down. |
 | `CoWorldClient` | `[subserver]` | `{child line}` | One stdout or stderr line of the child process. |

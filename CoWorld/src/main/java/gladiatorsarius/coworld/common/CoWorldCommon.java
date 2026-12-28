@@ -40,6 +40,8 @@ public class CoWorldCommon implements ModInitializer {
 			SnapshotPackets.SnapshotPart.CODEC);
 		PayloadTypeRegistry.serverboundPlay().registerLarge(CyclePackets.Cycle.TYPE,
 			CyclePackets.Cycle.CODEC, CyclePackets.CYCLE_PAYLOAD_LIMIT);
+		PayloadTypeRegistry.clientboundPlay().registerLarge(CyclePackets.Cycle.TYPE,
+			CyclePackets.Cycle.CODEC, CyclePackets.CYCLE_PAYLOAD_LIMIT);
 		PayloadTypeRegistry.serverboundPlay().register(CoWorldPackets.SubServerFailed.TYPE,
 			CoWorldPackets.SubServerFailed.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SimulationDistanceUpdate.TYPE,

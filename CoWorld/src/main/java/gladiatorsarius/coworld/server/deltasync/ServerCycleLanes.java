@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.deltasync;
 
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History;
 import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
@@ -44,6 +45,7 @@ public final class ServerCycleLanes {
 	private final int timeoutTicks;
 	private final LongSupplier ticks;
 	private final Map<UUID, ServerCycleLane> lanes = new HashMap<>();
+	private Relay relay = (producer, cycle, header) -> { };
 
 	public ServerCycleLanes(OwnershipLedger ledger, HandoverCoordinator handovers, ServerChunkInstall install,
 			int timeoutTicks, LongSupplier ticks) {
@@ -53,6 +55,21 @@ public final class ServerCycleLanes {
 		this.ticks = Objects.requireNonNull(ticks, "ticks");
 		if (timeoutTicks < 1) throw new IllegalArgumentException("non-positive timeout");
 		this.timeoutTicks = timeoutTicks;
+	}
+
+	/**
+	 * Where an installed cycle goes next. A relay is only ever told about a cycle the server installed, because a
+	 * result the real server refused must not reach anyone else's cache as if it were accepted.
+	 */
+	@FunctionalInterface
+	public interface Relay {
+		/** One installed cycle, the session that produced it and the header it was admitted as. */
+		void installed(UUID producer, CyclePackets.Cycle cycle, CompletedCycles.Header header);
+	}
+
+	/** Route every installed cycle to this relay; the default relay sends nothing. */
+	public void relay(Relay relay) {
+		this.relay = Objects.requireNonNull(relay, "relay");
 	}
 
 	/**
@@ -96,6 +113,9 @@ public final class ServerCycleLanes {
 		var lane = lanes.get(session);
 		if (lane == null) return Optional.empty();
 		var received = lane.receive(cycle, now);
+		if (received.install() == CycleInstaller.Outcome.INSTALLED) {
+			relay.installed(session, cycle, cycle.header(CyclePackets.accountedBytes(cycle)));
+		}
 		return Optional.of(received);
 	}
 

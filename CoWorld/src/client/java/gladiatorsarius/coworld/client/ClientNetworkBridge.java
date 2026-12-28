@@ -58,6 +58,10 @@ public final class ClientNetworkBridge {
 	 */
 	private static final long SNAPSHOT_ASSEMBLY_IDLE_NANOS = 60_000_000_000L;
 
+	/** Other owners' relayed results, applied to this client's own copy of the chunks it does not simulate. */
+	private final gladiatorsarius.coworld.client.deltasync.RelayedCycleApplier relayed =
+		new gladiatorsarius.coworld.client.deltasync.RelayedCycleApplier();
+
 	private final SnapshotParts.Assembler snapshotAssemblies =
 		new SnapshotParts.Assembler(SNAPSHOT_ASSEMBLY_IDLE_NANOS, System::nanoTime);
 
@@ -230,6 +234,28 @@ public final class ClientNetworkBridge {
 		return condition.getAsBoolean();
 	}
 
+	/**
+	 * One relayed cycle from the real server, applied to this client's level copy. A chunk this client does not hold
+	 * loaded, a slot that no longer holds the state the record names, and a version this client already applied are
+	 * each dropped rather than forced; the level write is the only effect, so a relayed result never becomes a
+	 * simulated or owned chunk here.
+	 */
+	private void applyRelayed(CyclePackets.Cycle cycle, net.minecraft.client.Minecraft client) {
+		var applied = relayed.apply(cycle, (chunk, position, from, to) -> {
+			var level = client.level;
+			if (level == null || !level.dimension().identifier().toString().equals(chunk.dimension())) return false;
+			var blocks = level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK);
+			var expected = from.parse(blocks);
+			var next = to.parse(blocks);
+			if (level.getBlockState(position) != expected) return false;
+			level.setBlock(position, next, net.minecraft.world.level.block.Block.UPDATE_ALL);
+			return level.getBlockState(position) == next;
+		});
+		if (applied.dropped() > 0) {
+			CoWorldLog.debug("[deltasync] relayed cycle applied={} dropped={}", applied.records(), applied.dropped());
+		}
+	}
+
 	public void register() {
 		syncBridge.onAcceptedRevision(manifest ->
 			Minecraft.getInstance().execute(() -> startChild(manifest)));
@@ -256,6 +282,8 @@ public final class ClientNetworkBridge {
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Decline.TYPE, (payload, context) ->
 			CoWorldLog.info("[handshake] declined reason={}", payload.reasonName()));
+		ClientPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE, (payload, context) ->
+			context.client().execute(() -> applyRelayed(payload, context.client())));
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
 			(payload, context) -> toChild(SnapshotRelay.frame(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE, (payload, context) -> {
