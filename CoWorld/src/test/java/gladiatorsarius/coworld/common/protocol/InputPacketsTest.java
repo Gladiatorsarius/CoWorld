@@ -57,6 +57,24 @@ class InputPacketsTest {
 	}
 
 	@Test
+	void accountedBytesCountsEveryWidthOfAField() {
+		// Every width of the sequence and the generation, and the widest values an int field can take: the count is what
+		// the encoder wrote, so a count that stops early or never stops cannot pass this.
+		long[] values = {1L, 127L, 128L, 16_383L, 16_384L, 2_097_151L, 2_097_152L, Integer.MAX_VALUE,
+			Integer.MAX_VALUE + 1L, Long.MAX_VALUE};
+		for (long value : values) {
+			var delivery = new Delivery(new Scope(DIMENSION, Integer.MAX_VALUE, Integer.MIN_VALUE, OWNER, value),
+				value, CAUSE, ACTION);
+			var buf = new FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+
+			Delivery.CODEC.encode(buf, delivery);
+
+			assertEquals(buf.readableBytes(), InputPackets.accountedBytes(delivery),
+				"the count at width " + value);
+		}
+	}
+
+	@Test
 	void scopeRejectsIncompleteIdentity() {
 		Check.rejects(() -> new Scope(null, 0, 0, OWNER, 1));
 		Check.rejects(() -> new Scope(DIMENSION, 0, 0, null, 1));

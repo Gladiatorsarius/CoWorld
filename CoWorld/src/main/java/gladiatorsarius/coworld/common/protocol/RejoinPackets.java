@@ -211,13 +211,14 @@ public final class RejoinPackets {
 		return 1L + value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
 	}
 
+	/**
+	 * The bytes a varint occupies: one for a value that fits in seven bits, five for a negative one, and the width of
+	 * the value in groups of seven in between. Counted rather than shifted so there is no loop that a wrong value could
+	 * keep running.
+	 */
 	private static long varInt(int value) {
-		long bytes = 1;
-		while ((value & -128) != 0) {
-			value >>>= 7;
-			bytes++;
-		}
-		return bytes;
+		if (value < 0) return 5;
+		return (63 - Long.numberOfLeadingZeros(value)) / 7 + 1;
 	}
 
 	private static Identifier parseDimension(String value) {
