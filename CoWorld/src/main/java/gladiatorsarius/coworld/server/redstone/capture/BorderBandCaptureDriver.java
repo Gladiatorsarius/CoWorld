@@ -173,8 +173,10 @@ public final class BorderBandCaptureDriver {
         int refused = 0;
         long started = System.nanoTime();
         var players = playerChunks(server);
-        while (budget > 0 && !queue.isEmpty()) {
-            var next = nearest(queue, Tracked::boundary, players);
+        for (var next : nearestBatch(queue, Tracked::boundary, players, CAPTURES_PER_TICK)) {
+            if (budget <= 0) {
+                break;
+            }
             queue.remove(next);
             var outcome = visit(server, next, budget);
             captured += outcome.captured;
@@ -207,30 +209,54 @@ public final class BorderBandCaptureDriver {
      * player to measure from, the queue keeps its insertion order, so a server with nobody on it drains exactly as
      * it did before.
      */
-    static <T> T nearest(Collection<T> entries, java.util.function.Function<T, Boundary> boundaryOf,
-                         List<ChunkPos> players) {
-        T best = null;
-        long bestDistance = Long.MAX_VALUE;
+    /**
+     * The next {@code count} entries to drain, nearest a player first, selected in one pass so the cost is one scan
+     * per tick rather than one per capture. A 1000-entry queue at four captures a tick was four full scans a tick
+     * before this; it is one now.
+     */
+    static <T> List<T> nearestBatch(Collection<T> entries, java.util.function.Function<T, Boundary> boundaryOf,
+                                    List<ChunkPos> players, int count) {
+        var batch = new ArrayList<T>(Math.min(count, entries.size()));
+        var distances = new ArrayList<Long>(Math.min(count, entries.size()));
         for (var entry : entries) {
-            if (best == null) {
-                best = entry;
-            }
             if (players.isEmpty()) {
+                if (batch.size() < count) {
+                    batch.add(entry);
+                }
                 continue;
             }
-            var boundary = boundaryOf.apply(entry);
-            long distance = Long.MAX_VALUE;
-            for (var player : players) {
-                long dx = Math.abs((long) boundary.first().x() - player.x());
-                long dz = Math.abs((long) boundary.first().z() - player.z());
-                distance = Math.min(distance, dx * dx + dz * dz);
+            long distance = distance(boundaryOf.apply(entry), players);
+            if (batch.size() == count && distance >= distances.get(distances.size() - 1)) {
+                continue;
             }
-            if (distance < bestDistance) {
-                bestDistance = distance;
-                best = entry;
+            int at = batch.size();
+            while (at > 0 && distances.get(at - 1) > distance) {
+                at--;
             }
+            if (batch.size() == count) {
+                batch.remove(batch.size() - 1);
+                distances.remove(distances.size() - 1);
+            }
+            batch.add(at, entry);
+            distances.add(at, distance);
+        }
+        return batch;
+    }
+
+    private static long distance(Boundary boundary, List<ChunkPos> players) {
+        long best = Long.MAX_VALUE;
+        for (var player : players) {
+            long dx = Math.abs((long) boundary.first().x() - player.x());
+            long dz = Math.abs((long) boundary.first().z() - player.z());
+            best = Math.min(best, dx * dx + dz * dz);
         }
         return best;
+    }
+
+    static <T> T nearest(Collection<T> entries, java.util.function.Function<T, Boundary> boundaryOf,
+                         List<ChunkPos> players) {
+        var batch = nearestBatch(entries, boundaryOf, players, 1);
+        return batch.isEmpty() ? null : batch.getFirst();
     }
 
     /**

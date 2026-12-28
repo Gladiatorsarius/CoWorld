@@ -100,6 +100,17 @@ class BorderBandCaptureDriverTest {
     }
 
     @Test
+    void selectsTheWholeBatchInOnePassNearestFirst() {
+        var far = new Boundary(new Chunk(40, 40), new Chunk(41, 40));
+        var middle = new Boundary(new Chunk(5, 0), new Chunk(6, 0));
+        var near = new Boundary(new Chunk(0, 0), new Chunk(1, 0));
+
+        assertEquals(List.of(near, middle), BorderBandCaptureDriver.nearestBatch(List.of(far, middle, near),
+                boundary -> boundary, List.of(new net.minecraft.world.level.ChunkPos(0, 0)), 2),
+            "the batch is the nearest entries, nearest first, chosen in one scan");
+    }
+
+    @Test
     void keepsInsertionOrderWhenNoPlayerIsConnected() {
         var first = new Boundary(new Chunk(40, 40), new Chunk(41, 40));
         var second = new Boundary(new Chunk(0, 0), new Chunk(1, 0));
