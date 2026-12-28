@@ -49,6 +49,7 @@ import gladiatorsarius.coworld.server.sync.WorldManifestSource;
 import gladiatorsarius.coworld.server.sync.TableModStateEvidence;
 import gladiatorsarius.coworld.server.sync.ModStateTable;
 import gladiatorsarius.coworld.server.handshake.Rejection;
+import gladiatorsarius.coworld.server.handshake.PingMonitor;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.handover.HandoverCoordinator;
 import gladiatorsarius.coworld.server.handover.HandoverPeers;
@@ -156,6 +157,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ConsolidationDriver consolidation;
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
+	/** Hand-back requests raised off the server thread by the ping monitor and the TPS guard, drained by the tick. */
+	private static gladiatorsarius.coworld.server.handover.HandBackRequests handBackRequests;
+	/** How many units one trigger may reserve in a single tick, so a burst cannot take a whole radius at once. */
+	static final int HAND_BACK_ATTEMPTS_PER_TICK = 8;
 	private static HandoverCoordinator handovers;
 	/** The grace, then the return, of every session whose connection ended. */
 	private static OwnershipReclaimer handBacks;
@@ -363,6 +368,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					(dimension, members) -> dropSourceCopies(server, dimension, members));
 			// A group in flight holds its members out of the entity tick from this point on.
 			if (entityInstalls != null) EntityTickHold.arm(entityInstalls);
+			var requests = ownership == null ? null : new gladiatorsarius.coworld.server.handover.HandBackRequests();
+			handBackRequests = requests;
+			// The ping monitor samples on the network thread and can only record the session there; the tick drains it.
+			PingMonitor.setHandBackRequest(requests == null ? null : requests::sustainedHighPing);
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
 				cycleRelays = new ResultBroadcaster();
@@ -404,6 +413,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownership = null;
 			ownershipSessions = null;
 			handovers = null;
+			PingMonitor.setHandBackRequest(null);
+			if (handBackRequests != null) handBackRequests.clear();
+			handBackRequests = null;
 			if (handBacks != null) handBacks.clear();
 			leaving.clear();
 			handBacks = null;
@@ -562,6 +574,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
 			returnDisconnected(server, server.getTickCount());
+			startRequestedHandBacks(server.getTickCount());
 			guardSubServerTps(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 			tickPlayerBorders(server, server.getTickCount());
@@ -746,18 +759,63 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * earns. A reduction lowers the radius the session may claim next, so a child that cannot keep up offloads
 	 * less without any transfer: nothing moves here, and the chunks it already owns keep their owner.
 	 */
+	/**
+	 * Start the hand-backs the ping monitor and the TPS guard asked for. Both raise their request off the tick path and
+	 * only record a session there; every reservation, offer and ownership change happens here, on the serialized thread.
+	 */
+	private static void startRequestedHandBacks(long tick) {
+		var requests = handBackRequests;
+		var spine = ownership;
+		var coordinator = handovers;
+		if (requests == null || spine == null || coordinator == null) return;
+		var started = gladiatorsarius.coworld.server.handover.RequestedHandBacks.start(spine.ledger(), coordinator,
+			CoWorldServer::unitOf, requests, tick, HAND_BACK_ATTEMPTS_PER_TICK);
+		for (var sessionId : started.sessions()) {
+			CoWorldLog.debug("[handover] hand-back started session={} attempts={} tick={}", sessionId,
+				started.attempts(), tick);
+		}
+	}
+
+	/**
+	 * The whole unit a chunk belongs to, as the topology proves it, or null when this server cannot place the chunk in a
+	 * unit. A unit is never split: a partial redstone set is what docs/redstone.md forbids.
+	 */
+	private static gladiatorsarius.coworld.common.types.TransferUnit unitOf(Identifier dimension, ChunkPos chunk) {
+		var driver = borders;
+		if (driver == null) return null;
+		var graph = driver.topology().graph(dimension.toString());
+		if (graph == null) return null;
+		var component = graph.component(new gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk(chunk.x(),
+			chunk.z()));
+		if (component == null || component.chunks().isEmpty()) return null;
+		var members = new java.util.HashSet<ChunkPos>();
+		for (var member : component.chunks()) {
+			members.add(new ChunkPos(member.x(), member.z()));
+		}
+		return new gladiatorsarius.coworld.common.types.TransferUnit(dimension, members);
+	}
+
 	private static void guardSubServerTps(long tick) {
 		var windows = tpsWindows;
 		var lanes = cycleLanes;
 		var live = sessions;
 		if (windows == null || lanes == null || live == null) return;
-		for (var window : windows.tick(tick, System.nanoTime(), lanes.sessions(), lanes::installedTick)) {
+		var closed = windows.tick(tick, System.nanoTime(), lanes.sessions(), lanes::installedTick);
+		for (var window : closed) {
 			var session = live.session(window.sessionId());
 			if (session == null) continue;
 			session.applyReduction(window.reduction());
 			CoWorldLog.debug("[tps] window session={} completed_ticks={} elapsed_ms={} reduction={} radius={} failed={}",
 				window.sessionId(), window.completedTicks(), window.elapsedNanos() / 1_000_000L, window.reduction(),
 				session.requestedRadius(), window.failed());
+		}
+		var requests = handBackRequests;
+		if (requests == null) return;
+		// A session the guard has taken all reach from cannot claim, so the units it owns go back: recorded on the same
+		// queue the ping trigger uses, and started by the same drain with the same per-tick bound.
+		int exhausted = gladiatorsarius.coworld.server.handover.ZeroReachHandBacks.record(live, closed, requests);
+		if (exhausted > 0) {
+			CoWorldLog.debug("[tps] reach exhausted sessions={} handed back on this tick's drain", exhausted);
 		}
 	}
 
