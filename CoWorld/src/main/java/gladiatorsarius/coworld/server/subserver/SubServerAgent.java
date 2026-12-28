@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.common.protocol.InputRelay;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -25,10 +26,13 @@ import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
 
 /**
@@ -67,6 +71,9 @@ public final class SubServerAgent {
 		}
 	});
 	private final Map<String, OwnedChunkTickets> owned = new ConcurrentHashMap<>();
+	/** Outside inputs for the chunks this child owns: a delivery frame in, the applied watermark back. */
+	private final SubServerInputChannel inputs = new SubServerInputChannel(
+		new OwnedChunkLanes(ownership, new LevelBlockEdit(this::levelFor)));
 	private volatile MinecraftServer server;
 	private volatile Socket link;
 	private volatile OutputStream linkOut;
@@ -136,6 +143,7 @@ public final class SubServerAgent {
 		acceptLink(listener, token);
 		rejectPlayers();
 		applyOwnedChunks();
+		applyInputs();
 		lifeline(System.in, () -> halt("parent closed stdin"));
 	}
 
@@ -263,6 +271,10 @@ public final class SubServerAgent {
 	 * damaged frame from one it does not know yet.
 	 */
 	private void receive(byte[] frame) {
+		if (InputRelay.isDeliveryFrame(frame)) {
+			receiveInput(frame);
+			return;
+		}
 		if (SnapshotRelay.isSnapshotFrame(frame)) {
 			receiveSnapshot(frame);
 			return;
@@ -326,6 +338,53 @@ public final class SubServerAgent {
 			listener.disconnect(Component.literal("CoWorld sub-server: no player connections"));
 		});
 		ServerLifecycleEvents.SERVER_STARTED.register(started -> server = started);
+	}
+
+	/**
+	 * One delivery frame, answered by the lane for its chunk. A delivery that cannot be answered is a line, not a
+	 * dead link: the child cannot tell a damaged frame from one it does not know yet.
+	 */
+	private void receiveInput(byte[] frame) {
+		try {
+			CoWorldLog.debug("[subserver] input delivery result={}", inputs.receive(frame));
+		} catch (RuntimeException refused) {
+			CoWorldLog.warn("[subserver] input delivery dropped reason={}", refused.getMessage());
+		}
+	}
+
+	/**
+	 * Applies every input lane at the end of a server tick and sends back the watermarks that advanced. A child
+	 * with no lane, which is every child that has received no delivery for an owned chunk, does nothing here.
+	 */
+	private void applyInputs() {
+		ServerTickEvents.END_SERVER_TICK.register(current -> {
+			server = current;
+			if (inputs.laneCount() == 0) {
+				return;
+			}
+			for (byte[] frame : inputs.tick(current.getTickCount())) {
+				send(frame);
+			}
+		});
+	}
+
+	/** The child's level for a dimension, or null when the server does not have it loaded. */
+	private ServerLevel levelFor(Identifier dimension) {
+		MinecraftServer current = server;
+		return current == null ? null : current.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
+	}
+
+	/** One frame to the real server. A closed link is not this method's to report; the reader sees it end. */
+	private void send(byte[] frame) {
+		OutputStream out = linkOut;
+		if (out == null) {
+			return;
+		}
+		try {
+			SubServerLink.writeFrame(out, frame);
+		} catch (IOException closed) {
+			CoWorldLog.debug("[subserver] link write failed reason={}", closed.getMessage());
+		}
 	}
 
 	private void applyOwnedChunks() {
