@@ -1,0 +1,421 @@
+package gladiatorsarius.coworld.gametest;
+
+import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import gladiatorsarius.coworld.common.protocol.RejoinPackets;
+import gladiatorsarius.coworld.common.sync.IdentityStore;
+import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import gladiatorsarius.coworld.server.rejoin.ActiveCacheArea;
+import gladiatorsarius.coworld.server.rejoin.CacheCompatibilityValidator;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import gladiatorsarius.coworld.server.rejoin.RejoinHashExchange;
+import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
+import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
+import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
+import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
+import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.LevelResource;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * docs/rejoin.md on a live server: the canonical hash of a real chunk, the hash exchange's answer for the capture the
+ * server is about to send, and the cache declaration a rejoin is accepted or refused on.
+ *
+ * <p>Every case runs on a running dedicated server with the mod loaded, so the parts a unit test cannot reach are real:
+ * the capture reads a loaded chunk at a completed tick, the seed for its random partition comes from the server's own
+ * provider rather than a fixed value, the schema identity is the adapter manifest the game actually loaded, and the
+ * cache identity is the server's own record on disk.
+ */
+public final class RejoinGameTest {
+	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final Identifier OVERWORLD = Identifier.parse("minecraft:overworld");
+
+	/** The chunk the test structure stands in, captured at the end of a tick the way the server captures it. */
+	private static ChunkHashComparer.ChunkKey structureChunk(GameTestHelper helper) {
+		var position = helper.absolutePos(new BlockPos(0, 1, 0));
+		var level = helper.getLevel();
+		return new ChunkHashComparer.ChunkKey(level.dimension().identifier(),
+			new ChunkPos(position.getX() >> 4, position.getZ() >> 4));
+	}
+
+	private static ServerChunkCaptures captures(GameTestHelper helper, ServerChunkRandoms randoms) {
+		var level = helper.getLevel();
+		return new ServerChunkCaptures(dimension -> level, (at, position) -> List.of(), randoms, LIMITS);
+	}
+
+	private static byte[] capture(GameTestHelper helper, ServerChunkCaptures captures,
+			ChunkHashComparer.ChunkKey chunk) {
+		var level = helper.getLevel();
+		return captures.capture(chunk, new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L))
+			.orElseThrow(() -> new IllegalStateException("the server did not capture its own loaded chunk"));
+	}
+
+	/**
+	 * The server's own seed draw, then the canonical hash of the chunk it captured: the digest the server compares a
+	 * declared one against. A fixed seed here would hide the range the production provider has to stay inside.
+	 */
+	@GameTest
+	public void theServersOwnSeedDrawHashesALiveChunk(GameTestHelper helper) {
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var chunk = structureChunk(helper);
+				var captures = captures(helper, new ServerChunkRandoms(
+					new ServerChunkSeeds(RandomSource.create())));
+				byte[] canonical = capture(helper, captures, chunk);
+				byte[] digest = CanonicalChunkHasher.hash(canonical);
+				String hex = CanonicalChunkHasher.hex(digest);
+				var root = SnapshotAdapter.decodeRoot(canonical, LIMITS, chunk.dimension(), chunk.position());
+				boolean envelope = Integer.valueOf(2).equals(root.getInt("hash_format").orElseThrow())
+					&& chunk.dimension().toString().equals(root.getString("dimension").orElseThrow())
+					&& chunk.position().x() == root.getInt("chunk_x").orElseThrow()
+					&& chunk.position().z() == root.getInt("chunk_z").orElseThrow();
+				result.set(digest.length + "/" + hex.length() + "/" + hex.matches("[0-9a-f]{64}") + "/" + envelope);
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.runAfterDelay(4, () -> {
+			helper.assertTrue("32/64/true/true".equals(result.get()),
+				"the server did not hash its own capture as format 1: " + result.get());
+			helper.succeed();
+		});
+	}
+
+	/**
+	 * The digest follows the chunk's content. The same partition state and the same chunk are captured twice, so the
+	 * only difference between the two captures is the block placed between them.
+	 */
+	@GameTest
+	public void theDigestFollowsTheChunksContent(GameTestHelper helper) {
+		var randoms = new ServerChunkRandoms(ignored -> seed(9L));
+		var first = new AtomicReference<byte[]>();
+		var ticks = new AtomicInteger();
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var chunk = structureChunk(helper);
+				int tick = ticks.incrementAndGet();
+				if (tick == 1) {
+					first.set(CanonicalChunkHasher.hash(capture(helper, captures(helper, randoms), chunk)));
+				} else if (tick == 2) {
+					helper.getLevel().setBlockAndUpdate(helper.absolutePos(new BlockPos(0, 1, 0)),
+						Blocks.ANDESITE.defaultBlockState());
+				} else if (tick == 8) {
+					byte[] second = CanonicalChunkHasher.hash(capture(helper, captures(helper, randoms), chunk));
+					result.set(java.util.Arrays.equals(first.get(), second) ? "same" : "changed");
+				}
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+		helper.runAfterDelay(12, () -> {
+			helper.assertTrue("changed".equals(result.get()),
+				"a changed chunk kept its digest: " + result.get());
+			helper.succeed();
+		});
+	}
+
+	/**
+	 * "A matching hash confirms that snapshot/version without resending its payload": the client declared the digest of
+	 * exactly the capture the server holds, so the answer is reuse and the entry is consumed.
+	 */
+	@GameTest
+	public void aDeclaredDigestOfTheServersOwnCaptureIsReused(GameTestHelper helper) {
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var chunk = structureChunk(helper);
+				var captures = captures(helper, new ServerChunkRandoms(
+					new ServerChunkSeeds(RandomSource.create())));
+				byte[] digest = CanonicalChunkHasher.hash(capture(helper, captures, chunk));
+				UUID session = UUID.randomUUID();
+				var exchange = new RejoinHashExchange();
+				long tick = helper.getLevel().getGameTime();
+				exchange.join(session, tick);
+				int kept = exchange.accept(session, new RejoinPackets.ChunkHashes(session, chunk.dimension(),
+					List.of(new RejoinPackets.Entry(chunk.position().x(), chunk.position().z(), digest))), tick);
+				var decision = exchange.settle(session, chunk.dimension(), chunk.position(), digest, true);
+				result.set(kept + "/" + decision.orElse(null) + "/" + exchange.pending(session));
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.runAfterDelay(4, () -> {
+			helper.assertTrue("1/REUSE/0".equals(result.get()),
+				"a matching declared digest was not reused: " + result.get());
+			helper.succeed();
+		});
+	}
+
+	/** A declared digest that is not the server's own makes the server send that same capture in full. */
+	@GameTest
+	public void aDeclaredDigestThatDiffersTakesTheFullChunk(GameTestHelper helper) {
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var chunk = structureChunk(helper);
+				var captures = captures(helper, new ServerChunkRandoms(
+					new ServerChunkSeeds(RandomSource.create())));
+				byte[] digest = CanonicalChunkHasher.hash(capture(helper, captures, chunk));
+				byte[] other = digest.clone();
+				other[0] ^= 0x01;
+				UUID session = UUID.randomUUID();
+				var exchange = new RejoinHashExchange();
+				long tick = helper.getLevel().getGameTime();
+				exchange.join(session, tick);
+				exchange.accept(session, new RejoinPackets.ChunkHashes(session, chunk.dimension(),
+					List.of(new RejoinPackets.Entry(chunk.position().x(), chunk.position().z(), other))), tick);
+				result.set(String.valueOf(
+					exchange.settle(session, chunk.dimension(), chunk.position(), digest, true).orElse(null)));
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.runAfterDelay(4, () -> {
+			helper.assertTrue("REPLACEMENT".equals(result.get()),
+				"a differing declared digest was not replaced: " + result.get());
+			helper.succeed();
+		});
+	}
+
+	/**
+	 * A chunk a sub-server owns is never confirmed from this server's copy, because the owner holds the authoritative
+	 * completed state: a matching digest still means the full chunk is sent.
+	 */
+	@GameTest
+	public void aChunkASubServerOwnsIsNeverReused(GameTestHelper helper) {
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var chunk = structureChunk(helper);
+				var captures = captures(helper, new ServerChunkRandoms(
+					new ServerChunkSeeds(RandomSource.create())));
+				byte[] digest = CanonicalChunkHasher.hash(capture(helper, captures, chunk));
+				UUID session = UUID.randomUUID();
+				var exchange = new RejoinHashExchange();
+				long tick = helper.getLevel().getGameTime();
+				exchange.join(session, tick);
+				exchange.accept(session, new RejoinPackets.ChunkHashes(session, chunk.dimension(),
+					List.of(new RejoinPackets.Entry(chunk.position().x(), chunk.position().z(), digest))), tick);
+				result.set(String.valueOf(
+					exchange.settle(session, chunk.dimension(), chunk.position(), digest, false).orElse(null)));
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.runAfterDelay(4, () -> {
+			helper.assertTrue("REPLACEMENT".equals(result.get()),
+				"a chunk another side owns was confirmed from this server's copy: " + result.get());
+			helper.succeed();
+		});
+	}
+
+	/** A declaration that arrives after the join's window belongs to nothing and is refused whole. */
+	@GameTest
+	public void aDeclarationAfterTheWindowIsIgnored(GameTestHelper helper) {
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var chunk = structureChunk(helper);
+				UUID session = UUID.randomUUID();
+				var exchange = new RejoinHashExchange();
+				long tick = helper.getLevel().getGameTime();
+				exchange.join(session, tick);
+				byte[] digest = new byte[RejoinPackets.HASH_BYTES];
+				int kept = exchange.accept(session, new RejoinPackets.ChunkHashes(session, chunk.dimension(),
+						List.of(new RejoinPackets.Entry(chunk.position().x(), chunk.position().z(), digest))),
+					tick + RejoinHashExchange.DECLARATION_WINDOW_TICKS + 1);
+				result.set(String.valueOf(kept));
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.runAfterDelay(4, () -> {
+			helper.assertTrue("0".equals(result.get()),
+				"a late declaration was kept: " + result.get());
+			helper.succeed();
+		});
+	}
+
+	/**
+	 * The cache identity a rejoin is accepted on is this server's own: the record it wrote for itself, its release
+	 * versions, and the schema identity of the adapter manifest the game loaded. docs/rejoin.md requires all of them,
+	 * and a matching declaration is the only one that may reuse a cache.
+	 */
+	@GameTest
+	public void aCacheDeclaredForThisServerAndSchemaIsReusable(GameTestHelper helper) {
+		var server = helper.getLevel().getServer();
+		var identity = identity(server);
+		var adapter = SnapshotAdapter.load().orElseThrow(() -> new IllegalStateException("no adapter manifest"));
+		var release = CoWorldDefaults.releaseVersion();
+		String minecraft = minecraftVersion();
+		var declared = new CoWorldPackets.CacheDeclaration(identity.serverId(), identity.worldId(), release,
+			minecraft, ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			adapter.schemaId(), adapter.schemaVersion(), List.of());
+		var expected = new CacheCompatibilityValidator.Expectation(identity, release, minecraft,
+			ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			adapter.schemaId(), adapter.schemaVersion());
+
+		helper.assertTrue(adapter.schemaId().equals(ProtocolVersion.V1_SCHEMA_ID)
+				&& adapter.schemaVersion() == ProtocolVersion.V1_SCHEMA_VERSION,
+			"the adapter the game loaded is not the schema the server announces");
+		helper.assertTrue(CacheCompatibilityValidator.decide(declared, expected, List.of()).reusable(),
+			"a cache this server and schema wrote was not reusable: "
+				+ CacheCompatibilityValidator.decide(declared, expected, List.of()).reason());
+		helper.succeed();
+	}
+
+	/**
+	 * A cache whose execution manifest is not this server's freshly built one is not reusable, even when its identity,
+	 * versions and schema all match: the hashes are the files the client would run.
+	 */
+	@GameTest
+	public void aCacheWithAnotherManifestIsNotReusable(GameTestHelper helper) {
+		var server = helper.getLevel().getServer();
+		var identity = identity(server);
+		var adapter = SnapshotAdapter.load().orElseThrow(() -> new IllegalStateException("no adapter manifest"));
+		var release = CoWorldDefaults.releaseVersion();
+		String minecraft = minecraftVersion();
+		var serverEntry = new CoWorldPackets.ManifestEntry(1, "mods/coworld.jar", 1024L, new byte[32]);
+		var declaredEntry = new CoWorldPackets.ManifestEntry(1, "mods/coworld.jar", 1024L,
+			digest(0x01));
+		var declared = new CoWorldPackets.CacheDeclaration(identity.serverId(), identity.worldId(), release,
+			minecraft, ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			adapter.schemaId(), adapter.schemaVersion(), List.of(declaredEntry));
+		var expected = new CacheCompatibilityValidator.Expectation(identity, release, minecraft,
+			ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			adapter.schemaId(), adapter.schemaVersion());
+
+		helper.assertTrue(CacheCompatibilityValidator.decide(declared, expected, List.of(serverEntry)).reason()
+				== CacheCompatibilityValidator.Reason.OTHER_CONTENT,
+			"a cache with another execution manifest was reusable");
+		helper.succeed();
+	}
+
+	/** Another world's cache is not this world's: the same installation, a different world identity. */
+	@GameTest
+	public void aCacheFromAnotherWorldIsNotReusable(GameTestHelper helper) {
+		var server = helper.getLevel().getServer();
+		var identity = identity(server);
+		var adapter = SnapshotAdapter.load().orElseThrow(() -> new IllegalStateException("no adapter manifest"));
+		var release = CoWorldDefaults.releaseVersion();
+		String minecraft = minecraftVersion();
+		var declared = new CoWorldPackets.CacheDeclaration(identity.serverId(), UUID.randomUUID(), release,
+			minecraft, ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			adapter.schemaId(), adapter.schemaVersion(), List.of());
+		var expected = new CacheCompatibilityValidator.Expectation(identity, release, minecraft,
+			ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			adapter.schemaId(), adapter.schemaVersion());
+
+		helper.assertTrue(CacheCompatibilityValidator.decide(declared, expected, List.of()).reason()
+				== CacheCompatibilityValidator.Reason.OTHER_WORLD,
+			"another world's cache was reusable");
+		helper.succeed();
+	}
+
+	/** A cache hashed under another schema identity is not reusable, because its bytes were never this schema's. */
+	@GameTest
+	public void aCacheFromAnotherSchemaIsNotReusable(GameTestHelper helper) {
+		var server = helper.getLevel().getServer();
+		var identity = identity(server);
+		var adapter = SnapshotAdapter.load().orElseThrow(() -> new IllegalStateException("no adapter manifest"));
+		var release = CoWorldDefaults.releaseVersion();
+		String minecraft = minecraftVersion();
+		var declared = new CoWorldPackets.CacheDeclaration(identity.serverId(), identity.worldId(), release,
+			minecraft, ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			adapter.schemaId(), adapter.schemaVersion() + 1, List.of());
+		var expected = new CacheCompatibilityValidator.Expectation(identity, release, minecraft,
+			ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			adapter.schemaId(), adapter.schemaVersion());
+
+		helper.assertTrue(CacheCompatibilityValidator.decide(declared, expected, List.of()).reason()
+				== CacheCompatibilityValidator.Reason.OTHER_SCHEMA,
+			"another schema's cache was reusable");
+		helper.succeed();
+	}
+
+	/**
+	 * The active area is the union of the ownership square and the view square, both centered on the player's chunk:
+	 * edges and corners of the larger square are inside it, the next ring is not.
+	 */
+	@GameTest
+	public void theActiveAreaCoversBothSquares(GameTestHelper helper) {
+		Identifier dimension = helper.getLevel().dimension().identifier();
+		var position = helper.absolutePos(new BlockPos(0, 1, 0));
+		var area = ActiveCacheArea.around(dimension, position.getX(), position.getZ(), 4, 8, 6, 10);
+		var center = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
+
+		helper.assertTrue(area.contains(dimension, new ChunkPos(center.x() + 4, center.z() - 4)),
+			"the ownership square's corner is outside the active area");
+		helper.assertTrue(area.contains(dimension, new ChunkPos(center.x() - 6, center.z() + 6)),
+			"the view square's corner is outside the active area");
+		helper.assertTrue(!area.contains(dimension, new ChunkPos(center.x() + 7, center.z())),
+			"a chunk outside both squares is inside the active area");
+		helper.assertTrue(!area.contains(OVERWORLD.equals(dimension)
+				? Identifier.parse("minecraft:the_nether") : OVERWORLD,
+				new ChunkPos(center.x(), center.z())),
+			"another dimension's chunk is inside the active area");
+		helper.succeed();
+	}
+
+	private static SyncIdentity identity(net.minecraft.server.MinecraftServer server) {
+		try {
+			return new IdentityStore(server.getServerDirectory(),
+				server.getWorldPath(LevelResource.ROOT)).loadOrCreate();
+		} catch (Exception failed) {
+			throw new IllegalStateException("the server's own cache identity is unavailable", failed);
+		}
+	}
+
+	private static String minecraftVersion() {
+		try {
+			return ServerSyncCoordinator.minecraftVersion();
+		} catch (Exception failed) {
+			throw new IllegalStateException("the running game's version is unavailable", failed);
+		}
+	}
+
+	private static byte[] digest(int fill) {
+		byte[] value = new byte[32];
+		java.util.Arrays.fill(value, (byte) fill);
+		return value;
+	}
+
+	private static gladiatorsarius.coworld.common.hash.RngCapture.PartitionState seed(long value) {
+		var draws = new net.minecraft.nbt.CompoundTag();
+		draws.putString("kind", gladiatorsarius.coworld.common.hash.RngCapture.State.LEGACY);
+		draws.putLong("seed", value);
+		draws.putByte("have_next_next_gaussian", (byte) 0);
+		draws.putDouble("next_next_gaussian", 0.0);
+		draws.putInt("position_state", 0);
+		return gladiatorsarius.coworld.common.hash.RngCapture.PartitionState.read(draws);
+	}
+}
