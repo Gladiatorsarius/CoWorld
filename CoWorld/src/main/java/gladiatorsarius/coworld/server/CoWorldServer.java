@@ -806,7 +806,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (intake == null || owned == null) return;
 		var session = owned.session(player.getUUID());
 		var verdict = intake.chunk(session, snapshot.sessionId(), snapshot.dimension(), snapshot.x(), snapshot.z(),
-			snapshot.generation(), snapshot.canonical().length, serverTick);
+			snapshot.completedTick(), snapshot.version(), snapshot.generation(), snapshot.canonical(), serverTick);
 		logHandBackVerdict("chunk", session, verdict, snapshot.dimension(), snapshot.x(), snapshot.z());
 	}
 
@@ -816,16 +816,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var owned = ownershipSessions;
 		if (intake == null || owned == null) return;
 		var session = owned.session(player.getUUID());
-		var verdict = intake.part(session, part.sessionId(), part.dimension(), part.x(), part.z(),
-			part.generation(), part.total(), part.partLength(), serverTick);
+		var verdict = intake.part(session, part.sessionId(), part.dimension(), part.x(), part.z(), part.index(),
+			part.total(), part.completedTick(), part.version(), part.generation(), part.part(), serverTick);
 		logHandBackVerdict("part", session, verdict, part.dimension(), part.x(), part.z());
 	}
 
 	private static void logHandBackVerdict(String kind, UUID session, HandBackSnapshotIntake.Verdict verdict,
 			Identifier dimension, int x, int z) {
 		if (verdict.accepted()) {
-			CoWorldLog.debug("[handover] hand-back {} accepted session={} chunk={},{},{} attempt={}", kind, session,
-				dimension, x, z, verdict.offer().id());
+			CoWorldLog.debug("[handover] hand-back {} accepted session={} chunk={},{},{} attempt={} stored={} complete={}",
+				kind, session, dimension, x, z, verdict.offer().id(), verdict.stored(), verdict.complete());
 			return;
 		}
 		CoWorldLog.debug("[handover] hand-back {} refused session={} chunk={},{},{} reason={}", kind, session,

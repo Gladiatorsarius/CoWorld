@@ -46,18 +46,30 @@ public final class HandBackSnapshotIntake {
 		OVER_BUDGET
 	}
 
-	/** One decision, with the attempt it was made against when there was one. */
-	public record Verdict(Decision decision, OwnershipLedger.Offer offer) {
+	/**
+	 * One decision, with the attempt it was made against and, for an accepted payload, what the buffer did with it.
+	 */
+	public record Verdict(Decision decision, OwnershipLedger.Offer offer, HandBackSnapshotAssembly.Result stored) {
 		public Verdict {
 			Objects.requireNonNull(decision, "decision");
+		}
+
+		public Verdict(Decision decision, OwnershipLedger.Offer offer) {
+			this(decision, offer, null);
 		}
 
 		public boolean accepted() {
 			return decision == Decision.ACCEPTED;
 		}
+
+		/** Whether this payload completed one member, which the install seam may now take. */
+		public boolean complete() {
+			return stored == HandBackSnapshotAssembly.Result.COMPLETE;
+		}
 	}
 
 	private final OwnershipLedger ledger;
+	private final HandBackSnapshotAssembly assembly = new HandBackSnapshotAssembly();
 	/** Bytes each session has already been allowed for the attempt it is currently sending. */
 	private final Map<UUID, Long> spent = new HashMap<>();
 	private final Map<UUID, Long> spendingOn = new HashMap<>();
@@ -68,30 +80,48 @@ public final class HandBackSnapshotIntake {
 
 	/** One whole-chunk snapshot payload, as it arrived on the connection behind {@code connectionSession}. */
 	public Verdict chunk(UUID connectionSession, UUID payloadSession, Identifier dimension, int x, int z,
-			long generation, int bytes, long now) {
-		return admit(connectionSession, payloadSession, dimension, x, z, generation, bytes, now);
+			long completedTick, long version, long generation, byte[] canonical, long now) {
+		var admitted = admit(connectionSession, payloadSession, dimension, x, z, generation,
+			canonical == null ? 0 : canonical.length, now);
+		if (!admitted.accepted()) return admitted;
+		var stored = assembly.whole(admitted.offer(), dimension, x, z, completedTick, version, generation, canonical);
+		return new Verdict(stored == HandBackSnapshotAssembly.Result.TOO_LARGE
+			? Decision.OVER_BUDGET : Decision.ACCEPTED, admitted.offer(), stored);
 	}
 
 	/** One part of a chunk snapshot payload, as it arrived on the connection behind {@code connectionSession}. */
-	public Verdict part(UUID connectionSession, UUID payloadSession, Identifier dimension, int x, int z,
-			long generation, int total, int bytes, long now) {
-		if (total < 1 || total > SnapshotPackets.MAX_PARTS) {
+	public Verdict part(UUID connectionSession, UUID payloadSession, Identifier dimension, int x, int z, int index,
+			int total, long completedTick, long version, long generation, byte[] part, long now) {
+		if (total < 1 || total > SnapshotPackets.MAX_PARTS || index < 0 || index >= total) {
 			return new Verdict(Decision.NOT_A_MEMBER, null);
 		}
-		return admit(connectionSession, payloadSession, dimension, x, z, generation, bytes, now);
+		var admitted = admit(connectionSession, payloadSession, dimension, x, z, generation,
+			part == null ? 0 : part.length, now);
+		if (!admitted.accepted()) return admitted;
+		var stored = assembly.part(admitted.offer(), dimension, x, z, index, total, completedTick, version,
+			generation, part);
+		return new Verdict(stored == HandBackSnapshotAssembly.Result.TOO_LARGE
+			? Decision.OVER_BUDGET : Decision.ACCEPTED, admitted.offer(), stored);
 	}
 
-	/** Forget a session's budget, when its attempt ended or its connection did. */
+	/** The buffer the install seam takes a completed member from. */
+	public HandBackSnapshotAssembly assembly() {
+		return assembly;
+	}
+
+	/** Forget a session's budget and everything it buffered, when its attempt ended or its connection did. */
 	public void forget(UUID sessionId) {
 		if (sessionId == null) return;
+		Long attempt = spendingOn.remove(sessionId);
 		spent.remove(sessionId);
-		spendingOn.remove(sessionId);
+		if (attempt != null) assembly.forget(attempt);
 	}
 
-	/** Forget every session, when the server stops. */
+	/** Forget every session and every buffered member, when the server stops. */
 	public void clear() {
 		spent.clear();
 		spendingOn.clear();
+		assembly.clear();
 	}
 
 	private Verdict admit(UUID connectionSession, UUID payloadSession, Identifier dimension, int x, int z,
