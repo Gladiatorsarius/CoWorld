@@ -72,6 +72,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
+import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 
 import java.util.List;
 import java.util.Map;
@@ -94,6 +95,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
 	private static HandoverCoordinator handovers;
+	/** The grace, then the return, of every session whose connection ended. */
+	private static OwnershipReclaimer handBacks;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
@@ -145,6 +148,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			borders = borderCapture();
 			if (borders != null) BandChangeTrigger.install(borders);
 			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
+			handBacks = ownership == null ? null : new OwnershipReclaimer(config.disconnectGraceTicks());
 			ownershipSessions = ownership == null ? null : new OwnershipSessions();
 			claimRounds = ownership == null || borders == null ? null
 				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
@@ -205,6 +209,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownership = null;
 			ownershipSessions = null;
 			handovers = null;
+			if (handBacks != null) handBacks.clear();
+			handBacks = null;
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
@@ -247,6 +253,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (session != null && lanes != null) lanes.disconnect(session.sessionId());
 				// A session id is never reused, so its failure history ends with the connection.
 				if (session != null) childFailures.forget(session.sessionId());
+				// Its chunks are not the real server's again yet: the grace runs first, and the return happens on a
+				// later tick, after the child has had its second to finish what it was simulating.
+				var backs = handBacks;
+				if (session != null && backs != null) backs.begin(session, server.getTickCount());
 			}
 			sync.disconnect(listener.player);
 		});
@@ -301,6 +311,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			resendUnacknowledgedInputs(server.getTickCount());
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
+			returnDisconnected(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
@@ -321,6 +332,30 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
 		});
+	}
+
+	/**
+	 * Age every session whose connection ended and, once its grace is over, take back what it still owned. The
+	 * coordinator first stops retrying aborts a dead source can never confirm, the ledger then retires the fences
+	 * those attempts hold, and the reclaim returns the chunks to the real server at a generation newer than the
+	 * session's own, on the frontier the real server already installed.
+	 */
+	private static void returnDisconnected(long tick) {
+		var backs = handBacks;
+		var spine = ownership;
+		if (backs == null || spine == null) return;
+		var ledger = spine.ledger();
+		for (var returned : backs.tick(tick, ledger::ownedChunks)) {
+			var session = returned.session();
+			var coordinator = handovers;
+			if (coordinator != null) coordinator.abandon(session);
+			var retired = ledger.abandonSource(session);
+			var reclaimed = ledger.reclaim(session);
+			backs.end(session);
+			CoWorldLog.debug("[disconnect] hand-back session={} owned={} retired_attempts={} reclaimed={} kept={} tick={}",
+				session.sessionId(), returned.units().size(), retired.size(), reclaimed.reclaimed().size(),
+				reclaimed.kept().size(), tick);
+		}
 	}
 
 	/**
