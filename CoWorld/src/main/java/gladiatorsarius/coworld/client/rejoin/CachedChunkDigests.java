@@ -33,6 +33,11 @@ import net.minecraft.world.level.ChunkPos;
  * <p>Only the digest is stored, never a second copy of the bytes: the snapshot the client relayed is already the
  * child's chunk, and a duplicate here would cost memory without telling anybody anything new.
  *
+ * <p>The digests belong to one connection and are dropped when it ends. A rejoin starts a new child whose world this
+ * client has not seen: nothing proves it still holds a chunk from the last session, so declaring one would ask the
+ * server to skip a send for a chunk nobody can produce. What a reconnect may declare is a chunk the new child names
+ * again, which is exactly what {@link #installed} records.
+ *
  * <p>Client thread and its own worker only, through one instance per connection. It sends nothing and changes no
  * chunk.
  */

@@ -70,6 +70,23 @@ class CachedChunkDeclarationTest {
 	}
 
 	@Test
+	void aReconnectDeclaresNothingUntilTheNewChildNamesTheChunk() {
+		// The last session left a digest for this chunk, and that session's child is gone.
+		digests.received(OVERWORLD, new ChunkPos(0, 0), digest());
+		digests.installed(OVERWORLD, new ChunkPos(0, 0));
+		digests.clear();
+
+		assertEquals(0, declare(area(1), RejoinPackets.MAX_CHUNKS));
+		assertTrue(sent.isEmpty(), "a new child has to name the chunk before anything is skipped for it");
+
+		// The new child names it in a frontier, so it holds the chunk and the server may skip it.
+		digests.received(OVERWORLD, new ChunkPos(0, 0), digest());
+		digests.installed(OVERWORLD, new ChunkPos(0, 0));
+
+		assertEquals(1, declare(area(1), RejoinPackets.MAX_CHUNKS));
+	}
+
+	@Test
 	void aMessageSizeOutsideWhatThePayloadCarriesIsRefused() {
 		assertThrows(IllegalArgumentException.class, () -> declare(area(1), 0));
 		assertThrows(IllegalArgumentException.class,
