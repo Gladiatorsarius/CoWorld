@@ -227,4 +227,21 @@ class SubServerInputChannelTest {
 		assertFalse(InputRelay.isDeliveryFrame(watermark));
 		assertArrayEquals(new byte[]{InputRelay.WATERMARK}, new byte[]{watermark[0]});
 	}
+
+	@Test
+	void theWatermarkOfAChunkIsWhatItsCycleCarries() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
+
+		assertEquals(0L, channel.appliedFor(DIMENSION, CHUNK.position()).orElseThrow(),
+			"a lane that applied nothing reports sequence zero");
+		channel.tick(100L);
+		assertEquals(1L, channel.appliedFor(DIMENSION, CHUNK.position()).orElseThrow());
+		assertTrue(channel.appliedFor(DIMENSION, SECOND.position()).isEmpty(), "no lane, nothing applied");
+		assertTrue(channel.appliedFor(null, CHUNK.position()).isEmpty());
+		assertTrue(channel.appliedFor(DIMENSION, null).isEmpty());
+		assertTrue(channel.appliedFor(Identifier.fromNamespaceAndPath("minecraft", "the_nether"),
+			CHUNK.position()).isEmpty());
+	}
 }

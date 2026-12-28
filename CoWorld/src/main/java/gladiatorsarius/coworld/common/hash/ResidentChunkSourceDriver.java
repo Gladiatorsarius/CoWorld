@@ -26,9 +26,14 @@ public final class ResidentChunkSourceDriver {
 		private final byte[] bytes;
 
 		private Baseline(ChunkCatchUp.Scope scope, ResidentChunkSourceTrack.Started started) {
-			this.scope = scope;
-			this.boundary = started.boundary();
-			this.bytes = started.canonicalBytes();
+			this(scope, started.boundary(), started.canonicalBytes());
+		}
+
+		/** A detached baseline for a caller that holds the same scope, boundary and bytes, such as a test. */
+		public Baseline(ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary boundary, byte[] canonicalBytes) {
+			this.scope = Objects.requireNonNull(scope, "scope");
+			this.boundary = Objects.requireNonNull(boundary, "boundary");
+			this.bytes = Objects.requireNonNull(canonicalBytes, "canonicalBytes").clone();
 		}
 
 		public ChunkCatchUp.Scope scope() { return scope; }
@@ -80,13 +85,14 @@ public final class ResidentChunkSourceDriver {
 	}
 
 	/**
-	 * Call at every actual tail of this exact level while the attempt is active. Supply the complete eligible
-	 * entities for this tail; the caller establishes the exclusion and native input rules of the source track.
+	 * Call at every actual tail of this exact level while the attempt is active, with the logical tick this tail
+	 * completes and the complete eligible entities for it. The level is read at its own game time, which the offset
+	 * the baseline fixed turns into that logical tick; the caller establishes the exclusion and native input rules.
 	 * Returns false for a late token or declined/invalidated acceptance. Capture and callback exceptions propagate.
 	 * Every failure of the active attempt drops the track; a new attempt always needs a fresh baseline.
 	 * Does not arm a capture hook or manage dispatch, buffering, transport, or catch-up.
 	 */
-	public boolean onTail(Attempt attempt, List<? extends Entity> entities) {
+	public boolean onTail(Attempt attempt, long logical, List<? extends Entity> entities) {
 		requireThread();
 		Pending pending = active;
 		if (pending == null || pending.attempt != attempt) return false;
@@ -101,7 +107,7 @@ public final class ResidentChunkSourceDriver {
 				pending.track = started.track();
 				output = new Baseline(pending.scope, started);
 			} else {
-				var change = pending.track.captureNextAtTickTail(level.getGameTime(), entities);
+				var change = pending.track.captureNextAtTickTail(logical, entities);
 				output = change.isPresent() ? new Changed(change.orElseThrow())
 					: new CheckedUnchanged(pending.scope, pending.track.boundary());
 			}

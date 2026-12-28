@@ -10,9 +10,11 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.UUID;
 
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
@@ -21,7 +23,15 @@ import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.InputRelay;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
+import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
+import gladiatorsarius.coworld.client.deltasync.DeltaProducer;
+import gladiatorsarius.coworld.client.deltasync.HeartbeatEmitter;
+import gladiatorsarius.coworld.client.deltasync.ResendHistory;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
+import gladiatorsarius.coworld.common.cyclesync.CycleEnvelopeCodec;
+import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
+import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.common.protocol.SubServerLink.LinkException;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
@@ -96,6 +106,8 @@ public final class SubServerAgent {
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
 	private final SubServerSnapshotInstall.Authority installAuthority =
 		SubServerSnapshotInstall.ownedOrOffered(ownership, offers);
+	/** One producing driver per level, built the first time a chunk of that level is installed. */
+	private final Map<Identifier, SubServerCycleDriver> drivers = new HashMap<>();
 	private volatile MinecraftServer server;
 	private volatile Socket link;
 	private volatile OutputStream linkOut;
@@ -130,6 +142,16 @@ public final class SubServerAgent {
 		OwnedChunkTickets tickets = owned.get(dimension);
 		if (tickets != null) {
 			tickets.release(ChunkPos.pack(chunkX, chunkZ));
+		}
+		// A chunk this child no longer owns stops being produced and stops carrying a baseline.
+		var position = new ChunkPos(chunkX, chunkZ);
+		versions.drop(position);
+		if (randoms.holds(position)) {
+			randoms.release(position);
+		}
+		SubServerCycleDriver driver = drivers.get(Identifier.parse(dimension));
+		if (driver != null) {
+			driver.retire(position);
 		}
 	}
 
@@ -359,21 +381,79 @@ public final class SubServerAgent {
 	}
 
 	/**
-	 * Installs the snapshots that arrived since the last tail, at the paused end of this tick. The authority is this
-	 * child's own commit, or the offer it is preparing the unit under before that commit.
+	 * The producing side of the child's tail, in the order the two halves depend on each other: every chunk tracked
+	 * before this tick produces its row and the tick's one cycle goes out, and only then are the snapshots that
+	 * arrived since the last tail installed, so a chunk tracked at this tail starts producing on the next one. The
+	 * install authority is this child's own commit, or the offer it is preparing the unit under before that commit.
 	 */
 	private void applySnapshots() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
+			produceCycles(current);
 			if (snapshots.waiting() == 0) {
 				return;
 			}
 			for (var installed : snapshots.drainAtTickTail(this::installSnapshot)) {
-				CoWorldLog.debug("[subserver] snapshot ready chunk={} version={}",
-					installed.anchor().position().x() + "," + installed.anchor().position().z(),
-					installed.anchor().version());
+				trackInstalled(installed);
 			}
 		});
+	}
+
+	/** One cycle per completed tick per level, carrying that tick's changed records or the heartbeat alone. */
+	private void produceCycles(MinecraftServer current) {
+		if (drivers.isEmpty()) {
+			return;
+		}
+		long realTick = current.getTickCount();
+		for (var entry : drivers.entrySet()) {
+			ServerLevel level = levelFor(entry.getKey());
+			if (level == null) {
+				continue;
+			}
+			entry.getValue().tail(chunk -> entitiesOf(level, chunk), realTick).ifPresent(cycle -> {
+				send(CycleRelay.frame(new CyclePackets.Cycle(cycle.sequence(), cycle.frontiers(),
+					cycle.records())));
+				CoWorldLog.debug("[subserver] cycle sent sequence={} histories={} records={}",
+					cycle.sequence(), cycle.frontiers().size(), cycle.records().size());
+			});
+		}
+	}
+
+	/** Starts producing one installed chunk from the boundary its install anchored it to. */
+	private void trackInstalled(SubServerSnapshotInstall.Intake.Installed installed) {
+		var snapshot = installed.snapshot();
+		var anchor = installed.anchor();
+		ServerLevel level = levelFor(snapshot.dimension());
+		if (level == null) {
+			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
+				anchor.position().x() + "," + anchor.position().z(), "the level is not loaded");
+			return;
+		}
+		LevelChunk chunk = level.getChunk(anchor.position().x(), anchor.position().z());
+		// A logical history per chunk: two chunks installed at different boundaries continue different timelines.
+		var history = new CompletedCycles.History(snapshot.dimension().toString(), UUID.randomUUID());
+		var scope = new ChunkCatchUp.Scope(UUID.randomUUID(), snapshot.dimension(), anchor.position(),
+			anchor.generation());
+		var boundary = new ChunkCatchUp.Boundary(anchor.completedTick(), anchor.version());
+		if (!driverFor(level).track(chunk, scope, anchor.selected(), boundary, history,
+				entitiesOf(level, anchor.position()))) {
+			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
+				anchor.position().x() + "," + anchor.position().z(), "the baseline was not verified");
+		}
+	}
+
+	/** This level's producing driver, built on first use so a level with nothing installed costs nothing. */
+	private SubServerCycleDriver driverFor(ServerLevel level) {
+		Identifier dimension = level.dimension().identifier();
+		return drivers.computeIfAbsent(dimension, key -> SubServerCycleDriver.forLevel(level, SNAPSHOT_LIMITS,
+			randoms, new HeartbeatEmitter(new DeltaProducer(new CycleEnvelopeCodec(),
+				new ResendHistory(config.resendHistoryTicks(), config.resendHistoryBytes()))),
+			chunk -> inputs.appliedFor(key, chunk)));
+	}
+
+	/** The entities of one chunk, which a capture and a producer both compare as part of it. */
+	private List<? extends Entity> entitiesOf(ServerLevel level, ChunkPos position) {
+		return level.getEntities(EntityTypeTest.forClass(Entity.class), entity -> entity.chunkPosition().equals(position));
 	}
 
 	/** One install at the tail: this child's level for the snapshot's dimension, with that chunk's own entities. */
@@ -384,11 +464,8 @@ public final class SubServerAgent {
 			return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.REFUSED_MALFORMED, null);
 		}
 		LevelChunk chunk = level.getChunk(snapshot.x(), snapshot.z());
-		var position = chunk.getPos();
-		List<? extends Entity> entities = level.getEntities(EntityTypeTest.forClass(Entity.class),
-			entity -> entity.chunkPosition().equals(position));
 		return SubServerSnapshotInstall.install(level, installAuthority, snapshot, session, SNAPSHOT_LIMITS,
-			entities, randoms);
+			entitiesOf(level, chunk.getPos()), randoms);
 	}
 
 	/** The units this child currently owns, as the real server committed them. */
