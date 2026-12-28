@@ -214,6 +214,8 @@ server/
 │   ├── ServerChunkVersions.java        # the version and completed tick of every chunk being snapshotted
 │   ├── ServerChunkTracking.java        # the in-flight chunks whose versions advance while they travel
 │   ├── ServerChunkBoundaries.java      # the tick, version and generation one snapshot names
+│   ├── ServerChunkEntities.java        # the entities that belong to one chunk, by exact membership
+│   ├── ServerChunkSeeds.java           # the server-owned seed for one chunk's random partition
 │   ├── SessionChunkSets.java           # one session's ownership and view chunk sets at one centre
 │   ├── SessionSnapshots.java           # at most one chunk snapshot per session per tick
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
