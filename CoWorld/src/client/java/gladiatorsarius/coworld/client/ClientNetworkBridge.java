@@ -40,6 +40,7 @@ import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.common.protocol.SnapshotParts;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
@@ -56,6 +57,15 @@ public final class ClientNetworkBridge {
 	 * reachable only over its loopback link. The link is installed by whichever lane launches the child, so
 	 * before that every message is dropped instead of queued.
 	 */
+	/**
+	 * How long a partly received snapshot may wait for its remaining parts. A part travels one per tick, so even the
+	 * largest snapshot completes well inside this; a set that does not is dropped rather than kept forever.
+	 */
+	private static final long SNAPSHOT_ASSEMBLY_IDLE_NANOS = 60_000_000_000L;
+
+	private final SnapshotParts.Assembler snapshotAssemblies =
+		new SnapshotParts.Assembler(SNAPSHOT_ASSEMBLY_IDLE_NANOS, System::nanoTime);
+
 	private volatile SubServerHandoverRelay.Link childLink;
 	private final SubServerHandoverRelay handovers = new SubServerHandoverRelay(
 		frame -> {
@@ -248,6 +258,16 @@ public final class ClientNetworkBridge {
 			CoWorldLog.info("[handshake] declined reason={}", payload.reasonName()));
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
 			(payload, context) -> toChild(SnapshotRelay.frame(payload)));
+		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE, (payload, context) -> {
+			// The child receives one snapshot, never a part stream: a set is relayed only once it is complete.
+			SnapshotParts.Result result = snapshotAssemblies.accept(payload);
+			switch (result.outcome()) {
+				case COMPLETE -> toChild(SnapshotRelay.frame(result.snapshot()));
+				case REFUSED -> CoWorldLog.debug("[subserver] snapshot part refused reason={}", result.reason());
+				case PART -> {
+				}
+			}
+		});
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Offer.TYPE,
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Stop.TYPE,
@@ -259,6 +279,9 @@ public final class ClientNetworkBridge {
 		ClientTickEvents.END_CLIENT_TICK.register(client -> distanceUpdates
 			.poll(client.options.simulationDistance().get())
 			.ifPresent(ClientPlayNetworking::send));
-		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> distanceUpdates.disconnect());
+		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> {
+			distanceUpdates.disconnect();
+			snapshotAssemblies.clear();
+		});
 	}
 }
