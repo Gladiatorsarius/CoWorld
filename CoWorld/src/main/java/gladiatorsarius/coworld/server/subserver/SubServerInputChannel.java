@@ -74,8 +74,12 @@ public final class SubServerInputChannel {
 	/**
 	 * Take one frame from the link. A frame that is not a delivery is refused before any lane sees it, and a chunk
 	 * with no lane at the frame's owner session and generation is refused rather than given one.
+	 *
+	 * <p>Called from the link's reader thread while {@link #tick} runs on the server thread, so both hold this
+	 * channel's lock. A lane cannot be offered an input in the middle of applying a tick: the window refuses that
+	 * outright, and a delivery arriving then would otherwise take the link's reader down with it.
 	 */
-	public Routed receive(byte[] frame) {
+	public synchronized Routed receive(byte[] frame) {
 		if (!InputRelay.isDeliveryFrame(frame)) return Routed.NOT_A_DELIVERY;
 		InputPackets.Delivery delivery;
 		try {
@@ -108,7 +112,7 @@ public final class SubServerInputChannel {
 	 * caller's log and a test's expectation agree. Only a lane whose applied floor advanced produces a frame: a tick
 	 * that applied nothing, or one whose next input is still behind a gap, says nothing new to the real server.
 	 */
-	public List<byte[]> tick(long completedTick) {
+	public synchronized List<byte[]> tick(long completedTick) {
 		var chunks = new ArrayList<>(open.keySet());
 		chunks.sort(Comparator.comparing((ChunkHashComparer.ChunkKey chunk) -> chunk.dimension().toString())
 			.thenComparingInt(chunk -> chunk.position().x())
@@ -125,13 +129,13 @@ public final class SubServerInputChannel {
 	}
 
 	/** Stop keeping this chunk's lane; the caller has already decided it no longer owns the chunk. */
-	public void forget(ChunkHashComparer.ChunkKey chunk) {
+	public synchronized void forget(ChunkHashComparer.ChunkKey chunk) {
 		var lane = open.remove(Objects.requireNonNull(chunk, "chunk"));
 		if (lane != null) lane.retire();
 	}
 
 	/** How many chunks this channel holds a lane for. */
-	public int laneCount() {
+	public synchronized int laneCount() {
 		return open.size();
 	}
 }
