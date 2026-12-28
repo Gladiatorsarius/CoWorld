@@ -53,6 +53,12 @@ class AcceptTest {
 	}
 
 	@Test
+	void rejectsASettingOutsideTheCarriedAllowlist() {
+		Check.rejects(() -> new Accept(1, 0, 0, Wire.SERVER_UUID, CoWorldPackets.ModStateVerdict.COMPATIBLE,
+			java.util.Map.of("rcon.password", "hunter2")));
+	}
+
+	@Test
 	void codecRejectsTrailingBytes() {
 		FriendlyByteBuf buf = Wire.buffer();
 		Accept.CODEC.encode(buf, new Accept(1, 8, 1024, Wire.SERVER_UUID, CoWorldPackets.ModStateVerdict.COMPATIBLE));

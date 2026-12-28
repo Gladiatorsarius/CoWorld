@@ -33,6 +33,7 @@ import gladiatorsarius.coworld.client.subserver.SubServerTransport;
 import gladiatorsarius.coworld.client.subserver.SubServerRuntime;
 import gladiatorsarius.coworld.client.subserver.SubServerProcess;
 import gladiatorsarius.coworld.client.subserver.SubServerLauncher;
+import gladiatorsarius.coworld.client.subserver.ClientHandBacks;
 import gladiatorsarius.coworld.client.subserver.ClientSubServerLane;
 import gladiatorsarius.coworld.client.subserver.ClientSubServerHost;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
@@ -115,11 +116,28 @@ public final class ClientNetworkBridge {
 	private final SimulationDistanceSender distanceUpdates = new SimulationDistanceSender();
 	/** The child lane, built once this client first accepts a revision and the cache root is known. */
 	private volatile ClientSubServerLane subServers;
+	/**
+	 * Hands this client's child back when the connection to the real server ends. The stop is dispatched to its own
+	 * thread: the disconnect event runs on the client thread, and stopping a process there would freeze the client.
+	 */
+	private final ClientHandBacks handBacks = new ClientHandBacks(this::handBackChild, task -> {
+		var thread = new Thread(task, "coworld-subserver-hand-back");
+		thread.setDaemon(true);
+		thread.start();
+	});
 	private volatile int childHeapMb = CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB;
 	/** The verdict the last accept carried; unverified until a server sends one. */
 	private volatile CoWorldPackets.ModStateVerdict modState = CoWorldPackets.ModStateVerdict.UNVERIFIED;
+	/** The real server's gameplay settings the last accept carried; a child inherits them into its own properties. */
+	private volatile java.util.Map<String, String> serverSettings = java.util.Map.of();
 	/** The session the real server accepted for this connection; the child is told it at launch. */
 	private volatile java.util.UUID sessionId;
+	/**
+	 * Whether this client staged its own save into the child. Only then is a chunk the child holds a chunk of the real
+	 * world: a child that generated its own world holds terrain the real server never had, so nothing it reports may
+	 * be declared as cached.
+	 */
+	private volatile boolean worldStaged;
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
@@ -188,11 +206,29 @@ public final class ClientNetworkBridge {
 		}
 	}
 
+	/**
+	 * Hands the child back and forgets it, so a frame that arrives after this finds no child instead of a dead link.
+	 * Runs on the hand-back thread, never on the client thread.
+	 */
+	private void handBackChild() {
+		var lane = subServers;
+		subServers = null;
+		childLink = null;
+		if (lane == null) return;
+		lane.handBack();
+		CoWorldLog.debug("[subserver] child handed back on disconnect");
+	}
+
 	/** The loopback link to this client's child, installed by the lane that launches it. */
 	public void childLink(SubServerHandoverRelay.Link link) {
 		this.childLink = link;
 		// The child is the only place the cached chunks still exist after a restart, so the questions go out as soon
-		// as there is somewhere to send them.
+		// as there is somewhere to send them - but only when it runs a copy of this world. A child on a world it
+		// generated holds terrain the real server never had, and a digest of that must never be declared.
+		if (!worldStaged) {
+			CoWorldLog.debug("[rejoin] no cached chunks asked for reason=child runs a generated world");
+			return;
+		}
 		Minecraft.getInstance().execute(this::askChildForCachedChunks);
 	}
 
@@ -229,16 +265,22 @@ public final class ClientNetworkBridge {
 	}
 
 	/**
-	 * The world the child runs: this client's own integrated save, copied before the process starts.
+	 * The world the child runs: this client's own integrated save, copied before the process starts, when this client
+	 * has one.
 	 *
-	 * <p>A child started without it generates a fresh world, and the docs forbid reusing that as synced data. The copy
-	 * is staged privately and installed into the level directory the plan names, all of it or none of it, so a failure
-	 * here refuses the launch instead of starting a child on the wrong world.
+	 * <p>A join to a dedicated server has no integrated save to copy, and that is not a failure: the child generates a
+	 * fresh world instead, which the docs forbid treating as synced data. Nothing is staged and nothing of it is ever
+	 * declared as a chunk this client holds, so the launch goes ahead on the generated world. When there is a save,
+	 * the copy is staged privately and installed into the level directory the plan names, all of it or none of it, so a
+	 * failure there refuses the launch instead of starting a child on the wrong world.
 	 */
 	private void stageWorldBootstrap(SyncManifest manifest, SubServerRuntime.Plan plan) throws IOException {
+		worldStaged = false;
 		MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
 		if (server == null) {
-			throw new IOException("no integrated server to stage the world from");
+			// A dedicated join: the child generates its own world and nothing of it is synced world data.
+			CoWorldLog.debug("[subserver] no integrated save to stage; the child generates its own world");
+			return;
 		}
 		try {
 			WorldRoots roots = WorldRoots.forSave(server.getWorldPath(LevelResource.ROOT));
@@ -250,6 +292,7 @@ public final class ClientNetworkBridge {
 					SubServerRuntime.levelDirectory(plan.workingDirectory(), manifest.worldUuid()));
 				CoWorldLog.debug("[subserver] world bootstrap installed entries={} bytes={}", installed.entries(),
 					installed.bytes());
+				worldStaged = true;
 			}
 		} catch (SyncFailure failure) {
 			throw new IOException(failure.getMessage(), failure);
@@ -275,7 +318,7 @@ public final class ClientNetworkBridge {
 				lane = new ClientSubServerLane(host, this::childLink,
 					(accepted, cacheRoot, heap) -> {
 						try {
-							return runtime.prepare(cacheRoot, accepted, heap, () -> false);
+							return runtime.prepare(cacheRoot, accepted, heap, () -> false, serverSettings);
 						} catch (SyncFailure failure) {
 							throw new IOException(failure.getMessage(), failure);
 						}
@@ -365,7 +408,14 @@ public final class ClientNetworkBridge {
 			var blocks = level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK);
 			var expected = from.parse(blocks);
 			var next = to.parse(blocks);
-			if (level.getBlockState(position) != expected) return false;
+			var decision = gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.decide(
+				level.getBlockState(position), expected, next);
+			// A player's own action was predicted here before the server answered, so the record may find its own
+			// target already in place. That is applied, not dropped; only a slot that holds neither state is refused.
+			if (decision == gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.Decision.ALREADY_APPLIED) {
+				return true;
+			}
+			if (decision == gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.Decision.REFUSED) return false;
 			level.setBlock(position, next, net.minecraft.world.level.block.Block.UPDATE_ALL);
 			return level.getBlockState(position) == next;
 		});
@@ -378,6 +428,7 @@ public final class ClientNetworkBridge {
 		syncBridge.onAcceptedRevision(manifest ->
 			Minecraft.getInstance().execute(() -> startChild(manifest)));
 		ClientPlayConnectionEvents.JOIN.register((listener, sender, client) -> {
+			handBacks.onJoin();
 			String address = serverAddress(client);
 			try {
 				startHandshake(listener, sender, client, address);
@@ -391,6 +442,7 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(Accept.TYPE, (payload, context) -> {
 			CoWorldLog.info("[handshake] accepted");
 			modState = payload.modState();
+			serverSettings = payload.settings();
 			PacketSender sender = context.responseSender();
 			context.client().execute(() -> {
 				sessionId = payload.sessionId();
@@ -447,6 +499,8 @@ public final class ClientNetworkBridge {
 		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> {
 			distanceUpdates.disconnect();
 			snapshotAssemblies.clear();
+			// Clean shutdown (docs/disconnect.md): the child stops with the connection, not with the game process.
+			handBacks.onDisconnect();
 			// The child this connection launched is the only thing that could still hold those chunks, and the next
 			// connection starts another one, so nothing here may be declared again.
 			digests.clear();

@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.ownership;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Claimant;
+import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Position;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -36,17 +37,43 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
         boolean modded();
     }
 
+    /**
+     * The reach one session's candidates get. It is sampled per session because the ownership radius it starts from
+     * shrinks with the TPS guard's reduction, so a single number for the whole round would keep claiming the radius
+     * the session was accepted with.
+     */
+    @FunctionalInterface
+    public interface ClaimRadius {
+        int radiusOf(UUID sessionId);
+    }
+
+    /**
+     * The reach a running server uses: the session's effective ownership radius, capped by the redstone claim reach,
+     * so a reduction really shrinks what the session may claim next and a reach of zero claims nothing. A player with
+     * no accepted session is never a candidate, so the configured value only answers for a session this manager does
+     * not know.
+     */
+    public static ClaimRadius effective(SessionManager sessions, int claimRadiusChunks) {
+        Objects.requireNonNull(sessions, "sessions");
+        if (claimRadiusChunks < 0) throw new IllegalArgumentException("negative claim radius");
+        return sessionId -> {
+            var accepted = sessions.session(sessionId);
+            return accepted == null ? claimRadiusChunks
+                : Math.max(0, Math.min(claimRadiusChunks, accepted.requestedRadius()));
+        };
+    }
+
     private final List<Standing> standing;
     private final OwnershipSessions sessions;
     private final SessionReadiness readiness;
-    private final int radius;
+    private final ClaimRadius radius;
 
     public LiveClaimFacts(List<Standing> standing, OwnershipSessions sessions, SessionReadiness readiness,
-                          int radius) {
+                          ClaimRadius radius) {
         this.standing = List.copyOf(standing);
         this.sessions = Objects.requireNonNull(sessions);
         this.readiness = Objects.requireNonNull(readiness);
-        this.radius = radius;
+        this.radius = Objects.requireNonNull(radius, "radius");
     }
 
     @Override
@@ -61,7 +88,7 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
                 continue;
             }
             candidates.add(new Claimant(session, player.playerId(),
-                    new Position(player.dimension(), player.x(), player.z()), radius, true, true));
+                    new Position(player.dimension(), player.x(), player.z()), radius.radiusOf(session), true, true));
         }
         return List.copyOf(candidates);
     }

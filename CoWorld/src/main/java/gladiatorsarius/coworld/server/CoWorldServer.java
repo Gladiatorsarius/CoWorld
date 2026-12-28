@@ -14,6 +14,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
@@ -28,6 +29,7 @@ import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.server.subserver.SubServerFailureCooldown;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
+import gladiatorsarius.coworld.server.handshake.ServerSettings;
 import java.io.IOException;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
 import gladiatorsarius.coworld.common.sync.ManifestBuilder;
@@ -79,6 +81,8 @@ import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
+import gladiatorsarius.coworld.server.handover.HandBackEligibility;
+import gladiatorsarius.coworld.server.handover.LocalDestination;
 
 import java.util.List;
 import java.util.Map;
@@ -107,6 +111,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static SessionTpsWindows tpsWindows;
 	/** The gate a hand-back snapshot has to pass before it may write a real world chunk. */
 	private static HandBackSnapshotIntake handBackIntake;
+	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
+	private static LocalDestination localDestination;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
@@ -134,6 +140,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static boolean offloadEnabled;
 	/** The launch verdict this server's selected mod files and the curated table support. */
 	private static ModStateEvidence modStateEvidence = ModStateEvidence.NONE;
+	/** The gameplay settings every accept carries, read once from this server's own dedicated properties. */
+	private static java.util.Map<String, String> carriedSettings = java.util.Map.of();
 	/** How far from a member a session's player must stand to claim it, from the server config. */
 	private static int claimRadiusChunks = CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS;
 	/**
@@ -165,9 +173,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				server.getServerDirectory());
 			if (!missingRoots.isEmpty()) {
 				// The manifest is built from these four roots and a missing one fails it closed, so no client is
-				// admitted and nothing is ever offloaded. Name every missing root once, at start.
+				// admitted and nothing is ever offloaded. Name every missing root once, at start. A server that has
+				// been started once has mods/, libraries/ and versions/ already, because the server jar unpacks the
+				// last two before it stops at the EULA, and config/ is written by this mod own config load above;
+				// a directory with none of them has never run a server yet.
 				CoWorldLog.warn("[ownership] no client can be admitted reason=missing selected roots {}; offloading stays"
-					+ " off until they exist", missingRoots);
+					+ " off until they exist. A directory that has never run this server has none of them yet: start it"
+					+ " once so the server jar unpacks libraries/ and versions/", missingRoots);
 			}
 			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
 			handBacks = ownership == null ? null : new OwnershipReclaimer(config.disconnectGraceTicks());
@@ -185,6 +197,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			offloadEnabled = config.offloadEnabled();
 			modStateEvidence = tableEvidence(server);
+			// Only a dedicated server has properties to carry; an integrated one carries nothing.
+			carriedSettings = server instanceof DedicatedServer dedicated
+				? ServerSettings.carried(dedicated.getProperties(),
+					serverPropertiesFile(server.getServerDirectory()), config.subserverPropertyCarry())
+				: java.util.Map.of();
 			if (sessions != null) {
 				snapshotSessions = new SnapshotSessions(server, sessions);
 				var snapshotMarks = new ServerChunkMarks();
@@ -198,13 +215,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					CoWorldServer::settleDeclaredHash);
 				CoWorldLog.debug("[sync] chunk snapshot chain ready");
 			}
+			localDestination = ownership == null ? null
+				: new LocalDestination(payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server));
 			var eligibility = claimEligibility;
 			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
 					eligibility == null ? offer -> false : eligibility,
 					new HandoverPeers<ServerPlayer>(ownershipSessions,
 							id -> server.getPlayerList().getPlayer(id),
-							payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server),
+							payload -> receiveLocal(payload, server),
 							ServerPlayNetworking::send));
+			if (handovers != null && ownership != null) {
+				handovers.handBackEligibility(new HandBackEligibility(ownership.ledger(), handBackFacts(server),
+					HandBackEligibility.Reason.ROUTINE, config.vanillaPlayerHandoverReleaseDistance()));
+			}
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
 				cycleRelays = new gladiatorsarius.coworld.server.deltasync.ResultBroadcaster();
@@ -243,6 +266,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			tpsWindows = null;
 			if (handBackIntake != null) handBackIntake.clear();
 			handBackIntake = null;
+			if (localDestination != null) localDestination.clear();
+			localDestination = null;
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
@@ -255,6 +280,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			rejoinHashes = null;
 			forwardPlayerInput = false;
 			modStateEvidence = ModStateEvidence.NONE;
+			carriedSettings = java.util.Map.of();
 			RedstoneRuleGate.stop();
 		});
 		if (SubServerAgent.isSubServerRole()) {
@@ -266,7 +292,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> {
 			HandshakeHandler handler = new HandshakeHandler(config, sessions, listener,
 				CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
-				modStateEvidence);
+				modStateEvidence, carriedSettings);
 			handler.start(server.getTickCount());
 			HANDSHAKES.put(listener.player, handler);
 		});
@@ -317,7 +343,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			HandshakeHandler handler = HANDSHAKES.computeIfAbsent(context.player(),
 				player -> new HandshakeHandler(config, sessions, player.connection,
 					CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
-					modStateEvidence));
+					modStateEvidence, carriedSettings));
 			Object result = handler.receiveHello(payload);
 		sendHandshakeResult(context.player(), context.responseSender(), result,
 			handler.declaredCache());
@@ -555,7 +581,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			});
 		}
 		var facts = new LiveClaimFacts(standing, sessions, sync == null ? SessionReadiness.NONE : sync,
-			claimRadiusChunks);
+			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks));
 		lastClaimFacts = facts;
 		var eligibility = claimEligibility;
 		var coordinator = handovers;
@@ -594,6 +620,44 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={}",
 				tick, seeds, offers, complete);
 		}
+	}
+
+	/**
+	 * The live facts a hand-back's stop-time rule reads: the old owner's player chunk, and whether an unmodded player
+	 * stands in a member. Both are sampled when the stop is decided, never cached across ticks.
+	 */
+	private static HandBackEligibility.Facts handBackFacts(MinecraftServer server) {
+		var owned = ownershipSessions;
+		return new HandBackEligibility.Facts() {
+			@Override
+			public ChunkPos ownerChunk(UUID sessionId, Identifier dimension) {
+				var playerId = owned == null ? null : owned.player(sessionId);
+				var player = playerId == null ? null : server.getPlayerList().getPlayer(playerId);
+				return player == null || !player.level().dimension().identifier().equals(dimension) ? null
+					: player.chunkPosition();
+			}
+
+			@Override
+			public boolean unmoddedPlayerAt(Identifier dimension, ChunkPos chunk) {
+				for (var player : server.getPlayerList().getPlayers()) {
+					if (!player.level().dimension().identifier().equals(dimension)) continue;
+					if (owned != null && owned.session(player.getUUID()) != null) continue;
+					if (player.chunkPosition().equals(chunk)) return true;
+				}
+				return false;
+			}
+		};
+	}
+
+	/**
+	 * One handover payload the real server received as a role rather than as the coordinator. The destination's own
+	 * copies of the offer and the final marker are the local destination's to hold; everything else is the
+	 * coordinator's, exactly as a remote role's message is.
+	 */
+	private static void receiveLocal(CustomPacketPayload payload, MinecraftServer server) {
+		var destination = localDestination;
+		if (destination != null && destination.accept(payload)) return;
+		receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server);
 	}
 
 	/**
@@ -754,6 +818,23 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * Whether the producing session predicted a write at any position this cycle changed, which is what makes the
+	 * authoritative answer worth sending back to it.
+	 */
+	private static boolean predictedAny(UUID producer, CyclePackets.Cycle cycle) {
+		var path = inputPath;
+		if (path == null) return false;
+		for (var change : cycle.records().values()) {
+			var payload = gladiatorsarius.coworld.common.hash.ResidentChangeRecord.decode(change.encoded()).orElse(null);
+			if (payload == null) continue;
+			if (!(change.target() instanceof CompletedCycles.Chunk chunk)) continue;
+			if (path.predicted(producer, net.minecraft.resources.Identifier.parse(chunk.dimension()),
+				payload.selected())) return true;
+		}
+		return false;
+	}
+
+	/**
 	 * The breaks an installed cycle confirmed. A record that now holds air is a block the owner removed, so the drop
 	 * the real server owes for it is produced here, from the state the owner confirmed rather than from a copy this
 	 * server no longer maintains. A cycle that removed nothing, or one whose payload does not decode, owes nothing.
@@ -833,7 +914,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (broadcaster == null || view == null) return;
 		var subscribers = new java.util.ArrayList<gladiatorsarius.coworld.server.deltasync.ResultBroadcaster.Subscriber>();
 		for (UUID session : view.sessions()) {
-			if (session.equals(producer)) continue;
+			// The producer is normally excluded: it already has what its own child produced. A player's forwarded
+			// action is the exception, because that client drew the write itself and has never been told the answer.
+			if (session.equals(producer) && !predictedAny(producer, cycle)) continue;
 			var player = view.player(session);
 			if (player == null) continue;
 			var dimension = player.level().dimension().identifier().toString();
@@ -945,6 +1028,21 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * root that cannot be hashed, a table that does not parse, and a table that does not know a file all end in a
 	 * verdict that refuses the launch, because the gate must not open by accident.
 	 */
+	/** The real server's own {@code server.properties}, as the file itself holds it; empty when it cannot be read. */
+	private static java.util.Properties serverPropertiesFile(java.nio.file.Path serverDirectory) {
+		java.nio.file.Path file = serverDirectory.resolve("server.properties");
+		if (!java.nio.file.Files.isRegularFile(file)) return new java.util.Properties();
+		var properties = new java.util.Properties();
+		try (var in = java.nio.file.Files.newInputStream(file)) {
+			properties.load(in);
+			return properties;
+		} catch (java.io.IOException | RuntimeException unreadable) {
+			CoWorldLog.warn("[handshake] server properties unreadable path={} reason={}", file,
+				unreadable.getMessage());
+			return new java.util.Properties();
+		}
+	}
+
 	private static ModStateEvidence tableEvidence(MinecraftServer server) {
 		try (var stream = CoWorldServer.class.getResourceAsStream("/coworld-modstate.json")) {
 			var table = stream == null ? ModStateTable.empty()
