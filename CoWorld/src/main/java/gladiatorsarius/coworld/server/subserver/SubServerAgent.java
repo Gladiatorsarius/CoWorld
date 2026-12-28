@@ -272,7 +272,7 @@ public final class SubServerAgent {
 	 */
 	private void receive(byte[] frame) {
 		if (InputRelay.isDeliveryFrame(frame)) {
-			CoWorldLog.debug("[subserver] input delivery result={}", inputs.receive(frame));
+			receiveInput(frame);
 			return;
 		}
 		if (SnapshotRelay.isSnapshotFrame(frame)) {
@@ -338,6 +338,18 @@ public final class SubServerAgent {
 			listener.disconnect(Component.literal("CoWorld sub-server: no player connections"));
 		});
 		ServerLifecycleEvents.SERVER_STARTED.register(started -> server = started);
+	}
+
+	/**
+	 * One delivery frame, answered by the lane for its chunk. A delivery that cannot be answered is a line, not a
+	 * dead link: the child cannot tell a damaged frame from one it does not know yet.
+	 */
+	private void receiveInput(byte[] frame) {
+		try {
+			CoWorldLog.debug("[subserver] input delivery result={}", inputs.receive(frame));
+		} catch (RuntimeException refused) {
+			CoWorldLog.warn("[subserver] input delivery dropped reason={}", refused.getMessage());
+		}
 	}
 
 	/**
