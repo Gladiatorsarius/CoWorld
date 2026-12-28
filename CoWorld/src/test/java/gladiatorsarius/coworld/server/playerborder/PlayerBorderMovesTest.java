@@ -79,7 +79,7 @@ class PlayerBorderMovesTest {
 	}
 
 	private static PlayerBorderCoordinator.Crossing crossing(long id) {
-		return new PlayerBorderCoordinator.Crossing(id, PLAYER, OVERWORLD, FROM, TO,
+		return new PlayerBorderCoordinator.Crossing(id, PLAYER, OVERWORLD, FROM, OVERWORLD, TO,
 			OwnershipLedger.RealServer.INSTANCE, new OwnershipLedger.SubServer(new UUID(0, 62)), 3L, 40L);
 	}
 
