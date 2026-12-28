@@ -67,6 +67,32 @@ class WorldTransferWireTest {
 	}
 
 	@Test
+	void aHaveListOfExactlyTheEntryLimitIsAccepted() {
+		// The count bound is a boundary, not an estimate: a list with exactly the manifest's entry limit is legal, and
+		// one longer is not. Without this the bound could be off by one and no test would notice.
+		int limit = CoWorldPackets.MAX_MANIFEST_ENTRIES;
+		int[] indexes = new int[limit];
+		for (int i = 0; i < limit; i++) {
+			indexes[i] = i;
+		}
+
+		SyncWorldHave have = new SyncWorldHave(SESSION, REVISION, indexes);
+
+		assertEquals(limit, have.entryIndexes().length);
+	}
+
+	@Test
+	void aHaveListOneLongerThanTheEntryLimitIsRefused() {
+		int limit = CoWorldPackets.MAX_MANIFEST_ENTRIES;
+		int[] indexes = new int[limit + 1];
+		for (int i = 0; i <= limit; i++) {
+			indexes[i] = i % limit;
+		}
+
+		assertThrows(IllegalArgumentException.class, () -> new SyncWorldHave(SESSION, REVISION, indexes));
+	}
+
+	@Test
 	void aHaveListRefusesATrailingByte() {
 		var buf = Wire.buffer();
 		SyncWorldHave.CODEC.encode(buf, new SyncWorldHave(SESSION, REVISION, new int[] {1}));
