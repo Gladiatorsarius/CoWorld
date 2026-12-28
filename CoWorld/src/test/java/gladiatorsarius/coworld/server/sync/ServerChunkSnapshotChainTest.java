@@ -27,6 +27,17 @@ class ServerChunkSnapshotChainTest {
 	private static final UUID SESSION = new UUID(0L, 71L);
 	private static final byte[] CANONICAL = {7, 8, 9};
 
+	@Test
+	void theChainExposesTheOneVersionBookkeepingItAnchorsTo() {
+		var fixture = new Fixture();
+
+		var versions = fixture.chain.versions();
+
+		assertTrue(versions.anchor(CHUNK, 12, 3), "the exposed object accepts an anchor");
+		assertEquals(new ServerChunkVersions.Boundary(12, 3), fixture.chain.versions().boundary(CHUNK).orElseThrow(),
+			"a second read of the same object sees it, so an installed cycle and a snapshot share one boundary");
+	}
+
 	/** One assembled chain, its fakes and what it sent. */
 	private static final class Fixture {
 		private final ServerChunkMarks marks = new ServerChunkMarks();

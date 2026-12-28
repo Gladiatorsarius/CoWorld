@@ -119,6 +119,7 @@ common/
 │   ├── SessionId.java                  # accepted offloading session identity
 │   └── CycleFrontier.java              # per-unit completed-tick/version progress
 ├── cyclesync/                          # completed-cycle admission, retained batches and envelope framing
+│   ├── UnitHistory.java                # the logical history a transfer unit's cycles report under, derived from the unit
 │   ├── CompletedCycles.java            # per-session header admission, heartbeat liveness and exact-install receipts
 │   ├── CycleResendHistory.java         # one producing session's retained complete batches
 │   ├── CycleEnvelopeCodec.java         # detached bounded header/record/marker envelope codec
@@ -220,6 +221,9 @@ server/
 │   ├── SessionSnapshots.java           # at most one chunk snapshot per session per tick
 │   ├── ServerChunkSnapshotChain.java   # the chain built once per server start: marks, versions, captures, boundaries, sender, tracking, stepper
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
+│   ├── ServerCycleLane.java            # one session's live cycle lane: admission, install and liveness
+│   ├── ServerCycleLanes.java           # the live lanes, opened at ownership commits and ticked for liveness
+│   ├── ServerChunkInstall.java         # where an accepted cycle lands: one silent write per record and its boundary
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
 │   ├── HandoverCoordinator.java        # offer and adopt driver: readiness, stop, marker, install, commit, abort and its retry

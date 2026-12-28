@@ -33,17 +33,15 @@ public final class ResidentChangeRecord {
 	public static final int VERSION = 1;
 	/** The longest canonical state string a payload may name. */
 	public static final int MAX_STATE_CHARS = 512;
-	private static final int MAX_ID_CHARS = 64;
 	private static final Pattern CANONICAL_SHA256 = Pattern.compile("[0-9a-f]{64}");
 
 	/** What the payload carries: the slot, the state before and after, and the producer's complete-result digest. */
-	public record Payload(BlockPos selected, ResidentChunkDeltaInstall.SlotState from,
-			ResidentChunkDeltaInstall.SlotState to, String fullResultSha256) {
+	public record Payload(BlockPos selected, PlainSlotState from, PlainSlotState to, String fullResultSha256) {
 		public Payload {
 			selected = Objects.requireNonNull(selected, "selected").immutable();
 			Objects.requireNonNull(from, "from");
 			Objects.requireNonNull(to, "to");
-			if (from == to || !CANONICAL_SHA256.matcher(Objects.requireNonNull(fullResultSha256,
+			if (from.equals(to) || !CANONICAL_SHA256.matcher(Objects.requireNonNull(fullResultSha256,
 				"fullResultSha256")).matches()) {
 				throw new IllegalArgumentException("invalid resident change payload");
 			}
@@ -78,8 +76,8 @@ public final class ResidentChangeRecord {
 		try (var in = new DataInputStream(new ByteArrayInputStream(bytes))) {
 			if (in.readInt() != VERSION) return Optional.empty();
 			var selected = new BlockPos(in.readInt(), in.readInt(), in.readInt());
-			var from = ResidentChunkDeltaInstall.SlotState.byId(readId(in));
-			var to = ResidentChunkDeltaInstall.SlotState.byId(readId(in));
+			var from = readState(in);
+			var to = readState(in);
 			String digest = in.readUTF();
 			if (from.isEmpty() || to.isEmpty() || in.available() != 0) return Optional.empty();
 			return Optional.of(new Payload(selected, from.get(), to.get(), digest));
@@ -99,14 +97,20 @@ public final class ResidentChangeRecord {
 		var scope = metadata.scope();
 		var target = new CompletedCycles.Chunk(scope.dimension().toString(), scope.position().x(),
 			scope.position().z());
-		var payload = new Payload(change.selected(), change.from(), change.to(), change.fullResultSha256());
+		var payload = new Payload(change.selected(), new PlainSlotState(change.from().id()),
+			new PlainSlotState(change.to().id()), change.fullResultSha256());
 		return new CompletedCycles.Change(target, scope.generation(), metadata.result().completedTick(),
 			metadata.baseVersion(), encode(payload));
 	}
 
-	private static String readId(DataInputStream in) throws IOException {
+	/** One state's canonical string, or empty when it is not one a single block write may carry. */
+	private static Optional<PlainSlotState> readState(DataInputStream in) throws IOException {
 		String id = in.readUTF();
-		if (id.isEmpty() || id.length() > MAX_ID_CHARS) throw new IOException("invalid slot state id");
-		return id;
+		if (id.isEmpty() || id.length() > MAX_STATE_CHARS) return Optional.empty();
+		try {
+			return Optional.of(new PlainSlotState(id));
+		} catch (IllegalArgumentException notAState) {
+			return Optional.empty();
+		}
 	}
 }

@@ -1,12 +1,14 @@
 package gladiatorsarius.coworld.server.deltasync;
 
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Candidate;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Change;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
@@ -52,6 +54,17 @@ public final class CycleInstaller {
 	 * real server requires for each chunk the cycle advances, and {@code transaction} performs the whole install.
 	 */
 	public Outcome installNext(Predicate<Change> payloadValid, Map<Chunk, Long> inputFloors, Runnable transaction) {
+		Objects.requireNonNull(transaction, "transaction");
+		return installNext(payloadValid, inputFloors, candidate -> transaction.run());
+	}
+
+	/**
+	 * The same install, with the admitted candidate handed to the transaction so it installs exactly the cycle that
+	 * was validated instead of asking for it a second time. The candidate is the same object {@link CompletedCycles}
+	 * holds as outstanding, so a transaction cannot install a cycle it was not validated against.
+	 */
+	public Outcome installNext(Predicate<Change> payloadValid, Map<Chunk, Long> inputFloors,
+			Consumer<Candidate> transaction) {
 		Objects.requireNonNull(payloadValid, "payloadValid");
 		Objects.requireNonNull(inputFloors, "inputFloors");
 		Objects.requireNonNull(transaction, "transaction");
@@ -70,7 +83,7 @@ public final class CycleInstaller {
 			}
 		}
 		try {
-			transaction.run();
+			transaction.accept(candidate);
 		} catch (RuntimeException thrown) {
 			refuse(candidate, Outcome.FAILED);
 			throw thrown;

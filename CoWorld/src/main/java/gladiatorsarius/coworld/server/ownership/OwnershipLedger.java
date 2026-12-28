@@ -187,6 +187,7 @@ public final class OwnershipLedger {
 	// One per-member index for both kinds of fence. An ordinary offer stays indexed until retired,
 	// including while canceling; time passing alone does not release either kind of fence.
 	private final Map<Chunk, Fence> reserved = new HashMap<>();
+	private java.util.function.Consumer<Commit> onCommit = commit -> { };
 	private final Map<Long, Attempt> attempts = new LinkedHashMap<>();
 	private final Map<Long, Offer> canceling = new HashMap<>();
 	private final long timeoutTicks;
@@ -641,7 +642,9 @@ public final class OwnershipLedger {
 		}
 		attempts.remove(offer.id());
 		release(offer);
-		return Optional.of(new Commit(offer, ownership, installed));
+		var commit = new Commit(offer, ownership, installed);
+		onCommit.accept(commit);
+		return Optional.of(commit);
 	}
 
 	public Optional<Abort> abort(Offer offer) {
@@ -756,6 +759,15 @@ public final class OwnershipLedger {
 
 	private void release(Offer offer) {
 		for (var position : offer.unit().chunks()) reserved.remove(new Chunk(offer.unit().dimension(), position));
+	}
+
+	/**
+	 * One listener told about every committed transfer, on the same serialized thread and before the commit returns.
+	 * It exists so the completed-cycle bookkeeping learns the boundary a new owner starts from in the same step that
+	 * grants the ownership, instead of inferring it later from a state that has moved on.
+	 */
+	public void onCommit(java.util.function.Consumer<Commit> listener) {
+		onCommit = java.util.Objects.requireNonNull(listener, "listener");
 	}
 
 	private static final class Attempt {
