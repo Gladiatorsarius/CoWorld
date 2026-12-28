@@ -153,6 +153,25 @@ public final class ResidentChunkGeneralInstall {
 			CoWorldLog.info("[install] entities refused chunk={} reason={}", position.x() + "," + position.z(), failure);
 			return Outcome.REFUSED_ENTITIES;
 		}
+		try {
+			// Everything the install owns except light is compared here, at the one tail where the chunk is exactly
+			// the snapshot's. A later tail cannot: the chunk ticks in between, a restored scheduled tick or a random
+			// tick may legitimately change a block and its heightmap, and the verdict would then blame the install
+			// for the chunk's own next tick. Light is the exception, because the engine publishes it later.
+			byte[] settled = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(),
+				level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
+					entity -> entity.chunkPosition().equals(position)), partitions);
+			byte[] expectedSettled = withEntities(
+				withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), settled, limits);
+			if (!Arrays.equals(withoutLight(settled, limits), withoutLight(expectedSettled, limits))) {
+				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
+					position.x() + "," + position.z(), differingFields(settled, expectedSettled, limits),
+					subTickCountOf(expectedSettled, limits), subTickCountOf(settled, limits));
+				return Outcome.REFUSED_VERIFICATION;
+			}
+		} catch (RuntimeException failure) {
+			return Outcome.FAILED;
+		}
 		// The light the install queued is published by the engine on its own worker thread, so nothing here can
 		// recapture it yet: the caller verifies at a later paused tail.
 		return Outcome.PENDING_VERIFICATION;
@@ -181,8 +200,16 @@ public final class ResidentChunkGeneralInstall {
 			throw new IllegalStateException("not the resident destination chunk at its paused verify boundary");
 		}
 		var lightRows = root.getCompound("extra").orElseThrow().getList("light").orElseThrow();
-		if (!ResidentChunkLightBoundary.layersPublished(level, position, lightRows)) {
+		var publication = ResidentChunkLightBoundary.publication(level, position, lightRows);
+		if (publication == ResidentChunkLightBoundary.Publication.QUEUED) {
+			// The engine has not published the light this install queued yet. That is a wait, not a verdict.
 			return Outcome.PENDING_VERIFICATION;
+		}
+		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
+			// The published light is not the snapshot's and no later tail will change that by waiting.
+			CoWorldLog.info("[install] light refused chunk={} reason={}", position.x() + "," + position.z(),
+				publication);
+			return Outcome.REFUSED_LIGHT;
 		}
 		try {
 			ResidentChunkLightBoundary.restoreFlagAtPausedTickTail(level, target, batch);
@@ -192,15 +219,18 @@ public final class ResidentChunkGeneralInstall {
 			return Outcome.REFUSED_LIGHT;
 		}
 		try {
-			// The sub-tick counter belongs to the level, not the chunk: the restore raises it to the larger of the
-			// destination's and the snapshot's, so the snapshot's own value is only the expectation when it won.
+			// Only the light is still unsettled here. Blocks, metadata, scheduled queues, heightmaps and entities
+			// were compared at the install tail, where the chunk was exactly the snapshot's; a tail later they may
+			// have moved on because the chunk ticked, so comparing them again would refuse a correct install. The
+			// light is compared over the sections the snapshot carries, through the same boundary the flag restore
+			// uses: a section the snapshot has no row for is light the destination computed over the snapshot's own
+			// terrain, not a copy of anything the snapshot owns.
+			var published = ResidentChunkLightBoundary.publication(level, position, lightRows);
+			if (published == ResidentChunkLightBoundary.Publication.PUBLISHED) return Outcome.INSTALLED;
+			if (published == ResidentChunkLightBoundary.Publication.QUEUED) return Outcome.PENDING_VERIFICATION;
 			byte[] expected = withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits);
 			byte[] after = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), entities,
 				partitions);
-			// The entity rows were compared with the snapshot's at the install tick, where they were the snapshot's;
-			// here they have had a tick to age, so the comparison takes them as proven and holds everything else.
-			expected = withEntities(expected, after, limits);
-			if (Arrays.equals(after, expected)) return Outcome.INSTALLED;
 			// The bytes differ and the caller has to drop the chunk, so say which part of the snapshot the recapture
 			// disagrees with: without it a refusal is one opaque answer.
 			CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
@@ -210,6 +240,15 @@ public final class ResidentChunkGeneralInstall {
 		} catch (RuntimeException failure) {
 			return Outcome.FAILED;
 		}
+	}
+
+	/** The same canonical chunk without its light rows, for a comparison that leaves the light to a later tail. */
+	static byte[] withoutLight(byte[] canonical, CanonicalReader.Limits limits) {
+		var root = CanonicalReader.decodeRoot(canonical, limits);
+		root.getCompound("extra").orElseThrow().remove("light");
+		var writer = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(root, writer);
+		return writer.end().toByteArray();
 	}
 
 	/** The snapshot's bytes with the level's sub-tick counter set to what the destination now holds. */
