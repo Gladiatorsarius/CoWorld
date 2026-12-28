@@ -19,7 +19,45 @@ public final class GroupRelay {
 	/** Frame tag for one group's install answer, on its way back from the child. */
 	public static final byte GROUP_INSTALLED = 0x46;
 
+
 	private GroupRelay() {
+	}
+
+	/** The frame that carries one install answer. */
+	public static byte[] installedFrame(GroupPackets.GroupInstalled answer) {
+		if (answer == null) throw new IllegalArgumentException("no answer to frame");
+		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.buffer());
+		try {
+			GroupPackets.GroupInstalled.CODEC.encode(body, answer);
+			int length = body.readableBytes();
+			if (length >= SubServerLink.MAX_FRAME_BYTES) throw new IllegalArgumentException("answer too large");
+			byte[] frame = new byte[length + 1];
+			frame[0] = GROUP_INSTALLED;
+			body.getBytes(body.readerIndex(), frame, 1, length);
+			return frame;
+		} finally {
+			body.release();
+		}
+	}
+
+	/** Whether this frame is an install answer. */
+	public static boolean isInstalledFrame(byte[] frame) {
+		return frame != null && frame.length >= 2 && frame[0] == GROUP_INSTALLED;
+	}
+
+	/** The install answer one frame carries. Another kind of frame, a truncated one or trailing bytes is refused. */
+	public static GroupPackets.GroupInstalled installedPayload(byte[] frame) {
+		if (!isInstalledFrame(frame)) {
+			throw new IllegalArgumentException("not an install answer frame");
+		}
+		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.wrappedBuffer(frame, 1, frame.length - 1));
+		try {
+			GroupPackets.GroupInstalled answer = GroupPackets.GroupInstalled.CODEC.decode(body);
+			if (body.isReadable()) throw new IllegalArgumentException("trailing bytes after an install answer");
+			return answer;
+		} finally {
+			body.release();
+		}
 	}
 
 	/** The frame that carries this group. */
