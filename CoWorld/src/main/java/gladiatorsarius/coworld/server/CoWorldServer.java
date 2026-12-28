@@ -104,6 +104,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ClaimRounds claimRounds;
 	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
 	private static PlayerBorderCoordinator playerBorders;
+	/** The crossings the coordinator decided and this server has not handed on yet. */
+	private static gladiatorsarius.coworld.server.playerborder.PlayerBorderCrossingFeed playerCrossings;
+	/** What a handed-on crossing does: freeze for the child it enters, lift for the server it comes home to. */
+	private static gladiatorsarius.coworld.server.playerborder.PlayerBorderFreezes playerFreezes;
 	/** What each accepted session declared it already holds, and the answer its next capture gets. */
 	private static RejoinHashExchange rejoinHashes;
 	private static ClaimEligibility claimEligibility;
@@ -167,6 +171,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			playerBorders = ownership == null ? null : new PlayerBorderCoordinator(ownership.ledger(),
 				dimension -> knownDimension(server, dimension), config.playerHandoverPredictionTicks());
 			rejoinHashes = ownership == null ? null : new RejoinHashExchange();
+			playerCrossings = ownership == null ? null
+				: new gladiatorsarius.coworld.server.playerborder.PlayerBorderCrossingFeed();
+			playerFreezes = ownership == null ? null
+				: new gladiatorsarius.coworld.server.playerborder.PlayerBorderFreezes(PlayerFreeze.server(),
+					playerBorders::crossing,
+					new gladiatorsarius.coworld.server.playerborder.ServerPlayerStateTransfer(
+						playerId -> java.util.Optional.ofNullable(server.getPlayerList().getPlayer(playerId)),
+						server::getTickCount));
 			claimRounds = ownership == null || borders == null ? null
 				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
 			claimEligibility = claimRounds == null ? null
@@ -239,6 +251,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			inputPath = null;
 			pendingDrops = null;
 			playerBorders = null;
+			playerCrossings = null;
+			playerFreezes = null;
 			rejoinHashes = null;
 			forwardPlayerInput = false;
 			playerPositions = null;
@@ -429,6 +443,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				player.level().dimension().identifier(), player.getX(), player.getZ()));
 		}
 		view.tick(tick, standing);
+		var crossings = playerCrossings;
+		var freezes = playerFreezes;
+		var spine = ownership;
+		if (crossings == null || freezes == null || spine == null) return;
+		// Nothing to hand on while freezing is off, so the whole loop costs one boolean read in that case.
+		if (!PlayerFreeze.server().enabled()) return;
+		var ids = new java.util.ArrayList<java.util.UUID>(standing.size());
+		for (var state : standing) ids.add(state.playerId());
+		crossings.tick(ids,
+			gladiatorsarius.coworld.server.playerborder.PlayerBorderCrossingFeed.crossingsOf(view),
+			gladiatorsarius.coworld.server.playerborder.PlayerBorderMoves.unitsOf(spine.ledger()), freezes);
 	}
 
 	/**
