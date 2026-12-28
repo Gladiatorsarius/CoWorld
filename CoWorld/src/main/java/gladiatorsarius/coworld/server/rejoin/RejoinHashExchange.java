@@ -99,8 +99,12 @@ public final class RejoinHashExchange {
 	 * it is today and nothing is said about it.
 	 *
 	 * @param captureDigest the format-1 digest of the capture about to be sent, exactly {@link RejoinPackets#HASH_BYTES}
+	 * @param authoritative whether this server is the chunk's authoritative holder. A chunk a sub-server owns is not:
+	 * 	its declared hash is consumed and answered {@code REPLACEMENT} without being compared, so a client never keeps
+	 * 	a copy on the strength of a digest that may lag behind that owner
 	 */
-	public Optional<Decision> settle(UUID session, Identifier dimension, ChunkPos position, byte[] captureDigest) {
+	public Optional<Decision> settle(UUID session, Identifier dimension, ChunkPos position, byte[] captureDigest,
+			boolean authoritative) {
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(position, "position");
 		if (captureDigest == null || captureDigest.length != RejoinPackets.HASH_BYTES) {
@@ -110,6 +114,7 @@ public final class RejoinHashExchange {
 		if (held == null) return Optional.empty();
 		byte[] declaredDigest = held.remove(new Key(dimension, position.x(), position.z()));
 		if (declaredDigest == null) return Optional.empty();
+		if (!authoritative) return Optional.of(Decision.REPLACEMENT);
 		return Optional.of(Arrays.equals(declaredDigest, captureDigest) ? Decision.REUSE : Decision.REPLACEMENT);
 	}
 

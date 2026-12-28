@@ -168,6 +168,18 @@ class RejoinPacketsTest {
 	}
 
 	@Test
+	void anAnswerMessageCountsTheBytesItCarries() {
+		var answers = new ChunkAnswers(SESSION, OVERWORLD,
+			List.of(new Answer(0, 0, Decision.REUSE), new Answer(300000, -300000, Decision.REPLACEMENT)));
+
+		long accounted = RejoinPackets.accountedBytes(answers);
+		FriendlyByteBuf buf = Wire.buffer();
+		ChunkAnswers.CODEC.encode(buf, answers);
+
+		assertEquals(buf.readableBytes(), accounted, "the count is the encoder's own field layout");
+	}
+
+	@Test
 	void rejectsAnEmptyAnswerMessage() {
 		Check.rejects(() -> new ChunkAnswers(SESSION, OVERWORLD, List.of()));
 	}

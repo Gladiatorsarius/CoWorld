@@ -194,6 +194,32 @@ public final class RejoinPackets {
 		}
 	}
 
+	/**
+	 * The bytes one answer message carries, counted from what was decoded rather than from a size any peer declared, so
+	 * the real server charges a session's transfer budget for the message it actually sends.
+	 */
+	public static long accountedBytes(ChunkAnswers value) {
+		Objects.requireNonNull(value, "answers");
+		long bytes = 16L + utf8(value.dimension().toString()) + varInt(value.answers().size());
+		for (Answer answer : value.answers()) {
+			bytes += varInt(answer.x()) + varInt(answer.z()) + 1L;
+		}
+		return bytes;
+	}
+
+	private static long utf8(String value) {
+		return 1L + value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+	}
+
+	private static long varInt(int value) {
+		long bytes = 1;
+		while ((value & -128) != 0) {
+			value >>>= 7;
+			bytes++;
+		}
+		return bytes;
+	}
+
 	private static Identifier parseDimension(String value) {
 		Identifier dimension = Identifier.tryParse(value);
 		if (dimension == null) throw new IllegalArgumentException("invalid rejoin dimension");
