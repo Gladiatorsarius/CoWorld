@@ -75,6 +75,7 @@ import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 
 import java.util.List;
@@ -207,6 +208,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			// Nothing outlives this server's freeze: a player frozen at shutdown is a player whose file was never
+			// written as the server last had them.
+			PlayerFreeze.server().reclaim(PlayerFreeze.Reason.RECLAIMED);
 			BandChangeTrigger.clear();
 			ServerChunkMarks.clear();
 			var snapshots = chunkSnapshots;
@@ -245,6 +249,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			HANDSHAKES.put(listener.player, handler);
 		});
 		ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
+			// A player who leaves while frozen must not stay frozen: nobody is left to lift it, and the next join would
+			// find a player this server had stopped publishing.
+			PlayerFreeze.server().unfreeze(listener.player.getUUID(), PlayerFreeze.Reason.DISCONNECTED);
 			var drops = pendingDrops;
 			if (drops != null) drops.forgetPlayer(listener.player.getUUID());
 			var bordersView = playerBorders;

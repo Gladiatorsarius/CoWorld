@@ -44,7 +44,15 @@ public final class PlayerFreeze {
 	private record Frozen(UUID sessionId, long ticketId) {
 	}
 
+	/** The server's one freeze table, shared by the tick guard and whatever decides to freeze or lift. */
+	private static final PlayerFreeze SERVER = new PlayerFreeze();
+
 	private final Map<UUID, Frozen> frozen = new HashMap<>();
+
+	/** The table this server freezes players in: the tick guard reads the same one the handover writes. */
+	public static PlayerFreeze server() {
+		return SERVER;
+	}
 
 	/**
 	 * Stop publishing this player.

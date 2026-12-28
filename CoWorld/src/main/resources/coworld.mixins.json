@@ -12,7 +12,8 @@
 		"ServerKeepAliveMixin",
 		"ServerLevelEntityCallbacksMixin",
 		"ServerLevelTickSourcesMixin",
-		"ServerPlayerInputMixin"
+		"ServerPlayerInputMixin",
+		"ServerPlayerFreezeMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

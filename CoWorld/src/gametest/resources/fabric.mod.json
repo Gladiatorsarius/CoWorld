@@ -23,7 +23,8 @@
 			"gladiatorsarius.coworld.gametest.WorldBootstrapGameTest",
 			"gladiatorsarius.coworld.gametest.HeldChunkCaptureGameTest",
 			"gladiatorsarius.coworld.gametest.PlayerStateInstallGameTest",
-			"gladiatorsarius.coworld.gametest.ChildSidePlayerGameTest"
+			"gladiatorsarius.coworld.gametest.ChildSidePlayerGameTest",
+			"gladiatorsarius.coworld.gametest.PlayerFreezeGameTest"
 		],
 		"fabric-client-gametest": [
 			"gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
