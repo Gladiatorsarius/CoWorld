@@ -21,6 +21,8 @@
 			"gladiatorsarius.coworld.gametest.SnapshotSectionsGameTest",
 			"gladiatorsarius.coworld.gametest.LevelBlockEditGameTest",
 			"gladiatorsarius.coworld.gametest.MixinAppliedGameTest",
+			"gladiatorsarius.coworld.gametest.ServerSeedCaptureGameTest",
+			"gladiatorsarius.coworld.gametest.ServerConfigFileGameTest",
 			"gladiatorsarius.coworld.gametest.WorldBootstrapGameTest"
 		],
 		"fabric-client-gametest": [
