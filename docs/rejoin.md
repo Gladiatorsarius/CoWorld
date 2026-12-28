@@ -37,7 +37,7 @@ Compute SHA-256 over the uncompressed bytes of one canonical compound value defi
 
 The root has these fields, including empty collections:
 
-- `hash_format`: Int value 1.
+- `hash_format`: Int value 2. The family name above stays `format 1`, the way the schema id stays `coworld-v1`: this value moves when the canonical bytes or their interpretation change, and it moved when an entity group's members stopped travelling inside a chunk's entity list.
 - `dimension`: String containing the full namespaced dimension identifier.
 - `chunk_x`, `chunk_z`: Int chunk coordinates.
 - `blocks`: List of compounds `{x: Int, y: Int, z: Int, state: String, properties: Compound}` for every block position within the dimension's build height. X/Z are local 0 through 15; Y is absolute. Include air, use full namespaced block identifiers, and represent property values as strings. Sort by `(y, z, x)`. Do not hash palette indexes or runtime registry numbers.

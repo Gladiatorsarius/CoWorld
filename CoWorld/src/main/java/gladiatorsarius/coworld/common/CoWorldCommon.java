@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.hash.NativeTailCapture;
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.common.protocol.RedstonePackets;
@@ -54,6 +55,8 @@ public class CoWorldCommon implements ModInitializer {
 			RedstonePackets.Band.CODEC, RedstonePackets.BAND_SUMMARY_LIMIT);
 		PayloadTypeRegistry.serverboundPlay().registerLarge(RedstonePackets.Band.TYPE,
 			RedstonePackets.Band.CODEC, RedstonePackets.BAND_SUMMARY_LIMIT);
+		PayloadTypeRegistry.clientboundPlay().registerLarge(GroupPackets.EntityGroupState.TYPE,
+			GroupPackets.EntityGroupState.CODEC, GroupPackets.GROUP_PAYLOAD_LIMIT);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Offer.TYPE, HandoverPackets.Offer.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Stop.TYPE, HandoverPackets.Stop.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.FinalMarker.TYPE,

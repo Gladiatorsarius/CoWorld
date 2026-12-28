@@ -28,7 +28,7 @@ Capture and restore both happen at that boundary only. Nothing in this document 
 | Field | Value | Source |
 |---|---|---|
 | `schemaId` | `coworld-v1` | `ProtocolVersion.V1_SCHEMA_ID` |
-| `schemaVersion` | `1` | `ProtocolVersion.V1_SCHEMA_VERSION` |
+| `schemaVersion` | `2` | `ProtocolVersion.V1_SCHEMA_VERSION` |
 
 Consequences:
 
@@ -427,7 +427,7 @@ Top-level fields:
 | Field | Type | Rule |
 |---|---|---|
 | `schema_id` | String | Must equal `coworld-v1`. |
-| `schema_version` | Int | Must equal `1`; any mapping change bumps it. |
+| `schema_version` | Int | Must equal `2`; any mapping change bumps it. |
 | `entries` | List | Sorted by `kind`, then `target`. |
 
 Each entry:
