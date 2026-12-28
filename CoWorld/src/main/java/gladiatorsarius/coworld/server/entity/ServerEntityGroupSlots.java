@@ -40,38 +40,52 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	@Override
 	public EntityGroupInstall.Undo install(List<Member> members) {
 		Objects.requireNonNull(members, "members");
-		var loaded = new LinkedHashMap<UUID, EntityRestoreCore.Loaded>();
 		var created = new ArrayList<Entity>();
-		var vehicles = new HashMap<UUID, UUID>();
-		for (Member member : members) {
-			var data = EntityStateBytes.decode(member.data(), limits);
-			var type = Identifier.tryParse(data.getStringOr("id", ""));
-			if (type == null) throw new IllegalStateException("member has no entity type: " + member.uuid());
-			var entity = EntityRestoreCore.create(level, member.uuid(), type, EntityRestoreCore.withoutPassengers(data))
-				.orElseThrow(() -> new IllegalStateException("member could not be created: " + member.uuid()));
-			created.add(entity);
-			var passengers = EntityRestoreCore.passengersOf(data);
-			loaded.put(member.uuid(), new EntityRestoreCore.Loaded(entity, null, passengers));
-			for (UUID passenger : passengers) vehicles.put(passenger, member.uuid());
-		}
-		var attached = new LinkedHashMap<UUID, EntityRestoreCore.Loaded>();
-		for (var entry : loaded.entrySet()) {
-			attached.put(entry.getKey(), new EntityRestoreCore.Loaded(entry.getValue().entity(),
-				vehicles.get(entry.getKey()), entry.getValue().passengers()));
-		}
+		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
 		try {
-			EntityRestoreCore.addVehiclesFirst(level, attached);
-		} catch (RuntimeException failure) {
-			for (Entity entity : created) {
-				if (!entity.isRemoved()) entity.discard();
+			for (Member member : members) {
+				var data = EntityStateBytes.decode(member.data(), limits);
+				var type = Identifier.tryParse(data.getStringOr("id", ""));
+				if (type == null) throw new IllegalStateException("member has no entity type: " + member.uuid());
+				var entity = EntityRestoreCore.create(level, member.uuid(), type,
+					EntityRestoreCore.withoutPassengers(data))
+					.orElseThrow(() -> new IllegalStateException("member could not be created: " + member.uuid()));
+				created.add(entity);
+				for (UUID passenger : EntityRestoreCore.passengersOf(data)) vehicles.put(passenger, member.uuid());
 			}
+			// Every member enters the level first: an entity can only ride a vehicle the level already holds, and a
+			// passenger attached before it is added does not stay attached.
+			var plain = new LinkedHashMap<UUID, EntityRestoreCore.Loaded>();
+			for (Entity entity : created) {
+				plain.put(entity.getUUID(), new EntityRestoreCore.Loaded(entity, null, List.of()));
+			}
+			EntityRestoreCore.addVehiclesFirst(level, plain);
+			// Then the links, in the payload's order, which already puts every vehicle before its passengers.
+			for (Member member : members) {
+				var vehicleId = vehicles.get(member.uuid());
+				if (vehicleId == null) continue;
+				var passenger = level.getEntity(member.uuid());
+				var vehicle = level.getEntity(vehicleId);
+				if (passenger == null || vehicle == null) {
+					throw new IllegalStateException("member or vehicle missing after the add: " + member.uuid());
+				}
+				if (!passenger.startRiding(vehicle)) {
+					throw new IllegalStateException("passenger refused its vehicle: " + member.uuid());
+				}
+			}
+		} catch (RuntimeException failure) {
+			discard(created);
 			throw failure;
 		}
-		return () -> {
-			for (Entity entity : created) {
-				if (!entity.isRemoved()) entity.discard();
-			}
-		};
+		return () -> discard(created);
+	}
+
+	/** Takes the created entities out again, passengers first, because a vehicle with a passenger does not leave. */
+	private static void discard(List<Entity> created) {
+		for (int index = created.size() - 1; index >= 0; index--) {
+			var entity = created.get(index);
+			if (!entity.isRemoved()) entity.discard();
+		}
 	}
 
 	@Override
