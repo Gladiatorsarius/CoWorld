@@ -157,9 +157,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				server.getServerDirectory());
 			if (!missingRoots.isEmpty()) {
 				// The manifest is built from these four roots and a missing one fails it closed, so no client is
-				// admitted and nothing is ever offloaded. Name every missing root once, at start.
+				// admitted and nothing is ever offloaded. Name every missing root once, at start. A server that has
+				// been started once has mods/, libraries/ and versions/ already, because the server jar unpacks the
+				// last two before it stops at the EULA, and config/ is written by this mod own config load above;
+				// a directory with none of them has never run a server yet.
 				CoWorldLog.warn("[ownership] no client can be admitted reason=missing selected roots {}; offloading stays"
-					+ " off until they exist", missingRoots);
+					+ " off until they exist. A directory that has never run this server has none of them yet: start it"
+					+ " once so the server jar unpacks libraries/ and versions/", missingRoots);
 			}
 			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
 			handBacks = ownership == null ? null : new OwnershipReclaimer(config.disconnectGraceTicks());
@@ -455,7 +459,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			});
 		}
 		var facts = new LiveClaimFacts(standing, sessions, sync == null ? SessionReadiness.NONE : sync,
-			claimRadiusChunks);
+			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks));
 		lastClaimFacts = facts;
 		var eligibility = claimEligibility;
 		var coordinator = handovers;

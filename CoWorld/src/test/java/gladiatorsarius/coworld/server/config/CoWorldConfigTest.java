@@ -53,6 +53,18 @@ class CoWorldConfigTest {
 		return settings().filter(setting -> setting.defaultValue() > 0);
 	}
 
+	@Test
+	void createsItsConfigDirectorySoTheModOwnsTheConfigRoot() throws Exception {
+		// The execution roots are checked at server start, and config/ is one of them. This load runs first, so a
+		// fresh server has config/ before anything asks whether it exists.
+		var missing = configDirectory.resolve("config");
+
+		CoWorldConfig.load(missing);
+
+		assertTrue(Files.isDirectory(missing), "the mod creates config/ rather than expecting the operator to");
+		assertTrue(Files.isRegularFile(missing.resolve("coworld-server.properties")));
+	}
+
 	@ParameterizedTest
 	@MethodSource("settings")
 	void writesDocumentedDefaultsOnFirstLoad(Setting setting) throws Exception {
