@@ -352,6 +352,16 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	 *
 	 * @return true when the snapshot was queued
 	 */
+	/**
+	 * Charge one relayed message to the session's transfer budget. A relay is bulk data the session did not ask for
+	 * in a sync file, so it pays the same bucket as that session's sync traffic; a session with no live attempt has no
+	 * budget to charge and is refused rather than sent to for free.
+	 */
+	public boolean chargeRelay(ServerPlayer player, int bytes) {
+		var session = sessions.get(player);
+		return session != null && session.bucket.tryTake(bytes);
+	}
+
 	public boolean sendSnapshot(ServerPlayer player, SnapshotPackets.Snapshot snapshot) {
 		SnapshotSession session = snapshotSessions.get(player);
 		if (session == null) {
