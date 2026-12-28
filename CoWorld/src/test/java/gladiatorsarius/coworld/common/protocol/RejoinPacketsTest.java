@@ -31,11 +31,47 @@ class RejoinPacketsTest {
 		assertEquals(SESSION, decoded.sessionId());
 		assertEquals(OVERWORLD, decoded.dimension());
 		assertEquals(entries.size(), decoded.entries().size());
+		// The expectations are built here, not read back through the accessor that produced them: a digest accessor
+		// that returned null would otherwise compare equal to itself and survive.
+		int[] seeds = {1, 2, 3};
+		int[] xs = {0, -3, Integer.MIN_VALUE};
+		int[] zs = {0, 12, Integer.MAX_VALUE};
 		for (int index = 0; index < entries.size(); index++) {
-			assertEquals(entries.get(index).x(), decoded.entries().get(index).x());
-			assertEquals(entries.get(index).z(), decoded.entries().get(index).z());
-			assertArrayEquals(entries.get(index).digest(), decoded.entries().get(index).digest());
+			assertEquals(xs[index], decoded.entries().get(index).x());
+			assertEquals(zs[index], decoded.entries().get(index).z());
+			assertArrayEquals(digestOf(seeds[index]), decoded.entries().get(index).digest());
 		}
+	}
+
+	@Test
+	void anEntryReturnsTheHashItWasGivenAndKeepsItsOwnCopy() {
+		byte[] given = digestOf(7);
+		var entry = new Entry(1, -2, given);
+
+		assertArrayEquals(digestOf(7), entry.digest());
+
+		given[0] = (byte) 99;
+		assertArrayEquals(digestOf(7), entry.digest(), "the constructor keeps its own copy");
+
+		byte[] returned = entry.digest();
+		returned[1] = (byte) 98;
+		assertArrayEquals(digestOf(7), entry.digest(), "the accessor hands out a copy");
+	}
+
+	@Test
+	void aMessageReturnsItsEntriesInOrder() {
+		var value = new ChunkHashes(SESSION, OVERWORLD,
+			List.of(new Entry(4, 5, digestOf(1)), new Entry(-6, -7, digestOf(2))));
+
+		List<Entry> held = value.entries();
+
+		assertEquals(2, held.size());
+		assertEquals(4, held.get(0).x());
+		assertEquals(5, held.get(0).z());
+		assertArrayEquals(digestOf(1), held.get(0).digest());
+		assertEquals(-6, held.get(1).x());
+		assertEquals(-7, held.get(1).z());
+		assertArrayEquals(digestOf(2), held.get(1).digest());
 	}
 
 	@Test
@@ -162,8 +198,13 @@ class RejoinPacketsTest {
 	}
 
 	private static Entry entry(int x, int z, int seed) {
+		return new Entry(x, z, digestOf(seed));
+	}
+
+	/** The digest an entry with this seed carries, built without going through any accessor. */
+	private static byte[] digestOf(int seed) {
 		byte[] digest = new byte[RejoinPackets.HASH_BYTES];
 		for (int index = 0; index < digest.length; index++) digest[index] = (byte) (seed + index);
-		return new Entry(x, z, digest);
+		return digest;
 	}
 }
