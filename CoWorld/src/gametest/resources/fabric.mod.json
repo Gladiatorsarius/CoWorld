@@ -28,7 +28,8 @@
       "gladiatorsarius.coworld.gametest.ServerSeedCaptureGameTest",
       "gladiatorsarius.coworld.gametest.ServerConfigFileGameTest",
       "gladiatorsarius.coworld.gametest.ServerRuntimeGameTest",
-      "gladiatorsarius.coworld.gametest.CoreModelGameTest"
+      "gladiatorsarius.coworld.gametest.CoreModelGameTest",
+      "gladiatorsarius.coworld.gametest.ChangeRecordInstallGameTest"
     ],
     "fabric-client-gametest": [
       "gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
