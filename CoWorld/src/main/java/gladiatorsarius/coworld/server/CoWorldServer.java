@@ -85,6 +85,7 @@ import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
 import gladiatorsarius.coworld.server.handover.HandBackEligibility;
 import gladiatorsarius.coworld.server.handover.HandBackMemberInstall;
 import gladiatorsarius.coworld.server.handover.HandBackRequests;
+import gladiatorsarius.coworld.server.handover.CrossingHandBacks;
 import gladiatorsarius.coworld.server.handover.SessionHandBack;
 import gladiatorsarius.coworld.server.handover.LocalDestination;
 
@@ -469,12 +470,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var sessionId = sessions.session(crossing.playerId());
 		if (sessionId == null) return;
 		var session = new OwnershipLedger.SubServer(sessionId);
-		for (var move : crossing.moves()) {
-			if (move.direction() != PlayerBorderMoves.Direction.LEAVING) continue;
-			var started = coordinator.begin(move.unit(), session, OwnershipLedger.RealServer.INSTANCE, tick);
-			CoWorldLog.debug("[handover] crossing hand-back player={} crossing={} chunks={} attempt={}", crossing.playerId(),
-				crossing.id(), move.unit().chunks().size(), started.map(OwnershipLedger.Offer::id).orElse(-1L));
-		}
+		var started = CrossingHandBacks.start(coordinator, session, crossing, tick);
+		CoWorldLog.debug("[handover] crossing hand-back player={} crossing={} attempts={} entered={}",
+			crossing.playerId(), crossing.id(), started.begun(), started.entered());
 	}
 
 	/**
