@@ -38,7 +38,7 @@ class HelloTest {
 
 	@Test
 	void rejectsUnsupportedProtocolVersion() {
-		Check.rejects(() -> new Hello("2.1.0", 2, false, 0, 0, "coworld-v1", 1, null));
+		Check.rejects(() -> new Hello("2.1.0", 3, false, 0, 0, "coworld-v1", 1, null));
 	}
 
 	@Test
@@ -190,7 +190,7 @@ class HelloTest {
 
 	@Test
 	void decodeFallsBackOnUnsupportedProtocol() {
-		assertFalse(Wire.decode(Wire.hello("2.1.0", 2, false, 0, 0)).valid());
+		assertFalse(Wire.decode(Wire.hello("2.1.0", 3, false, 0, 0)).valid());
 	}
 
 	@Test

@@ -13,6 +13,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerStatePacketsTest {
+	@Test
+	void aTransferNamesItsOwnPayloadType() {
+		// The type accessor is what the wire registration keys on: a transfer whose type() returned null would
+		// encode under no id at all, and nothing else in this test exercises that accessor.
+		var value = transfer(savedData(), cursor());
+
+		assertEquals(Transfer.TYPE, value.type());
+		assertEquals(Transfer.ID, value.type().id());
+	}
+
 	private static final UUID PLAYER = new UUID(0, 11);
 	private static final UUID SESSION = new UUID(0, 12);
 	private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
