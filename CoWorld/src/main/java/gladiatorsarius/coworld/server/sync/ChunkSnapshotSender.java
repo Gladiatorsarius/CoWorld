@@ -1,0 +1,111 @@
+package gladiatorsarius.coworld.server.sync;
+
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * One session's next chunk snapshot: the ordering the docs require, the boundary the snapshot must name, and the packet
+ * that carries it.
+ *
+ * <p>{@code docs/sync.md} fixes the order - ownership chunks, then view chunks, then background chunks, each by the
+ * nearest-ring/movement-facing tuple - and {@link BackgroundSyncQueue} already implements it. This class drives that
+ * queue for one session at a time and turns the chunk it selects into a {@link SnapshotPackets.Snapshot}: the completed
+ * tick and version the real server holds the chunk at, the owner generation the snapshot names, and the canonical
+ * bytes.
+ *
+ * <p>Everything it cannot establish it refuses rather than sends. A chunk whose boundary the caller cannot state, or
+ * whose capture produces nothing, is finished without a packet and comes back on the next replan if it is still
+ * needed; it is never sent with a guessed tick, version or generation. One snapshot is in flight per session, so a
+ * replan cannot reorder or restart a send that is already under way.
+ *
+ * <p>The capture and the boundary are the caller's: this class does not read a chunk, prove that a capture is the real
+ * server's authoritative state, or decide that a session may receive a chunk. The caller sends the packet and owns the
+ * failure handling.
+ */
+public final class ChunkSnapshotSender {
+	/** The completed boundary a snapshot names: the tick and version the chunk is at, and its owner generation. */
+	public record Boundary(long completedTick, long version, long generation) {
+		public Boundary {
+			if (completedTick < 0 || version < 0 || generation < 0) {
+				throw new IllegalArgumentException("negative snapshot boundary");
+			}
+		}
+	}
+
+	/** The real server's own boundary for a chunk, or empty when it cannot state one. */
+	public interface Boundaries {
+		Optional<Boundary> boundaryOf(ChunkHashComparer.ChunkKey chunk);
+	}
+
+	/** The canonical snapshot bytes for a chunk at a boundary, or empty when it cannot capture them. */
+	public interface Captures {
+		Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, Boundary boundary);
+	}
+
+	private final Boundaries boundaries;
+	private final Captures captures;
+	private final Map<UUID, BackgroundSyncQueue> queues = new HashMap<>();
+
+	public ChunkSnapshotSender(Boundaries boundaries, Captures captures) {
+		this.boundaries = Objects.requireNonNull(boundaries, "boundaries");
+		this.captures = Objects.requireNonNull(captures, "captures");
+	}
+
+	/**
+	 * Plan this session's pending chunks and produce the next snapshot, if one is ready.
+	 *
+	 * <p>The caller supplies the same ordering inputs the docs name: the two authoritative player samples, the
+	 * session's ownership and view chunks in the current dimension, and the stored background chunks per dimension.
+	 */
+	public Optional<SnapshotPackets.Snapshot> next(UUID sessionId, BackgroundSyncQueue.PlayerSample previous,
+			BackgroundSyncQueue.PlayerSample current, Collection<ChunkPos> ownership, Collection<ChunkPos> view,
+			Map<Identifier, ? extends Collection<ChunkPos>> background) {
+		Objects.requireNonNull(sessionId, "session");
+		Objects.requireNonNull(current, "current sample");
+		Objects.requireNonNull(ownership, "ownership chunks");
+		Objects.requireNonNull(view, "view chunks");
+		Objects.requireNonNull(background, "background chunks");
+		BackgroundSyncQueue queue = queues.computeIfAbsent(sessionId, key -> new BackgroundSyncQueue());
+		// Plan only when nothing is pending: a replan replaces the pending order, so replanning on every call would
+		// send the first chunk again and never reach the rest of the plan.
+		Optional<BackgroundSyncQueue.Chunk> next = queue.beginNext();
+		if (next.isEmpty()) {
+			queue.replan(previous, current, ownership, view, background);
+			next = queue.beginNext();
+		}
+		if (next.isEmpty()) return Optional.empty();
+		BackgroundSyncQueue.Chunk chunk = next.get();
+		try {
+			var key = new ChunkHashComparer.ChunkKey(chunk.dimension(), chunk.position());
+			Optional<Boundary> boundary = boundaries.boundaryOf(key);
+			if (boundary.isEmpty()) return Optional.empty();
+			Optional<byte[]> canonical = captures.capture(key, boundary.get());
+			if (canonical.isEmpty()) return Optional.empty();
+			return Optional.of(new SnapshotPackets.Snapshot(sessionId, key.dimension(), key.position().x(),
+				key.position().z(), boundary.get().completedTick(), boundary.get().version(),
+				boundary.get().generation(), canonical.get()));
+		} finally {
+			queue.finish(chunk);
+		}
+	}
+
+	/** Drop this session's queue; the caller has decided it will receive nothing more. */
+	public void retire(UUID sessionId) {
+		queues.remove(Objects.requireNonNull(sessionId, "session"));
+	}
+
+	/** How many sessions this sender is planning for. */
+	public int sessionCount() {
+		return queues.size();
+	}
+}

@@ -26,6 +26,8 @@ Refresh the pending queue when the sampled player chunk, movement vector, or req
 
 The server-side `BackgroundSyncQueue` orders pending candidates supplied by a future sync coordinator. Replanning leaves the active snapshot alone. No live sync flow calls it yet. It neither selects eligible chunks nor discovers or generates stored chunks, and it does not send snapshots or grant ownership.
 
+`ChunkSnapshotSender` drives the ordering above for one session at a time: it replans only when its pending work is exhausted, so a plan is not replaced under itself, and turns the selected chunk into a `coworld:chunk_snapshot` packet naming the completed tick, version and owner generation the real server states. A chunk whose boundary cannot be stated or whose capture produces nothing is dropped without a packet and returns on the next plan rather than being sent with a guessed boundary. The capture and the boundary are the caller's; the sender reads no chunk and proves nothing about what it sends.
+
 ## Snapshot and delta ordering
 
 Capture a complete chunk snapshot at the end of an identified tick N, with its chunk version V. Capturing that boundary and starting delta tracking are one consistent operation: every later change is queued, including changes made while the snapshot is still in transit.
