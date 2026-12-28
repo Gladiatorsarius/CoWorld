@@ -468,8 +468,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				chunk.position().z(), forwarding.decision());
 			return false;
 		}
-		forwardInput(owner.get().ownerSession(), forwarding);
-		return true;
+		// The write is only given up when the delivery actually left: a refused budget or a session with no player
+		// would otherwise consume the action and produce nothing, which is an item lost for good.
+		return forwardInput(owner.get().ownerSession(), forwarding);
 	}
 
 	/**
@@ -510,24 +511,25 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * bulk frame, so an owner that cannot afford it does not get the action this tick. A decision that forwards nothing
 	 * sends nothing.
 	 */
-	private static void forwardInput(UUID owner,
+	private static boolean forwardInput(UUID owner,
 			gladiatorsarius.coworld.server.deltasync.ServerInputForwarding.Forwarding forwarding) {
 		if (forwarding.decision() != gladiatorsarius.coworld.server.deltasync.ServerInputForwarding.Decision.FORWARDED) {
-			return;
+			return false;
 		}
 		var view = snapshotSessions;
 		var player = view == null ? null : view.player(owner);
-		if (player == null) return;
+		if (player == null) return false;
 		var delivery = gladiatorsarius.coworld.common.protocol.InputRelay.delivery(forwarding.frame().orElseThrow());
 		long bytes = InputPackets.accountedBytes(delivery);
 		var sync = CoWorldServer.sync;
 		if (sync == null || !sync.chargeRelay(player, (int) Math.min(Integer.MAX_VALUE, bytes))) {
 			CoWorldLog.debug("[deltasync] input not sent session={} bytes={} reason=budget", owner, bytes);
-			return;
+			return false;
 		}
 		ServerPlayNetworking.send(player, delivery);
 		CoWorldLog.debug("[deltasync] input forwarded session={} chunk={},{} sequence={} bytes={}", owner,
 			delivery.scope().x(), delivery.scope().z(), delivery.sequence(), bytes);
+		return true;
 	}
 
 	/**
