@@ -183,6 +183,9 @@ public final class SnapshotGeneralInstallGameTest {
 			boolean withEntity, java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
 		level.getChunk(position.x(), position.z());
 		LevelChunk chunk = level.getChunk(position.x(), position.z());
+		// The fixture captures a lit chunk: any light work an earlier case left pending is settled first, so the
+		// snapshot the case installs is a complete one and a refusal is about the field the case damaged.
+		level.getChunkSource().getLightEngine().runLightUpdates();
 		var partitions = partitions(position);
 		var carried = withEntity ? stand(level, position, ground(level, position, 6) + 1, 6) : null;
 		var entities = carried == null

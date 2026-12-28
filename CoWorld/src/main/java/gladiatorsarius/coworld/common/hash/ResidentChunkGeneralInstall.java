@@ -123,11 +123,49 @@ public final class ResidentChunkGeneralInstall {
 		try {
 			byte[] after = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), entities,
 				partitions);
-			return Arrays.equals(after, wanted) ? Outcome.INSTALLED : Outcome.REFUSED_VERIFICATION;
+			if (Arrays.equals(after, wanted)) return Outcome.INSTALLED;
+			// The bytes differ and the caller has to drop the chunk, so say which part of the snapshot the recapture
+			// disagrees with: without it a refusal is one opaque answer.
+			CoWorldLog.debug("[install] recapture differs chunk={} fields={}", position.x() + "," + position.z(),
+				differingFields(after, wanted, limits));
+			return Outcome.REFUSED_VERIFICATION;
 		} catch (RuntimeException failure) {
 			return Outcome.FAILED;
 		}
 	}
+
+	/**
+	 * The snapshot root fields whose recapture bytes disagree, for the log a refused verification leaves behind.
+	 * The fields are named rather than enumerated so the answer has the same shape whatever else the root carries.
+	 */
+	private static List<String> differingFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
+		try {
+			var recaptured = CanonicalReader.decodeRoot(after, limits);
+			var expected = CanonicalReader.decodeRoot(wanted, limits);
+			var differing = new java.util.ArrayList<String>();
+			for (String key : ROOT_FIELDS) {
+				if (!Objects.equals(recaptured.get(key), expected.get(key))) differing.add(key);
+			}
+			var recapturedExtra = recaptured.getCompound("extra").orElse(null);
+			var expectedExtra = expected.getCompound("extra").orElse(null);
+			if (recapturedExtra != null && expectedExtra != null) {
+				for (String key : EXTRA_FIELDS) {
+					if (!Objects.equals(recapturedExtra.get(key), expectedExtra.get(key))) {
+						differing.add("extra." + key);
+					}
+				}
+			}
+			return differing;
+		} catch (RuntimeException undecodable) {
+			return List.of("undecodable");
+		}
+	}
+
+	/** The root fields a verification compares, and the ones inside {@code extra} that say which state moved. */
+	private static final List<String> ROOT_FIELDS = List.of("blocks", "block_entities", "block_ticks", "fluid_ticks",
+		"entities", "sections", "redstone", "mod_data", "random", "hash_format", "dimension", "chunk_x", "chunk_z");
+	private static final List<String> EXTRA_FIELDS = List.of("light", "heightmaps", "biomes", "block_events",
+		"inhabited_time", "sub_tick_count", "light_correct");
 
 	/**
 	 * Queues the snapshot's light layers into the level's light engine, then runs the queued updates. The engine is the
@@ -143,6 +181,9 @@ public final class ResidentChunkGeneralInstall {
 			if (layer.data() == null) throw new IllegalArgumentException("snapshot light layer has no data");
 			engine.queueSectionData(layer.light(), SectionPos.of(position, layer.sectionY()), layer.data());
 		}
-		engine.runLightUpdates();
+		// The queue writes the snapshot's own light into the engine's storage, which is what the verification
+		// recaptures. Running the updates here would let the engine recompute that light from this level's
+		// neighbours instead of the source's, and it dirties their sections too, so the chunk would never verify
+		// against the snapshot it was installed from. The engine propagates the queued data on its own schedule.
 	}
 }
