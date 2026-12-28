@@ -1,0 +1,187 @@
+package gladiatorsarius.coworld.server.subserver;
+
+import gladiatorsarius.coworld.common.handover.HashRelay;
+import gladiatorsarius.coworld.common.protocol.RejoinPackets;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * The child's answer to a client's rejoin question: which of the chunks it was asked about can it still produce, and
+ * with what digest.
+ *
+ * <p>{@code docs/rejoin.md} makes the client's declared hash the reason the real server may skip a send, so a child
+ * may only answer for a chunk whose content it can reproduce exactly. That costs a load and a canonical capture per
+ * asked chunk, and both are bounded here:
+ *
+ * <ul>
+ * <li>at most {@link #MAX_HELD} chunks are in flight at once, whatever the client asks for;</li>
+ * <li>at most {@link #LOADS_PER_TICK} chunks are started per tick, so a rejoin cannot stall the child's own tick;</li>
+ * <li>a chunk is only ever loaded when the source says it already exists, so a missing chunk is never generated -
+ * it is simply left out of the answer and the real server sends it;</li>
+ * <li>a chunk that is loaded but not captured within {@link #HOLD_TIMEOUT_TICKS} is released and left out, so a
+ * chunk that cannot be captured costs a bounded hold rather than a permanent one.</li>
+ * </ul>
+ *
+ * <p>A loaded chunk must not tick or simulate while it waits: its content is what is being hashed, and a chunk that
+ * ticked would no longer match the server's. The source owns that hold and its release; this class decides when a
+ * chunk is asked for, answered for, and given up.
+ *
+ * <p>Child thread only. It loads nothing itself and sends nothing itself beyond handing the reply to the caller.
+ */
+public final class ChildChunkHashes {
+	/** The most chunks in flight at once, so one client cannot make a child hold an unbounded number of chunks. */
+	public static final int MAX_HELD = 256;
+	/** The most chunks started in one tick: a load and a capture are not free, and the child has a tick to finish. */
+	public static final int LOADS_PER_TICK = 2;
+	/** How long a loaded chunk may wait for its capture before it is released and left out of the answer. */
+	public static final int HOLD_TIMEOUT_TICKS = 400;
+
+	/** Where a chunk's content comes from, and whether it exists at all. */
+	public interface Source {
+		/** Whether this chunk already exists in the child's own world. A false answer must never be loaded. */
+		boolean exists(Identifier dimension, ChunkPos position);
+
+		/**
+		 * The canonical digest of this chunk's content, loading and holding it for this call if it has to. Empty when
+		 * the chunk cannot be captured yet, in which case it stays held for a later tick.
+		 */
+		Optional<byte[]> digest(Identifier dimension, ChunkPos position);
+
+		/** The hold on this chunk ends: it was captured, it failed, it timed out, or the session ended. */
+		void release(Identifier dimension, ChunkPos position);
+	}
+
+	/** Where one reply goes. The caller owns the link and its failure handling. */
+	public interface Sends {
+		void send(HashRelay.Reply reply);
+	}
+
+	/** One asked-for chunk and the tick it was first held at. */
+	private static final class Held {
+		private final long since;
+
+		private Held(long since) {
+			this.since = since;
+		}
+	}
+
+	/** One dimension's answer being built. */
+	private static final class Answer {
+		private final List<HashRelay.Held> chunks = new ArrayList<>();
+		private final List<ChunkPos> waiting = new ArrayList<>();
+	}
+
+	private final Source source;
+	private final Map<Identifier, Answer> answers = new LinkedHashMap<>();
+	private final Map<Identifier, Map<ChunkPos, Held>> held = new HashMap<>();
+
+	public ChildChunkHashes(Source source) {
+		this.source = Objects.requireNonNull(source, "source");
+	}
+
+	/**
+	 * Take one client question.
+	 *
+	 * @return how many chunks were accepted for answering; a chunk that does not exist, or that would push the child
+	 * 	past {@link #MAX_HELD}, is left out of the answer rather than held
+	 */
+	public int accept(HashRelay.Request request, long tick) {
+		Objects.requireNonNull(request, "request");
+		Answer answer = answers.computeIfAbsent(request.dimension(), ignored -> new Answer());
+		Map<ChunkPos, Held> holding = held.computeIfAbsent(request.dimension(), ignored -> new HashMap<>());
+		int accepted = 0;
+		for (HashRelay.Ask ask : request.chunks()) {
+			ChunkPos position = new ChunkPos(ask.x(), ask.z());
+			if (answer.waiting.contains(position) || holding.containsKey(position)) continue;
+			if (holding.size() >= MAX_HELD) {
+				CoWorldLog.debug("[rejoin] child hash refused chunk={},{} reason=held", ask.x(), ask.z());
+				continue;
+			}
+			if (!source.exists(request.dimension(), position)) continue;
+			holding.put(position, new Held(tick));
+			answer.waiting.add(position);
+			accepted++;
+		}
+		return accepted;
+	}
+
+	/**
+	 * Answer what can be answered now, and give up on what has waited too long.
+	 *
+	 * @return how many chunks were captured this tick
+	 */
+	public int tick(long tick, Sends sends) {
+		Objects.requireNonNull(sends, "sends");
+		int budget = LOADS_PER_TICK;
+		int captured = 0;
+		for (var entry : answers.entrySet()) {
+			Identifier dimension = entry.getKey();
+			Answer answer = entry.getValue();
+			Map<ChunkPos, Held> holding = held.get(dimension);
+			if (holding == null) continue;
+			var still = new ArrayList<ChunkPos>(answer.waiting.size());
+			for (ChunkPos position : answer.waiting) {
+				if (budget == 0) {
+					still.add(position);
+					continue;
+				}
+				Held state = holding.get(position);
+				if (state == null) continue;
+				if (tick - state.since >= HOLD_TIMEOUT_TICKS) {
+					// Nothing was produced in the whole hold window: give the chunk up rather than keep it loaded.
+					source.release(dimension, position);
+					holding.remove(position);
+					CoWorldLog.debug("[rejoin] child hash released chunk={},{} reason=timeout", position.x(),
+						position.z());
+					continue;
+				}
+				budget--;
+				Optional<byte[]> digest = source.digest(dimension, position);
+				if (digest.isEmpty()) {
+					still.add(position);
+					continue;
+				}
+				answer.chunks.add(new HashRelay.Held(position.x(), position.z(), digest.get()));
+				source.release(dimension, position);
+				holding.remove(position);
+				captured++;
+			}
+			answer.waiting.clear();
+			answer.waiting.addAll(still);
+			if (answer.waiting.isEmpty()) {
+				// Everything asked for is answered: one reply, and this dimension is done.
+				sends.send(new HashRelay.Reply(dimension, answer.chunks));
+				answers.remove(dimension);
+				held.remove(dimension);
+			}
+		}
+		return captured;
+	}
+
+	/** How many chunks this child is holding for an answer. */
+	public int held() {
+		int held = 0;
+		for (var perDimension : this.held.values()) held += perDimension.size();
+		return held;
+	}
+
+	/** The session ended: every hold is released and nothing more is answered. */
+	public void clear() {
+		for (var perDimension : held.entrySet()) {
+			for (ChunkPos position : perDimension.getValue().keySet()) {
+				source.release(perDimension.getKey(), position);
+			}
+		}
+		held.clear();
+		answers.clear();
+	}
+}
