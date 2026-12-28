@@ -2,6 +2,10 @@
 
 Time windows use real-server ticks and `_ticks` names. Seconds below assume 20 TPS; lag can lengthen wall-clock waits. Packet simulation tick numbers are separate from these timeout counters. Positive integer windows are required except where 0 explicitly disables a feature. MB means 1,000,000 bytes throughout these settings. Zero is not an unlimited value unless the setting explicitly says so.
 
+## Server install layout
+
+The server directory must contain all four execution roots: `mods/`, `config/`, `versions/` and `libraries/`. The server offers them as one manifest and the child is launched from the `versions/` and `libraries/` entries, so a missing root is not a warning to work around: no manifest is built, no client is admitted, and nothing is offloaded. A dedicated server installed by the Fabric installer has `libraries/` but no `versions/`, because that directory belongs to the launcher, so copy the launcher's `versions/` directory beside the server before starting it. The server names every root it is missing at start.
+
 ## Admission and ownership
 
 Server settings may be overridden in `config/coworld-server.properties`:

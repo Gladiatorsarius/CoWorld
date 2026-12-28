@@ -566,6 +566,33 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		return new SelectedRoots(executionRoots(server.getServerDirectory()), runtimeArtifact());
 	}
 
+	/**
+	 * One execution root on its own, for a caller that reads exactly one of them. The redstone rule registry and the
+	 * mod-state evidence read the mods root and nothing else, and they must not be refused because a directory they
+	 * never open is missing: a dedicated server install has no launcher-side versions directory, and gating the rule
+	 * registry on it left every claim round without a seed, so nothing was ever offloaded.
+	 */
+	public static ExecutionRoot executionRoot(MinecraftServer server, int kind) throws SyncFailure {
+		return executionRoot(server.getServerDirectory(), kind);
+	}
+
+	/** The same for a server directory, which is what a test can supply. */
+	static ExecutionRoot executionRoot(Path serverDirectory, int kind) throws SyncFailure {
+		java.util.Objects.requireNonNull(serverDirectory, "serverDirectory");
+		Path install = serverDirectory.toAbsolutePath().normalize();
+		Path base = switch (kind) {
+			case ExecutionRoot.MODS -> install.resolve("mods");
+			case ExecutionRoot.CONFIG -> install.resolve("config");
+			case ExecutionRoot.VERSIONS -> install.resolve("versions");
+			case ExecutionRoot.LIBRARIES -> install.resolve("libraries");
+			default -> throw SyncFailure.unsupported("unknown execution root kind: " + kind);
+		};
+		if (!Files.isDirectory(base)) {
+			throw SyncFailure.unsupported("selected root is missing: " + base);
+		}
+		return new ExecutionRoot(kind, base);
+	}
+
 	static List<ExecutionRoot> executionRoots(Path serverDirectory) throws SyncFailure {
 		Path install = serverDirectory.toAbsolutePath().normalize();
 		List<ExecutionRoot> roots = List.of(
@@ -579,6 +606,25 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			}
 		}
 		return roots;
+	}
+
+	/**
+	 * The selected roots this server directory does not have, by name, in the order the manifest reads them. A server
+	 * that is missing one cannot build a manifest, so no client is admitted and nothing is ever offloaded; the caller
+	 * says which ones, because the alternative is a server that looks ready and silently does nothing.
+	 */
+	public static java.util.List<String> missingRoots(Path serverDirectory) {
+		Path install = java.util.Objects.requireNonNull(serverDirectory, "serverDirectory")
+			.toAbsolutePath().normalize();
+		var missing = new java.util.ArrayList<String>();
+		for (var root : java.util.List.of(
+			java.util.Map.entry(ExecutionRoot.MODS, "mods"),
+			java.util.Map.entry(ExecutionRoot.CONFIG, "config"),
+			java.util.Map.entry(ExecutionRoot.VERSIONS, "versions"),
+			java.util.Map.entry(ExecutionRoot.LIBRARIES, "libraries"))) {
+			if (!Files.isDirectory(install.resolve(root.getValue()))) missing.add(root.getValue());
+		}
+		return java.util.List.copyOf(missing);
 	}
 
 	/**
