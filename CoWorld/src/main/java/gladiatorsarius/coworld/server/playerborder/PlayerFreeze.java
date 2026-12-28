@@ -90,6 +90,12 @@ public final class PlayerFreeze {
 		return enabled;
 	}
 
+	/** The session this player is frozen for, or empty when they are not frozen. */
+	public java.util.Optional<UUID> sessionOf(UUID playerId) {
+		Frozen current = frozen.get(Objects.requireNonNull(playerId, "playerId"));
+		return current == null ? java.util.Optional.empty() : java.util.Optional.of(current.sessionId());
+	}
+
 	/** Whether this player's state is the child's to publish rather than this server's. */
 	public boolean frozen(UUID playerId) {
 		return frozen.containsKey(Objects.requireNonNull(playerId, "playerId"));

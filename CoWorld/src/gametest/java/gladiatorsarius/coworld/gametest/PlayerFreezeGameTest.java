@@ -1,7 +1,9 @@
 package gladiatorsarius.coworld.gametest;
+import gladiatorsarius.coworld.common.protocol.PlayerPosition;
 
 import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
 import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
+import gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay;
 import gladiatorsarius.coworld.server.playerborder.PlayerStateInstall;
 import gladiatorsarius.coworld.server.playerborder.PlayerStateRead;
 import gladiatorsarius.coworld.server.playerborder.PlayerStateReturn;
@@ -154,6 +156,37 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(home.getInventory().getItem(0).getCount() == 6,
 			"the returned stack size was not applied: " + home.getInventory().getItem(0).getCount());
 		helper.succeed();
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void aChildsPositionMovesAFrozenPlayerAndAStaleOneDoesNot(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		var freeze = PlayerFreeze.server();
+		freeze.setEnabled(true);
+		UUID session = new UUID(0, 75);
+		freeze.freeze(player.getUUID(), session, 16L);
+		var relay = new PlayerPositionRelay(freeze);
+		double startX = player.getX();
+
+		// The only thing a position is allowed to do: put the player where the child has them.
+		var applied = relay.accept(position(player.getUUID(), session, 10L, startX + 3.0), position -> {
+			player.setPos(position.x(), position.y(), position.z());
+			player.setYRot(position.yaw());
+			player.setXRot(position.pitch());
+		});
+		var stale = relay.accept(position(player.getUUID(), session, 9L, startX + 99.0), position ->
+			player.setPos(position.x(), position.y(), position.z()));
+
+		helper.assertTrue(applied == PlayerPositionRelay.Result.APPLIED, "the child's position was dropped: " + applied);
+		helper.assertTrue(stale == PlayerPositionRelay.Result.DROPPED_STALE, "a stale position was applied: " + stale);
+		helper.assertTrue(Math.abs(player.getX() - (startX + 3.0)) < 1.0e-6,
+			"the player is not where the child has them: " + player.getX() + " instead of " + (startX + 3.0));
+		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RETURNED);
+		helper.succeed();
+	}
+
+	private static PlayerPosition position(UUID playerId, UUID session, long tick, double x) {
+		return new PlayerPosition(session, playerId, tick, x, 64.0, 0.0, 0.0, 0.0, 0.0, 30.0f, 0.0f, true);
 	}
 
 	/** The player's own save, exactly as the player list takes it before writing the file. */
