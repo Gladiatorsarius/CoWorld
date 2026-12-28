@@ -311,8 +311,13 @@ public final class SubServerSnapshotInstall {
 		Objects.requireNonNull(pending, "pending");
 		var position = pending.position();
 		LevelChunk chunk = level.getChunk(position.x(), position.z());
+		// The batch states the boundary the state belongs to, and the verification runs at a later tick than the
+		// install did: every step that checks that boundary needs this tail's tick, not the install's.
+		var unit = new TransferUnit(pending.snapshot().dimension(), Set.of(position));
+		var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+			level.getGameTime(), pending.snapshot().version(), pending.snapshot().generation(), pending.root())));
 		var outcome = ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, chunk, pending.root(),
-			pending.wanted(), pending.batch(), pending.limits(), pending.entities(), pending.partitions());
+			pending.wanted(), batch, pending.limits(), pending.entities(), pending.partitions());
 		if (outcome == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
 			return new Result(Outcome.PENDING_VERIFICATION, null, pending);
 		}

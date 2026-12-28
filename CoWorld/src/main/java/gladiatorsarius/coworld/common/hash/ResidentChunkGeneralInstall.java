@@ -180,8 +180,9 @@ public final class ResidentChunkGeneralInstall {
 			if (Arrays.equals(after, expected)) return Outcome.INSTALLED;
 			// The bytes differ and the caller has to drop the chunk, so say which part of the snapshot the recapture
 			// disagrees with: without it a refusal is one opaque answer.
-			CoWorldLog.info("[install] recapture differs chunk={} fields={}", position.x() + "," + position.z(),
-				differingFields(after, expected, limits));
+			CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
+				position.x() + "," + position.z(), differingFields(after, expected, limits),
+				subTickCountOf(expected, limits), subTickCountOf(after, limits));
 			return Outcome.REFUSED_VERIFICATION;
 		} catch (RuntimeException failure) {
 			return Outcome.FAILED;
@@ -189,7 +190,7 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	/** The snapshot's bytes with the level's sub-tick counter set to what the destination now holds. */
-	private static byte[] withSubTickCount(byte[] canonical, long subTickCount, CanonicalReader.Limits limits) {
+	static byte[] withSubTickCount(byte[] canonical, long subTickCount, CanonicalReader.Limits limits) {
 		var root = CanonicalReader.decodeRoot(canonical, limits);
 		var extra = root.getCompound("extra").orElseThrow();
 		if (extra.getLongOr("sub_tick_count", Long.MIN_VALUE) == subTickCount) return canonical;
@@ -203,6 +204,16 @@ public final class ResidentChunkGeneralInstall {
 	 * The snapshot root fields whose recapture bytes disagree, for the log a refused verification leaves behind.
 	 * The fields are named rather than enumerated so the answer has the same shape whatever else the root carries.
 	 */
+	/** The sub-tick counter a canonical capture states, for the log a refused verification leaves behind. */
+	private static Object subTickCountOf(byte[] canonical, CanonicalReader.Limits limits) {
+		try {
+			return CanonicalReader.decodeRoot(canonical, limits).getCompound("extra").orElseThrow()
+				.getLongOr("sub_tick_count", Long.MIN_VALUE);
+		} catch (RuntimeException undecodable) {
+			return "undecodable";
+		}
+	}
+
 	public static List<String> differingFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
 		try {
 			var recaptured = CanonicalReader.decodeRoot(after, limits);

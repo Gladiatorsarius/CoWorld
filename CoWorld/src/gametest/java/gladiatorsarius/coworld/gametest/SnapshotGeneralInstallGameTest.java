@@ -57,8 +57,9 @@ public final class SnapshotGeneralInstallGameTest {
 				return;
 			}
 			if (snapshotBytes.get() == null) {
-				// The source state the snapshot carries: whatever the test's structure left in the chunk.
-				snapshotBytes.set(capture(level, chunk));
+				// The source state the snapshot carries: whatever the test's structure left in the chunk, with the
+				// entities it holds, which the install and the recapture both compare as part of it.
+				snapshotBytes.set(capture(level, chunk, entitiesOf(level, chunk)));
 				// Now make the destination differ in more than one slot, which is what the one-slot path refuses,
 				// and add the state a general restore has to replace rather than merge.
 				var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
@@ -146,25 +147,53 @@ public final class SnapshotGeneralInstallGameTest {
 		var base = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
 		var outcomes = new AtomicReference<String>();
 		var problem = new AtomicReference<String>();
+		var phase = new java.util.concurrent.atomic.AtomicInteger();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (outcomes.get() != null || problem.get() != null) return;
 			var level = helper.getLevel();
 			try {
-				var seen = new StringBuilder();
-				seen.append("terrain=").append(installWith(level, new ChunkPos(base.x() + 1, base.z() + 4), false,
-					root -> root.getList("blocks").orElseThrow().getCompound(0).orElseThrow().putInt("y", 400), null));
-				seen.append(" metadata=").append(installWith(level, new ChunkPos(base.x() + 2, base.z() + 4), false,
-					root -> root.getCompound("extra").orElseThrow().putLong("inhabited_time", -1L), null));
-				seen.append(" scheduled=").append(installWith(level, new ChunkPos(base.x() + 3, base.z() + 4), false,
-					root -> root.getCompound("extra").orElseThrow().putLong("sub_tick_count", -1L), null));
-				seen.append(" light=").append(installWith(level, new ChunkPos(base.x() + 4, base.z() + 4), false,
-					root -> root.getCompound("extra").orElseThrow().getList("light").orElseThrow().clear(), null));
-				seen.append(" entities=").append(installWith(level, new ChunkPos(base.x() + 5, base.z() + 4), true,
-					root -> root.getList("entities").orElseThrow().getCompound(0).orElseThrow()
-						.getCompound("data").orElseThrow().putString("id", "coworld:missing_type"), null));
-				seen.append(" verification=").append(installWith(level, new ChunkPos(base.x() + 6, base.z() + 4),
-					false, root -> { }, capture(level, base)));
-				outcomes.set(seen.toString());
+				var seen = new java.util.LinkedHashMap<String, ResidentChunkGeneralInstall.Outcome>();
+				var pending = new java.util.LinkedHashMap<String, java.util.function.Supplier<
+					ResidentChunkGeneralInstall.Outcome>>();
+				if (phase.getAndSet(1) == 1) {
+					// The later tail: every install that queued light has published it, so each pending case gets
+					// its verdict now, and the case keeps its own expectation.
+					for (var entry : pending.entrySet()) {
+						seen.put(entry.getKey(), entry.getValue().get());
+					}
+					pending.clear();
+				} else {
+					record Case(String label, ChunkPos position, boolean withEntity,
+						java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
+					}
+					var cases = List.of(
+						new Case("terrain", new ChunkPos(base.x() + 1, base.z() + 4), false,
+							root -> root.getList("blocks").orElseThrow().getCompound(0).orElseThrow()
+								.putInt("y", 400), null),
+						new Case("metadata", new ChunkPos(base.x() + 2, base.z() + 4), false,
+							root -> root.getCompound("extra").orElseThrow().putLong("inhabited_time", -1L), null),
+						new Case("scheduled", new ChunkPos(base.x() + 3, base.z() + 4), false,
+							root -> root.getCompound("extra").orElseThrow().putLong("sub_tick_count", -1L), null),
+						new Case("light", new ChunkPos(base.x() + 4, base.z() + 4), false,
+							root -> root.getCompound("extra").orElseThrow().getList("light").orElseThrow().clear(),
+							null),
+						new Case("entities", new ChunkPos(base.x() + 5, base.z() + 4), true,
+							root -> root.getList("entities").orElseThrow().getCompound(0).orElseThrow()
+								.getCompound("data").orElseThrow().putString("id", "coworld:missing_type"), null),
+						new Case("verification", new ChunkPos(base.x() + 6, base.z() + 4), false, root -> { },
+							capture(level, base)));
+					for (var one : cases) {
+						var refusal = installWith(level, one.position(), one.withEntity(), one.damage(),
+							one.wantedOverride());
+						seen.put(one.label(), refusal.outcome());
+						if (refusal.settle() != null) pending.put(one.label(), refusal.settle());
+					}
+				}
+				var line = new StringBuilder();
+				for (var entry : seen.entrySet()) {
+					line.append(entry.getKey()).append('=').append(entry.getValue()).append(' ');
+				}
+				if (pending.isEmpty()) outcomes.set(line.toString());
 			} catch (RuntimeException failure) {
 				problem.set(failure.toString());
 			}
@@ -187,7 +216,11 @@ public final class SnapshotGeneralInstallGameTest {
 	 * One refusal against one destination chunk: capture the chunk, make it differ in more than one block, damage the
 	 * one field a section reads, then install. The partition is the chunk's own, so a refusal is never about randoms.
 	 */
-	private static ResidentChunkGeneralInstall.Outcome installWith(ServerLevel level, ChunkPos position,
+	private record Refusal(ResidentChunkGeneralInstall.Outcome outcome,
+			java.util.function.Supplier<ResidentChunkGeneralInstall.Outcome> settle) {
+	}
+
+	private static Refusal installWith(ServerLevel level, ChunkPos position,
 			boolean withEntity, java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
 		level.getChunk(position.x(), position.z());
 		LevelChunk chunk = level.getChunk(position.x(), position.z());
@@ -206,8 +239,17 @@ public final class SnapshotGeneralInstallGameTest {
 		var unit = new TransferUnit(level.dimension().identifier(), Set.of(position));
 		var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
 			level.getGameTime(), 1, GENERATION, root)));
-		return ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, root,
-			wantedOverride == null ? source : wantedOverride, batch, LIMITS, List.of(), partitions);
+		var wanted = wantedOverride == null ? source : wantedOverride;
+		var outcome = ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, root, wanted, batch, LIMITS,
+			List.of(), partitions);
+		if (outcome != ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
+			return new Refusal(outcome, null);
+		}
+		// The install wrote the chunk and queued its light; the verdict comes at a later tail, once the engine has
+		// published it, and the boundary that verification runs at is that tail's, not this one's.
+		return new Refusal(outcome, () -> ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, chunk, root,
+			wanted, SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+				level.getGameTime(), 1, GENERATION, root))), LIMITS, List.of(), partitions));
 	}
 
 	/** The first y above the terrain at this column, so a test block lands on the surface rather than in the void. */
