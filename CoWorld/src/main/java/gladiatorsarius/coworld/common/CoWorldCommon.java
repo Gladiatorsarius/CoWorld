@@ -30,6 +30,10 @@ public class CoWorldCommon implements ModInitializer {
 			SyncPackets.SyncManifest.CODEC, SyncPackets.SYNC_MANIFEST_LIMIT);
 		PayloadTypeRegistry.clientboundPlay().register(SyncPackets.SyncFilePart.TYPE,
 			SyncPackets.SyncFilePart.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(SyncPackets.SyncWorldPart.TYPE,
+			SyncPackets.SyncWorldPart.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncWorldHave.TYPE,
+			SyncPackets.SyncWorldHave.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncCacheStatus.TYPE,
 			SyncPackets.SyncCacheStatus.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncAdmissionResult.TYPE,

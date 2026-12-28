@@ -1,0 +1,208 @@
+package gladiatorsarius.coworld.server.sync;
+
+import gladiatorsarius.coworld.common.protocol.SyncPackets;
+import gladiatorsarius.coworld.common.sync.WorldManifest;
+import gladiatorsarius.coworld.common.sync.WorldManifestEntry;
+import gladiatorsarius.coworld.common.sync.WorldRoot;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class WorldPartSenderTest {
+	private static final UUID SESSION = new UUID(0L, 11L);
+	private static final byte[] REVISION = revision();
+
+	private static byte[] revision() {
+		byte[] bytes = new byte[SyncPackets.HASH_BYTES];
+		Arrays.fill(bytes, (byte) 4);
+		return bytes;
+	}
+
+	private static byte[] content(int length) {
+		byte[] data = new byte[length];
+		for (int i = 0; i < length; i++) {
+			data[i] = (byte) ('a' + (i % 26));
+		}
+		return data;
+	}
+
+	private static WorldManifestEntry entry(int rootKind, String path, byte[] data) throws Exception {
+		return new WorldManifestEntry(rootKind, path, data.length,
+			MessageDigest.getInstance("SHA-256").digest(data));
+	}
+
+	private static WorldManifest manifest(List<WorldManifestEntry> entries) {
+		long total = 0;
+		for (WorldManifestEntry entry : entries) {
+			total += entry.storedLength();
+		}
+		return new WorldManifest(List.copyOf(entries), List.of(), total);
+	}
+
+	@Test
+	void sendsEveryPartOfAnEntryTheClientDoesNotHold() throws Exception {
+		byte[] data = content(70);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		var result = WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0],
+			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32);
+
+		assertEquals(3, result.parts());
+		assertEquals(70L, result.bytes());
+		assertEquals(List.of(0L, 32L, 64L), sent.stream().map(SyncPackets.SyncWorldPart::offset).toList());
+		assertArrayEquals(data, rebuild(sent, 70));
+	}
+
+	@Test
+	void everySentPartNamesTheWorldRevisionAndTheSession() throws Exception {
+		byte[] data = content(10);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0],
+			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32);
+
+		assertEquals(SESSION, sent.get(0).sessionId());
+		assertArrayEquals(REVISION, sent.get(0).revisionId());
+		assertEquals(10L, sent.get(0).totalLength());
+	}
+
+	@Test
+	void anEntryTheClientHoldsIsNotSentAtAll() throws Exception {
+		byte[] first = content(8);
+		byte[] second = content(12);
+		WorldManifestEntry held = entry(WorldRoot.WORLD, "level.dat", first);
+		WorldManifestEntry missing = entry(WorldRoot.DATAPACKS, "pack.zip", second);
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		var result = WorldPartSender.send(manifest(List.of(held, missing)), REVISION, SESSION, new int[] {0},
+			WorldPartSender.ofBytes(Map.of(held, first, missing, second)), sent::add, 32);
+
+		assertEquals(1, result.parts());
+		assertEquals(1, sent.get(0).entryIndex());
+		assertArrayEquals(second, sent.get(0).data());
+	}
+
+	@Test
+	void aHeldManifestSendsNothing() throws Exception {
+		byte[] data = content(8);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		var result = WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[] {0},
+			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32);
+
+		assertEquals(0, result.parts());
+		assertEquals(0L, result.bytes());
+		assertTrue(sent.isEmpty());
+	}
+
+	@Test
+	void aSourceThatFailsPartWayStopsTheSendWhereItIs() throws Exception {
+		byte[] first = content(40);
+		byte[] second = content(40);
+		WorldManifestEntry good = entry(WorldRoot.WORLD, "level.dat", first);
+		WorldManifestEntry bad = entry(WorldRoot.DATAPACKS, "pack.zip", second);
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		WorldPartSender.Source source = entry -> {
+			if (entry.equals(bad)) throw new IOException("unreadable");
+			return new java.io.ByteArrayInputStream(first);
+		};
+
+		IOException failure = assertThrows(IOException.class,
+			() -> WorldPartSender.send(manifest(List.of(good, bad)), REVISION, SESSION, new int[0], source,
+				sent::add, 32));
+
+		assertEquals("unreadable", failure.getMessage());
+		assertEquals(2, sent.size(), "only the parts of the entry that could be read were sent");
+		assertEquals(0, sent.get(0).entryIndex());
+		assertEquals(0, sent.get(1).entryIndex());
+		assertTrue(sent.stream().noneMatch(part -> part.entryIndex() == 1),
+			"no part of the unreadable entry was sent");
+	}
+
+	@Test
+	void oneStreamIsOpenedPerEntry() throws Exception {
+		byte[] data = content(96);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		List<Integer> opens = new ArrayList<>();
+		Map<WorldManifestEntry, byte[]> files = new HashMap<>();
+		files.put(entry, data);
+
+		WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0], e -> {
+			opens.add(1);
+			return new java.io.ByteArrayInputStream(files.get(e));
+		}, part -> { }, 32);
+
+		assertEquals(1, opens.size(), "a three-part entry is opened once, not once per part");
+	}
+
+	@Test
+	void anEntryThatIsEmptyIsSkipped() throws Exception {
+		byte[] empty = new byte[0];
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "empty.dat", empty);
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		var result = WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0],
+			WorldPartSender.ofBytes(Map.of(entry, empty)), sent::add, 32);
+
+		assertEquals(0, result.parts());
+		assertTrue(sent.isEmpty());
+	}
+
+	@Test
+	void aHeldListThatCouldNotHaveBeenSentIsRefusedBeforeAnyBytesMove() throws Exception {
+		byte[] data = content(8);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		assertThrows(IllegalArgumentException.class,
+			() -> WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[] {3},
+				WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32));
+		assertTrue(sent.isEmpty());
+	}
+
+	private static byte[] rebuild(List<SyncPackets.SyncWorldPart> parts, int length) {
+		byte[] rebuilt = new byte[length];
+		for (SyncPackets.SyncWorldPart part : parts) {
+			System.arraycopy(part.data(), 0, rebuilt, (int) part.offset(), part.length());
+		}
+		return rebuilt;
+	}
+
+	@Test
+	void theRebuiltEntryEqualsTheSourceBytes() throws Exception {
+		byte[] data = content(200);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0],
+			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 48);
+
+		assertArrayEquals(data, rebuild(sent, 200));
+	}
+
+	@Test
+	void aMissingSourceIsAFailureNotASilentGap() throws Exception {
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", "level".getBytes(StandardCharsets.UTF_8));
+
+		assertThrows(IOException.class,
+			() -> WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0],
+				WorldPartSender.ofBytes(Map.of()), part -> { }, 32));
+	}
+}
