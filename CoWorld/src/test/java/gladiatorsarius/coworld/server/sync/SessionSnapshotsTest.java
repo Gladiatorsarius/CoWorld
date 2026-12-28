@@ -119,4 +119,47 @@ class SessionSnapshotsTest {
 		assertThrows(NullPointerException.class, () -> stepper.tick(SESSION, sample(1L), null));
 		assertThrows(NullPointerException.class, () -> stepper.retire(null));
 	}
+
+	@Test
+	void aTeleportIsMarkedDiscontinuous() {
+		var previous = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 0.0, 0.0, false);
+		var teleported = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, 5000.0, -3000.0, false);
+
+		var derived = SessionSnapshots.withDiscontinuity(previous, teleported);
+
+		assertTrue(derived.discontinuous());
+		assertEquals(teleported.x(), derived.x());
+		assertEquals(teleported.tick(), derived.tick());
+	}
+
+	@Test
+	void aDimensionChangeIsMarkedDiscontinuous() {
+		var previous = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 0.0, 0.0, false);
+		var other = new BackgroundSyncQueue.PlayerSample(11L, Identifier.fromNamespaceAndPath("minecraft", "the_nether"), 0.0, 0.0, false);
+
+		assertTrue(SessionSnapshots.withDiscontinuity(previous, other).discontinuous());
+	}
+
+	@Test
+	void ordinaryMovementStaysContinuous() {
+		var previous = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 0.0, 0.0, false);
+		var walked = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, 0.3, -0.28, false);
+
+		assertFalse(SessionSnapshots.withDiscontinuity(previous, walked).discontinuous());
+	}
+
+	@Test
+	void theFirstSampleOfASessionIsNeverMarkedByThisStepper() {
+		var first = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 5000.0, 5000.0, false);
+
+		assertFalse(SessionSnapshots.withDiscontinuity(null, first).discontinuous());
+	}
+
+	@Test
+	void anAlreadyMarkedSampleStaysMarked() {
+		var previous = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 0.0, 0.0, false);
+		var marked = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, 0.1, 0.1, true);
+
+		assertTrue(SessionSnapshots.withDiscontinuity(previous, marked).discontinuous());
+	}
 }
