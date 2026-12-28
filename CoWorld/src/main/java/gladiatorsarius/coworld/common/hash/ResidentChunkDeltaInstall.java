@@ -34,6 +34,19 @@ public final class ResidentChunkDeltaInstall {
 			this.id = id;
 		}
 
+		/** The canonical block id this slot state names. */
+		public String id() {
+			return id;
+		}
+
+		/** The slot state one canonical block id names, or empty when this producer does not support it. */
+		public static java.util.Optional<SlotState> byId(String id) {
+			for (SlotState state : values()) {
+				if (state.id.equals(id)) return java.util.Optional.of(state);
+			}
+			return java.util.Optional.empty();
+		}
+
 		private BlockState nativeState() {
 			return switch (this) {
 				case STONE -> Blocks.STONE.defaultBlockState();
