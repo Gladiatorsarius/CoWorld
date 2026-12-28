@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -168,6 +169,44 @@ class ServerCycleLanesTest {
 		assertEquals(Map.of(UnitHistory.of(UNIT), new Frontier(fixture.generation(), 3,
 			Map.of(wire(WEST), new Boundary(2, 0), wire(EAST), new Boundary(2, 0)), Set.of())), lane.installed());
 		assertFalse(lane.retired());
+	}
+
+	@Test
+	void theRelayIsToldOnlyAboutACycleThatInstalled() {
+		var fixture = new Fixture(true);
+		fixture.lanes.committed(fixture.commit(OWNER));
+		var relayed = new java.util.ArrayList<Long>();
+		fixture.lanes.relay((producer, cycle, header) -> relayed.add(cycle.sequence()));
+		var frontier = new Frontier(fixture.generation(), 3,
+			Map.of(wire(WEST), new Boundary(3, 0), wire(EAST), new Boundary(2, 0)), Set.of());
+		var payload = new gladiatorsarius.coworld.common.hash.ResidentChangeRecord.Payload(
+			new net.minecraft.core.BlockPos(2, 70, 3),
+			new gladiatorsarius.coworld.common.hash.PlainSlotState("minecraft:stone"),
+			new gladiatorsarius.coworld.common.hash.PlainSlotState("minecraft:andesite"), "a".repeat(64));
+		var cycle = new Cycle(1, Map.of(UnitHistory.of(UNIT), frontier),
+			Map.of(wire(WEST), new Change(wire(WEST), fixture.generation(), 3, 2,
+				gladiatorsarius.coworld.common.hash.ResidentChangeRecord.encode(payload))));
+
+		fixture.lanes.receive(SESSION, cycle, 100);
+		fixture.lanes.receive(SESSION, fixture.heartbeat(2, 4, 2), 101);
+
+		assertEquals(java.util.List.of(1L), relayed, "only the installed cycle was relayed, not the heartbeat after it");
+	}
+
+	@Test
+	void aTimeoutOfOneTickIsAccepted() {
+		var ledger = new OwnershipLedger(10);
+		var handovers = new HandoverCoordinator(ledger, offer -> false, owner -> null);
+
+		assertDoesNotThrow(() -> new ServerCycleLanes(ledger, handovers, new ServerChunkInstall(new ServerChunkInstall.Slots() {
+			@Override
+			public void write(ServerChunkInstall.Write write) {
+			}
+
+			@Override
+			public void restore(ServerChunkInstall.Write write) {
+			}
+		}, new ServerChunkVersions()), 1, () -> 0L));
 	}
 
 	@Test

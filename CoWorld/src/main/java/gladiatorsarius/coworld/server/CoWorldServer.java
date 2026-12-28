@@ -54,6 +54,7 @@ import gladiatorsarius.coworld.server.deltasync.LevelChunkSlots;
 import gladiatorsarius.coworld.server.deltasync.ServerChunkInstall;
 import gladiatorsarius.coworld.server.deltasync.ServerCycleLanes;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
@@ -95,6 +96,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ClaimEligibility claimEligibility;
 	/** The completed-cycle lane of every session that owns something, ticked for liveness. */
 	private static ServerCycleLanes cycleLanes;
+	/** Routes one installed cycle's changed chunks to the other sessions whose view holds them. */
+	private static gladiatorsarius.coworld.server.deltasync.ResultBroadcaster cycleRelays;
 	/** The facts of the last ranked round, so an eligibility check can ask what is true now. */
 	private static volatile ClaimRounds.Facts lastClaimFacts;
 	/** Whether a won claim may be handed over, from the server config. */
@@ -158,11 +161,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 							ServerPlayNetworking::send));
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
+				cycleRelays = new gladiatorsarius.coworld.server.deltasync.ResultBroadcaster();
 				cycleLanes = new ServerCycleLanes(ownership.ledger(), handovers,
 					new ServerChunkInstall(new LevelChunkSlots(dimension -> server.getLevel(LevelChunkSlots.key(dimension))),
 						chain.versions()),
 					config.disconnectTimeoutTicks(), server::getTickCount);
 				ownership.ledger().onCommit(cycleLanes::committed);
+				cycleLanes.relay(CoWorldServer::relayInstalled);
 			}
 			if (ownership != null) {
 				CoWorldLog.debug("[ownership] spine ready max_set_chunks={} release_distance={} offer_timeout_ticks={}",
@@ -185,6 +190,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			claimEligibility = null;
 			lastClaimFacts = null;
 			cycleLanes = null;
+			cycleRelays = null;
 			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
 		});
@@ -419,6 +425,49 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * One cycle the real server installed, relayed to the other sessions whose view holds a chunk it changed. The
+	 * producer is never sent its own result, a session is never sent a version it already received, and the message
+	 * pays the receiving session's transfer budget: a relay is bulk data, so a session that cannot afford it simply
+	 * does not get it this tick. The whole envelope travels, because a cycle is one message; a receiver applies only
+	 * the records for chunks it holds.
+	 */
+	private static void relayInstalled(UUID producer, CyclePackets.Cycle cycle, CompletedCycles.Header header) {
+		var broadcaster = cycleRelays;
+		var view = snapshotSessions;
+		if (broadcaster == null || view == null) return;
+		var subscribers = new java.util.ArrayList<gladiatorsarius.coworld.server.deltasync.ResultBroadcaster.Subscriber>();
+		for (UUID session : view.sessions()) {
+			if (session.equals(producer)) continue;
+			var player = view.player(session);
+			if (player == null) continue;
+			var dimension = player.level().dimension().identifier().toString();
+			var center = player.chunkPosition();
+			int radius = view.viewDistance(session);
+			var chunks = new java.util.HashSet<CompletedCycles.Chunk>();
+			for (int dx = -radius; dx <= radius; dx++) {
+				for (int dz = -radius; dz <= radius; dz++) {
+					chunks.add(new CompletedCycles.Chunk(dimension, center.x() + dx, center.z() + dz));
+				}
+			}
+			subscribers.add(new gladiatorsarius.coworld.server.deltasync.ResultBroadcaster.Subscriber(session, chunks));
+		}
+		var plan = broadcaster.plan(header, cycle.records(), producer, subscribers);
+		long bytes = CyclePackets.accountedBytes(cycle);
+		for (UUID session : plan.deliveries().keySet()) {
+			var player = view.player(session);
+			if (player == null) continue;
+			var sync = CoWorldServer.sync;
+			if (sync == null || !sync.chargeRelay(player, (int) Math.min(Integer.MAX_VALUE, bytes))) {
+				CoWorldLog.debug("[deltasync] relay not sent session={} bytes={} reason=budget", session, bytes);
+				continue;
+			}
+			ServerPlayNetworking.send(player, cycle);
+			CoWorldLog.debug("[deltasync] relay session={} chunks={} bytes={}", session,
+				plan.deliveries().get(session).size(), bytes);
+		}
+	}
+
+	/**
 	 * A client's child reported a sub-server-only failure. The session comes from the connection that sent it, so a
 	 * message cannot name somebody else's session, and a connection without an accepted session is dropped. The
 	 * session's in-flight attempts are abandoned first, because a member a live attempt still fences is not
@@ -539,6 +588,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		private SnapshotSessions(MinecraftServer server, SessionManager sessions) {
 			this.server = server;
 			this.sessions = sessions;
+		}
+
+		private java.util.Set<UUID> sessions() {
+			return java.util.Set.copyOf(players.keySet());
 		}
 
 		private void join(UUID session, ServerPlayer player) {
