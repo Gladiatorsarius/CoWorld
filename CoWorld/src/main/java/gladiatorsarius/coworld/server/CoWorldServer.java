@@ -78,6 +78,7 @@ import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
+import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
 
 import java.util.List;
 import java.util.Map;
@@ -104,6 +105,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static OwnershipReclaimer handBacks;
 	/** The per-session TPS windows that reduce an offloading radius when a child falls below the minimum. */
 	private static SessionTpsWindows tpsWindows;
+	/** The gate a hand-back snapshot has to pass before it may write a real world chunk. */
+	private static HandBackSnapshotIntake handBackIntake;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
@@ -161,6 +164,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
 			handBacks = ownership == null ? null : new OwnershipReclaimer(config.disconnectGraceTicks());
 			tpsWindows = ownership == null ? null : new SessionTpsWindows(ownership.tpsGuard());
+			handBackIntake = ownership == null ? null : new HandBackSnapshotIntake(ownership.ledger());
 			ownershipSessions = ownership == null ? null : new OwnershipSessions();
 			playerBorders = ownership == null ? null : new PlayerBorderCoordinator(ownership.ledger(),
 				dimension -> knownDimension(server, dimension), config.playerHandoverPredictionTicks());
@@ -229,6 +233,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			handBacks = null;
 			if (tpsWindows != null) tpsWindows.clear();
 			tpsWindows = null;
+			if (handBackIntake != null) handBackIntake.clear();
+			handBackIntake = null;
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
@@ -350,6 +356,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerFailed.TYPE,
 			(payload, context) -> receiveChildFailure(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
+			(payload, context) -> receiveHandBackSnapshot(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE,
+			(payload, context) -> receiveHandBackPart(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE,
 			(payload, context) -> receiveCycle(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(InputPackets.Watermark.TYPE,
@@ -882,6 +892,44 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			session, failure.reason(), reclaimed.reclaimed().size(), reclaimed.kept().size());
 		CoWorldLog.debug("[disconnect] offers held back session={} failures={} until={}", session,
 			childFailures.failures(session), until);
+	}
+
+	/**
+	 * One chunk state a child sent back for a hand-back attempt it sources. The gate decides whether this connection
+	 * may write that chunk at all: the session has to be the committed source of a live attempt, at the generation
+	 * that attempt recorded for the member. The install seam that would consume an accepted state is not wired yet,
+	 * so an accepted payload is counted against the attempt's budget and dropped instead of buffered.
+	 */
+	private static void receiveHandBackSnapshot(ServerPlayer player, SnapshotPackets.Snapshot snapshot) {
+		var intake = handBackIntake;
+		var owned = ownershipSessions;
+		if (intake == null || owned == null) return;
+		var session = owned.session(player.getUUID());
+		var verdict = intake.chunk(session, snapshot.sessionId(), snapshot.dimension(), snapshot.x(), snapshot.z(),
+			snapshot.completedTick(), snapshot.version(), snapshot.generation(), snapshot.canonical(), serverTick);
+		logHandBackVerdict("chunk", session, verdict, snapshot.dimension(), snapshot.x(), snapshot.z());
+	}
+
+	/** One part of a chunk state a child sent back; the same gate, with the payload's own part bound. */
+	private static void receiveHandBackPart(ServerPlayer player, SnapshotPackets.SnapshotPart part) {
+		var intake = handBackIntake;
+		var owned = ownershipSessions;
+		if (intake == null || owned == null) return;
+		var session = owned.session(player.getUUID());
+		var verdict = intake.part(session, part.sessionId(), part.dimension(), part.x(), part.z(), part.index(),
+			part.total(), part.completedTick(), part.version(), part.generation(), part.part(), serverTick);
+		logHandBackVerdict("part", session, verdict, part.dimension(), part.x(), part.z());
+	}
+
+	private static void logHandBackVerdict(String kind, UUID session, HandBackSnapshotIntake.Verdict verdict,
+			Identifier dimension, int x, int z) {
+		if (verdict.accepted()) {
+			CoWorldLog.debug("[handover] hand-back {} accepted session={} chunk={},{},{} attempt={} stored={} complete={}",
+				kind, session, dimension, x, z, verdict.offer().id(), verdict.stored(), verdict.complete());
+			return;
+		}
+		CoWorldLog.debug("[handover] hand-back {} refused session={} chunk={},{},{} reason={}", kind, session,
+			dimension, x, z, verdict.decision());
 	}
 
 	/**
