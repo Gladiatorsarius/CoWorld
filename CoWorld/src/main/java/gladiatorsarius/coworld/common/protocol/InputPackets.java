@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.common.protocol;
 
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.VarInt;
+import net.minecraft.network.VarLong;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
@@ -88,8 +90,8 @@ public final class InputPackets {
 	public static long accountedBytes(Delivery delivery) {
 		java.util.Objects.requireNonNull(delivery, "delivery");
 		var scope = delivery.scope();
-		long bytes = utf8(scope.dimension().toString()) + 4L + 4L + 16L + varLong(scope.generation());
-		bytes += varLong(delivery.sequence()) + 16L + varInt(delivery.action().length);
+		long bytes = utf8(scope.dimension().toString()) + 4L + 4L + 16L + VarLong.getByteSize(scope.generation());
+		bytes += VarLong.getByteSize(delivery.sequence()) + 16L + VarInt.getByteSize(delivery.action().length);
 		return bytes + delivery.action().length;
 	}
 
@@ -97,21 +99,6 @@ public final class InputPackets {
 		return 1L + value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
 	}
 
-	/**
-	 * The bytes a varint occupies: one for a value that fits in seven bits, five for a negative one, and the width of
-	 * the value in groups of seven in between. Counted rather than shifted so there is no loop that a wrong value could
-	 * keep running.
-	 */
-	private static long varInt(int value) {
-		if (value < 0) return 5;
-		return (63 - Long.numberOfLeadingZeros(value)) / 7 + 1;
-	}
-
-	/** The bytes a varlong occupies: ten for a negative value, otherwise the width of the value in groups of seven. */
-	private static long varLong(long value) {
-		if (value < 0) return 10;
-		return (63 - Long.numberOfLeadingZeros(value)) / 7 + 1;
-	}
 
 	/** What the owner applied last on one target, so the real server can hold it to that floor. */
 	public record Watermark(Scope scope, long lastAppliedSequence) implements CustomPacketPayload {
