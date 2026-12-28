@@ -153,6 +153,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			RedstoneRuleGate.start(server);
 			borders = borderCapture();
 			if (borders != null) BandChangeTrigger.install(borders);
+			var missingRoots = gladiatorsarius.coworld.server.sync.ServerSyncCoordinator.missingRoots(
+				server.getServerDirectory());
+			if (!missingRoots.isEmpty()) {
+				// The manifest is built from these four roots and a missing one fails it closed, so no client is
+				// admitted and nothing is ever offloaded. Name every missing root once, at start.
+				CoWorldLog.warn("[ownership] no client can be admitted reason=missing selected roots {}; offloading stays"
+					+ " off until they exist", missingRoots);
+			}
 			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
 			handBacks = ownership == null ? null : new OwnershipReclaimer(config.disconnectGraceTicks());
 			tpsWindows = ownership == null ? null : new SessionTpsWindows(ownership.tpsGuard());
@@ -841,7 +849,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		try (var stream = CoWorldServer.class.getResourceAsStream("/coworld-modstate.json")) {
 			var table = stream == null ? ModStateTable.empty()
 				: ModStateTable.parse(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
-			var modsRoot = ServerSyncCoordinator.selectedRoots(server).root(ExecutionRoot.MODS);
+			var modsRoot = ServerSyncCoordinator.executionRoot(server, ExecutionRoot.MODS);
 			var mods = new ManifestBuilder().entries(modsRoot);
 			var evidence = TableModStateEvidence.of(table, mods, modsRoot.base());
 			CoWorldLog.debug("[handshake] mod-state evidence entries={} mods={} verdict={}", table.size(),
