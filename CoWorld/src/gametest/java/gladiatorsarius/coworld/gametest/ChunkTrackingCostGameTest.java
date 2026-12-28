@@ -5,7 +5,7 @@ import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkTracking;
 import gladiatorsarius.coworld.server.sync.ServerChunkVersions;
 import net.minecraft.core.BlockPos;
-import net.minecraft.gametest.framework.GameTest;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.ChunkPos;
 
