@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 
@@ -157,6 +158,26 @@ public final class ServerCycleLanes {
 	/** Whether this session currently has a lane, which is what makes its cycles admissible at all. */
 	public boolean active(UUID session) {
 		return lanes.containsKey(session);
+	}
+
+	/** The sessions that hold a lane, which are the sessions that own something. */
+	public Set<UUID> sessions() {
+		return Set.copyOf(lanes.keySet());
+	}
+
+	/**
+	 * The newest completed tick this session has installed, or -1 when it holds no lane. A lane's baseline is the
+	 * boundary its ownership was committed at, so this advance is the sub-server's own progress, not the real
+	 * server's: it is what a TPS window measures.
+	 */
+	public long installedTick(UUID session) {
+		var lane = lanes.get(session);
+		if (lane == null) return -1;
+		long newest = -1;
+		for (var frontier : lane.installed().values()) {
+			newest = Math.max(newest, frontier.tick());
+		}
+		return newest;
 	}
 
 	/** This session's lane, for the caller that has to read what it holds. */
