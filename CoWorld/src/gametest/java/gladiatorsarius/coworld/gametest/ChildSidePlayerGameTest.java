@@ -81,6 +81,52 @@ public final class ChildSidePlayerGameTest {
 		});
 	}
 
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void forwardedInputMovesTheChildsPlayer(GameTestHelper helper) {
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
+		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
+		var start = helper.absolutePos(new net.minecraft.core.BlockPos(4, 3, 4));
+		child.setPos(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
+		child.setDeltaMovement(0.0, 0.0, 0.0);
+		child.setYRot(0.0f);
+		helper.getLevel().addFreshEntity(child);
+		var session = new UUID(0, 95);
+		double startedAt = child.getZ();
+
+		var applied = gladiatorsarius.coworld.server.playerborder.ChildPlayerInput.apply(child, session,
+			new gladiatorsarius.coworld.common.protocol.PlayerInput(session, child.getUUID(), 40L,
+				new net.minecraft.world.entity.player.Input(true, false, false, false, false, false, false), 0.0f,
+				0.0f));
+		helper.assertTrue(applied, "the input was refused for the child's own player");
+
+		helper.runAfterDelay(20, () -> {
+			helper.assertTrue(child.getZ() != startedAt,
+				"forward input did not move the child's player: " + child.getZ() + " from " + startedAt);
+			child.discard();
+			helper.succeed();
+		});
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void inputForAnotherPlayerIsRefused(GameTestHelper helper) {
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
+		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
+		var session = new UUID(0, 96);
+		var before = child.getZ();
+
+		var applied = gladiatorsarius.coworld.server.playerborder.ChildPlayerInput.apply(child, session,
+			new gladiatorsarius.coworld.common.protocol.PlayerInput(session, new UUID(0, 97), 40L,
+				new net.minecraft.world.entity.player.Input(true, false, false, false, false, false, false), 0.0f,
+				0.0f));
+
+		helper.assertTrue(!applied, "input for another player was applied");
+		helper.assertTrue(child.getZ() == before, "a refused input moved the player");
+		child.discard();
+		helper.succeed();
+	}
+
 	private static PlayerStatePackets.Transfer transfer(PlayerStateRead.State state) {
 		return new PlayerStatePackets.Transfer(new UUID(0, 90), new UUID(0, 91), 40L,
 			net.minecraft.resources.Identifier.withDefaultNamespace("overworld"), state.velocityX(), state.velocityY(),
