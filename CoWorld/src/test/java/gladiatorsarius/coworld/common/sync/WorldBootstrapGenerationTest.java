@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorldBootstrapGenerationTest {
 	@TempDir
@@ -30,6 +31,23 @@ class WorldBootstrapGenerationTest {
 		var generation = new WorldBootstrapGeneration(WorldRoots.forSave(save));
 
 		assertEquals(generation.completed(), generation.completed());
+	}
+
+	/**
+	 * The staging reads a negative generation as a save in progress. Half of all digests are negative as a signed
+	 * long, so a generation that is not folded into the non-negative half would refuse roughly half of all launches.
+	 */
+	@Test
+	void aCompletedGenerationIsNeverNegative() throws Exception {
+		for (int attempt = 0; attempt < 64; attempt++) {
+			Path save = Files.createDirectories(temp.resolve("save" + attempt));
+			Files.createDirectories(save.resolve("players"));
+			Files.writeString(save.resolve("level.dat"), "level" + attempt, StandardCharsets.UTF_8);
+			Files.writeString(save.resolve("players/player.dat"), "player" + attempt, StandardCharsets.UTF_8);
+
+			assertTrue(new WorldBootstrapGeneration(WorldRoots.forSave(save)).completed() >= 0,
+				"a completed generation was negative");
+		}
 	}
 
 	@Test

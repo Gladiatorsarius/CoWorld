@@ -63,7 +63,9 @@ public final class WorldBootstrapGeneration implements WorldBootstrapStaging.Sav
 		for (int index = 0; index < Long.BYTES; index++) {
 			generation = (generation << 8) | (hash[index] & 0xffL);
 		}
-		return generation == -1L ? -2L : generation;
+		// The staging reads a negative generation as "a save is in progress", and half of all digests are negative
+		// as a signed long, so the value is kept in the non-negative half.
+		return generation & Long.MAX_VALUE;
 	}
 
 	private static void walk(Path start, Path base, MessageDigest digest) throws IOException {
