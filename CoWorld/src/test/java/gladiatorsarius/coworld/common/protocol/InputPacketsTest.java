@@ -44,6 +44,19 @@ class InputPacketsTest {
 	}
 
 	@Test
+	void accountedBytesCountsMultiByteFields() {
+		byte[] action = new byte[300];
+		Arrays.fill(action, (byte) 7);
+		var delivery = new Delivery(new Scope(DIMENSION, 12, -34, OWNER, 300L), 20_000L, CAUSE, action);
+		var buf = new FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+
+		Delivery.CODEC.encode(buf, delivery);
+
+		assertEquals(buf.readableBytes(), InputPackets.accountedBytes(delivery),
+			"a sequence, generation and action long enough to need more than one varint byte are counted too");
+	}
+
+	@Test
 	void scopeRejectsIncompleteIdentity() {
 		Check.rejects(() -> new Scope(null, 0, 0, OWNER, 1));
 		Check.rejects(() -> new Scope(DIMENSION, 0, 0, null, 1));
