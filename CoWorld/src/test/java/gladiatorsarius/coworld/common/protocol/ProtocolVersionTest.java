@@ -46,6 +46,11 @@ class ProtocolVersionTest {
 			.contains(ProtocolVersion.ANNOUNCED), "the announced version is one of them");
 	}
 
+	@Test
+	void acceptsV3() {
+		assertTrue(ProtocolVersion.isSupported(ProtocolVersion.V3));
+	}
+
 	@ParameterizedTest
 	@ValueSource(ints = {-1, 0, ProtocolVersion.CURRENT + 1})
 	void rejectsUnsupportedVersion(int version) {

@@ -59,7 +59,11 @@ class CycleRelayTest {
 
 	@Test
 	void aCycleTooBigForTheLinkIsRefusedRatherThanTruncated() {
-		var big = new Change(CHUNK, 0, 1, 0, new byte[SubServerLink.MAX_FRAME_BYTES]);
+		// The frame carries the batch deflated, so the bound is about the compressed size: a body that compresses away
+		// would fit, and this case needs one that does not.
+		var incompressible = new byte[SubServerLink.MAX_FRAME_BYTES];
+		new java.util.Random(7L).nextBytes(incompressible);
+		var big = new Change(CHUNK, 0, 1, 0, incompressible);
 		var cycle = new Cycle(1, Map.of(new History(OVERWORLD, new UUID(0L, 7L)),
 			new Frontier(0, 1, Map.of(CHUNK, new Boundary(1, 0)), Set.of())), Map.of(CHUNK, big));
 

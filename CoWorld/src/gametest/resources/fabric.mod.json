@@ -10,6 +10,7 @@
 			"gladiatorsarius.coworld.gametest.ClaimRoundGameTest",
 			"gladiatorsarius.coworld.gametest.DeltaCycleInstallGameTest",
 			"gladiatorsarius.coworld.gametest.DeltaInputGameTest",
+			"gladiatorsarius.coworld.gametest.DeltaLinkFrameGameTest",
 			"gladiatorsarius.coworld.gametest.ChunkScheduledTickMarksGameTest",
 			"gladiatorsarius.coworld.gametest.ChunkSnapshotCaptureGameTest",
 			"gladiatorsarius.coworld.gametest.ChunkSnapshotDeliveryGameTest",

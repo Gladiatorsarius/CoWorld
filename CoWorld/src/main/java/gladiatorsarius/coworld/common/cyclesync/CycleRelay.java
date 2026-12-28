@@ -11,36 +11,49 @@ import net.minecraft.network.FriendlyByteBuf;
  *
  * <p>Same shape as the handover frames: one tag byte and the payload's own encoding. The tag is outside the
  * handover range on purpose, so the two relays cannot read each other's frames and a mis-routed frame is refused
- * instead of decoded as something else.
+ * instead of decoded as something else. The tag stays outside the compressed body, so a reader still routes a cycle
+ * without decoding anything.
  *
- * <p>One cycle has to fit the link's frame bound. A cycle that does not is refused here rather than truncated: the
- * producer has to keep a cycle inside the bound, and a refused cycle is a missed heartbeat the real server will
- * eventually age out. Compression of the record bodies is the producer's decision, not this frame's.
+ * <p>docs/delta-sync.md makes one completed cycle one compressed batch per tick, so the body travels deflated through
+ * {@link BatchCompression}. The link's frame bound applies to the frame as it is sent, which is the compressed one; a
+ * cycle that does not fit is refused here rather than truncated, and the producer has to keep a cycle inside the bound.
+ * A refused cycle is a missed heartbeat the real server will eventually age out.
  */
 public final class CycleRelay {
 	/** Frame tag for a completed cycle. Distinct from every handover tag. */
 	public static final byte CYCLE = 0x40;
+	/**
+	 * The largest batch one frame may expand to. A record body is a few dozen bytes, so a cycle that fits the frame
+	 * bound expands to a few multiples of it; the ceiling keeps a small frame from becoming an unbounded buffer.
+	 */
+	public static final int MAX_BATCH_BYTES = 4 * SubServerLink.MAX_FRAME_BYTES;
 
 	private CycleRelay() {
 	}
 
-	/** The frame that carries this cycle. */
+	/**
+	 * The frame that carries this cycle: its tag, then the deflated body. The body is deflated before the frame bound is
+	 * checked, because the bound is about what crosses the link.
+	 */
 	public static byte[] frame(Cycle cycle) {
 		if (cycle == null) throw new IllegalArgumentException("no cycle to frame");
 		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.buffer());
+		byte[] compressed;
 		try {
 			Cycle.CODEC.encode(body, cycle);
-			int length = body.readableBytes();
-			if (length + 1 > SubServerLink.MAX_FRAME_BYTES) {
-				throw new IllegalArgumentException("cycle does not fit a link frame");
-			}
-			byte[] frame = new byte[length + 1];
-			frame[0] = CYCLE;
-			body.getBytes(body.readerIndex(), frame, 1, length);
-			return frame;
+			byte[] encoded = new byte[body.readableBytes()];
+			body.getBytes(body.readerIndex(), encoded);
+			compressed = BatchCompression.compress(encoded);
 		} finally {
 			body.release();
 		}
+		if (compressed.length + 1 > SubServerLink.MAX_FRAME_BYTES) {
+			throw new IllegalArgumentException("cycle does not fit a link frame");
+		}
+		byte[] frame = new byte[compressed.length + 1];
+		frame[0] = CYCLE;
+		System.arraycopy(compressed, 0, frame, 1, compressed.length);
+		return frame;
 	}
 
 	/** Whether this frame is a completed cycle, so a reader can route it without trying to decode it. */
@@ -53,7 +66,9 @@ public final class CycleRelay {
 		if (!isCycleFrame(frame) || frame.length > SubServerLink.MAX_FRAME_BYTES) {
 			throw new IllegalArgumentException("not a completed-cycle frame");
 		}
-		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.wrappedBuffer(frame, 1, frame.length - 1));
+		byte[] decoded = BatchCompression.decompress(
+			java.util.Arrays.copyOfRange(frame, 1, frame.length), MAX_BATCH_BYTES);
+		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.wrappedBuffer(decoded));
 		try {
 			Cycle cycle = Cycle.CODEC.decode(body);
 			if (body.isReadable()) throw new IllegalArgumentException("trailing bytes after a cycle");
