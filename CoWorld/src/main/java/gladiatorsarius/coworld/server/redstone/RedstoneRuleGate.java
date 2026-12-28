@@ -40,7 +40,7 @@ public final class RedstoneRuleGate {
         try {
             String gameVersion = ServerSyncCoordinator.minecraftVersion();
             var mods = new ManifestBuilder().entries(
-                    ServerSyncCoordinator.selectedRoots(server).root(ExecutionRoot.MODS));
+                    ServerSyncCoordinator.executionRoot(server, ExecutionRoot.MODS));
             var bound = ruleSet.registry(gameVersion, ModSetIdentity.of(mods));
             rules = ruleSet;
             registry = bound;
