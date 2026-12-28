@@ -179,4 +179,136 @@ class ServerChunkMarksTest {
 		ServerChunkMarks.recordDeparture(null, 0, 0);
 		assertEquals(0, ServerChunkMarks.departures());
 	}
+
+	@Test
+	void aScheduledTickFromAKnownContainerMarksItsChunk() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		Object container = new Object();
+		ServerChunkMarks.registerTickSource(container, DIMENSION);
+		marks.watch(CHUNK);
+
+		ServerChunkMarks.onScheduledTick(container, new net.minecraft.core.BlockPos(16, 5, 16));
+
+		assertEquals(Set.of(ServerChunkMarks.Family.SCHEDULED_TICK), marks.marked(CHUNK));
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void aScheduledTickFromAnUnknownContainerMarksNothing() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		marks.watch(CHUNK);
+
+		ServerChunkMarks.onScheduledTick(new Object(), new net.minecraft.core.BlockPos(16, 5, 16));
+
+		assertTrue(marks.marked(CHUNK).isEmpty());
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void anUnregisteredContainerStopsMarking() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		Object container = new Object();
+		ServerChunkMarks.registerTickSource(container, DIMENSION);
+		marks.watch(CHUNK);
+
+		ServerChunkMarks.unregisterTickSource(container);
+		ServerChunkMarks.onScheduledTick(container, new net.minecraft.core.BlockPos(16, 5, 16));
+
+		assertTrue(marks.marked(CHUNK).isEmpty());
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void aScheduledTickMarksNothingWhileNoChunkIsWatched() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		Object container = new Object();
+		ServerChunkMarks.registerTickSource(container, DIMENSION);
+
+		ServerChunkMarks.onScheduledTick(container, new net.minecraft.core.BlockPos(16, 5, 16));
+
+		assertEquals(0, marks.watchedCount());
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void watchingAnswersBothWays() {
+		var marks = new ServerChunkMarks();
+
+		assertFalse(marks.watching(CHUNK));
+		marks.watch(CHUNK);
+		assertTrue(marks.watching(CHUNK));
+	}
+
+	@Test
+	void eachNativeEntryPointMarksItsFamily() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		marks.watch(CHUNK);
+
+		ServerChunkMarks.onBlockStateChanged(DIMENSION, new net.minecraft.core.BlockPos(16, 5, 16));
+		ServerChunkMarks.onBlockEntityChanged(DIMENSION, new net.minecraft.core.BlockPos(17, 9, 17));
+		ServerChunkMarks.onEntityChanged(DIMENSION, 18, 18);
+
+		assertEquals(Set.of(ServerChunkMarks.Family.BLOCK, ServerChunkMarks.Family.BLOCK_ENTITY,
+			ServerChunkMarks.Family.ENTITY), marks.marked(CHUNK));
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void aNativeEntryPointForAnotherDimensionMarksNothing() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		marks.watch(CHUNK);
+		var other = net.minecraft.resources.Identifier.fromNamespaceAndPath("minecraft", "the_nether");
+
+		ServerChunkMarks.onBlockStateChanged(other, new net.minecraft.core.BlockPos(16, 5, 16));
+		ServerChunkMarks.onBlockEntityChanged(other, new net.minecraft.core.BlockPos(16, 5, 16));
+		ServerChunkMarks.onEntityChanged(other, 16, 16);
+
+		assertTrue(marks.marked(CHUNK).isEmpty());
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void aNativeEntryPointDoesNothingWhileNothingIsWatched() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+
+		ServerChunkMarks.onBlockStateChanged(DIMENSION, new net.minecraft.core.BlockPos(16, 5, 16));
+		ServerChunkMarks.onBlockEntityChanged(DIMENSION, new net.minecraft.core.BlockPos(16, 5, 16));
+		ServerChunkMarks.onEntityChanged(DIMENSION, 16, 16);
+		ServerChunkMarks.onScheduledTick(new Object(), new net.minecraft.core.BlockPos(16, 5, 16));
+
+		assertEquals(0, marks.watchedCount());
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void aNativeEntryPointDoesNothingWhenNothingIsInstalled() {
+		ServerChunkMarks.clear();
+
+		ServerChunkMarks.onBlockStateChanged(DIMENSION, new net.minecraft.core.BlockPos(16, 5, 16));
+		ServerChunkMarks.onBlockEntityChanged(DIMENSION, new net.minecraft.core.BlockPos(16, 5, 16));
+		ServerChunkMarks.onEntityChanged(DIMENSION, 16, 16);
+		ServerChunkMarks.onScheduledTick(new Object(), new net.minecraft.core.BlockPos(16, 5, 16));
+
+		assertFalse(ServerChunkMarks.watchingInstalled());
+	}
+
+	@Test
+	void aNativeEntryPointWithoutADimensionMarksNothing() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		marks.watch(CHUNK);
+
+		ServerChunkMarks.onBlockStateChanged(null, new net.minecraft.core.BlockPos(16, 5, 16));
+		ServerChunkMarks.onEntityChanged(null, 16, 16);
+
+		assertTrue(marks.marked(CHUNK).isEmpty());
+		ServerChunkMarks.clear();
+	}
 }

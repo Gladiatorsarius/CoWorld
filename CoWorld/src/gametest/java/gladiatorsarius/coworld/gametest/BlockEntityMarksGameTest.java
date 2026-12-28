@@ -37,7 +37,7 @@ public final class BlockEntityMarksGameTest {
 
 			var marks = new ServerChunkMarks();
 			ServerChunkMarks.install(marks);
-			ServerChunkMarks.onBlockEntityChanged(helper.getLevel(), absolute);
+			ServerChunkMarks.onBlockEntityChanged(helper.getLevel().dimension().identifier(), absolute);
 			var unwatched = marks.marked(chunk);
 			marks.takeChanged(chunk);
 
