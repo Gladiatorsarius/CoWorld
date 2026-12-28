@@ -40,6 +40,11 @@ import java.util.stream.Stream;
  */
 public final class HeldChunkCaptureGameTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	/**
+	 * How long each case may take. A held chunk has to generate and load before it can be captured, and the default
+	 * twenty ticks is a limit on the structure's setup, not on a chunk that is being loaded for the first time.
+	 */
+	private static final int VERDICT_TICKS = 200;
 
 	/**
 	 * The hold a child takes on a chunk it means to hash: it loads the chunk and keeps it resident, and it does not
@@ -57,7 +62,7 @@ public final class HeldChunkCaptureGameTest {
 		return RngCapture.PartitionState.read(draws);
 	}
 
-	@GameTest
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChunkHeldWithoutTickingCapturesTheSameBytesTwice(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
 		var held = new ChunkPos((origin.getX() >> 4) + 48, (origin.getZ() >> 4) + 48);
@@ -75,7 +80,7 @@ public final class HeldChunkCaptureGameTest {
 				var chunk = source.getChunk(held.getMinBlockX() >> 4, held.getMinBlockZ() >> 4, ChunkStatus.FULL,
 					false);
 				if (chunk == null) {
-					if (ticks[0] > 60) result.set("the held chunk never loaded");
+					if (ticks[0] > VERDICT_TICKS - 40) result.set("the held chunk never loaded");
 					return;
 				}
 				if (!(chunk instanceof net.minecraft.world.level.chunk.LevelChunk full)) {
@@ -90,7 +95,7 @@ public final class HeldChunkCaptureGameTest {
 			}
 		});
 
-		helper.runAfterDelay(80, () -> {
+		helper.runAfterDelay(VERDICT_TICKS - 20, () -> {
 			var answer = result.get();
 			helper.assertTrue(answer != null && answer.startsWith("same:"),
 				"a held chunk that does not tick did not capture twice: " + answer);
@@ -110,7 +115,7 @@ public final class HeldChunkCaptureGameTest {
 		return Arrays.equals(first.get(), second.get()) ? "same:" + first.get().length : "different";
 	}
 
-	@GameTest
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChunkThatIsNotOnDiskIsLeftAlone(GameTestHelper helper) {
 		var absent = new ChunkPos(200_000, 200_000);
 		var result = new AtomicReference<String>();
@@ -129,7 +134,7 @@ public final class HeldChunkCaptureGameTest {
 					return;
 				}
 				if (!scan.get().isDone()) {
-					if (ticks[0] > 60) result.set("the scan never finished");
+					if (ticks[0] > VERDICT_TICKS - 40) result.set("the scan never finished");
 					return;
 				}
 				if (scan.get().isCompletedExceptionally()) {
@@ -149,7 +154,7 @@ public final class HeldChunkCaptureGameTest {
 			}
 		});
 
-		helper.runAfterDelay(80, () -> {
+		helper.runAfterDelay(VERDICT_TICKS - 20, () -> {
 			helper.assertTrue("absent".equals(result.get()),
 				"a chunk that is not on disk was not left alone: " + result.get());
 			helper.succeed();
