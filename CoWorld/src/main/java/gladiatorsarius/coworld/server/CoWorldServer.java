@@ -337,6 +337,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				// later tick, after the child has had its second to finish what it was simulating.
 				var backs = handBacks;
 				if (session != null && backs != null) backs.begin(session, server.getTickCount());
+				var inputs = inputPath;
+				if (session != null && inputs != null) inputs.forget(session.sessionId());
 			}
 			sync.disconnect(listener.player);
 		});

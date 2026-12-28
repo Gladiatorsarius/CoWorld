@@ -96,8 +96,12 @@ public final class ServerInputPath {
 
 	private final Map<UUID, Map<Sent, Retry>> retries = new java.util.HashMap<>();
 	private final Map<UUID, java.util.ArrayDeque<Predicted>> predicted = new java.util.HashMap<>();
-	/** The actions this server has given up on, so the routing's retained copy is never delivered later. */
-	private final Map<UUID, java.util.Set<Sent>> abandoned = new java.util.HashMap<>();
+	/**
+	 * The actions this server has given up on, so the routing's retained copy is never delivered later. The action is
+	 * the target's own history rather than the session's: a handover moves the target, retained copy included, to
+	 * another session, and the owner that took it over owes the same silence the first one did.
+	 */
+	private final java.util.Set<Sent> abandoned = new java.util.HashSet<>();
 	/** The predictions this server has stopped trying to deliver, waiting for the caller to correct them. */
 	private final Map<UUID, java.util.List<GivenUp>> givenUp = new java.util.HashMap<>();
 	private long now;
@@ -186,7 +190,7 @@ public final class ServerInputPath {
 			var key = new Sent(new ChunkHashComparer.ChunkKey(delivery.scope().dimension(),
 				new net.minecraft.world.level.ChunkPos(delivery.scope().x(), delivery.scope().z())), delivery.sequence());
 			var retry = pending.get(key);
-			if (retry == null && abandoned.getOrDefault(session, java.util.Set.of()).contains(key)) continue;
+			if (retry == null && abandoned.contains(key)) continue;
 			if (retry != null && retry.dueAt() > now) continue;
 			// A target held for a handover has a sequence but nothing was ever sent, so it has no retry of its own:
 			// its first send is the one that starts the clock, which is what keeps a long handover from giving up on
@@ -225,7 +229,7 @@ public final class ServerInputPath {
 				continue;
 			}
 			iterator.remove();
-			abandoned.computeIfAbsent(session, ignored -> new java.util.HashSet<>()).add(entry.getKey());
+		abandoned.add(entry.getKey());
 			if (writes == null || writes.isEmpty()) {
 				continue;
 			}
@@ -253,6 +257,37 @@ public final class ServerInputPath {
 		return waiting == null ? java.util.List.of() : java.util.List.copyOf(waiting);
 	}
 
+	/**
+	 * Forget everything this path holds for a session that has ended: the actions it never answered, the predictions it
+	 * made, and the corrections it was never sent. An abandonment is kept while another route still holds its target,
+	 * because the retained copy it suppresses would otherwise be delivered to the owner that took the chunk over. Call
+	 * it once the session's routes are gone, and pass the session that is ending either way: it is left out of the
+	 * routes the decision is made from.
+	 */
+	public void forget(UUID session) {
+		Objects.requireNonNull(session, "session");
+		retries.remove(session);
+		predicted.remove(session);
+		givenUp.remove(session);
+		if (abandoned.isEmpty()) return;
+		abandoned.removeIf(sent -> !routedElsewhere(sent.chunk(), session));
+	}
+
+	/** Whether a route other than the ending session's still holds this target, which is what keeps an abandonment. */
+	private boolean routedElsewhere(ChunkHashComparer.ChunkKey chunk, UUID ending) {
+		for (var session : lanes.sessions()) {
+			if (session.equals(ending)) continue;
+			var routing = lanes.routing(session);
+			if (routing.isPresent() && routing.get().route(chunk).isPresent()) return true;
+		}
+		return false;
+	}
+
+	/** How many given-up actions this path is keeping silent, which is the state a session's end has to leave bounded. */
+	int abandoned() {
+		return abandoned.size();
+	}
+
 	/** How many actions this session still has waiting for an answer. */
 	int pending(UUID session) {
 		var waiting = retries.get(session);
@@ -273,10 +308,13 @@ public final class ServerInputPath {
 
 	/** Nothing below the watermark can still be waiting for an answer. */
 	private void forgetAcknowledged(UUID session, InputPackets.Watermark watermark) {
-		var pending = retries.get(session);
-		if (pending == null) return;
 		var chunk = new ChunkHashComparer.ChunkKey(watermark.scope().dimension(),
 			new net.minecraft.world.level.ChunkPos(watermark.scope().x(), watermark.scope().z()));
+		// The routing dropped every retained copy up to this sequence to accept the acknowledgement, so an abandonment
+		// at or below it has nothing left to suppress.
+		abandoned.removeIf(sent -> sent.chunk().equals(chunk) && sent.sequence() <= watermark.lastAppliedSequence());
+		var pending = retries.get(session);
+		if (pending == null) return;
 		pending.keySet().removeIf(sent -> sent.chunk().equals(chunk)
 			&& sent.sequence() <= watermark.lastAppliedSequence());
 		if (pending.isEmpty()) retries.remove(session);

@@ -9,6 +9,7 @@ import gladiatorsarius.coworld.server.deltasync.ServerChunkInstall;
 import gladiatorsarius.coworld.server.sync.ServerChunkVersions;
 import gladiatorsarius.coworld.server.deltasync.ServerCycleLanes;
 import gladiatorsarius.coworld.server.deltasync.ServerInputLanes;
+import gladiatorsarius.coworld.server.deltasync.ServerInputPath;
 import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
@@ -18,6 +19,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -47,21 +49,7 @@ public final class HandoverInputRouteGameTest {
 		var inputs = new ServerInputLanes();
 		inputs.joined(from.sessionId());
 		inputs.joined(to.sessionId());
-		var ticks = new AtomicLong();
-		var lanes = new ServerCycleLanes(ledger,
-			new HandoverCoordinator(ledger, offer -> false, owner -> null),
-			new ServerChunkInstall(new ServerChunkInstall.Slots() {
-				@Override
-				public void write(ServerChunkInstall.Write write) {
-					throw new ServerChunkInstall.Refused(ServerChunkInstall.Refusal.NO_LEVEL,
-						"this game test proves routing, not installation");
-				}
-
-				@Override
-				public void restore(ServerChunkInstall.Write write) {
-				}
-			}, new ServerChunkVersions()), TIMEOUT_TICKS, ticks::get);
-		lanes.inputs(inputs);
+		var lanes = serverLanes(ledger, inputs);
 
 		var first = transfer(helper, ledger, unit, OwnershipLedger.RealServer.INSTANCE, from, west, east, 0, 1, 1, 2, 2);
 		lanes.committed(first);
@@ -95,6 +83,78 @@ public final class HandoverInputRouteGameTest {
 				.lastAppliedInput() == 0,
 			"a member nothing was sequenced for floors at zero");
 		helper.succeed();
+	}
+
+	/**
+	 * In-game check that a given-up action stays given up when the chunk changes hands.
+	 *
+	 * <p>A give-up is the real server's own decision about one action, and the action stays retained in the target's
+	 * sequence history, which a handover moves to the session that took the chunk over. This runs the live commit path
+	 * for that move on a real server and then ends the session that gave the action up: the retained copy must not
+	 * reach the new owner, which would apply a write the first owner was told never happened.
+	 */
+	@GameTest
+	public void aGivenUpActionIsNeverDeliveredToTheSessionThatTookTheChunkOver(GameTestHelper helper) {
+		var level = helper.getLevel();
+		var dimension = level.dimension().identifier();
+		var origin = helper.absolutePos(new BlockPos(2, 2, 2));
+		var west = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		var east = new ChunkPos(west.x() + 1, west.z());
+		var unit = new TransferUnit(dimension, Set.of(west, east));
+		var from = new OwnershipLedger.SubServer(new UUID(0L, 0xC1L));
+		var to = new OwnershipLedger.SubServer(new UUID(0L, 0xD2L));
+		var ledger = new OwnershipLedger(10);
+		var inputs = new ServerInputLanes();
+		inputs.joined(from.sessionId());
+		inputs.joined(to.sessionId());
+		var lanes = serverLanes(ledger, inputs);
+
+		var first = transfer(helper, ledger, unit, OwnershipLedger.RealServer.INSTANCE, from, west, east, 0, 1, 1, 2, 2);
+		lanes.committed(first);
+		var key = new ChunkHashComparer.ChunkKey(dimension, west);
+		var scope = new InputScope<>(key, from.sessionId(), first.ownership().generation());
+		var path = new ServerInputPath(ignored -> Optional.of(scope), inputs);
+		path.tick(0);
+		var forwarded = path.action(dimension, origin, new UUID(0L, 1L),
+			new InputPackets.BlockUpdate(origin.getX(), origin.getY(), origin.getZ(), "minecraft:andesite"));
+		helper.assertTrue(forwarded.frame().isPresent(), "the owning session's route takes the action");
+		for (long tick = 0; tick < ServerInputPath.GIVE_UP_TICKS; tick += ServerInputPath.RESEND_TIMEOUT_TICKS) {
+			path.tick(tick);
+			path.replay(from.sessionId());
+		}
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1);
+		path.replay(from.sessionId());
+		helper.assertTrue(path.takeGivenUp(from.sessionId()).size() == 1,
+			"an action the owner never answered is given up once its window passes");
+
+		var second = transfer(helper, ledger, unit, from, to, west, east, 2, 2, 2, 3, 3);
+		lanes.committed(second);
+		path.forget(from.sessionId());
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1000);
+
+		helper.assertTrue(path.replay(to.sessionId()).isEmpty(),
+			"the given-up action is not delivered to the session that took the chunk over");
+		helper.succeed();
+	}
+
+	/** The server's own lanes and install, with an install that refuses rather than touching a level. */
+	private static ServerCycleLanes serverLanes(OwnershipLedger ledger, ServerInputLanes inputs) {
+		var ticks = new AtomicLong();
+		var lanes = new ServerCycleLanes(ledger,
+			new HandoverCoordinator(ledger, offer -> false, owner -> null),
+			new ServerChunkInstall(new ServerChunkInstall.Slots() {
+				@Override
+				public void write(ServerChunkInstall.Write write) {
+					throw new ServerChunkInstall.Refused(ServerChunkInstall.Refusal.NO_LEVEL,
+						"this game test proves routing, not installation");
+				}
+
+				@Override
+				public void restore(ServerChunkInstall.Write write) {
+				}
+			}, new ServerChunkVersions()), TIMEOUT_TICKS, ticks::get);
+		lanes.inputs(inputs);
+		return lanes;
 	}
 
 	/** One handover through the ledger's own steps: readiness, stop, the source's final state, the install. */

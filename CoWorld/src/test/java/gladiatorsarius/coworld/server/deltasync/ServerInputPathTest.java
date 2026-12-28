@@ -50,6 +50,113 @@ class ServerInputPathTest {
 			new Frontier(GENERATION, 5, Map.of(CHUNK, new Boundary(3, appliedInput)), Set.of()));
 	}
 
+	/** Run the ticks and resends an action needs to be given up, so the caller starts from a given-up action. */
+	private static void giveUp(ServerInputPath path, UUID session) {
+		for (long tick = 0; tick < ServerInputPath.GIVE_UP_TICKS; tick += ServerInputPath.RESEND_TIMEOUT_TICKS) {
+			path.tick(tick);
+			path.replay(session);
+		}
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1);
+		path.replay(session);
+	}
+
+	@Test
+	void aGivenUpActionIsNotDeliveredToTheOwnerThatTookTheChunkOver() {
+		var lanes = new ServerInputLanes();
+		var taker = new UUID(0L, 0xBB);
+		lanes.joined(SESSION);
+		lanes.joined(taker);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		path.action(WORLD, PLACE, CAUSE, update());
+		giveUp(path, SESSION);
+
+		assertEquals(1, path.abandoned(), "the given-up action is kept so it is never delivered again");
+		assertTrue(lanes.handOver(KEY, SESSION, taker, GENERATION + 1),
+			"the target moves to the session that takes the chunk over");
+		path.forget(SESSION);
+		assertEquals(1, path.abandoned(),
+			"and the session that gave it up ending does not hand it back, because another route holds the target");
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1000);
+
+		assertTrue(path.replay(taker).isEmpty(),
+			"a given-up action is never delivered, not even to the owner the chunk was handed to");
+	}
+
+	@Test
+	void anEndedSessionTakesItsInputStateAndItsAbandonmentsWithIt() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var owner = new java.util.concurrent.atomic.AtomicReference<>(Optional.of(scope()));
+		var path = new ServerInputPath(chunk -> owner.get(), lanes);
+		path.tick(0);
+		path.action(WORLD, PLACE, CAUSE, update());
+		giveUp(path, SESSION);
+		var next = PLACE.offset(1, 0, 0);
+		path.action(WORLD, next, new UUID(0L, 2L), update());
+
+		assertEquals(1, path.abandoned(), "the given-up action is kept while a route holds its target");
+
+		path.forget(SESSION);
+
+		assertEquals(0, path.abandoned(),
+			"a session that ends takes the abandonments of the targets no route holds any more");
+		assertEquals(0, path.pending(SESSION), "an ended session has nothing left waiting for an answer");
+		assertFalse(path.tracked(SESSION), "and keeps no retry map at all");
+		assertFalse(path.predicted(SESSION, WORLD, next), "its predictions are forgotten with it");
+		assertTrue(path.takeGivenUp(SESSION).isEmpty(), "and a correction it was never sent is not sent to nobody");
+
+		var later = new UUID(0L, 0xBB);
+		lanes.joined(later);
+		owner.set(Optional.of(new InputScope<>(KEY, later, GENERATION)));
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1000);
+		path.action(WORLD, PLACE, new UUID(0L, 3L), update());
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1000 + ServerInputPath.RESEND_TIMEOUT_TICKS);
+
+		assertEquals(1, path.replay(later).size(),
+			"a session that ends leaves no abandonment behind for the next owner of the same chunk");
+	}
+
+	@Test
+	void anAcknowledgementOnlyClearsTheAbandonmentOfItsOwnTarget() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(chunk -> Optional.of(new InputScope<>(chunk, SESSION, GENERATION)), lanes);
+		path.tick(0);
+		var here = InputRelay.delivery(path.action(WORLD, PLACE, CAUSE, update()).frame().orElseThrow());
+		path.action(WORLD, new BlockPos(3 * 16 + 2, 70, 4 * 16 + 2), new UUID(0L, 2L), update());
+		giveUp(path, SESSION);
+		assertEquals(2, path.abandoned(), "both actions the owner never answered are given up");
+
+		assertTrue(path.acknowledge(SESSION, new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x(), POSITION.z(), SESSION, GENERATION), here.sequence())),
+			"the owner acknowledges the target it applied");
+
+		assertEquals(1, path.abandoned(),
+			"the other target keeps its abandonment, because its retained copy is still there to be sent");
+		assertEquals(0, path.pending(SESSION), "and nothing is left waiting for an answer");
+		assertTrue(path.replay(SESSION).isEmpty(), "the given-up action on the other target is still never sent");
+	}
+
+	@Test
+	void anAcknowledgedSequenceIsNotAbandonedAnyMore() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		var first = InputRelay.delivery(path.action(WORLD, PLACE, CAUSE, update()).frame().orElseThrow());
+		giveUp(path, SESSION);
+		assertEquals(1, path.takeGivenUp(SESSION).size(), "the action the owner never answered is given up");
+		assertEquals(1, path.abandoned(), "and its sequence is kept so the retained copy is never sent again");
+
+		assertTrue(path.acknowledge(SESSION, new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x(), POSITION.z(), SESSION, GENERATION), first.sequence())),
+			"a later acknowledgement of that sequence is still accepted");
+		assertEquals(0, path.abandoned(),
+			"the acknowledgement dropped the retained copy, so there is nothing left to keep it silent");
+		assertTrue(path.replay(SESSION).isEmpty(), "and the acknowledged action is not sent again either");
+	}
+
 	@Test
 	void aPredictionStaysAnswerableForItsWholeWindow() {
 		var lanes = new ServerInputLanes();
@@ -107,6 +214,7 @@ class ServerInputPathTest {
 		var delivered = path.replay(SESSION);
 
 		assertEquals(1, delivered.size(), "the held action is delivered once routing resumes, however long it waited");
+		assertTrue(path.replay(SESSION).isEmpty(), "and its first send starts its own resend clock");
 	}
 
 	@Test
@@ -331,6 +439,7 @@ class ServerInputPathTest {
 		assertEquals(SESSION, delivery.scope().ownerSession());
 		assertEquals(GENERATION, delivery.scope().generation());
 		assertEquals(CAUSE, delivery.cause());
+		assertEquals(Set.of(SESSION), path.sessions(), "the sessions a resend looks at are the ones with a route");
 	}
 
 	@Test
