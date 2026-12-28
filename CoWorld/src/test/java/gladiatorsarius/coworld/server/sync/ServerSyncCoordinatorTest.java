@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.sync;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -25,6 +26,24 @@ class ServerSyncCoordinatorTest {
 		UUID.fromString("00000000-0000-4000-8000-000000000071"),
 		UUID.fromString("00000000-0000-4000-8000-000000000072"));
 	private static final byte[] HASH = new byte[32];
+
+	@Test
+	void aSessionAdmittedFromCacheIsReadyForAClaim() {
+		assertTrue(ServerSyncCoordinator.readyForClaim(true, null, false, false, false),
+			"a verified hit has nothing to send and nothing to wait for, so a claim can see it caught up");
+	}
+
+	@Test
+	void aSessionWithNoAdmissionIsNotReadyForAClaim() {
+		assertFalse(ServerSyncCoordinator.readyForClaim(false, null, true, false, true),
+			"no admission and no verified hit means the execution files were never established");
+	}
+
+	@Test
+	void aSessionWithWorkLeftIsNotReadyForAClaim() {
+		assertFalse(ServerSyncCoordinator.readyForClaim(false, null, false, true, false),
+			"a read in flight is not caught up");
+	}
 
 	@Test
 	void acceptsADeclaredRevisionThisServerWouldSend() throws Exception {
