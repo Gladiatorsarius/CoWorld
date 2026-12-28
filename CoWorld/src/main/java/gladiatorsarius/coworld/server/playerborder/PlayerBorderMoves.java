@@ -57,6 +57,15 @@ public final class PlayerBorderMoves {
 	}
 
 	/**
+	 * The ledger as this seam, so a caller has nothing to fill in: the ledger now names the unit each chunk was
+	 * committed under, which is exactly what a crossing has to move.
+	 */
+	public static Units unitsOf(gladiatorsarius.coworld.server.ownership.OwnershipLedger ledger) {
+		Objects.requireNonNull(ledger, "ledger");
+		return ledger::unitAt;
+	}
+
+	/**
 	 * The moves this crossing produces.
 	 *
 	 * @return the crossing with its moves, or empty when this crossing moves nothing
