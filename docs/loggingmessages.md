@@ -115,6 +115,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[handover]` | `relay to the child failed reason={}` | The loopback link refused the frame; the real server's attempt times out on its own. |
 | `CoWorldServer` | `[deltasync]` | `cycle without a committed unit session={} sequence={}` | A cycle arrived from a session that owns nothing; there is no frontier it could continue. |
 | `CoWorldServer` | `[deltasync]` | `cycle session={} sequence={} admission={} install={} refused={}` | What one reported cycle was admitted as, what its install decided, and which step refused it. |
+| `CoWorldServer` | `[deltasync]` | `input forwarded session={} chunk={},{} sequence={} bytes={}` | An action on an owned chunk went to that chunk's owner as its sequenced delivery. |
+| `CoWorldServer` | `[deltasync]` | `input not sent session={} bytes={} reason=budget` | The owner's transfer budget could not pay for the delivery, so it was not sent. |
 | `CoWorldServer` | `[deltasync]` | `watermark session={} chunk={},{},{} sequence={} accepted={}` | An owner acknowledged the last input sequence it applied on one target, and whether the real server took it. |
 | `CoWorldServer` | `[deltasync]` | `relay session={} chunks={} bytes={}` | An installed cycle went to another session whose view holds a chunk it changed. |
 | `CoWorldServer` | `[deltasync]` | `relay not sent session={} bytes={} reason=budget` | The receiving session's transfer budget could not pay for the relayed cycle, so it was not sent. |
