@@ -60,6 +60,20 @@ class PlayerStateReadTest {
 	}
 
 	@Test
+	void aStateWithManySmallTagsReadsEvenThoughItsTagsCostMoreThanItsBytes() {
+		// A real player's save is many small tags. The counter charges each tag's own overhead on top of its payload,
+		// so a quota sized to the byte length refuses a state the format allows - which is exactly what happened in
+		// the gametest before the quota became the field's bound.
+		var wide = new CompoundTag();
+		for (int index = 0; index < 400; index++) wide.putInt("k" + index, index);
+		byte[] bytes = write(wide);
+
+		var state = PlayerStateRead.read(transfer(bytes, write(cursor())));
+
+		assertEquals(399, state.savedData().getInt("k399").orElseThrow());
+	}
+
+	@Test
 	void trailingBytesAfterAFieldRefuseTheWholeTransfer() {
 		byte[] withTrailing = concat(write(cursor()), new byte[]{0});
 
