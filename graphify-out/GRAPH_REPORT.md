@@ -1,17 +1,17 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 578 files · ~371,274 words
+- 578 files · ~371,303 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 6, .properties 2, .gz 2)
 
 ## Summary
-- 9727 nodes · 39509 edges · 452 communities (186 shown, 266 thin omitted)
+- 9727 nodes · 39503 edges · 452 communities (186 shown, 266 thin omitted)
 - Extraction: 87% EXTRACTED · 13% INFERRED · 0% AMBIGUOUS · INFERRED: 5189 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `2e04dcac`
+- Built from commit: `061a49bb`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1087,7 +1087,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `ResidentBorderBandCaptureTest` be split into smaller, more focused modules?**
   _Cohesion score 0.09887005649717515 - nodes in this community are weakly interconnected._
 - **Why does `Position` connect `Position` to `ResidentBorderBandCaptureTest`, `VanillaRepeaterComparatorRuleTest`, `BorderTopology`, `TransferUnit`, `VanillaQuasiConnectivityRuleTest`, `TopologyChangeDecisionTest`, `org.junit.jupiter.api.Test`, `VanillaDirectedSignalRuleTest`, `BandFactsTest`, `list`, `Family`, `org.spongepowered.asm.mixin.Mixin`, `LedgerBackedArbitrationTest`, `Answer`, `BandSummary`, `RedstoneSetGraphTest`, `ConsolidationSourcePlannerTest`, `.view`, `VanillaPistonMoveRuleTest`, `MultiBorderPreviewTest`, `.registry`, `VanillaDustRuleTest`, `VanillaObserverRearNotificationRuleTest`, `ResidentPositionCoverage.java`, `StateResolver`, `ConsolidationCornerReservationCompositionTest`, `.assertEquals`, `VanillaBandFactsTest`, `VanillaObserverRuleTest`, `.collect`, `net.minecraft.world.level.block.state.BlockState`, `OwnershipLedger`, `Chunk`, `.touched`, `Query`?**
-  _High betweenness centrality (0.027) - this node is a cross-community bridge._
+  _High betweenness centrality (0.026) - this node is a cross-community bridge._
 - **Should `VanillaRepeaterComparatorRuleTest` be split into smaller, more focused modules?**
   _Cohesion score 0.12956810631229235 - nodes in this community are weakly interconnected._
 - **Why does `CacheDeclaration` connect `CacheDeclaration` to `Single implementation list`, `.rejects`, `HelloTest`, `CacheCompatibilityValidatorTest`, `ClientSyncBridge`, `ManifestEntry`, `.onInitializeServer`, `ioexception`, `ClientSettings`, `ServerSyncCoordinator`, `HandshakeHandler`, `net.minecraft.network.FriendlyByteBuf`, `Technical Plan (Architecture)`?**
