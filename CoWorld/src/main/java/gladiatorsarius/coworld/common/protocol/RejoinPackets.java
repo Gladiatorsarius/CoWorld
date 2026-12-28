@@ -93,10 +93,10 @@ public final class RejoinPackets {
 			}
 			// No capacity hint: the set holds at most MAX_CHUNKS entries, and a capacity derived from the count is
 			// arithmetic no test can observe, which makes it a mutation that survives for the wrong reason.
-			Set<Long> keys = new HashSet<>();
+			Set<ChunkKey> keys = new HashSet<>();
 			for (Entry entry : entries) {
 				Objects.requireNonNull(entry, "entry");
-				if (!keys.add(key(entry.x(), entry.z()))) {
+				if (!keys.add(new ChunkKey(entry.x(), entry.z()))) {
 					throw new IllegalArgumentException("duplicate rejoin chunk key");
 				}
 			}
@@ -226,7 +226,7 @@ public final class RejoinPackets {
 		return dimension;
 	}
 
-	private static long key(int x, int z) {
-		return ((long) x << 32) | (z & 0xffffffffL);
+	/** One chunk's key inside a message: a value of its own rather than a packed long nothing can check. */
+	private record ChunkKey(int x, int z) {
 	}
 }
