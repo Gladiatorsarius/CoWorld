@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
 import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
 import gladiatorsarius.coworld.server.playerborder.PlayerStateInstall;
 import gladiatorsarius.coworld.server.playerborder.PlayerStateRead;
+import gladiatorsarius.coworld.server.playerborder.PlayerStateReturn;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerTarget;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -16,6 +17,7 @@ import net.minecraft.world.item.Items;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -126,6 +128,31 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(read.getList("Inventory").isPresent() || read.contains("Inventory"),
 			"the file holds no inventory: the server's own last state was lost across the freeze");
 		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RETURNED);
+		helper.succeed();
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void anArrivedTransferInstallsAndLiftsTheFreeze(GameTestHelper helper) {
+		ServerPlayer child = helper.makeMockServerPlayerInLevel();
+		ServerPlayer home = helper.makeMockServerPlayerInLevel();
+		child.getInventory().setItem(0, new ItemStack(Items.GOLD_INGOT, 6));
+		var freeze = PlayerFreeze.server();
+		freeze.setEnabled(true);
+		freeze.freeze(home.getUUID(), new UUID(0, 74), 15L);
+
+		// What the child publishes on the way back, applied to the player who stayed here.
+		var transfer = transfer(home.getUUID(), 3L, new ServerPlayerTarget(child).state());
+		var outcome = new PlayerStateReturn(freeze).returned(transfer,
+			playerId -> Optional.of(new ServerPlayerTarget(home)));
+
+		helper.assertTrue(outcome.isPresent(), "the transfer was not handled at all");
+		helper.assertTrue(outcome.get().result() == PlayerStateInstall.Result.INSTALLED,
+			"the returned state was refused: " + outcome.get().result());
+		helper.assertTrue(outcome.get().unfrozen(), "an installed state did not lift the freeze");
+		helper.assertTrue(!freeze.frozen(home.getUUID()), "the player is still frozen after their state came home");
+		helper.assertTrue(home.getInventory().getItem(0).is(Items.GOLD_INGOT), "the returned state was not applied");
+		helper.assertTrue(home.getInventory().getItem(0).getCount() == 6,
+			"the returned stack size was not applied: " + home.getInventory().getItem(0).getCount());
 		helper.succeed();
 	}
 
