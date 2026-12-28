@@ -44,6 +44,8 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
 import gladiatorsarius.coworld.server.playerborder.PlayerBorderCoordinator;
+import gladiatorsarius.coworld.server.playerborder.PlayerBorderCrossingFeed;
+import gladiatorsarius.coworld.server.playerborder.PlayerBorderMoves;
 import gladiatorsarius.coworld.server.rejoin.RejoinHashExchange;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.protocol.RejoinPackets;
@@ -124,6 +126,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ClaimRounds claimRounds;
 	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
 	private static PlayerBorderCoordinator playerBorders;
+	/** The crossings already handed on, so one crossing starts one hand-back and not one per tick. */
+	private static final PlayerBorderCrossingFeed crossingFeed = new PlayerBorderCrossingFeed();
 	/** What each accepted session declared it already holds, and the answer its next capture gets. */
 	private static RejoinHashExchange rejoinHashes;
 	private static ClaimEligibility claimEligibility;
@@ -380,6 +384,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
 			returnDisconnected(server.getTickCount());
+			handOverCrossings(server);
 			startRequestedHandBacks(server.getTickCount());
 			installHandBacks(server, server.getTickCount());
 			guardSubServerTps(server.getTickCount());
@@ -433,6 +438,42 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CoWorldLog.debug("[disconnect] hand-back session={} owned={} retired_attempts={} reclaimed={} kept={} tick={}",
 				session.sessionId(), returned.units().size(), retired.size(), reclaimed.reclaimed().size(),
 				reclaimed.kept().size(), tick);
+		}
+	}
+
+	/**
+	 * The units a player crossing leaves go back to the real server. The crossing itself is the border authority's
+	 * decision, and the feed hands each one on once; this only pairs the session behind the player and starts the
+	 * attempt. A unit the player enters is left to the claim round, which already ranks every tracked seed.
+	 */
+	private static void handOverCrossings(MinecraftServer server) {
+		var coordinator = playerBorders;
+		var spine = ownership;
+		var handovers = CoWorldServer.handovers;
+		var sessions = ownershipSessions;
+		if (coordinator == null || spine == null || handovers == null || sessions == null) return;
+		var players = new java.util.ArrayList<UUID>(server.getPlayerList().getPlayerCount());
+		for (var player : server.getPlayerList().getPlayers()) {
+			players.add(player.getUUID());
+		}
+		long tick = server.getTickCount();
+		crossingFeed.tick(players, PlayerBorderCrossingFeed.crossingsOf(coordinator),
+			PlayerBorderMoves.unitsOf(spine.ledger()), crossing -> handBackLeavingUnits(crossing, tick));
+	}
+
+	/** One handed-on crossing: every unit the player left goes back to the real server. */
+	private static void handBackLeavingUnits(PlayerBorderMoves.Crossing crossing, long tick) {
+		var sessions = ownershipSessions;
+		var coordinator = handovers;
+		if (sessions == null || coordinator == null) return;
+		var sessionId = sessions.session(crossing.playerId());
+		if (sessionId == null) return;
+		var session = new OwnershipLedger.SubServer(sessionId);
+		for (var move : crossing.moves()) {
+			if (move.direction() != PlayerBorderMoves.Direction.LEAVING) continue;
+			var started = coordinator.begin(move.unit(), session, OwnershipLedger.RealServer.INSTANCE, tick);
+			CoWorldLog.debug("[handover] crossing hand-back player={} crossing={} chunks={} attempt={}", crossing.playerId(),
+				crossing.id(), move.unit().chunks().size(), started.map(OwnershipLedger.Offer::id).orElse(-1L));
 		}
 	}
 
