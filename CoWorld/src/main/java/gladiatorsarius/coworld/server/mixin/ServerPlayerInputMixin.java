@@ -25,10 +25,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(ServerPlayerGameMode.class)
 public final class ServerPlayerInputMixin {
+	@org.spongepowered.asm.mixin.Shadow
+	@org.spongepowered.asm.mixin.Final
+	protected ServerPlayer player;
+
 	@Inject(method = "useItemOn", at = @At("HEAD"))
 	private void coworld$beginItemUse(ServerPlayer player, Level level, ItemStack stack, InteractionHand hand,
 			BlockHitResult hit, CallbackInfoReturnable<InteractionResult> cir) {
-		PlayerInputAction.begin();
+		PlayerInputAction.begin(player.getUUID(), player.level().getGameTime());
 	}
 
 	@Inject(method = "useItemOn", at = @At("RETURN"))
@@ -39,7 +43,7 @@ public final class ServerPlayerInputMixin {
 
 	@Inject(method = "destroyBlock", at = @At("HEAD"))
 	private void coworld$beginBreak(BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
-		PlayerInputAction.begin();
+		PlayerInputAction.begin(player.getUUID(), player.level().getGameTime());
 	}
 
 	@Inject(method = "destroyBlock", at = @At("RETURN"))
