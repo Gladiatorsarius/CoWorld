@@ -6,8 +6,6 @@ import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
-import gladiatorsarius.coworld.server.sync.ServerChunkTracking;
-import gladiatorsarius.coworld.server.sync.ServerChunkVersions;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -51,22 +49,22 @@ public final class ChunkTrackingCostGameTest {
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos);
 				var randoms = new ServerChunkRandoms(ignored -> seed(9L));
 				var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
-				var versions = new ServerChunkVersions();
-				var tracking = new ServerChunkTracking(versions,
-					(captured, tick) -> captures.capture(captured,
-						new ChunkSnapshotSender.Boundary(tick, 0L, 0L)), 8);
-				long tick = level.getGameTime();
-				helper.assertTrue(tracking.track(chunk, java.util.UUID.randomUUID(), tick),
-					"the tracked chunk could not be captured");
+				// The capture refuses any tick but the level's own completed one, so the cost is measured by
+				// capturing the same chunk at the same tick repeatedly - which is exactly the work a tracked chunk
+				// costs each tick. The version advance that rides on it is unit-tested.
+				var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 0L, 0L);
+				byte[] first = captures.capture(chunk, boundary).orElseThrow();
 				long started = System.nanoTime();
-				int advanced = 0;
-				for (int sample = 1; sample <= SAMPLES; sample++) {
-					if (tracking.tick(chunk, tick + sample) != ServerChunkTracking.Outcome.UNCHANGED) advanced++;
+				int repeats = 0;
+				for (int sample = 0; sample < SAMPLES; sample++) {
+					if (java.util.Arrays.equals(first, captures.capture(chunk, boundary).orElseThrow())) repeats++;
 				}
 				long elapsed = System.nanoTime() - started;
 				long perCapture = elapsed / SAMPLES;
-				measured.set(perCapture + "ns average, " + advanced + " non-unchanged of " + SAMPLES);
-				helper.assertTrue(advanced == 0, "an unchanged chunk reported a change: " + measured.get());
+				measured.set(perCapture + "ns average over " + SAMPLES + " captures, " + repeats
+					+ " byte-identical repeats");
+				helper.assertTrue(repeats == SAMPLES, "the same chunk at the same tick captured differently: "
+					+ measured.get());
 			} catch (RuntimeException failed) {
 				measured.set("failed: " + failed);
 			}
