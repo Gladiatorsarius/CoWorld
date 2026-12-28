@@ -296,6 +296,7 @@ class ServerInputPathTest {
 		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
 		path.tick(0);
 		path.action(WORLD, PLACE, CAUSE, update());
+		assertEquals(1, path.predictions(SESSION), "the write the client drew is queued as a prediction");
 		for (long tick = 0; tick < ServerInputPath.GIVE_UP_TICKS; tick += ServerInputPath.RESEND_TIMEOUT_TICKS) {
 			path.tick(tick);
 			path.replay(SESSION);
@@ -304,6 +305,8 @@ class ServerInputPathTest {
 		path.tick(ServerInputPath.GIVE_UP_TICKS + 1);
 		path.replay(SESSION);
 
+		assertEquals(0, path.predictions(SESSION),
+			"a given-up action is taken out of the queue rather than left to age out, so a shorter window cannot keep it");
 		assertFalse(path.predicted(SESSION, WORLD, PLACE), "a given-up action no longer answers for its position");
 		path.tick(ServerInputPath.GIVE_UP_TICKS + 1000);
 		assertTrue(path.replay(SESSION).isEmpty(),

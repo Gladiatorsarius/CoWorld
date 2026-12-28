@@ -283,6 +283,15 @@ public final class ServerInputPath {
 		return false;
 	}
 
+	/**
+	 * How many writes this session still has queued as its own predictions, which is what a give-up takes its action
+	 * out of: a prediction the server has stopped delivering is not an answer its client is still owed.
+	 */
+	int predictions(UUID session) {
+		var writes = predicted.get(session);
+		return writes == null ? 0 : writes.size();
+	}
+
 	/** How many given-up actions this path is keeping silent, which is the state a session's end has to leave bounded. */
 	int abandoned() {
 		return abandoned.size();
