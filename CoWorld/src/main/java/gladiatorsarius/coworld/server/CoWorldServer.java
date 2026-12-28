@@ -104,6 +104,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static gladiatorsarius.coworld.server.deltasync.ServerInputPath inputPath;
 	/** Whether a player action on a chunk a child owns leaves the real server as that owner's input. */
 	private static boolean forwardPlayerInput;
+	/** The breaks that left the real server and wait for the owner's cycle to confirm them before they drop. */
+	private static gladiatorsarius.coworld.server.deltasync.PendingDrops pendingDrops;
+	/** The server's tick as of its last completed tick, which is the clock the input path ages by. */
+	private static long serverTick;
 	/** The facts of the last ranked round, so an eligibility check can ask what is true now. */
 	private static volatile ClaimRounds.Facts lastClaimFacts;
 	/** Whether a won claim may be handed over, from the server config. */
@@ -178,6 +182,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				inputLanes = new gladiatorsarius.coworld.server.deltasync.ServerInputLanes();
 				inputPath = new gladiatorsarius.coworld.server.deltasync.ServerInputPath(
 					CoWorldServer::committedOwner, inputLanes);
+				pendingDrops = new gladiatorsarius.coworld.server.deltasync.PendingDrops();
 				cycleLanes.inputs(inputLanes);
 			}
 			if (ownership != null) {
@@ -204,6 +209,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			cycleRelays = null;
 			inputLanes = null;
 			inputPath = null;
+			pendingDrops = null;
 			forwardPlayerInput = false;
 			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
@@ -222,6 +228,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			HANDSHAKES.put(listener.player, handler);
 		});
 		ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
+			var drops = pendingDrops;
+			if (drops != null) drops.forgetPlayer(listener.player.getUUID());
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
 			if (handler != null) {
 				leaveChunkSnapshots(handler.activeSession());
@@ -286,6 +294,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var lanes = cycleLanes;
 			if (lanes != null) lanes.tick(server.getTickCount());
 			resendUnacknowledgedInputs(server.getTickCount());
+			var drops = pendingDrops;
+			if (drops != null) drops.expire(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
@@ -437,6 +447,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			return;
 		}
 		var lane = received.get();
+		if (lane.install() == gladiatorsarius.coworld.server.deltasync.CycleInstaller.Outcome.INSTALLED) {
+			var drops = pendingDrops;
+			if (drops != null) dropConfirmed(drops, cycle, server);
+		}
 		CoWorldLog.debug("[deltasync] cycle session={} sequence={} admission={} install={} refused={}",
 			session, cycle.sequence(), lane.admission().admission(), lane.install(), lane.refusal());
 	}
@@ -449,7 +463,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * rather than dropping a player's action.
 	 */
 	public static boolean forwardPlayerAction(net.minecraft.resources.Identifier dimension,
-			net.minecraft.core.BlockPos position, net.minecraft.world.level.block.state.BlockState state) {
+			net.minecraft.core.BlockPos position, net.minecraft.world.level.block.state.BlockState previous,
+			net.minecraft.world.level.block.state.BlockState state) {
 		var path = inputPath;
 		if (!forwardPlayerInput || path == null) return false;
 		gladiatorsarius.coworld.common.hash.PlainSlotState carried;
@@ -472,7 +487,24 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		}
 		// The write is only given up when the delivery actually left: a refused budget or a session with no player
 		// would otherwise consume the action and produce nothing, which is an item lost for good.
-		return forwardInput(owner.get().ownerSession(), forwarding);
+		if (!forwardInput(owner.get().ownerSession(), forwarding)) return false;
+		// A break removes a block the real server never removed, so vanilla never produced its drop here. The drop is
+		// owed once the owner's cycle confirms the removal, and this is where that debt is recorded.
+		var drops = pendingDrops;
+		if (drops != null && state.isAir()) {
+			try {
+				drops.broke(gladiatorsarius.coworld.server.deltasync.PlayerInputAction.player(), dimension, position,
+					gladiatorsarius.coworld.common.hash.PlainSlotState.of(previous), currentTick());
+			} catch (IllegalArgumentException notOneWrite) {
+				return true;
+			}
+		}
+		return true;
+	}
+
+	/** The server's own tick, kept by the tick hook, which is the clock everything on this path ages by. */
+	private static long currentTick() {
+		return serverTick;
 	}
 
 	/**
@@ -513,7 +545,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * than a new one; the owner's deduplication turns the repeat into one application. Each message pays the receiving
 	 * session's budget like any other bulk frame, and a session that cannot afford one waits for a later tick.
 	 */
-	private static void resendUnacknowledgedInputs(long serverTick) {
+	private static void resendUnacknowledgedInputs(long tick) {
+		serverTick = tick;
 		var path = inputPath;
 		var view = snapshotSessions;
 		if (path == null || view == null) return;
@@ -530,6 +563,46 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					delivery.scope().x(), delivery.scope().z(), delivery.sequence(), bytes);
 			}
 		}
+	}
+
+	/**
+	 * The breaks an installed cycle confirmed. A record that now holds air is a block the owner removed, so the drop
+	 * the real server owes for it is produced here, from the state the owner confirmed rather than from a copy this
+	 * server no longer maintains. A cycle that removed nothing, or one whose payload does not decode, owes nothing.
+	 */
+	private static void dropConfirmed(gladiatorsarius.coworld.server.deltasync.PendingDrops drops,
+			CyclePackets.Cycle cycle, net.minecraft.server.MinecraftServer server) {
+		for (var change : cycle.records().values()) {
+			var payload = gladiatorsarius.coworld.common.hash.ResidentChangeRecord.decode(change.encoded()).orElse(null);
+			if (payload == null || !payload.to().id().equals("minecraft:air")) continue;
+			if (!(change.target() instanceof CompletedCycles.Chunk chunk)) continue;
+			var dimension = net.minecraft.resources.Identifier.parse(chunk.dimension());
+			var confirmed = drops.confirmed(dimension, new net.minecraft.world.level.ChunkPos(chunk.x(), chunk.z()),
+				java.util.Set.of(payload.selected()));
+			for (var broken : confirmed) {
+				drop(broken, server);
+			}
+		}
+	}
+
+	/** Produce the one drop the player is owed for a break the owner confirmed. */
+	private static void drop(gladiatorsarius.coworld.server.deltasync.PendingDrops.Broken broken,
+			net.minecraft.server.MinecraftServer server) {
+		var level = server.getLevel(net.minecraft.resources.ResourceKey.create(
+			net.minecraft.core.registries.Registries.DIMENSION, broken.dimension()));
+		var player = server.getPlayerList().getPlayer(broken.player());
+		if (level == null || player == null) return;
+		net.minecraft.world.level.block.state.BlockState state;
+		try {
+			state = broken.state().parse(level.registryAccess().lookupOrThrow(
+				net.minecraft.core.registries.Registries.BLOCK));
+		} catch (IllegalArgumentException unknown) {
+			return;
+		}
+		net.minecraft.world.level.block.Block.dropResources(state, level, broken.position(), null, player,
+			player.getMainHandItem());
+		CoWorldLog.debug("[deltasync] input drop confirmed player={} pos={},{},{}", broken.player(),
+			broken.position().getX(), broken.position().getY(), broken.position().getZ());
 	}
 
 	/**
