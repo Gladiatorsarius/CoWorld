@@ -233,6 +233,7 @@ server/
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
 │   ├── HandoverCoordinator.java        # offer and adopt driver: readiness, stop, marker, install, commit, abort and its retry
+│   ├── LocalDestination.java           # the real server's own destination role: holds the offer, attests readiness and installation
 │   ├── HandoverPeers.java              # the connection each simulation role is reached through, in process for the real server
 │   ├── HandoverRelay.java              # the loopback frame format for one handover message between a client and its child
 │   ├── TransferReservation.java        # reserves a unit during an attempt
