@@ -18,6 +18,9 @@ public final class CoWorldDefaults {
 	public static final int REDSTONE_TAKEOVER_MAX_CHUNKS = 64;
 	/** How many chunks from a member a session's player may stand and still claim it. */
 	public static final int REDSTONE_CLAIM_RADIUS_CHUNKS = 8;
+
+	/** Whether a player action on a chunk a child owns leaves the real server as that owner's input. Off by default. */
+	public static final boolean FORWARD_PLAYER_INPUT = false;
 	public static final int HANDOVER_OFFER_TIMEOUT_TICKS = 100;
 	public static final int DISCONNECT_GRACE_TICKS = 20;
 	public static final int RESEND_HISTORY_TICKS = 200;

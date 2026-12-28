@@ -21,6 +21,23 @@ public final class LevelChunkSetBlockStateMixin {
 	 * The method answers the previous state, or null when nothing changed, so the return value is the whole
 	 * change test and no band is marked for a write that did not alter the chunk.
 	 */
+	/**
+	 * A write a player action caused on a chunk a child owns does not land on the real server: the action leaves as
+	 * that owner's sequenced input, and this server answers "nothing changed" exactly as it would for a write that
+	 * changed nothing. Everything else - an unowned chunk, a write no player action caused, and every write when the
+	 * server has not been configured to forward player actions - takes the ordinary path untouched.
+	 */
+	@Inject(method = "setBlockState", at = @At("HEAD"), cancellable = true)
+	private void coworld$forwardPlayerAction(BlockPos pos, BlockState state, int flags,
+			CallbackInfoReturnable<BlockState> cir) {
+		LevelChunk chunk = (LevelChunk) (Object) this;
+		if (!gladiatorsarius.coworld.server.deltasync.PlayerInputAction.active()) return;
+		if (gladiatorsarius.coworld.server.CoWorldServer.forwardPlayerAction(
+				chunk.getLevel().dimension().identifier(), pos, state)) {
+			cir.setReturnValue(null);
+		}
+	}
+
 	@Inject(method = "setBlockState", at = @At("RETURN"))
 	private void coworld$bandStateChanged(BlockPos pos, BlockState state, int flags,
 										  CallbackInfoReturnable<BlockState> cir) {
