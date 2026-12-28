@@ -141,6 +141,23 @@ class PlayerStatePacketsTest {
 	}
 
 	@Test
+	void aDecodedFieldExactlyAtItsLimitIsAccepted() {
+		// Both fields are at their own maximum, so a decode that refused a length equal to the limit would refuse a
+		// message the format allows - and the cursor stack ends the message, so its length is exactly what is left.
+		var fullSavedData = new byte[PlayerStatePackets.MAX_SAVED_DATA_BYTES];
+		var fullCursor = new byte[PlayerStatePackets.MAX_CURSOR_BYTES];
+		fullSavedData[0] = 1;
+		fullCursor[0] = 2;
+
+		Transfer decoded = roundTrip(transfer(fullSavedData, fullCursor));
+
+		assertEquals(PlayerStatePackets.MAX_SAVED_DATA_BYTES, decoded.savedData().length);
+		assertEquals(PlayerStatePackets.MAX_CURSOR_BYTES, decoded.cursorStack().length);
+		assertArrayEquals(fullSavedData, decoded.savedData());
+		assertArrayEquals(fullCursor, decoded.cursorStack());
+	}
+
+	@Test
 	void rejectsNegativeTicksAndGenerations() {
 		Check.rejects(() -> new Transfer(PLAYER, SESSION, -1L, OVERWORLD, 0.25, -0.5, 0.75, 7L, true, savedData(), cursor()));
 		Check.rejects(() -> new Transfer(PLAYER, SESSION, 40L, OVERWORLD, 0.25, -0.5, 0.75, -1L, true, savedData(), cursor()));
