@@ -162,6 +162,83 @@ class WorldTransferWireTest {
 	}
 
 	@Test
+	void aWorldPartRefusesANegativeOffset() {
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldPart(SESSION, REVISION, 0, -1L, 8L, payload(8)));
+	}
+
+	@Test
+	void aWorldPartDecoderRefusesADeclaredLengthOfZero() {
+		var buf = Wire.buffer();
+		buf.writeUUID(SESSION);
+		buf.writeBytes(REVISION);
+		buf.writeInt(0);
+		buf.writeLong(0L);
+		buf.writeLong(8L);
+		buf.writeInt(0);
+
+		assertThrows(IllegalArgumentException.class, () -> SyncWorldPart.CODEC.decode(buf));
+	}
+
+	@Test
+	void aWorldPartDecoderRefusesADeclaredLengthLongerThanItsBytes() {
+		var buf = Wire.buffer();
+		buf.writeUUID(SESSION);
+		buf.writeBytes(REVISION);
+		buf.writeInt(0);
+		buf.writeLong(0L);
+		buf.writeLong(8L);
+		buf.writeInt(8);
+		buf.writeBytes(payload(4));
+
+		assertThrows(IllegalArgumentException.class, () -> SyncWorldPart.CODEC.decode(buf));
+	}
+
+	@Test
+	void aHaveListDecoderRefusesANegativeCount() {
+		var buf = Wire.buffer();
+		buf.writeUUID(SESSION);
+		buf.writeBytes(REVISION);
+		buf.writeVarInt(-1);
+
+		assertThrows(IllegalArgumentException.class, () -> SyncWorldHave.CODEC.decode(buf));
+	}
+
+	@Test
+	void aHaveListDecoderRefusesACountOneOverTheEntryLimit() {
+		int limit = CoWorldPackets.MAX_MANIFEST_ENTRIES;
+		var buf = Wire.buffer();
+		buf.writeUUID(SESSION);
+		buf.writeBytes(REVISION);
+		buf.writeVarInt(limit + 1);
+		// Enough bytes that the count, not the buffer, is what refuses it.
+		for (int i = 0; i <= limit; i++) {
+			buf.writeVarInt(0);
+		}
+
+		assertThrows(IllegalArgumentException.class, () -> SyncWorldHave.CODEC.decode(buf));
+	}
+
+	@Test
+	void aHaveListDecoderAcceptsExactlyTheEntryLimit() {
+		// The same boundary on the way in: a count of exactly the limit is legal, so a decoder that refused it would
+		// reject a list the payload is allowed to carry.
+		int limit = CoWorldPackets.MAX_MANIFEST_ENTRIES;
+		var buf = Wire.buffer();
+		buf.writeUUID(SESSION);
+		buf.writeBytes(REVISION);
+		buf.writeVarInt(limit);
+		for (int i = 0; i < limit; i++) {
+			buf.writeVarInt(i);
+		}
+
+		SyncWorldHave decoded = SyncWorldHave.CODEC.decode(buf);
+
+		assertEquals(limit, decoded.entryIndexes().length);
+		assertEquals(limit - 1, decoded.entryIndexes()[limit - 1]);
+	}
+
+	@Test
 	void aWorldPartAndAnExecutionPartAreNeverTheSamePayload() {
 		// The two transfers are keyed by different revisions, so the payload id is what keeps a world file's bytes out
 		// of an execution staging directory: a decoder must never accept one in place of the other.
