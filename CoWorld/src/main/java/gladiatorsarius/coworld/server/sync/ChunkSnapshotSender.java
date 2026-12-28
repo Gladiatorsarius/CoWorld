@@ -50,20 +50,51 @@ public final class ChunkSnapshotSender {
 	/** The canonical snapshot bytes for a chunk at a boundary, or empty when it cannot capture them. */
 	public interface Captures {
 		Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, Boundary boundary);
+
+		/**
+		 * Capture one chunk of a unit that also carries entity groups. The members those groups carry travel in the
+		 * group's own payload, so they must not appear in a chunk's entity list as well: a group is one transfer
+		 * unit even when its members span chunks, and carrying a member twice would install it twice.
+		 */
+		default Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, Boundary boundary,
+				java.util.Set<java.util.UUID> carriedMembers) {
+			return capture(chunk, boundary);
+		}
+	}
+
+	/**
+	 * Whether the capture this sender is about to send is already what the session holds.
+	 *
+	 * <p>docs/rejoin.md lets a matching declared hash confirm a snapshot "without resending its payload". The capture
+	 * taken here is that snapshot, so the caller hashes this one capture and answers: true means the session's copy is
+	 * current and nothing is sent, false means this same capture goes out. One capture per chunk either way.
+	 */
+	public interface Hashes {
+		/** Every capture is sent: no session declares anything. */
+		Hashes NEVER = (session, chunk, canonical) -> false;
+
+		boolean reuse(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] canonical);
 	}
 
 	private final Boundaries boundaries;
 	private final Captures captures;
 	private final ServerCaptureBudget budget;
 	private final ServerChunkBoundaries.Ticks ticks;
+	private final Hashes hashes;
 	private final Map<UUID, BackgroundSyncQueue> queues = new HashMap<>();
 
 	public ChunkSnapshotSender(Boundaries boundaries, Captures captures, ServerCaptureBudget budget,
 			ServerChunkBoundaries.Ticks ticks) {
+		this(boundaries, captures, budget, ticks, Hashes.NEVER);
+	}
+
+	public ChunkSnapshotSender(Boundaries boundaries, Captures captures, ServerCaptureBudget budget,
+			ServerChunkBoundaries.Ticks ticks, Hashes hashes) {
 		this.boundaries = Objects.requireNonNull(boundaries, "boundaries");
 		this.captures = Objects.requireNonNull(captures, "captures");
 		this.budget = Objects.requireNonNull(budget, "budget");
 		this.ticks = Objects.requireNonNull(ticks, "ticks");
+		this.hashes = Objects.requireNonNull(hashes, "hashes");
 	}
 
 	/**
@@ -102,6 +133,9 @@ public final class ChunkSnapshotSender {
 			}
 			Optional<byte[]> canonical = captures.capture(key, boundary.get());
 			if (canonical.isEmpty()) return Optional.empty();
+			// The session's declared hash confirms this capture or not: either way it is the one and only capture
+			// taken for this chunk, and a confirmed one is not sent.
+			if (hashes.reuse(sessionId, key, canonical.get())) return Optional.empty();
 			return Optional.of(new SnapshotPackets.Snapshot(sessionId, key.dimension(), key.position().x(),
 				key.position().z(), boundary.get().completedTick(), boundary.get().version(),
 				boundary.get().generation(), canonical.get()));

@@ -49,6 +49,42 @@ class ChunkSnapshotSenderTest {
 	}
 
 	@Test
+	void aConfirmedCaptureIsNotSentAndTheChunkIsStillDone() {
+		var captured = new java.util.ArrayList<ChunkHashComparer.ChunkKey>();
+		var asked = new java.util.ArrayList<ChunkHashComparer.ChunkKey>();
+		var sender = new ChunkSnapshotSender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> {
+				captured.add(chunk);
+				return Optional.of(new byte[]{1, 2, 3});
+			}, new ServerCaptureBudget(), new Clock(), (session, chunk, canonical) -> {
+				asked.add(chunk);
+				return session.equals(SESSION) && chunk.position().equals(OWNED);
+			});
+
+		var confirmed = sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(VIEWED), Map.of());
+		var next = sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(VIEWED), Map.of());
+
+		assertTrue(confirmed.isEmpty(), "a confirmed capture is answered, not sent");
+		assertEquals(new ChunkHashComparer.ChunkKey(DIMENSION, OWNED), asked.getFirst());
+		assertEquals(1, captured.stream()
+			.filter(key -> key.equals(new ChunkHashComparer.ChunkKey(DIMENSION, OWNED))).count(),
+			"the confirmed chunk is captured once, and none is taken twice for a comparison");
+		assertEquals(VIEWED, new ChunkPos(next.orElseThrow().x(), next.orElseThrow().z()),
+			"the confirmed chunk is done, so the plan moves on");
+	}
+
+	@Test
+	void anUnconfirmedCaptureIsSent() {
+		var sender = new ChunkSnapshotSender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> Optional.of(new byte[]{1, 2, 3}), new ServerCaptureBudget(), new Clock(),
+			(session, chunk, canonical) -> false);
+
+		var first = sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(VIEWED), Map.of());
+
+		assertEquals(OWNED, new ChunkPos(first.orElseThrow().x(), first.orElseThrow().z()));
+	}
+
+	@Test
 	void theOwnershipChunkIsSentBeforeTheViewChunk() {
 		var order = new java.util.ArrayList<ChunkHashComparer.ChunkKey>();
 		var sender = sender(

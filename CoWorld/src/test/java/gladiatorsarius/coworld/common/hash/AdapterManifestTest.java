@@ -26,7 +26,7 @@ class AdapterManifestTest {
 
 	private static AdapterManifest load(String entries) throws AdapterManifestException {
 		return AdapterManifestLoader.load(new StringReader("""
-			{"schema_id":"coworld-v1","schema_version":1,"entries":%s}
+			{"schema_id":"coworld-v1","schema_version":2,"entries":%s}
 			""".formatted(entries)));
 	}
 
@@ -92,7 +92,7 @@ class AdapterManifestTest {
 	@Test
 	void rejectsWrongSchemaVersion() {
 		assertEquals("schema version", documentFailure(
-			"{\"schema_id\":\"coworld-v1\",\"schema_version\":2,\"entries\":[]}"));
+			"{\"schema_id\":\"coworld-v1\",\"schema_version\":3,\"entries\":[]}"));
 	}
 
 	@Test
@@ -447,7 +447,7 @@ class AdapterManifestTest {
 
 	private static CompoundTag snapshotEnvelope() {
 		CompoundTag root = new CompoundTag();
-		root.putInt("hash_format", 1);
+		root.putInt("hash_format", 2);
 		root.putString("dimension", "minecraft:overworld");
 		root.putInt("chunk_x", -1);
 		root.putInt("chunk_z", 2);

@@ -12,6 +12,7 @@
 			"gladiatorsarius.coworld.gametest.ChunkSnapshotCaptureGameTest",
 			"gladiatorsarius.coworld.gametest.ChunkSnapshotDeliveryGameTest",
 			"gladiatorsarius.coworld.gametest.ChunkEntityMarksGameTest",
+			"gladiatorsarius.coworld.gametest.EntityGroupStateGameTest",
 			"gladiatorsarius.coworld.gametest.ChunkTrackingCostGameTest",
 			"gladiatorsarius.coworld.gametest.SnapshotCaptureGameTest",
 			"gladiatorsarius.coworld.gametest.TickTailGameTest",
@@ -20,7 +21,9 @@
 			"gladiatorsarius.coworld.gametest.SnapshotSectionsGameTest",
 			"gladiatorsarius.coworld.gametest.LevelBlockEditGameTest",
 			"gladiatorsarius.coworld.gametest.MixinAppliedGameTest",
-			"gladiatorsarius.coworld.gametest.WorldBootstrapGameTest"
+			"gladiatorsarius.coworld.gametest.WorldBootstrapGameTest",
+			"gladiatorsarius.coworld.gametest.HeldChunkCaptureGameTest",
+			"gladiatorsarius.coworld.gametest.HandBackInstallGameTest"
 		],
 		"fabric-client-gametest": [
 			"gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
