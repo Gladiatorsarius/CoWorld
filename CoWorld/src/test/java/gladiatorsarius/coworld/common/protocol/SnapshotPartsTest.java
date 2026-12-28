@@ -313,6 +313,18 @@ class SnapshotPartsTest {
 	}
 
 	@Test
+	void clearDropsEveryAssemblyAtOnce() {
+		var assembler = assembler(new long[]{0L});
+		assembler.accept(firstPartOf(new UUID(0L, 7L)));
+		assembler.accept(firstPartOf(new UUID(0L, 8L)));
+		assertEquals(2, assembler.assemblyCount());
+
+		assembler.clear();
+
+		assertEquals(0, assembler.assemblyCount());
+	}
+
+	@Test
 	void aPartReportsItsOwnPayloadType() {
 		var part = SnapshotParts.split(snapshot(100), SNAPSHOT_ID, 32 * 1024).get(0);
 
