@@ -1,0 +1,152 @@
+package gladiatorsarius.coworld.common.protocol;
+
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncWorldHave;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncWorldPart;
+import org.junit.jupiter.api.Test;
+
+import java.util.Arrays;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class WorldTransferWireTest {
+	private static final UUID SESSION = new UUID(0L, 7L);
+	private static final byte[] REVISION = filled((byte) 9);
+
+	private static byte[] filled(byte value) {
+		byte[] bytes = new byte[SyncPackets.HASH_BYTES];
+		Arrays.fill(bytes, value);
+		return bytes;
+	}
+
+	private static byte[] payload(int length) {
+		byte[] data = new byte[length];
+		Arrays.fill(data, (byte) 0x5a);
+		return data;
+	}
+
+	@Test
+	void aHaveListSurvivesTheWireInAscendingOrder() {
+		var buf = Wire.buffer();
+		SyncWorldHave.CODEC.encode(buf, new SyncWorldHave(SESSION, REVISION, new int[] {0, 3, 11}));
+
+		SyncWorldHave received = SyncWorldHave.CODEC.decode(buf);
+
+		assertEquals(SESSION, received.sessionId());
+		assertArrayEquals(REVISION, received.revisionId());
+		assertArrayEquals(new int[] {0, 3, 11}, received.entryIndexes());
+		assertEquals(0, buf.readableBytes());
+	}
+
+	@Test
+	void anEmptyHaveListIsTheClientHoldingNothing() {
+		var buf = Wire.buffer();
+		SyncWorldHave.CODEC.encode(buf, new SyncWorldHave(SESSION, REVISION, new int[0]));
+
+		assertEquals(0, SyncWorldHave.CODEC.decode(buf).entryIndexes().length);
+	}
+
+	@Test
+	void aHaveListRefusesOutOfOrderAndRepeatedIndexes() {
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldHave(SESSION, REVISION, new int[] {4, 2}));
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldHave(SESSION, REVISION, new int[] {2, 2}));
+	}
+
+	@Test
+	void aHaveListRefusesAnIndexOutsideTheManifestRange() {
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldHave(SESSION, REVISION, new int[] {-1}));
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldHave(SESSION, REVISION, new int[] {CoWorldPackets.MAX_MANIFEST_ENTRIES}));
+	}
+
+	@Test
+	void aHaveListRefusesATrailingByte() {
+		var buf = Wire.buffer();
+		SyncWorldHave.CODEC.encode(buf, new SyncWorldHave(SESSION, REVISION, new int[] {1}));
+		buf.writeByte(0);
+
+		assertThrows(IllegalArgumentException.class, () -> SyncWorldHave.CODEC.decode(buf));
+	}
+
+	@Test
+	void aHaveListRefusesACountLargerThanItsBytes() {
+		var buf = Wire.buffer();
+		buf.writeUUID(SESSION);
+		buf.writeBytes(REVISION);
+		buf.writeVarInt(4);
+		buf.writeVarInt(0);
+
+		assertThrows(IllegalArgumentException.class, () -> SyncWorldHave.CODEC.decode(buf));
+	}
+
+	@Test
+	void aWorldPartSurvivesTheWire() {
+		var buf = Wire.buffer();
+		SyncWorldPart.CODEC.encode(buf, new SyncWorldPart(SESSION, REVISION, 12, 64L, 4096L, payload(64)));
+
+		SyncWorldPart received = SyncWorldPart.CODEC.decode(buf);
+
+		assertEquals(SESSION, received.sessionId());
+		assertArrayEquals(REVISION, received.revisionId());
+		assertEquals(12, received.entryIndex());
+		assertEquals(64L, received.offset());
+		assertEquals(4096L, received.totalLength());
+		assertArrayEquals(payload(64), received.data());
+		assertEquals(0, buf.readableBytes());
+	}
+
+	@Test
+	void aWorldPartIsBoundByThePartSize() {
+		assertEquals(SyncPackets.MAX_PART_BYTES, new SyncWorldPart(SESSION, REVISION, 0, 0L,
+			SyncPackets.MAX_PART_BYTES, payload(SyncPackets.MAX_PART_BYTES)).length());
+		assertThrows(IllegalArgumentException.class, () -> new SyncWorldPart(SESSION, REVISION, 0, 0L,
+			SyncPackets.MAX_PART_BYTES + 1L, payload(SyncPackets.MAX_PART_BYTES + 1)));
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldPart(SESSION, REVISION, 0, 0L, 8L, new byte[0]));
+	}
+
+	@Test
+	void aWorldPartCannotOverrunItsDeclaredLength() {
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldPart(SESSION, REVISION, 0, 4L, 8L, payload(8)));
+	}
+
+	@Test
+	void aWorldPartRefusesAnEntryIndexOutsideTheManifestRange() {
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldPart(SESSION, REVISION, -1, 0L, 8L, payload(8)));
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldPart(SESSION, REVISION, CoWorldPackets.MAX_MANIFEST_ENTRIES, 0L, 8L, payload(8)));
+	}
+
+	@Test
+	void aWorldPartRefusesATrailingByte() {
+		var buf = Wire.buffer();
+		SyncWorldPart.CODEC.encode(buf, new SyncWorldPart(SESSION, REVISION, 0, 0L, 8L, payload(8)));
+		buf.writeByte(0);
+
+		assertThrows(IllegalArgumentException.class, () -> SyncWorldPart.CODEC.decode(buf));
+	}
+
+	@Test
+	void aWorldPartAndAnExecutionPartAreNeverTheSamePayload() {
+		// The two transfers are keyed by different revisions, so the payload id is what keeps a world file's bytes out
+		// of an execution staging directory: a decoder must never accept one in place of the other.
+		assertNotEquals(SyncFilePart.ID, SyncWorldPart.ID);
+		assertNotEquals(SyncWorldPart.ID, SyncWorldHave.ID);
+
+		var buf = Wire.buffer();
+		SyncWorldPart.CODEC.encode(buf, new SyncWorldPart(SESSION, REVISION, 0, 0L, 8L, payload(8)));
+
+		// Same shape, but the wire bytes are read as the world payload only; reading them as the execution payload
+		// yields the same fields, which is exactly why the ids must differ.
+		assertEquals(8, SyncWorldPart.CODEC.decode(buf).length());
+	}
+}
