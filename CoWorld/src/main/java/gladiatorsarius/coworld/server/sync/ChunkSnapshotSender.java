@@ -110,9 +110,10 @@ public final class ChunkSnapshotSender {
 		}
 	}
 
-	/** Drop this session's queue; the caller has decided it will receive nothing more. */
+	/** Drop this session's queue and its place in the capture budget; it will receive nothing more. */
 	public void retire(UUID sessionId) {
 		queues.remove(Objects.requireNonNull(sessionId, "session"));
+		budget.release(sessionId);
 	}
 
 	/** How many sessions this sender is planning for. */

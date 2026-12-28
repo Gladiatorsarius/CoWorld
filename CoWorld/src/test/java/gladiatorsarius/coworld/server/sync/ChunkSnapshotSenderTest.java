@@ -204,4 +204,18 @@ class ChunkSnapshotSenderTest {
 		assertEquals(OWNED, new ChunkPos(deferred.orElseThrow().x(), deferred.orElseThrow().z()));
 		assertEquals(1, order.size());
 	}
+
+	@Test
+	void retiringASessionReleasesItsBudgetPlace() {
+		var budget = new ServerCaptureBudget();
+		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> Optional.of(new byte[]{1}), budget);
+		assertTrue(budget.tryTake(10L, new UUID(0L, 123L)), "another session already has this tick");
+		assertTrue(sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of()).isEmpty());
+		assertEquals(1, budget.waitingCount(), "the refused session is waiting for a tick");
+
+		sender.retire(SESSION);
+
+		assertEquals(0, budget.waitingCount(), "a retired session must not keep waiting for a capture");
+		assertEquals(0, sender.sessionCount());
+	}
 }
