@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -36,6 +37,7 @@ class ClientSubServerLaneTest {
 	private final ByteArrayOutputStream outbound = new ByteArrayOutputStream();
 	private final AtomicReference<SubServerHandoverRelay.Link> installed = new AtomicReference<>();
 	private final AtomicInteger installs = new AtomicInteger();
+	private final AtomicInteger staged = new AtomicInteger();
 
 	@Test
 	void startsTheChildForTheAcceptedRevisionAndInstallsItsLink() throws IOException {
@@ -100,7 +102,31 @@ class ClientSubServerLaneTest {
 		assertFalse(lane.host().running());
 	}
 
-	private ClientSubServerLane lane() {
+	@Test
+	void aRefusedWorldStagingDoesNotStartTheChild() {
+		ClientSubServerHost host = host();
+		host.session(new java.util.UUID(0L, 0xAA));
+		ClientSubServerLane lane = new ClientSubServerLane(host, link -> installed.set(link),
+			(manifest, cacheRoot, heapMb) -> plan(), temp, 512, (manifest, plan) -> {
+				throw new IOException("no world to stage");
+			});
+
+		assertThrows(IOException.class, () -> lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE));
+
+		assertFalse(host.running());
+		assertEquals(0, installs.get());
+	}
+
+	@Test
+	void theWorldIsStagedBeforeTheChildStarts() throws IOException {
+		ClientSubServerLane lane = lane();
+
+		assertTrue(lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE));
+
+		assertEquals(1, staged.get());
+	}
+
+	private ClientSubServerHost host() {
 		AtomicReference<FakeChild> child = new AtomicReference<>(FakeChild.announcing(1));
 		ClientSubServerHost host = new ClientSubServerHost(
 			plan -> new SubServerProcess(plan, (command, directory) -> child.get(), log::add,
@@ -117,10 +143,15 @@ class ClientSubServerLaneTest {
 			(port, token, timeout) -> SubServerTransport.over(openLink(), outbound, token),
 			log::add, 1_000);
 		host.session(new java.util.UUID(0L, 0xAA));
+		return host;
+	}
+
+	private ClientSubServerLane lane() {
+		ClientSubServerHost host = host();
 		return new ClientSubServerLane(host, link -> {
 			installs.incrementAndGet();
 			installed.set(link);
-		}, (manifest, cacheRoot, heapMb) -> plan(), temp, 512);
+		}, (manifest, cacheRoot, heapMb) -> plan(), temp, 512, (manifest, plan) -> staged.incrementAndGet());
 	}
 
 	private static InputStream openLink() {

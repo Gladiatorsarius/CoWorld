@@ -315,6 +315,13 @@ public final class SubServerRuntime {
 	 * authentication beyond the link token, so these values must never be inherited from the real
 	 * server's own {@code server.properties}.
 	 */
+	/** The level directory a child runs for this world, which is where its world bootstrap goes. */
+	public static Path levelDirectory(Path workingDirectory, java.util.UUID worldUuid) {
+		Objects.requireNonNull(workingDirectory, "working directory");
+		Objects.requireNonNull(worldUuid, "world uuid");
+		return workingDirectory.resolve(LEVEL_PREFIX + worldUuid);
+	}
+
 	static String serverProperties(String worldIdentity) {
 		return "# CoWorld sub-server launch scaffold, derived per launch; never copied from the real server.\n"
 			+ "server-ip=127.0.0.1\n"
