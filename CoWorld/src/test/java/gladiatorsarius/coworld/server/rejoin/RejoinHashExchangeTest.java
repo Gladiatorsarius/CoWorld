@@ -1,0 +1,145 @@
+package gladiatorsarius.coworld.server.rejoin;
+
+import gladiatorsarius.coworld.common.protocol.RejoinPackets;
+import gladiatorsarius.coworld.common.protocol.RejoinPackets.ChunkHashes;
+import gladiatorsarius.coworld.common.protocol.RejoinPackets.Decision;
+import gladiatorsarius.coworld.common.protocol.RejoinPackets.Entry;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class RejoinHashExchangeTest {
+	private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
+	private static final UUID SESSION = new UUID(0, 3);
+	private static final long JOIN_TICK = 100;
+	private static final ChunkPos CHUNK = new ChunkPos(1, 2);
+
+	private final RejoinHashExchange exchange = new RejoinHashExchange();
+
+	@Test
+	void aMatchingCaptureIsReusedAndConsumesTheDeclaration() {
+		byte[] digest = digest(1);
+		declare(new Entry(CHUNK.x(), CHUNK.z(), digest));
+
+		assertEquals(Decision.REUSE, exchange.settle(SESSION, OVERWORLD, CHUNK, digest).orElseThrow());
+		assertEquals(0, exchange.pending(SESSION));
+	}
+
+	@Test
+	void aDifferingCaptureIsReplacedAndTheSameCaptureIsStillSent() {
+		declare(new Entry(CHUNK.x(), CHUNK.z(), digest(1)));
+
+		assertEquals(Decision.REPLACEMENT, exchange.settle(SESSION, OVERWORLD, CHUNK, digest(2)).orElseThrow());
+	}
+
+	@Test
+	void aChunkNothingWasDeclaredForIsAnsweredNothing() {
+		declare(new Entry(CHUNK.x(), CHUNK.z(), digest(1)));
+
+		assertTrue(exchange.settle(SESSION, OVERWORLD, new ChunkPos(9, 9), digest(1)).isEmpty());
+	}
+
+	@Test
+	void aSecondCaptureForTheSameChunkIsAnsweredNothing() {
+		byte[] digest = digest(1);
+		declare(new Entry(CHUNK.x(), CHUNK.z(), digest));
+		exchange.settle(SESSION, OVERWORLD, CHUNK, digest).orElseThrow();
+
+		assertTrue(exchange.settle(SESSION, OVERWORLD, CHUNK, digest).isEmpty());
+	}
+
+	@Test
+	void anotherDimensionsChunkIsADifferentKey() {
+		declare(new Entry(CHUNK.x(), CHUNK.z(), digest(1)));
+
+		assertTrue(exchange.settle(SESSION, Identifier.withDefaultNamespace("the_nether"), CHUNK, digest(1))
+			.isEmpty());
+	}
+
+	@Test
+	void aDeclarationAfterTheWindowIsIgnored() {
+		exchange.join(SESSION, JOIN_TICK);
+
+		assertEquals(0, exchange.accept(SESSION, hashes(List.of(new Entry(0, 0, digest(1)))),
+			JOIN_TICK + RejoinHashExchange.DECLARATION_WINDOW_TICKS + 1));
+		assertEquals(0, exchange.pending(SESSION));
+	}
+
+	@Test
+	void aDeclarationForAnotherSessionIsIgnored() {
+		exchange.join(SESSION, JOIN_TICK);
+
+		assertEquals(0, exchange.accept(SESSION,
+			new ChunkHashes(new UUID(0, 4), OVERWORLD, List.of(new Entry(0, 0, digest(1)))), JOIN_TICK));
+	}
+
+	@Test
+	void aDeclarationBeyondTheHeldLimitIsRefusedWhole() {
+		exchange.join(SESSION, JOIN_TICK);
+		int accepted = 0;
+		while (accepted + RejoinPackets.MAX_CHUNKS <= RejoinHashExchange.MAX_PENDING) {
+			var entries = new ArrayList<Entry>(RejoinPackets.MAX_CHUNKS);
+			for (int index = 0; index < RejoinPackets.MAX_CHUNKS; index++) {
+				entries.add(new Entry(accepted + index, 0, digest(1)));
+			}
+			accepted += exchange.accept(SESSION, hashes(entries), JOIN_TICK);
+		}
+		var entries = new ArrayList<Entry>(RejoinPackets.MAX_CHUNKS);
+		for (int index = 0; index < RejoinPackets.MAX_CHUNKS; index++) {
+			entries.add(new Entry(accepted + index, 0, digest(1)));
+		}
+
+		assertEquals(RejoinHashExchange.MAX_PENDING, accepted);
+		assertEquals(0, exchange.accept(SESSION, hashes(entries), JOIN_TICK));
+	}
+
+	@Test
+	void aForgottenSessionAnswersNothing() {
+		declare(new Entry(CHUNK.x(), CHUNK.z(), digest(1)));
+
+		exchange.forget(SESSION);
+
+		assertTrue(exchange.settle(SESSION, OVERWORLD, CHUNK, digest(1)).isEmpty());
+		assertEquals(0, exchange.pending(SESSION));
+	}
+
+	@Test
+	void aCaptureDigestThatIsNotOneHashIsRefused() {
+		declare(new Entry(CHUNK.x(), CHUNK.z(), digest(1)));
+
+		assertTrue(throwsOnBadDigest(new byte[31]));
+		assertTrue(throwsOnBadDigest(new byte[33]));
+		assertTrue(throwsOnBadDigest(null));
+	}
+
+	private boolean throwsOnBadDigest(byte[] digest) {
+		try {
+			exchange.settle(SESSION, OVERWORLD, CHUNK, digest);
+			return false;
+		} catch (IllegalArgumentException expected) {
+			return true;
+		}
+	}
+
+	private void declare(Entry entry) {
+		exchange.join(SESSION, JOIN_TICK);
+		assertEquals(1, exchange.accept(SESSION, hashes(List.of(entry)), JOIN_TICK));
+	}
+
+	private static ChunkHashes hashes(List<Entry> entries) {
+		return new ChunkHashes(SESSION, OVERWORLD, entries);
+	}
+
+	private static byte[] digest(int seed) {
+		byte[] digest = new byte[RejoinPackets.HASH_BYTES];
+		for (int index = 0; index < digest.length; index++) digest[index] = (byte) (seed * 31 + index);
+		return digest;
+	}
+}
