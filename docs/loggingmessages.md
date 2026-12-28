@@ -99,6 +99,11 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[rejoin]` | `child hash refused chunk={},{} reason=held` | A child was asked about a chunk it cannot take on because it already holds as many as it may. |
 | `CoWorldServer` | `[rejoin]` | `child hash gave up chunk={},{} reason=unprobed` | A child never learned whether the chunk exists, so the chunk is left out of the answer rather than loaded on a guess. |
 | `CoWorldServer` | `[rejoin]` | `child hash released chunk={},{} reason=timeout` | A held chunk was not produced within the hold window and its hold ended, so the chunk is left out of the answer. |
+| `CoWorldServer` | `[rejoin]` | `child hash question dimension={} asked={} held={}` | A child took a client's rejoin question: what it was asked for and how much of it it can answer. |
+| `CoWorldServer` | `[rejoin]` | `child hash answered dimension={} chunks={}` | A child sent one dimension's answer: how many chunks it could still produce for the client. |
+| `CoWorldServer` | `[rejoin]` | `child hash unreadable chunk={},{} reason={}` | A child could not read its own region file for a chunk, so the chunk is left out rather than assumed present. |
+| `CoWorldServer` | `[rejoin]` | `child hash capture refused chunk={},{} reason={}` | A held chunk could not be captured at the tail, so the hold continues until its timeout and the chunk is left out. |
+| `CoWorldServer` | `[rejoin]` | `child hash capture refused chunk={},{} reason=size` | A held chunk's capture was larger than the canonical limits allow, so it is left out of the answer. |
 | `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
 | `CoWorldServer` | `[handover]` | `stop attempt={} tick={}` | Readiness was accepted, eligibility rechecked and the stop sent to the source. |
 | `CoWorldServer` | `[handover]` | `final marker attempt={} tick={}` | The source's exact stop was accepted and relayed to the destination. |
