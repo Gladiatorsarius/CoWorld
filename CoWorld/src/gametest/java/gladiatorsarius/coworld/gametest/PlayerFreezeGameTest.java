@@ -8,6 +8,7 @@ import gladiatorsarius.coworld.server.playerborder.PlayerBorderCoordinator;
 import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
 import gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerPositionTarget;
+import gladiatorsarius.coworld.server.playerborder.ServerPlayerStateTransfer;
 import gladiatorsarius.coworld.server.playerborder.PlayerPositionApplier;
 import gladiatorsarius.coworld.server.playerborder.PlayerStateInstall;
 import gladiatorsarius.coworld.server.playerborder.PlayerStateRead;
@@ -280,6 +281,29 @@ public final class PlayerFreezeGameTest {
 		return new PlayerBorderCoordinator.Crossing(id, playerId, overworld,
 			new net.minecraft.world.level.ChunkPos(0, 0), overworld, new net.minecraft.world.level.ChunkPos(1, 1),
 			gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE, destination, 1L, 10L);
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void theStateSentToAChildReadsBackAsThePlayer(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		ServerPlayer other = helper.makeMockServerPlayerInLevel();
+		player.getInventory().setItem(0, new ItemStack(Items.LAPIS_LAZULI, 7));
+		UUID session = new UUID(0, 80);
+		var transfer = new ServerPlayerStateTransfer(id -> java.util.Optional.of(player), () -> 40L)
+			.stateFor(player.getUUID(), session, 3L)
+			.orElseThrow();
+
+		var result = new PlayerStateInstall().install(transfer, new ServerPlayerTarget(other));
+
+		helper.assertTrue(result == PlayerStateInstall.Result.INSTALLED,
+			"the state sent to a child does not install: " + result);
+		helper.assertTrue(other.getInventory().getItem(0).is(Items.LAPIS_LAZULI),
+			"what the child would receive is not the player's state");
+		helper.assertTrue(other.getInventory().getItem(0).getCount() == 7,
+			"the stack size did not survive the transfer");
+		helper.assertTrue(transfer.sessionId().equals(session), "the transfer names another session");
+		helper.assertTrue(transfer.destinationGeneration() == 3L, "the transfer names another generation");
+		helper.succeed();
 	}
 
 	/** The player's own save, exactly as the player list takes it before writing the file. */

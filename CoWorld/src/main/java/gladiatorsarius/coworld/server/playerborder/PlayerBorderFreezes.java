@@ -28,6 +28,22 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 		PlayerBorderCoordinator.Crossing crossing(UUID playerId);
 	}
 
+	/**
+	 * Where the state a child needs goes: the whole player state, and the way it reaches that child.
+	 *
+	 * <p>The freeze and the state are the same decision, so they leave together: a child told to simulate a player
+	 * without their state has nothing to simulate, and a player frozen with no state on its way to the child is a player
+	 * nobody is publishing.
+	 */
+	public interface Transfers {
+		/** The state to hand this child for this player, or empty when the player is not here to read. */
+		Optional<gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer> stateFor(UUID playerId,
+			UUID sessionId, long destinationGeneration);
+
+		/** Send that state to the child through the player's own connection. */
+		void send(UUID playerId, gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer transfer);
+	}
+
 	/** What a crossing did to the freeze. */
 	public enum Outcome {
 		/** The player entered a child's unit and this server stopped publishing them. */
@@ -42,10 +58,20 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 
 	private final PlayerFreeze freeze;
 	private final Crossings crossings;
+	private final Transfers transfers;
 
 	public PlayerBorderFreezes(PlayerFreeze freeze, Crossings crossings) {
+		this(freeze, crossings, null);
+	}
+
+	/**
+	 * @param transfers where the state goes, or null for a caller that only decides the freeze - the state is then
+	 * 	not sent and the child is told nothing, which is what a test of the freeze alone wants
+	 */
+	public PlayerBorderFreezes(PlayerFreeze freeze, Crossings crossings, Transfers transfers) {
 		this.freeze = Objects.requireNonNull(freeze, "freeze");
 		this.crossings = Objects.requireNonNull(crossings, "crossings");
+		this.transfers = transfers;
 	}
 
 	/** One handed-on crossing: freeze for the child it enters, or lift for this server it returns to. */
@@ -64,6 +90,10 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 		Optional<UUID> destination = sessionOf(decided.destination());
 		if (destination.isPresent()) {
 			boolean froze = freeze.freeze(moved.playerId(), destination.get(), decided.id());
+			if (froze && transfers != null) {
+				transfers.stateFor(moved.playerId(), destination.get(), decided.destinationGeneration())
+					.ifPresent(state -> transfers.send(moved.playerId(), state));
+			}
 			return froze ? Outcome.FROZE : Outcome.UNCHANGED;
 		}
 		boolean lifted = freeze.unfreeze(moved.playerId(), PlayerFreeze.Reason.RETURNED);
