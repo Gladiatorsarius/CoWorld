@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 654 files · ~437,561 words
+- 654 files · ~437,656 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 13 file(s) not represented in the graph (top: (none) 6, .gz 4, .properties 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `4963cda3`
+- Built from commit: `96dc5593`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1127,7 +1127,7 @@ Nodes (4): State, AWAITING_SNAPSHOT, INSTALLED, RETIRED
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Position` connect `Position` to `ResidentBorderBandCaptureTest`, `VanillaRepeaterComparatorRuleTest`, `SubServer`, `Chunk`, `net.minecraft.world.level.block.state.BlockState`, `VanillaQuasiConnectivityRuleTest`, `VanillaConductorRuleTest`, `LedgerBackedArbitrationTest`, `VanillaObserverRuleTest`, `OwnershipLedger`, `BandFactsTest`, `.assertEquals`, `StateResolver`, `Boundary`, `Fact`, `.registry`, `TopologyChangeDecisionTest`, `Bands`, `RedstoneSetGraphTest`, `VanillaPistonMoveRuleTest`, `MultiBorderPreviewTest`, `VanillaDustRuleTest`, `ConsolidationCornerReservationCompositionTest`, `RedstoneSetGraph`, `Answer`, `BandSummary`, `VanillaObserverRearNotificationRuleTest`, `map`, `net.minecraft.core.BlockPos`, `ConsolidationSourcePlannerTest`?**
-  _High betweenness centrality (0.025) - this node is a cross-community bridge._
+  _High betweenness centrality (0.026) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `TransferUnit` (e.g. with `.comparesMembersWithoutInputOrder()` and `.copiesMembershipAtConstruction()`) actually correct?**
   _`TransferUnit` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `BOUND`, `NOT_PAIRED`, `NOT_LIVE` to the rest of the system?**
@@ -1139,4 +1139,4 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `VanillaRepeaterComparatorRuleTest` be split into smaller, more focused modules?**
   _Cohesion score 0.1423076923076923 - nodes in this community are weakly interconnected._
 - **Why does `SyncIdentity` connect `SyncIdentity` to `CachePins`, `ServerSyncCoordinator`, `CacheCompatibilityValidatorTest`, `.rejects`, `.loadOrCreate`, `.forSave`, `CacheEvictionGuardTest`, `SyncAllowance`, `ModStateVetoEvidenceTest`, `ClientSyncBridge`, `ManifestValidatorTest`, `.reason`, `CacheMetadata`, `CacheEvictionFlowTest`, `CacheUseIndex`, `list`, `.write`, `Classified`, `CacheDirectoryManager`, `.read`, `CacheEvictionFlow`, `CacheEvictionOrder`, `net.minecraft.gametest.framework.GameTestHelper`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
