@@ -101,6 +101,8 @@ common/
 │   ├── CacheEvictionGuard.java         # bind and recheck one oldest unpinned whole-cache candidate for a scoped operation
 │   ├── ChunkCatchUp.java               # installed single-chunk changed-version cursor
 │   ├── WorldBootstrapStaging.java      # one completed save generation's world files as a published, verified private copy
+│   ├── WorldBootstrapInstall.java     # the staged world written into a level directory, all or none
+│   ├── WorldBootstrapGeneration.java  # a save generation computed from the selected files themselves
 │   ├── WorldManifest.java              # one world/player bootstrap revision: entries, absent roots, stored bytes
 │   ├── WorldManifestEntry.java         # world root kind, path, byte length, SHA-256
 │   ├── WorldRoot.java                  # one selected world save part: whole directory or named top-level entries
