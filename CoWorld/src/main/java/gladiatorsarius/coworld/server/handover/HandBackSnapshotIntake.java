@@ -1,0 +1,157 @@
+package gladiatorsarius.coworld.server.handover;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+
+/**
+ * The destination's gate for a hand-back snapshot: a client may write real world chunks only as the committed
+ * source of a live hand-back attempt, at that attempt's generation, for a chunk that attempt carries.
+ *
+ * <p>A serverbound snapshot payload is the one message that can overwrite the real server's own world, so every
+ * check here is a refusal unless the attempt itself proves the authority: the payload names the session behind the
+ * connection that sent it, that session still sources a live attempt on this ledger, the chunk is a member of that
+ * attempt's unit, and the generation is the one the attempt recorded for that member. The offer's own timeout
+ * bounds how long any of this stays true, and an attempt that committed or aborted stops answering at once.
+ *
+ * <p>The bytes a session may send for one attempt are bounded by that unit's own size: a member may not send more
+ * than {@link SnapshotPackets#SNAPSHOT_LIMIT} across its chunk payload and its parts together, so a client cannot
+ * use a small unit to buffer an unbounded stream. A part's count bound is the payload's own ({@link
+ * SnapshotPackets#MAX_PARTS}).
+ *
+ * <p>This class decides acceptance only. It installs nothing, so it does not attest a boundary and does not answer
+ * readiness; the caller that holds the destination's install seam does that. Server thread only.
+ */
+public final class HandBackSnapshotIntake {
+	/** What the gate decided about one inbound payload. */
+	public enum Decision {
+		/** The payload comes from the source of a live attempt, at that attempt's generation, for one of its chunks. */
+		ACCEPTED,
+		/** The payload names a session other than the one behind the connection that sent it. */
+		FOREIGN_SESSION,
+		/** The session sources no live attempt, so it has no authority to write any chunk. */
+		NO_LIVE_ATTEMPT,
+		/** The chunk is not a member of any live attempt this session sources. */
+		NOT_A_MEMBER,
+		/** The generation is not the one the attempt recorded for this member. */
+		WRONG_GENERATION,
+		/** The attempt's unit is already spent: this session sent more than one member's worth for it. */
+		OVER_BUDGET
+	}
+
+	/**
+	 * One decision, with the attempt it was made against and, for an accepted payload, what the buffer did with it.
+	 */
+	public record Verdict(Decision decision, OwnershipLedger.Offer offer, HandBackSnapshotAssembly.Result stored) {
+		public Verdict {
+			Objects.requireNonNull(decision, "decision");
+		}
+
+		public Verdict(Decision decision, OwnershipLedger.Offer offer) {
+			this(decision, offer, null);
+		}
+
+		public boolean accepted() {
+			return decision == Decision.ACCEPTED;
+		}
+
+		/** Whether this payload completed one member, which the install seam may now take. */
+		public boolean complete() {
+			return stored == HandBackSnapshotAssembly.Result.COMPLETE;
+		}
+	}
+
+	private final OwnershipLedger ledger;
+	private final HandBackSnapshotAssembly assembly = new HandBackSnapshotAssembly();
+	/** Bytes each session has already been allowed for the attempt it is currently sending. */
+	private final Map<UUID, Long> spent = new HashMap<>();
+	private final Map<UUID, Long> spendingOn = new HashMap<>();
+
+	public HandBackSnapshotIntake(OwnershipLedger ledger) {
+		this.ledger = Objects.requireNonNull(ledger, "ledger");
+	}
+
+	/** One whole-chunk snapshot payload, as it arrived on the connection behind {@code connectionSession}. */
+	public Verdict chunk(UUID connectionSession, UUID payloadSession, Identifier dimension, int x, int z,
+			long completedTick, long version, long generation, byte[] canonical, long now) {
+		var admitted = admit(connectionSession, payloadSession, dimension, x, z, generation,
+			canonical == null ? 0 : canonical.length, now);
+		if (!admitted.accepted()) return admitted;
+		var stored = assembly.whole(admitted.offer(), dimension, x, z, completedTick, version, generation, canonical);
+		return new Verdict(stored == HandBackSnapshotAssembly.Result.TOO_LARGE
+			? Decision.OVER_BUDGET : Decision.ACCEPTED, admitted.offer(), stored);
+	}
+
+	/** One part of a chunk snapshot payload, as it arrived on the connection behind {@code connectionSession}. */
+	public Verdict part(UUID connectionSession, UUID payloadSession, Identifier dimension, int x, int z, int index,
+			int total, long completedTick, long version, long generation, byte[] part, long now) {
+		if (total < 1 || total > SnapshotPackets.MAX_PARTS || index < 0 || index >= total) {
+			return new Verdict(Decision.NOT_A_MEMBER, null);
+		}
+		var admitted = admit(connectionSession, payloadSession, dimension, x, z, generation,
+			part == null ? 0 : part.length, now);
+		if (!admitted.accepted()) return admitted;
+		var stored = assembly.part(admitted.offer(), dimension, x, z, index, total, completedTick, version,
+			generation, part);
+		return new Verdict(stored == HandBackSnapshotAssembly.Result.TOO_LARGE
+			? Decision.OVER_BUDGET : Decision.ACCEPTED, admitted.offer(), stored);
+	}
+
+	/** The buffer the install seam takes a completed member from. */
+	public HandBackSnapshotAssembly assembly() {
+		return assembly;
+	}
+
+	/** Forget a session's budget and everything it buffered, when its attempt ended or its connection did. */
+	public void forget(UUID sessionId) {
+		if (sessionId == null) return;
+		Long attempt = spendingOn.remove(sessionId);
+		spent.remove(sessionId);
+		if (attempt != null) assembly.forget(attempt);
+	}
+
+	/** Forget every session and every buffered member, when the server stops. */
+	public void clear() {
+		spent.clear();
+		spendingOn.clear();
+		assembly.clear();
+	}
+
+	private Verdict admit(UUID connectionSession, UUID payloadSession, Identifier dimension, int x, int z,
+			long generation, int bytes, long now) {
+		if (connectionSession == null || payloadSession == null || dimension == null) {
+			return new Verdict(Decision.FOREIGN_SESSION, null);
+		}
+		if (!connectionSession.equals(payloadSession)) return new Verdict(Decision.FOREIGN_SESSION, null);
+		if (bytes < 1) return new Verdict(Decision.NOT_A_MEMBER, null);
+		var session = new OwnershipLedger.SubServer(connectionSession);
+		var live = ledger.liveAttempts(session, now);
+		if (live.isEmpty()) return new Verdict(Decision.NO_LIVE_ATTEMPT, null);
+		var chunk = new ChunkPos(x, z);
+		for (var offer : live) {
+			TransferUnit unit = offer.unit();
+			if (!unit.dimension().equals(dimension) || !unit.chunks().contains(chunk)) continue;
+			Long recorded = offer.sourceGenerations().get(chunk);
+			if (recorded == null || recorded != generation) return new Verdict(Decision.WRONG_GENERATION, offer);
+			long allowance = (long) unit.chunks().size() * SnapshotPackets.SNAPSHOT_LIMIT;
+			long used = spendingOn.getOrDefault(connectionSession, -1L) == offer.id()
+				? spent.getOrDefault(connectionSession, 0L) : 0L;
+			if (used + bytes > allowance) {
+				spendingOn.put(connectionSession, offer.id());
+				spent.put(connectionSession, used);
+				return new Verdict(Decision.OVER_BUDGET, offer);
+			}
+			spendingOn.put(connectionSession, offer.id());
+			spent.put(connectionSession, used + bytes);
+			return new Verdict(Decision.ACCEPTED, offer);
+		}
+		return new Verdict(Decision.NOT_A_MEMBER, null);
+	}
+}
