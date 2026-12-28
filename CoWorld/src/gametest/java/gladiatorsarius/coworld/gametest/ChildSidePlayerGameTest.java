@@ -60,6 +60,27 @@ public final class ChildSidePlayerGameTest {
 		helper.succeed();
 	}
 
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void theLevelTicksTheChildsPlayer(GameTestHelper helper) {
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
+		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
+		// Somewhere with air above it, so nothing but gravity decides where the player goes.
+		var start = helper.absolutePos(new net.minecraft.core.BlockPos(4, 3, 4));
+		child.setPos(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
+		child.setDeltaMovement(0.0, 0.0, 0.0);
+		double startedAt = child.getY();
+		helper.getLevel().addFreshEntity(child);
+
+		helper.runAfterDelay(20, () -> {
+			helper.assertTrue(child.getY() < startedAt,
+				"the child's player did not fall, so the level is not ticking it: " + child.getY() + " from "
+					+ startedAt);
+			child.discard();
+			helper.succeed();
+		});
+	}
+
 	private static PlayerStatePackets.Transfer transfer(PlayerStateRead.State state) {
 		return new PlayerStatePackets.Transfer(new UUID(0, 90), new UUID(0, 91), 40L,
 			net.minecraft.resources.Identifier.withDefaultNamespace("overworld"), state.velocityX(), state.velocityY(),
