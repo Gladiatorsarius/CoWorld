@@ -74,8 +74,9 @@ public final class ClientNetworkBridge {
 		new SnapshotParts.Assembler(SNAPSHOT_ASSEMBLY_IDLE_NANOS, System::nanoTime);
 
 	/**
-	 * The digests this client may declare on a rejoin. It outlives one connection on purpose: a rejoin in the same
-	 * game session declares what the last one left behind, and a restart simply declares nothing and syncs in full.
+	 * The digests this client may declare on a rejoin, for this connection only. A rejoin starts a new child whose
+	 * world this client has not seen, so nothing from the last connection can be declared until that child names the
+	 * chunk again.
 	 */
 	private final CachedChunkDigests digests = new CachedChunkDigests();
 
@@ -390,6 +391,9 @@ public final class ClientNetworkBridge {
 		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> {
 			distanceUpdates.disconnect();
 			snapshotAssemblies.clear();
+			// The child this connection launched is the only thing that could still hold those chunks, and the next
+			// connection starts another one, so nothing here may be declared again.
+			digests.clear();
 		});
 	}
 }
