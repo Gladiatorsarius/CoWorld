@@ -589,6 +589,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		int offers = 0;
 		int unranked = 0;
 		int candidates = facts.candidates().size();
+		String refused = "none";
 		for (var dimensionId : topology.dimensions()) {
 			var dimension = net.minecraft.resources.Identifier.parse(dimensionId);
 			var dimensionSeeds = ClaimRounds.seeds(topology, dimension);
@@ -599,7 +600,18 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var round = rounds.round(tick, complete, dimensionSeeds, facts);
 			var wins = round.orElse(List.of());
 			offers += wins.size();
-			if (round.isEmpty()) unranked++;
+			if (round.isEmpty()) {
+				unranked++;
+				if (refused.equals("none")) {
+					for (var seed : dimensionSeeds) {
+						var reason = rounds.refusal(seed);
+						if (reason.isPresent()) {
+							refused = reason.get() + " dimension=" + dimensionId;
+							break;
+						}
+					}
+				}
+			}
 			if (eligibility == null || coordinator == null) {
 				continue;
 			}
@@ -621,8 +633,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (seeds > 0) {
 			// candidates is how many bound sessions could be ranked at all, unranked is how many dimensions had no
 			// claimable unit: a round with seeds and no offers is one of those two, and nothing else.
-			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={} candidates={} unranked={}",
-				tick, seeds, offers, complete, candidates, unranked);
+			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={} candidates={} unranked={} refused={}",
+				tick, seeds, offers, complete, candidates, unranked, refused);
 		}
 	}
 

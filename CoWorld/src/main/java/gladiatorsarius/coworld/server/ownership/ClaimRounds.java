@@ -144,21 +144,52 @@ public final class ClaimRounds {
             });
     }
 
-    private Sample sample(long tick, Seed seed, Facts facts) {
+    /** Why one seed has no sample. A round that offers nothing refused every seed for one of these reasons. */
+    public enum Refusal {
+        /** The dimension has no set graph yet, so nothing says which chunks form a unit. */
+        NO_GRAPH,
+        /** The seed's component is not resolved, so the unit it would belong to is still moving. */
+        COMPONENT_UNRESOLVED,
+        /** The seed's component holds no chunk. */
+        COMPONENT_EMPTY,
+        /** A chunk of the component has no captured revision, so the unit cannot be attested. */
+        MISSING_REVISION
+    }
+
+    /**
+     * Why this seed has no sample, or empty when it has one. This is the single place that refusal is decided, so a
+     * round that offers nothing can say which condition refused it instead of only that it did.
+     */
+    public Optional<Refusal> refusal(Seed seed) {
         var dimension = seed.dimension().toString();
         var graph = topology.graph(dimension);
         if (graph == null) {
-            return null;
+            return Optional.of(Refusal.NO_GRAPH);
         }
         var component = graph.component(new Chunk(seed.member().x(), seed.member().z()));
-        if (component.status() != Status.RESOLVED || component.chunks().isEmpty()) {
-            return null;
+        if (component.status() != Status.RESOLVED) {
+            return Optional.of(Refusal.COMPONENT_UNRESOLVED);
         }
-        var chunks = new HashSet<ChunkPos>();
+        if (component.chunks().isEmpty()) {
+            return Optional.of(Refusal.COMPONENT_EMPTY);
+        }
         for (var chunk : component.chunks()) {
             if (topology.revision(dimension, chunk) == null) {
-                return null;
+                return Optional.of(Refusal.MISSING_REVISION);
             }
+        }
+        return Optional.empty();
+    }
+
+    private Sample sample(long tick, Seed seed, Facts facts) {
+        var dimension = seed.dimension().toString();
+        if (refusal(seed).isPresent()) {
+            return null;
+        }
+        var graph = topology.graph(dimension);
+        var component = graph.component(new Chunk(seed.member().x(), seed.member().z()));
+        var chunks = new HashSet<ChunkPos>();
+        for (var chunk : component.chunks()) {
             chunks.add(new ChunkPos(chunk.x(), chunk.z()));
         }
         var unit = new TransferUnit(seed.dimension(), chunks);

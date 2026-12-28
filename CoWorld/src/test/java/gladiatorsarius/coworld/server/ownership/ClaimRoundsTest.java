@@ -71,6 +71,29 @@ class ClaimRoundsTest {
     }
 
     @Test
+    void namesTheMissingGraphAsTheRefusal() {
+        assertEquals(java.util.Optional.of(ClaimRounds.Refusal.NO_GRAPH),
+            rounds.refusal(new Seed(WORLD, A_POS)), "no observed boundary means no graph to rank");
+    }
+
+    @Test
+    void namesTheUnresolvedComponentAsTheRefusal() {
+        topology.observe(DIMENSION, -64, 384, A);
+        topology.accept(new Summary(DIMENSION, EAST, A, new Revision(0, 1), ID, -64, 320, Map.of()));
+
+        assertEquals(java.util.Optional.of(ClaimRounds.Refusal.COMPONENT_UNRESOLVED),
+            rounds.refusal(new Seed(WORLD, A_POS)), "a half-joined boundary refuses the seed, and says so");
+    }
+
+    @Test
+    void hasNoRefusalOnceTheComponentIsResolved() {
+        resolveBothSides();
+
+        assertTrue(rounds.refusal(new Seed(WORLD, A_POS)).isEmpty(),
+            "a resolved component with revisions is a sample, not a refusal");
+    }
+
+    @Test
     void ranksNothingUntilBothSidesOfTheBoundaryAreAccepted() {
         topology.observe(DIMENSION, -64, 384, A);
         topology.accept(new Summary(DIMENSION, EAST, A, new Revision(0, 1), ID, -64, 320, Map.of()));
