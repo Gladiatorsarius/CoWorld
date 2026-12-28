@@ -11,8 +11,13 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.ChunkPos;
 
 import net.minecraft.resources.Identifier;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
@@ -46,6 +51,16 @@ import gladiatorsarius.coworld.server.redstone.capture.BandChangeTrigger;
 import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
+import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
+import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
+import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
+import gladiatorsarius.coworld.server.sync.ServerChunkEntities;
+import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
+import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
@@ -53,6 +68,8 @@ import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import java.util.concurrent.ConcurrentHashMap;
@@ -63,6 +80,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static final Map<ServerPlayer, HandshakeHandler> HANDSHAKES = new ConcurrentHashMap<>();
 	private static SessionManager sessions;
 	private static ServerSyncCoordinator sync;
+	/** The chunk snapshot chain, and the players behind the sessions it sends them to. */
+	private static ServerChunkSnapshotChain chunkSnapshots;
+	private static SnapshotSessions snapshotSessions;
 	private static BorderBandCaptureDriver borders;
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
@@ -83,6 +103,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * because the sample would not be complete and the round could not be attested.
 	 */
 	static final int CLAIM_ROUND_INTERVAL_TICKS = 5;
+	/**
+	 * The decode budget a capture's reader would need to read the same snapshot back: the snapshot bound, the reader's
+	 * depth ceiling, and enough values for a chunk root. Validated here, outside bad-snapshot handling.
+	 */
+	private static final CanonicalReader.Limits SNAPSHOT_LIMITS =
+		new CanonicalReader.Limits(SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
 
 	@Override
 	public void onInitializeServer() {
@@ -105,6 +131,18 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			offloadEnabled = config.offloadEnabled();
 			modStateEvidence = tableEvidence(server);
+			if (sessions != null) {
+				snapshotSessions = new SnapshotSessions(server, sessions);
+				var snapshotMarks = new ServerChunkMarks();
+				ServerChunkMarks.install(snapshotMarks);
+				chunkSnapshots = new ServerChunkSnapshotChain(server::getTickCount,
+					new ServerChunkCaptures(
+						dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)),
+						new ServerChunkEntities(),
+						new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), SNAPSHOT_LIMITS),
+					ownershipOf(ownership == null ? null : ownership.ledger()), snapshotSessions, snapshotMarks);
+				CoWorldLog.debug("[sync] chunk snapshot chain ready");
+			}
 			var eligibility = claimEligibility;
 			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
 					eligibility == null ? offer -> false : eligibility,
@@ -120,6 +158,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
 			BandChangeTrigger.clear();
+			ServerChunkMarks.clear();
+			var snapshots = chunkSnapshots;
+			if (snapshots != null) snapshots.stop();
+			chunkSnapshots = null;
+			snapshotSessions = null;
 			borders = null;
 			ownership = null;
 			ownershipSessions = null;
@@ -145,7 +188,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		});
 		ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
-			if (handler != null) handler.disconnect();
+			if (handler != null) {
+				leaveChunkSnapshots(handler.activeSession());
+				handler.disconnect();
+			}
 			var owned = ownershipSessions;
 			if (owned != null) {
 				var session = owned.unbind(listener.player.getUUID());
@@ -193,6 +239,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 		});
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			tickChunkSnapshots();
 			var spine = ownership;
 			if (spine != null) spine.tick(server.getTickCount());
 			var coordinator = handovers;
@@ -378,6 +425,109 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		return registry == null || rules == null ? null : new BorderBandCaptureDriver(new BorderTopology(registry), rules);
 	}
 
+	/**
+	 * The ledger's answer to the chain's two questions. Without a ledger - offloading disabled, or a sub-server process
+	 * - no session owns a chunk, so every snapshot names the real server at generation zero.
+	 */
+	private static ServerChunkSnapshotChain.Ownership ownershipOf(OwnershipLedger ledger) {
+		if (ledger == null) return ServerChunkSnapshotChain.NO_OWNERSHIP;
+		return new ServerChunkSnapshotChain.Ownership() {
+			@Override
+			public Optional<UUID> ownerSessionOf(Identifier dimension, ChunkPos position) {
+				var owned = ledger.ownership(dimension, position);
+				return owned.owner() instanceof OwnershipLedger.SubServer session
+					? Optional.of(session.sessionId()) : Optional.empty();
+			}
+
+			@Override
+			public long generationOf(ChunkHashComparer.ChunkKey chunk) {
+				return ledger.ownership(chunk.dimension(), chunk.position()).generation();
+			}
+		};
+	}
+
+	/** One tick of the chunk snapshot chain: every tracked version moves, then one snapshot per joined session. */
+	private static void tickChunkSnapshots() {
+		var chain = chunkSnapshots;
+		var players = snapshotSessions;
+		if (chain == null || players == null) return;
+		try {
+			chain.tick((session, snapshot) -> {
+				ServerPlayer player = players.player(session);
+				if (player == null) {
+					CoWorldLog.debug("[sync] chunk snapshot dropped session={} reason=no connection", session);
+					return;
+				}
+				ServerPlayNetworking.send(player, snapshot);
+				CoWorldLog.debug("[sync] chunk snapshot sent session={} dimension={} chunk={},{} tick={} version={}",
+					session, snapshot.dimension(), snapshot.x(), snapshot.z(), snapshot.completedTick(),
+					snapshot.version());
+			});
+		} catch (RuntimeException failed) {
+			CoWorldLog.debug("[sync] chunk snapshots failed reason={}", failed.getMessage());
+		}
+	}
+
+	/** The session's connection ended: its sample, plan and tracked chunks go with it. */
+	private static void leaveChunkSnapshots(UUID session) {
+		if (session == null) return;
+		var players = snapshotSessions;
+		if (players != null) players.leave(session);
+		var chain = chunkSnapshots;
+		if (chain != null) chain.leave(session);
+	}
+
+	/**
+	 * The players behind the sessions that receive chunk snapshots: the ownership radius the handshake accepted, the
+	 * view distance their client asked for capped by this server's own, and the position sample the ordering reads.
+	 *
+	 * <p>Server thread only, like the chain it feeds.
+	 */
+	private static final class SnapshotSessions implements ServerChunkSnapshotChain.Sessions {
+		private final MinecraftServer server;
+		private final SessionManager sessions;
+		private final Map<UUID, ServerPlayer> players = new java.util.HashMap<>();
+
+		private SnapshotSessions(MinecraftServer server, SessionManager sessions) {
+			this.server = server;
+			this.sessions = sessions;
+		}
+
+		private void join(UUID session, ServerPlayer player) {
+			players.put(session, player);
+		}
+
+		private void leave(UUID session) {
+			players.remove(session);
+		}
+
+		private ServerPlayer player(UUID session) {
+			return players.get(session);
+		}
+
+		@Override
+		public int ownershipRadius(UUID session) {
+			SessionManager.Session live = sessions.session(session);
+			return live == null ? -1 : live.requestedRadius();
+		}
+
+		@Override
+		public int viewDistance(UUID session) {
+			ServerPlayer player = players.get(session);
+			return player == null ? 0
+				: Math.min(player.requestedViewDistance(), server.getPlayerList().getViewDistance());
+		}
+
+		@Override
+		public BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick) {
+			ServerPlayer player = players.get(session);
+			if (player == null) return null;
+			ServerLevel level = (ServerLevel) player.level();
+			return new BackgroundSyncQueue.PlayerSample(completedTick, level.dimension().identifier(),
+				player.getX(), player.getZ(), false);
+		}
+	}
+
 	private static void sendHandshakeResult(ServerPlayer player, PacketSender sender, Object result) {
 		sendHandshakeResult(player, sender, result, null);
 	}
@@ -399,6 +549,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		CoWorldLog.info("[handshake] accepted player={} radius={}", player.getGameProfile().name(), accept.requestedRadius());
 		var owned = ownershipSessions;
 		if (owned != null) owned.bind(player.getUUID(), accept.sessionId());
+		var snapshots = snapshotSessions;
+		if (snapshots != null) snapshots.join(accept.sessionId(), player);
+		var chain = chunkSnapshots;
+		if (chain != null) chain.join(accept.sessionId());
 		sendPayload(player, sender, accept);
 		if (player.level().getServer() != null) {
 			sync.start(player.level().getServer(), player, accept.sessionId(), accept.syncSpeedLimit(),
