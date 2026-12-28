@@ -164,7 +164,24 @@ jobs:
           cat server.log
           exit 1
       - name: run client game tests against it
-        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+        # The client's own output is the only place a client game test reports itself, and the game writes no log file
+        # in a run directory this job can find, so the whole output is kept here and printed by the next step.
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace 2>&1 | tee client-gametest.log
+      - name: show the client game test output
+        # Without this a red client game test says only "exit code 1": the harness reports each test on the client's
+        # stdout, which is this file, and the assertion text names the chain link that broke.
+        if: failure()
+        run: |
+          echo '--- client game test output, last 400 lines ---'
+          tail -400 client-gametest.log || true
+          echo '--- game logs and crash reports under the run directories ---'
+          find build/run run -maxdepth 6 \( -name 'latest.log' -o -name 'crash-*.txt' \) 2>/dev/null | head -20
+          for f in $(find build/run run -maxdepth 6 \( -name 'latest.log' -o -name 'crash-*.txt' \) 2>/dev/null | head -6); do
+            echo "=== $f"
+            tail -150 "$f" || true
+          done
       - name: stop the dedicated server
         if: always()
         run: |
@@ -184,7 +201,12 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: client-gametest-log
-          path: CoWorld/build/run/clientGameTest/logs/
+          # The client game test's own output, the game's log wherever the harness puts it, and any crash report.
+          path: |
+            CoWorld/client-gametest.log
+            CoWorld/build/run/clientGameTest/**/*.log
+            CoWorld/build/run/clientGameTest/**/crash-*.txt
+            CoWorld/run/**/*.log
           retention-days: 14
           if-no-files-found: ignore
 
