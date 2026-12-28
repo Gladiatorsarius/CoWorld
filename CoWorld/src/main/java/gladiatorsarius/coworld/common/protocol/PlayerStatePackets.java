@@ -42,6 +42,8 @@ public final class PlayerStatePackets {
 	public static final int MAX_SAVED_DATA_BYTES = 1024 * 1024;
 	/** The most the cursor stack's encoded form may be: one stack with its components. */
 	public static final int MAX_CURSOR_BYTES = 256 * 1024;
+	/** The most a velocity component may be: far beyond any movement a player can have, inside a double's range. */
+	public static final double MAX_VELOCITY = 3.0e7;
 
 	private PlayerStatePackets() {
 	}
@@ -53,13 +55,17 @@ public final class PlayerStatePackets {
 	 * @param sessionId the destination session the state is sent to, so a receiver can only install its own
 	 * @param completedTick the last tick this state includes; the destination's first tick is the next one
 	 * @param dimension the dimension the player is in at that boundary
+	 * @param velocityX the player's horizontal velocity in blocks per tick, which the doc names explicitly
+	 * @param velocityY the player's vertical velocity in blocks per tick
+	 * @param velocityZ the player's second horizontal velocity in blocks per tick
 	 * @param destinationGeneration the owner generation the state is transferred to, which is the ticket's own
 	 * @param teleport whether a teleport rather than a continuous crossing produced this state
 	 * @param savedData the player's own saved data as vanilla's save writes it, whole
 	 * @param cursorStack the stack on the player's cursor, which that saved data does not contain
 	 */
-	public record Transfer(UUID playerId, UUID sessionId, long completedTick, Identifier dimension,
-						   long destinationGeneration, boolean teleport, byte[] savedData, byte[] cursorStack)
+	public record Transfer(UUID playerId, UUID sessionId, long completedTick, Identifier dimension, double velocityX,
+						   double velocityY, double velocityZ, long destinationGeneration, boolean teleport,
+						   byte[] savedData, byte[] cursorStack)
 		implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "player_state_transfer");
 		public static final Type<Transfer> TYPE = new Type<>(ID);
@@ -73,6 +79,9 @@ public final class PlayerStatePackets {
 			if (completedTick < 0 || destinationGeneration < 0) {
 				throw new IllegalArgumentException("negative player state tick or generation");
 			}
+			checkVelocity(velocityX);
+			checkVelocity(velocityY);
+			checkVelocity(velocityZ);
 			if (savedData == null || savedData.length == 0 || savedData.length > MAX_SAVED_DATA_BYTES) {
 				throw new IllegalArgumentException("invalid player saved data size");
 			}
@@ -103,6 +112,9 @@ public final class PlayerStatePackets {
 			buf.writeUUID(value.sessionId);
 			buf.writeVarLong(value.completedTick);
 			buf.writeUtf(value.dimension.toString(), MAX_IDENTIFIER_CHARS);
+			buf.writeDouble(value.velocityX);
+			buf.writeDouble(value.velocityY);
+			buf.writeDouble(value.velocityZ);
 			buf.writeVarLong(value.destinationGeneration);
 			buf.writeBoolean(value.teleport);
 			buf.writeVarInt(value.savedData.length);
@@ -116,13 +128,16 @@ public final class PlayerStatePackets {
 			UUID session = buf.readUUID();
 			long completedTick = buf.readVarLong();
 			Identifier dimension = identifier(buf.readUtf(MAX_IDENTIFIER_CHARS));
+			double velocityX = buf.readDouble();
+			double velocityY = buf.readDouble();
+			double velocityZ = buf.readDouble();
 			long generation = buf.readVarLong();
 			boolean teleport = buf.readBoolean();
 			byte[] savedData = bytes(buf, MAX_SAVED_DATA_BYTES, 1);
 			byte[] cursorStack = bytes(buf, MAX_CURSOR_BYTES, 0);
 			if (buf.isReadable()) throw new IllegalArgumentException("trailing player state bytes");
-			return new Transfer(player, session, completedTick, dimension, generation, teleport, savedData,
-				cursorStack);
+			return new Transfer(player, session, completedTick, dimension, velocityX, velocityY, velocityZ,
+				generation, teleport, savedData, cursorStack);
 		}
 	}
 
@@ -135,6 +150,13 @@ public final class PlayerStatePackets {
 		byte[] value = new byte[length];
 		buf.readBytes(value);
 		return value;
+	}
+
+	/** A velocity outside any world is not a velocity a player had, and a non-finite one is not a number. */
+	private static void checkVelocity(double velocity) {
+		if (!Double.isFinite(velocity) || Math.abs(velocity) > MAX_VELOCITY) {
+			throw new IllegalArgumentException("player state velocity outside any world");
+		}
 	}
 
 	private static Identifier identifier(String value) {
