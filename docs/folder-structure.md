@@ -211,6 +211,8 @@ server/
 │   ├── ChunkSnapshotSender.java        # one session's next chunk snapshot: order, boundary, packet
 │   ├── ServerChunkRandoms.java         # the real server's own random partitions, one per captured chunk
 │   ├── ServerChunkCaptures.java        # one real-server chunk captured at a completed tick, or nothing
+│   ├── SessionChunkSets.java           # one session's ownership and view chunk sets at one centre
+│   ├── SessionSnapshots.java           # at most one chunk snapshot per session per tick
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
