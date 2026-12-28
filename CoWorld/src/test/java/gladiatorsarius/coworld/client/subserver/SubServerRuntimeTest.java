@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import gladiatorsarius.coworld.common.protocol.CarriedServerSettings;
 import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
@@ -138,6 +139,41 @@ class SubServerRuntimeTest {
 		assertEquals("0", scaffold.getProperty("pause-when-empty-seconds"),
 			"a child accepts no player, and vanilla stops ticking every level once the server has been empty that long");
 		plan.retention().close();
+	}
+
+	@Test
+	void carriesTheRealServersGameplaySettingsIntoTheChild() throws Exception {
+		SyncManifest manifest = publishRevision();
+
+		SubServerRuntime.Plan plan = runtime.prepare(temp.resolve("cache"), manifest, 1024, () -> false,
+			java.util.Map.of(CarriedServerSettings.DIFFICULTY, "hard", CarriedServerSettings.HARDCORE, "true",
+				CarriedServerSettings.MAX_CHAINED_NEIGHBOR_UPDATES, "500", CarriedServerSettings.MAX_TICK_TIME, "-1"));
+
+		assertEquals("# CoWorld sub-server launch scaffold, derived per launch; never copied from the real server.\n"
+			+ "server-ip=127.0.0.1\n"
+			+ "server-port=0\n"
+			+ "online-mode=false\n"
+			+ "level-name=world-" + manifest.worldUuid() + "\n"
+			+ "pause-when-empty-seconds=0\n"
+			+ "difficulty=hard\n"
+			+ "hardcore=true\n"
+			+ "max-chained-neighbor-updates=500\n"
+			+ "max-tick-time=-1\n",
+			Files.readString(temp.resolve("cache/server.properties")));
+		plan.retention().close();
+	}
+
+	@Test
+	void refusesACarriedSettingOutsideTheAllowlist() throws Exception {
+		SyncManifest manifest = publishRevision();
+
+		assertThrows(IllegalArgumentException.class,
+			() -> runtime.prepare(temp.resolve("cache"), manifest, 1024, () -> false,
+				java.util.Map.of("server-port", "25565")),
+			"a carried setting can never replace the derived listener settings");
+		assertThrows(IllegalArgumentException.class,
+			() -> runtime.prepare(temp.resolve("cache"), manifest, 1024, () -> false,
+				java.util.Map.of("rcon.password", "hunter2")));
 	}
 
 	@Test

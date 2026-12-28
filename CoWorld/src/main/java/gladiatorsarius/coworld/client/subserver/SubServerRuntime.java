@@ -116,7 +116,20 @@ public final class SubServerRuntime {
 	 */
 	public Plan prepare(Path cacheRoot, SyncManifest manifest, int heapMb, BooleanSupplier modStateVeto)
 		throws IOException, SyncFailure {
+		return prepare(cacheRoot, manifest, heapMb, modStateVeto, java.util.Map.of());
+	}
+
+	/**
+	 * The same plan, with the real server's settings carried into the child's own properties. A setting the
+	 * allowlist refuses refuses the launch here as well as on the wire, and the derived listener settings are
+	 * written first, so no carried value can replace them.
+	 */
+	public Plan prepare(Path cacheRoot, SyncManifest manifest, int heapMb, BooleanSupplier modStateVeto,
+						java.util.Map<String, String> carriedSettings) throws IOException, SyncFailure {
 		Objects.requireNonNull(manifest, "manifest");
+		Objects.requireNonNull(carriedSettings, "carried settings");
+		// Refused before any work: a setting outside the rule is a bad accept, not a launch to prepare.
+		var carried = gladiatorsarius.coworld.common.protocol.CarriedServerSettings.of(carriedSettings);
 		Objects.requireNonNull(modStateVeto, "mod state veto");
 		Path cache = requireCacheDirectory(cacheRoot);
 		requireHeap(heapMb);
@@ -135,7 +148,7 @@ public final class SubServerRuntime {
 			}
 			byte[] token = requireToken();
 			stageConfig(cache, revisionDirectory, manifest);
-			Path tokenFile = writeScaffold(cache, manifest.worldUuid().toString(), token);
+			Path tokenFile = writeScaffold(cache, manifest.worldUuid().toString(), token, carried);
 			List<String> command = command(heapMb, tokenFile, classpath, mods);
 			prepared = true;
 			return new Plan(cache, command, tokenFile, token, revisionDirectory, pin);
@@ -302,8 +315,9 @@ public final class SubServerRuntime {
 		return token;
 	}
 
-	private static Path writeScaffold(Path cache, String worldIdentity, byte[] token) throws IOException {
-		writeAtomically(cache.resolve(SERVER_PROPERTIES), serverProperties(worldIdentity));
+	private static Path writeScaffold(Path cache, String worldIdentity, byte[] token,
+									  java.util.Map<String, String> carriedSettings) throws IOException {
+		writeAtomically(cache.resolve(SERVER_PROPERTIES), serverProperties(worldIdentity, carriedSettings));
 		writeAtomically(cache.resolve(EULA), "eula=true\n");
 		Path tokenFile = cache.resolve(TOKEN_FILE);
 		writeToken(tokenFile, SubServerLink.tokenToText(token) + "\n");
@@ -322,16 +336,23 @@ public final class SubServerRuntime {
 		return workingDirectory.resolve(LEVEL_PREFIX + worldUuid);
 	}
 
-	static String serverProperties(String worldIdentity) {
-		return "# CoWorld sub-server launch scaffold, derived per launch; never copied from the real server.\n"
-			+ "server-ip=127.0.0.1\n"
-			+ "server-port=0\n"
-			+ "online-mode=false\n"
-			+ "level-name=" + LEVEL_PREFIX + worldIdentity + "\n"
+	static String serverProperties(String worldIdentity, java.util.Map<String, String> carriedSettings) {
+		var properties = new StringBuilder(256);
+		properties.append("# CoWorld sub-server launch scaffold, derived per launch; never copied from the real server.\n")
+			.append("server-ip=127.0.0.1\n")
+			.append("server-port=0\n")
+			.append("online-mode=false\n")
+			.append("level-name=").append(LEVEL_PREFIX).append(worldIdentity).append('\n')
 			// A child never accepts a player, so the dedicated server's own rule would stop its ticking
 			// for good: MinecraftServer.tickServer counts empty ticks, and at pause-when-empty-seconds
 			// (default 60) it ticks only connections and returns without ticking any level.
-			+ "pause-when-empty-seconds=0\n";
+			.append("pause-when-empty-seconds=0\n");
+		// The real server's own settings, as its accept carried them: a child that ran the defaults would
+		// force a different difficulty on every level, and redstone chains and the watchdog would differ too.
+		for (var entry : gladiatorsarius.coworld.common.protocol.CarriedServerSettings.of(carriedSettings).entrySet()) {
+			properties.append(entry.getKey()).append('=').append(entry.getValue()).append('\n');
+		}
+		return properties.toString();
 	}
 
 	private static void writeAtomically(Path target, String content) throws IOException {

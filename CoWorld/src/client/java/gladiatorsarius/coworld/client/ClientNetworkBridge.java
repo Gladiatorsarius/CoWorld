@@ -128,6 +128,8 @@ public final class ClientNetworkBridge {
 	private volatile int childHeapMb = CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB;
 	/** The verdict the last accept carried; unverified until a server sends one. */
 	private volatile CoWorldPackets.ModStateVerdict modState = CoWorldPackets.ModStateVerdict.UNVERIFIED;
+	/** The real server's gameplay settings the last accept carried; a child inherits them into its own properties. */
+	private volatile java.util.Map<String, String> serverSettings = java.util.Map.of();
 	/** The session the real server accepted for this connection; the child is told it at launch. */
 	private volatile java.util.UUID sessionId;
 	/**
@@ -316,7 +318,7 @@ public final class ClientNetworkBridge {
 				lane = new ClientSubServerLane(host, this::childLink,
 					(accepted, cacheRoot, heap) -> {
 						try {
-							return runtime.prepare(cacheRoot, accepted, heap, () -> false);
+							return runtime.prepare(cacheRoot, accepted, heap, () -> false, serverSettings);
 						} catch (SyncFailure failure) {
 							throw new IOException(failure.getMessage(), failure);
 						}
@@ -440,6 +442,7 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(Accept.TYPE, (payload, context) -> {
 			CoWorldLog.info("[handshake] accepted");
 			modState = payload.modState();
+			serverSettings = payload.settings();
 			PacketSender sender = context.responseSender();
 			context.client().execute(() -> {
 				sessionId = payload.sessionId();

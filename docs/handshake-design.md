@@ -212,6 +212,7 @@ with no terminator or end tag.
 | Accept | requested ownership radius | Signed 32-bit `int`, chunks | `min(client simulation distance, max_ownership_radius)`, non-negative |
 | Accept | sync speed limit | Signed 64-bit `long`, bytes/second | Must be the configured non-negative server value |
 | Accept | session ID | 16-byte UUID | Freshly generated for this accepted connection |
+| Accept | carried server settings | Unsigned 8-bit count, then each key and value as a length-prefixed UTF-8 string, at most 32 entries, 64 characters per key and 256 per value | The four gameplay settings (`difficulty`, `hardcore`, `max-chained-neighbor-updates`, `max-tick-time`) plus the extra `server.properties` keys `subserver_property_carry` names, in one canonical order; a secret or network/login key, a key the child pins for itself, a repeated key, a malformed key or an oversized value is refused when written and when read |
 | Decline | reason enum | Unsigned 8-bit integer | Exact mapping: `offloading disabled=1`, `client opted out=2`, `capacity reached=3`, `ping above the cap=4`, `incompatible versions=5`, `failed negotiation=6` |
 
 The server consumes a keepalive echo only when its ID belongs to the current
