@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -27,6 +28,8 @@ class HandoverWireTest {
 	private static final TransferUnit UNIT = new TransferUnit(OVERWORLD, Set.of(WEST, CENTER, EAST));
 	private static final UUID SESSION = new UUID(0L, 9L);
 	private static final UUID STATE = new UUID(0L, 5L);
+	private static final UUID GROUP_LEAD = new UUID(0L, 0x11);
+	private static final UUID GROUP_MEMBER = new UUID(0L, 0x22);
 	private static final HandoverPackets.OwnerRef CLIENT = new HandoverPackets.OwnerRef(SESSION);
 
 	@Test
@@ -253,6 +256,19 @@ class HandoverWireTest {
 	}
 
 	@Test
+	void decodeRejectsGroupListsThatAreNotInCanonicalOrder() {
+		Check.rejects(() -> HandoverPackets.Stop.CODEC.decode(unitWithGroups(List.of(GROUP_MEMBER, GROUP_LEAD))));
+		Check.rejects(() -> HandoverPackets.Stop.CODEC.decode(unitWithGroups(List.of(GROUP_LEAD, GROUP_LEAD))));
+	}
+
+	@Test
+	void decodeAcceptsAGroupListInCanonicalOrder() {
+		TransferUnit decoded = HandoverPackets.Stop.CODEC.decode(unitWithGroups(List.of(GROUP_LEAD, GROUP_MEMBER))).unit();
+
+		assertEquals(Set.of(GROUP_LEAD, GROUP_MEMBER), decoded.entityGroups());
+	}
+
+	@Test
 	void decodeRejectsUnitCountsOutsideTheWireBounds() {
 		Check.rejects(() -> HandoverPackets.Stop.CODEC.decode(unitCount(0)));
 		Check.rejects(() -> HandoverPackets.Stop.CODEC.decode(unitCount(-1)));
@@ -327,6 +343,18 @@ class HandoverWireTest {
 		buffer.writeInt(first.z());
 		buffer.writeInt(second.x());
 		buffer.writeInt(second.z());
+		return buffer;
+	}
+
+	private static FriendlyByteBuf unitWithGroups(List<UUID> groups) {
+		FriendlyByteBuf buffer = buffer();
+		buffer.writeLong(1L);
+		utf(buffer, OVERWORLD.toString());
+		buffer.writeInt(1);
+		buffer.writeInt(WEST.x());
+		buffer.writeInt(WEST.z());
+		buffer.writeInt(groups.size());
+		for (UUID group : groups) buffer.writeUUID(group);
 		return buffer;
 	}
 
