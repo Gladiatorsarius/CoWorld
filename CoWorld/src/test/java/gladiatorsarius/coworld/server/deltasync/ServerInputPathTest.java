@@ -51,6 +51,32 @@ class ServerInputPathTest {
 	}
 
 	@Test
+	void anUnacknowledgedActionIsResentOnlyAfterItsTimeout() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		var sent = InputRelay.delivery(path.action(WORLD, PLACE, CAUSE, update()).frame().orElseThrow());
+
+		assertTrue(path.replay(SESSION).isEmpty(), "a session that has not had time to answer is not sent it again");
+		path.tick(ServerInputPath.RESEND_TIMEOUT_TICKS - 1);
+		assertTrue(path.replay(SESSION).isEmpty(), "still inside the round trip the timeout allows for");
+
+		path.tick(ServerInputPath.RESEND_TIMEOUT_TICKS);
+		var resent = path.replay(SESSION);
+
+		assertEquals(1, resent.size(), "an action the owner never answered is sent again once its timeout passes");
+		assertEquals(sent.sequence(), resent.get(0).sequence(), "it goes out as the same sequence, not a new one");
+		assertEquals(sent.cause(), resent.get(0).cause(), "and as the same action");
+		assertTrue(path.replay(SESSION).isEmpty(), "the resend waits its own timeout before the next attempt");
+
+		path.tick(10_000);
+		assertTrue(path.acknowledge(SESSION, new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x(), POSITION.z(), SESSION, GENERATION), sent.sequence())));
+		assertTrue(path.replay(SESSION).isEmpty(), "an acknowledged action is never sent again");
+	}
+
+	@Test
 	void anActionOnAChunkNobodyOwnsIsLeftAlone() {
 		var lanes = new ServerInputLanes();
 		lanes.joined(SESSION);

@@ -44,6 +44,11 @@ public final class ServerInputLanes {
 		routes.remove(Objects.requireNonNull(session, "session"));
 	}
 
+	/** The sessions that have a route, which is who may still have something to acknowledge. */
+	public java.util.Set<UUID> sessions() {
+		return java.util.Set.copyOf(routes.keySet());
+	}
+
 	/** This session's routing, or empty when it has none. */
 	public Optional<InputRouting> routing(UUID session) {
 		return Optional.ofNullable(routes.get(session));
