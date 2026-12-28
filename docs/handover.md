@@ -20,6 +20,8 @@ A mod must declare every relevant world/chunk/block-entity/entity/player state d
 
 Shared world-global state stays authoritative on the real server and is accessed through ordered owner inputs/results unless the mod provides an explicit partition and transfer contract. Do not give every sub-server a separately writable scoreboard, global mod counter or dimension-wide queue. Unknown required behavior/state pins the affected chunks to the real server; if its scope cannot be bounded, decline offloading for that world. Matching files alone does not prove runtime-state support. The [native snapshot-adapter mapping](rejoin.md#snapshot-adapter-schema-status) remains a separate prerequisite, not something the word complete defines automatically.
 
+Preparation before the commit is authorized by the offer, not by ownership: `SubServerOffers` keeps the offers this child has been made and answers, for one attempt, one chunk and one source generation, whether that is exactly what was offered. An attempt this child never received, an offer for another session, a chunk outside the offered unit and a chunk whose offered source generation is not the one named are each a distinct refusal, and a stopped, aborted, committed or failed attempt authorizes nothing afterwards. It decides authorization only: it installs nothing and proves nothing about whether a snapshot matches the offered source.
+
 ## Transfer
 
 1. The real server coordinates one transfer at a time for the chunk or redstone set. The current owner sends its end-of-tick snapshot and keeps ticking and sending deltas.
