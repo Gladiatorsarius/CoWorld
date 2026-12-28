@@ -9,6 +9,7 @@ import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.common.protocol.RedstonePackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.common.protocol.RejoinPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import net.fabricmc.api.ModInitializer;
@@ -35,6 +36,10 @@ public class CoWorldCommon implements ModInitializer {
 			SyncPackets.SyncAdmissionResult.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(InputPackets.Delivery.TYPE, InputPackets.Delivery.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(InputPackets.Watermark.TYPE, InputPackets.Watermark.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(RejoinPackets.ChunkHashes.TYPE,
+			RejoinPackets.ChunkHashes.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(RejoinPackets.ChunkAnswers.TYPE,
+			RejoinPackets.ChunkAnswers.CODEC);
 		PayloadTypeRegistry.clientboundPlay().registerLarge(SnapshotPackets.Snapshot.TYPE,
 			SnapshotPackets.Snapshot.CODEC, SnapshotPackets.SNAPSHOT_LIMIT);
 		PayloadTypeRegistry.clientboundPlay().register(SnapshotPackets.SnapshotPart.TYPE,
