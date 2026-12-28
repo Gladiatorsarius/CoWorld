@@ -48,6 +48,12 @@ public final class SubServerLink {
 	public static final int REFUSE_VERSION = 2;
 	public static final int REFUSE_MALFORMED = 3;
 	public static final int REFUSE_UNAVAILABLE = 4;
+	/**
+	 * A chunk whose install this child could not verify, so it dropped the chunk. Reported on the failure frame so
+	 * the real server reclaims the session's chunks at once instead of waiting for a heartbeat that will never come:
+	 * a chunk that is neither its old state nor the snapshot's cannot be ticked, and its unit cannot be advertised.
+	 */
+	public static final int FAILURE_UNVERIFIED_INSTALL = 5;
 
 	private static final int MAGIC = 0x43574C4B;
 	private static final int HELLO = 1;
