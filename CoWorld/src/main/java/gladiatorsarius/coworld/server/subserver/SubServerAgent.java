@@ -143,6 +143,9 @@ public final class SubServerAgent {
 	/** The player this child simulates, and the position frames it publishes for them. */
 	private final gladiatorsarius.coworld.server.playerborder.ChildPositionSender positionSender =
 		new gladiatorsarius.coworld.server.playerborder.ChildPositionSender();
+	/** Player states that arrived for this child and become players at the next tick tail. */
+	private final gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals playerArrivals =
+		new gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals();
 
 	public static SubServerAgent agent() {
 		return instance;
@@ -374,6 +377,12 @@ public final class SubServerAgent {
 				offers.retire(commit.attemptId());
 				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
 					commit.attemptId(), commit.generation(), ownership.units().size());
+			}
+			case gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer transfer -> {
+				// A player state arrived: it becomes this child's player at the next tail, never on this thread.
+				playerArrivals.arrived(transfer);
+				CoWorldLog.debug("[subserver] player state arrived player={} tick={}", transfer.playerId(),
+					transfer.completedTick());
 			}
 			case HashRelay.Request request -> {
 				// The level is only touched at a tail, so a question waits for the next one rather than reading here.
@@ -611,6 +620,22 @@ public final class SubServerAgent {
 	private void publishPlayerPosition() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
+			// A state that arrived becomes this child's player here, on the server thread, and that player is who the
+			// position frames are about from the next tick on.
+			playerArrivals.take(state -> {
+				ServerLevel level = levelFor(state.dimension());
+				if (level == null) {
+					CoWorldLog.debug("[subserver] player state for an unloaded dimension player={} dimension={}",
+						state.playerId(), state.dimension());
+					return java.util.Optional.empty();
+				}
+				var made = gladiatorsarius.coworld.server.playerborder.ChildSidePlayer.spawn(level, state);
+				made.ifPresent(player -> positionSender.simulate(player, state.sessionId()));
+				if (made.isEmpty()) {
+					CoWorldLog.debug("[subserver] player state did not read player={}", state.playerId());
+				}
+				return made;
+			});
 			positionSender.tick(current.getTickCount(), this::send);
 		});
 	}

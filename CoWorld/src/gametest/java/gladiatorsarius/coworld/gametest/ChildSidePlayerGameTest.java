@@ -114,6 +114,29 @@ public final class ChildSidePlayerGameTest {
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
+	public void anArrivedStateBecomesThePlayerThisChildSimulates(GameTestHelper helper) {
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
+		var arrivals = new gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals();
+		arrivals.arrived(transfer(state));
+		var sender = new gladiatorsarius.coworld.server.playerborder.ChildPositionSender();
+		var frames = new java.util.ArrayList<byte[]>();
+
+		var made = arrivals.take(arrived -> {
+			var spawned = ChildSidePlayer.spawn(helper.getLevel(), arrived);
+			spawned.ifPresent(player -> sender.simulate(player, arrived.sessionId()));
+			return spawned;
+		});
+		boolean ticked = sender.tick(40L, frames::add);
+
+		helper.assertTrue(made.isPresent(), "an arrived state that reads produced no player");
+		helper.assertTrue(sender.simulating(), "the child does not simulate the player whose state arrived");
+		helper.assertTrue(ticked, "the player whose state arrived published no position");
+		helper.assertTrue(frames.size() == 1, "the link was handed " + frames.size() + " frames for one tick");
+		helper.succeed();
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theLevelTicksTheChildsPlayer(GameTestHelper helper) {
 		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
