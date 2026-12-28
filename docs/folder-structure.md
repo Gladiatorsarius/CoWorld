@@ -69,6 +69,7 @@ common/
 │   ├── ResidentChunkDeltaBinding.java # keep the exact resident payload admitted by each receipt
 │   ├── ResidentChunkDeltaInstall.java # replay one admitted native block result and acknowledge after verification
 │   ├── ResidentChunkSnapshotInstall.java # verify/install a restricted resident baseline before receiver publication
+│   ├── ResidentChangeRecord.java       # canonical payload of one single-slot change, and its cycle record
 │   ├── ResidentChunkSourceDriver.java # pair a resident baseline and tracked tail results within one source attempt
 │   ├── ResidentChunkSourceOutputStaging.java # return one valid resident output only after its own driver call succeeds
 │   ├── ResidentChunkSourceTrack.java  # restricted full-capture proof for one source slot
