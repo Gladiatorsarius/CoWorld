@@ -485,6 +485,11 @@ public final class ClientNetworkBridge {
 				}
 			}
 		});
+		// An entity group is for the child, never for this client: it is relayed into the link the child reads, the
+		// same way a snapshot is, because the child is the owner that installs the group.
+		ClientPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupState.TYPE,
+			(payload, context) -> toChild(gladiatorsarius.coworld.common.protocol.GroupRelay.frame(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Offer.TYPE,
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Stop.TYPE,

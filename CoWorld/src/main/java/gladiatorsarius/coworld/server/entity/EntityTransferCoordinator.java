@@ -61,11 +61,21 @@ public final class EntityTransferCoordinator {
 		boolean send(Owner destination, GroupPackets.EntityGroupState payload);
 	}
 
+	/**
+	 * How long a group may stay held without the destination reporting the install. A payload that never lands must
+	 * not freeze its members forever, so the hold ends and the group is planned again after a short backoff.
+	 */
+	static final long TRANSFER_TIMEOUT_TICKS = 200;
+	/** How long a group waits after a refused or incomplete send, so one boundary cannot retry it every tick. */
+	static final long RETRY_TICKS = 20;
+
 	private final EntityGroupInstalls installs;
 	private final EntityGroupTransfers transfers;
 	private final Delivery delivery;
 	/** The owner of each group's lead chunk as of the last boundary that settled it, per dimension. */
 	private final Map<Identifier, Map<UUID, Owner>> authority = new HashMap<>();
+	/** The boundary before which a group is not sent again, after a refused send or a hold that timed out. */
+	private final Map<Identifier, Map<UUID, Long>> retries = new HashMap<>();
 	/** The attempt id of the payloads this server has sent, which the destination echoes back. */
 	private long attempts;
 
@@ -104,6 +114,17 @@ public final class EntityTransferCoordinator {
 			if (topology.groups().containsKey(held.group().lead())) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
 		}
+		var retry = retries.computeIfAbsent(dimension, unused -> new HashMap<>());
+		// A hold the destination never answered ends here: the group goes back to the owner it still has, and the
+		// next attempt waits a short backoff instead of repeating every tick.
+		for (var held : transfers.pending()) {
+			if (!held.group().dimension().equals(dimension)) continue;
+			if (completedTick - held.tick() < TRANSFER_TIMEOUT_TICKS) continue;
+			transfers.release(held.group(), held.generation(), held.tick());
+			retry.put(held.group().lead(), completedTick + RETRY_TICKS);
+			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=no install", dimension,
+				held.group().lead());
+		}
 		var old = new ArrayList<EntityOwnershipTracker.CompletedGroup>(topology.groups().size());
 		for (Group group : topology.groups().values()) {
 			old.add(new EntityOwnershipTracker.CompletedGroup(group.lead(), group.members(), owners.get(group.lead())));
@@ -112,10 +133,16 @@ public final class EntityTransferCoordinator {
 		int begun = 0;
 		for (var entry : plan.transfers().entrySet()) {
 			var candidate = entry.getValue();
+			// One payload per crossing: a group already on its way is not sent again, and a group that was refused
+			// waits out its backoff before the next attempt.
+			if (transfers.pending(new EntityGroupInstalls.GroupKey(dimension, entry.getKey())).isPresent()) continue;
+			Long blocked = retry.get(entry.getKey());
+			if (blocked != null && completedTick < blocked) continue;
 			var produced = EntityGroupStateProducer.produce(candidate.group(), topology.riding(), topology.leashes(),
 				states);
 			if (produced.isEmpty()) {
 				// The source no longer holds a member, so the group cannot travel whole: plan it again next tick.
+				retry.put(entry.getKey(), completedTick + RETRY_TICKS);
 				CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason=incomplete", dimension,
 					entry.getKey());
 				continue;
@@ -123,10 +150,12 @@ public final class EntityTransferCoordinator {
 			var payload = new GroupPackets.EntityGroupState(++attempts, dimension, entry.getKey(),
 				candidate.destination().generation(), completedTick, produced.get().members());
 			if (!delivery.send(candidate.destination().owner(), payload)) {
+				retry.put(entry.getKey(), completedTick + RETRY_TICKS);
 				CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason=no connection", dimension,
 					entry.getKey());
 				continue;
 			}
+			retry.remove(entry.getKey());
 			transfers.begin(dimension, completedTick, candidate);
 			begun++;
 			CoWorldLog.debug("[entity] group sent dimension={} lead={} members={} tick={} attempt={}",
@@ -139,6 +168,7 @@ public final class EntityTransferCoordinator {
 			owners.put(group.lead(), destinations.get(group.lead()).owner());
 		}
 		owners.keySet().retainAll(topology.groups().keySet());
+		retry.keySet().retainAll(topology.groups().keySet());
 		return begun;
 	}
 
@@ -155,6 +185,8 @@ public final class EntityTransferCoordinator {
 		var key = new EntityGroupInstalls.GroupKey(dimension, lead);
 		if (!transfers.release(key, generation, tick)) return false;
 		authority.computeIfAbsent(dimension, unused -> new HashMap<>()).put(lead, destination);
+		var retry = retries.get(dimension);
+		if (retry != null) retry.remove(lead);
 		return true;
 	}
 
@@ -177,6 +209,7 @@ public final class EntityTransferCoordinator {
 	public void forget(Identifier dimension) {
 		Objects.requireNonNull(dimension, "dimension");
 		authority.remove(dimension);
+		retries.remove(dimension);
 		for (var held : transfers.pending()) {
 			if (held.group().dimension().equals(dimension)) {
 				transfers.release(held.group(), held.generation(), held.tick());
@@ -187,6 +220,7 @@ public final class EntityTransferCoordinator {
 	/** Forget everything, for a shutdown that ends the server rather than a transfer that ended. */
 	public void clear() {
 		authority.clear();
+		retries.clear();
 		installs.clear();
 	}
 }

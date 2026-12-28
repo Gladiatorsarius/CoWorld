@@ -169,7 +169,7 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
-	void aRefusedDeliveryLeavesTheGroupWhereItIsAndTheNextBoundaryTriesAgain() {
+	void aRefusedDeliveryLeavesTheGroupWhereItIsAndWaitsOutItsBackoff() {
 		var delivery = new Delivery();
 		delivery.connected = false;
 		var committed = new Committed();
@@ -181,8 +181,44 @@ class EntityTransferCoordinatorTest {
 		assertTrue(coordinator.mayTick(LEAD));
 
 		delivery.connected = true;
-		assertEquals(1, coordinator.tick(OVERWORLD, 42, horseAndRider(), committed, states(true)));
+		// One boundary cannot retry a refused group every tick.
+		assertEquals(0, coordinator.tick(OVERWORLD, 42, horseAndRider(), committed, states(true)));
+		assertTrue(delivery.sent.isEmpty());
+		assertEquals(1, coordinator.tick(OVERWORLD, 41 + EntityTransferCoordinator.RETRY_TICKS, horseAndRider(),
+			committed, states(true)));
 		assertEquals(1, delivery.sent.size());
+	}
+
+	@Test
+	void aGroupAlreadyOnItsWayIsNotSentAgain() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+
+		assertEquals(0, coordinator.tick(OVERWORLD, 42, horseAndRider(), committed, states(true)));
+		assertEquals(1, delivery.sent.size());
+		assertEquals(1, coordinator.count());
+	}
+
+	@Test
+	void aHoldThatIsNeverInstalledIsReleasedAndNotRepeatedImmediately() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+
+		long expired = 41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS;
+		assertEquals(0, coordinator.tick(OVERWORLD, expired, horseAndRider(), committed, states(true)));
+		assertEquals(0, coordinator.count());
+		assertTrue(coordinator.mayTick(LEAD));
+		assertEquals(0, coordinator.tick(OVERWORLD, expired + 1, horseAndRider(), committed, states(true)));
+		assertEquals(1, delivery.sent.size());
+		assertEquals(1, coordinator.tick(OVERWORLD, expired + EntityTransferCoordinator.RETRY_TICKS, horseAndRider(),
+			committed, states(true)));
+		assertEquals(2, delivery.sent.size());
 	}
 
 	@Test
