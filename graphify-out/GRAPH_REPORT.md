@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 662 files · ~445,677 words
+- 662 files · ~445,743 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 13 file(s) not represented in the graph (top: (none) 6, .gz 4, .properties 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0c1af7cd`
+- Built from commit: `34cb10fd`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
