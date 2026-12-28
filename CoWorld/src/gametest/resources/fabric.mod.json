@@ -6,6 +6,7 @@
 	"environment": "*",
 	"entrypoints": {
 		"fabric-gametest": [
+			"gladiatorsarius.coworld.gametest.ServerSettingsCarryGameTest",
 			"gladiatorsarius.coworld.gametest.BlockEntityMarksGameTest",
 			"gladiatorsarius.coworld.gametest.ClaimRoundGameTest",
 			"gladiatorsarius.coworld.gametest.ChunkScheduledTickMarksGameTest",
