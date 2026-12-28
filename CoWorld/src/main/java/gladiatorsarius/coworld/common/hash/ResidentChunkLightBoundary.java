@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.hash;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import net.minecraft.core.SectionPos;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ThreadedLevelLightEngine;
 import net.minecraft.world.level.ChunkPos;
@@ -111,6 +112,21 @@ public final class ResidentChunkLightBoundary {
 		}
 		requireCurrentPublication(views);
 		writer.end();
+	}
+
+	/**
+	 * Whether the snapshot's own light layers are in the engine's published storage yet. The engine publishes on its
+	 * own worker after {@code queueSectionData}, so a caller that has just queued them gets false until it has run.
+	 */
+	public static boolean layersPublished(net.minecraft.server.level.ServerLevel level, ChunkPos pos, ListTag rows) {
+		var engine = level.getLightEngine();
+		var layers = ChunkLightRestore.stage(rows, engine);
+		try {
+			requirePublishedLayers(engine, pos, layers);
+			return true;
+		} catch (IllegalStateException notYetPublished) {
+			return false;
+		}
 	}
 
 	static void requirePublishedLayers(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers) {

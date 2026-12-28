@@ -15,6 +15,7 @@
 			"gladiatorsarius.coworld.gametest.ChunkTrackingCostGameTest",
 			"gladiatorsarius.coworld.gametest.SnapshotCaptureGameTest",
 			"gladiatorsarius.coworld.gametest.TickTailGameTest",
+			"gladiatorsarius.coworld.gametest.SnapshotGeneralInstallGameTest",
 			"gladiatorsarius.coworld.gametest.SnapshotInstallGameTest",
 			"gladiatorsarius.coworld.gametest.SnapshotSectionsGameTest",
 			"gladiatorsarius.coworld.gametest.LevelBlockEditGameTest",
