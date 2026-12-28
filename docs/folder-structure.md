@@ -191,6 +191,7 @@ server/
 │   ├── OwnedChunkTickets.java          # owned chunk set per dimension as forced tickets, no player needed
 │   ├── SubServerChunkVersions.java     # version and completed tick of every chunk this child owns
 │   ├── SubServerInputChannel.java      # the child's input lanes: a delivery frame in, watermarks out
+│   ├── LevelBlockEdit.java             # where an applied input lands: one block in one owned chunk
 │   ├── SubServerInputLane.java         # one owned chunk's outside inputs, from the wire to the world edit
 │   ├── SubServerOwnership.java         # this child's committed units, sessions, generations and attempts
 │   └── SubServerSnapshotInstall.java   # refuses or installs one chunk snapshot at a paused tail
