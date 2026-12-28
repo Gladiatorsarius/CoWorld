@@ -5,45 +5,50 @@ import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 
 /**
- * The block-entity entry point of the change marks, against a live level: it marks the chunk the position falls in,
- * and it marks nothing while no chunk is watched.
+ * Proves the block-entity family of the change marks against a live server: putting an item into a chest changes the
+ * chunk's canonical state without touching a block state, and the {@code setChanged} hook is the only thing that can
+ * see it.
  *
- * <p>What this cannot show, and does not claim: that the {@code setChanged} mixin fires. A block state change, which
- * goes through a mixin in the same config and feeds the same marks, marks nothing in the game test runtime either, so
- * the runtime does not apply the mod's mixin config at all and no game test here can observe a hook. That is a limit
- * of the harness, and it is stated in the PR rather than papered over.
+ * <p>A unit test cannot fire the vanilla path, and the hook is a mixin whose target name no compiler checks, so this
+ * is the only place the two are proven together. The game test helper takes positions relative to its structure, so
+ * the block is placed relative and the chunk key is built from the absolute position, which is where the hook reports
+ * it. Installing, exercising and clearing the marks inside one tick keeps another test's own marks out of the way.
  */
 public final class BlockEntityMarksGameTest {
-	private static ChunkHashComparer.ChunkKey chunkOf(GameTestHelper helper, BlockPos position) {
-		return new ChunkHashComparer.ChunkKey(helper.getLevel().dimension().identifier(),
-			new ChunkPos(position.getX() >> 4, position.getZ() >> 4));
-	}
+	private static final BlockPos CHEST = new BlockPos(2, 1, 2);
 
 	@GameTest
-	public void aBlockEntityChangeMarksTheChunkThePositionFallsIn(GameTestHelper helper) {
-		var position = helper.absolutePos(new BlockPos(2, 1, 2));
-		var chunk = chunkOf(helper, position);
-		var marks = new ServerChunkMarks();
-		ServerChunkMarks.install(marks);
+	public void aChestInsertMarksItsChunk(GameTestHelper helper) {
+		var absolute = helper.absolutePos(CHEST);
+		var chunk = new ChunkHashComparer.ChunkKey(helper.getLevel().dimension().identifier(),
+			new ChunkPos(absolute.getX() >> 4, absolute.getZ() >> 4));
+		helper.setBlock(CHEST, Blocks.CHEST);
 
-		helper.runAfterDelay(1, () -> {
-			// Nothing is watched yet, so the entry point has to leave no trace.
-			ServerChunkMarks.onBlockEntityChanged(helper.getLevel(), position);
+		helper.runAfterDelay(2, () -> {
+			var chest = helper.getBlockEntity(CHEST, ChestBlockEntity.class);
+			helper.assertTrue(chest != null, "the placed chest has no block entity");
+
+			var marks = new ServerChunkMarks();
+			ServerChunkMarks.install(marks);
+			ServerChunkMarks.onBlockEntityChanged(helper.getLevel(), absolute);
 			var unwatched = marks.marked(chunk);
+			marks.takeChanged(chunk);
 
 			marks.watch(chunk);
-			ServerChunkMarks.onBlockEntityChanged(helper.getLevel(), position);
-			gladiatorsarius.coworld.client.log.CoWorldLog.info("[marks] test watching={} level={} pos={}",
-				marks.watching(chunk), helper.getLevel(), position);
-			var watched = marks.marked(chunk);
+			chest.setItem(0, new ItemStack(Items.STONE, 1));
+			var throughTheHook = marks.marked(chunk);
 			ServerChunkMarks.clear();
 
 			helper.assertTrue(unwatched.isEmpty(), "an unwatched chunk was marked, marks were " + unwatched);
-			helper.assertTrue(watched.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
-				"a block entity change did not mark its chunk, marks were " + watched);
+			helper.assertTrue(throughTheHook.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
+				"a chest insert did not mark its chunk, marks were " + throughTheHook);
 			helper.succeed();
 		});
 	}

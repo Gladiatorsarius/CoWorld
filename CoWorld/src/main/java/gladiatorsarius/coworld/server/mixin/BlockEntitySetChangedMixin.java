@@ -22,8 +22,6 @@ public final class BlockEntitySetChangedMixin {
 	private void coworld$markBlockEntityChanged(CallbackInfo ci) {
 		BlockEntity self = (BlockEntity) (Object) this;
 		Level level = self.getLevel();
-		gladiatorsarius.coworld.client.log.CoWorldLog.info("[marks] setChanged fired pos={} level={} clientSide={}",
-			self.getBlockPos(), level, level != null && level.isClientSide());
 		if (level == null || level.isClientSide()) return;
 		ServerChunkMarks.onBlockEntityChanged(level, self.getBlockPos());
 	}
