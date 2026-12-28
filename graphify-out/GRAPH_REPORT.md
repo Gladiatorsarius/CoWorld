@@ -1,17 +1,17 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 556 files · ~359,606 words
+- 561 files · ~362,409 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 6, .properties 2, .gz 2)
 
 ## Summary
-- 9475 nodes · 38464 edges · 430 communities (180 shown, 250 thin omitted)
-- Extraction: 87% EXTRACTED · 13% INFERRED · 0% AMBIGUOUS · INFERRED: 5071 edges (avg confidence: 0.85)
+- 9530 nodes · 38722 edges · 428 communities (177 shown, 251 thin omitted)
+- Extraction: 87% EXTRACTED · 13% INFERRED · 0% AMBIGUOUS · INFERRED: 5095 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `e2af2d48`
+- Built from commit: `f5f4a272`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -20,11 +20,11 @@
 - VanillaRepeaterComparatorRuleTest
 - coremodel.md
 - BorderTopology
-- optional
+- objects
 - with
 - BlockEntityCapture
 - steps
-- ManifestEntry
+- ioexception
 - Single implementation list
 - Client server bootstrap
 - ResidentChunkDeltaBindingTest.java
@@ -35,15 +35,15 @@
 - AGENTS.md
 - pull_request_template.md
 - Syncing order
-- net.minecraft.world.entity.ai.behavior.BehaviorControl
-- .start
+- .get
+- ClientSubServerHost
 - dry_run
 - CachePublisher
 - ResidentOutputCycleFactsTest
 - Ownership handover
 - BrainCaptureTest
 - net.minecraft.nbt.CompoundTag
-- Delivery
+- Position
 - CoWorld
 - net.minecraft.world.level.ChunkPos
 - VanillaQuasiConnectivityRuleTest
@@ -51,9 +51,9 @@
 - CachePins
 - release_app.py
 - VanillaConductorRuleTest
-- ConsolidationCornerReservationCompositionTest.java
+- Family
 - WorldBootstrapStagingTest
-- .rejects
+- ManifestEntry
 - Assignment
 - OneShotAccess
 - Multi-client arbitration
@@ -68,50 +68,52 @@
 - BandFactsTest
 - ClientSyncBridge
 - org.spongepowered.asm.mixin.Mixin
-- OwnershipLedger
+- Offer
 - ResidentChunkSourceDriver
 - ChunkKey
 - ResidentChunkDeltaBindingTest
-- net.minecraft.world.entity.Entity
-- AdapterAccessorTest
+- .add
+- FieldAccessor
 - Attempt
 - .loadOrCreate
-- ChunkHashComparerTest.java
+- ChunkHashComparerTest
 - HandBackTrackerTest
 - CacheDirectoryManager
-- Owner
-- SyncAdmission
+- OwnershipLedger
+- java.nio.file.FileVisitResult
 - .project
 - HandoverCoordinatorTest
 - .write
-- BrainCapture
+- net.minecraft.nbt.Tag
 - SustainedPingCounterTest
 - with
-- arrays
+- CoWorldLog
 - State
-- CacheEvictionGuardTest
+- CacheEvictionFlow
 - CoWorldServer.java
 - ResidentChangeRecordTest
+- net.minecraft.nbt.ListTag
 - HandoverRelayTest
 - org.junit.jupiter.api.Test
 - CanonicalWriter
 - .prepare
-- net.minecraft.network.protocol.common.custom.CustomPacketPayload
+- net.minecraft.network.FriendlyByteBuf
 - ConsolidationCornerReservationCompositionTest
-- .fixture
+- SyncAdmissionResult
 - VillagerBehaviorCapture
 - CanonicalWriterTest
 - ModStateVetoEvidenceTest
 - ChunkDeltaReceiver
+- Boundary
 - release.yml
 - SubServerLinkTest
 - Snapshot adapter
-- ConsolidationHold
+- HistoryBoundary
 - RngCaptureTest
 - .acceptSession
 - SyncSendLedger
 - CoWorld release App rollout
-- SubServerOwnership
+- Snapshot
 - ConsolidationScopeProjectionTest
 - Facts
 - SubServerInputChannelTest
@@ -120,12 +122,12 @@
 - AdapterManifestTest
 - ExtraCapture
 - Bugs
-- SubServerInputLane
+- WorldBootstrapStaging
 - .field
 - CycleEnvelopeCodec
-- .unpack
-- SubServerLifecycleTest
-- DeltaProducerTest
+- Partitions
+- SubServerLifecycle
+- .unsupported
 - BlockEventCapture
 - .refusesQueuedDataThatMatchesTheSnapshotButIsNotPublished
 - .resolve
@@ -135,7 +137,7 @@
 - SensingCapture
 - .prepare
 - net.minecraft.world.entity.LivingEntity
-- Position
+- ClaimArbiter
 - CoWorldConfig
 - Position
 - CacheMetadata
@@ -145,31 +147,31 @@
 - BandSummary
 - CoWorld Handshake
 - RedstoneSetGraphTest
-- ChunkCatchUpSession
-- net.minecraft.world.level.block.Block
+- Outcome
+- ScheduledTickCapture
 - CompletedCyclesTest
-- .unsupported
-- MultiBorderPreviewTest
+- WorldRoots
+- ClaimRoundsTest
 - CompositeBehaviorMixin.java
 - Limits
 - ResidentChunkSourceOutputStagingTest
-- ClientSubServerLane
-- SubServerLifecycle
-- NativeScheduledRandomMixin.java
+- AttachmentApiUseTest
+- .tick
+- PublishedLightGate
 - ConsolidationSourcePlannerTest
-- FixedChunkCycleRetentionTest
+- CacheDeclarationTest
 - .view
-- CanonicalNbtTest
+- SubServerOwnership
 - VanillaPistonMoveRuleTest
 - FixedChunkCycleEnvelopeTest
 - AdmittedDelta
 - SubServerAgent
-- GoalCoverage
+- ObservedStopProjectionTest
 - .stage
-- ClientSyncReceiver
+- .revisionId
 - ResidentChunkLightBoundary.java
-- InputRelay
-- ModStateVerdict
+- Delivery
+- .parse
 - .of
 - .around
 - SubServerProcess
@@ -178,101 +180,101 @@
 - uuid
 - .reason
 - ClientSettings
-- NavigationCapture
+- SyncCacheStatus
 - InputFrontierBindingTest
-- .stage
+- ModStateVerdict
 - SubServerCycleDriver
 - VanillaDustRuleTest
 - .forSave
 - net.minecraft.server.level.ServerLevel
-- .reserve
+- NativePistonProposalAdapterTest
 - CoWorldCommon
-- .stage
-- TokenBucketTest
-- InputWatermark
+- Band
+- Decline
+- InputScope
 - OneShotFixture
-- Raw
+- OwnedChunkLanesTest
 - SnapshotSlotDiffTest
 - VanillaObserverRearNotificationRuleTest
-- Chunk
-- ResidentPositionCoverage.java
+- History
+- Footprint
 - OwnedChunkTickets
-- Fact
-- RngCapture
+- net.minecraft.world.level.block.state.BlockState
+- SourceHandoverFenceTest
+- Partition
 - SubServerChunkVersionsTest
 - PlainSlotStateTest
-- Boundary
-- Border-only connection detection
+- ChunkDeltaReceiverTest
+- .vetoes
 - Stage
 - .onInitializeServer
 - FakeChild
 - Classified
-- HeartbeatEmitterTest
+- UnknownRandomSource
 - PathCapture
-- .startHandshake
-- CycleResendAdmissionTest
-- VanillaNeighborNotificationRuleTest
-- net.minecraft.world.level.block.state.BlockState
-- .checkStandaloneData
+- ClientNetworkBridge
+- CanonicalReader
+- .block
+- .project
+- .bind
 - InputApplierTest
-- .touched
+- AttachmentApiUse
 - HandshakeHandler
 - .stage
 - BackgroundSyncQueueTest
 - HandshakeClientGameTest.java
 - .committedBytes
 - SnapshotEntityGraph
-- LedgerOwnerLookupTest
-- PlannedFact
+- Routed
+- Fact
 - .rejection
-- BandChangeTrigger
-- net.minecraft.network.FriendlyByteBuf
+- Phase
+- CoWorldPackets
 - .band
 - AdmittedDeltaTest
-- Initial sync
+- Stage
 - Future ideas
 - Core model: live chunk simulation offloading
 - ResultBroadcasterTest
-- Reader
+- Tickets
 - Receipt
-- BandSummaryCodec
-- Decision
-- .buffer
-- .requireConsistent
+- Handshake
+- ServerInputForwardingTest
+- .rejects
+- `random` compound
 - CacheEvictionFlowTest
 - VanillaObserverRuleTest
-- PiglinAiMixin.java
-- Face
+- SetEntityLookTargetSometimesMixin.java
+- Policy
 - SubServerTransport
-- ResidentChunkSourceTrack
+- .hash
 - .vanillaFamilies
 - OwnershipSpine
-- GatedStream
+- CancelStatus
 - OwnershipSessions
-- Reason
+- ManifestValidator
 - Face
-- State
 - Query
+- .removeEldestEntry
 - list
 - LiveClaimFacts.Standing
 - SnapshotEntityGraphTest
-- History
+- Phase
+- CycleRelayTest
 - Testing
-- Partitions
+- Forwarded
+- .claim
 - .theShippedManifestDeclaresNineRootsAndAnEmptyModDataRoot
 - env
-- SyncAttempt
-- .requireSamePlainMetadata
+- Publication
 - check
 - DeferralOutcome
 - Chunk
-- BlockUpdate
+- net.minecraft.gametest.framework.GameTestHelper
 - land
-- FieldAccessor
+- RngCapture
 - Delta sync
 - CycleInstallerTest
-- Technical Plan (Architecture)
-- SubServerLauncherTest
 
 ## God Nodes (most connected - your core abstractions)
 1. `TransferUnit` - 269 edges
@@ -282,50 +284,50 @@
 5. `ManifestEntry` - 129 edges
 6. `Boundary` - 129 edges
 7. `History` - 127 edges
-8. `SyncManifest` - 121 edges
+8. `SyncManifest` - 123 edges
 9. `CanonicalWriter` - 115 edges
 10. `Chunk` - 103 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `Common package` --references--> `CoWorldCommon`  [INFERRED]
+  docs/folder-structure.md → CoWorld/src/main/java/gladiatorsarius/coworld/common/CoWorldCommon.java
 - `Compatibility and cache validity` --references--> `CacheDeclaration`  [INFERRED]
   docs/handshake.md → CoWorld/src/main/java/gladiatorsarius/coworld/common/protocol/CoWorldPackets.java
 - `9. `CoWorld/src/main/java/gladiatorsarius/coworld/client/handshake/HelloSender.java` (Create)` --references--> `CacheDeclaration`  [INFERRED]
   docs/handshake-design.md → CoWorld/src/main/java/gladiatorsarius/coworld/common/protocol/CoWorldPackets.java
-- `Hello validation and cache handoff` --references--> `CacheDeclaration`  [INFERRED]
-  docs/handshake-design.md → CoWorld/src/main/java/gladiatorsarius/coworld/common/protocol/CoWorldPackets.java
-- `Packet and component responsibilities` --references--> `CacheDeclaration`  [INFERRED]
-  docs/handshake-design.md → CoWorld/src/main/java/gladiatorsarius/coworld/common/protocol/CoWorldPackets.java
-- `Band state tokens in 26.3` --references--> `BandTokens`  [INFERRED]
-  docs/redstone.md → CoWorld/src/main/java/gladiatorsarius/coworld/common/redstone/BandTokens.java
+- ``subTickCount`` --references--> `TransferUnit`  [INFERRED]
+  docs/adapter.md → CoWorld/src/main/java/gladiatorsarius/coworld/common/types/TransferUnit.java
+- `Server package` --references--> `CoWorldServer`  [INFERRED]
+  docs/folder-structure.md → CoWorld/src/main/java/gladiatorsarius/coworld/server/CoWorldServer.java
 
 ## Import Cycles
 - None detected.
 
-## Communities (430 total, 250 thin omitted)
+## Communities (428 total, 251 thin omitted)
 
 ### Community 0 - "ResidentBorderBandCaptureTest"
-Cohesion: 0.12
-Nodes (4): ResidentBorderBandCapture, Request, ResidentBorderBandCaptureTest, BandFactSource
+Cohesion: 0.07
+Nodes (9): BlockEntityShape, BandFactSource, UnreadableFacts, ResidentBorderBandCapture, Request, ResidentBorderBandCaptureTest, BandFactSource, BandFactSource (+1 more)
 
 ### Community 3 - "BorderTopology"
-Cohesion: 0.09
-Nodes (12): BorderTopology, Band, DimensionStore, BorderBandCaptureDriver, BandCapture, BuildHeight, ChunkReadiness, Outcome (+4 more)
+Cohesion: 0.08
+Nodes (12): BorderTopology, Band, DimensionStore, BandChangeTrigger, BorderBandCaptureDriver, BandCapture, BuildHeight, ChunkReadiness (+4 more)
+
+### Community 4 - "objects"
+Cohesion: 0.05
+Nodes (10): ChunkSnapshotCapture, ResidentOutputCycleFacts, InputPackets, RedstonePackets, SnapshotPackets, ChunkCatchUp, ChunkHashComparer, Decision (+2 more)
 
 ### Community 5 - "with"
 Cohesion: 0.06
 Nodes (52): defaults, runs-on, steps, defaults, env, runs-on, steps, timeout-minutes (+44 more)
 
 ### Community 6 - "BlockEntityCapture"
-Cohesion: 0.14
-Nodes (3): BlockEntityCapture, PistonState, BlockEntityCaptureTest
+Cohesion: 0.10
+Nodes (5): BlockEntityCapture, PistonState, ChunkBlockEntityRestore, BlockEntityCaptureTest, ChunkBlockEntityRestoreTest
 
 ### Community 7 - "steps"
 Cohesion: 0.07
 Nodes (29): concurrency, cancel-in-progress, group, BOT_SHA, BRANCH, GH_TOKEN, RUN_ID, jobs (+21 more)
-
-### Community 8 - "ManifestEntry"
-Cohesion: 0.04
-Nodes (12): CoWorldDefaults, CacheDeclaration, ManifestEntry, ModSetIdentity, SimpleFileVisitor<>, CacheUsage, SimpleFileVisitor<>, SimpleFileVisitor<> (+4 more)
 
 ### Community 9 - "Single implementation list"
 Cohesion: 0.09
@@ -340,12 +342,12 @@ Cohesion: 0.10
 Nodes (16): Decision, ALREADY_REPRESENTED, GAP, INVALID_BOUNDARY, NEXT, WRONG_SCOPE, Kind, ALREADY_APPLIED (+8 more)
 
 ### Community 12 - ".accepts"
-Cohesion: 0.07
-Nodes (6): FinalState, Offer, OwnerRef, Check, CoWorldPacketsValidationTest, HandoverPacketsTest
+Cohesion: 0.13
+Nodes (5): FinalState, Offer, OwnerRef, Check, HandoverPacketsTest
 
 ### Community 13 - "ChunkSectionRestoreTest"
-Cohesion: 0.14
-Nodes (5): ChunkSectionRestore, ResidentChunkBiomeRestore, Change, ChunkSectionRestoreTest, HolderOwner<>
+Cohesion: 0.19
+Nodes (3): ChunkSectionRestore, ChunkSectionRestoreTest, HolderOwner<>
 
 ### Community 14 - "InputSnapshotCodecTest"
 Cohesion: 0.09
@@ -367,21 +369,17 @@ Nodes (7): Changes, Checklist, Linked issue, Performance, Summary, Testing, Type
 Cohesion: 0.18
 Nodes (11): 1. Manifest and validation, 2. Runtime first, 3. Server setup, 4. World bootstrap and all player data, 5. Required chunk snapshots and catch-up, 6. Commit before ticking, 7. Background sync, 8. Continuous simulation cycle (+3 more)
 
-### Community 19 - "net.minecraft.world.entity.ai.behavior.BehaviorControl"
-Cohesion: 0.21
+### Community 19 - ".get"
+Cohesion: 0.17
 Nodes (3): CompositeBehaviorCapture, TimedBehaviorCapture, Slot
 
-### Community 20 - ".start"
-Cohesion: 0.21
-Nodes (3): Plan, ClientSubServerHostTest, InputStream
+### Community 20 - "ClientSubServerHost"
+Cohesion: 0.09
+Nodes (10): ClientSubServerHost, ProcessFactory, ClientSubServerLane, Planner, WorldBootstrap, Plan, ClientSubServerHostTest, InputStream (+2 more)
 
 ### Community 21 - "dry_run"
 Cohesion: 0.15
 Nodes (13): default, description, type, dry_run, resume_draft, on, push, workflow_dispatch (+5 more)
-
-### Community 22 - "CachePublisher"
-Cohesion: 0.14
-Nodes (3): CachePublisher, SimpleFileVisitor<>, CachePublisherTest
 
 ### Community 24 - "Ownership handover"
 Cohesion: 0.22
@@ -389,50 +387,54 @@ Nodes (9): Complete-state scope, Messages, Optional verification, Ownership hand
 
 ### Community 25 - "BrainCaptureTest"
 Cohesion: 0.09
-Nodes (5): BrainCaptureTest, DoNothing, Brain<net.minecraft.world.entity.monster.piglin.Piglin>, MovementBrain, TestBrain
+Nodes (6): Prepared, BrainCaptureTest, DoNothing, Brain<net.minecraft.world.entity.monster.piglin.Piglin>, MovementBrain, TestBrain
 
 ### Community 26 - "net.minecraft.nbt.CompoundTag"
-Cohesion: 0.09
-Nodes (4): EntityCapture, CreeperSwelling, Overlay, EntityCaptureTest
+Cohesion: 0.07
+Nodes (6): EntityCapture, CreeperSwelling, Overlay, NavigationCapture, Field, EntityCaptureTest
 
-### Community 27 - "Delivery"
-Cohesion: 0.11
-Nodes (3): Delivery, Watermark, InputPacketsTest
+### Community 27 - "Position"
+Cohesion: 0.09
+Nodes (8): ClaimRoundGameTest, FixedFacts, Claimant, Position, ClaimEligibility, Facts, Won, ClaimEligibilityTest
 
 ### Community 28 - "CoWorld"
 Cohesion: 0.50
 Nodes (3): CoWorld, License, Setup
 
 ### Community 32 - "net.minecraft.world.level.ChunkPos"
-Cohesion: 0.05
-Nodes (30): SubServerOwnership.Tickets, Frontier, TransferUnit, Phase, ACTIVE, COMPLETE, GRACE, RECOVERY (+22 more)
+Cohesion: 0.06
+Nodes (27): Group, Ownership, TransferUnit, Phase, ACTIVE, COMPLETE, GRACE, RECOVERY (+19 more)
+
+### Community 33 - "VanillaQuasiConnectivityRuleTest"
+Cohesion: 0.10
+Nodes (8): Face, DOWN, EAST, NORTH, SOUTH, UP, WEST, VanillaQuasiConnectivityRuleTest
+
+### Community 34 - "TopologyChangeDecisionTest"
+Cohesion: 0.17
+Nodes (8): Outcome, CLASSIFIED, INCOMPLETE_SAMPLE, RESERVED, STALE_SAMPLE, UNRESOLVED_TOPOLOGY, Result, TopologyChangeDecisionTest
 
 ### Community 35 - "CachePins"
-Cohesion: 0.13
-Nodes (5): CachePins, WriteQueue, CacheEvictionOrderTest, CachePinsTest, SyncAttemptTest
+Cohesion: 0.12
+Nodes (8): CachePins, SyncAttempt, Guard, Transport, WriteQueue, CacheEvictionOrderTest, CachePinsTest, SyncAttemptTest
 
 ### Community 36 - "release_app.py"
 Cohesion: 0.07
 Nodes (39): api(), bump_subject(), candidate_plan(), checked_jar(), CheckedArtifact, command(), existing_release(), git() (+31 more)
 
-### Community 38 - "ConsolidationCornerReservationCompositionTest.java"
-Cohesion: 0.04
-Nodes (30): ClaimRoundGameTest, Fixture, BandTokens, RESOLVED, DependencyRuleRegistry, Family, CONDUCTORS, DUST (+22 more)
+### Community 38 - "Family"
+Cohesion: 0.05
+Nodes (32): BandTokens, Family, CONDUCTORS, DUST, MODS_NONLOCAL, PISTONS_MOVING_BLOCKS, QUASI_CONNECTIVITY, REPEATERS_COMPARATORS (+24 more)
 
-### Community 39 - "WorldBootstrapStagingTest"
-Cohesion: 0.10
-Nodes (5): WorldBootstrapStaging, AfterManifest, SaveGeneration, SimpleFileVisitor<>, WorldBootstrapStagingTest
-
-### Community 40 - ".rejects"
+### Community 40 - "ManifestEntry"
 Cohesion: 0.06
-Nodes (5): RuntimeArtifact, SyncManifest, ManifestEntryTest, SyncManifestTest, SyncWireTest
+Nodes (6): ManifestEntry, RuntimeArtifact, SyncManifest, SimpleFileVisitor<>, ManifestEntryTest, SyncManifestTest
 
 ### Community 41 - "Assignment"
-Cohesion: 0.08
-Nodes (10): CrossingPredictor, Assignment, Position, PlayerAuthorityTracker, StandbyChange, TickCompletion, TickStart, Transfer (+2 more)
+Cohesion: 0.07
+Nodes (12): CrossingPredictor, Assignment, OwnerLookup, Position, PlayerAuthorityTracker, StandbyChange, TickCompletion, TickStart (+4 more)
 
 ### Community 42 - "OneShotAccess"
-Cohesion: 0.14
+Cohesion: 0.11
 Nodes (4): OneShotAccess, DoorInteraction, InteractWithDoorMixin, OneShotStateMixin
 
 ### Community 43 - "Multi-client arbitration"
@@ -448,7 +450,7 @@ Cohesion: 0.29
 Nodes (7): Active area and hashes, Canonical chunk hash, format 1, Compatibility, Purpose, Rejoin, Snapshot adapter schema status, What the client reports, and how it is keyed
 
 ### Community 46 - "ManifestBuilder"
-Cohesion: 0.11
+Cohesion: 0.15
 Nodes (8): ManifestBuilder, ChangedDuringBuildException, EntryBudget, EntrySink, FileHasher, Stamp, UnsupportedEntryException, SimpleFileVisitor<>
 
 ### Community 47 - "Disconnect"
@@ -464,112 +466,112 @@ Cohesion: 0.50
 Nodes (4): Entity handover, Ownership and trigger, Related entities and block references, Tick ordering and state
 
 ### Community 50 - "CacheCompatibilityValidatorTest"
-Cohesion: 0.11
-Nodes (15): Decision, Expectation, Reason, MATCH, NO_CACHE, OTHER_CACHE_FORMAT, OTHER_CONTENT, OTHER_COWORLD_VERSION (+7 more)
+Cohesion: 0.13
+Nodes (13): Decision, Reason, MATCH, NO_CACHE, OTHER_CACHE_FORMAT, OTHER_CONTENT, OTHER_COWORLD_VERSION, OTHER_HASH_FORMAT (+5 more)
 
 ### Community 53 - "ClientSyncBridge"
-Cohesion: 0.11
+Cohesion: 0.10
 Nodes (10): ClientSyncBridge, JoinOutcome, BOUND, NOT_LIVE, NOT_PAIRED, Offer, Play, Retention (+2 more)
 
 ### Community 54 - "org.spongepowered.asm.mixin.Mixin"
-Cohesion: 0.07
-Nodes (17): AcquirePoiMixin, BabyFollowAdultMixin, GoToClosestVillageMixin, InsideBrownianWalkMixin, InteractWithMixin, RandomStrollMixin, SetClosestHomeAsWalkTargetMixin, SetEntityLookTargetMixin (+9 more)
+Cohesion: 0.08
+Nodes (16): AcquirePoiMixin, BabyFollowAdultMixin, GoToClosestVillageMixin, InsideBrownianWalkMixin, InteractWithMixin, RandomStrollMixin, SetClosestHomeAsWalkTargetMixin, SetEntityLookTargetMixin (+8 more)
 
-### Community 55 - "OwnershipLedger"
-Cohesion: 0.07
-Nodes (23): OwnershipLedger, Abort, Attempt, Chunk, Committed, ConsolidationOccupancy, HELD, Fence (+15 more)
+### Community 55 - "Offer"
+Cohesion: 0.08
+Nodes (14): Abort, Attempt, Commit, Offer, Phase, PREPARING, READY, STOP_REQUESTED (+6 more)
 
 ### Community 56 - "ResidentChunkSourceDriver"
-Cohesion: 0.15
-Nodes (8): ResidentChunkSourceDriver, Attempt, Baseline, CheckedUnchanged, Pending, Sink, ResidentChunkSourceOutputStaging, Stage
+Cohesion: 0.17
+Nodes (9): ResidentChunkSourceDriver, Attempt, Baseline, Changed, CheckedUnchanged, Output, Pending, Sink (+1 more)
 
 ### Community 57 - "ChunkKey"
 Cohesion: 0.09
-Nodes (16): InputScope, InputRouting, Forwarded, ALREADY_APPLIED, HELD, SENT, UNROUTED, Result (+8 more)
+Nodes (17): BlockUpdate, Scope, Watermark, InputRouting, Result, ChunkKey, OwnedChunkLanes, SubServerInputChannel (+9 more)
 
 ### Community 58 - "ResidentChunkDeltaBindingTest"
 Cohesion: 0.20
 Nodes (3): ResidentChunkDeltaBinding, Change, ResidentChunkDeltaBindingTest
 
-### Community 59 - "net.minecraft.world.entity.Entity"
-Cohesion: 0.11
-Nodes (3): ChunkSnapshotCapture, ResidentOutputCycleFacts, ChunkCatchUp
+### Community 59 - ".add"
+Cohesion: 0.09
+Nodes (4): CanonicalNbt, CompoundFrame, Frame, ListFrame
 
-### Community 60 - "AdapterAccessorTest"
-Cohesion: 0.11
-Nodes (5): AdapterAccessor, MethodAccessor, Mismatch, AdapterAccessorTest, Fixture
+### Community 60 - "FieldAccessor"
+Cohesion: 0.05
+Nodes (9): AdapterAccessor, FieldAccessor, MethodAccessor, Mismatch, ChestInventoryRestore, Timing, AdapterAccessorTest, Fixture (+1 more)
 
 ### Community 61 - "Attempt"
-Cohesion: 0.06
-Nodes (22): SourceHandoverFence, Attempt, Boundary, Cancellation, CancelStatus, FENCED_BEFORE_ARM, IGNORED, NATIVE_APPLIED (+14 more)
+Cohesion: 0.22
+Nodes (6): SourceHandoverFence, Attempt, Boundary, Cancellation, Entry, Frontier
 
-### Community 63 - "ChunkHashComparerTest.java"
-Cohesion: 0.18
+### Community 63 - "ChunkHashComparerTest"
+Cohesion: 0.19
 Nodes (8): Comparison, Decision, MISSING, REPLACEMENT, REUSE_WITH_CATCH_UP, Frontier, VerifiedCacheHash, ChunkHashComparerTest
 
 ### Community 65 - "CacheDirectoryManager"
-Cohesion: 0.12
-Nodes (3): CacheDirectoryManager, Pin, CacheDirectoryManagerTest
-
-### Community 66 - "Owner"
 Cohesion: 0.08
-Nodes (22): ConsolidationAttempts, CancelEvidence, Disarmed, Resumed, Suppressed, CommitPlan, Endpoint, Group (+14 more)
+Nodes (7): CacheDirectoryManager, Pin, ExecutionFileInspection, Details, PreparedRevision, VerifiedRevision, CacheDirectoryManagerTest
 
-### Community 67 - "SyncAdmission"
-Cohesion: 0.09
-Nodes (9): ExecutionSource, FrozenExecutionSource, SyncAdmission, PartSource, Phase, ABORTED, ADMITTED, AWAITING_MANIFEST (+1 more)
+### Community 66 - "OwnershipLedger"
+Cohesion: 0.05
+Nodes (34): ConsolidationAttempts, CancelEvidence, Disarmed, Resumed, Suppressed, Cancellation, CommitPlan, Endpoint (+26 more)
+
+### Community 67 - "java.nio.file.FileVisitResult"
+Cohesion: 0.12
+Nodes (5): SimpleFileVisitor<>, FrozenExecutionSource, WorldBootstrapGeneration, SimpleFileVisitor<>, SimpleFileVisitor<>
 
 ### Community 68 - ".project"
 Cohesion: 0.13
 Nodes (16): BaselineInputFloors, Expectation, Projected, Refusal, AHEAD_GENERATION, DUPLICATE_EXPECTATION, FOREIGN_SESSION, FOREIGN_TARGET (+8 more)
 
 ### Community 69 - "HandoverCoordinatorTest"
-Cohesion: 0.20
+Cohesion: 0.21
 Nodes (4): FinalMarker, Installed, Ready, HandoverCoordinatorTest
 
 ### Community 70 - ".write"
-Cohesion: 0.20
-Nodes (6): ExecutionSnapshot, SelectedRoots, Setup, Fixtures, ManifestBuilderTest, Fixture
+Cohesion: 0.10
+Nodes (9): ExecutionSnapshot, ExecutionSource, SelectedRoots, SyncAdmission, PartSource, Setup, Fixtures, ManifestBuilderTest (+1 more)
 
-### Community 71 - "BrainCapture"
-Cohesion: 0.11
-Nodes (5): BrainCapture, LiveMemories, Prepared, EntityMemoryCapture, Binding
+### Community 71 - "net.minecraft.nbt.Tag"
+Cohesion: 0.09
+Nodes (5): BrainCapture, LiveMemories, EntityMemoryCapture, Binding, MovementBehaviorCapture
 
 ### Community 73 - "with"
 Cohesion: 0.22
 Nodes (17): steps, steps, steps, steps, steps, id, if, name (+9 more)
 
-### Community 75 - "State"
-Cohesion: 0.14
-Nodes (3): PartitionState, State, ChunkSnapshotCaptureTest
+### Community 74 - "CoWorldLog"
+Cohesion: 0.08
+Nodes (11): CoWorldClientClient, CoWorldLog, CoWorldLog, CoWorldLogTest, Client package, Common package, Folder structure, Notes (+3 more)
 
-### Community 76 - "CacheEvictionGuardTest"
-Cohesion: 0.15
-Nodes (5): CacheEvictionGuard, Candidate, Keys, Operation, CacheEvictionGuardTest
+### Community 76 - "CacheEvictionFlow"
+Cohesion: 0.08
+Nodes (10): CacheEvictionFlow, Pass, Settlement, CacheEvictionGuard, Candidate, Keys, Operation, CacheEvictionInventory (+2 more)
 
 ### Community 77 - "CoWorldServer.java"
-Cohesion: 0.04
-Nodes (13): CoWorldLog, SubServerLauncher, CycleRelay, HandoverRelay, SnapshotAdapter, CoWorldLog, ProtocolVersion, SnapshotPackets (+5 more)
+Cohesion: 0.06
+Nodes (7): CoWorldDefaults, SubServerLink, LinkException, ModSetIdentity, ExecutionRoot, Rejection, CoWorldLog
 
 ### Community 78 - "ResidentChangeRecordTest"
-Cohesion: 0.15
-Nodes (6): ResidentChangeRecord, Payload, SlotState, ANDESITE, STONE, ResidentChangeRecordTest
+Cohesion: 0.13
+Nodes (7): ResidentChangeRecord, Payload, ResidentChunkDeltaInstall, SlotState, ANDESITE, STONE, ResidentChangeRecordTest
 
 ### Community 81 - "org.junit.jupiter.api.Test"
 Cohesion: 0.04
-Nodes (10): ResendHistoryTest, SubServerTpsMeterTest, CycleResendHistoryTest, CacheDeclarationTest, BandTokensTest, SimulationDistanceUpdateTest, CacheUseIndexTest, GameTestRegistrationTest (+2 more)
+Nodes (11): ResendHistoryTest, CycleResendHistoryTest, CanonicalNbtTest, NativeScheduledTickBoundaryTest, ProtocolVersionTest, BandTokensTest, SimulationDistanceUpdateTest, CacheUseIndexTest (+3 more)
 
 ### Community 82 - "CanonicalWriter"
-Cohesion: 0.06
-Nodes (7): BlockCapture, CanonicalNbt, CanonicalWriter, CompoundFrame, Frame, ListFrame, BlockCaptureTest
+Cohesion: 0.10
+Nodes (4): BlockCapture, CanonicalWriter, BlockCaptureTest, ChunkSnapshotCaptureTest
 
-### Community 84 - "net.minecraft.network.protocol.common.custom.CustomPacketPayload"
-Cohesion: 0.08
-Nodes (8): Abort, AbortApplied, Boundary, Commit, Frontier, Stop, SubServerHandoverRelayTest, HandoverWireTest
+### Community 84 - "net.minecraft.network.FriendlyByteBuf"
+Cohesion: 0.04
+Nodes (11): HandoverRelay, HandoverPackets, Abort, AbortApplied, Boundary, Commit, Frontier, Stop (+3 more)
 
-### Community 86 - ".fixture"
-Cohesion: 0.17
-Nodes (3): SyncAdmissionTest, SessionCyclesTest, Fixture
+### Community 86 - "SyncAdmissionResult"
+Cohesion: 0.11
+Nodes (4): SyncAdmissionResult, SyncAdmissionTest, SessionCyclesTest, Fixture
 
 ### Community 87 - "VillagerBehaviorCapture"
 Cohesion: 0.17
@@ -580,24 +582,28 @@ Cohesion: 0.26
 Nodes (4): ModStateVetoEvidence, Applicability, Scope, ModStateVetoEvidenceTest
 
 ### Community 90 - "ChunkDeltaReceiver"
-Cohesion: 0.25
+Cohesion: 0.22
 Nodes (8): Delta, ChunkDeltaReceiver, Claim, Decision, Entry, Pending, Receipt, Stalled
+
+### Community 91 - "Boundary"
+Cohesion: 0.15
+Nodes (8): Boundary, Scope, ChunkCatchUpSession, State, AWAITING_SNAPSHOT, INSTALLED, RETIRED, ChunkCatchUpTest
 
 ### Community 92 - "release.yml"
 Cohesion: 0.18
 Nodes (10): concurrency, cancel-in-progress, group, if, needs, runs-on, jobs, draft (+2 more)
 
 ### Community 93 - "SubServerLinkTest"
-Cohesion: 0.08
+Cohesion: 0.07
 Nodes (3): SubServerTransportTest, SubServerLinkTest, FlushRecorder
 
 ### Community 94 - "Snapshot adapter"
-Cohesion: 0.06
-Nodes (32): Goal, Accessors and mixins, Block entities and pistons, Boundary contract, Capture and restore, Encoding and restore, Entities and AI, Exact encoding (+24 more)
-
-### Community 95 - "ConsolidationHold"
 Cohesion: 0.07
-Nodes (15): Cancellation, ConsolidationCancellationWork, ConsolidationReadiness, HistoryBoundary, Observation, PreparedRoster, Receipt, ConsolidationHold (+7 more)
+Nodes (27): Goal, Accessors and mixins, Block entities and pistons, Boundary contract, Encoding and restore, Entities and AI, `extra.block_events`, Fail-closed rules (+19 more)
+
+### Community 95 - "HistoryBoundary"
+Cohesion: 0.11
+Nodes (8): ConsolidationReadiness, HistoryBoundary, Observation, PreparedRoster, Receipt, ConsolidationReadinessCompositionTest, ConsolidationReadinessTest, ConsolidationStopProposalTest
 
 ### Community 96 - "RngCaptureTest"
 Cohesion: 0.20
@@ -607,17 +613,21 @@ Nodes (3): RngCaptureTest, LegacyRandomSource, LegacyRandomSource
 Cohesion: 0.14
 Nodes (8): SessionManager, Session, UpdateResult, ACCEPTED, OUT_OF_RANGE, STALE_SEQUENCE, UNKNOWN_SESSION, SessionManagerTest
 
-### Community 98 - "SyncSendLedger"
-Cohesion: 0.27
-Nodes (5): SyncSendLedger, Decision, ABORT_PROTOCOL_VIOLATION, APPLY, SyncSendLedgerTest
-
 ### Community 99 - "CoWorld release App rollout"
 Cohesion: 0.50
 Nodes (3): Before enabling production, CoWorld release App rollout, If a check or draft fails
 
-### Community 100 - "SubServerOwnership"
-Cohesion: 0.07
-Nodes (9): Snapshot, SnapshotRelay, OwnedChunkLanes, SubServerOwnership, Tickets, SnapshotRelayTest, OwnedChunkLanesTest, SubServerOwnershipTest (+1 more)
+### Community 100 - "Snapshot"
+Cohesion: 0.17
+Nodes (3): Snapshot, SnapshotRelay, SnapshotRelayTest
+
+### Community 103 - "ConsolidationScopeProjectionTest"
+Cohesion: 0.22
+Nodes (4): Scope, ConsolidationScopeProjection, HeldMember, ConsolidationScopeProjectionTest
+
+### Community 104 - "Facts"
+Cohesion: 0.09
+Nodes (4): Facts, DeltaProducerTest, HeartbeatEmitterTest, FixedChunkCycleFactsTest
 
 ### Community 106 - "plan"
 Cohesion: 0.29
@@ -628,36 +638,44 @@ Cohesion: 0.29
 Nodes (7): stage, commit, environment, if, needs, outputs, runs-on
 
 ### Community 108 - "AdapterManifestTest"
-Cohesion: 0.06
-Nodes (8): AdapterManifest, DefaultValue, Entry, Field, AdapterManifestException, AdapterManifestLoader, Envelope, AdapterManifestTest
+Cohesion: 0.05
+Nodes (10): SnapshotCaptureGameTest, AdapterManifest, DefaultValue, Entry, Field, AdapterManifestException, AdapterManifestLoader, SnapshotAdapter (+2 more)
 
 ### Community 110 - "Bugs"
 Cohesion: 0.40
 Nodes (4): Bugs, Client file sync followed the wrong play listener, Release rule check rejected GitHub's unused review fields, Snapshot preflight accepted the wrong transfer scope
 
-### Community 111 - "SubServerInputLane"
-Cohesion: 0.19
-Nodes (6): Scope, SubServerInputLane, WorldEdit, InputHandoverTest, Edits, Inputs from outside
+### Community 111 - "WorldBootstrapStaging"
+Cohesion: 0.13
+Nodes (5): WorldBootstrapStaging, AfterManifest, SaveGeneration, SimpleFileVisitor<>, WorldManifest
+
+### Community 112 - ".field"
+Cohesion: 0.09
+Nodes (3): GoalCoverage, GoalField, GoalCoverageTest
 
 ### Community 113 - "CycleEnvelopeCodec"
-Cohesion: 0.14
-Nodes (3): CycleEnvelopeCodec, Limits, CycleEnvelopeCodecTest
+Cohesion: 0.06
+Nodes (9): ResendHistory, CycleEnvelopeCodec, Limits, Reader, CycleResendHistory, Batch, CycleEnvelopeCodecTest, Raw (+1 more)
 
-### Community 114 - ".unpack"
-Cohesion: 0.38
-Nodes (3): BlockEntityShape, ProposedCell, BandSummaryCodecTest
+### Community 114 - "Partitions"
+Cohesion: 0.17
+Nodes (3): Partitions, PartitionState, Heartbeats and completed cycles
 
-### Community 116 - "DeltaProducerTest"
-Cohesion: 0.24
-Nodes (3): DeltaProducer, Produced, DeltaProducerTest
+### Community 115 - "SubServerLifecycle"
+Cohesion: 0.11
+Nodes (4): SubServerLifecycle, LinkFactory, SubServerLifecycleTest, java.io.InputStream
+
+### Community 116 - ".unsupported"
+Cohesion: 0.21
+Nodes (3): WorldBootstrapInstall, Installed, WorldBootstrapInstallTest
 
 ### Community 119 - ".refusesQueuedDataThatMatchesTheSnapshotButIsNotPublished"
-Cohesion: 0.18
+Cohesion: 0.17
 Nodes (5): ChunkLightRestore, Layer, ChunkLightRestoreTest, LightChunkGetter, LightChunkGetter
 
 ### Community 120 - ".resolve"
-Cohesion: 0.10
-Nodes (13): EntityGroupMath, Component, Group, Leash, Node, Ownership, Position, Riding (+5 more)
+Cohesion: 0.11
+Nodes (13): EntityGroupMath, Component, Leash, Node, Position, Riding, Topology, EntityOwnershipTracker (+5 more)
 
 ### Community 122 - "HandoverCoordinator"
 Cohesion: 0.14
@@ -668,248 +686,216 @@ Cohesion: 0.50
 Nodes (3): Evidence to collect, Hosted release App pilot proposal, not started, Isolation before any write
 
 ### Community 126 - "net.minecraft.world.entity.LivingEntity"
-Cohesion: 0.16
-Nodes (5): VisibilityMemoryAccess, VisibilityMemoryCapture, SetEntityLookTargetSometimesMixin, VisibilityMemoryMixin, VisibilityMemoryCaptureTest
+Cohesion: 0.22
+Nodes (4): VisibilityMemoryAccess, VisibilityMemoryCapture, VisibilityMemoryMixin, VisibilityMemoryCaptureTest
 
-### Community 127 - "Position"
-Cohesion: 0.05
-Nodes (23): FixedFacts, ClaimArbiter, Claimant, HandBackReason, CLEAN_SHUTDOWN, CONSOLIDATION, FAILURE_RECOVERY, ROUTINE (+15 more)
+### Community 127 - "ClaimArbiter"
+Cohesion: 0.10
+Nodes (12): ClaimArbiter, HandBackReason, CLEAN_SHUTDOWN, CONSOLIDATION, FAILURE_RECOVERY, ROUTINE, Owner, Ranked (+4 more)
 
 ### Community 128 - "CoWorldConfig"
 Cohesion: 0.14
 Nodes (3): CoWorldConfig, CoWorldConfigTest, Setting
 
 ### Community 129 - "Position"
-Cohesion: 0.06
-Nodes (19): BandSteps, Bands, Position, UnsupportedDependency, Dependency, Node, NodeType, BLOCK (+11 more)
+Cohesion: 0.05
+Nodes (25): BandSteps, Bands, Position, UnsupportedDependency, Dependency, VanillaConductorRule, Output, DIRECT (+17 more)
 
 ### Community 130 - "CacheMetadata"
 Cohesion: 0.14
 Nodes (3): CacheMetadata, Header, CacheMetadataTest
 
 ### Community 132 - "LedgerBackedArbitrationTest"
-Cohesion: 0.12
-Nodes (9): Owner, Proposal, State, LedgerBackedArbitration, MemberSample, Sample, View, UnitView (+1 more)
+Cohesion: 0.15
+Nodes (5): LedgerBackedArbitration, MemberSample, Sample, View, LedgerBackedArbitrationTest
 
 ### Community 134 - "SyncAllowance"
-Cohesion: 0.09
-Nodes (9): CacheEvictor, Result, CacheEvictionFlow, CacheUseIndex, AtomicMove, SpaceProbe, State, SyncAllowance (+1 more)
+Cohesion: 0.08
+Nodes (8): CacheEvictor, Result, CacheUseIndex, AtomicMove, SpaceProbe, State, SyncAllowance, CacheEvictorTest
 
 ### Community 135 - "BandSummary"
-Cohesion: 0.17
-Nodes (9): BandSummary, Fact, Proposed, Query, CONDUCTOR, DIRECT_SIGNAL, SIGNAL, SUPPORT (+1 more)
+Cohesion: 0.14
+Nodes (8): BandSummary, AnswerKind, FLAG, LEVEL, UNKNOWN, Fact, Proposed, Shape
 
 ### Community 136 - "CoWorld Handshake"
 Cohesion: 0.11
 Nodes (18): Additional Resources, Alternative A: Use one ping sample, Alternative B: Reject when any probe has the maximum RTT, Alternative C: Make the handshake mandatory, Alternative D: Use a separate bootstrap connection, Alternative E: Add a persistent session during login, Alternatives Considered, CoWorld Handshake (+10 more)
 
-### Community 137 - "RedstoneSetGraphTest"
-Cohesion: 0.12
-Nodes (5): Coverage, PARTIAL, UNBOUNDED, Component, RedstoneSetGraphTest
+### Community 138 - "Outcome"
+Cohesion: 0.13
+Nodes (13): SubServerSnapshotInstall, Anchor, Outcome, FAILED, INSTALLED, REFUSED_MALFORMED, REFUSED_NOT_A_PLAIN_CHUNK, REFUSED_NOT_ONE_SLOT (+5 more)
 
-### Community 138 - "ChunkCatchUpSession"
-Cohesion: 0.07
-Nodes (20): SnapshotInstallGameTest, ExpectedBaseline, ChunkCatchUpSession, State, AWAITING_SNAPSHOT, INSTALLED, RETIRED, SubServerSnapshotInstall (+12 more)
+### Community 139 - "ScheduledTickCapture"
+Cohesion: 0.09
+Nodes (6): NativeScheduledQueueRestore, OrderKey, ScheduledTickCapture, TickIdentity, NativeScheduledQueueRestoreTest, ScheduledTickCaptureTest
 
-### Community 139 - "net.minecraft.world.level.block.Block"
-Cohesion: 0.08
-Nodes (9): NativeScheduledQueueRestore, OrderKey, ScheduledTickCapture, TickIdentity, NativeScheduledQueueRestoreTest, ScheduledTickCaptureTest, Blocks restore staging, Root field mapping (+1 more)
-
-### Community 141 - ".unsupported"
-Cohesion: 0.16
+### Community 141 - "WorldRoots"
+Cohesion: 0.20
 Nodes (3): WorldRoot, WorldRoots, WorldRootsTest
 
+### Community 142 - "ClaimRoundsTest"
+Cohesion: 0.25
+Nodes (4): ClaimRounds, Seed, ClaimRoundsTest, FakeFacts
+
 ### Community 143 - "CompositeBehaviorMixin.java"
-Cohesion: 0.10
-Nodes (6): CompositeBehaviorAccess, TriggerGateAccess, CompositeBehaviorMixin, TriggerGateMixin, ConnectionSendMixin, 6a. `CoWorld/src/main/java/gladiatorsarius/coworld/server/mixin/` (Create)
-
-### Community 144 - "Limits"
 Cohesion: 0.13
-Nodes (3): CanonicalReader, Limits, CanonicalReaderTest
+Nodes (4): CompositeBehaviorAccess, TriggerGateAccess, CompositeBehaviorMixin, TriggerGateMixin
 
-### Community 145 - "ResidentChunkSourceOutputStagingTest"
-Cohesion: 0.27
-Nodes (3): Changed, Output, ResidentChunkSourceOutputStagingTest
+### Community 147 - ".tick"
+Cohesion: 0.22
+Nodes (3): SubServerTpsMeter, Sample, SubServerTpsMeterTest
 
-### Community 146 - "ClientSubServerLane"
-Cohesion: 0.23
-Nodes (4): ClientSubServerLane, Planner, ClientSubServerLaneTest, InputStream
-
-### Community 147 - "SubServerLifecycle"
-Cohesion: 0.11
-Nodes (7): ClientSubServerHost, ProcessFactory, SubServerLifecycle, LinkFactory, Log, SubServerTpsMeter, Sample
-
-### Community 149 - "NativeScheduledRandomMixin.java"
-Cohesion: 0.09
-Nodes (6): PublishedLightGate, Access, Busy, NativeLightPublicationMixin, NativeScheduledRandomMixin, PublishedLightGateTest
-
-### Community 161 - "FixedChunkCycleRetentionTest"
-Cohesion: 0.14
-Nodes (7): FixedChunkCycleRetention, Result, ScopeState, CHANGING, FIXED_ACTIVE, PAUSED, FixedChunkCycleRetentionTest
+### Community 149 - "PublishedLightGate"
+Cohesion: 0.13
+Nodes (5): PublishedLightGate, Access, Busy, NativeLightPublicationMixin, PublishedLightGateTest
 
 ### Community 163 - ".view"
 Cohesion: 0.22
 Nodes (3): ArbitrationRoundReservations, Round, ArbitrationRoundReservationsTest
 
 ### Community 165 - "VanillaPistonMoveRuleTest"
-Cohesion: 0.08
-Nodes (6): Footprint, Move, Deferral, NativePistonProposalAdapterTest, VanillaPistonMoveFootprintTest, VanillaPistonMoveRuleTest
+Cohesion: 0.11
+Nodes (4): Move, Deferral, VanillaPistonMoveFootprintTest, VanillaPistonMoveRuleTest
+
+### Community 166 - "FixedChunkCycleEnvelopeTest"
+Cohesion: 0.10
+Nodes (4): FixedChunkCycleRetention, Result, FixedChunkCycleEnvelopeTest, FixedChunkCycleRetentionTest
 
 ### Community 167 - "AdmittedDelta"
-Cohesion: 0.10
-Nodes (13): RemoteChunkApplier, Outcome, APPLIED, FAILED, NOTHING_PENDING, RETIRED, AdmittedDelta, State (+5 more)
+Cohesion: 0.08
+Nodes (14): RemoteChunkApplier, Outcome, APPLIED, FAILED, NOTHING_PENDING, RETIRED, AdmittedDelta, State (+6 more)
+
+### Community 187 - ".revisionId"
+Cohesion: 0.12
+Nodes (3): SyncFilePart, ClientSyncReceiver, ClientSyncReceiverTest
 
 ### Community 201 - "ResidentChunkLightBoundary.java"
-Cohesion: 0.19
+Cohesion: 0.22
 Nodes (3): ResidentChunkLightBoundary, Access, View
 
-### Community 203 - "InputRelay"
-Cohesion: 0.09
-Nodes (13): InputRelay, SubServerInputChannel, Lanes, Routed, ACCEPTED, CONFLICT, DUPLICATE, MALFORMED (+5 more)
+### Community 203 - "Delivery"
+Cohesion: 0.12
+Nodes (3): Delivery, InputRelay, InputRelayTest
 
-### Community 204 - "ModStateVerdict"
-Cohesion: 0.05
-Nodes (23): ModStateVerdict, COMPATIBLE, UNVERIFIED, VETOED, LinkedHashMap<>, AttachmentApiUse, ModStateEvidence, ModStateTable (+15 more)
+### Community 204 - ".parse"
+Cohesion: 0.18
+Nodes (4): ModStateTable, Entry, ModStateTableTest, ShippedModStateTableTest
 
 ### Community 207 - "SubServerProcess"
-Cohesion: 0.12
-Nodes (5): SubServerProcess, Launcher, Limits, Waiter, SubServerProcessTest
+Cohesion: 0.07
+Nodes (14): SubServerProcess, Launcher, Limits, Log, State, LAUNCHING, NEW, STARTED (+6 more)
 
 ### Community 208 - "SyncIdentity"
-Cohesion: 0.09
-Nodes (8): Pass, Settlement, CacheEvictionInventory, CacheEvictionOrder, Ranked, UseReader, SyncIdentity, CacheEvictionInventoryTest
-
-### Community 209 - "ManifestValidatorTest"
-Cohesion: 0.15
-Nodes (3): ManifestValidator, Verdict, ManifestValidatorTest
-
-### Community 210 - "uuid"
-Cohesion: 0.04
-Nodes (4): SyncPackets, SyncAdmissionResult, SyncCacheStatus, SyncFilePart
+Cohesion: 0.06
+Nodes (23): HelloSender, SubServerLauncher, CacheDeclaration, ProtocolVersion, Hello, CacheEvictionOrder, Ranked, UseReader (+15 more)
 
 ### Community 211 - ".reason"
-Cohesion: 0.14
+Cohesion: 0.15
 Nodes (3): RuntimeArtifactSelection, ExecutionSourceTest, RuntimeArtifactSelectionTest
 
-### Community 212 - "ClientSettings"
-Cohesion: 0.17
-Nodes (3): ClientSettings, HelloSender, ClientSettingsTest
-
 ### Community 214 - "InputFrontierBindingTest"
-Cohesion: 0.21
+Cohesion: 0.20
 Nodes (5): InputFrontierBinding, Candidate, CompletedState, Decoded, InputFrontierBindingTest
 
-### Community 215 - ".stage"
-Cohesion: 0.22
-Nodes (4): ChunkTerrainRestore, Staged, ChunkTerrainRestoreTest, `extra` chunk metadata
+### Community 215 - "ModStateVerdict"
+Cohesion: 0.15
+Nodes (7): ModStateVerdict, COMPATIBLE, UNVERIFIED, VETOED, ModStateLaunchVerdict, TableModStateEvidence, ModStateLaunchVerdictTest
 
 ### Community 217 - "SubServerCycleDriver"
-Cohesion: 0.13
-Nodes (5): HeartbeatEmitter, Emitted, SubServerCycleDriver, AppliedInputs, Tracked
+Cohesion: 0.16
+Nodes (4): ResidentChunkSourceOutputStaging, SubServerCycleDriver, AppliedInputs, Tracked
 
 ### Community 239 - ".forSave"
-Cohesion: 0.15
-Nodes (3): WorldManifest, WorldManifestEntry, WorldManifestTest
+Cohesion: 0.12
+Nodes (3): WorldManifestEntry, WorldBootstrapGenerationTest, WorldManifestTest
 
 ### Community 243 - "net.minecraft.server.level.ServerLevel"
 Cohesion: 0.04
-Nodes (27): ChestInventoryRestore, NativeScheduledTickBoundary, NativeTailCapture, Cancellation, Captured, Pending, ResidentChunkBlockRestore, UnsupportedBlockPairException (+19 more)
+Nodes (34): ChunkTerrainRestore, Staged, NativeScheduledTickBoundary, NativeTailCapture, Cancellation, Captured, Pending, ResidentChunkBiomeRestore (+26 more)
 
 ### Community 251 - "CoWorldCommon"
-Cohesion: 0.09
-Nodes (21): CoWorldClientClient, CoWorldCommon, Logging plan, Client package, Common package, Folder structure, Notes, Server ownership tests (+13 more)
+Cohesion: 0.12
+Nodes (13): CoWorldCommon, Logging plan, 11. `CoWorld/src/client/java/gladiatorsarius/coworld/client/ClientNetworkBridge.java` (Create), Levels, Logging, One logger per module, Rules, What goes at debug (+5 more)
 
-### Community 256 - "InputWatermark"
+### Community 256 - "InputScope"
 Cohesion: 0.06
-Nodes (20): InputApplier, Outcome, APPLIED, RETIRED, TICK_NOT_ADVANCING, InputDelivery, InputReplayWindow, CausePage (+12 more)
+Nodes (21): InputApplier, Outcome, APPLIED, RETIRED, TICK_NOT_ADVANCING, InputDelivery, InputReplayWindow, CausePage (+13 more)
+
+### Community 268 - "OwnedChunkLanesTest"
+Cohesion: 0.23
+Nodes (3): OwnedChunkLanesTest, SubServerOwnership.Tickets, SubServerOwnership.Tickets
 
 ### Community 277 - "SnapshotSlotDiffTest"
-Cohesion: 0.19
-Nodes (5): ResidentChunkSnapshotInstall, SnapshotSlotDiff, Difference, Result, SnapshotSlotDiffTest
+Cohesion: 0.21
+Nodes (4): SnapshotSlotDiff, Difference, Result, SnapshotSlotDiffTest
 
-### Community 279 - "Chunk"
+### Community 279 - "History"
 Cohesion: 0.04
-Nodes (39): CompletedCycles, Admission, ADVANCED, ADVANCED_UNBUFFERED, BEYOND_FENCE, BUFFER_FULL, BUFFERED, DUPLICATE (+31 more)
+Nodes (48): DeltaProducer, Produced, HeartbeatEmitter, Emitted, CompletedCycles, Admission, ADVANCED, ADVANCED_UNBUFFERED (+40 more)
 
-### Community 280 - "ResidentPositionCoverage.java"
-Cohesion: 0.13
-Nodes (8): NativePistonProposalAdapter, Proposal, ResidentPositionCoverage, Candidate, Proof, VanillaPistonMoveFootprint, Refused, Result
+### Community 280 - "Footprint"
+Cohesion: 0.12
+Nodes (9): NativePistonProposalAdapter, Proposal, ResidentPositionCoverage, Candidate, Proof, VanillaPistonMoveFootprint, Footprint, Refused (+1 more)
 
-### Community 283 - "Fact"
-Cohesion: 0.07
-Nodes (11): Answer, Flag, Unknown, Fact, UnreadableFacts, BandFactCanary, Declaration, Drift (+3 more)
-
-### Community 286 - "RngCapture"
-Cohesion: 0.18
-Nodes (3): RngCapture, Partition, PositionRandom
+### Community 283 - "net.minecraft.world.level.block.state.BlockState"
+Cohesion: 0.05
+Nodes (12): BlockSnapshotRestore, ResidentChunkBlockRestore, UnsupportedBlockPairException, NativeScheduledRandomMixin, LevelBlockEventMixin, LevelChunkSetBlockStateMixin, BandFactCanary, Declaration (+4 more)
 
 ### Community 288 - "SubServerChunkVersionsTest"
 Cohesion: 0.26
 Nodes (3): SubServerChunkVersions, Boundary, SubServerChunkVersionsTest
-
-### Community 291 - "Boundary"
-Cohesion: 0.06
-Nodes (6): Boundary, Scope, RemoteChunkApplierTest, ChunkCatchUpSessionTest, ChunkCatchUpTest, ChunkDeltaReceiverTest
-
-### Community 294 - "Border-only connection detection"
-Cohesion: 0.11
-Nodes (18): Band facts, Band state tokens in 26.3, Border changes and piston moves, Border-only connection detection, Boundary graph algorithm, Claim rounds over the topology, Conductor status in 26.3, Dependency-rule requirements (+10 more)
 
 ### Community 300 - "Stage"
 Cohesion: 0.22
 Nodes (9): Stage, ACTIVE, CLOSED, FAILED, HAND_BACK_SHUTDOWN, HANDOVER, NEGOTIATION, STARTUP_WITHOUT_OWNERSHIP (+1 more)
 
 ### Community 302 - ".onInitializeServer"
-Cohesion: 0.10
-Nodes (5): CoWorldServer, Rejection, ServerSyncCoordinator, Session, ClaimRoundCadenceTest
+Cohesion: 0.07
+Nodes (8): TokenBucket, CoWorldServer, RedstoneRuleGate, ModStateEvidence, ServerSyncCoordinator, Session, ClaimRoundCadenceTest, Exchange
 
 ### Community 305 - "Classified"
-Cohesion: 0.10
-Nodes (17): ModStateClassifier, Classified, Decision, Declined, Policy, AUTHORITATIVE_ORDERED_INPUTS_RESULTS, AUTHORITATIVE_PARTITION_TRANSFER, HOST_ONLY_SERVICE (+9 more)
+Cohesion: 0.33
+Nodes (7): ModStateClassifier, Classified, Decision, Declined, RequiredMod, Revision, ModStateClassifierTest
 
-### Community 308 - ".startHandshake"
+### Community 308 - "ClientNetworkBridge"
 Cohesion: 0.10
 Nodes (5): ClientNetworkBridge, SimulationDistanceSender, SubServerHandoverRelay, Link, SimulationDistanceSenderTest
 
-### Community 309 - "CycleResendAdmissionTest"
-Cohesion: 0.13
-Nodes (4): ResendHistory, CycleResendHistory, Batch, CycleResendAdmissionTest
-
-### Community 311 - "net.minecraft.world.level.block.state.BlockState"
-Cohesion: 0.07
-Nodes (12): Rule, VanillaDirectedSignalRule, Output, ACROSS, NONE, UNMODELLED, VanillaNeighborNotificationRule, States (+4 more)
+### Community 311 - ".project"
+Cohesion: 0.25
+Nodes (3): StoppedReceipt, ObservedStopProjection, StopAttemptBinding
 
 ### Community 321 - "HandshakeHandler"
-Cohesion: 0.07
-Nodes (11): HandshakeHandler, State, ACCEPTED, NORMAL_PLAY, PROBING, WAITING_FOR_HELLO, PingMonitor, HandBackRequest (+3 more)
+Cohesion: 0.06
+Nodes (14): HandshakeHandler, State, ACCEPTED, NORMAL_PLAY, PROBING, WAITING_FOR_HELLO, PingMonitor, HandBackRequest (+6 more)
 
 ### Community 323 - ".stage"
-Cohesion: 0.34
-Nodes (3): ChunkHeightmapRestore, Layer, ChunkHeightmapRestoreTest
+Cohesion: 0.17
+Nodes (4): ChunkHeightmapRestore, Layer, ChunkHeightmapRestoreTest, ChunkTerrainRestoreTest
 
 ### Community 325 - "BackgroundSyncQueueTest"
-Cohesion: 0.26
-Nodes (4): BackgroundSyncQueue, Chunk, PlayerSample, BackgroundSyncQueueTest
+Cohesion: 0.14
+Nodes (15): BackgroundSyncQueue, Chunk, PlayerSample, BackgroundSyncQueueTest, Deterministic chunk order, Eviction and insufficient space, Failure and resume, Initial sync (+7 more)
+
+### Community 336 - ".committedBytes"
+Cohesion: 0.13
+Nodes (4): CacheUsage, SimpleFileVisitor<>, SimpleFileVisitor<>, CacheUsageTest
 
 ### Community 337 - "SnapshotEntityGraph"
-Cohesion: 0.23
-Nodes (5): SnapshotArmorStandRestore, SnapshotEntityGraph, Member, Row, Persisted vs transient
+Cohesion: 0.19
+Nodes (4): SnapshotEntityGraph, Member, Row, SnapshotArmorStandRestoreTest
 
-### Community 340 - "LedgerOwnerLookupTest"
-Cohesion: 0.24
-Nodes (3): OwnerLookup, LedgerOwnerLookup, LedgerOwnerLookupTest
+### Community 340 - "Routed"
+Cohesion: 0.22
+Nodes (9): Routed, ACCEPTED, CONFLICT, DUPLICATE, MALFORMED, NOT_A_DELIVERY, RETIRED, UNOWNED (+1 more)
 
-### Community 341 - "PlannedFact"
-Cohesion: 0.08
-Nodes (5): PlannedFact, BandFactCanaryTest, BandFactSource, BandFactSource, VanillaBandFactsTest
+### Community 341 - "Fact"
+Cohesion: 0.07
+Nodes (14): Answer, Flag, Unknown, Fact, Query, CONDUCTOR, DIRECT_SIGNAL, SIGNAL (+6 more)
 
-### Community 345 - "BandChangeTrigger"
-Cohesion: 0.24
-Nodes (3): LevelBlockEventMixin, LevelChunkSetBlockStateMixin, BandChangeTrigger
-
-### Community 355 - "Initial sync"
-Cohesion: 0.18
-Nodes (11): Deterministic chunk order, Eviction and insufficient space, Failure and resume, Initial sync, Mod-state policy, Mods, config, runtime and world scope, Order, Purpose (+3 more)
+### Community 345 - "Phase"
+Cohesion: 0.25
+Nodes (8): Phase, ARMED, CANCEL_PENDING, CANCELED, OPEN, REVOKED, STOPPED, SUPPRESSED
 
 ### Community 356 - "Future ideas"
 Cohesion: 0.50
@@ -927,69 +913,81 @@ Nodes (3): ResultBroadcaster, Subscriber, ResultBroadcasterTest
 Cohesion: 0.29
 Nodes (7): Receipt, ACCEPTED, CONFLICT, DUPLICATE, MALFORMED, RETIRED, WRONG_SCOPE
 
-### Community 369 - "BandSummaryCodec"
-Cohesion: 0.24
-Nodes (5): AnswerKind, FLAG, LEVEL, UNKNOWN, BandSummaryCodec
-
-### Community 375 - "Decision"
-Cohesion: 0.33
-Nodes (6): Decision, ALREADY_APPLIED, FORWARDED, HELD, LEFT_ALONE, REFUSED
-
-### Community 379 - ".buffer"
-Cohesion: 0.04
-Nodes (11): Accept, Decline, SubServerFailed, RedstonePackets, Band, AcceptTest, DeclineTest, RedstonePacketsTest (+3 more)
-
-### Community 385 - "Face"
+### Community 369 - "Handshake"
 Cohesion: 0.25
-Nodes (7): Face, DOWN, EAST, NORTH, SOUTH, UP, WEST
+Nodes (8): Compatibility and cache validity, Disk allowance, Execution-file admission, Handshake, Ping and deadlines, Purpose, Required client, Session state
 
-### Community 387 - "ResidentChunkSourceTrack"
+### Community 375 - "ServerInputForwardingTest"
+Cohesion: 0.12
+Nodes (11): ServerInputForwarding, Decision, ALREADY_APPLIED, FORWARDED, HELD, LEFT_ALONE, REFUSED, Forwarding (+3 more)
+
+### Community 379 - ".rejects"
+Cohesion: 0.05
+Nodes (8): Accept, SubServerFailed, Cycle, AcceptTest, CyclePacketsTest, InputPacketsTest, SnapshotPacketsTest, SubServerFailedTest
+
+### Community 381 - "`random` compound"
+Cohesion: 0.29
+Nodes (7): Capture and restore, Exact encoding, Narrow native routing, Partition model, `random` compound, Tests, Verified native shape
+
+### Community 382 - "CacheEvictionFlowTest"
 Cohesion: 0.15
-Nodes (4): CanonicalChunkHasher, ResidentChunkSourceTrack, Started, CanonicalChunkHasherTest
+Nodes (3): Result, CacheEvictionFlowTest, SyncAllowanceTest
+
+### Community 385 - "Policy"
+Cohesion: 0.33
+Nodes (6): Policy, AUTHORITATIVE_ORDERED_INPUTS_RESULTS, AUTHORITATIVE_PARTITION_TRANSFER, HOST_ONLY_SERVICE, TRANSFERABLE_SIMULATION, UNSUPPORTED
 
 ### Community 389 - "OwnershipSpine"
-Cohesion: 0.24
+Cohesion: 0.25
 Nodes (3): TpsGuard, OwnershipSpine, OwnershipSpineTest
+
+### Community 390 - "CancelStatus"
+Cohesion: 0.40
+Nodes (5): CancelStatus, FENCED_BEFORE_ARM, IGNORED, NATIVE_APPLIED, NEEDS_NATIVE
 
 ### Community 391 - "OwnershipSessions"
 Cohesion: 0.06
-Nodes (11): Peer, HandoverPeers, LiveClaimFacts, Standing, OwnershipSessions, SessionReadiness, HandoverPeersTest, LiveClaimFactsTest (+3 more)
+Nodes (16): Peer, HandoverPeers, LiveClaimFacts, Standing, OwnershipSessions, SessionReadiness, HandoverPeersTest, LiveClaimFactsTest (+8 more)
 
-### Community 392 - "Reason"
-Cohesion: 0.29
-Nodes (7): Reason, INTACT, MISSING_FILE, NO_RECORD, OTHER_DIRECTORY, UNREADABLE, WRONG_LENGTH
+### Community 392 - "ManifestValidator"
+Cohesion: 0.15
+Nodes (8): ManifestValidator, Reason, INTACT, MISSING_FILE, NO_RECORD, OTHER_DIRECTORY, UNREADABLE, WRONG_LENGTH
 
 ### Community 393 - "Face"
 Cohesion: 0.29
 Nodes (7): Face, DOWN, EAST, NORTH, SOUTH, UP, WEST
 
-### Community 394 - "State"
+### Community 394 - "Query"
 Cohesion: 0.40
-Nodes (5): State, LAUNCHING, NEW, STARTED, STOPPED
-
-### Community 395 - "Query"
-Cohesion: 0.29
 Nodes (5): Query, CONDUCTOR, DIRECT_SIGNAL, SIGNAL, SUPPORT
 
-### Community 401 - "History"
-Cohesion: 0.11
-Nodes (4): History, Cycle, CycleRelayTest, CyclePacketsTest
+### Community 396 - "list"
+Cohesion: 0.04
+Nodes (21): Proposal, HELD, INSTANCE, Reservation, RESOLVED, DependencyRuleRegistry, Coverage, COMPLETE (+13 more)
+
+### Community 400 - "Phase"
+Cohesion: 0.40
+Nodes (5): Phase, ABORTED, ADMITTED, AWAITING_MANIFEST, SENDING
 
 ### Community 402 - "Testing"
 Cohesion: 0.67
 Nodes (3): How a test looks, In-game tests, Testing
 
-### Community 404 - "Partitions"
-Cohesion: 0.07
-Nodes (7): NativeScheduledRandom, Access, Claim, Partitions, NativeScheduledRandomTest, UnknownRandomSource, Heartbeats and completed cycles
+### Community 403 - "Forwarded"
+Cohesion: 0.40
+Nodes (5): Forwarded, ALREADY_APPLIED, HELD, SENT, UNROUTED
+
+### Community 404 - ".claim"
+Cohesion: 0.16
+Nodes (4): NativeScheduledRandom, Access, Claim, NativeScheduledRandomTest
 
 ### Community 409 - "env"
 Cohesion: 0.20
 Nodes (10): BASE, GH_TOKEN, LANDING_RECEIPT, RELEASE_PUSH_TOKEN, RELEASE_READ_TOKEN, RESUME, REVIEWED_PR_RULESET_ID, SHA (+2 more)
 
-### Community 412 - "SyncAttempt"
-Cohesion: 0.11
-Nodes (11): ExecutionFileInspection, Details, SyncAttempt, Guard, PreparedRevision, Publication, ACTIVE, COMMITTING (+3 more)
+### Community 412 - "Publication"
+Cohesion: 0.50
+Nodes (4): Publication, ACTIVE, COMMITTING, RETIRED
 
 ### Community 424 - "check"
 Cohesion: 0.28
@@ -1000,48 +998,40 @@ Cohesion: 0.50
 Nodes (4): DeferralOutcome, DEFER, PROCEED, UNRESOLVED
 
 ### Community 428 - "Chunk"
-Cohesion: 0.07
-Nodes (27): ConsolidationReservations, BorderBandIndex, Boundary, Chunk, Detection, Revision, Status, MISSING (+19 more)
+Cohesion: 0.05
+Nodes (28): Fixture, ConsolidationReservations, BandFacts, ProposedCell, BorderBandIndex, Boundary, Chunk, Detection (+20 more)
 
-### Community 430 - "BlockUpdate"
+### Community 430 - "net.minecraft.gametest.framework.GameTestHelper"
 Cohesion: 0.08
-Nodes (7): LevelBlockEditGameTest, SnapshotCaptureGameTest, TickTailGameTest, BlockUpdate, LevelBlockEdit, Levels, LevelBlockEditTest
+Nodes (8): LevelBlockEditGameTest, SnapshotInstallGameTest, SubServerOwnership.Tickets, TickTailGameTest, WorldBootstrapGameTest, LevelBlockEdit, Levels, LevelBlockEditTest
 
 ### Community 432 - "land"
 Cohesion: 0.29
 Nodes (7): land, environment, if, needs, outputs, runs-on, receipt
 
-### Community 433 - "FieldAccessor"
-Cohesion: 0.14
-Nodes (3): FieldAccessor, MovementBehaviorCapture, Timing
-
 ### Community 434 - "Delta sync"
 Cohesion: 0.33
 Nodes (6): Delta sync, Latest applied state, Ordering and recovery, Other chunks and hash checks, Purpose, Results and batching
 
-### Community 442 - "Technical Plan (Architecture)"
-Cohesion: 0.18
-Nodes (11): Accept and Decline behavior, Data flow, Hello validation and cache handoff, Logging, Packet and component responsibilities, Packet schema, Probe transport and thread behavior, Rejection routing (+3 more)
-
 ## Knowledge Gaps
 - **226 isolated node(s):** `BOUND`, `NOT_PAIRED`, `NOT_LIVE`, `INTACT`, `NO_RECORD` (+221 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1196 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **250 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1198 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **251 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `TransferUnit` connect `net.minecraft.world.level.ChunkPos` to `optional`, `ManifestEntry`, `.accepts`, `TopologyChangeDecisionTest`, `ConsolidationCornerReservationCompositionTest.java`, `OwnershipLedger`, `net.minecraft.world.entity.Entity`, `Attempt`, `HandBackTrackerTest`, `Owner`, `HandoverCoordinatorTest`, `arrays`, `CoWorldServer.java`, `net.minecraft.core.BlockPos`, `HandoverRelayTest`, `net.minecraft.network.protocol.common.custom.CustomPacketPayload`, `ConsolidationCornerReservationCompositionTest`, `.fixture`, `ModStateVetoEvidenceTest`, `Snapshot adapter`, `ConsolidationHold`, `SubServerOwnership`, `ConsolidationScopeProjectionTest`, `AdapterManifestTest`, `Position`, `LedgerBackedArbitrationTest`, `ChunkCatchUpSession`, `ConsolidationSourcePlannerTest`, `.view`, `VanillaPistonMoveRuleTest`, `uuid`, `net.minecraft.server.level.ServerLevel`, `Chunk`, `Classified`, `SnapshotEntityGraph`, `LedgerOwnerLookupTest`, `net.minecraft.network.FriendlyByteBuf`, `OwnershipSessions`, `list`, `SnapshotEntityGraphTest`, `Chunk`?**
-  _High betweenness centrality (0.031) - this node is a cross-community bridge._
+- **Why does `TransferUnit` connect `net.minecraft.world.level.ChunkPos` to `objects`, `.accepts`, `Position`, `TopologyChangeDecisionTest`, `Assignment`, `Offer`, `Attempt`, `HandBackTrackerTest`, `OwnershipLedger`, `HandoverCoordinatorTest`, `CoWorldServer.java`, `net.minecraft.nbt.ListTag`, `HandoverRelayTest`, `net.minecraft.network.FriendlyByteBuf`, `ConsolidationCornerReservationCompositionTest`, `SyncAdmissionResult`, `ModStateVetoEvidenceTest`, `Snapshot adapter`, `HistoryBoundary`, `ConsolidationScopeProjectionTest`, `AdapterManifestTest`, `ClaimArbiter`, `LedgerBackedArbitrationTest`, `Outcome`, `ClaimRoundsTest`, `ConsolidationSourcePlannerTest`, `.view`, `SubServerOwnership`, `VanillaPistonMoveRuleTest`, `ObservedStopProjectionTest`, `uuid`, `net.minecraft.server.level.ServerLevel`, `OwnedChunkLanesTest`, `History`, `SourceHandoverFenceTest`, `.vetoes`, `Classified`, `.bind`, `SnapshotEntityGraph`, `Tickets`, `OwnershipSessions`, `list`, `SnapshotEntityGraphTest`, `Chunk`, `net.minecraft.gametest.framework.GameTestHelper`?**
+  _High betweenness centrality (0.032) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `TransferUnit` (e.g. with `.comparesMembersWithoutInputOrder()` and `.copiesMembershipAtConstruction()`) actually correct?**
   _`TransferUnit` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `BOUND`, `NOT_PAIRED`, `NOT_LIVE` to the rest of the system?**
   _226 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `ResidentBorderBandCaptureTest` be split into smaller, more focused modules?**
-  _Cohesion score 0.12141779788838612 - nodes in this community are weakly interconnected._
-- **Why does `Position` connect `Position` to `ResidentBorderBandCaptureTest`, `VanillaRepeaterComparatorRuleTest`, `net.minecraft.world.level.ChunkPos`, `VanillaQuasiConnectivityRuleTest`, `TopologyChangeDecisionTest`, `VanillaConductorRuleTest`, `ConsolidationCornerReservationCompositionTest.java`, `.assertEquals`, `BandFactsTest`, `org.spongepowered.asm.mixin.Mixin`, `org.junit.jupiter.api.Test`, `ConsolidationCornerReservationCompositionTest`, `ConsolidationHold`, `.unpack`, `LedgerBackedArbitrationTest`, `BandSummary`, `RedstoneSetGraphTest`, `MultiBorderPreviewTest`, `ConsolidationSourcePlannerTest`, `VanillaPistonMoveRuleTest`, `VanillaDustRuleTest`, `VanillaObserverRearNotificationRuleTest`, `ResidentPositionCoverage.java`, `Fact`, `VanillaNeighborNotificationRuleTest`, `net.minecraft.world.level.block.state.BlockState`, `.touched`, `PlannedFact`, `VanillaObserverRuleTest`, `list`, `Chunk`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+  _Cohesion score 0.07367641614216956 - nodes in this community are weakly interconnected._
+- **Why does `Position` connect `Position` to `ResidentBorderBandCaptureTest`, `VanillaRepeaterComparatorRuleTest`, `BorderTopology`, `VanillaQuasiConnectivityRuleTest`, `TopologyChangeDecisionTest`, `VanillaConductorRuleTest`, `.assertEquals`, `BandFactsTest`, `OwnershipLedger`, `ConsolidationCornerReservationCompositionTest`, `LedgerBackedArbitrationTest`, `RedstoneSetGraphTest`, `ConsolidationSourcePlannerTest`, `VanillaPistonMoveRuleTest`, `VanillaDustRuleTest`, `VanillaObserverRearNotificationRuleTest`, `Footprint`, `net.minecraft.world.level.block.state.BlockState`, `.block`, `Fact`, `VanillaObserverRuleTest`, `list`, `Chunk`?**
+  _High betweenness centrality (0.019) - this node is a cross-community bridge._
 - **Should `VanillaRepeaterComparatorRuleTest` be split into smaller, more focused modules?**
-  _Cohesion score 0.08166969147005444 - nodes in this community are weakly interconnected._
-- **Why does `SyncManifest` connect `.rejects` to `ManifestEntry`, `CachePublisher`, `net.minecraft.world.level.ChunkPos`, `CachePins`, `CacheCompatibilityValidatorTest`, `ClientSyncBridge`, `SyncAdmission`, `.write`, `CoWorldServer.java`, `.prepare`, `net.minecraft.network.protocol.common.custom.CustomPacketPayload`, `ClientSubServerLane`, `ClientSyncReceiver`, `ManifestValidatorTest`, `uuid`, `.onInitializeServer`, `.startHandshake`, `net.minecraft.network.FriendlyByteBuf`, `SyncAttempt`?**
-  _High betweenness centrality (0.015) - this node is a cross-community bridge._
+  _Cohesion score 0.11690821256038647 - nodes in this community are weakly interconnected._
+- **Why does `CacheDeclaration` connect `SyncIdentity` to `ioexception`, `Single implementation list`, `HelloTest`, `ManifestEntry`, `CacheCompatibilityValidatorTest`, `ClientSyncBridge`, `CoWorldServer.java`, `net.minecraft.network.FriendlyByteBuf`, `CacheMetadata`, `CacheDeclarationTest`, `uuid`, `.onInitializeServer`, `HandshakeHandler`, `CoWorldPackets`, `Handshake`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
