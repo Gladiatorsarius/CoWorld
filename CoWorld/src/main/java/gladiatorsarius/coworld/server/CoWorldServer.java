@@ -293,8 +293,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		}
 		sessions = new SessionManager(config.maxSubServers());
 		sync = new ServerSyncCoordinator();
-			var reverts = predictionReverts;
-			if (reverts != null) reverts.forgetPlayer(listener.player.getUUID());
 		ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> {
 			HandshakeHandler handler = new HandshakeHandler(config, sessions, listener,
 				CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
@@ -305,6 +303,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
 			var drops = pendingDrops;
 			if (drops != null) drops.forgetPlayer(listener.player.getUUID());
+			var reverts = predictionReverts;
+			if (reverts != null) reverts.forgetPlayer(listener.player.getUUID());
 			var bordersView = playerBorders;
 			if (bordersView != null) bordersView.forget(listener.player.getUUID());
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
