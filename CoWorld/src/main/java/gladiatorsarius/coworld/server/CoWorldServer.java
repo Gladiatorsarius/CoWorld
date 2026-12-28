@@ -25,6 +25,7 @@ import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.server.subserver.SubServerFailureCooldown;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
 import java.io.IOException;
@@ -93,6 +94,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
 	private static HandoverCoordinator handovers;
+	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
+	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
 	private static ClaimEligibility claimEligibility;
 	/** The completed-cycle lane of every session that owns something, ticked for liveness. */
@@ -242,6 +245,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (session != null && coordinator != null) coordinator.abandon(session);
 				var lanes = cycleLanes;
 				if (session != null && lanes != null) lanes.disconnect(session.sessionId());
+				// A session id is never reused, so its failure history ends with the connection.
+				if (session != null) childFailures.forget(session.sessionId());
 			}
 			sync.disconnect(listener.player);
 		});
@@ -395,6 +400,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				continue;
 			}
 			for (var win : wins) {
+				if (!eligibleAfterFailure(win.offer(), tick)) {
+					continue;
+				}
 				if (eligibility.stillEligible(win.offer())) {
 					coordinator.adopt(win.offer(), tick);
 					CoWorldLog.debug("[ownership] claim adopted offer={} unit={}", win.offer().id(),
@@ -676,6 +684,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * Whether a child failure still holds this offer's destination back. A session whose child reported a failure is
+	 * not offered work again until its cooldown passes, because the report does not name the chunk that failed and
+	 * the same chunk would otherwise be reclaimed and offered again in a loop.
+	 */
+	private static boolean eligibleAfterFailure(OwnershipLedger.Offer offer, long tick) {
+		if (!(offer.destination() instanceof OwnershipLedger.SubServer destination)) return true;
+		if (childFailures.allows(destination.sessionId(), tick)) return true;
+		CoWorldLog.debug("[ownership] offer held back by a child failure offer={} session={} failures={} unit={}",
+			offer.id(), destination.sessionId(), childFailures.failures(destination.sessionId()), offer.unit());
+		return false;
+	}
+
+	/**
 	 * A client's child reported a sub-server-only failure. The session comes from the connection that sent it, so a
 	 * message cannot name somebody else's session, and a connection without an accepted session is dropped. The
 	 * session's in-flight attempts are abandoned first, because a member a live attempt still fences is not
@@ -694,8 +715,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (coordinator != null) coordinator.abandon(gone);
 		var reclaimed = ledger.ledger().reclaim(gone);
 		owned.unbind(player.getUUID());
+		long until = childFailures.recordFailure(session, server.getTickCount());
 		CoWorldLog.debug("[disconnect] child failed session={} reason={} reclaimed={} kept={}",
 			session, failure.reason(), reclaimed.reclaimed().size(), reclaimed.kept().size());
+		CoWorldLog.debug("[disconnect] offers held back session={} failures={} until={}", session,
+			childFailures.failures(session), until);
 	}
 
 	/**

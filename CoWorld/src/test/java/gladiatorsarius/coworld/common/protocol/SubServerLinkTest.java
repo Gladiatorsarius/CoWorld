@@ -425,4 +425,12 @@ class SubServerLinkTest {
 			flushes++;
 		}
 	}
+
+	@Test
+	void theUnverifiedInstallReasonSurvivesTheFrame() {
+		// The child reports this when it dropped a chunk it could not verify, so the real server reclaims at once.
+		byte[] frame = SubServerLink.failureFrame(SubServerLink.FAILURE_UNVERIFIED_INSTALL);
+
+		assertEquals(SubServerLink.FAILURE_UNVERIFIED_INSTALL, SubServerLink.failureReason(frame));
+	}
 }
