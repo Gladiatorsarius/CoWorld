@@ -1,0 +1,68 @@
+package gladiatorsarius.coworld.server.sync;
+
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Captures one chunk of the real server's own world for a snapshot.
+ *
+ * <p>The boundary is the caller's: the completed tick the snapshot names, which must be a real completed tick and not
+ * one the level is still running. The capture reads the chunk's random partition from {@link ServerChunkRandoms},
+ * creating it from the server's seed the first time, so two captures of an unchanged chunk at the same tick produce the
+ * same bytes.
+ *
+ * <p>Every case it cannot capture is empty rather than a guess: a dimension the server does not have, a chunk that is
+ * not loaded, and a level that is handling a tick all produce nothing, and the sender then sends no packet for that
+ * chunk. It does not decide whether a chunk may be captured, prove that the bytes are the real server's authoritative
+ * state, or send anything.
+ *
+ * <p>Server thread only.
+ */
+public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
+	/** The real server's levels, by dimension. */
+	public interface Levels {
+		ServerLevel level(Identifier dimension);
+	}
+
+	/** The entities that belong to one chunk at the captured boundary. */
+	public interface Entities {
+		List<? extends Entity> entities(ServerLevel level, ChunkPos position);
+	}
+
+	private final Levels levels;
+	private final Entities entities;
+	private final ServerChunkRandoms randoms;
+	private final CanonicalReader.Limits limits;
+
+	public ServerChunkCaptures(Levels levels, Entities entities, ServerChunkRandoms randoms,
+			CanonicalReader.Limits limits) {
+		this.levels = Objects.requireNonNull(levels, "levels");
+		this.entities = Objects.requireNonNull(entities, "entities");
+		this.randoms = Objects.requireNonNull(randoms, "randoms");
+		this.limits = Objects.requireNonNull(limits, "limits");
+	}
+
+	@Override
+	public Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, ChunkSnapshotSender.Boundary boundary) {
+		Objects.requireNonNull(chunk, "chunk");
+		Objects.requireNonNull(boundary, "boundary");
+		ServerLevel level = levels.level(chunk.dimension());
+		if (level == null) return Optional.empty();
+		if (level.isHandlingTick()) return Optional.empty();
+		LevelChunk loaded = level.getChunkSource().getChunkNow(chunk.position().x(), chunk.position().z());
+		if (loaded == null) return Optional.empty();
+		randoms.adopt(chunk);
+		return Optional.of(ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
+			entities.entities(level, chunk.position()), randoms.partitions(chunk.dimension())));
+	}
+}
