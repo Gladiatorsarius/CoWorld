@@ -28,7 +28,8 @@ import java.util.UUID;
  * <li>{@link ServerChunkVersions} is anchored at the completed tick a chunk's first snapshot is taken at, and moves
  * one version for every tick in which a mark reports a change.</li>
  * <li>{@link ServerChunkBoundaries} states the tick, version and owner generation a snapshot names.</li>
- * <li>{@link ChunkSnapshotSender} orders a session's chunks and turns the next one into a packet.</li>
+ * <li>{@link ChunkSnapshotSender} orders a session's chunks, takes the server's one capture for this tick from
+ * {@link ServerCaptureBudget}, and turns the next chunk into a packet.</li>
  * <li>{@link ServerChunkTracking} watches the chunks whose snapshot is in flight, so every later change moves their
  * version without a capture.</li>
  * <li>{@link SessionSnapshots} keeps each session's last authoritative sample and sends at most one snapshot per
@@ -102,6 +103,7 @@ public final class ServerChunkSnapshotChain {
 	private final ServerChunkBoundaries.Ticks ticks;
 	private final ServerChunkVersions versions = new ServerChunkVersions();
 	private final ServerChunkMarks marks;
+	private final ServerCaptureBudget budget = new ServerCaptureBudget();
 	private final ChunkSnapshotSender sender;
 	private final ServerChunkTracking tracking;
 	private final SessionSnapshots stepper;
@@ -126,7 +128,7 @@ public final class ServerChunkSnapshotChain {
 		this.sessions = Objects.requireNonNull(sessions, "sessions");
 		this.marks = Objects.requireNonNull(marks, "marks");
 		var boundaries = new ServerChunkBoundaries(ticks, versions, ownership::generationOf);
-		this.sender = new ChunkSnapshotSender(chunk -> boundaryOf(boundaries, chunk), captures);
+		this.sender = new ChunkSnapshotSender(chunk -> boundaryOf(boundaries, chunk), captures, budget, ticks);
 		this.tracking = new ServerChunkTracking(versions, marks, MAX_TRACKED_CHUNKS);
 		this.stepper = new SessionSnapshots(sender,
 			(session, dimension, center) -> chunkSets(session, dimension, center, ownership), this::trackSent);
@@ -169,9 +171,10 @@ public final class ServerChunkSnapshotChain {
 		}
 	}
 
-	/** The server stopped: nothing is tracked or planned any more. */
+	/** The server stopped: nothing is tracked or planned any more, and a restart starts with a free capture budget. */
 	public void stop() {
 		for (UUID session : List.copyOf(joined)) leave(session);
+		budget.reset();
 	}
 
 	private void tickSession(UUID session, BackgroundSyncQueue.PlayerSample sample, SessionSnapshots.Sends sends) {

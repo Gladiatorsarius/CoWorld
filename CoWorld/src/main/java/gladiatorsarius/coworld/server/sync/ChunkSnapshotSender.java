@@ -54,11 +54,16 @@ public final class ChunkSnapshotSender {
 
 	private final Boundaries boundaries;
 	private final Captures captures;
+	private final ServerCaptureBudget budget;
+	private final ServerChunkBoundaries.Ticks ticks;
 	private final Map<UUID, BackgroundSyncQueue> queues = new HashMap<>();
 
-	public ChunkSnapshotSender(Boundaries boundaries, Captures captures) {
+	public ChunkSnapshotSender(Boundaries boundaries, Captures captures, ServerCaptureBudget budget,
+			ServerChunkBoundaries.Ticks ticks) {
 		this.boundaries = Objects.requireNonNull(boundaries, "boundaries");
 		this.captures = Objects.requireNonNull(captures, "captures");
+		this.budget = Objects.requireNonNull(budget, "budget");
+		this.ticks = Objects.requireNonNull(ticks, "ticks");
 	}
 
 	/**
@@ -89,6 +94,12 @@ public final class ChunkSnapshotSender {
 			var key = new ChunkHashComparer.ChunkKey(chunk.dimension(), chunk.position());
 			Optional<Boundary> boundary = boundaries.boundaryOf(key);
 			if (boundary.isEmpty()) return Optional.empty();
+			// One full capture per server tick is the server-wide limit; a session refused here keeps its turn and
+			// its snapshot waits for the next tick rather than being dropped from the plan.
+			if (!budget.tryTake(ticks.completedTick(), sessionId)) {
+				queue.requeueFront(chunk);
+				return Optional.empty();
+			}
 			Optional<byte[]> canonical = captures.capture(key, boundary.get());
 			if (canonical.isEmpty()) return Optional.empty();
 			return Optional.of(new SnapshotPackets.Snapshot(sessionId, key.dimension(), key.position().x(),

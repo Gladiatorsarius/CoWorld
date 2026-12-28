@@ -79,6 +79,17 @@ public final class BackgroundSyncQueue {
 		return Optional.ofNullable(inFlight);
 	}
 
+	/**
+	 * Puts an in-flight chunk back at the front of the plan, for a send that was deferred before it could capture
+	 * anything. A deferred chunk keeps its turn instead of losing it to the rest of the plan.
+	 */
+	public boolean requeueFront(Chunk chunk) {
+		if (chunk == null || chunk != inFlight) return false;
+		inFlight = null;
+		pending.addFirst(chunk);
+		return true;
+	}
+
 	/** Ends this exact send. The caller decides whether a failed send should be pending on a later replan. */
 	public boolean finish(Chunk sent) {
 		if (sent == null || sent != inFlight) return false;

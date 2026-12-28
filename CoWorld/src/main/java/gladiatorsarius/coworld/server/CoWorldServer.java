@@ -458,8 +458,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					CoWorldLog.debug("[sync] chunk snapshot dropped session={} reason=no connection", session);
 					return;
 				}
-				ServerPlayNetworking.send(player, snapshot);
-				CoWorldLog.debug("[sync] chunk snapshot sent session={} dimension={} chunk={},{} tick={} version={}",
+				var coordinator = sync;
+				if (coordinator == null || !coordinator.sendSnapshot(player, snapshot)) {
+					CoWorldLog.debug("[sync] chunk snapshot not queued session={}", session);
+					return;
+				}
+				CoWorldLog.debug("[sync] chunk snapshot queued session={} dimension={} chunk={},{} tick={} version={}",
 					session, snapshot.dimension(), snapshot.x(), snapshot.z(), snapshot.completedTick(),
 					snapshot.version());
 			});
