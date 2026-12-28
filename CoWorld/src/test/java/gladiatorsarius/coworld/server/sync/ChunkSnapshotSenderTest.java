@@ -24,13 +24,28 @@ class ChunkSnapshotSenderTest {
 	private static final BackgroundSyncQueue.PlayerSample SAMPLE =
 		new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 0.0, 0.0, false);
 
+	/** A server tick that moves on with every read, so a test sending twice is not refused by the capture budget. */
+	private static final class Clock implements ServerChunkBoundaries.Ticks {
+		private long tick = 10L;
+
+		@Override
+		public long completedTick() {
+			return tick++;
+		}
+	}
+
 	private static ChunkSnapshotSender.Boundary boundary(long generation) {
 		return new ChunkSnapshotSender.Boundary(10L, 3L, generation);
 	}
 
 	private static ChunkSnapshotSender sender(ChunkSnapshotSender.Boundaries boundaries,
 			ChunkSnapshotSender.Captures captures) {
-		return new ChunkSnapshotSender(boundaries, captures);
+		return new ChunkSnapshotSender(boundaries, captures, new ServerCaptureBudget(), new Clock());
+	}
+
+	private static ChunkSnapshotSender sender(ChunkSnapshotSender.Boundaries boundaries,
+			ChunkSnapshotSender.Captures captures, ServerCaptureBudget budget) {
+		return new ChunkSnapshotSender(boundaries, captures, budget, new Clock());
 	}
 
 	@Test
@@ -146,9 +161,13 @@ class ChunkSnapshotSenderTest {
 
 	@Test
 	void refusesToWorkWithoutItsInputs() {
+		assertThrows(NullPointerException.class, () -> new ChunkSnapshotSender(chunk -> Optional.empty(),
+			(chunk, at) -> Optional.empty(), null, new Clock()));
+		assertThrows(NullPointerException.class, () -> new ChunkSnapshotSender(chunk -> Optional.empty(),
+			(chunk, at) -> Optional.empty(), new ServerCaptureBudget(), null));
 		assertThrows(NullPointerException.class, () -> new ChunkSnapshotSender(null,
-			(chunk, at) -> Optional.of(new byte[]{1})));
-		assertThrows(NullPointerException.class, () -> new ChunkSnapshotSender(chunk -> Optional.empty(), null));
+			(chunk, at) -> Optional.of(new byte[]{1}), new ServerCaptureBudget(), new Clock()));
+		assertThrows(NullPointerException.class, () -> new ChunkSnapshotSender(chunk -> Optional.empty(), null, new ServerCaptureBudget(), new Clock()));
 		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> Optional.of(new byte[]{1}));
 		assertThrows(NullPointerException.class,
 			() -> sender.next(null, null, SAMPLE, List.of(), List.of(), Map.of()));
@@ -162,5 +181,27 @@ class ChunkSnapshotSenderTest {
 		assertThrows(IllegalArgumentException.class, () -> new ChunkSnapshotSender.Boundary(-1L, 0L, 0L));
 		assertThrows(IllegalArgumentException.class, () -> new ChunkSnapshotSender.Boundary(0L, -1L, 0L));
 		assertThrows(IllegalArgumentException.class, () -> new ChunkSnapshotSender.Boundary(0L, 0L, -1L));
+	}
+
+	@Test
+	void aCaptureTheBudgetRefusesKeepsItsTurn() {
+		var budget = new ServerCaptureBudget();
+		var order = new java.util.ArrayList<ChunkHashComparer.ChunkKey>();
+		var tick = new long[]{10L};
+		var sender = sender(chunk -> Optional.of(new ChunkSnapshotSender.Boundary(tick[0], 3L, 0L)),
+			(chunk, at) -> {
+				order.add(chunk);
+				return Optional.of(new byte[]{1});
+			}, budget);
+		assertTrue(budget.tryTake(tick[0], new UUID(0L, 122L)), "the tick's capture was not available");
+
+		assertTrue(sender.next(SESSION, null, SAMPLE, List.of(OWNED, VIEWED), List.of(), Map.of()).isEmpty());
+		assertTrue(order.isEmpty(), "a refused capture captured anyway");
+
+		tick[0] = 11L;
+		var deferred = sender.next(SESSION, null, SAMPLE, List.of(OWNED, VIEWED), List.of(), Map.of());
+
+		assertEquals(OWNED, new ChunkPos(deferred.orElseThrow().x(), deferred.orElseThrow().z()));
+		assertEquals(1, order.size());
 	}
 }

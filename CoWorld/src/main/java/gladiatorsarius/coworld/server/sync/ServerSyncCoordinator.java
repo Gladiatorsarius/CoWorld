@@ -64,8 +64,8 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	private static final int OUTBOUND_HIGH_WATER = 64;
 
 	private final Map<ServerPlayer, Session> sessions = new ConcurrentHashMap<>();
-	/** Chunk snapshots for these sessions, once a caller supplies them. */
-	private volatile SessionSnapshots snapshots;
+	/** The players a chunk snapshot may be queued for, kept past file admission: snapshots outlive it. */
+	private final Map<ServerPlayer, SnapshotSession> snapshotSessions = new ConcurrentHashMap<>();
 	private final ExecutorService manifestExecutor = boundedExecutor("coworld-sync-manifest", 16);
 	private final ExecutorService readExecutor = boundedExecutor("coworld-sync-read", 64);
 
@@ -99,12 +99,31 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		private Future<?> readTask;
 
 		private final long limit;
-		private final SessionSnapshotParts snapshotParts = new SessionSnapshotParts();
 
 		private Session(TokenBucket bucket, long limit, int maxPart) {
 			this.bucket = bucket;
 			this.limit = limit;
 			this.maxPart = maxPart;
+		}
+	}
+
+	/**
+	 * One player's queued chunk snapshot and the limit it pays.
+	 *
+	 * <p>It is separate from the admission {@link Session} because file admission ends: that session is dropped once
+	 * the execution files are admitted, while the chunks around the player still have to arrive. The bucket is the
+	 * per-second limit the handshake accepted, so a snapshot is paced like any other traffic.
+	 */
+	private static final class SnapshotSession {
+		private final UUID sessionId;
+		private final TokenBucket bucket;
+		private final long limit;
+		private final SessionSnapshotParts parts = new SessionSnapshotParts();
+
+		private SnapshotSession(UUID sessionId, TokenBucket bucket, long limit) {
+			this.sessionId = sessionId;
+			this.bucket = bucket;
+			this.limit = limit;
 		}
 	}
 
@@ -152,6 +171,8 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		session.declared = declared;
 		session.sessionId = sessionId;
 		close(sessions.put(player, session));
+		snapshotSessions.put(player, new SnapshotSession(sessionId,
+			new TokenBucket(syncSpeedLimit, System::nanoTime), syncSpeedLimit));
 		try {
 			session.manifestTask = manifestExecutor.submit(
 				() -> prepare(session, server, player, sessionId));
@@ -270,11 +291,6 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			manifest.manifest());
 	}
 
-	/** Supply the chunk-snapshot stepper. Without one, this coordinator sends file data only. */
-	public void snapshots(SessionSnapshots snapshots) {
-		this.snapshots = snapshots;
-	}
-
 	public void tick() {
 		sessions.forEach((player, session) -> {
 			if (session.failureReason != 0) {
@@ -303,10 +319,6 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				session.manifestSent = true;
 				session.lastProgress = System.nanoTime();
 			}
-			SessionSnapshots stepper = this.snapshots;
-			if (stepper != null && session.sessionId != null) {
-				sendSnapshot(stepper, player, session);
-			}
 			if (!session.needsTransfer) {
 				return;
 			}
@@ -323,12 +335,12 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				session.ledger.sent(part);
 				session.lastProgress = System.nanoTime();
 			}
-			sendOneSnapshotPart(player, session);
 			if (session.outbound.size() < OUTBOUND_LOW_WATER && !session.producerDone
 				&& session.admission.phase() == SyncAdmission.Phase.SENDING) {
 				fillOutbound(session);
 			}
 		});
+		snapshotSessions.forEach(this::sendOneSnapshotPart);
 	}
 
 	/**
@@ -341,11 +353,11 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	 * @return true when the snapshot was queued
 	 */
 	public boolean sendSnapshot(ServerPlayer player, SnapshotPackets.Snapshot snapshot) {
-		Session session = sessions.get(player);
-		if (session == null || session.closed || session.sessionId == null) {
+		SnapshotSession session = snapshotSessions.get(player);
+		if (session == null) {
 			return false;
 		}
-		boolean queued = session.snapshotParts.enqueue(session.sessionId, snapshot, session.limit);
+		boolean queued = session.parts.enqueue(session.sessionId, snapshot, session.limit);
 		if (!queued) {
 			CoWorldLog.warn("[sync] snapshot refused: the session limit cannot pay for one part");
 		}
@@ -359,20 +371,16 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	 * unbudgeted send. A part the bucket cannot pay for waits, and the session's progress timer still moves with every
 	 * file part, so a slow snapshot is not mistaken for a stalled session.
 	 */
-	private void sendOneSnapshotPart(ServerPlayer player, Session session) {
-		if (session.sessionId == null) {
-			return;
-		}
-		SnapshotPackets.SnapshotPart part = session.snapshotParts.next(session.sessionId);
+	private void sendOneSnapshotPart(ServerPlayer player, SnapshotSession session) {
+		SnapshotPackets.SnapshotPart part = session.parts.next(session.sessionId);
 		if (part == null) {
 			return;
 		}
 		if (!session.bucket.tryTake(SnapshotParts.headerBytes() + part.partLength())) {
 			return;
 		}
-		session.snapshotParts.sent(session.sessionId);
+		session.parts.sent(session.sessionId);
 		ServerPlayNetworking.send(player, part);
-		session.lastProgress = System.nanoTime();
 	}
 
 	/**
@@ -484,32 +492,16 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		sessions.remove(player);
 	}
 
-	/** One chunk snapshot for this session, if one is ready. The player's own position is the ordering sample. */
-	private static void sendSnapshot(SessionSnapshots stepper, ServerPlayer player, Session session) {
-		var level = (net.minecraft.server.level.ServerLevel) player.level();
-		var sample = new gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue.PlayerSample(
-			level.getGameTime(), level.dimension().identifier(), player.getX(), player.getZ(), false);
-		try {
-			stepper.tick(session.sessionId, sample,
-				(id, snapshot) -> ServerPlayNetworking.send(player, snapshot));
-		} catch (RuntimeException failed) {
-			CoWorldLog.debug("[sync] chunk snapshot not sent session={} reason={}", session.sessionId,
-				failed.getMessage());
-		}
-	}
-
 	public void disconnect(ServerPlayer player) {
 		Session session = sessions.remove(player);
 		close(session);
-		SessionSnapshots stepper = this.snapshots;
-		if (stepper != null && session != null && session.sessionId != null) {
-			stepper.retire(session.sessionId);
-		}
+		snapshotSessions.remove(player);
 	}
 
 	public void stop() {
 		sessions.values().forEach(ServerSyncCoordinator::close);
 		sessions.clear();
+		snapshotSessions.clear();
 		manifestExecutor.shutdownNow();
 		readExecutor.shutdownNow();
 	}
@@ -520,7 +512,6 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		}
 		session.closed = true;
 		if (session.sessionId != null) {
-			session.snapshotParts.drop(session.sessionId);
 		}
 		if (session.readTask != null) {
 			session.readTask.cancel(true);
