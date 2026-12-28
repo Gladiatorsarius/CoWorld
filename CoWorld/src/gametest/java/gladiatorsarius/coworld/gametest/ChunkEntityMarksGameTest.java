@@ -13,10 +13,11 @@ import net.minecraft.world.level.ChunkPos;
  * Proves the part of the entity family of the change marks that a live server can show: an entity that starts being
  * tracked in a chunk marks that chunk.
  *
- * <p>What this does not prove, and does not claim: that an entity moving between chunks marks the new one, or that the
- * end of tracking marks anything. A teleport of two chunks produced no callback at all in this runtime while the
- * tracking start did, so the move case is unproven and is being settled separately. The hook itself is a mixin whose
- * target name no compiler checks, which is why the case that does work is worth pinning.
+ * <p>What this does not prove, and does not claim: that a live server fires the section-change callback at all. A
+ * teleport of two chunks produced no callback in this runtime, both before and after the departure record was added,
+ * while the tracking start did fire. The move and passenger paths are therefore proven at unit level, in
+ * ServerChunkMarksTest, and not here. The hook itself is a mixin whose target name no compiler checks, which is why the
+ * case that does work is worth pinning.
  */
 public final class ChunkEntityMarksGameTest {
 	@GameTest
