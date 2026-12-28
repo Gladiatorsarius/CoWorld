@@ -13,7 +13,8 @@
 		"ServerLevelEntityCallbacksMixin",
 		"ServerLevelTickSourcesMixin",
 		"ServerPlayerInputMixin",
-		"ServerPlayerFreezeMixin"
+		"ServerPlayerFreezeMixin",
+		"ServerPlayerMoveFreezeMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
