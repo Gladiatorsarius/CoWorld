@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.protocol;
 import gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupState;
 import gladiatorsarius.coworld.common.protocol.GroupPackets.Member;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -19,7 +20,7 @@ class GroupRelayTest {
 	private static final UUID RIDER = new UUID(0L, 0x22);
 
 	private static EntityGroupState group(byte[] leadState) {
-		return new EntityGroupState(3, OVERWORLD, LEAD, 7, 41,
+		return new EntityGroupState(3, OVERWORLD, LEAD, new ChunkPos(4, 4), 7, 41,
 			List.of(new Member(LEAD, leadState), new Member(RIDER, new byte[] {2, 3})));
 	}
 
@@ -31,6 +32,7 @@ class GroupRelayTest {
 		var decoded = GroupRelay.payload(frame);
 		assertEquals(OVERWORLD, decoded.dimension());
 		assertEquals(LEAD, decoded.lead());
+		assertEquals(new ChunkPos(4, 4), decoded.leadChunk());
 		assertEquals(3, decoded.attemptId());
 		assertEquals(7, decoded.generation());
 		assertEquals(41, decoded.completedTick());

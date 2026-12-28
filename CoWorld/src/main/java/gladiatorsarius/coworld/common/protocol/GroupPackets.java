@@ -4,6 +4,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -55,7 +56,7 @@ public final class GroupPackets {
 	}
 
 	/** One group's whole state at one attempt, with its links inside each member's own state. */
-	public record EntityGroupState(long attemptId, Identifier dimension, UUID lead, long generation,
+	public record EntityGroupState(long attemptId, Identifier dimension, UUID lead, ChunkPos leadChunk, long generation,
 			long completedTick, List<Member> members) implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "entity_group_state");
 		public static final Type<EntityGroupState> TYPE = new Type<>(ID);
@@ -65,6 +66,9 @@ public final class GroupPackets {
 		public EntityGroupState {
 			Objects.requireNonNull(dimension, "dimension");
 			Objects.requireNonNull(lead, "lead");
+			// The lead's own position chunk is what the destination checks its ownership against, so it travels
+			// with the group rather than being inferred from a member's state bytes.
+			Objects.requireNonNull(leadChunk, "leadChunk");
 			if (attemptId < 0 || generation < 0 || completedTick < 0) {
 				throw new IllegalArgumentException("negative group boundary");
 			}
@@ -97,6 +101,8 @@ public final class GroupPackets {
 			buf.writeVarLong(value.attemptId);
 			buf.writeUtf(value.dimension.toString(), MAX_DIMENSION_CHARS);
 			buf.writeUUID(value.lead);
+			buf.writeVarInt(value.leadChunk().x());
+			buf.writeVarInt(value.leadChunk().z());
 			buf.writeVarLong(value.generation);
 			buf.writeVarLong(value.completedTick);
 			var ordered = value.ordered();
@@ -111,6 +117,7 @@ public final class GroupPackets {
 			long attemptId = buf.readVarLong();
 			Identifier dimension = Identifier.parse(buf.readUtf(MAX_DIMENSION_CHARS));
 			UUID lead = buf.readUUID();
+			ChunkPos leadChunk = new ChunkPos(buf.readVarInt(), buf.readVarInt());
 			long generation = buf.readVarLong();
 			long completedTick = buf.readVarLong();
 			int count = buf.readVarInt();
@@ -119,7 +126,7 @@ public final class GroupPackets {
 			for (int index = 0; index < count; index++) {
 				members.add(new Member(buf.readUUID(), buf.readByteArray(MAX_MEMBER_BYTES)));
 			}
-			return new EntityGroupState(attemptId, dimension, lead, generation, completedTick, members);
+			return new EntityGroupState(attemptId, dimension, lead, leadChunk, generation, completedTick, members);
 		}
 	}
 }

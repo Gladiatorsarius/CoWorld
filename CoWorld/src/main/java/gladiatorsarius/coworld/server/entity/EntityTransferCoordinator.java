@@ -148,7 +148,8 @@ public final class EntityTransferCoordinator {
 				continue;
 			}
 			var payload = new GroupPackets.EntityGroupState(++attempts, dimension, entry.getKey(),
-				candidate.destination().generation(), completedTick, produced.get().members());
+				candidate.group().chunk(), candidate.destination().generation(), completedTick,
+				produced.get().members());
 			if (!delivery.send(candidate.destination().owner(), payload)) {
 				retry.put(entry.getKey(), completedTick + RETRY_TICKS);
 				CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason=no connection", dimension,
