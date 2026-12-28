@@ -285,10 +285,11 @@ server/
 │   └── ChunkHashComparer.java          # client hashes vs authoritative state
 ├── disconnect/                         # disconnect.md
 │   ├── HeartbeatWatchdog.java          # disconnect_timeout_ticks from last heartbeat
-│   ├── OwnershipReclaimer.java         # reclaims a vanished owner's chunks
+│   ├── OwnershipReclaimer.java         # grace, then returns a disconnected owner's chunks
 │   └── HandBackTracker.java            # confirms clean hand-back after grace ticks
 └── arbitration/                        # multi-client-arbitration.md
     ├── ClaimArbiter.java               # first-come-first-served, nearer-player tiebreak
+    ├── SessionTpsWindows.java         # non-overlapping sub-server TPS windows feeding the radius reduction
     ├── LedgerBackedArbitration.java   # detached complete-unit claim ranking and exact-offer eligibility recheck
     └── ArbitrationRoundReservations.java # detached end-of-tick ranking and ledger reservation
 ```

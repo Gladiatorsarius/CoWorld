@@ -73,6 +73,8 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
+import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
+import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 
 import java.util.List;
 import java.util.Map;
@@ -95,6 +97,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
 	private static HandoverCoordinator handovers;
+	/** The grace, then the return, of every session whose connection ended. */
+	private static OwnershipReclaimer handBacks;
+	/** The per-session TPS windows that reduce an offloading radius when a child falls below the minimum. */
+	private static SessionTpsWindows tpsWindows;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
@@ -148,6 +154,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			borders = borderCapture();
 			if (borders != null) BandChangeTrigger.install(borders);
 			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
+			handBacks = ownership == null ? null : new OwnershipReclaimer(config.disconnectGraceTicks());
+			tpsWindows = ownership == null ? null : new SessionTpsWindows(ownership.tpsGuard());
 			ownershipSessions = ownership == null ? null : new OwnershipSessions();
 			playerBorders = ownership == null ? null : new PlayerBorderCoordinator(ownership.ledger(),
 				dimension -> knownDimension(server, dimension), config.playerHandoverPredictionTicks());
@@ -210,6 +218,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownership = null;
 			ownershipSessions = null;
 			handovers = null;
+			if (handBacks != null) handBacks.clear();
+			handBacks = null;
+			if (tpsWindows != null) tpsWindows.clear();
+			tpsWindows = null;
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
@@ -255,6 +267,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (session != null && lanes != null) lanes.disconnect(session.sessionId());
 				// A session id is never reused, so its failure history ends with the connection.
 				if (session != null) childFailures.forget(session.sessionId());
+				// Its chunks are not the real server's again yet: the grace runs first, and the return happens on a
+				// later tick, after the child has had its second to finish what it was simulating.
+				var backs = handBacks;
+				if (session != null && backs != null) backs.begin(session, server.getTickCount());
 			}
 			sync.disconnect(listener.player);
 		});
@@ -309,6 +325,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			resendUnacknowledgedInputs(server.getTickCount());
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
+			returnDisconnected(server.getTickCount());
+			guardSubServerTps(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 			tickPlayerBorders(server, server.getTickCount());
 		});
@@ -330,6 +348,50 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
 		});
+	}
+
+	/**
+	 * Age every session whose connection ended and, once its grace is over, take back what it still owned. The
+	 * coordinator first stops retrying aborts a dead source can never confirm, the ledger then retires the fences
+	 * those attempts hold, and the reclaim returns the chunks to the real server at a generation newer than the
+	 * session's own, on the frontier the real server already installed.
+	 */
+	private static void returnDisconnected(long tick) {
+		var backs = handBacks;
+		var spine = ownership;
+		if (backs == null || spine == null) return;
+		var ledger = spine.ledger();
+		for (var returned : backs.tick(tick, ledger::ownedChunks)) {
+			var session = returned.session();
+			var coordinator = handovers;
+			if (coordinator != null) coordinator.abandon(session);
+			var retired = ledger.abandonSource(session);
+			var reclaimed = ledger.reclaim(session);
+			backs.end(session);
+			CoWorldLog.debug("[disconnect] hand-back session={} owned={} retired_attempts={} reclaimed={} kept={} tick={}",
+				session.sessionId(), returned.units().size(), retired.size(), reclaimed.reclaimed().size(),
+				reclaimed.kept().size(), tick);
+		}
+	}
+
+	/**
+	 * Measure every owning session's sub-server TPS over its own window and apply the reduction a failed window
+	 * earns. A reduction lowers the radius the session may claim next, so a child that cannot keep up offloads
+	 * less without any transfer: nothing moves here, and the chunks it already owns keep their owner.
+	 */
+	private static void guardSubServerTps(long tick) {
+		var windows = tpsWindows;
+		var lanes = cycleLanes;
+		var live = sessions;
+		if (windows == null || lanes == null || live == null) return;
+		for (var window : windows.tick(tick, System.nanoTime(), lanes.sessions(), lanes::installedTick)) {
+			var session = live.session(window.sessionId());
+			if (session == null) continue;
+			session.applyReduction(window.reduction());
+			CoWorldLog.debug("[tps] window session={} completed_ticks={} elapsed_ms={} reduction={} radius={} failed={}",
+				window.sessionId(), window.completedTicks(), window.elapsedNanos() / 1_000_000L, window.reduction(),
+				session.requestedRadius(), window.failed());
+		}
 	}
 
 	/**
