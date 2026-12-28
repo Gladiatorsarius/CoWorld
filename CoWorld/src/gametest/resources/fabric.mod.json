@@ -20,7 +20,8 @@
 			"gladiatorsarius.coworld.gametest.SnapshotSectionsGameTest",
 			"gladiatorsarius.coworld.gametest.LevelBlockEditGameTest",
 			"gladiatorsarius.coworld.gametest.MixinAppliedGameTest",
-			"gladiatorsarius.coworld.gametest.WorldBootstrapGameTest"
+			"gladiatorsarius.coworld.gametest.WorldBootstrapGameTest",
+			"gladiatorsarius.coworld.gametest.PlayerStateInstallGameTest"
 		],
 		"fabric-client-gametest": [
 			"gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
