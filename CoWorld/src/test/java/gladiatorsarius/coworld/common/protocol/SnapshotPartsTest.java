@@ -313,6 +313,13 @@ class SnapshotPartsTest {
 	}
 
 	@Test
+	void aPartReportsItsOwnPayloadType() {
+		var part = SnapshotParts.split(snapshot(100), SNAPSHOT_ID, 32 * 1024).get(0);
+
+		assertEquals(SnapshotPackets.SnapshotPart.TYPE, part.type());
+	}
+
+	@Test
 	void refusesWhatItCannotSplit() {
 		assertThrows(IllegalArgumentException.class, () -> SnapshotParts.partCount(0, 1024));
 		assertThrows(IllegalArgumentException.class, () -> SnapshotParts.partCount(100, 0));
