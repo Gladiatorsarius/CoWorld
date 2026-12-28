@@ -31,11 +31,22 @@ public final class SnapshotParts {
 	/**
 	 * The largest part this session can pay for in one go: the part bound, or the session's one-second capacity when
 	 * that is smaller. A zero limit is the configured no-throttle mode and pays for any part.
+	 *
+	 * <p>Zero is returned when the session's limit cannot pay for one header and one byte. That is a configuration
+	 * refusal, not a wait: a part is only sent when the bucket can pay for the whole of it, so such a session would
+	 * starve forever without ever failing. The caller refuses it as a configuration error instead.
 	 */
 	public static int partBytes(long sessionLimit) {
-		if (sessionLimit <= 0) return SnapshotPackets.MAX_PART_BYTES;
+		if (sessionLimit < 0) throw new IllegalArgumentException("negative session limit");
+		if (sessionLimit == 0) return SnapshotPackets.MAX_PART_BYTES;
 		long payable = sessionLimit - headerBytes();
-		return (int) Math.max(1L, Math.min(SnapshotPackets.MAX_PART_BYTES, payable));
+		if (payable < 1) return 0;
+		return (int) Math.min(SnapshotPackets.MAX_PART_BYTES, payable);
+	}
+
+	/** Whether a part names the session the receiver is serving, which is the only session it may assemble for. */
+	public static boolean belongsToSession(UUID session, SnapshotPackets.SnapshotPart part) {
+		return session != null && part != null && session.equals(part.sessionId());
 	}
 
 	/** The bytes one part costs the bucket beyond its content: the boundary and the framing around it. */
