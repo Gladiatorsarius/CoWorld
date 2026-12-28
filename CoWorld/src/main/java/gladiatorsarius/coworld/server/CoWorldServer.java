@@ -147,6 +147,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			RedstoneRuleGate.start(server);
 			borders = borderCapture();
 			if (borders != null) BandChangeTrigger.install(borders);
+			var missingRoots = gladiatorsarius.coworld.server.sync.ServerSyncCoordinator.missingRoots(
+				server.getServerDirectory());
+			if (!missingRoots.isEmpty()) {
+				// The manifest is built from these four roots and a missing one fails it closed, so no client is
+				// admitted and nothing is ever offloaded. Name every missing root once, at start.
+				CoWorldLog.warn("[ownership] no client can be admitted reason=missing selected roots {}; offloading stays"
+					+ " off until they exist", missingRoots);
+			}
 			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
 			handBacks = ownership == null ? null : new OwnershipReclaimer(config.disconnectGraceTicks());
 			ownershipSessions = ownership == null ? null : new OwnershipSessions();

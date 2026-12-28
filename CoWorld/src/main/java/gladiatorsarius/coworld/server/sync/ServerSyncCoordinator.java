@@ -609,6 +609,25 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/**
+	 * The selected roots this server directory does not have, by name, in the order the manifest reads them. A server
+	 * that is missing one cannot build a manifest, so no client is admitted and nothing is ever offloaded; the caller
+	 * says which ones, because the alternative is a server that looks ready and silently does nothing.
+	 */
+	public static java.util.List<String> missingRoots(Path serverDirectory) {
+		Path install = java.util.Objects.requireNonNull(serverDirectory, "serverDirectory")
+			.toAbsolutePath().normalize();
+		var missing = new java.util.ArrayList<String>();
+		for (var root : java.util.List.of(
+			java.util.Map.entry(ExecutionRoot.MODS, "mods"),
+			java.util.Map.entry(ExecutionRoot.CONFIG, "config"),
+			java.util.Map.entry(ExecutionRoot.VERSIONS, "versions"),
+			java.util.Map.entry(ExecutionRoot.LIBRARIES, "libraries"))) {
+			if (!Files.isDirectory(install.resolve(root.getValue()))) missing.add(root.getValue());
+		}
+		return java.util.List.copyOf(missing);
+	}
+
+	/**
 	 * The runtime artifact is proven by the jar's own version metadata and dedicated entry point.
 	 * An ambiguous or missing match declines admission instead of guessing.
 	 */

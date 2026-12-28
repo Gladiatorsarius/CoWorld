@@ -10,6 +10,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ServerSyncRootsTest {
 	@TempDir Path serverDirectory;
@@ -29,6 +30,20 @@ class ServerSyncRootsTest {
 	void aRootThatIsNotThereIsRefused() {
 		assertThrows(SyncFailure.class,
 			() -> ServerSyncCoordinator.executionRoot(serverDirectory, ExecutionRoot.VERSIONS));
+	}
+
+	@Test
+	void everyMissingRootIsNamed() throws Exception {
+		Files.createDirectory(serverDirectory.resolve("mods"));
+
+		assertEquals(java.util.List.of("config", "versions", "libraries"),
+			ServerSyncCoordinator.missingRoots(serverDirectory),
+			"a server is told every root it does not have, not just the first one it needed");
+
+		Files.createDirectory(serverDirectory.resolve("config"));
+		Files.createDirectory(serverDirectory.resolve("versions"));
+		Files.createDirectory(serverDirectory.resolve("libraries"));
+		assertTrue(ServerSyncCoordinator.missingRoots(serverDirectory).isEmpty());
 	}
 
 	@Test
