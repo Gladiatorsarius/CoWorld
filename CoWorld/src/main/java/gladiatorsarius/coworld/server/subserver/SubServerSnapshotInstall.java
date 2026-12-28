@@ -13,22 +13,28 @@ import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Installs one snapshot the real server sent into this child's copy of a chunk it owns.
  *
- * <p>The order is refusal first: the child must own the unit at exactly the generation the snapshot names, the level
- * must not be handling a tick, and the chunk must be a plain {@code LevelChunk}. Only then is any state touched.
+ * <p>The order is refusal first: the child must be authorized for the unit at exactly the generation the snapshot
+ * names, the level must not be handling a tick, and the chunk must be a plain {@code LevelChunk}. Only then is any
+ * state touched.
  *
  * <p>The install primitive accepts one differing block slot, so the destination finds that slot itself: the child
  * captures its own chunk, compares it with the incoming bytes, and asks {@link SnapshotSlotDiff} - which uses the
@@ -39,13 +45,19 @@ import java.util.Set;
  * {@code RngCapture.PartitionState} and which reads back as one. Adopting the source's stream is what a destination
  * continuing the source's simulation does; inventing one would change the simulation.
  *
+ * <p>Two clocks meet here. The snapshot's boundary is the real server's completed tick, and it is what the catch-up
+ * session records, because deltas are sequenced against that clock. The install itself, and the anchor it reports,
+ * run on this child's own completed tick: the native capture and restore read the level at the tick it just finished,
+ * so the chunk's continuation starts on this level's clock, one tick per completed child tick. The canonical bytes do
+ * not contain either clock, so the two never have to agree for the state to be the same state.
+ *
  * <p>Server thread only, at a paused tail, like the primitive it calls.
  */
 public final class SubServerSnapshotInstall {
 	/** What one install attempt did. Only {@link #INSTALLED} means any state changed. */
 	public enum Outcome {
 		INSTALLED,
-		/** The child does not own this unit at the generation the snapshot names. */
+		/** The child is not authorized for this unit at the generation the snapshot names. */
 		REFUSED_NOT_OWNED,
 		/** The level is handling a tick, so there is no paused tail to install at. */
 		REFUSED_NOT_PAUSED,
@@ -61,10 +73,15 @@ public final class SubServerSnapshotInstall {
 		FAILED
 	}
 
-	/** The boundary this child's copy of the chunk now continues from. */
-	public record Anchor(ChunkPos position, long completedTick, long version, long generation) {
+	/**
+	 * The boundary this child's copy of the chunk now continues from, on the source's logical timeline: the snapshot's
+	 * completed tick, version and owner generation. The child level's own tick the install ran at is not part of it;
+	 * the difference between the two clocks is the chunk's offset, and both advance one per completed child tick.
+	 */
+	public record Anchor(ChunkPos position, long completedTick, long version, long generation, BlockPos selected) {
 		public Anchor {
 			Objects.requireNonNull(position, "position");
+			Objects.requireNonNull(selected, "selected");
 		}
 	}
 
@@ -79,6 +96,37 @@ public final class SubServerSnapshotInstall {
 		}
 	}
 
+	/**
+	 * What authorizes an install into one chunk at one generation.
+	 *
+	 * <p>Two things authorize preparation, and they are different questions. After a commit the child owns the unit,
+	 * so its own ownership at the snapshot's generation is the authority. Before a commit it owns nothing there, and
+	 * the offer it is preparing is the authority: an offer names the attempt, the unit, the destination session and
+	 * the source generation of every chunk in it, so it authorizes exactly that unit at exactly that generation.
+	 */
+	@FunctionalInterface
+	public interface Authority {
+		boolean authorizes(Identifier dimension, ChunkPos chunk, long generation);
+	}
+
+	/** Authority from this child's own committed ownership only. */
+	public static Authority ownership(SubServerOwnership ownership) {
+		Objects.requireNonNull(ownership, "ownership");
+		return (dimension, chunk, generation) ->
+			ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE) == generation;
+	}
+
+	/** Authority from a commit, or from the offer this child is preparing a unit under before its commit. */
+	public static Authority ownedOrOffered(SubServerOwnership ownership, SubServerOffers offers) {
+		Objects.requireNonNull(ownership, "ownership");
+		Objects.requireNonNull(offers, "offers");
+		return (dimension, chunk, generation) -> {
+			if (ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE) == generation) return true;
+			var session = ownership.session();
+			return session.isPresent() && offers.authorizedAttempt(session.get(), chunk, generation).isPresent();
+		};
+	}
+
 	private SubServerSnapshotInstall() {
 	}
 
@@ -86,21 +134,21 @@ public final class SubServerSnapshotInstall {
 	 * Installs the snapshot into this child's chunk at a paused tail.
 	 *
 	 * @param entities the chunk's own entities, which the capture compares as part of the chunk
+	 * @param randoms the child's random partitions, which take the installed baseline's own stream on success
 	 */
-	public static Result install(ServerLevel level, SubServerOwnership ownership, SnapshotPackets.Snapshot snapshot,
+	public static Result install(ServerLevel level, Authority authority, SnapshotPackets.Snapshot snapshot,
 								 ChunkCatchUpSession session, CanonicalReader.Limits limits,
-								 List<? extends Entity> entities) {
-		if (level == null || ownership == null || snapshot == null || session == null || limits == null
-				|| entities == null) {
+								 List<? extends Entity> entities, SubServerChunkRandoms randoms) {
+		if (level == null || authority == null || snapshot == null || session == null || limits == null
+				|| entities == null || randoms == null) {
 			return new Result(Outcome.REFUSED_MALFORMED, null);
 		}
 		var position = new ChunkPos(snapshot.x(), snapshot.z());
-		var unit = new TransferUnit(snapshot.dimension(), Set.of(position));
-		if (ownership.generation(unit).orElse(Long.MIN_VALUE) != snapshot.generation()) {
-			return refuse(Outcome.REFUSED_NOT_OWNED, snapshot, "not owned at this generation");
-		}
 		if (!level.dimension().identifier().equals(snapshot.dimension())) {
 			return refuse(Outcome.REFUSED_MALFORMED, snapshot, "another dimension");
+		}
+		if (!authority.authorizes(snapshot.dimension(), position, snapshot.generation())) {
+			return refuse(Outcome.REFUSED_NOT_OWNED, snapshot, "not authorized at this generation");
 		}
 		if (level.isHandlingTick()) {
 			return refuse(Outcome.REFUSED_NOT_PAUSED, snapshot, "the level is handling a tick");
@@ -113,16 +161,18 @@ public final class SubServerSnapshotInstall {
 			return refuse(Outcome.REFUSED_MALFORMED, snapshot, "the session is not awaiting a snapshot");
 		}
 		try {
+			// The catch-up boundary is the real server's clock; the capture, the restore and the anchor run on this
+			// level's own completed tick.
 			var boundary = new ChunkCatchUp.Boundary(snapshot.completedTick(), snapshot.version());
 			var scope = new ChunkCatchUp.Scope(session.attempt(), snapshot.dimension(), position, snapshot.generation());
+			long captureTick = level.getGameTime();
 			byte[] wanted = snapshot.canonical();
 			var wantedRoot = SnapshotAdapter.decodeRoot(wanted, limits, snapshot.dimension(), position);
 			var partition = RngCapture.PartitionState.read(wantedRoot.getCompound("random")
 				.orElseThrow(() -> new IllegalArgumentException("the snapshot carries no random root")));
 			var partitions = new RngCapture.Partitions();
 			partitions.install(position, partition);
-			var before = ChunkSnapshotCapture.captureAtTickTail(level, chunk, snapshot.completedTick(), entities,
-				partitions);
+			var before = ChunkSnapshotCapture.captureAtTickTail(level, chunk, captureTick, entities, partitions);
 			BlockPos slot;
 			if (Arrays.equals(before, wanted)) {
 				slot = new BlockPos(position.getMinBlockX(), level.getMinY(), position.getMinBlockZ());
@@ -141,9 +191,15 @@ public final class SubServerSnapshotInstall {
 			var expected = new ResidentChunkSnapshotInstall.ExpectedBaseline(session.attempt(), scope, boundary, slot,
 				chunk.getBlockState(slot));
 			ResidentChunkSnapshotInstall.installFirstAtPausedTickTail(level, chunk, session, expected,
-				snapshot.generation(), boundary, wanted, limits, entities, partitions);
+				snapshot.generation(), boundary, captureTick, wanted, limits, entities, partitions);
+			// The baseline's streams are the ones this chunk now draws from; a partition from the state it replaced
+			// belongs to that state and is handed back rather than kept beside it.
+			if (randoms.holds(position)) {
+				randoms.release(position);
+			}
+			randoms.adopt(position, partition);
 			return new Result(Outcome.INSTALLED,
-				new Anchor(position, snapshot.completedTick(), snapshot.version(), snapshot.generation()));
+				new Anchor(position, snapshot.completedTick(), snapshot.version(), snapshot.generation(), slot));
 		} catch (ResidentChunkBlockRestore.UnsupportedBlockPairException unsupported) {
 			return refuse(Outcome.REFUSED_UNSUPPORTED_PAIR, snapshot,
 				"the one-slot restore does not handle this block pair");
@@ -157,5 +213,146 @@ public final class SubServerSnapshotInstall {
 	private static Result refuse(Outcome outcome, SnapshotPackets.Snapshot snapshot, String reason) {
 		CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}", snapshot.x() + "," + snapshot.z(), reason);
 		return new Result(outcome, null);
+	}
+
+	/**
+	 * The child's snapshot intake: frames arrive on the link's reader thread, and every install happens at the paused
+	 * tail of the child's own tick.
+	 *
+	 * <p>Two decisions are made here, and both are refusals before anything is touched. A snapshot is this child's
+	 * only when it names the session the real server accepted for this connection, so a frame for another session is
+	 * dropped rather than installed. A snapshot is installed only when {@link Authority} allows that chunk at the
+	 * generation it names, so an unowned, unoffered or wrong-generation snapshot never reaches the primitive.
+	 *
+	 * <p>What a successful install leaves behind is the bookkeeping the producing side reads: the chunk's boundary in
+	 * {@link SubServerChunkVersions}, which is the completed tick and version its next cycle steps from. The random
+	 * partition the baseline carries is adopted by the install itself, which is where that baseline's own root is
+	 * read. Nothing here ticks a chunk, publishes a result or decides that a chunk is caught up; the caller owns the
+	 * tail, and the install primitive owns the paused write.
+	 */
+	public static final class Intake {
+		/** One chunk this intake installed, with the anchor the caller needs to start producing from it. */
+		public record Installed(SnapshotPackets.Snapshot snapshot, Anchor anchor) {
+			public Installed {
+				Objects.requireNonNull(snapshot, "snapshot");
+				Objects.requireNonNull(anchor, "anchor");
+			}
+		}
+
+		/** Installs one authorized snapshot at this paused tail. The implementation owns the level and its entities. */
+		@FunctionalInterface
+		public interface Installer {
+			Result install(SnapshotPackets.Snapshot snapshot, ChunkCatchUpSession session);
+		}
+
+		private final SubServerOwnership ownership;
+		private final Authority authority;
+		private final SubServerChunkVersions versions;
+		private final int capacity;
+		private final ArrayDeque<SnapshotPackets.Snapshot> waiting = new ArrayDeque<>();
+
+		public Intake(SubServerOwnership ownership, SubServerOffers offers, SubServerChunkVersions versions,
+				int capacity) {
+			this.ownership = Objects.requireNonNull(ownership, "ownership");
+			this.authority = ownedOrOffered(ownership, offers);
+			this.versions = Objects.requireNonNull(versions, "versions");
+			if (capacity < 1) throw new IllegalArgumentException("an intake needs room for one snapshot");
+			this.capacity = capacity;
+		}
+
+		/**
+		 * One snapshot from the link's reader thread. A snapshot for another session, a repeat of one still waiting or
+		 * already installed, and one that arrives when the queue is full are refused: a refused snapshot costs a
+		 * fresh attempt, while a queue that grows without a bound would cost the child its memory.
+		 */
+		public synchronized boolean accept(SnapshotPackets.Snapshot snapshot) {
+			if (snapshot == null) return false;
+			var session = ownership.session();
+			if (session.isEmpty() || !session.get().equals(snapshot.sessionId())) {
+				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+					snapshot.x() + "," + snapshot.z(), "another session");
+				return false;
+			}
+			for (var queued : waiting) {
+				if (sameBoundary(queued, snapshot)) return false;
+			}
+			if (installed(snapshot)) return false;
+			if (waiting.size() >= capacity) {
+				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+					snapshot.x() + "," + snapshot.z(), "the intake is full");
+				return false;
+			}
+			waiting.addLast(snapshot);
+			return true;
+		}
+
+		/** How many snapshots are waiting for the next tail. */
+		public synchronized int waiting() {
+			return waiting.size();
+		}
+
+		/**
+		 * Every waiting snapshot, in arrival order, installed at this paused tail on the server thread. A refused
+		 * install changes nothing and does not stop the snapshots behind it, because each one is its own attempt.
+		 */
+		public List<Installed> drainAtTickTail(Installer installer) {
+			Objects.requireNonNull(installer, "installer");
+			var taken = new ArrayList<SnapshotPackets.Snapshot>();
+			synchronized (this) {
+				taken.addAll(waiting);
+				waiting.clear();
+			}
+			var installed = new ArrayList<Installed>(taken.size());
+			for (var snapshot : taken) {
+				var one = installOne(snapshot, installer);
+				if (one != null) installed.add(one);
+			}
+			return installed;
+		}
+
+		private Installed installOne(SnapshotPackets.Snapshot snapshot, Installer installer) {
+			var session = ownership.session();
+			if (session.isEmpty() || !session.get().equals(snapshot.sessionId())) {
+				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+					snapshot.x() + "," + snapshot.z(), "another session");
+				return null;
+			}
+			var position = new ChunkPos(snapshot.x(), snapshot.z());
+			if (!authority.authorizes(snapshot.dimension(), position, snapshot.generation())) {
+				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+					snapshot.x() + "," + snapshot.z(), "not authorized at this generation");
+				return null;
+			}
+			var catchUp = new ChunkCatchUpSession(UUID.randomUUID());
+			Result result = installer.install(snapshot, catchUp);
+			if (result == null || !result.installed()) {
+				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+					snapshot.x() + "," + snapshot.z(), result == null ? "no answer" : result.outcome());
+				return null;
+			}
+			var anchor = result.anchor();
+			versions.anchor(position, anchor.completedTick(), anchor.version());
+			CoWorldLog.debug("[subserver] snapshot installed chunk={} tick={} version={} generation={}",
+				snapshot.x() + "," + snapshot.z(), anchor.completedTick(), anchor.version(), anchor.generation());
+			return new Installed(snapshot, anchor);
+		}
+
+		/** A snapshot this child already installed: same chunk, generation, boundary and version. */
+		private boolean installed(SnapshotPackets.Snapshot snapshot) {
+			var position = new ChunkPos(snapshot.x(), snapshot.z());
+			var boundary = versions.boundary(position);
+			return boundary.isPresent() && boundary.get().completedTick() == snapshot.completedTick()
+				&& boundary.get().version() == snapshot.version()
+				&& ownership.generationOf(snapshot.dimension(), position).orElse(Long.MIN_VALUE)
+					== snapshot.generation();
+		}
+
+		private static boolean sameBoundary(SnapshotPackets.Snapshot first, SnapshotPackets.Snapshot second) {
+			return first.x() == second.x() && first.z() == second.z()
+				&& first.dimension().equals(second.dimension())
+				&& first.completedTick() == second.completedTick()
+				&& first.version() == second.version()
+				&& first.generation() == second.generation();
+		}
 	}
 }

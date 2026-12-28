@@ -2,6 +2,8 @@ package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -103,6 +105,21 @@ public final class SubServerOwnership {
 	public OptionalLong generation(TransferUnit unit) {
 		Long generation = owned.get(unit);
 		return generation == null ? OptionalLong.empty() : OptionalLong.of(generation);
+	}
+
+	/**
+	 * The generation of the owned unit that contains this chunk, or empty when this child owns nothing there. A unit
+	 * carries a set of chunks, so the question one chunk asks is which owned unit holds it rather than whether a unit
+	 * of exactly that one chunk is owned.
+	 */
+	public OptionalLong generationOf(Identifier dimension, ChunkPos chunk) {
+		if (dimension == null || chunk == null) return OptionalLong.empty();
+		for (var entry : owned.entrySet()) {
+			if (entry.getKey().dimension().equals(dimension) && entry.getKey().chunks().contains(chunk)) {
+				return OptionalLong.of(entry.getValue());
+			}
+		}
+		return OptionalLong.empty();
 	}
 
 	/** Every unit this child currently owns. */

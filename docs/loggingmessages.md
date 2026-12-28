@@ -127,7 +127,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `inbound frame bytes={}` | One frame arrived on the client's link to the child. |
 | `CoWorldServer` | `[subserver]` | `role started radius_cap={}` | The child took the sub-server role with this ownership radius cap. |
 | `CoWorldServer` | `[subserver]` | `link listening port={}` | The loopback link socket is bound and announced. |
-| `CoWorldServer` | `[subserver]` | `snapshot received chunk={} version={} bytes={}` | One chunk snapshot arrived for this child: its coordinates, the version the boundary carries and the canonical byte count. Nothing installs it yet. |
+| `CoWorldServer` | `[subserver]` | `snapshot received chunk={} version={} bytes={}` | One chunk snapshot arrived for this child: its coordinates, the version the boundary carries and the canonical byte count. It waits for the next paused tail. |
 | `CoWorldServer` | `[subserver]` | `snapshot dropped reason={}` | A snapshot frame did not decode; it is dropped and the child keeps running. |
 | `CoWorldClient` | `[subserver]` | `no child to send a snapshot to` | A snapshot arrived from the real server while this client runs no child; it is dropped rather than queued. |
 | `CoWorldClient` | `[subserver]` | `snapshot to the child failed reason={}` | The loopback link refused a snapshot frame; the child will ask for it again with a fresh attempt. |
@@ -136,6 +136,10 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `stop attempt={} unit={}` | The real server asked this child to stop this unit for an attempt; the unit is remembered for its commit and nothing is loaded yet. |
 | `CoWorldServer` | `[subserver]` | `commit attempt={} generation={} owned={}` | The real server committed an attempt this child was stopped for; the unit is owned at that generation and its chunks are retained, or handed back if the commit names the real server. |
 | `CoWorldServer` | `[subserver]` | `abort attempt={}` | The attempt ended without a commit; the child owns nothing from it. |
+| `CoWorldServer` | `[subserver]` | `offer attempt={} held={}` | The real server offered this child a unit to prepare before its commit; held is false when the offer names another session or the attempt is already known or retired. |
+| `CoWorldServer` | `[subserver]` | `snapshot refused chunk={} reason={}` | A relayed snapshot was not installed and why: another session, the intake is full, not authorized at this generation, or the install's own outcome. |
+| `CoWorldServer` | `[subserver]` | `snapshot installed chunk={} tick={} version={} generation={}` | A relayed snapshot was installed into this child's chunk; tick is the child level's own completed tick the chunk continues from. |
+| `CoWorldServer` | `[subserver]` | `snapshot ready chunk={} version={}` | A snapshot installed at this tail is ready for the producing side to track. |
 | `CoWorldServer` | `[subserver]` | `handover step ignored kind={}` | A handover message this child has no use for arrived; it changed nothing. |
 
 ## Warnings and errors (always shown)

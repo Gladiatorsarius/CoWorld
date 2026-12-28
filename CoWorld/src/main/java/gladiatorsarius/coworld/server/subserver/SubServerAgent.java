@@ -10,15 +10,18 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.InputRelay;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
+import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.common.protocol.SubServerLink.LinkException;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
@@ -31,9 +34,12 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.entity.EntityTypeTest;
 
 /**
  * The sub-server role inside the child process ({@code docs/client-server-bootstrap.md}). The same
@@ -49,6 +55,11 @@ public final class SubServerAgent {
 	private static final long LINK_ACCEPT_TIMEOUT_MILLIS = 120_000;
 	private static final long HANDSHAKE_TIMEOUT_MILLIS = 10_000;
 	private static final long HALT_WATCHDOG_MILLIS = 30_000;
+	/** The bounds a relayed snapshot is decoded under: one packet's snapshot, its nesting and its value count. */
+	private static final CanonicalReader.Limits SNAPSHOT_LIMITS =
+		new CanonicalReader.Limits(SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
+	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
+	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
 
 	/** The one agent of this process, for callers that report a failure from elsewhere. */
 	private static volatile SubServerAgent instance;
@@ -74,6 +85,17 @@ public final class SubServerAgent {
 	/** Outside inputs for the chunks this child owns: a delivery frame in, the applied watermark back. */
 	private final SubServerInputChannel inputs = new SubServerInputChannel(
 		new OwnedChunkLanes(ownership, new LevelBlockEdit(this::levelFor)));
+	/** The offers this child is preparing a unit under, which authorize an install before the commit. */
+	private final SubServerOffers offers = new SubServerOffers();
+	/** The boundary every chunk this child installed continues from. */
+	private final SubServerChunkVersions versions = new SubServerChunkVersions();
+	/** The random partitions those baselines carry, one per installed chunk. */
+	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
+	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
+	private final SubServerSnapshotInstall.Intake snapshots =
+		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
+	private final SubServerSnapshotInstall.Authority installAuthority =
+		SubServerSnapshotInstall.ownedOrOffered(ownership, offers);
 	private volatile MinecraftServer server;
 	private volatile Socket link;
 	private volatile OutputStream linkOut;
@@ -143,6 +165,7 @@ public final class SubServerAgent {
 		acceptLink(listener, token);
 		rejectPlayers();
 		applyOwnedChunks();
+		applySnapshots();
 		applyInputs();
 		lifeline(System.in, () -> halt("parent closed stdin"));
 	}
@@ -293,17 +316,24 @@ public final class SubServerAgent {
 			return;
 		}
 		switch (payload) {
+			case HandoverPackets.Offer offer -> {
+				boolean held = offers.offer(offer, ownership.session().orElse(null));
+				CoWorldLog.debug("[subserver] offer attempt={} held={}", offer.attemptId(), held);
+			}
 			case HandoverPackets.Stop stop -> {
 				ownership.stopped(stop.attemptId(), stop.unit());
+				offers.retire(stop.attemptId());
 				CoWorldLog.debug("[subserver] stop attempt={} unit={}", stop.attemptId(), stop.unit());
 			}
 			case HandoverPackets.Commit commit -> {
 				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
+				offers.retire(commit.attemptId());
 				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
 					commit.attemptId(), commit.generation(), ownership.units().size());
 			}
 			case HandoverPackets.Abort abort -> {
 				ownership.aborted(abort.attemptId());
+				offers.retire(abort.attemptId());
 				CoWorldLog.debug("[subserver] abort attempt={}", abort.attemptId());
 			}
 			default -> CoWorldLog.debug("[subserver] handover step ignored kind={}", payload.type().id());
@@ -311,9 +341,9 @@ public final class SubServerAgent {
 	}
 
 	/**
-	 * One chunk snapshot the client relayed. Nothing installs it yet: the install needs a paused chunk at a completed
-	 * tail and the attempt's own boundary, which the packet after this one brings. Recording the arrival is enough
-	 * here, and an undecodable one is dropped with a line.
+	 * One chunk snapshot the client relayed. It waits for this child's next paused tail, because the install reads and
+	 * writes a level that must not be handling a tick; an undecodable frame is dropped with a line, because the child
+	 * cannot tell a damaged frame from one it does not know yet.
 	 */
 	private void receiveSnapshot(byte[] frame) {
 		SnapshotPackets.Snapshot snapshot;
@@ -325,6 +355,40 @@ public final class SubServerAgent {
 		}
 		CoWorldLog.debug("[subserver] snapshot received chunk={} version={} bytes={}",
 			snapshot.x() + "," + snapshot.z(), snapshot.version(), snapshot.canonical().length);
+		snapshots.accept(snapshot);
+	}
+
+	/**
+	 * Installs the snapshots that arrived since the last tail, at the paused end of this tick. The authority is this
+	 * child's own commit, or the offer it is preparing the unit under before that commit.
+	 */
+	private void applySnapshots() {
+		ServerTickEvents.END_SERVER_TICK.register(current -> {
+			server = current;
+			if (snapshots.waiting() == 0) {
+				return;
+			}
+			for (var installed : snapshots.drainAtTickTail(this::installSnapshot)) {
+				CoWorldLog.debug("[subserver] snapshot ready chunk={} version={}",
+					installed.anchor().position().x() + "," + installed.anchor().position().z(),
+					installed.anchor().version());
+			}
+		});
+	}
+
+	/** One install at the tail: this child's level for the snapshot's dimension, with that chunk's own entities. */
+	private SubServerSnapshotInstall.Result installSnapshot(SnapshotPackets.Snapshot snapshot,
+			ChunkCatchUpSession session) {
+		ServerLevel level = levelFor(snapshot.dimension());
+		if (level == null) {
+			return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.REFUSED_MALFORMED, null);
+		}
+		LevelChunk chunk = level.getChunk(snapshot.x(), snapshot.z());
+		var position = chunk.getPos();
+		List<? extends Entity> entities = level.getEntities(EntityTypeTest.forClass(Entity.class),
+			entity -> entity.chunkPosition().equals(position));
+		return SubServerSnapshotInstall.install(level, installAuthority, snapshot, session, SNAPSHOT_LIMITS,
+			entities, randoms);
 	}
 
 	/** The units this child currently owns, as the real server committed them. */

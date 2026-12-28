@@ -26,6 +26,14 @@ class SubServerOffersTest {
 	private static final long ATTEMPT = 5L;
 	private static final long SOURCE_GENERATION = 3L;
 
+	private static HandoverPackets.Offer offer(long attempt, UUID destination, long sourceGeneration,
+			ChunkPos... chunks) {
+		var generations = new java.util.HashMap<ChunkPos, Long>();
+		for (ChunkPos chunk : chunks) generations.put(chunk, sourceGeneration);
+		return new HandoverPackets.Offer(attempt, new TransferUnit(DIMENSION, Set.of(chunks)),
+			new HandoverPackets.OwnerRef(OTHER_SESSION), new HandoverPackets.OwnerRef(destination), generations);
+	}
+
 	private static HandoverPackets.Offer offer(UUID destination, long sourceGeneration, ChunkPos... chunks) {
 		var source = new HandoverPackets.OwnerRef(OTHER_SESSION);
 		var target = new HandoverPackets.OwnerRef(destination);
@@ -146,4 +154,52 @@ class SubServerOffersTest {
 		var offers = new SubServerOffers();
 		assertThrows(NullPointerException.class, () -> offers.offer(null, SESSION));
 	}
+
+	@Test
+	void theAttemptOfAnOfferedChunkAtItsGenerationIsFound() {
+		var offers = new SubServerOffers();
+		offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), SESSION);
+
+		assertEquals(ATTEMPT, offers.authorizedAttempt(SESSION, CHUNK, SOURCE_GENERATION).orElseThrow());
+	}
+
+	@Test
+	void anAttemptIsNotFoundForAnotherSessionChunkOrGeneration() {
+		var offers = new SubServerOffers();
+		offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), SESSION);
+
+		assertTrue(offers.authorizedAttempt(OTHER_SESSION, CHUNK, SOURCE_GENERATION).isEmpty());
+		assertTrue(offers.authorizedAttempt(SESSION, OTHER, SOURCE_GENERATION).isEmpty());
+		assertTrue(offers.authorizedAttempt(SESSION, CHUNK, SOURCE_GENERATION + 1).isEmpty());
+		assertTrue(offers.authorizedAttempt(null, CHUNK, SOURCE_GENERATION).isEmpty());
+		assertTrue(offers.authorizedAttempt(SESSION, null, SOURCE_GENERATION).isEmpty());
+	}
+
+	@Test
+	void aRetiredOfferFindsNoAttempt() {
+		var offers = new SubServerOffers();
+		offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), SESSION);
+		offers.retire(ATTEMPT);
+
+		assertTrue(offers.authorizedAttempt(SESSION, CHUNK, SOURCE_GENERATION).isEmpty());
+	}
+
+	@Test
+	void twoOffersForTheSameChunkAtOneGenerationMakeNoAttemptCertain() {
+		var offers = new SubServerOffers();
+		offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), SESSION);
+		offers.offer(offer(ATTEMPT + 1, SESSION, SOURCE_GENERATION, CHUNK), SESSION);
+
+		assertTrue(offers.authorizedAttempt(SESSION, CHUNK, SOURCE_GENERATION).isEmpty());
+	}
+
+	@Test
+	void anOfferForAnotherChunkDoesNotMakeTheAttemptAmbiguous() {
+		var offers = new SubServerOffers();
+		offers.offer(offer(SESSION, SOURCE_GENERATION, OTHER), SESSION);
+		offers.offer(offer(ATTEMPT + 1, SESSION, SOURCE_GENERATION, CHUNK), SESSION);
+
+		assertEquals(ATTEMPT + 1, offers.authorizedAttempt(SESSION, CHUNK, SOURCE_GENERATION).orElseThrow());
+	}
+
 }
