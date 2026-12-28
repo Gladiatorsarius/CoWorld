@@ -99,6 +99,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[rejoin]` | `child hash refused chunk={},{} reason=held` | A child was asked about a chunk it cannot take on because it already holds as many as it may. |
 | `CoWorldServer` | `[rejoin]` | `child hash gave up chunk={},{} reason=unprobed` | A child never learned whether the chunk exists, so the chunk is left out of the answer rather than loaded on a guess. |
 | `CoWorldServer` | `[rejoin]` | `child hash released chunk={},{} reason=timeout` | A held chunk was not produced within the hold window and its hold ended, so the chunk is left out of the answer. |
+| `CoWorldClient` | `[rejoin]` | `asked child for cached chunks messages={} radius={}` | The client asked its own child which cached chunks it can still produce, and how wide the area was. |
+| `CoWorldClient` | `[rejoin]` | `child answered cached chunks dimension={} chunks={}` | The child answered for one dimension: how many chunks it can still produce for this client. |
 | `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
 | `CoWorldServer` | `[handover]` | `stop attempt={} tick={}` | Readiness was accepted, eligibility rechecked and the stop sent to the source. |
 | `CoWorldServer` | `[handover]` | `final marker attempt={} tick={}` | The source's exact stop was accepted and relayed to the destination. |
