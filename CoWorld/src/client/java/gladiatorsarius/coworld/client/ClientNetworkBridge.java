@@ -485,7 +485,7 @@ public final class ClientNetworkBridge {
 			digests.clear();
 
 			hashQuestions.clear();
-			accepted = null;>>>>>>> origin/feat/handover-member-install
+			accepted = null;
 		});
 	}
 }

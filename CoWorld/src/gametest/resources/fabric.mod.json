@@ -24,7 +24,7 @@
 			"gladiatorsarius.coworld.gametest.WorldBootstrapGameTest",
 			"gladiatorsarius.coworld.gametest.PlayerStateInstallGameTest"
 			"gladiatorsarius.coworld.gametest.HeldChunkCaptureGameTest",
-			"gladiatorsarius.coworld.gametest.HandBackInstallGameTest">>>>>>> origin/feat/handover-member-install
+			"gladiatorsarius.coworld.gametest.HandBackInstallGameTest"
 		],
 		"fabric-client-gametest": [
 			"gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
