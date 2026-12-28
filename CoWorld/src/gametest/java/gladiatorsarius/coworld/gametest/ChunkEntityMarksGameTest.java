@@ -40,6 +40,8 @@ public final class ChunkEntityMarksGameTest {
 				new ChunkPos(there.getX() >> 4, there.getZ() >> 4));
 			marks.watch(moved);
 			helper.runAfterDelay(2, () -> {
+				gladiatorsarius.coworld.client.log.CoWorldLog.info("[marks] probe entity pos={} originMarked={} movedMarked={} movedKey={}",
+					pig.blockPosition(), marks.marked(origin), marks.marked(moved), moved);
 				helper.assertTrue(marks.takeChanged(moved), "an entity moving between chunks marked nothing");
 
 				pig.discard();
