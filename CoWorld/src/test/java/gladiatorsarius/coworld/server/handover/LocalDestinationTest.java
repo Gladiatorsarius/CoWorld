@@ -170,6 +170,33 @@ class LocalDestinationTest {
 	}
 
 	@Test
+	void theInstallationIsAttestedOnceTheFinalStateIsHeldAndTheMembersMatchIt() {
+		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
+		destination.memberInstalled(7, WEST, new HandoverPackets.Frontier(40, 20));
+		destination.memberInstalled(7, EAST, new HandoverPackets.Frontier(40, 20));
+		// The final state's boundary is the one the members were installed at.
+		var finalState = new HandoverPackets.FinalState(Map.of(WEST, 45L, EAST, 45L), boundary(40, 20), new UUID(0, 9));
+		destination.accept(new HandoverPackets.FinalMarker(7, finalState));
+
+		assertTrue(destination.attestFinalWhereInstalled(7));
+
+		assertEquals(2, sent.size());
+		assertEquals(finalState, ((HandoverPackets.Installed) sent.get(1)).state());
+	}
+
+	@Test
+	void aMemberInstalledBehindTheFinalStateIsNotCountedYet() {
+		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
+		destination.memberInstalled(7, WEST, new HandoverPackets.Frontier(40, 20));
+		destination.memberInstalled(7, EAST, new HandoverPackets.Frontier(40, 20));
+		var finalState = finalState(45);
+		destination.accept(new HandoverPackets.FinalMarker(7, finalState));
+
+		assertFalse(destination.attestFinalWhereInstalled(7), "the members are behind the final state");
+		assertEquals(1, sent.size(), "readiness only");
+	}
+
+	@Test
 	void aMemberOutsideTheUnitIsIgnored() {
 		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
 

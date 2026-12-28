@@ -184,6 +184,28 @@ public final class LocalDestination {
 			attempt.ready(), attempt.installed(), attempt.finalInstalled(), written));
 	}
 
+	/**
+	 * Once the final state is held, count every member already installed at that state's frontier as final-installed,
+	 * and attest the installation when every member is. A member installed at an older boundary than the final state
+	 * names is not counted: it has to be written again from the state the source sends after its marker.
+	 *
+	 * @return whether this call attested the installation
+	 */
+	public boolean attestFinalWhereInstalled(long attemptId) {
+		var attempt = held.get(attemptId);
+		if (attempt == null || attempt.finalState() == null) return false;
+		var finalChunks = attempt.finalState().boundary().chunks();
+		boolean attested = false;
+		for (var entry : attempt.installed().entrySet()) {
+			var finalFrontier = finalChunks.get(entry.getKey());
+			if (finalFrontier == null) continue;
+			if (entry.getValue().completedTick() < finalFrontier.completedTick()
+				|| entry.getValue().version() < finalFrontier.version()) continue;
+			attested |= finalMemberInstalled(attemptId, entry.getKey());
+		}
+		return attested;
+	}
+
 	/** Whether this destination holds the attempt at all. */
 	public boolean holding(long attemptId) {
 		return held.containsKey(attemptId);

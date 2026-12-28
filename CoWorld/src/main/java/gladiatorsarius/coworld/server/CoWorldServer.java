@@ -536,6 +536,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 						attemptId, member.x(), member.z(), result.outcome(), result.reason());
 				}
 			}
+			// Once the source's final marker is held, the members installed at that state's frontier finish the
+			// attempt: the destination attests the installation and the coordinator commits.
+			destination.attestFinalWhereInstalled(attemptId);
 		}
 	}
 
