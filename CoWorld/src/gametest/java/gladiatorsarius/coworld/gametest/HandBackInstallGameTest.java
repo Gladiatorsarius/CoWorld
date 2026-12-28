@@ -56,6 +56,8 @@ public final class HandBackInstallGameTest {
 		var origin = helper.absolutePos(new BlockPos(0, 2, 0));
 		var chunkPos = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
 		var dimension = level.dimension().identifier();
+		// The installed state, read at the verdict tail rather than ticks later.
+		var atVerdict = new AtomicReference<BlockState>();
 		var chunk = new ChunkHashComparer.ChunkKey(dimension, chunkPos);
 		var target = new BlockPos(chunkPos.getMinBlockX() + 2, origin.getY(), chunkPos.getMinBlockZ() + 2);
 		var captured = new AtomicReference<HandBackSnapshotAssembly.Assembled>();
@@ -95,6 +97,10 @@ public final class HandBackInstallGameTest {
 					result.set(HandBackMemberInstall.verify(level, state, LIMITS,
 						new ServerChunkEntities().entities(level, chunkPos)));
 				}
+				// What the install produced, read at the tail that produced the verdict: the level keeps
+				// ticking after it, so a later read says what the world did next, not what was installed.
+				var verdict = result.get();
+				if (verdict != null && verdict.installed()) atVerdict.set(level.getBlockState(target));
 			} catch (Throwable thrown) {
 				problem.set(thrown.getClass().getName() + ": " + thrown.getMessage());
 			}
@@ -107,8 +113,11 @@ public final class HandBackInstallGameTest {
 			helper.assertTrue(outcome != null, "the install never ran");
 			helper.assertTrue(outcome.installed(), "the member did not install: " + outcome.outcome() + " "
 				+ outcome.reason());
-			helper.assertTrue(level.getBlockState(target) == before.get(),
-				"the chunk does not hold the installed state at the changed block");
+			// Checked at the verdict tail, where the install was true. A read here would be a read of a chunk the
+			// level has kept ticking, which is what made this assertion flaky.
+			helper.assertTrue(atVerdict.get() != null, "the verdict never recorded the installed block");
+			helper.assertTrue(atVerdict.get() == before.get(), "the chunk did not hold the installed state at the"
+				+ " changed block at the verdict tail: " + atVerdict.get() + " instead of " + before.get());
 		});
 	}
 }
