@@ -34,7 +34,29 @@ public final class LocalDestination {
 	public static final int MAX_HELD = 64;
 
 	private record Held(TransferUnit unit, Map<net.minecraft.world.level.ChunkPos, Long> sourceGenerations,
-			HandoverPackets.FinalState finalState, boolean ready) {}
+			HandoverPackets.FinalState finalState, boolean ready,
+			Map<net.minecraft.world.level.ChunkPos, HandoverPackets.Frontier> installed,
+			java.util.Set<net.minecraft.world.level.ChunkPos> finalInstalled) {
+		private Held withInstalled(net.minecraft.world.level.ChunkPos member, HandoverPackets.Frontier frontier) {
+			var next = new java.util.LinkedHashMap<>(installed);
+			next.put(member, frontier);
+			return new Held(unit, sourceGenerations, finalState, ready, next, finalInstalled);
+		}
+
+		private Held withFinalInstalled(net.minecraft.world.level.ChunkPos member) {
+			var next = new java.util.LinkedHashSet<>(finalInstalled);
+			next.add(member);
+			return new Held(unit, sourceGenerations, finalState, ready, installed, next);
+		}
+
+		private boolean everyMemberInstalled() {
+			return installed.keySet().containsAll(unit.chunks());
+		}
+
+		private boolean everyFinalMemberInstalled() {
+			return finalInstalled.containsAll(unit.chunks());
+		}
+	}
 
 	private final Map<Long, Held> held = new LinkedHashMap<>();
 
@@ -68,7 +90,8 @@ public final class LocalDestination {
 		var attempt = held.get(attemptId);
 		if (attempt == null || attempt.ready() || boundary == null) return false;
 		if (!boundary.chunks().keySet().equals(attempt.unit().chunks())) return false;
-		held.put(attemptId, new Held(attempt.unit(), attempt.sourceGenerations(), attempt.finalState(), true));
+		held.put(attemptId, new Held(attempt.unit(), attempt.sourceGenerations(), attempt.finalState(), true,
+			attempt.installed(), attempt.finalInstalled()));
 		attest.accept(new HandoverPackets.Ready(attemptId, boundary));
 		return true;
 	}
@@ -85,6 +108,37 @@ public final class LocalDestination {
 		held.remove(attemptId);
 		attest.accept(new HandoverPackets.Installed(attemptId, attempt.finalState()));
 		return true;
+	}
+
+	/**
+	 * One member of the unit is installed at this boundary. Readiness goes out by itself once every member has one,
+	 * with the boundary each member reported, which is the attestation the coordinator reads.
+	 *
+	 * @return whether this report sent readiness
+	 */
+	public boolean memberInstalled(long attemptId, net.minecraft.world.level.ChunkPos member,
+			HandoverPackets.Frontier frontier) {
+		var attempt = held.get(attemptId);
+		if (attempt == null || frontier == null || !attempt.unit().chunks().contains(member)) return false;
+		var next = attempt.withInstalled(member, frontier);
+		held.put(attemptId, next);
+		if (next.ready() || !next.everyMemberInstalled()) return false;
+		return stateInstalled(attemptId, new HandoverPackets.Boundary(next.installed()));
+	}
+
+	/**
+	 * One member's final state is installed. Installation is attested once every member is, with the exact final state
+	 * the source reported.
+	 *
+	 * @return whether this report attested the installation
+	 */
+	public boolean finalMemberInstalled(long attemptId, net.minecraft.world.level.ChunkPos member) {
+		var attempt = held.get(attemptId);
+		if (attempt == null || !attempt.unit().chunks().contains(member)) return false;
+		var next = attempt.withFinalInstalled(member);
+		held.put(attemptId, next);
+		if (!next.everyFinalMemberInstalled()) return false;
+		return finalStateInstalled(attemptId);
 	}
 
 	/** Whether this destination holds the attempt at all. */
@@ -116,15 +170,16 @@ public final class LocalDestination {
 		if (!isRealServer(offer.destination())) return false;
 		if (isRealServer(offer.source())) return false;
 		if (held.size() >= MAX_HELD && !held.containsKey(offer.attemptId())) return false;
-		held.put(offer.attemptId(), new Held(offer.unit(), Map.copyOf(offer.sourceGenerations()), null, false));
+		held.put(offer.attemptId(), new Held(offer.unit(), Map.copyOf(offer.sourceGenerations()), null, false,
+			Map.of(), java.util.Set.of()));
 		return true;
 	}
 
 	private boolean finalMarker(HandoverPackets.FinalMarker marker) {
 		var attempt = held.get(marker.attemptId());
 		if (attempt == null) return false;
-		held.put(marker.attemptId(),
-			new Held(attempt.unit(), attempt.sourceGenerations(), marker.state(), attempt.ready()));
+		held.put(marker.attemptId(), new Held(attempt.unit(), attempt.sourceGenerations(), marker.state(),
+			attempt.ready(), attempt.installed(), attempt.finalInstalled()));
 		return true;
 	}
 
