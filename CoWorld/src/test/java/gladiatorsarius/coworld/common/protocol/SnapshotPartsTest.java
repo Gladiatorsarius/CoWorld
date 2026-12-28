@@ -131,6 +131,39 @@ class SnapshotPartsTest {
 		assertEquals(SnapshotParts.Outcome.PART, assembler.accept(parts.get(2)).outcome());
 	}
 
+	/** One incomplete assembly per session, so a session's slot stays taken. */
+	private static SnapshotPackets.SnapshotPart firstPartOf(UUID session) {
+		var snapshot = new SnapshotPackets.Snapshot(session, DIMENSION, 4, -3, 1200L, 5L, 2L, new byte[70_000]);
+		return SnapshotParts.split(snapshot, SNAPSHOT_ID, 32 * 1024).get(0);
+	}
+
+	@Test
+	void aPartFromOneMoreSessionThanTheCapIsRefused() {
+		var assembler = assembler(new long[]{0L});
+		for (int index = 0; index < SnapshotParts.Assembler.MAX_ASSEMBLIES; index++) {
+			assertEquals(SnapshotParts.Outcome.PART, assembler.accept(firstPartOf(new UUID(0L, 100L + index))).outcome());
+		}
+
+		var refused = assembler.accept(firstPartOf(new UUID(0L, 200L)));
+
+		assertEquals(SnapshotParts.Outcome.REFUSED, refused.outcome());
+		assertEquals(SnapshotParts.Assembler.MAX_ASSEMBLIES, assembler.assemblyCount());
+	}
+
+	@Test
+	void anAbandonedAssemblyFreesItsSlot() {
+		long[] clock = {0L};
+		var assembler = assembler(clock);
+		for (int index = 0; index < SnapshotParts.Assembler.MAX_ASSEMBLIES; index++) {
+			assembler.accept(firstPartOf(new UUID(0L, 100L + index)));
+		}
+
+		clock[0] = 2_000_000_000L;
+
+		assertEquals(SnapshotParts.Outcome.PART, assembler.accept(firstPartOf(new UUID(0L, 200L))).outcome());
+		assertEquals(1, assembler.assemblyCount());
+	}
+
 	@Test
 	void droppingASessionDropsItsAssembly() {
 		var parts = SnapshotParts.split(snapshot(70_000), SNAPSHOT_ID, 32 * 1024);

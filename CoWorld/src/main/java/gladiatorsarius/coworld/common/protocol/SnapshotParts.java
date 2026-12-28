@@ -105,6 +105,12 @@ public final class SnapshotParts {
 	 * The receiving side's assemblies: at most one per session, dropped on session end or after the idle timeout.
 	 */
 	public static final class Assembler {
+		/**
+		 * The most sessions one receiver assembles for at once. A part names its session, so without a cap a peer could
+		 * make this hold an assembly per invented session id, each up to the snapshot bound.
+		 */
+		public static final int MAX_ASSEMBLIES = 4;
+
 		/** How long an incomplete set may sit before it is dropped rather than waited on. */
 		private final long idleTimeoutNanos;
 		private final java.util.function.LongSupplier nanoTime;
@@ -126,6 +132,11 @@ public final class SnapshotParts {
 				existing = null;
 			}
 			if (existing == null) {
+				// Every accept sweeps, so an abandoned assembly cannot occupy a slot until its own session returns.
+				assemblies.values().removeIf(assembly -> now - assembly.lastPartNanos > idleTimeoutNanos);
+				if (assemblies.size() >= MAX_ASSEMBLIES) {
+					return Result.refused("too many assemblies in flight");
+				}
 				int count = part.total();
 				// Checked before anything is allocated: the declared count times the largest part must fit the bound.
 				if ((long) count * SnapshotPackets.MAX_PART_BYTES > SnapshotPackets.SNAPSHOT_LIMIT + SnapshotPackets.MAX_PART_BYTES) {
