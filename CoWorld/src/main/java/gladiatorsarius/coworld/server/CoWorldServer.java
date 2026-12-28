@@ -164,7 +164,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			BandFactCanary.verify();
 			RedstoneRuleGate.start(server);
 			borders = borderCapture();
-			if (borders != null) BandChangeTrigger.install(borders);
+			if (borders != null) {
+				BandChangeTrigger.install(borders);
+			} else {
+				// Without the band capture there are no tracked boundaries, so a claim round has no seed to rank and
+				// no unit is ever offloaded: the spine is ready but nothing can ever claim. Say so at start, because
+				// the only other sign is the absence of rounds that never existed.
+				CoWorldLog.warn("[ownership] no claim round can run reason=no dependency-rule registry; nothing will be"
+					+ " offloaded until the redstone rule registry loads");
+			}
 			var missingRoots = gladiatorsarius.coworld.server.sync.ServerSyncCoordinator.missingRoots(
 				server.getServerDirectory());
 			if (!missingRoots.isEmpty()) {
