@@ -209,6 +209,7 @@ server/
 │   ├── InputSequencer.java             # per-chunk input sequences, action IDs, dedup
 │   ├── BaselineInputFloors.java        # project acknowledged input floors for a baseline
 │   ├── ChunkSnapshotSender.java        # one session's next chunk snapshot: order, boundary, packet
+│   ├── ServerChunkRandoms.java         # the real server's own random partitions, one per captured chunk
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
