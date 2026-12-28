@@ -190,6 +190,10 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[rejoin]` | `declared cached chunks count={} radius={} view={}` | The client declared its cached chunks for this join: how many it sent, the radius it covered and its view radius. |
 | `CoWorldClient` | `[subserver]` | `snapshot part for another session refused` | A snapshot part named a session this client does not serve, so it was dropped instead of relayed. |
 | `CoWorldClient` | `[subserver]` | `snapshot part refused reason={}` | The snapshot reassembler refused a part and names why. |
+| `CoWorldServer` | `[entity]` | `group sent dimension={} lead={} members={} tick={} attempt={}` | A group's lead crossed to another owner: the whole group's complete state was handed to that owner's connection, and every member is held until the install is reported. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=incomplete` | The source no longer holds every member, so the group cannot travel whole; it is planned again at the next completed tick. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=no connection` | The destination owner has no live connection, so nothing was sent and the group stays where it is. |
+| `CoWorldServer` | `[entity]` | `reconcile failed dimension={} reason={}` | One tick's entity reconcile threw for a level; the tick continues and the next one retries. |
 
 ## Warnings and errors (always shown)
 

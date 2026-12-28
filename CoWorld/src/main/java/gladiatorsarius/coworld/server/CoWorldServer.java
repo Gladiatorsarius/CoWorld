@@ -82,6 +82,11 @@ import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
+import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
+import gladiatorsarius.coworld.server.entity.EntityTransferCoordinator;
+import gladiatorsarius.coworld.server.entity.ServerEntityGroupDelivery;
+import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
+import gladiatorsarius.coworld.server.entity.ServerEntityStates;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
 import gladiatorsarius.coworld.server.handover.HandBackEligibility;
@@ -116,6 +121,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static HandBackSnapshotIntake handBackIntake;
 	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
 	private static LocalDestination localDestination;
+	/** The entity groups on their way to another owner, reconciled once per completed tick per owned level. */
+	private static EntityTransferCoordinator entityTransfers;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
@@ -240,6 +247,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				handovers.handBackEligibility(new HandBackEligibility(ownership.ledger(), handBackFacts(server),
 					HandBackEligibility.Reason.ROUTINE, config.vanillaPlayerHandoverReleaseDistance()));
 			}
+			entityTransfers = ownership == null || ownershipSessions == null ? null
+				: new EntityTransferCoordinator(new EntityGroupInstalls(),
+					new ServerEntityGroupDelivery(server, ownershipSessions, ServerPlayNetworking::send));
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
 				cycleRelays = new gladiatorsarius.coworld.server.deltasync.ResultBroadcaster();
@@ -280,6 +290,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			handBackIntake = null;
 			if (localDestination != null) localDestination.clear();
 			localDestination = null;
+			if (entityTransfers != null) entityTransfers.clear();
+			entityTransfers = null;
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
@@ -391,6 +403,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			guardSubServerTps(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 			tickPlayerBorders(server, server.getTickCount());
+			tickEntityTransfers(server);
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
@@ -1128,6 +1141,39 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/** One tick of the chunk snapshot chain: every tracked version moves, then one snapshot per joined session. */
+	/**
+	 * Reconcile entity authority for every level a session owns chunks in, at this completed tick
+	 * ([entity handover](../../../../../docs/entity-handover.md)).
+	 *
+	 * <p>Only a level that some accepted session owns a chunk in can have a group whose lead chunk belongs to that
+	 * session, so the others are skipped before the roster is read: the read is proportional to the entities in the
+	 * level, and a level nobody offloads in has nothing to reconcile.
+	 */
+	private static void tickEntityTransfers(MinecraftServer server) {
+		var coordinator = entityTransfers;
+		var spine = ownership;
+		var owned = ownershipSessions;
+		if (coordinator == null || spine == null || owned == null || !offloadEnabled) return;
+		long tick = server.getTickCount();
+		var dimensions = new java.util.HashSet<Identifier>();
+		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+			var session = owned.session(player.getUUID());
+			if (session == null) continue;
+			dimensions.addAll(spine.ledger().ownedChunks(new OwnershipLedger.SubServer(session)).keySet());
+		}
+		for (Identifier dimension : dimensions) {
+			ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
+			if (level == null) continue;
+			try {
+				coordinator.tick(dimension, tick, ServerEntityRoster.of(level),
+					position -> spine.ledger().ownership(dimension, position), new ServerEntityStates(level));
+			} catch (RuntimeException failed) {
+				// A topology that cannot be reconciled is retried at the next completed tick, not fatal to the tick.
+				CoWorldLog.debug("[entity] reconcile failed dimension={} reason={}", dimension, failed.getMessage());
+			}
+		}
+	}
+
 	private static void tickChunkSnapshots() {
 		var chain = chunkSnapshots;
 		var players = snapshotSessions;
