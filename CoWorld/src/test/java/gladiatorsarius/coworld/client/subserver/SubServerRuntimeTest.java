@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.List;
+import java.util.Properties;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
@@ -114,12 +115,28 @@ class SubServerRuntimeTest {
 			+ "server-ip=127.0.0.1\n"
 			+ "server-port=0\n"
 			+ "online-mode=false\n"
-			+ "level-name=world-" + manifest.worldUuid() + "\n",
+			+ "level-name=world-" + manifest.worldUuid() + "\n"
+			+ "pause-when-empty-seconds=0\n",
 			Files.readString(temp.resolve("cache/server.properties")));
 		for (String argument : plan.command()) {
 			assertFalse(argument.contains("mc.example.com"), argument);
 			assertFalse(argument.contains("25565"), argument);
 		}
+		plan.retention().close();
+	}
+
+	@Test
+	void neverLetsTheChildPauseWithNoPlayers() throws Exception {
+		SyncManifest manifest = publishRevision();
+
+		SubServerRuntime.Plan plan = runtime.prepare(temp.resolve("cache"), manifest, 1024, () -> false);
+
+		Properties scaffold = new Properties();
+		try (var in = Files.newInputStream(temp.resolve("cache/server.properties"))) {
+			scaffold.load(in);
+		}
+		assertEquals("0", scaffold.getProperty("pause-when-empty-seconds"),
+			"a child accepts no player, and vanilla stops ticking every level once the server has been empty that long");
 		plan.retention().close();
 	}
 
