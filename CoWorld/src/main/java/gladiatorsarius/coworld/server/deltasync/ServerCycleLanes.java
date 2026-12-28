@@ -227,4 +227,12 @@ public final class ServerCycleLanes {
 	}
 
 
+	/** The installed baseline this session's lane holds, or an empty map when it has no lane. */
+	public Map<gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History,
+			gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier> baseline(UUID session) {
+		var lane = lanes.get(Objects.requireNonNull(session, "session"));
+		return lane == null ? Map.of() : lane.baseline();
+	}
+
+
 }
