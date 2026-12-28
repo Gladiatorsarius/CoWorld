@@ -132,4 +132,84 @@ class ServerCaptureBudgetTest {
 
 		assertEquals(0, budget.waitingCount());
 	}
+
+	@Test
+	void releasingASessionLetsTheNextOneTakeTheTick() {
+		var budget = new ServerCaptureBudget();
+		var gone = new java.util.UUID(0L, 1L);
+		var next = new java.util.UUID(0L, 2L);
+		budget.tryTake(1L, gone);
+		budget.tryTake(1L, next);
+
+		budget.release(gone);
+
+		assertEquals(1, budget.waitingCount(), "the other session is still waiting for its turn");
+		assertTrue(budget.tryTake(2L, next), "the next session takes the tick once the gone one released");
+		assertFalse(budget.tryTake(2L, next), "and that tick's budget is then spent");
+	}
+
+	@Test
+	void aWaitingSessionThatStopsAskingLosesItsPlace() {
+		var budget = new ServerCaptureBudget();
+		var quiet = new java.util.UUID(0L, 1L);
+		var busy = new java.util.UUID(0L, 2L);
+		budget.tryTake(1L, quiet);
+		budget.tryTake(1L, busy);
+
+		// quiet never asks again; busy keeps asking and must not be blocked forever.
+		assertTrue(budget.tryTake(2L + ServerCaptureBudget.ASK_GRACE_TICKS, busy));
+		assertEquals(0, budget.waitingCount());
+	}
+
+	@Test
+	void releasingAnUnknownSessionChangesNothing() {
+		var budget = new ServerCaptureBudget();
+		budget.release(null);
+		budget.release(new java.util.UUID(0L, 3L));
+
+		assertEquals(0, budget.waitingCount());
+	}
+
+	@Test
+	void releasingAWaitingSessionFreesTheQueue() {
+		var budget = new ServerCaptureBudget();
+		var granted = new java.util.UUID(0L, 1L);
+		var waiting = new java.util.UUID(0L, 2L);
+		var later = new java.util.UUID(0L, 3L);
+		assertTrue(budget.tryTake(1L, granted));
+		assertFalse(budget.tryTake(1L, waiting));
+
+		budget.release(waiting);
+
+		assertEquals(0, budget.waitingCount());
+		assertTrue(budget.tryTake(2L, later), "a released session must not keep the head");
+	}
+
+	@Test
+	void aWaitingSessionKeepsItsPlaceUpToTheGraceAndLosesItAfter() {
+		var budget = new ServerCaptureBudget();
+		var granted = new java.util.UUID(0L, 1L);
+		var quiet = new java.util.UUID(0L, 2L);
+		assertTrue(budget.tryTake(1L, granted));
+		assertFalse(budget.tryTake(1L, quiet));
+
+		// The quiet session has not asked since tick 1: at exactly the grace it still holds the head.
+		assertFalse(budget.tryTake(1L + ServerCaptureBudget.ASK_GRACE_TICKS, granted),
+			"the quiet session still holds its place at the grace boundary");
+		// One tick later it has stopped asking and the other session must get through.
+		assertTrue(budget.tryTake(2L + ServerCaptureBudget.ASK_GRACE_TICKS, granted));
+		assertEquals(0, budget.waitingCount());
+	}
+
+	@Test
+	void resetForgetsWhichSessionsAsked() {
+		var budget = new ServerCaptureBudget();
+		var session = new java.util.UUID(0L, 1L);
+		budget.tryTake(1L, session);
+		assertTrue(budget.tracked(session), "a session that asked is known");
+
+		budget.reset();
+
+		assertFalse(budget.tracked(session));
+	}
 }
