@@ -29,7 +29,7 @@
       "gladiatorsarius.coworld.gametest.HandshakeClientGameTest",
       "gladiatorsarius.coworld.gametest.HandoverClientGameTest",
       "gladiatorsarius.coworld.gametest.ForwardedActionClientGameTest",
-      "gladiatorsarius.coworld.gametest.HandoverInputRouteGameTest"
+      "gladiatorsarius.coworld.gametest.HandoverInputRouteGameTest",
       "gladiatorsarius.coworld.gametest.ServerSeedCaptureGameTest",
       "gladiatorsarius.coworld.gametest.ServerConfigFileGameTest",
       "gladiatorsarius.coworld.gametest.ServerRuntimeGameTest",
