@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
@@ -133,6 +134,25 @@ public final class ResidentChunkGeneralInstall {
 				position.x() + "," + position.z(), refusal);
 			return Outcome.REFUSED_ENTITIES;
 		}
+		try {
+			// The entity set is the snapshot's now, and only now: entities mutate every tick (age, motion, counters),
+			// so this is the one tick at which the rows can be compared with the snapshot's byte for byte. The later
+			// verification takes them as proven here and compares everything else.
+			var live = level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
+				entity -> entity.chunkPosition().equals(position));
+			var installed = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), live,
+				partitions);
+			var expectedEntities = root.getList("entities").orElseThrow();
+			var capturedEntities = CanonicalReader.decodeRoot(installed, limits).getList("entities").orElseThrow();
+			if (!expectedEntities.equals(capturedEntities)) {
+				CoWorldLog.info("[install] entities refused chunk={} detail={}", position.x() + "," + position.z(),
+					differingEntity(expectedEntities, capturedEntities));
+				return Outcome.REFUSED_ENTITIES;
+			}
+		} catch (RuntimeException failure) {
+			CoWorldLog.info("[install] entities refused chunk={} reason={}", position.x() + "," + position.z(), failure);
+			return Outcome.REFUSED_ENTITIES;
+		}
 		// The light the install queued is published by the engine on its own worker thread, so nothing here can
 		// recapture it yet: the caller verifies at a later paused tail.
 		return Outcome.PENDING_VERIFICATION;
@@ -177,6 +197,9 @@ public final class ResidentChunkGeneralInstall {
 			byte[] expected = withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits);
 			byte[] after = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), entities,
 				partitions);
+			// The entity rows were compared with the snapshot's at the install tick, where they were the snapshot's;
+			// here they have had a tick to age, so the comparison takes them as proven and holds everything else.
+			expected = withEntities(expected, after, limits);
 			if (Arrays.equals(after, expected)) return Outcome.INSTALLED;
 			// The bytes differ and the caller has to drop the chunk, so say which part of the snapshot the recapture
 			// disagrees with: without it a refusal is one opaque answer.
@@ -204,6 +227,41 @@ public final class ResidentChunkGeneralInstall {
 	 * The snapshot root fields whose recapture bytes disagree, for the log a refused verification leaves behind.
 	 * The fields are named rather than enumerated so the answer has the same shape whatever else the root carries.
 	 */
+	/** The snapshot's bytes with the recapture's own entity rows in place, which the install tick compared. */
+	private static byte[] withEntities(byte[] expected, byte[] recaptured, CanonicalReader.Limits limits) {
+		var root = CanonicalReader.decodeRoot(expected, limits);
+		var live = CanonicalReader.decodeRoot(recaptured, limits).getList("entities").orElseThrow();
+		if (live.equals(root.getList("entities").orElseThrow())) return expected;
+		root.put("entities", live.copy());
+		var writer = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(root, writer);
+		return writer.end().toByteArray();
+	}
+
+	/** Which entity and which of its keys disagree, for the log an entity refusal leaves behind. */
+	private static String differingEntity(ListTag expected, ListTag captured) {
+		if (expected.size() != captured.size()) {
+			return "count expected=" + expected.size() + " captured=" + captured.size();
+		}
+		for (int index = 0; index < expected.size(); index++) {
+			var want = expected.getCompound(index).orElse(null);
+			var have = captured.getCompound(index).orElse(null);
+			if (want == null || have == null) return "row " + index + " is not a compound";
+			if (want.equals(have)) continue;
+			var uuid = String.valueOf(want.get("uuid"));
+			var wantData = want.getCompound("data").orElse(null);
+			var haveData = have.getCompound("data").orElse(null);
+			if (wantData == null || haveData == null) return "entity " + uuid + " has no data compound";
+			var keys = new java.util.ArrayList<String>();
+			for (String key : List.of("id", "Pos", "Motion", "Rotation", "OnGround", "Fire", "Air", "TicksFrozen",
+				"PortalCooldown", "HurtTime", "Age", "NoGravity", "Invulnerable", "Silent", "Glowing")) {
+				if (!Objects.equals(wantData.get(key), haveData.get(key))) keys.add(key);
+			}
+			return "entity " + uuid + " keys=" + (keys.isEmpty() ? "an unlisted key" : keys);
+		}
+		return "no differing row";
+	}
+
 	/** The sub-tick counter a canonical capture states, for the log a refused verification leaves behind. */
 	private static Object subTickCountOf(byte[] canonical, CanonicalReader.Limits limits) {
 		try {
