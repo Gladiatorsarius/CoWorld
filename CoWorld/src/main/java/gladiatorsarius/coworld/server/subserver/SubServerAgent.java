@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.UUID;
 
@@ -28,10 +29,10 @@ import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.client.deltasync.DeltaProducer;
 import gladiatorsarius.coworld.client.deltasync.HeartbeatEmitter;
 import gladiatorsarius.coworld.client.deltasync.ResendHistory;
-import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.cyclesync.CycleEnvelopeCodec;
 import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
+import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.common.protocol.SubServerLink.LinkException;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
@@ -430,8 +431,9 @@ public final class SubServerAgent {
 			return;
 		}
 		LevelChunk chunk = level.getChunk(anchor.position().x(), anchor.position().z());
-		// A logical history per chunk: two chunks installed at different boundaries continue different timelines.
-		var history = new CompletedCycles.History(snapshot.dimension().toString(), UUID.randomUUID());
+		// The unit's history is derived from the unit, so the real server names the same one when it admits these
+		// cycles; a random id here would be one the server cannot reproduce, and its cycles would be refused.
+		var history = UnitHistory.of(new TransferUnit(snapshot.dimension(), Set.of(anchor.position())));
 		var scope = new ChunkCatchUp.Scope(UUID.randomUUID(), snapshot.dimension(), anchor.position(),
 			anchor.generation());
 		var boundary = new ChunkCatchUp.Boundary(anchor.completedTick(), anchor.version());
