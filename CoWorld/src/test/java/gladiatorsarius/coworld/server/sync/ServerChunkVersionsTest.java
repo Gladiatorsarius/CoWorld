@@ -1,0 +1,113 @@
+package gladiatorsarius.coworld.server.sync;
+
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ServerChunkVersionsTest {
+	private static final Identifier OVERWORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
+	private static final Identifier NETHER = Identifier.fromNamespaceAndPath("minecraft", "the_nether");
+	private static final ChunkHashComparer.ChunkKey CHUNK =
+		new ChunkHashComparer.ChunkKey(OVERWORLD, new ChunkPos(1, 1));
+
+	private static ServerChunkVersions anchored() {
+		var versions = new ServerChunkVersions();
+		versions.anchor(CHUNK, 10L, 4L);
+		return versions;
+	}
+
+	@Test
+	void aChangedTickAdvancesTheVersionByOne() {
+		var versions = anchored();
+
+		assertTrue(versions.advance(CHUNK, 11L));
+
+		assertEquals(new ServerChunkVersions.Boundary(11L, 5L), versions.boundary(CHUNK).orElseThrow());
+	}
+
+	@Test
+	void anUnchangedTickKeepsTheVersion() {
+		var versions = anchored();
+
+		assertTrue(versions.unchanged(CHUNK, 11L));
+
+		assertEquals(new ServerChunkVersions.Boundary(11L, 4L), versions.boundary(CHUNK).orElseThrow());
+	}
+
+	@Test
+	void aChunkThatWasNeverAnchoredCannotAdvance() {
+		var versions = new ServerChunkVersions();
+
+		assertFalse(versions.advance(CHUNK, 11L));
+		assertFalse(versions.unchanged(CHUNK, 11L));
+		assertTrue(versions.boundary(CHUNK).isEmpty());
+	}
+
+	@Test
+	void aTickThatDoesNotMoveForwardIsRefused() {
+		var versions = anchored();
+
+		assertFalse(versions.advance(CHUNK, 10L));
+		assertFalse(versions.advance(CHUNK, 9L));
+		assertFalse(versions.unchanged(CHUNK, 10L));
+		assertEquals(new ServerChunkVersions.Boundary(10L, 4L), versions.boundary(CHUNK).orElseThrow());
+	}
+
+	@Test
+	void anOlderAnchorIsRefusedAndANewerOneWins() {
+		var versions = anchored();
+
+		assertFalse(versions.anchor(CHUNK, 9L, 3L));
+		assertTrue(versions.anchor(CHUNK, 12L, 6L));
+		assertEquals(new ServerChunkVersions.Boundary(12L, 6L), versions.boundary(CHUNK).orElseThrow());
+	}
+
+	@Test
+	void dimensionsAreSeparateChunks() {
+		var versions = anchored();
+		var nether = new ChunkHashComparer.ChunkKey(NETHER, new ChunkPos(1, 1));
+		versions.anchor(nether, 10L, 1L);
+
+		versions.advance(nether, 11L);
+
+		assertEquals(4L, versions.boundary(CHUNK).orElseThrow().version());
+		assertEquals(2L, versions.boundary(nether).orElseThrow().version());
+		assertEquals(Set.of(CHUNK, nether), versions.chunks());
+	}
+
+	@Test
+	void droppingAChunkStartsCleanNextTime() {
+		var versions = anchored();
+
+		assertTrue(versions.drop(CHUNK));
+
+		assertTrue(versions.boundary(CHUNK).isEmpty());
+		assertFalse(versions.advance(CHUNK, 11L));
+		assertFalse(versions.drop(CHUNK));
+		assertTrue(versions.chunks().isEmpty());
+	}
+
+	@Test
+	void aNegativeBoundaryIsRefused() {
+		assertThrows(IllegalArgumentException.class, () -> new ServerChunkVersions.Boundary(-1L, 0L));
+		assertThrows(IllegalArgumentException.class, () -> new ServerChunkVersions.Boundary(0L, -1L));
+	}
+
+	@Test
+	void refusesToWorkWithoutItsInputs() {
+		var versions = new ServerChunkVersions();
+		assertThrows(NullPointerException.class, () -> versions.anchor(null, 0L, 0L));
+		assertFalse(versions.advance(null, 1L));
+		assertFalse(versions.unchanged(null, 1L));
+		assertTrue(versions.boundary(null).isEmpty());
+		assertFalse(versions.drop(null));
+	}
+}
