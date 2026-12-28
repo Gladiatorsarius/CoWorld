@@ -33,6 +33,17 @@ class InputPacketsTest {
 	private static final byte[] ACTION = {1, 2, 3};
 
 	@Test
+	void accountedBytesCountsTheEncodedDelivery() {
+		var delivery = new Delivery(SCOPE, 3, CAUSE, new byte[] {1, 2, 3, 4, 5, 6, 7});
+		var buf = new FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+
+		Delivery.CODEC.encode(buf, delivery);
+
+		assertEquals(buf.readableBytes(), InputPackets.accountedBytes(delivery),
+			"the budget is charged for the bytes the message actually carries");
+	}
+
+	@Test
 	void scopeRejectsIncompleteIdentity() {
 		Check.rejects(() -> new Scope(null, 0, 0, OWNER, 1));
 		Check.rejects(() -> new Scope(DIMENSION, 0, 0, null, 1));
