@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
+import gladiatorsarius.coworld.server.playerborder.ChildPositionPublisher;
 import gladiatorsarius.coworld.server.playerborder.ChildSidePlayer;
 import gladiatorsarius.coworld.server.playerborder.PlayerStateRead;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerTarget;
@@ -57,6 +58,30 @@ public final class ChildSidePlayerGameTest {
 
 		helper.assertTrue(ChildSidePlayer.spawn(helper.getLevel(), broken).isEmpty(),
 			"a transfer that does not read produced a player");
+		helper.succeed();
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void theChildPublishesWhereItsPlayerIs(GameTestHelper helper) {
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
+		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
+		child.setPos(12.5, 70.0, -3.25);
+		child.setYRot(45.0f);
+		child.setXRot(-10.0f);
+		var publisher = new ChildPositionPublisher(new UUID(0, 76), child.getUUID());
+		var sent = new java.util.ArrayList<gladiatorsarius.coworld.common.protocol.PlayerPosition>();
+
+		boolean first = publisher.publish(child, 20L, sent::add);
+		boolean again = publisher.publish(child, 20L, sent::add);
+
+		helper.assertTrue(first, "the child's own position was not published");
+		helper.assertTrue(!again, "the child published twice in one tick");
+		helper.assertTrue(sent.size() == 1, "the link was handed " + sent.size() + " positions for one tick");
+		var position = sent.get(0);
+		helper.assertTrue(Math.abs(position.x() - 12.5) < 1.0e-9, "the x the child has is not the x it published");
+		helper.assertTrue(Math.abs(position.z() + 3.25) < 1.0e-9, "the z the child has is not the z it published");
+		helper.assertTrue(Math.abs(position.yaw() - 45.0f) < 1.0e-6, "the rotation did not travel");
 		helper.succeed();
 	}
 
