@@ -41,6 +41,10 @@ public class CoWorldCommon implements ModInitializer {
 		PayloadTypeRegistry.serverboundPlay().register(
 			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE,
 			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC);
+		// And down to the child that has to become authoritative for that player.
+		PayloadTypeRegistry.clientboundPlay().register(
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE,
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(InputPackets.Watermark.TYPE, InputPackets.Watermark.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(RejoinPackets.ChunkHashes.TYPE,
 			RejoinPackets.ChunkHashes.CODEC);
