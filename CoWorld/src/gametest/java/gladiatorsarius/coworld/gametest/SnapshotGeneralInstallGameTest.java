@@ -136,8 +136,15 @@ public final class SnapshotGeneralInstallGameTest {
 				+ " fields=" + ResidentChunkGeneralInstall.differingFields(
 					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
 					LIMITS));
-			helper.assertTrue(helper.getLevel().getEntity(carried.get()) != null,
-				"the snapshot's entity is back in the level");
+			// TEMPORARY diagnostic for the flaky entity assertion: both lookups, the count, and the verdict, so a red
+			// run says whether the stand moved or the install left it pending. Remove once the flake is understood.
+			var byId = helper.getLevel().getEntity(carried.get());
+			var inChunk = entitiesOf(helper.getLevel(), chunk);
+			var seen = inChunk.stream().anyMatch(entity -> entity.getUUID().equals(carried.get()));
+			gladiatorsarius.coworld.client.log.CoWorldLog.info("[diag] entity tick={} byId={} inChunk={} count={} outcome={}",
+				helper.getLevel().getGameTime(), byId == null ? "null" : byId.position().toString(), seen,
+				inChunk.size(), install.outcome());
+			helper.assertTrue(byId != null, "the snapshot's entity is back in the level");
 		});
 	}
 
