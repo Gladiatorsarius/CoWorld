@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
+import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.core.BlockPos;
@@ -47,6 +48,8 @@ class SubServerSnapshotIntakeTest {
 	private final List<ChunkPos> attempted = new ArrayList<>();
 	/** The outcome the fake install path answers per chunk; anything else is installed. */
 	private final Map<ChunkPos, SubServerSnapshotInstall.Outcome> outcomes = new HashMap<>();
+	/** The chunks whose fake install leaves the chunk written and waiting for its light to publish. */
+	private final Set<ChunkPos> pendingChunks = new java.util.HashSet<>();
 
 	private SubServerSnapshotInstall.Intake intake(int capacity) {
 		return new SubServerSnapshotInstall.Intake(ownership, offers, versions, capacity);
@@ -81,6 +84,10 @@ class SubServerSnapshotIntakeTest {
 		return (snapshot, session) -> {
 			var chunk = new ChunkPos(snapshot.x(), snapshot.z());
 			attempted.add(chunk);
+			if (pendingChunks.contains(chunk)) {
+				return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
+					null, pendingState(snapshot, session));
+			}
 			var outcome = outcomes.getOrDefault(chunk, SubServerSnapshotInstall.Outcome.INSTALLED);
 			if (outcome != SubServerSnapshotInstall.Outcome.INSTALLED) {
 				return new SubServerSnapshotInstall.Result(outcome, null);
@@ -88,6 +95,29 @@ class SubServerSnapshotIntakeTest {
 			return new SubServerSnapshotInstall.Result(outcome, new SubServerSnapshotInstall.Anchor(chunk,
 				snapshot.completedTick(), snapshot.version(), snapshot.generation(),
 				new BlockPos(chunk.getMinBlockX(), 0, chunk.getMinBlockZ())));
+		};
+	}
+
+	/** The state a deferred install carries; only the snapshot and the session are read before its verification. */
+	private static SubServerSnapshotInstall.Pending pendingState(Snapshot snapshot, ChunkCatchUpSession session) {
+		var chunk = new ChunkPos(snapshot.x(), snapshot.z());
+		return new SubServerSnapshotInstall.Pending(snapshot, new byte[] {1}, new net.minecraft.nbt.CompoundTag(),
+			List.of(), null, null, new ChunkCatchUp.Scope(UUID.randomUUID(), DIMENSION, chunk, GENERATION),
+			new ChunkCatchUp.Boundary(snapshot.completedTick(), snapshot.version()), null, null, session, null,
+			new BlockPos(chunk.getMinBlockX(), 0, chunk.getMinBlockZ()));
+	}
+
+	/** A verifier that answers one outcome for every pending install. */
+	private static SubServerSnapshotInstall.Intake.Verifier verifier(SubServerSnapshotInstall.Outcome outcome) {
+		return state -> {
+			var pending = (SubServerSnapshotInstall.Pending) state;
+			if (outcome != SubServerSnapshotInstall.Outcome.INSTALLED) {
+				return new SubServerSnapshotInstall.Result(outcome, null);
+			}
+			var snapshot = pending.snapshot();
+			return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.INSTALLED,
+				new SubServerSnapshotInstall.Anchor(pending.position(), snapshot.completedTick(),
+					snapshot.version(), snapshot.generation(), pending.selected()));
 		};
 	}
 
@@ -128,7 +158,7 @@ class SubServerSnapshotIntakeTest {
 		var installed = intake.drainAtTickTail(installer());
 
 		assertEquals(List.of(OTHER_CHUNK, CHUNK), attempted);
-		assertEquals(2, installed.size());
+		assertEquals(2, installed.stream().filter(attempt -> attempt.installed() != null).count());
 		assertEquals(0, intake.waiting());
 	}
 
@@ -140,10 +170,11 @@ class SubServerSnapshotIntakeTest {
 
 		var installed = intake.drainAtTickTail(installer());
 
-		assertEquals(1, installed.size());
+		assertEquals(1, installed.stream().filter(attempt -> attempt.installed() != null).count());
 		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(CHUNK).orElseThrow());
-		assertEquals(VERSION, installed.getFirst().anchor().version());
-		assertEquals(GENERATION, installed.getFirst().anchor().generation());
+		assertEquals(VERSION, installed.getFirst().installed().anchor().version());
+		assertEquals(GENERATION, installed.getFirst().installed().anchor().generation());
+		assertTrue(installed.getFirst().refusal() == null);
 	}
 
 	@Test
@@ -185,7 +216,7 @@ class SubServerSnapshotIntakeTest {
 
 		var installed = intake.drainAtTickTail(installer());
 
-		assertTrue(installed.isEmpty());
+		assertTrue(installed.stream().allMatch(attempt -> attempt.installed() == null));
 		assertTrue(attempted.isEmpty());
 		assertTrue(versions.boundary(CHUNK).isEmpty());
 	}
@@ -198,7 +229,7 @@ class SubServerSnapshotIntakeTest {
 
 		var installed = intake.drainAtTickTail(installer());
 
-		assertEquals(1, installed.size());
+		assertEquals(1, installed.stream().filter(attempt -> attempt.installed() != null).count());
 		assertEquals(List.of(CHUNK), attempted);
 	}
 
@@ -210,7 +241,7 @@ class SubServerSnapshotIntakeTest {
 
 		var installed = intake.drainAtTickTail(installer());
 
-		assertTrue(installed.isEmpty());
+		assertTrue(installed.stream().allMatch(attempt -> attempt.installed() == null));
 		assertTrue(attempted.isEmpty());
 	}
 
@@ -225,7 +256,7 @@ class SubServerSnapshotIntakeTest {
 		var installed = intake.drainAtTickTail(installer());
 
 		assertEquals(List.of(CHUNK, OTHER_CHUNK), attempted);
-		assertEquals(1, installed.size());
+		assertEquals(1, installed.stream().filter(attempt -> attempt.installed() != null).count());
 		assertTrue(versions.boundary(CHUNK).isEmpty());
 		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(OTHER_CHUNK).orElseThrow());
 	}
@@ -238,7 +269,7 @@ class SubServerSnapshotIntakeTest {
 
 		var installed = intake.drainAtTickTail((snapshot, session) -> null);
 
-		assertTrue(installed.isEmpty());
+		assertTrue(installed.stream().allMatch(attempt -> attempt.installed() == null));
 		assertTrue(versions.boundary(CHUNK).isEmpty());
 	}
 
@@ -322,5 +353,100 @@ class SubServerSnapshotIntakeTest {
 
 		assertTrue(committed.authorizes(DIMENSION, OTHER_CHUNK, GENERATION));
 		assertFalse(committed.authorizes(DIMENSION, CHUNK, GENERATION));
+	}
+
+	@Test
+	void aPendingInstallIsVerifiedAtALaterTailAndThenAnchors() {
+		own(CHUNK);
+		pendingChunks.add(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+
+		var written = intake.drainAtTickTail(installer());
+
+		assertEquals(1, intake.pendingCount(), "the chunk is written and waiting for its light");
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, written.getFirst().refusal());
+		assertTrue(versions.boundary(CHUNK).isEmpty(), "nothing is anchored before the verification");
+
+		var verified = intake.verifyAtTickTail(verifier(SubServerSnapshotInstall.Outcome.INSTALLED));
+
+		assertEquals(0, intake.pendingCount());
+		assertEquals(1, verified.stream().filter(attempt -> attempt.installed() != null).count());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(CHUNK).orElseThrow());
+	}
+
+	@Test
+	void aPendingInstallThatFailsItsVerificationIsDropped() {
+		own(CHUNK);
+		pendingChunks.add(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		intake.drainAtTickTail(installer());
+
+		var verified = intake.verifyAtTickTail(verifier(SubServerSnapshotInstall.Outcome.REFUSED_UNVERIFIED));
+
+		assertEquals(0, intake.pendingCount());
+		assertEquals(1, verified.stream().filter(attempt -> attempt.untrustworthy()).count());
+		assertTrue(versions.boundary(CHUNK).isEmpty(), "a chunk that failed its verification is not anchored");
+	}
+
+	@Test
+	void aPendingInstallIsDroppedWhenTheChildReleasesItsChunk() {
+		own(CHUNK);
+		pendingChunks.add(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		intake.drainAtTickTail(installer());
+
+		assertTrue(intake.dropPending(DIMENSION.toString(), CHUNK));
+
+		assertEquals(0, intake.pendingCount());
+		assertTrue(intake.verifyAtTickTail(verifier(SubServerSnapshotInstall.Outcome.INSTALLED)).isEmpty(),
+			"a released chunk is not verified");
+		assertFalse(intake.dropPending(DIMENSION.toString(), CHUNK));
+	}
+
+	@Test
+	void aNewerSnapshotForTheSameChunkSupersedesItsPendingInstall() {
+		own(CHUNK);
+		pendingChunks.add(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		intake.drainAtTickTail(installer());
+
+		assertTrue(intake.accept(snapshot(SESSION, CHUNK, TICK + 1, VERSION + 1, GENERATION)));
+
+		assertEquals(0, intake.pendingCount(), "the older attempt is no longer the chunk's state");
+		assertTrue(intake.verifyAtTickTail(verifier(SubServerSnapshotInstall.Outcome.INSTALLED)).isEmpty());
+	}
+
+	@Test
+	void aPendingInstallIsDroppedWhenTheSessionChanges() {
+		own(CHUNK);
+		pendingChunks.add(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		intake.drainAtTickTail(installer());
+
+		ownership.session(OTHER_SESSION);
+
+		assertTrue(intake.verifyAtTickTail(verifier(SubServerSnapshotInstall.Outcome.INSTALLED)).isEmpty(),
+			"another session's chunk is not this child's to verify");
+		assertEquals(0, intake.pendingCount());
+	}
+
+	@Test
+	void everyPendingInstallIsDroppedWhenTheSessionStops() {
+		own(CHUNK, OTHER_CHUNK);
+		pendingChunks.add(CHUNK);
+		pendingChunks.add(OTHER_CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		intake.accept(snapshot(OTHER_CHUNK));
+		intake.drainAtTickTail(installer());
+
+		assertEquals(2, intake.dropAllPending());
+
+		assertEquals(0, intake.pendingCount());
 	}
 }

@@ -1,0 +1,354 @@
+package gladiatorsarius.coworld.gametest;
+
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
+import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
+import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
+import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
+import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
+import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
+
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * The general install against a real chunk that does not match the snapshot.
+ *
+ * <p>A unit test cannot reach this: the capture reads a live level at a completed tail, the light engine owns the
+ * stored light, and the random adapter resolves native fields at runtime. The work runs inside the end-of-tick event
+ * because that is the only place the install accepts - the level must not be handling a tick.
+ */
+public final class SnapshotGeneralInstallGameTest {
+	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final long GENERATION = 5;
+
+	@GameTest
+	public void aChunkThatDiffersEverywhereIsReplacedByTheSnapshot(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
+		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
+		var snapshotBytes = new AtomicReference<byte[]>();
+		var problem = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null || problem.get() != null) return;
+			var level = helper.getLevel();
+			if (!resident(level, chunk)) {
+				problem.set("the chunk is not resident at the tail: " + chunk);
+				return;
+			}
+			if (snapshotBytes.get() == null) {
+				// The source state the snapshot carries: whatever the test's structure left in the chunk, with the
+				// entities it holds, which the install and the recapture both compare as part of it.
+				snapshotBytes.set(capture(level, chunk, entitiesOf(level, chunk)));
+				// Now make the destination differ in more than one slot, which is what the one-slot path refuses,
+				// and add the state a general restore has to replace rather than merge.
+				var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
+				var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
+				level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
+				level.setBlockAndUpdate(second, Blocks.GRAVEL.defaultBlockState());
+				level.setBlockAndUpdate(new BlockPos(first.getX(), first.getY() + 1, first.getZ()),
+					Blocks.DIRT.defaultBlockState());
+			}
+			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
+		});
+
+		helper.runAfterDelay(4, () -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			var install = result.get();
+			helper.assertTrue(install != null, "the install never ran");
+			helper.assertTrue(install.installed(), "the general install refused: " + install.outcome()
+				+ " fields=" + ResidentChunkGeneralInstall.differingFields(
+					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
+					LIMITS));
+			var level = helper.getLevel();
+			helper.assertTrue(capture(level, chunk).length > 0, "the chunk is still capturable after the install");
+			helper.succeed();
+		});
+	}
+
+	@GameTest
+	public void theSnapshotReplacesTheChunkEntities(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
+		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
+		var snapshotBytes = new AtomicReference<byte[]>();
+		var problem = new AtomicReference<String>();
+		var carried = new AtomicReference<UUID>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null || problem.get() != null) return;
+			var level = helper.getLevel();
+			if (!resident(level, chunk)) {
+				problem.set("the chunk is not resident at the tail: " + chunk);
+				return;
+			}
+			if (snapshotBytes.get() == null) {
+				// The snapshot carries this armor stand: it exists before the capture and is gone by the install.
+				var inSnapshot = stand(level, chunk, origin.getY() + 1, 6);
+				carried.set(inSnapshot.getUUID());
+				snapshotBytes.set(capture(level, chunk, List.of(inSnapshot)));
+				inSnapshot.discard();
+				// The destination carries one the snapshot does not, so the install has to remove it.
+				stand(level, chunk, origin.getY() + 1, 10);
+				level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, origin.getY() + 1,
+					chunk.getMinBlockZ() + 4), Blocks.DIRT.defaultBlockState());
+				level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, origin.getY() + 1,
+					chunk.getMinBlockZ() + 11), Blocks.GRAVEL.defaultBlockState());
+			}
+			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
+		});
+
+		helper.runAfterDelay(4, () -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			var install = result.get();
+			helper.assertTrue(install != null, "the install never ran");
+			helper.assertTrue(install.installed(), "the entity install refused: " + install.outcome()
+				+ " fields=" + ResidentChunkGeneralInstall.differingFields(
+					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
+					LIMITS));
+			var level = helper.getLevel();
+			helper.assertTrue(level.getEntity(carried.get()) != null, "the snapshot's entity is back in the level");
+			helper.succeed();
+		});
+	}
+
+	/**
+	 * Every section of the general install refuses on its own, and the refusal names that section.
+	 *
+	 * <p>Each case damages exactly the one field its section reads, so the outcome says where the install stopped.
+	 * Terrain is staged before the first write, which is why a refusal there leaves the chunk as it was; every later
+	 * section has already written, so its refusal means the chunk must not be ticked. The last case leaves every
+	 * section intact and only hands the verification bytes from another chunk: the install writes the snapshot and
+	 * then refuses the result, which is the gate that keeps a half-restored chunk out of service.
+	 */
+	@GameTest
+	public void eachSectionRefusesItsOwnMalformedSnapshot(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
+		var base = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		var outcomes = new AtomicReference<String>();
+		var problem = new AtomicReference<String>();
+		var phase = new java.util.concurrent.atomic.AtomicInteger();
+		// The collected outcomes outlive one tail: a case whose install queued light is settled at the next one.
+		var collected = new java.util.LinkedHashMap<String, ResidentChunkGeneralInstall.Outcome>();
+		var waiting = new java.util.LinkedHashMap<String, java.util.function.Supplier<
+			ResidentChunkGeneralInstall.Outcome>>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (outcomes.get() != null || problem.get() != null) return;
+			var level = helper.getLevel();
+			try {
+				var seen = collected;
+				var pending = waiting;
+				if (phase.getAndSet(1) == 1) {
+					// The later tail: every install that queued light has published it, so each pending case gets
+					// its verdict now, and the case keeps its own expectation.
+					for (var entry : pending.entrySet()) {
+						seen.put(entry.getKey(), entry.getValue().get());
+					}
+					pending.clear();
+				} else {
+					record Case(String label, ChunkPos position, boolean withEntity,
+						java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
+					}
+					var cases = List.of(
+						new Case("terrain", new ChunkPos(base.x() + 1, base.z() + 4), false,
+							root -> root.getList("blocks").orElseThrow().getCompound(0).orElseThrow()
+								.putInt("y", 400), null),
+						new Case("metadata", new ChunkPos(base.x() + 2, base.z() + 4), false,
+							root -> root.getCompound("extra").orElseThrow().putLong("inhabited_time", -1L), null),
+						new Case("scheduled", new ChunkPos(base.x() + 3, base.z() + 4), false,
+							root -> root.getCompound("extra").orElseThrow().putLong("sub_tick_count", -1L), null),
+						new Case("light", new ChunkPos(base.x() + 4, base.z() + 4), false,
+							root -> root.getCompound("extra").orElseThrow().getList("light").orElseThrow().clear(),
+							null),
+						new Case("entities", new ChunkPos(base.x() + 5, base.z() + 4), true,
+							root -> root.getList("entities").orElseThrow().getCompound(0).orElseThrow()
+								.getCompound("data").orElseThrow().putString("id", "coworld:missing_type"), null),
+						new Case("verification", new ChunkPos(base.x() + 6, base.z() + 4), false, root -> { },
+							capture(level, base)));
+					for (var one : cases) {
+						var refusal = installWith(level, one.position(), one.withEntity(), one.damage(),
+							one.wantedOverride());
+						seen.put(one.label(), refusal.outcome());
+						if (refusal.settle() != null) pending.put(one.label(), refusal.settle());
+					}
+				}
+				var line = new StringBuilder();
+				for (var entry : seen.entrySet()) {
+					line.append(entry.getKey()).append('=').append(entry.getValue()).append(' ');
+				}
+				if (pending.isEmpty()) outcomes.set(line.toString());
+			} catch (RuntimeException failure) {
+				problem.set(failure.toString());
+			}
+		});
+
+		helper.runAfterDelay(4, () -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			var seen = outcomes.get();
+			helper.assertTrue(seen != null, "the refusals never ran");
+			for (var expected : List.of("terrain=REFUSED_TERRAIN", "metadata=REFUSED_METADATA",
+				"scheduled=REFUSED_SCHEDULED", "light=REFUSED_LIGHT", "entities=REFUSED_ENTITIES",
+				"verification=REFUSED_VERIFICATION")) {
+				helper.assertTrue(seen.contains(expected), "expected " + expected + " in: " + seen);
+			}
+			helper.succeed();
+		});
+	}
+
+	/**
+	 * One refusal against one destination chunk: capture the chunk, make it differ in more than one block, damage the
+	 * one field a section reads, then install. The partition is the chunk's own, so a refusal is never about randoms.
+	 */
+	private record Refusal(ResidentChunkGeneralInstall.Outcome outcome,
+			java.util.function.Supplier<ResidentChunkGeneralInstall.Outcome> settle) {
+	}
+
+	private static Refusal installWith(ServerLevel level, ChunkPos position,
+			boolean withEntity, java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
+		level.getChunk(position.x(), position.z());
+		LevelChunk chunk = level.getChunk(position.x(), position.z());
+		var partitions = partitions(position);
+		var carried = withEntity ? stand(level, position, ground(level, position, 6) + 1, 6) : null;
+		var entities = carried == null
+			? List.<net.minecraft.world.entity.Entity>of() : List.of(carried);
+		var source = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), entities, partitions);
+		var root = SnapshotAdapter.decodeRoot(source, LIMITS, level.dimension().identifier(), position);
+		if (carried != null) carried.discard();
+		level.setBlockAndUpdate(new BlockPos(position.getMinBlockX() + 3, ground(level, position, 3) + 1,
+			position.getMinBlockZ() + 3), Blocks.DIRT.defaultBlockState());
+		level.setBlockAndUpdate(new BlockPos(position.getMinBlockX() + 9, ground(level, position, 9) + 1,
+			position.getMinBlockZ() + 9), Blocks.GRAVEL.defaultBlockState());
+		damage.accept(root);
+		var unit = new TransferUnit(level.dimension().identifier(), Set.of(position));
+		var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+			level.getGameTime(), 1, GENERATION, root)));
+		var wanted = wantedOverride == null ? source : wantedOverride;
+		var outcome = ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, root, wanted, batch, LIMITS,
+			List.of(), partitions);
+		if (outcome != ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
+			return new Refusal(outcome, null);
+		}
+		// The install wrote the chunk and queued its light; the verdict comes at a later tail, once the engine has
+		// published it, and the boundary that verification runs at is that tail's, not this one's.
+		return new Refusal(outcome, () -> ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, chunk, root,
+			wanted, SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+				level.getGameTime(), 1, GENERATION, root))), LIMITS, List.of(), partitions));
+	}
+
+	/** The first y above the terrain at this column, so a test block lands on the surface rather than in the void. */
+	private static int ground(ServerLevel level, ChunkPos position, int offset) {
+		return level.getHeight(Heightmap.Types.MOTION_BLOCKING,
+			position.getMinBlockX() + offset, position.getMinBlockZ() + offset);
+	}
+
+	private static RngCapture.Partitions partitions(ChunkPos position) {
+		var partitions = new RngCapture.Partitions();
+		partitions.install(position,
+			new RngCapture.PartitionState(RngCapture.capture(new LegacyRandomSource(42)).orElseThrow(), 0));
+		return partitions;
+	}
+
+	private static net.minecraft.world.entity.Entity stand(ServerLevel level, ChunkPos chunk, int y, int offset) {
+		var stand = net.minecraft.world.entity.EntityTypes.ARMOR_STAND.create(level,
+			net.minecraft.world.entity.EntitySpawnReason.STRUCTURE);
+		stand.setPos(chunk.getMinBlockX() + offset + 0.5, y, chunk.getMinBlockZ() + offset + 0.5);
+		level.addFreshEntity(stand);
+		return stand;
+	}
+
+	/**
+	 * One install driven to its verdict across tails: the tail that installs writes the chunk and queues the light,
+	 * and a later tail verifies it once the engine has published that light.
+	 */
+	private static void installThenVerify(ServerLevel level, ChunkPos chunk, byte[] source,
+			java.util.List<? extends net.minecraft.world.entity.Entity> entities,
+			AtomicReference<SubServerSnapshotInstall.Result> result,
+			AtomicReference<SubServerSnapshotInstall.Pending> pending) {
+		if (result.get() != null) return;
+		if (pending.get() == null) {
+			var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)),
+				snapshot(level, chunk, source), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, entities,
+				new SubServerChunkRandoms());
+			if (install.awaitsVerification()) {
+				pending.set(install.pending());
+				return;
+			}
+			result.set(install);
+			return;
+		}
+		var verified = SubServerSnapshotInstall.verify(level, pending.get());
+		if (!verified.awaitsVerification()) {
+			result.set(verified);
+		}
+	}
+
+	/** The entities the destination chunk holds now, which a capture and the install both compare as part of it. */
+	private static List<? extends net.minecraft.world.entity.Entity> entitiesOf(ServerLevel level,
+			ChunkPos position) {
+		return level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(
+			net.minecraft.world.entity.Entity.class), entity -> entity.chunkPosition().equals(position));
+	}
+
+	/** The install only runs on a resident chunk, so the test says so rather than failing with an opaque outcome. */
+	private static boolean resident(ServerLevel level, ChunkPos position) {
+		level.getChunk(position.x(), position.z());
+		return level.getChunkSource().getChunkNow(position.x(), position.z()) != null;
+	}
+
+	private static byte[] capture(ServerLevel level, ChunkPos position) {
+		return capture(level, position, List.of());
+	}
+
+	private static byte[] capture(ServerLevel level, ChunkPos position,
+			java.util.List<? extends net.minecraft.world.entity.Entity> entities) {
+		var partitions = new RngCapture.Partitions();
+		var random = new LegacyRandomSource(42);
+		partitions.install(position, new RngCapture.PartitionState(RngCapture.capture(random).orElseThrow(), 0));
+		LevelChunk chunk = level.getChunk(position.x(), position.z());
+		return ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), entities, partitions);
+	}
+
+	private static Snapshot snapshot(ServerLevel level, ChunkPos position, byte[] bytes) {
+		return new Snapshot(new UUID(0L, 0xAA), level.dimension().identifier(), position.x(), position.z(),
+			level.getGameTime(), 1, GENERATION, bytes);
+	}
+
+	private static SubServerOwnership owning(ChunkPos position) {
+		var session = new UUID(0L, 0xAA);
+		var ownership = new SubServerOwnership(new SubServerOwnership.Tickets() {
+			@Override
+			public void retain(TransferUnit unit) {
+			}
+
+			@Override
+			public void release(TransferUnit unit) {
+			}
+		});
+		ownership.session(session);
+		var unit = new TransferUnit(net.minecraft.resources.Identifier.withDefaultNamespace("overworld"),
+			Set.of(position));
+		ownership.stopped(1, unit);
+		ownership.committed(1, new OwnerRef(session), GENERATION);
+		return ownership;
+	}
+}

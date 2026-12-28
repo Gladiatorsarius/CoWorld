@@ -144,8 +144,10 @@ public final class SubServerAgent {
 		if (tickets != null) {
 			tickets.release(ChunkPos.pack(chunkX, chunkZ));
 		}
-		// A chunk this child no longer owns stops being produced and stops carrying a baseline.
+		// A chunk this child no longer owns stops being produced and stops carrying a baseline, and an install of it
+		// that was still waiting for its light is no longer this child's to verify or to publish.
 		var position = new ChunkPos(chunkX, chunkZ);
+		snapshots.dropPending(dimension, position);
 		versions.drop(position);
 		if (randoms.holds(position)) {
 			randoms.release(position);
@@ -346,6 +348,10 @@ public final class SubServerAgent {
 			case HandoverPackets.Stop stop -> {
 				ownership.stopped(stop.attemptId(), stop.unit());
 				offers.retire(stop.attemptId());
+				// The unit is handed back, so nothing installed under it is still this child's to verify.
+				for (var chunk : stop.unit().chunks()) {
+					snapshots.dropPending(stop.unit().dimension().toString(), chunk);
+				}
 				CoWorldLog.debug("[subserver] stop attempt={} unit={}", stop.attemptId(), stop.unit());
 			}
 			case HandoverPackets.Commit commit -> {
@@ -391,11 +397,17 @@ public final class SubServerAgent {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
 			produceCycles(current);
+			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
+			// had a tick to publish the light it queued, so the verdict is the chunk's own state, and a chunk that
+			// fails is dropped rather than advertised as caught up.
+			for (var attempt : snapshots.verifyAtTickTail(this::verifySnapshot)) {
+				settle(attempt);
+			}
 			if (snapshots.waiting() == 0) {
 				return;
 			}
-			for (var installed : snapshots.drainAtTickTail(this::installSnapshot)) {
-				trackInstalled(installed);
+			for (var attempt : snapshots.drainAtTickTail(this::installSnapshot)) {
+				settle(attempt);
 			}
 		});
 	}
@@ -418,6 +430,39 @@ public final class SubServerAgent {
 					cycle.sequence(), cycle.frontiers().size(), cycle.records().size());
 			});
 		}
+	}
+
+	/**
+	 * A snapshot that was written and then failed verification leaves the chunk in neither state, so this child stops
+	 * holding it: the ticket is released, so it is no longer forced and cannot tick, and its boundary, its random
+	 * partition and its track go with it. The real server reclaims the unit on the session timeout; reporting the
+	 * failure on the link belongs with the server's reclaim path.
+	 */
+	/** What one attempt leaves for this child: a chunk to produce from, or one to drop. */
+	private void settle(SubServerSnapshotInstall.Intake.Attempt attempt) {
+		if (attempt.installed() != null) {
+			trackInstalled(attempt.installed());
+		} else if (attempt.untrustworthy()) {
+			abandon(attempt.snapshot());
+		}
+	}
+
+	/** Finishes one deferred install at this tail, in the level the snapshot names. */
+	private SubServerSnapshotInstall.Result verifySnapshot(Object state) {
+		if (!(state instanceof SubServerSnapshotInstall.Pending pending)) {
+			return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.REFUSED_MALFORMED, null);
+		}
+		ServerLevel level = levelFor(pending.snapshot().dimension());
+		if (level == null) {
+			return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.REFUSED_MALFORMED, null);
+		}
+		return SubServerSnapshotInstall.verify(level, pending);
+	}
+
+	private void abandon(SnapshotPackets.Snapshot snapshot) {
+		CoWorldLog.warn("[subserver] chunk abandoned after an unverified install chunk={}",
+			snapshot.x() + "," + snapshot.z());
+		releaseChunk(snapshot.dimension().toString(), snapshot.x(), snapshot.z());
 	}
 
 	/** Starts producing one installed chunk from the boundary its install anchored it to. */
