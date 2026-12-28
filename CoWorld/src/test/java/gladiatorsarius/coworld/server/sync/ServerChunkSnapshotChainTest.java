@@ -305,6 +305,19 @@ class ServerChunkSnapshotChainTest {
 	}
 
 	@Test
+	void stoppingFreesTheNextTicksCapture() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+
+		fixture.chain.stop();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+
+		assertEquals(2, fixture.sent.size());
+	}
+
+	@Test
 	void leavingWithoutASessionChangesNothing() {
 		var fixture = new Fixture();
 

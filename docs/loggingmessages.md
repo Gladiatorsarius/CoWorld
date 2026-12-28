@@ -80,7 +80,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[redstone]` | `band capture refused dimension={} boundary={} chunk={}` | A boundary side could not be read at the completed tail; nothing is published for it. |
 | `CoWorldServer` | `[redstone]` | `band evaluated dimension={} boundary={} status={}` | A boundary's status changed after a capture, with the dependency-rule verdict for it. |
 | `CoWorldServer` | `[sync]` | `chunk snapshot chain ready` | The server built its one chunk snapshot chain and installed the change marks it watches with. |
-| `CoWorldServer` | `[sync]` | `chunk snapshot sent session={} dimension={} chunk={},{} tick={} version={}` | One session's snapshot went to its connection, with the boundary it names. |
+| `CoWorldServer` | `[sync]` | `chunk snapshot queued session={} dimension={} chunk={},{} tick={} version={}` | One session's snapshot was queued for its paced part send, with the boundary it names. |
+| `CoWorldServer` | `[sync]` | `chunk snapshot not queued session={}` | The snapshot could not be queued for that session: no connection, no live snapshot session, or a limit that cannot pay for one part. |
 | `CoWorldServer` | `[sync]` | `chunk snapshot dropped session={} reason=no connection` | A snapshot was ready for a session whose player is no longer connected; nothing was sent. |
 | `CoWorldServer` | `[sync]` | `chunk snapshots failed reason={}` | One tick's snapshot pass threw; the tick continues and the next one retries. |
 | `CoWorldServer` | `[ownership]` | `spine ready max_set_chunks={} release_distance={} offer_timeout_ticks={}` | The real server built its one ownership ledger, claim arbiter and TPS guard from the server config. |

@@ -94,6 +94,21 @@ class BackgroundSyncQueueTest {
 	}
 
 	@Test
+	void aChunkPutBackKeepsItsTurnAndNothingElseCan() {
+		var queue = new BackgroundSyncQueue();
+		var first = pos(0, 0);
+		var second = pos(1, 0);
+		queue.replan(null, sample(7, HERE, 0, 0, false), List.of(first, second), List.of(), Map.of());
+		var deferred = queue.beginNext().orElseThrow();
+
+		assertTrue(queue.requeueFront(deferred));
+		assertFalse(queue.requeueFront(deferred));
+		assertFalse(queue.requeueFront(null));
+
+		assertEquals(deferred, queue.beginNext().orElseThrow());
+	}
+
+	@Test
 	void negativePositionImmediatelyBelowZeroIsInTheNegativeChunk() {
 		var current = sample(1, HERE, -Double.MIN_VALUE, 0, false);
 
