@@ -97,6 +97,8 @@ public final class HandoverCoordinator {
 	}
 
 	private final OwnershipLedger ledger;
+	/** The input routes of the sessions taking part, so a unit's targets pause while its attempt is live. */
+	private gladiatorsarius.coworld.server.deltasync.ServerInputLanes inputs;
 	private final StopEligibility eligibility;
 	private final Function<OwnershipLedger.Owner, Peer> peers;
 	private final Map<Long, OwnershipLedger.Offer> active = new LinkedHashMap<>();
@@ -118,6 +120,11 @@ public final class HandoverCoordinator {
 		this.ledger = ledger;
 		this.eligibility = eligibility;
 		this.peers = peers;
+	}
+
+	/** Supply the input routes, so an attempt pauses its unit's targets and a failed attempt resumes them. */
+	public void inputs(gladiatorsarius.coworld.server.deltasync.ServerInputLanes inputs) {
+		this.inputs = inputs;
 	}
 
 	/**
@@ -226,6 +233,7 @@ public final class HandoverCoordinator {
 			return Optional.empty();
 		}
 		active.put(offer.id(), offer);
+		pauseRoutes(offer);
 		starting = offer.id();
 		startingCommitted = false;
 		try {
@@ -371,6 +379,7 @@ public final class HandoverCoordinator {
 	}
 
 	private void abortAttempt(OwnershipLedger.Offer offer, long now) {
+		resumeRoutes(offer);
 		active.remove(offer.id());
 		awaitingStop.remove(offer.id());
 		begun.remove(offer.id());
@@ -431,4 +440,35 @@ public final class HandoverCoordinator {
 		return new HandoverPackets.FinalState(state.lastCompletedTicksAtStop(),
 			wireBoundary(state.boundary()), state.stateId());
 	}
+
+	/** Pause every member's input target for this attempt, so an action during the handover is retained. */
+	private void pauseRoutes(OwnershipLedger.Offer offer) {
+		routes(offer, true);
+	}
+
+	/** Resume the targets a failed attempt paused, so the owner receives its retained actions again. */
+	private void resumeRoutes(OwnershipLedger.Offer offer) {
+		routes(offer, false);
+	}
+
+	private void routes(OwnershipLedger.Offer offer, boolean pause) {
+		var lanes = this.inputs;
+		if (lanes == null || !(offer.source() instanceof OwnershipLedger.SubServer source)) {
+			return;
+		}
+		for (var member : offer.unit().chunks()) {
+			var generation = offer.sourceGenerations().get(member);
+			if (generation == null) {
+				continue;
+			}
+			var chunk = new gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey(
+				offer.unit().dimension(), member);
+			if (pause) {
+				lanes.pause(chunk, source.sessionId(), generation);
+			} else {
+				lanes.resume(chunk, source.sessionId(), generation);
+			}
+		}
+	}
+
 }

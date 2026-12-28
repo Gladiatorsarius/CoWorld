@@ -55,6 +55,24 @@ public final class ServerInputLanes {
 	}
 
 	/**
+	 * Pause one target for a handover: the owner keeps its sequences but the real server stops forwarding to it until
+	 * the attempt resolves, so an action that arrives during the attempt is retained rather than sent to an owner that
+	 * is about to stop.
+	 *
+	 * @return false when this session has no such target at that generation
+	 */
+	public boolean pause(ChunkHashComparer.ChunkKey chunk, UUID session, long generation) {
+		var routing = routes.get(Objects.requireNonNull(session, "session"));
+		return routing != null && routing.pause(Objects.requireNonNull(chunk, "chunk"), session, generation);
+	}
+
+	/** Resume a target whose attempt failed, so the owner receives its retained actions again. */
+	public boolean resume(ChunkHashComparer.ChunkKey chunk, UUID session, long generation) {
+		var routing = routes.get(Objects.requireNonNull(session, "session"));
+		return routing != null && routing.resume(Objects.requireNonNull(chunk, "chunk"), session, generation);
+	}
+
+	/**
 	 * Move one target from the session handing it over to the session taking it, at the floor the handing-over session
 	 * acknowledged. The sequence history travels with the target, so the new owner's routing answers for it and the
 	 * old owner's no longer does.

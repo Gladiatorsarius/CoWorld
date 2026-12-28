@@ -243,6 +243,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					CoWorldServer::committedOwner, inputLanes);
 				pendingDrops = new gladiatorsarius.coworld.server.deltasync.PendingDrops();
 				predictionReverts = new gladiatorsarius.coworld.server.deltasync.PredictionReverts();
+				var coordinator = handovers;
+				if (coordinator != null) coordinator.inputs(inputLanes);
 				cycleLanes.inputs(inputLanes);
 			}
 			if (ownership != null) {

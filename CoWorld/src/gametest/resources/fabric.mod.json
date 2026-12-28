@@ -10,6 +10,7 @@
       "gladiatorsarius.coworld.gametest.ClaimRoundGameTest",
       "gladiatorsarius.coworld.gametest.ChunkScheduledTickMarksGameTest",
       "gladiatorsarius.coworld.gametest.ChunkSnapshotCaptureGameTest",
+      "gladiatorsarius.coworld.gametest.HandoverPauseGameTest",
       "gladiatorsarius.coworld.gametest.ChunkSnapshotDeliveryGameTest",
       "gladiatorsarius.coworld.gametest.ChunkEntityMarksGameTest",
       "gladiatorsarius.coworld.gametest.EntityGroupStateGameTest",

@@ -502,6 +502,41 @@ class HandoverCoordinatorTest {
 		assertEquals(dispatched + 1, received(CLIENT).size());
 	}
 
+	@Test
+	void aHandoverPausesTheUnitsInputTargetAndAFailedAttemptResumesIt() {
+		var other = new OwnershipLedger.SubServer(new UUID(0L, 11L));
+		connect(SERVER);
+		connect(CLIENT);
+		connect(other);
+		var inputs = new gladiatorsarius.coworld.server.deltasync.ServerInputLanes();
+		inputs.joined(SESSION);
+		inputs.joined(other.sessionId());
+		coordinator.inputs(inputs);
+		transferToClient();
+		var key = new gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey(OVERWORLD, CHUNK);
+		var routing = inputs.routing(SESSION).orElseThrow();
+		assertEquals(gladiatorsarius.coworld.server.deltasync.InputRouting.Forwarded.SENT,
+			routing.forward(key, SESSION, 1L, new UUID(0L, 3L), update(2)).forwarded(),
+			"the owner receives an action while it holds the unit");
+
+		var attempt = coordinator.begin(UNIT, CLIENT, other, 10L).orElseThrow();
+		var during = routing.forward(key, SESSION, 1L, new UUID(0L, 4L), update(3));
+
+		assertEquals(gladiatorsarius.coworld.server.deltasync.InputRouting.Forwarded.HELD, during.forwarded(),
+			"an action that arrives during the attempt is retained instead of sent to an owner that is stopping");
+		assertTrue(during.delivery().isEmpty(), "and nothing is sent for it");
+
+		coordinator.abort(attempt.id(), 11L);
+
+		assertEquals(gladiatorsarius.coworld.server.deltasync.InputRouting.Forwarded.SENT,
+			routing.forward(key, SESSION, 1L, new UUID(0L, 5L), update(4)).forwarded(),
+			"a failed attempt resumes the target, so the owner receives actions again");
+	}
+
+	private static gladiatorsarius.coworld.common.protocol.InputPackets.BlockUpdate update(int x) {
+		return new gladiatorsarius.coworld.common.protocol.InputPackets.BlockUpdate(x, 70, 3, "minecraft:andesite");
+	}
+
 	private long transferToClient() {
 		connect(SERVER);
 		connect(CLIENT);
