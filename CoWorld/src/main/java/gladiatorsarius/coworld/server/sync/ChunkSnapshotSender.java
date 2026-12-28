@@ -50,6 +50,16 @@ public final class ChunkSnapshotSender {
 	/** The canonical snapshot bytes for a chunk at a boundary, or empty when it cannot capture them. */
 	public interface Captures {
 		Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, Boundary boundary);
+
+		/**
+		 * Capture one chunk of a unit that also carries entity groups. The members those groups carry travel in the
+		 * group's own payload, so they must not appear in a chunk's entity list as well: a group is one transfer
+		 * unit even when its members span chunks, and carrying a member twice would install it twice.
+		 */
+		default Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, Boundary boundary,
+				java.util.Set<java.util.UUID> carriedMembers) {
+			return capture(chunk, boundary);
+		}
 	}
 
 	private final Boundaries boundaries;

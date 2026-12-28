@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class AcceptTest {
 	@Test
 	void rejectsUnsupportedProtocolVersion() {
-		Check.rejects(() -> new Accept(2, 0, 0, Wire.SERVER_UUID, CoWorldPackets.ModStateVerdict.COMPATIBLE));
+		Check.rejects(() -> new Accept(3, 0, 0, Wire.SERVER_UUID, CoWorldPackets.ModStateVerdict.COMPATIBLE));
 	}
 
 	@Test
