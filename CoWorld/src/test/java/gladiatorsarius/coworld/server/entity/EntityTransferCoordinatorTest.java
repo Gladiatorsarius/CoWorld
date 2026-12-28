@@ -267,6 +267,26 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
+	void aHoldIsKeptRightUpToTheTimeoutAndOnlyThenReleased() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+
+		// One tick before the window closes the hold is still the transfer's, so the boundary is not shifted early.
+		assertEquals(0, coordinator.tick(OVERWORLD,
+			41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS - 1, horseAndRider(), committed, states(true)));
+		assertEquals(1, coordinator.count());
+		assertFalse(coordinator.mayTick(LEAD));
+
+		assertEquals(0, coordinator.tick(OVERWORLD, 41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS,
+			horseAndRider(), committed, states(true)));
+		assertEquals(0, coordinator.count());
+		assertTrue(coordinator.mayTick(LEAD));
+	}
+
+	@Test
 	void aGroupThatLeavesTheLevelReleasesTheHoldItLeft() {
 		var delivery = new Delivery();
 		var committed = new Committed();

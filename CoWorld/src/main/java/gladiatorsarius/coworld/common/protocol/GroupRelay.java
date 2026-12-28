@@ -87,7 +87,7 @@ public final class GroupRelay {
 
 	/** The group one frame carries. Another kind of frame, a truncated one or one with trailing bytes is refused. */
 	public static EntityGroupState payload(byte[] frame) {
-		if (!isGroupFrame(frame) || frame.length > SubServerLink.MAX_FRAME_BYTES) {
+		if (!isGroupFrame(frame)) {
 			throw new IllegalArgumentException("not an entity group frame");
 		}
 		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.wrappedBuffer(frame, 1, frame.length - 1));

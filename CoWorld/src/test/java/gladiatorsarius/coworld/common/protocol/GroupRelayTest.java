@@ -48,6 +48,53 @@ class GroupRelayTest {
 	}
 
 	@Test
+	void aFrameOfJustTheTagAndOneByteIsStillAGroup() {
+		// The tag alone is not a group, and the tag plus one byte is: the boundary is length two, not "more than two".
+		assertFalse(GroupRelay.isGroupFrame(new byte[] {GroupRelay.GROUP}));
+		assertTrue(GroupRelay.isGroupFrame(new byte[] {GroupRelay.GROUP, 1}));
+	}
+
+	@Test
+	void aGroupThatExactlyFillsOneLinkFrameIsStillSentAndOneByteMoreIsNot() {
+		// The frame bound is inclusive: a body of MAX_FRAME_BYTES - 1 is the largest group one frame carries.
+		int size = SubServerLink.MAX_FRAME_BYTES - 1 - encodedLength(new byte[] {1});
+		for (int attempt = 0; attempt < 8; attempt++) {
+			int encoded = encodedLength(new byte[size]);
+			if (encoded == SubServerLink.MAX_FRAME_BYTES - 1) break;
+			size += (SubServerLink.MAX_FRAME_BYTES - 1) - encoded;
+		}
+		assertEquals(SubServerLink.MAX_FRAME_BYTES - 1, encodedLength(new byte[size]));
+		byte[] frame = GroupRelay.frame(group(new byte[size]));
+		assertEquals(SubServerLink.MAX_FRAME_BYTES, frame.length);
+		int tooBig = size + 1;
+		assertThrows(IllegalArgumentException.class, () -> GroupRelay.frame(group(new byte[tooBig])));
+	}
+
+	@Test
+	void aBodyOfExactlyOneLinkFrameIsRefused() {
+		// The bound is exclusive on the body: a body of exactly MAX_FRAME_BYTES leaves no room for the tag.
+		int size = SubServerLink.MAX_FRAME_BYTES - encodedLength(new byte[] {1});
+		for (int attempt = 0; attempt < 8; attempt++) {
+			int encoded = encodedLength(new byte[size]);
+			if (encoded == SubServerLink.MAX_FRAME_BYTES) break;
+			size += SubServerLink.MAX_FRAME_BYTES - encoded;
+		}
+		assertEquals(SubServerLink.MAX_FRAME_BYTES, encodedLength(new byte[size]));
+		int body = size;
+		assertThrows(IllegalArgumentException.class, () -> GroupRelay.frame(group(new byte[body])));
+	}
+
+	private static int encodedLength(byte[] data) {
+		var buffer = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+		try {
+			EntityGroupState.CODEC.encode(buffer, group(data));
+			return buffer.readableBytes();
+		} finally {
+			buffer.release();
+		}
+	}
+
+	@Test
 	void aGroupLargerThanOneLinkFrameIsRefusedRatherThanTruncated() {
 		byte[] tooBig = new byte[SubServerLink.MAX_FRAME_BYTES];
 		assertThrows(IllegalArgumentException.class, () -> GroupRelay.frame(group(tooBig)));
