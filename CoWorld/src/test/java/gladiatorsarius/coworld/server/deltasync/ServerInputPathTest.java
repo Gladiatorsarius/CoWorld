@@ -84,6 +84,32 @@ class ServerInputPathTest {
 	}
 
 	@Test
+	void anActionHeldForAHandoverWaitsWithoutAging() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		var first = InputRelay.delivery(path.action(WORLD, PLACE, CAUSE, update()).frame().orElseThrow());
+		path.acknowledge(SESSION, new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x(), POSITION.z(), SESSION, GENERATION), first.sequence()));
+		var routing = lanes.routing(SESSION).orElseThrow();
+		assertTrue(routing.pause(KEY, SESSION, GENERATION), "the target is paused for a handover");
+
+		var held = path.action(WORLD, PLACE.offset(1, 0, 0), new UUID(0L, 2L), update());
+
+		assertEquals(gladiatorsarius.coworld.server.deltasync.ServerInputForwarding.Decision.HELD,
+			held.decision(), "an action during the hold is retained");
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1);
+		assertTrue(path.replay(SESSION).isEmpty(), "and nothing is delivered while the target is paused");
+		assertTrue(path.takeGivenUp(SESSION).isEmpty(), "a held action is never given up for waiting");
+
+		assertTrue(routing.resume(KEY, SESSION, GENERATION), "the attempt failed and the target resumes");
+		var delivered = path.replay(SESSION);
+
+		assertEquals(1, delivered.size(), "the held action is delivered once routing resumes, however long it waited");
+	}
+
+	@Test
 	void anAcknowledgedActionStopsWaiting() {
 		var lanes = new ServerInputLanes();
 		lanes.joined(SESSION);

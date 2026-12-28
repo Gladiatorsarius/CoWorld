@@ -71,6 +71,46 @@ public final class HandoverPauseGameTest {
 			"a failed attempt resumes the target, so the owner receives its actions again, got " + resumed.forwarded());
 	}
 
+	@GameTest
+	public void aHeldActionIsSentOnceRoutingResumes(GameTestHelper helper) {
+		var level = helper.getLevel();
+		var dimension = level.dimension().identifier();
+		var origin = helper.absolutePos(new BlockPos(3, 3, 3));
+		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		var unit = new TransferUnit(dimension, Set.of(chunk));
+		var from = new OwnershipLedger.SubServer(new UUID(0L, 0xF6L));
+		var to = new OwnershipLedger.SubServer(new UUID(0L, 0x07L));
+
+		var ledger = new OwnershipLedger(100);
+		var coordinator = new HandoverCoordinator(ledger, offer -> true, owner -> payload -> { });
+		var inputs = new ServerInputLanes();
+		inputs.joined(from.sessionId());
+		inputs.joined(to.sessionId());
+		coordinator.inputs(inputs);
+		offer(helper, ledger, unit, OwnershipLedger.RealServer.INSTANCE, from, chunk);
+
+		var key = new ChunkHashComparer.ChunkKey(dimension, chunk);
+		var scope = new InputScope<>(key, from.sessionId(), GENERATION);
+		var path = new gladiatorsarius.coworld.server.deltasync.ServerInputPath(ignored -> Optional.of(scope), inputs);
+		path.tick(0);
+		var attempt = coordinator.begin(unit, from, to, 10L).orElse(null);
+		helper.assertTrue(attempt != null, "the ledger offers the unit it owns to the second session");
+
+		var held = path.action(dimension, origin, new UUID(0L, 1L), update(origin));
+		helper.assertTrue(held.decision() == gladiatorsarius.coworld.server.deltasync.ServerInputForwarding.Decision.HELD,
+			"an action during the attempt is held, got " + held.decision());
+		path.tick(gladiatorsarius.coworld.server.deltasync.ServerInputPath.GIVE_UP_TICKS + 1);
+		helper.assertTrue(path.replay(from.sessionId()).isEmpty(),
+			"nothing is delivered while the target is paused, however long the hold lasts");
+		helper.assertTrue(path.takeGivenUp(from.sessionId()).isEmpty(),
+			"a held action is never given up for waiting");
+
+		helper.assertTrue(coordinator.abort(attempt.id(), 11L), "the attempt is aborted");
+
+		helper.assertTrue(path.replay(from.sessionId()).size() == 1,
+			"the held action is delivered once routing resumes");
+	}
+
 	private static InputPackets.BlockUpdate update(BlockPos position) {
 		return new InputPackets.BlockUpdate(position.getX(), position.getY(), position.getZ(), "minecraft:andesite");
 	}

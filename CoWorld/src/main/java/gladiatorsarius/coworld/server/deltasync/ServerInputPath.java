@@ -82,6 +82,8 @@ public final class ServerInputPath {
 
 	private final Map<UUID, Map<Sent, Retry>> retries = new java.util.HashMap<>();
 	private final Map<UUID, java.util.ArrayDeque<Predicted>> predicted = new java.util.HashMap<>();
+	/** The actions this server has given up on, so the routing's retained copy is never delivered later. */
+	private final Map<UUID, java.util.Set<Sent>> abandoned = new java.util.HashMap<>();
 	/** The predictions this server has stopped trying to deliver, waiting for the caller to correct them. */
 	private final Map<UUID, java.util.List<GivenUp>> givenUp = new java.util.HashMap<>();
 	private long now;
@@ -150,17 +152,19 @@ public final class ServerInputPath {
 	 * turn one action into two.
 	 */
 	public java.util.List<InputPackets.Delivery> replay(UUID session) {
-		var pending = retries.get(session);
-		if (pending == null || pending.isEmpty()) return java.util.List.of();
+		var pending = retries.computeIfAbsent(session, ignored -> new java.util.HashMap<>());
 		sweepGivenUp(session, pending);
-		boolean due = false;
+		boolean due = pending.isEmpty();
 		for (var retry : pending.values()) {
 			if (retry.dueAt() <= now) {
 				due = true;
 				break;
 			}
 		}
-		if (!due) return java.util.List.of();
+		if (!due) {
+			if (pending.isEmpty()) retries.remove(session);
+			return java.util.List.of();
+		}
 		var routing = lanes.routing(session);
 		if (routing.isEmpty()) return java.util.List.of();
 		var deliveries = new java.util.ArrayList<InputPackets.Delivery>();
@@ -168,9 +172,13 @@ public final class ServerInputPath {
 			var key = new Sent(new ChunkHashComparer.ChunkKey(delivery.scope().dimension(),
 				new net.minecraft.world.level.ChunkPos(delivery.scope().x(), delivery.scope().z())), delivery.sequence());
 			var retry = pending.get(key);
-			if (retry == null || retry.dueAt() > now) continue;
+			if (retry == null && abandoned.getOrDefault(session, java.util.Set.of()).contains(key)) continue;
+			if (retry != null && retry.dueAt() > now) continue;
+			// A target held for a handover has a sequence but nothing was ever sent, so it has no retry of its own:
+			// its first send is the one that starts the clock, which is what keeps a long handover from giving up on
+			// an action that was only waiting for the routing to resume.
 			deliveries.add(delivery);
-			pending.put(key, retry.resent(now));
+			pending.put(key, retry == null ? new Retry(now + RESEND_TIMEOUT_TICKS, 1, now) : retry.resent(now));
 		}
 		return deliveries;
 	}
@@ -188,6 +196,7 @@ public final class ServerInputPath {
 				continue;
 			}
 			iterator.remove();
+			abandoned.computeIfAbsent(session, ignored -> new java.util.HashSet<>()).add(entry.getKey());
 			if (writes == null || writes.isEmpty()) {
 				continue;
 			}
@@ -203,9 +212,6 @@ public final class ServerInputPath {
 		}
 		if (writes != null && writes.isEmpty()) {
 			predicted.remove(session);
-		}
-		if (pending.isEmpty()) {
-			retries.remove(session);
 		}
 	}
 
