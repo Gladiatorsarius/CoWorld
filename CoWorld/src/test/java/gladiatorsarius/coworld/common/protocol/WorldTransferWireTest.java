@@ -11,6 +11,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class WorldTransferWireTest {
@@ -236,6 +237,17 @@ class WorldTransferWireTest {
 
 		assertEquals(limit, decoded.entryIndexes().length);
 		assertEquals(limit - 1, decoded.entryIndexes()[limit - 1]);
+	}
+
+	@Test
+	void eachWorldPayloadNamesItsOwnType() {
+		// A payload whose type() is not its registered type can never be decoded on the other side, and a mutant that
+		// returns null there would otherwise pass unnoticed.
+		var have = new SyncWorldHave(SESSION, REVISION, new int[] {1});
+		var part = new SyncWorldPart(SESSION, REVISION, 0, 0L, 8L, payload(8));
+
+		assertSame(SyncWorldHave.TYPE, have.type());
+		assertSame(SyncWorldPart.TYPE, part.type());
 	}
 
 	@Test
