@@ -459,10 +459,16 @@ public final class SubServerAgent {
 		return SubServerSnapshotInstall.verify(level, pending);
 	}
 
+	/**
+	 * Drops a chunk this child cannot vouch for and tells the real server, so it reclaims the session's chunks now
+	 * rather than after a heartbeat timeout that a stopped child will never send. The chunk is neither its old state
+	 * nor the snapshot's, so it must not be ticked and its unit cannot be advertised as completing ticks.
+	 */
 	private void abandon(SnapshotPackets.Snapshot snapshot) {
 		CoWorldLog.warn("[subserver] chunk abandoned after an unverified install chunk={}",
 			snapshot.x() + "," + snapshot.z());
 		releaseChunk(snapshot.dimension().toString(), snapshot.x(), snapshot.z());
+		reportFailure(SubServerLink.FAILURE_UNVERIFIED_INSTALL);
 	}
 
 	/** Starts producing one installed chunk from the boundary its install anchored it to. */
