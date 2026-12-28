@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `097ffbce`
+- Built from commit: `57fa0928`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1250,11 +1250,11 @@ _Questions this graph is uniquely positioned to answer:_
   _316 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `ResidentBorderBandCaptureTest` be split into smaller, more focused modules?**
   _Cohesion score 0.0890937019969278 - nodes in this community are weakly interconnected._
-- **Why does `HandshakeHandler` connect `HandshakeHandler` to `CoWorldServer.java`, `.onInitializeServer`, `CacheDeclaration`, `.assertEquals`, `Accept`, `CoWorldConfig`, `SessionManager`, `SnapshotSessions`?**
+- **Why does `Position` connect `Position` to `ResidentBorderBandCaptureTest`, `VanillaRepeaterComparatorRuleTest`, `list`, `VanillaQuasiConnectivityRuleTest`, `VanillaConductorRuleTest`, `LedgerBackedArbitrationTest`, `map`, `BandFactsTest`, `.assertEquals`, `ConsolidationHold`, `org.spongepowered.asm.mixin.Mixin`, `TopologyChangeDecisionTest`, `RedstoneSetGraph`, `net.minecraft.server.level.ServerLevel`, `.around`, `RedstoneSetGraphTest`, `VanillaObserverRuleTest`, `VanillaPistonMoveRuleTest`, `MultiBorderPreviewTest`, `VanillaDustRuleTest`, `ConsolidationCornerReservationCompositionTest`, `Chunk`, `BandSummary`, `VanillaObserverRearNotificationRuleTest`, `Fact`, `ConsolidationSourcePlannerTest`, `.preflight`, `VanillaNeighborNotificationRuleTest`?**
   _High betweenness centrality (0.021) - this node is a cross-community bridge._
 - **Should `VanillaRepeaterComparatorRuleTest` be split into smaller, more focused modules?**
   _Cohesion score 0.14709851551956815 - nodes in this community are weakly interconnected._
-- **Why does `CacheDeclaration` connect `CacheDeclaration` to `CoWorldServer.java`, `HelloTest`, `HandshakeHandler`, `ClientNetworkBridge.java`, `CoWorldPackets`, `net.minecraft.network.FriendlyByteBuf`, `ServerSyncCoordinator`, `ClientSyncBridge`, `SyncIdentity`, `Single implementation list`, `ClientSettings`, `.rejects`, `CoWorld Handshake`, `Handshake`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `HandshakeHandler` connect `HandshakeHandler` to `CoWorldServer.java`, `.onInitializeServer`, `CacheDeclaration`, `.assertEquals`, `Accept`, `CoWorldConfig`, `SessionManager`, `SnapshotSessions`?**
+  _High betweenness centrality (0.021) - this node is a cross-community bridge._
 - **Should `net.minecraft.core.BlockPos` be split into smaller, more focused modules?**
   _Cohesion score 0.06905370843989769 - nodes in this community are weakly interconnected._
