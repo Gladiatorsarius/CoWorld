@@ -210,20 +210,20 @@ class OwnershipLedgerTest {
 	}
 
 	@Test
-	void anAbortWritesNoUnitAndLeavesTheCommittedOne() {
-		// An offer that is aborted before it commits names no unit: the chunks are still in whatever unit they were
-		// committed under, which is what their owner still says.
-		var aborted = offer(INSTANCE, ALICE, 100);
-
-		assertTrue(ledger.abort(aborted).isPresent());
-		assertTrue(ledger.unitAt(OVERWORLD, WEST).isEmpty(), "an aborted offer writes no unit");
-
-		// And a later commit names it, so both paths read the same map.
-		var committed = offer(INSTANCE, ALICE, 200);
-		stop(committed, 201);
-		assertTrue(ledger.sourceStopped(committed, INSTANCE, FINAL, 202));
-		assertTrue(ledger.destinationInstalled(committed, ALICE, FINAL, 203).isPresent());
+	void anAbortLeavesTheEntryAnEarlierCommitMade() {
+		var first = offer(INSTANCE, ALICE, 100);
+		stop(first, 101);
+		assertTrue(ledger.sourceStopped(first, INSTANCE, FINAL, 102));
+		assertTrue(ledger.destinationInstalled(first, ALICE, FINAL, 103).isPresent());
 		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST));
+
+		// The unit the player would leave next: ALICE owns it now, so it may offer it on.
+		var second = ledger.offer(UNIT, ALICE, BOB, 110).orElseThrow();
+		assertTrue(ledger.abort(second).isPresent());
+
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST),
+			"an aborted offer writes no unit, so the one the commit made stands");
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, EAST));
 	}
 
 	@Test
