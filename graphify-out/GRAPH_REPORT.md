@@ -1,17 +1,17 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 561 files · ~362,409 words
+- 561 files · ~362,433 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 6, .properties 2, .gz 2)
 
 ## Summary
-- 9530 nodes · 38722 edges · 428 communities (177 shown, 251 thin omitted)
+- 9530 nodes · 38723 edges · 428 communities (177 shown, 251 thin omitted)
 - Extraction: 87% EXTRACTED · 13% INFERRED · 0% AMBIGUOUS · INFERRED: 5095 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `f5f4a272`
+- Built from commit: `d892834b`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1022,7 +1022,7 @@ Nodes (6): Delta sync, Latest applied state, Ordering and recovery, Other chunks
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `TransferUnit` connect `net.minecraft.world.level.ChunkPos` to `objects`, `.accepts`, `Position`, `TopologyChangeDecisionTest`, `Assignment`, `Offer`, `Attempt`, `HandBackTrackerTest`, `OwnershipLedger`, `HandoverCoordinatorTest`, `CoWorldServer.java`, `net.minecraft.nbt.ListTag`, `HandoverRelayTest`, `net.minecraft.network.FriendlyByteBuf`, `ConsolidationCornerReservationCompositionTest`, `SyncAdmissionResult`, `ModStateVetoEvidenceTest`, `Snapshot adapter`, `HistoryBoundary`, `ConsolidationScopeProjectionTest`, `AdapterManifestTest`, `ClaimArbiter`, `LedgerBackedArbitrationTest`, `Outcome`, `ClaimRoundsTest`, `ConsolidationSourcePlannerTest`, `.view`, `SubServerOwnership`, `VanillaPistonMoveRuleTest`, `ObservedStopProjectionTest`, `uuid`, `net.minecraft.server.level.ServerLevel`, `OwnedChunkLanesTest`, `History`, `SourceHandoverFenceTest`, `.vetoes`, `Classified`, `.bind`, `SnapshotEntityGraph`, `Tickets`, `OwnershipSessions`, `list`, `SnapshotEntityGraphTest`, `Chunk`, `net.minecraft.gametest.framework.GameTestHelper`?**
-  _High betweenness centrality (0.032) - this node is a cross-community bridge._
+  _High betweenness centrality (0.033) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `TransferUnit` (e.g. with `.comparesMembersWithoutInputOrder()` and `.copiesMembershipAtConstruction()`) actually correct?**
   _`TransferUnit` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `BOUND`, `NOT_PAIRED`, `NOT_LIVE` to the rest of the system?**
@@ -1030,7 +1030,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `ResidentBorderBandCaptureTest` be split into smaller, more focused modules?**
   _Cohesion score 0.07367641614216956 - nodes in this community are weakly interconnected._
 - **Why does `Position` connect `Position` to `ResidentBorderBandCaptureTest`, `VanillaRepeaterComparatorRuleTest`, `BorderTopology`, `VanillaQuasiConnectivityRuleTest`, `TopologyChangeDecisionTest`, `VanillaConductorRuleTest`, `.assertEquals`, `BandFactsTest`, `OwnershipLedger`, `ConsolidationCornerReservationCompositionTest`, `LedgerBackedArbitrationTest`, `RedstoneSetGraphTest`, `ConsolidationSourcePlannerTest`, `VanillaPistonMoveRuleTest`, `VanillaDustRuleTest`, `VanillaObserverRearNotificationRuleTest`, `Footprint`, `net.minecraft.world.level.block.state.BlockState`, `.block`, `Fact`, `VanillaObserverRuleTest`, `list`, `Chunk`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **Should `VanillaRepeaterComparatorRuleTest` be split into smaller, more focused modules?**
   _Cohesion score 0.11690821256038647 - nodes in this community are weakly interconnected._
 - **Why does `CacheDeclaration` connect `SyncIdentity` to `ioexception`, `Single implementation list`, `HelloTest`, `ManifestEntry`, `CacheCompatibilityValidatorTest`, `ClientSyncBridge`, `CoWorldServer.java`, `net.minecraft.network.FriendlyByteBuf`, `CacheMetadata`, `CacheDeclarationTest`, `uuid`, `.onInitializeServer`, `HandshakeHandler`, `CoWorldPackets`, `Handshake`?**
