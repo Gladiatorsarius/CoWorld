@@ -118,6 +118,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static boolean forwardPlayerInput;
 	/** The breaks that left the real server and wait for the owner's cycle to confirm them before they drop. */
 	private static gladiatorsarius.coworld.server.deltasync.PendingDrops pendingDrops;
+	/** The predictions given up on, waiting to be corrected a few per tick. */
+	private static gladiatorsarius.coworld.server.deltasync.PredictionReverts predictionReverts;
 	/** The server's tick as of its last completed tick, which is the clock the input path ages by. */
 	private static long serverTick;
 	/** The facts of the last ranked round, so an eligibility check can ask what is true now. */
@@ -206,6 +208,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				inputPath = new gladiatorsarius.coworld.server.deltasync.ServerInputPath(
 					CoWorldServer::committedOwner, inputLanes);
 				pendingDrops = new gladiatorsarius.coworld.server.deltasync.PendingDrops();
+				predictionReverts = new gladiatorsarius.coworld.server.deltasync.PredictionReverts();
 				cycleLanes.inputs(inputLanes);
 			}
 			if (ownership != null) {
@@ -239,6 +242,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			inputLanes = null;
 			inputPath = null;
 			pendingDrops = null;
+			predictionReverts = null;
 			forwardPlayerInput = false;
 			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
@@ -259,6 +263,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
 			var drops = pendingDrops;
 			if (drops != null) drops.forgetPlayer(listener.player.getUUID());
+			var reverts = predictionReverts;
+			if (reverts != null) reverts.forgetPlayer(listener.player.getUUID());
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
 			if (handler != null) {
 				leaveChunkSnapshots(handler.activeSession());
@@ -329,6 +335,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var lanes = cycleLanes;
 			if (lanes != null) lanes.tick(server.getTickCount());
 			resendUnacknowledgedInputs(server.getTickCount());
+			revertGivenUpPredictions(server);
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
 			returnDisconnected(server.getTickCount());
@@ -633,6 +640,44 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * than a new one; the owner's deduplication turns the repeat into one application. Each message pays the receiving
 	 * session's budget like any other bulk frame, and a session that cannot afford one waits for a later tick.
 	 */
+	/**
+	 * Corrects the predictions this server has stopped trying to deliver: every position whose action will never be
+	 * confirmed gets the real server's own state there, as a vanilla block update, because the action was never
+	 * applied here. The queue is drained a few per tick, and what the cap defers stays queued for the next tick
+	 * rather than being dropped, so a large give-up is a slower correction and not a lost one.
+	 */
+	private static void revertGivenUpPredictions(MinecraftServer server) {
+		var path = inputPath;
+		var view = snapshotSessions;
+		var reverts = predictionReverts;
+		if (path == null || view == null || reverts == null) {
+			return;
+		}
+		for (var session : path.sessions()) {
+			var player = view.player(session);
+			if (player == null) {
+				continue;
+			}
+			for (var givenUp : path.takeGivenUp(session)) {
+				if (!reverts.revert(player.getUUID(), givenUp.dimension(), givenUp.position())) {
+					CoWorldLog.warn("[deltasync] prediction correction queued out player={} position={}",
+						player.getUUID(), givenUp.position());
+				}
+			}
+			for (var revert : reverts.drain(player.getUUID(),
+					gladiatorsarius.coworld.server.deltasync.PredictionReverts.MAX_PER_TICK)) {
+				var level = player.level();
+				if (!level.dimension().identifier().equals(revert.dimension())) {
+					continue;
+				}
+				player.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(
+					revert.position(), level.getBlockState(revert.position())));
+				CoWorldLog.debug("[deltasync] prediction reverted player={} dimension={} position={}",
+					player.getUUID(), revert.dimension(), revert.position());
+			}
+		}
+	}
+
 	private static void resendUnacknowledgedInputs(long tick) {
 		serverTick = tick;
 		var path = inputPath;

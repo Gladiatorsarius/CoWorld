@@ -229,6 +229,7 @@ server/
 │   ├── ServerCycleLanes.java           # the live lanes, opened at ownership commits and ticked for liveness
 │   ├── ServerInputLanes.java           # one input routing per session, and the floors its next cycle has to carry
 │   ├── ServerInputPath.java            # one action's way to its owner: committed owner, that owner's routing, and the acknowledgement back
+│   ├── PredictionReverts.java          # the predictions a given-up action left behind, corrected a few per tick
 │   ├── ServerChunkInstall.java         # where an accepted cycle lands: one silent write per record and its boundary
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
