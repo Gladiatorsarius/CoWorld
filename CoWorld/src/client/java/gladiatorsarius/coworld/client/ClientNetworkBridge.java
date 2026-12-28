@@ -120,6 +120,12 @@ public final class ClientNetworkBridge {
 	private volatile CoWorldPackets.ModStateVerdict modState = CoWorldPackets.ModStateVerdict.UNVERIFIED;
 	/** The session the real server accepted for this connection; the child is told it at launch. */
 	private volatile java.util.UUID sessionId;
+	/**
+	 * Whether this client staged its own save into the child. Only then is a chunk the child holds a chunk of the real
+	 * world: a child that generated its own world holds terrain the real server never had, so nothing it reports may
+	 * be declared as cached.
+	 */
+	private volatile boolean worldStaged;
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
@@ -192,7 +198,12 @@ public final class ClientNetworkBridge {
 	public void childLink(SubServerHandoverRelay.Link link) {
 		this.childLink = link;
 		// The child is the only place the cached chunks still exist after a restart, so the questions go out as soon
-		// as there is somewhere to send them.
+		// as there is somewhere to send them - but only when it runs a copy of this world. A child on a world it
+		// generated holds terrain the real server never had, and a digest of that must never be declared.
+		if (!worldStaged) {
+			CoWorldLog.debug("[rejoin] no cached chunks asked for reason=child runs a generated world");
+			return;
+		}
 		Minecraft.getInstance().execute(this::askChildForCachedChunks);
 	}
 
@@ -229,16 +240,22 @@ public final class ClientNetworkBridge {
 	}
 
 	/**
-	 * The world the child runs: this client's own integrated save, copied before the process starts.
+	 * The world the child runs: this client's own integrated save, copied before the process starts, when this client
+	 * has one.
 	 *
-	 * <p>A child started without it generates a fresh world, and the docs forbid reusing that as synced data. The copy
-	 * is staged privately and installed into the level directory the plan names, all of it or none of it, so a failure
-	 * here refuses the launch instead of starting a child on the wrong world.
+	 * <p>A join to a dedicated server has no integrated save to copy, and that is not a failure: the child generates a
+	 * fresh world instead, which the docs forbid treating as synced data. Nothing is staged and nothing of it is ever
+	 * declared as a chunk this client holds, so the launch goes ahead on the generated world. When there is a save,
+	 * the copy is staged privately and installed into the level directory the plan names, all of it or none of it, so a
+	 * failure there refuses the launch instead of starting a child on the wrong world.
 	 */
 	private void stageWorldBootstrap(SyncManifest manifest, SubServerRuntime.Plan plan) throws IOException {
+		worldStaged = false;
 		MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
 		if (server == null) {
-			throw new IOException("no integrated server to stage the world from");
+			// A dedicated join: the child generates its own world and nothing of it is synced world data.
+			CoWorldLog.debug("[subserver] no integrated save to stage; the child generates its own world");
+			return;
 		}
 		try {
 			WorldRoots roots = WorldRoots.forSave(server.getWorldPath(LevelResource.ROOT));
@@ -250,6 +267,7 @@ public final class ClientNetworkBridge {
 					SubServerRuntime.levelDirectory(plan.workingDirectory(), manifest.worldUuid()));
 				CoWorldLog.debug("[subserver] world bootstrap installed entries={} bytes={}", installed.entries(),
 					installed.bytes());
+				worldStaged = true;
 			}
 		} catch (SyncFailure failure) {
 			throw new IOException(failure.getMessage(), failure);

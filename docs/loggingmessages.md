@@ -39,6 +39,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `link accepted` | The child accepted the link from the client that launched it. |
 | `CoWorldServer` | `[subserver]` | `rejected player={}` | A player login was refused; a sub-server accepts none. |
 | `CoWorldClient` | `[subserver]` | `world bootstrap installed entries={} bytes={}` | The staged world copy was installed into the child's level directory before the process started. |
+| `CoWorldClient` | `[subserver]` | `no integrated save to stage; the child generates its own world` | The join has no integrated save to copy, so the child starts on a world it generates; nothing of that world is ever treated as synced data. |
+| `CoWorldClient` | `[rejoin]` | `no cached chunks asked for reason=child runs a generated world` | The child was launched without a staged copy of this world, so its chunks are not this world's and none are asked about or declared. |
 | `CoWorldServer` | `[subserver]` | `input delivery result={}` | One outside input arrived on the link and what the owning lane did with it: accepted, duplicate, conflict, wrong scope, malformed, retired, unowned or not a delivery. |
 | `CoWorldServer` | `[subserver]` | `link write failed reason={}` | A watermark frame could not be written to the real server; the reader reports the link ending. |
 | `CoWorldServer` | `[subserver]` | `stopping reason={}` | The child is exiting and why. |
