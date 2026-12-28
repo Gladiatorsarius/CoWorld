@@ -50,7 +50,11 @@ import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
 import gladiatorsarius.coworld.server.redstone.capture.BandChangeTrigger;
 import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
+import gladiatorsarius.coworld.server.deltasync.LevelChunkSlots;
+import gladiatorsarius.coworld.server.deltasync.ServerChunkInstall;
+import gladiatorsarius.coworld.server.deltasync.ServerCycleLanes;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
+import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
@@ -89,6 +93,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static HandoverCoordinator handovers;
 	private static ClaimRounds claimRounds;
 	private static ClaimEligibility claimEligibility;
+	/** The completed-cycle lane of every session that owns something, ticked for liveness. */
+	private static ServerCycleLanes cycleLanes;
 	/** The facts of the last ranked round, so an eligibility check can ask what is true now. */
 	private static volatile ClaimRounds.Facts lastClaimFacts;
 	/** Whether a won claim may be handed over, from the server config. */
@@ -150,6 +156,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 							id -> server.getPlayerList().getPlayer(id),
 							payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server),
 							ServerPlayNetworking::send));
+			var chain = chunkSnapshots;
+			if (ownership != null && chain != null) {
+				cycleLanes = new ServerCycleLanes(ownership.ledger(), handovers,
+					new ServerChunkInstall(new LevelChunkSlots(dimension -> server.getLevel(LevelChunkSlots.key(dimension))),
+						chain.versions()),
+					config.disconnectTimeoutTicks(), server::getTickCount);
+				ownership.ledger().onCommit(cycleLanes::committed);
+			}
 			if (ownership != null) {
 				CoWorldLog.debug("[ownership] spine ready max_set_chunks={} release_distance={} offer_timeout_ticks={}",
 						config.redstoneTakeoverMaxChunks(), config.vanillaPlayerHandoverReleaseDistance(),
@@ -170,6 +184,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
+			cycleLanes = null;
 			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
 		});
@@ -197,6 +212,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				var session = owned.unbind(listener.player.getUUID());
 				var coordinator = handovers;
 				if (session != null && coordinator != null) coordinator.abandon(session);
+				var lanes = cycleLanes;
+				if (session != null && lanes != null) lanes.disconnect(session.sessionId());
 			}
 			sync.disconnect(listener.player);
 		});
@@ -246,6 +263,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (coordinator != null) coordinator.expire(server.getTickCount());
 			var driver = borders;
 			if (driver != null) driver.tick(server);
+			var lanes = cycleLanes;
+			if (lanes != null) lanes.tick(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
@@ -258,6 +277,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerFailed.TYPE,
 			(payload, context) -> receiveChildFailure(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE,
+			(payload, context) -> receiveCycle(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SimulationDistanceUpdate.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
@@ -372,6 +393,29 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var session = owned.session(player.getUUID());
 		if (session == null) return;
 		receiveHandover(new OwnershipLedger.SubServer(session), payload, server);
+	}
+
+	/**
+	 * One completed cycle the owner's child reported. The session comes from the connection that sent it, so a message
+	 * cannot name somebody else's session, and a connection without an accepted session has no lane and is dropped.
+	 * Admission and installation both run on this thread, serialized with ownership commits and recovery.
+	 */
+	private static void receiveCycle(ServerPlayer player, CyclePackets.Cycle cycle) {
+		var lanes = cycleLanes;
+		var owned = ownershipSessions;
+		var server = player.level().getServer();
+		if (lanes == null || owned == null || server == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		var received = lanes.receive(session, cycle, server.getTickCount());
+		if (received.isEmpty()) {
+			CoWorldLog.debug("[deltasync] cycle without a committed unit session={} sequence={}",
+				session, cycle.sequence());
+			return;
+		}
+		var lane = received.get();
+		CoWorldLog.debug("[deltasync] cycle session={} sequence={} admission={} install={} refused={}",
+			session, cycle.sequence(), lane.admission().admission(), lane.install(), lane.refusal());
 	}
 
 	/**

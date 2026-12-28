@@ -103,6 +103,54 @@ public final class CyclePackets {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
+	/**
+	 * The bytes this message carries, counted from what was decoded rather than from a size any peer declared. The
+	 * receiver accounts admission against this: a header's own number is not evidence of what arrived, and a decoded
+	 * message no longer knows its envelope length. The count is the encoder's own field layout, so a message that is
+	 * re-encoded cannot come out larger than this says.
+	 */
+	public static long accountedBytes(Cycle cycle) {
+		long bytes = varLong(cycle.sequence());
+		bytes += varInt(cycle.frontiers().size());
+		for (var entry : cycle.frontiers().entrySet()) {
+			var history = entry.getKey();
+			var frontier = entry.getValue();
+			bytes += utf(history.dimension()) + 16L + varLong(frontier.generation()) + varLong(frontier.tick());
+			bytes += varInt(frontier.chunks().size());
+			for (var chunk : frontier.chunks().keySet()) {
+				bytes += utf(chunk.dimension()) + 8L + varLong(frontier.chunks().get(chunk).version())
+					+ varLong(frontier.chunks().get(chunk).lastAppliedInput());
+			}
+			bytes += varInt(frontier.entityGroups().size()) + 16L * frontier.entityGroups().size();
+		}
+		bytes += varInt(cycle.records().size());
+		for (var entry : cycle.records().entrySet()) {
+			var target = entry.getKey();
+			var change = entry.getValue();
+			bytes += target instanceof Chunk chunk ? 1L + utf(chunk.dimension()) + 8L : 1L + utf(((Group) target).dimension()) + 16L;
+			bytes += varLong(change.generation()) + varLong(change.tick()) + 1L;
+			if (change.baseVersion().isPresent()) bytes += varLong(change.baseVersion().getAsLong());
+			bytes += varInt(change.length()) + change.length();
+		}
+		return bytes;
+	}
+
+	/** A varint's wire size: one byte per seven bits, closed form rather than a loop. */
+	static int varInt(int value) {
+		return (31 - Integer.numberOfLeadingZeros(value | 1)) / 7 + 1;
+	}
+
+	/** A varlong's wire size: one byte per seven bits, closed form rather than a loop. */
+	static int varLong(long value) {
+		return (70 - Long.numberOfLeadingZeros(value | 1)) / 7;
+	}
+
+	/** One string's wire size: its UTF-8 byte length as a varint, then the bytes. */
+	static int utf(String value) {
+		int bytes = io.netty.buffer.ByteBufUtil.utf8Bytes(value);
+		return varInt(bytes) + bytes;
+	}
+
 	private static void encode(FriendlyByteBuf buf, Cycle value) {
 		buf.writeVarLong(value.sequence);
 		buf.writeVarInt(value.frontiers.size());
