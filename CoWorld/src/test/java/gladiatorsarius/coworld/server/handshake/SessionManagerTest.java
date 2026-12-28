@@ -162,4 +162,39 @@ class SessionManagerTest {
 		assertEquals(SessionManager.UpdateResult.UNKNOWN_SESSION,
 			manager.applySimulationDistance(sessionId, 5, 1, CAP));
 	}
+
+	@Test
+	void theEffectiveRadiusIsTheNominalRadiusLessTheReduction() {
+		SessionManager manager = new SessionManager(2);
+		var session = manager.session(manager.acceptSession(12, 8));
+
+		assertEquals(0, session.reduction());
+		assertEquals(8, session.nominalRadius());
+		assertEquals(2, session.applyReduction(2));
+		assertEquals(6, session.requestedRadius());
+	}
+
+	@Test
+	void aReductionOnlyEverGrowsAndSurvivesADistanceUpdate() {
+		SessionManager manager = new SessionManager(2);
+		UUID sessionId = manager.acceptSession(12, 8);
+		var session = manager.session(sessionId);
+		session.applyReduction(3);
+
+		assertEquals(3, session.applyReduction(1), "a window that met the minimum does not give radius back");
+		assertEquals(SessionManager.UpdateResult.ACCEPTED, manager.applySimulationDistance(sessionId, 10, 1, 16));
+		assertEquals(10, session.nominalRadius());
+		assertEquals(7, session.requestedRadius());
+		assertEquals(3, session.reduction());
+	}
+
+	@Test
+	void aNewSessionStartsWithNoReduction() {
+		SessionManager manager = new SessionManager(2);
+		manager.session(manager.acceptSession(12, 8)).applyReduction(4);
+		var fresh = manager.session(manager.acceptSession(12, 8));
+
+		assertEquals(0, fresh.reduction());
+		assertEquals(8, fresh.requestedRadius());
+	}
 }

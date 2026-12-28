@@ -27,20 +27,45 @@ public final class SessionManager {
 	/** One live accepted session. Mutated under its own monitor; read by the ownership path later. */
 	public static final class Session {
 		private int simulationDistance;
-		private int requestedRadius;
+		private int nominalRadius;
+		private int reduction;
 		private long lastUpdateSequence;
 
-		private Session(int simulationDistance, int requestedRadius) {
+		private Session(int simulationDistance, int nominalRadius) {
 			this.simulationDistance = simulationDistance;
-			this.requestedRadius = requestedRadius;
+			this.nominalRadius = nominalRadius;
 		}
 
 		public synchronized int simulationDistance() {
 			return simulationDistance;
 		}
 
+		/** The effective ownership radius: what the accepted distances name, less the TPS guard's reduction. */
 		public synchronized int requestedRadius() {
-			return requestedRadius;
+			return Math.max(0, nominalRadius - reduction);
+		}
+
+		/** The radius the accepted distances name, before any reduction. */
+		public synchronized int nominalRadius() {
+			return nominalRadius;
+		}
+
+		/** The radius reduction accumulated over this session's failed TPS windows; zero for a fresh session. */
+		public synchronized int reduction() {
+			return reduction;
+		}
+
+		/**
+		 * Applies one window's reduction. It only ever grows: a window that met the minimum sub-server TPS does not
+		 * give radius back, and changing either distance does not clear it (configs.md). A new accepted session starts
+		 * at zero, because the reduction is session-local.
+		 *
+		 * @return the reduction the session holds now
+		 */
+		public synchronized int applyReduction(int reduction) {
+			if (reduction < 0) throw new IllegalArgumentException("negative radius reduction");
+			this.reduction = Math.max(this.reduction, reduction);
+			return this.reduction;
 		}
 
 		public synchronized long lastUpdateSequence() {
@@ -96,7 +121,7 @@ public final class SessionManager {
 			}
 			session.lastUpdateSequence = sequence;
 			session.simulationDistance = (int) simulationDistance;
-			session.requestedRadius = (int) Math.min(simulationDistance, maxOwnershipRadius);
+			session.nominalRadius = (int) Math.min(simulationDistance, maxOwnershipRadius);
 			return UpdateResult.ACCEPTED;
 		}
 	}
