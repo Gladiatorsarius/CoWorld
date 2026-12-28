@@ -94,6 +94,7 @@ public final class HandoverInputRouteGameTest {
 		helper.assertTrue(frontier.chunks().get(new Chunk(dimension.toString(), east.x(), east.z()))
 				.lastAppliedInput() == 0,
 			"a member nothing was sequenced for floors at zero");
+		helper.succeed();
 	}
 
 	/** One handover through the ledger's own steps: readiness, stop, the source's final state, the install. */

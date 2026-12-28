@@ -60,6 +60,8 @@ public final class InputRouting {
 
 	private final Map<ChunkHashComparer.ChunkKey, InputSequencer<ChunkHashComparer.ChunkKey,
 		InputPackets.BlockUpdate>> sequencers = new HashMap<>();
+	/** Scopes held for a handover, including targets nothing was ever sequenced for yet. */
+	private final java.util.Set<InputScope<ChunkHashComparer.ChunkKey>> paused = new java.util.HashSet<>();
 
 	/**
 	 * Assign this action a sequence for its target and produce the delivery for that target's owner.
@@ -84,6 +86,9 @@ public final class InputRouting {
 		boolean routed = sequencer.acknowledged().scope().equals(scope);
 		if (!routed) return new Result(Forwarded.UNROUTED, Optional.empty());
 		long sequence = sequencer.submit(cause, update);
+		if (paused.contains(scope)) {
+			return new Result(Forwarded.HELD, Optional.empty());
+		}
 		var assigned = sequencer.delivery(scope, sequence);
 		if (assigned.isEmpty()) {
 			return new Result(sequence <= sequencer.acknowledged().lastAppliedSequence()
@@ -139,14 +144,31 @@ public final class InputRouting {
 	 * @return false when this target is not routed to that owner session and generation
 	 */
 	public boolean pause(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
-		var sequencer = sequencers.get(Objects.requireNonNull(chunk, "chunk"));
-		return sequencer != null && sequencer.pause(scopeOf(chunk, ownerSession, generation));
+		Objects.requireNonNull(chunk, "chunk");
+		var scope = scopeOf(chunk, ownerSession, generation);
+		// A target that has never been sequenced has no sequencer to pause, and the first action of a handover can
+		// arrive before anything was ever sent for the chunk. The pause is remembered anyway, so that action is held
+		// instead of being forwarded to the owner that is stopping.
+		var sequencer = sequencers.get(chunk);
+		if (sequencer == null) {
+			paused.add(scope);
+			return true;
+		}
+		if (!sequencer.pause(scope)) {
+			paused.remove(scope);
+			return false;
+		}
+		paused.add(scope);
+		return true;
 	}
 
 	/** Resume a paused target without reassigning it. */
 	public boolean resume(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
-		var sequencer = sequencers.get(Objects.requireNonNull(chunk, "chunk"));
-		return sequencer != null && sequencer.resume(scopeOf(chunk, ownerSession, generation));
+		Objects.requireNonNull(chunk, "chunk");
+		var scope = scopeOf(chunk, ownerSession, generation);
+		paused.remove(scope);
+		var sequencer = sequencers.get(chunk);
+		return sequencer == null || sequencer.resume(scope);
 	}
 
 	/**
@@ -201,6 +223,7 @@ public final class InputRouting {
 			return null;
 		}
 		sequencers.remove(chunk);
+		paused.remove(current);
 		return sequencer;
 	}
 

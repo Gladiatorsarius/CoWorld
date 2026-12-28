@@ -208,11 +208,25 @@ class InputRoutingTest {
 		InputRouting routing = new InputRouting();
 		routing.forward(CHUNK, OWNER, GENERATION, CAUSE, UPDATE);
 
-		assertFalse(routing.pause(OTHER_CHUNK, OWNER, GENERATION));
-		assertFalse(routing.pause(CHUNK, OTHER_OWNER, GENERATION));
-		assertFalse(routing.pause(CHUNK, OWNER, GENERATION + 1));
-		assertFalse(routing.resume(OTHER_CHUNK, OWNER, GENERATION));
+		assertTrue(routing.pause(OTHER_CHUNK, OWNER, GENERATION),
+			"a target nothing was sent for is still remembered as held, which is what holds its first action");
+		assertFalse(routing.pause(CHUNK, OTHER_OWNER, GENERATION), "a target routed elsewhere is not this pause");
+		assertFalse(routing.pause(CHUNK, OWNER, GENERATION + 1), "nor is another generation");
+		assertTrue(routing.resume(OTHER_CHUNK, OWNER, GENERATION), "resuming a remembered hold always succeeds");
 		assertThrows(NullPointerException.class, () -> routing.pause(null, OWNER, GENERATION));
 		assertThrows(NullPointerException.class, () -> routing.resume(null, OWNER, GENERATION));
 	}
+	@Test
+	void aTargetPausedBeforeAnythingWasSentHoldsItsFirstAction() {
+		var routing = new InputRouting();
+
+		assertTrue(routing.pause(CHUNK, OWNER, GENERATION), "a target nothing was sent for can still be paused");
+		assertEquals(Forwarded.HELD, routing.forward(CHUNK, OWNER, GENERATION, CAUSE, UPDATE).forwarded(),
+			"so the first action of a handover is held instead of being sent to an owner that is stopping");
+
+		assertTrue(routing.resume(CHUNK, OWNER, GENERATION), "the attempt failed and the target resumes");
+		assertEquals(Forwarded.SENT, routing.forward(CHUNK, OWNER, GENERATION, OTHER_CAUSE, UPDATE).forwarded(),
+			"and the owner receives actions again");
+	}
+
 }

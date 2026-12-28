@@ -69,6 +69,7 @@ public final class HandoverPauseGameTest {
 			.forward(key, from.sessionId(), GENERATION, new UUID(0L, 3L), update(origin.offset(2, 0, 0)));
 		helper.assertTrue(resumed.forwarded() == InputRouting.Forwarded.SENT,
 			"a failed attempt resumes the target, so the owner receives its actions again, got " + resumed.forwarded());
+		helper.succeed();
 	}
 
 	@GameTest
@@ -109,6 +110,7 @@ public final class HandoverPauseGameTest {
 
 		helper.assertTrue(path.replay(from.sessionId()).size() == 1,
 			"the held action is delivered once routing resumes");
+		helper.succeed();
 	}
 
 	private static InputPackets.BlockUpdate update(BlockPos position) {
