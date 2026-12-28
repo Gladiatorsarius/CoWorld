@@ -4,7 +4,10 @@ import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerInputActionTest {
@@ -12,7 +15,7 @@ class PlayerInputActionTest {
 	void aWriteIsAPlayersOnlyWhileItsActionRuns() {
 		assertFalse(PlayerInputAction.active(), "no action is in progress outside one");
 
-		PlayerInputAction.begin();
+		PlayerInputAction.begin(new java.util.UUID(0L, 1L), 7L);
 		try {
 			assertTrue(PlayerInputAction.active());
 		} finally {
@@ -26,7 +29,7 @@ class PlayerInputActionTest {
 	void anotherThreadsActionDoesNotMarkThisThreadsWrites() throws Exception {
 		var seen = new AtomicBoolean(true);
 		var thread = new Thread(() -> {
-			PlayerInputAction.begin();
+			PlayerInputAction.begin(new java.util.UUID(0L, 1L), 7L);
 			try {
 				seen.set(PlayerInputAction.active());
 			} finally {
@@ -38,5 +41,29 @@ class PlayerInputActionTest {
 
 		assertTrue(seen.get(), "the action's own thread sees the mark");
 		assertFalse(PlayerInputAction.active(), "a write on this thread is not that action's");
+	}
+
+	@Test
+	void theSameActionMakesTheSameCauseTwiceAndALaterOneDoesNot() {
+		var position = new net.minecraft.core.BlockPos(2, 70, 3);
+		var dimension = net.minecraft.resources.Identifier.withDefaultNamespace("overworld");
+
+		PlayerInputAction.begin(new java.util.UUID(0L, 1L), 7L);
+		var first = PlayerInputAction.cause(dimension, position, "minecraft:stone");
+		var second = PlayerInputAction.cause(dimension, position, "minecraft:stone");
+		PlayerInputAction.end();
+		PlayerInputAction.begin(new java.util.UUID(0L, 1L), 8L);
+		var nextTick = PlayerInputAction.cause(dimension, position, "minecraft:stone");
+		PlayerInputAction.end();
+
+		assertEquals(first, second, "the same action making the same write twice is one action");
+		assertNotEquals(first, nextTick, "the same write on a later tick is a different action");
+	}
+
+	@Test
+	void aCauseOutsideAnActionIsRefused() {
+		assertThrows(IllegalStateException.class, () -> PlayerInputAction.cause(
+			net.minecraft.resources.Identifier.withDefaultNamespace("overworld"),
+			new net.minecraft.core.BlockPos(0, 0, 0), "minecraft:stone"));
 	}
 }

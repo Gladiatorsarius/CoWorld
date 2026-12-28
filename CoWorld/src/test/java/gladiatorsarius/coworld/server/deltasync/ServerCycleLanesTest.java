@@ -19,6 +19,7 @@ import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -296,6 +297,41 @@ class ServerCycleLanesTest {
 		fixture.lanes.disconnect(SESSION);
 
 		assertTrue(fixture.inputs.routing(SESSION).isEmpty(), "the routes do not outlive the lane they were assigned for");
+	}
+
+	@Test
+	void aPlayerActionReachesTheOwnerAndItsAnswerHoldsTheNextCycleToIt() {
+		var fixture = new Fixture();
+		fixture.lanes.inputs(fixture.inputs);
+		fixture.lanes.committed(fixture.commit(OWNER));
+		var path = new ServerInputPath(chunk -> Optional.of(new gladiatorsarius.coworld.common.inputsync.InputScope<>(
+			chunk, SESSION, fixture.generation())), fixture.inputs);
+
+		var forwarding = path.action(WORLD, new net.minecraft.core.BlockPos(2, 70, 3), new UUID(0L, 9L),
+			new gladiatorsarius.coworld.common.protocol.InputPackets.BlockUpdate(2, 70, 3, "minecraft:andesite"));
+		var frame = forwarding.frame().orElseThrow();
+		assertEquals(ServerInputForwarding.Decision.FORWARDED, forwarding.decision());
+
+		var written = new java.util.ArrayList<gladiatorsarius.coworld.common.protocol.InputPackets.BlockUpdate>();
+		var lane = new gladiatorsarius.coworld.server.subserver.SubServerInputLane(
+			new gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey(WORLD, WEST), SESSION,
+			fixture.generation(), (chunk, update) -> written.add(update));
+		var child = new gladiatorsarius.coworld.server.subserver.SubServerInputChannel(
+			(chunk, owner, generation) -> Optional.of(lane));
+
+		assertEquals(gladiatorsarius.coworld.server.subserver.SubServerInputChannel.Routed.ACCEPTED,
+			child.receive(frame));
+		var answers = child.tick(1);
+
+		assertEquals(1, answers.size(), "the lane applied the action at its tick boundary and answers once");
+		assertEquals(1, written.size(), "the action reached the world edit exactly once");
+
+		assertTrue(path.acknowledge(SESSION,
+			gladiatorsarius.coworld.common.protocol.InputRelay.watermark(answers.get(0))));
+
+		var below = fixture.lanes.receive(SESSION, fixture.heartbeat(1, 3, 2), 100).orElseThrow();
+		assertEquals(CycleInstaller.Outcome.REFUSED_INPUT_FLOOR, below.install(),
+			"a cycle that claims nothing was applied here cannot install once the owner acknowledged an input");
 	}
 
 	@Test
