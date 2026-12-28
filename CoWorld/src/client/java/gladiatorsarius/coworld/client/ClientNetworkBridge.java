@@ -40,6 +40,7 @@ import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotParts;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
@@ -329,6 +330,16 @@ public final class ClientNetworkBridge {
 				}
 				host.onFailure(reason -> Minecraft.getInstance().execute(
 					() -> ClientPlayNetworking.send(new CoWorldPackets.SubServerFailed(reason))));
+				host.onGroupInstalled(frame -> {
+					GroupPackets.GroupInstalled answer;
+					try {
+						answer = gladiatorsarius.coworld.common.protocol.GroupRelay.installedPayload(frame);
+					} catch (RuntimeException undecodable) {
+						CoWorldLog.debug("[entity] child install answer dropped reason={}", undecodable.getMessage());
+						return;
+					}
+					Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(answer));
+				});
 				host.onCycle(frame -> {
 					CyclePackets.Cycle cycle;
 					try {

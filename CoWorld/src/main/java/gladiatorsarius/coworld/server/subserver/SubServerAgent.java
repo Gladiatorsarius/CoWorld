@@ -451,6 +451,20 @@ public final class SubServerAgent {
 			? SubServerGroupInstall.Outcome.INSTALLED : SubServerGroupInstall.Outcome.FAILED;
 	}
 
+	/** Tell the real server whether this child installed one group, so the hold the server keeps ends at the answer. */
+	private void answer(GroupPackets.EntityGroupState group, boolean installed) {
+		OutputStream out = linkOut;
+		if (out == null) return;
+		var answer = new GroupPackets.GroupInstalled(group.attemptId(), group.dimension(), group.lead(),
+			group.generation(), group.completedTick(), installed);
+		try {
+			SubServerLink.writeFrame(out, GroupRelay.installedFrame(answer));
+		} catch (IOException failed) {
+			CoWorldLog.debug("[subserver] install answer not sent lead={} reason={}", group.lead(),
+				failed.getMessage());
+		}
+	}
+
 	/**
 	 * The producing side of the child's tail, in the order the two halves depend on each other: every chunk tracked
 	 * before this tick produces its row and the tick's one cycle goes out, and only then are the snapshots that
@@ -468,7 +482,11 @@ public final class SubServerAgent {
 				settle(attempt);
 			}
 			// A relayed entity group installs at the same paused tail, after the chunks it may sit in.
-			for (var outcome : groups.drainAtTickTail(this::installGroup)) {
+			for (var outcome : groups.drainAtTickTail(group -> {
+				var installed = installGroup(group);
+				answer(group, installed == SubServerGroupInstall.Outcome.INSTALLED);
+				return installed;
+			})) {
 				if (outcome != SubServerGroupInstall.Outcome.INSTALLED) {
 					CoWorldLog.debug("[subserver] entity group not installed outcome={}", outcome);
 				}

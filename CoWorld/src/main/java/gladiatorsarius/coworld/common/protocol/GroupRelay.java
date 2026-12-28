@@ -16,6 +16,9 @@ public final class GroupRelay {
 	/** Frame tag for one entity group. Distinct from every handover, snapshot and input tag. */
 	public static final byte GROUP = 0x45;
 
+	/** Frame tag for one group's install answer, on its way back from the child. */
+	public static final byte GROUP_INSTALLED = 0x46;
+
 	private GroupRelay() {
 	}
 
