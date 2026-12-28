@@ -754,6 +754,23 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * Whether the producing session predicted a write at any position this cycle changed, which is what makes the
+	 * authoritative answer worth sending back to it.
+	 */
+	private static boolean predictedAny(UUID producer, CyclePackets.Cycle cycle) {
+		var path = inputPath;
+		if (path == null) return false;
+		for (var change : cycle.records().values()) {
+			var payload = gladiatorsarius.coworld.common.hash.ResidentChangeRecord.decode(change.encoded()).orElse(null);
+			if (payload == null) continue;
+			if (!(change.target() instanceof CompletedCycles.Chunk chunk)) continue;
+			if (path.predicted(producer, net.minecraft.resources.Identifier.parse(chunk.dimension()),
+				payload.selected())) return true;
+		}
+		return false;
+	}
+
+	/**
 	 * The breaks an installed cycle confirmed. A record that now holds air is a block the owner removed, so the drop
 	 * the real server owes for it is produced here, from the state the owner confirmed rather than from a copy this
 	 * server no longer maintains. A cycle that removed nothing, or one whose payload does not decode, owes nothing.
@@ -833,7 +850,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (broadcaster == null || view == null) return;
 		var subscribers = new java.util.ArrayList<gladiatorsarius.coworld.server.deltasync.ResultBroadcaster.Subscriber>();
 		for (UUID session : view.sessions()) {
-			if (session.equals(producer)) continue;
+			// The producer is normally excluded: it already has what its own child produced. A player's forwarded
+			// action is the exception, because that client drew the write itself and has never been told the answer.
+			if (session.equals(producer) && !predictedAny(producer, cycle)) continue;
 			var player = view.player(session);
 			if (player == null) continue;
 			var dimension = player.level().dimension().identifier().toString();
