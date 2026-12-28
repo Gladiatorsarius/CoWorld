@@ -86,6 +86,34 @@ public final class ChildSidePlayerGameTest {
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
+	public void theChildSendsOneFramePerTickForItsPlayer(GameTestHelper helper) {
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
+		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
+		child.setPos(8.5, 70.0, 2.25);
+		var sender = new gladiatorsarius.coworld.server.playerborder.ChildPositionSender();
+		var frames = new java.util.ArrayList<byte[]>();
+		sender.simulate(child, new UUID(0, 78));
+
+		boolean first = sender.tick(30L, frames::add);
+		boolean again = sender.tick(30L, frames::add);
+		boolean next = sender.tick(31L, frames::add);
+
+		helper.assertTrue(first, "no position frame went out for the child's own player");
+		helper.assertTrue(!again, "a second frame went out in the same tick");
+		helper.assertTrue(next, "the next tick produced no frame");
+		helper.assertTrue(frames.size() == 2, "the link was handed " + frames.size() + " frames for two ticks");
+		var decoded = gladiatorsarius.coworld.common.handover.HandoverRelay.payload(frames.get(0));
+		helper.assertTrue(decoded instanceof gladiatorsarius.coworld.common.protocol.PlayerPosition,
+			"the frame does not decode as a player position");
+		var position = (gladiatorsarius.coworld.common.protocol.PlayerPosition) decoded;
+		helper.assertTrue(Math.abs(position.x() - 8.5) < 1.0e-9, "the frame does not carry where the child has them");
+		sender.stop();
+		helper.assertTrue(!sender.simulating(), "the sender still simulates a player who went home");
+		helper.succeed();
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theLevelTicksTheChildsPlayer(GameTestHelper helper) {
 		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();

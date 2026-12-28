@@ -140,6 +140,10 @@ public final class SubServerAgent {
 	}
 
 	/** The running sub-server role, or null outside a launched child. */
+	/** The player this child simulates, and the position frames it publishes for them. */
+	private final gladiatorsarius.coworld.server.playerborder.ChildPositionSender positionSender =
+		new gladiatorsarius.coworld.server.playerborder.ChildPositionSender();
+
 	public static SubServerAgent agent() {
 		return instance;
 	}
@@ -202,6 +206,7 @@ public final class SubServerAgent {
 		applyOwnedChunks();
 		applySnapshots();
 		applyInputs();
+		publishPlayerPosition();
 		lifeline(System.in, () -> halt("parent closed stdin"));
 	}
 
@@ -594,6 +599,19 @@ public final class SubServerAgent {
 			for (byte[] frame : inputs.tick(current.getTickCount())) {
 				send(frame);
 			}
+		});
+	}
+
+	/**
+	 * Where the player this child simulates is, once per tick, on its way to the real server.
+	 *
+	 * <p>One frame per tick and no more: the sender refuses a tick it has already published, and with nobody simulated -
+	 * which is every child that has not been handed a player - a tick costs one null check and writes nothing.
+	 */
+	private void publishPlayerPosition() {
+		ServerTickEvents.END_SERVER_TICK.register(current -> {
+			server = current;
+			positionSender.tick(current.getTickCount(), this::send);
 		});
 	}
 
