@@ -42,6 +42,7 @@ import gladiatorsarius.coworld.server.handover.HandoverPeers;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
+import gladiatorsarius.coworld.server.playerborder.PlayerBorderCoordinator;
 import gladiatorsarius.coworld.server.ownership.SessionReadiness;
 import gladiatorsarius.coworld.server.ownership.LiveClaimFacts;
 import gladiatorsarius.coworld.server.ownership.ClaimEligibility;
@@ -97,6 +98,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
+	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
+	private static PlayerBorderCoordinator playerBorders;
 	private static ClaimEligibility claimEligibility;
 	/** The completed-cycle lane of every session that owns something, ticked for liveness. */
 	private static ServerCycleLanes cycleLanes;
@@ -146,6 +149,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (borders != null) BandChangeTrigger.install(borders);
 			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
 			ownershipSessions = ownership == null ? null : new OwnershipSessions();
+			playerBorders = ownership == null ? null : new PlayerBorderCoordinator(ownership.ledger(),
+				dimension -> knownDimension(server, dimension), config.playerHandoverPredictionTicks());
 			claimRounds = ownership == null || borders == null ? null
 				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
 			claimEligibility = claimRounds == null ? null
@@ -213,6 +218,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			inputLanes = null;
 			inputPath = null;
 			pendingDrops = null;
+			playerBorders = null;
 			forwardPlayerInput = false;
 			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
@@ -233,6 +239,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
 			var drops = pendingDrops;
 			if (drops != null) drops.forgetPlayer(listener.player.getUUID());
+			var bordersView = playerBorders;
+			if (bordersView != null) bordersView.forget(listener.player.getUUID());
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
 			if (handler != null) {
 				leaveChunkSnapshots(handler.activeSession());
@@ -302,6 +310,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
 			rankClaims(server, server.getTickCount());
+			tickPlayerBorders(server, server.getTickCount());
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
@@ -329,6 +338,30 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 */
 	static boolean claimRoundDue(long tick, int queued) {
 		return queued == 0 && tick % CLAIM_ROUND_INTERVAL_TICKS == 0;
+	}
+
+	/**
+	 * One tick of the player authority view over every standing player. The real server is what ticks players, so a
+	 * player's authority is read from the committed ledger at its own chunk and the tick that produced its position is
+	 * completed here; a crossing hands its transfer ticket to the coordinator as owed state rather than moving anybody.
+	 */
+	private static void tickPlayerBorders(MinecraftServer server, long tick) {
+		var view = playerBorders;
+		if (view == null) return;
+		var players = server.getPlayerList().getPlayers();
+		var standing = new java.util.ArrayList<PlayerBorderCoordinator.Standing>(players.size());
+		for (var player : players) {
+			standing.add(new PlayerBorderCoordinator.Standing(player.getUUID(),
+				player.level().dimension().identifier(), player.getX(), player.getZ()));
+		}
+		view.tick(tick, standing);
+	}
+
+	/** A dimension key the ledger may be asked about, or null when this server has no such level. */
+	private static Identifier knownDimension(MinecraftServer server, String key) {
+		var dimension = Identifier.tryParse(key);
+		if (dimension == null) return null;
+		return server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)) == null ? null : dimension;
 	}
 
 	/**
