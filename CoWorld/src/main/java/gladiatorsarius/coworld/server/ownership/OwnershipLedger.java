@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.server.ownership;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -203,6 +205,28 @@ public final class OwnershipLedger {
 	public Ownership ownership(Identifier dimension, ChunkPos position) {
 		var current = committed.get(new Chunk(dimension, position));
 		return current == null ? INITIAL : current.ownership();
+	}
+
+	/**
+	 * Every committed chunk this session owns, by dimension, ordered by chunk X then Z. Read-only: it reserves
+	 * nothing and moves nothing. A member a fence still holds is listed, because it is still committed to the
+	 * session; retiring that fence is {@link #abandonSource(SubServer)}'s job.
+	 */
+	public Map<Identifier, List<ChunkPos>> ownedChunks(SubServer session) {
+		Objects.requireNonNull(session, "session");
+		var byDimension = new LinkedHashMap<Identifier, ArrayList<ChunkPos>>();
+		for (var entry : committed.entrySet()) {
+			if (!session.equals(entry.getValue().ownership().owner())) continue;
+			byDimension.computeIfAbsent(entry.getKey().dimension(), dimension -> new ArrayList<>())
+				.add(entry.getKey().position());
+		}
+		var ordered = new LinkedHashMap<Identifier, List<ChunkPos>>();
+		for (var entry : byDimension.entrySet()) {
+			var chunks = entry.getValue();
+			chunks.sort(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
+			ordered.put(entry.getKey(), List.copyOf(chunks));
+		}
+		return Collections.unmodifiableMap(ordered);
 	}
 
 	/** Read on the server thread at the current server tick, without retiring expired offers. */
@@ -717,6 +741,43 @@ public final class OwnershipLedger {
 			reclaimed.add(new ReclaimedMember(chunk.dimension(), chunk.position(), next));
 		}
 		return new Reclaimed(gone, reclaimed, kept);
+	}
+
+	/**
+	 * Retire every attempt a vanished session sourced, and release the fences those attempts hold.
+	 *
+	 * <p>A source that is gone can neither resume a stopped member nor confirm an abort, so a fence it holds would
+	 * pin that member for good: {@link #reclaim(SubServer)} keeps a fenced member, and the confirmation that would
+	 * retire the fence has no one left to send it. Retiring the attempt here is the disconnect path's half of
+	 * recovery; the chunks themselves come back through {@link #reclaim(SubServer)}, at a generation newer than the
+	 * session's own and on the frontier the real server already installed. An attempt that names the session as its
+	 * destination is left alone: its source is alive and still has to be told to resume, which the offer timeout
+	 * does.
+	 *
+	 * @return the offers this retired, for the caller's log
+	 */
+	public List<Offer> abandonSource(SubServer gone) {
+		Objects.requireNonNull(gone, "session");
+		if (attempts.isEmpty() && canceling.isEmpty()) return List.of();
+		var retired = new ArrayList<Offer>();
+		var attemptIterator = attempts.values().iterator();
+		while (attemptIterator.hasNext()) {
+			var attempt = attemptIterator.next();
+			if (!gone.equals(attempt.offer.source())) continue;
+			attemptIterator.remove();
+			canceling.remove(attempt.offer.id());
+			release(attempt.offer);
+			retired.add(attempt.offer);
+		}
+		var cancelingIterator = canceling.values().iterator();
+		while (cancelingIterator.hasNext()) {
+			var offer = cancelingIterator.next();
+			if (!gone.equals(offer.source())) continue;
+			cancelingIterator.remove();
+			release(offer);
+			retired.add(offer);
+		}
+		return List.copyOf(retired);
 	}
 
 	/** Process on server ticks and dispatch every returned abort. Unsent expiry cannot authorize commit. */

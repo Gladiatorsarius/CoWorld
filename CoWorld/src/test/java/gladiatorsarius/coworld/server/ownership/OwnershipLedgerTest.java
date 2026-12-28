@@ -450,6 +450,62 @@ class OwnershipLedgerTest {
 		assertEquals(ALICE, ledger.ownership(OVERWORLD, WEST).owner());
 	}
 
+	@Test
+	void ownedChunksListsTheSessionsCommittedChunksPerDimensionInUnitOrder() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+
+		assertEquals(Map.of(OVERWORLD, List.of(WEST, EAST)), ledger.ownedChunks(ALICE));
+		assertTrue(ledger.ownedChunks(BOB).isEmpty(), "a session that owns nothing has nothing to return");
+	}
+
+	@Test
+	void aFencedAttemptOfAVanishedSourceIsRetiredSoItsMembersCanBeReclaimed() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		var attempt = offer(ALICE, BOB, 104);
+		assertEquals(Set.of(WEST, EAST), Set.copyOf(ledger.reclaim(ALICE).kept().stream()
+			.map(ReclaimedMember::position).collect(Collectors.toSet())), "the attempt still fences every member");
+
+		var retired = ledger.abandonSource(ALICE);
+		var reclaim = ledger.reclaim(ALICE);
+
+		assertEquals(List.of(attempt), retired);
+		assertEquals(Set.of(WEST, EAST), reclaim.reclaimed().stream().map(ReclaimedMember::position)
+			.collect(Collectors.toSet()));
+		assertSame(INSTANCE, ledger.ownership(OVERWORLD, WEST).owner());
+		assertSame(INSTANCE, ledger.ownership(OVERWORLD, EAST).owner());
+	}
+
+	@Test
+	void aStoppedAttemptOfAVanishedSourceIsRetiredAndItsCancelReleased() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		var stopped = offer(ALICE, BOB, 104);
+		var ready = boundary(40, 20, 30);
+		assertTrue(ledger.ready(stopped, BOB, ready, 104));
+		assertTrue(ledger.requestStop(stopped, true, 104));
+		assertTrue(ledger.sourceStopped(stopped, ALICE,
+			new FinalState(stopAt(45), boundary(46, 21, 31), new UUID(0, 7)), 105));
+		assertEquals(1, ledger.expire(114).size(), "the attempt expires into a cancel a gone source cannot confirm");
+		assertEquals(Set.of(WEST, EAST), Set.copyOf(ledger.reclaim(ALICE).kept().stream()
+			.map(ReclaimedMember::position).collect(Collectors.toSet())), "the unconfirmed cancel keeps the fence");
+
+		var retired = ledger.abandonSource(ALICE);
+
+		assertEquals(List.of(stopped), retired);
+		assertEquals(Set.of(WEST, EAST), ledger.reclaim(ALICE).reclaimed().stream()
+			.map(ReclaimedMember::position).collect(Collectors.toSet()));
+		assertSame(INSTANCE, ledger.ownership(OVERWORLD, WEST).owner());
+	}
+
+	@Test
+	void abandonSourceLeavesAnAttemptThatOnlyNamesTheSessionAsDestination() {
+		complete(offer(INSTANCE, BOB, 100), READY, FINAL, 101);
+		var inbound = offer(BOB, ALICE, 104);
+
+		assertTrue(ledger.abandonSource(ALICE).isEmpty(), "an inbound attempt is the offer timeout's to abort");
+		assertEquals(BOB, ledger.ownership(OVERWORLD, WEST).owner(), "the live source keeps its chunks");
+		assertTrue(ledger.abort(inbound).isPresent(), "the attempt is still live");
+	}
+
 	private void complete(Offer offer, Boundary ready, FinalState stopped, long tick) {
 		assertTrue(ledger.ready(offer, offer.destination(), ready, tick));
 		assertTrue(ledger.requestStop(offer, true, tick));
