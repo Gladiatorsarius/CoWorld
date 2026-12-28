@@ -83,6 +83,16 @@ class RejoinHashExchangeTest {
 	}
 
 	@Test
+	void aDeclarationAfterTheChildHadTimeToLaunchStillCounts() {
+		exchange.join(SESSION, JOIN_TICK);
+
+		// A launch that takes half a minute is well inside the window: the child has to exist before it can name a
+		// chunk, and the saving is worthless if the window closed while it was starting.
+		assertEquals(1, exchange.accept(SESSION, hashes(List.of(new Entry(0, 0, digest(1)))),
+			JOIN_TICK + 600));
+	}
+
+	@Test
 	void aDeclarationForAnotherSessionIsIgnored() {
 		exchange.join(SESSION, JOIN_TICK);
 
