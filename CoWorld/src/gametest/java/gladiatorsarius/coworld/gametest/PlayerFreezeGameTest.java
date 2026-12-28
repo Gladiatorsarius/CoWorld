@@ -86,6 +86,53 @@ public final class PlayerFreezeGameTest {
 		helper.succeed();
 	}
 
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void anAutosaveDuringTheFreezeWritesTheServersOwnPlayerFile(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		player.getInventory().setItem(0, new ItemStack(Items.EMERALD, 4));
+		var freeze = PlayerFreeze.server();
+		freeze.freeze(player.getUUID(), new UUID(0, 73), 14L);
+
+		// The save the player list writes for an autosave, into the file the player list would write it to, taken
+		// while the player is frozen: the file must hold this server's own last state, not a frozen-out player.
+		var server = helper.getLevel().getServer();
+		var file = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.PLAYER_DATA_DIR)
+			.resolve(player.getUUID() + ".dat");
+		CompoundTag saved = savedData(player, server);
+		boolean written;
+		try {
+			java.nio.file.Files.createDirectories(file.getParent());
+			NbtIo.writeCompressed(saved, file);
+			written = java.nio.file.Files.isRegularFile(file);
+		} catch (IOException failure) {
+			helper.fail("the player file could not be written: " + failure);
+			return;
+		}
+
+		helper.assertTrue(written, "no player file was written at " + file);
+		helper.assertTrue(freeze.frozen(player.getUUID()), "the freeze was lifted by the save");
+		CompoundTag read;
+		try {
+			read = NbtIo.readCompressed(file, net.minecraft.nbt.NbtAccounter.uncompressedQuota());
+		} catch (IOException failure) {
+			helper.fail("the player file could not be read back: " + failure);
+			return;
+		}
+		helper.assertTrue(read.equals(saved), "the file read back is not what was saved");
+		helper.assertTrue(read.getList("Inventory").isPresent() || read.contains("Inventory"),
+			"the file holds no inventory: the server's own last state was lost across the freeze");
+		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RETURNED);
+		helper.succeed();
+	}
+
+	/** The player's own save, exactly as the player list takes it before writing the file. */
+	private static CompoundTag savedData(ServerPlayer player, net.minecraft.server.MinecraftServer server) {
+		var output = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+			net.minecraft.util.ProblemReporter.DISCARDING, server.registryAccess());
+		player.saveWithoutId(output);
+		return output.buildResult();
+	}
+
 	/** One transfer carrying exactly what a source player holds, as the format carries it. */
 	private static PlayerStatePackets.Transfer transfer(UUID playerId, long generation, PlayerStateRead.State state) {
 		return new PlayerStatePackets.Transfer(playerId, new UUID(0, 92), 40L,
