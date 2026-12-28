@@ -194,6 +194,36 @@ class OwnershipLedgerTest {
 	}
 
 	@Test
+	void aCommitNamesTheUnitForEveryMember() {
+		var offer = offer(INSTANCE, ALICE, 100);
+		stop(offer, 101);
+		assertTrue(ledger.sourceStopped(offer, INSTANCE, FINAL, 102));
+		assertTrue(ledger.destinationInstalled(offer, ALICE, FINAL, 103).isPresent());
+
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST));
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, EAST),
+			"every member of the committed unit is named, not only the one that was asked about");
+		assertTrue(ledger.unitAt(NETHER, WEST).isEmpty(), "the same position in another dimension is another chunk");
+	}
+
+	@Test
+	void anAbortWritesNoUnitAndLeavesTheCommittedOne() {
+		// An offer that is aborted before it commits names no unit: the chunks are still in whatever unit they were
+		// committed under, which is what their owner still says.
+		var aborted = offer(INSTANCE, ALICE, 100);
+
+		assertTrue(ledger.abort(aborted).isPresent());
+		assertTrue(ledger.unitAt(OVERWORLD, WEST).isEmpty(), "an aborted offer writes no unit");
+
+		// And a later commit names it, so both paths read the same map.
+		var committed = offer(INSTANCE, ALICE, 200);
+		stop(committed, 201);
+		assertTrue(ledger.sourceStopped(committed, INSTANCE, FINAL, 202));
+		assertTrue(ledger.destinationInstalled(committed, ALICE, FINAL, 203).isPresent());
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST));
+	}
+
+	@Test
 	void onlyExactFinalInstallCommitsTheWholeUnit() {
 		var offer = offer(INSTANCE, ALICE, 100);
 		stop(offer, 101);

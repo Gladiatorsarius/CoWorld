@@ -186,6 +186,10 @@ public final class OwnershipLedger {
 	// Production reclamation must rehydrate the committed generation and frontier before reuse;
 	// forgetting an entry here would revive generation zero and admit stale state.
 	private final Map<Chunk, Committed> committed = new HashMap<>();
+	// The unit each chunk was last committed under, so a caller can ask which unit a chunk belongs to without
+	// scanning every unit. Written only on commit: an abort leaves the previous entry, because the chunk is still in
+	// the unit it was committed under last.
+	private final Map<Chunk, TransferUnit> units = new HashMap<>();
 	// One per-member index for both kinds of fence. An ordinary offer stays indexed until retired,
 	// including while canceling; time passing alone does not release either kind of fence.
 	private final Map<Chunk, Fence> reserved = new HashMap<>();
@@ -252,6 +256,17 @@ public final class OwnershipLedger {
 			live.add(attempt.offer);
 		}
 		return List.copyOf(live);
+	}
+
+	/**
+	 * The unit this chunk was last committed under, or empty when no unit has ever covered it.
+	 *
+	 * <p>One map lookup, so a caller may ask per chunk per tick without scanning units. Only a commit writes this: a
+	 * chunk whose offer was aborted is still in whatever unit it was committed under before, which is what its owner
+	 * still says.
+	 */
+	public java.util.Optional<TransferUnit> unitAt(Identifier dimension, ChunkPos position) {
+		return java.util.Optional.ofNullable(units.get(new Chunk(dimension, position)));
 	}
 
 	/** Read on the server thread at the current server tick, without retiring expired offers. */
@@ -600,6 +615,10 @@ public final class OwnershipLedger {
 	}
 
 	private void publish(ConsolidationHold hold, Ownership ownership, Boundary boundary) {
+		// A consolidation commit names the merged unit for every member it covers, not only the chunks it installed.
+		for (var position : hold.unit.chunks()) {
+			units.put(new Chunk(hold.unit.dimension(), position), hold.unit);
+		}
 		boundary.chunks().forEach((pos, frontier) -> committed.put(new Chunk(hold.unit.dimension(), pos),
 				new Committed(ownership, frontier)));
 	}
@@ -687,7 +706,9 @@ public final class OwnershipLedger {
 		}
 		var ownership = new Ownership(offer.destination(), attempt.nextGeneration);
 		for (var entry : installed.boundary().chunks().entrySet()) {
-			committed.put(new Chunk(offer.unit().dimension(), entry.getKey()), new Committed(ownership, entry.getValue()));
+			var chunk = new Chunk(offer.unit().dimension(), entry.getKey());
+			committed.put(chunk, new Committed(ownership, entry.getValue()));
+			units.put(chunk, offer.unit());
 		}
 		attempts.remove(offer.id());
 		release(offer);
