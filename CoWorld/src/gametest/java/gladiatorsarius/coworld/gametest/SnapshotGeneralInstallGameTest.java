@@ -72,7 +72,8 @@ public final class SnapshotGeneralInstallGameTest {
 			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
 		});
 
-		helper.runAfterDelay(4, () -> {
+		// The light worker's publish time is not fixed, so the test waits for the verdict rather than counting ticks.
+		helper.succeedWhen(() -> {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
@@ -82,7 +83,6 @@ public final class SnapshotGeneralInstallGameTest {
 					LIMITS));
 			var level = helper.getLevel();
 			helper.assertTrue(capture(level, chunk).length > 0, "the chunk is still capturable after the install");
-			helper.succeed();
 		});
 	}
 
@@ -118,7 +118,9 @@ public final class SnapshotGeneralInstallGameTest {
 			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
 		});
 
-		helper.runAfterDelay(4, () -> {
+		// The verdict arrives when the light worker publishes, and the entity is the snapshot's once it does, so the
+		// test waits for both instead of counting ticks.
+		helper.succeedWhen(() -> {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
@@ -126,9 +128,8 @@ public final class SnapshotGeneralInstallGameTest {
 				+ " fields=" + ResidentChunkGeneralInstall.differingFields(
 					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
 					LIMITS));
-			var level = helper.getLevel();
-			helper.assertTrue(level.getEntity(carried.get()) != null, "the snapshot's entity is back in the level");
-			helper.succeed();
+			helper.assertTrue(helper.getLevel().getEntity(carried.get()) != null,
+				"the snapshot's entity is back in the level");
 		});
 	}
 
@@ -202,7 +203,9 @@ public final class SnapshotGeneralInstallGameTest {
 			}
 		});
 
-		helper.runAfterDelay(4, () -> {
+		// The verification case settles once the light worker has published, so the test waits for every case's
+		// verdict rather than counting ticks.
+		helper.succeedWhen(() -> {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var seen = outcomes.get();
 			helper.assertTrue(seen != null, "the refusals never ran");
@@ -211,7 +214,6 @@ public final class SnapshotGeneralInstallGameTest {
 				"verification=REFUSED_VERIFICATION")) {
 				helper.assertTrue(seen.contains(expected), "expected " + expected + " in: " + seen);
 			}
-			helper.succeed();
 		});
 	}
 
