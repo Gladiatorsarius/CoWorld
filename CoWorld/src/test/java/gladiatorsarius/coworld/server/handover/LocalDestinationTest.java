@@ -114,6 +114,48 @@ class LocalDestinationTest {
 	}
 
 	@Test
+	void readinessWaitsForEveryMemberAndCarriesWhatEachOneReported() {
+		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
+
+		assertFalse(destination.memberInstalled(7, WEST, new HandoverPackets.Frontier(40, 20)));
+		assertTrue(sent.isEmpty(), "one member is not readiness for the unit");
+
+		assertTrue(destination.memberInstalled(7, EAST, new HandoverPackets.Frontier(41, 21)));
+
+		assertEquals(1, sent.size());
+		var ready = (HandoverPackets.Ready) sent.getFirst();
+		assertEquals(Map.of(WEST, new HandoverPackets.Frontier(40, 20), EAST, new HandoverPackets.Frontier(41, 21)),
+			ready.installed().chunks());
+	}
+
+	@Test
+	void installationWaitsForEveryMembersFinalState() {
+		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
+		destination.memberInstalled(7, WEST, new HandoverPackets.Frontier(40, 20));
+		destination.memberInstalled(7, EAST, new HandoverPackets.Frontier(40, 20));
+		var finalState = finalState(45);
+		destination.accept(new HandoverPackets.FinalMarker(7, finalState));
+
+		assertFalse(destination.finalMemberInstalled(7, WEST));
+		assertEquals(1, sent.size(), "readiness only so far");
+
+		assertTrue(destination.finalMemberInstalled(7, EAST));
+
+		assertEquals(2, sent.size());
+		assertEquals(finalState, ((HandoverPackets.Installed) sent.get(1)).state());
+		assertFalse(destination.holding(7));
+	}
+
+	@Test
+	void aMemberOutsideTheUnitIsIgnored() {
+		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
+
+		assertFalse(destination.memberInstalled(7, new ChunkPos(40, 40), new HandoverPackets.Frontier(40, 20)));
+		assertFalse(destination.finalMemberInstalled(7, new ChunkPos(40, 40)));
+		assertTrue(sent.isEmpty());
+	}
+
+	@Test
 	void clearingForgetsEveryHeldAttempt() {
 		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
 
