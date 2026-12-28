@@ -26,7 +26,8 @@
       "gladiatorsarius.coworld.gametest.HeldChunkCaptureGameTest",
       "gladiatorsarius.coworld.gametest.HandBackInstallGameTest",
       "gladiatorsarius.coworld.gametest.ServerSeedCaptureGameTest",
-      "gladiatorsarius.coworld.gametest.ServerConfigFileGameTest"
+      "gladiatorsarius.coworld.gametest.ServerConfigFileGameTest",
+      "gladiatorsarius.coworld.gametest.ServerRuntimeGameTest"
     ],
     "fabric-client-gametest": [
       "gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
