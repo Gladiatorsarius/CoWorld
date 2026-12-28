@@ -5,9 +5,11 @@ import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -53,24 +55,36 @@ public final class SubServerOffers {
 	}
 
 	private final Map<Long, Active> active = new HashMap<>();
+	private final Set<Long> retired = new HashSet<>();
 
 	/**
 	 * Remember one offer for this child's session.
 	 *
-	 * @return false when the attempt is already active or the offer names no destination session
+	 * <p>An offer addressed to another session is not this child's to hold, and one whose attempt has already been
+	 * stopped, aborted, committed or failed authorizes nothing afterwards - so neither is remembered.
+	 *
+	 * @return false when the attempt is already active or already retired, the offer names no destination session, or
+	 * 	it is addressed to a session other than this one
 	 */
 	public boolean offer(HandoverPackets.Offer offer, UUID session) {
 		Objects.requireNonNull(offer, "offer");
 		if (session == null) return false;
+		if (!session.equals(offer.destination().sessionId())) return false;
+		if (retired.contains(offer.attemptId())) return false;
 		if (active.containsKey(offer.attemptId())) return false;
 		active.put(offer.attemptId(), new Active(offer.attemptId(), offer.unit(), offer.destination().sessionId(),
 			offer.sourceGenerations()));
 		return true;
 	}
 
-	/** Forget one attempt, whether it was stopped, aborted, committed or failed. */
+	/**
+	 * Forget one attempt, whether it was stopped, aborted, committed or failed. The attempt id stays retired, so a
+	 * later offer of the same id cannot authorize a second preparation.
+	 */
 	public boolean retire(long attemptId) {
-		return active.remove(attemptId) != null;
+		if (active.remove(attemptId) == null) return false;
+		retired.add(attemptId);
+		return true;
 	}
 
 	/** Whether this attempt may prepare this chunk at this source generation. */

@@ -22,6 +22,7 @@ class SubServerOffersTest {
 	private static final ChunkPos OTHER = new ChunkPos(3, 2);
 	private static final UUID SESSION = new UUID(0L, 131L);
 	private static final UUID OTHER_SESSION = new UUID(0L, 132L);
+	private static final UUID THIRD_SESSION = new UUID(0L, 133L);
 	private static final long ATTEMPT = 5L;
 	private static final long SOURCE_GENERATION = 3L;
 
@@ -85,6 +86,29 @@ class SubServerOffersTest {
 		assertEquals(Verdict.UNKNOWN_ATTEMPT, offers.authorize(SESSION, ATTEMPT, CHUNK, SOURCE_GENERATION));
 		assertEquals(0, offers.activeCount());
 		assertFalse(offers.retire(ATTEMPT));
+	}
+
+	@Test
+	void anOfferAddressedToAnotherSessionIsNotHeld() {
+		var offers = new SubServerOffers();
+
+		assertFalse(offers.offer(offer(THIRD_SESSION, SOURCE_GENERATION, CHUNK), SESSION));
+
+		assertEquals(0, offers.activeCount());
+		assertEquals(Verdict.UNKNOWN_ATTEMPT, offers.authorize(SESSION, ATTEMPT, CHUNK, SOURCE_GENERATION));
+		assertEquals(Verdict.UNKNOWN_ATTEMPT, offers.authorize(THIRD_SESSION, ATTEMPT, CHUNK, SOURCE_GENERATION));
+	}
+
+	@Test
+	void aRetiredAttemptCannotBeOfferedAgain() {
+		var offers = new SubServerOffers();
+		offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), SESSION);
+		offers.retire(ATTEMPT);
+
+		assertFalse(offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), SESSION));
+
+		assertEquals(0, offers.activeCount());
+		assertEquals(Verdict.UNKNOWN_ATTEMPT, offers.authorize(SESSION, ATTEMPT, CHUNK, SOURCE_GENERATION));
 	}
 
 	@Test
