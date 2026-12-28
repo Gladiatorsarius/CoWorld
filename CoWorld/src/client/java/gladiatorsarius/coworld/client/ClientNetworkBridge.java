@@ -34,6 +34,8 @@ import gladiatorsarius.coworld.client.subserver.SubServerRuntime;
 import gladiatorsarius.coworld.client.subserver.SubServerProcess;
 import gladiatorsarius.coworld.client.subserver.SubServerLauncher;
 import gladiatorsarius.coworld.client.subserver.ClientHandBacks;
+import gladiatorsarius.coworld.client.subserver.CleanShutdown;
+import gladiatorsarius.coworld.client.subserver.CleanShutdownGate;
 import gladiatorsarius.coworld.client.subserver.ClientSubServerLane;
 import gladiatorsarius.coworld.client.subserver.ClientSubServerHost;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
@@ -113,7 +115,9 @@ public final class ClientNetworkBridge {
 			}
 			ClientPlayNetworking.send(payload);
 		}));
-	private final SimulationDistanceSender distanceUpdates = new SimulationDistanceSender();
+		payload -> Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(payload)));
+	/** How long a quit waits for the real server to say this session owns nothing, before closing anyway. */
+	private static final int CLEAN_SHUTDOWN_TIMEOUT_TICKS = 100;	private final SimulationDistanceSender distanceUpdates = new SimulationDistanceSender();
 	/** The child lane, built once this client first accepts a revision and the cache root is known. */
 	private volatile ClientSubServerLane subServers;
 	/**
@@ -141,6 +145,14 @@ public final class ClientNetworkBridge {
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
+	}
+
+	/**
+	 * Whether a close has anything to coordinate: a child is up to hand back, the session is known, and the channel can
+	 * still carry the request. Anything else keeps today's path.
+	 */
+	private boolean canHandBack() {
+		return subServers != null && sessionId != null && ClientPlayNetworking.canSend(CoWorldPackets.Leaving.TYPE);
 	}
 
 	/** The address this join used. Singleplayer has none, so there is no cache to declare. */
@@ -493,9 +505,23 @@ public final class ClientNetworkBridge {
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE,
 			(payload, context) -> handovers.toChild(payload));
-		ClientTickEvents.END_CLIENT_TICK.register(client -> distanceUpdates
-			.poll(client.options.simulationDistance().get())
-			.ifPresent(ClientPlayNetworking::send));
+		// The real server took this session's chunks back: the close the player asked for runs now.
+		ClientPlayNetworking.registerGlobalReceiver(CoWorldPackets.Left.TYPE, (payload, context) ->
+			context.client().execute(() -> {
+				if (CleanShutdownGate.replied()) {
+					CoWorldLog.debug("[disconnect] left received, closing");
+				} else {
+					handBacks.onDisconnect();
+				}
+			}));
+		CleanShutdownGate.install(new CleanShutdown(CLEAN_SHUTDOWN_TIMEOUT_TICKS), this::canHandBack,
+			() -> ClientPlayNetworking.send(new CoWorldPackets.Leaving()));
+		ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			// A held close runs on its own once the wait is over, so quitting can never hang.
+			CleanShutdownGate.tick();
+			distanceUpdates.poll(client.options.simulationDistance().get())
+				.ifPresent(ClientPlayNetworking::send);
+		});
 		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> {
 			distanceUpdates.disconnect();
 			snapshotAssemblies.clear();

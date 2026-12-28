@@ -265,6 +265,29 @@ public final class CoWorldPackets {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
+	/**
+	 * The client is logging out and asks the real server to take its chunks back before it closes anything. The server
+	 * answers with {@link Left} once every unit of that session is committed to it, or never, in which case the client's
+	 * bounded wait ends and the child is stopped as it is today. Additive: a client that never sends it behaves exactly
+	 * as before.
+	 */
+	public record Leaving() implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "leaving");
+		public static final Type<Leaving> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, Leaving> CODEC = StreamCodec.unit(new Leaving());
+
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** The real server took every unit of that session back: the client may close its child now. */
+	public record Left() implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "left");
+		public static final Type<Left> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, Left> CODEC = StreamCodec.unit(new Left());
+
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
 	public static void validateRootKind(int rootKind) {
 		if (rootKind < 1 || rootKind > 4) throw new IllegalArgumentException("invalid manifest root");
 	}

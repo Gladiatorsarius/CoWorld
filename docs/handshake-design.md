@@ -127,8 +127,12 @@ it.
 * `CoWorld/src/main/java/gladiatorsarius/coworld/common/protocol/CoWorldPackets.java`
   defines three handshake records—Hello, Accept, and Decline—and their codecs.
   Fabric custom payload IDs are `coworld:hello`, `coworld:accept`, and
-  `coworld:decline`. The class also defines field validation boundaries shared
-  by both endpoints.
+  `coworld:decline`; the same class carries the two shutdown markers
+  `coworld:leaving` (serverbound: this client is logging out and asks for its
+  chunks back before it closes anything) and `coworld:left` (clientbound: that
+  session now owns nothing, so the client may close). Both are empty payloads and
+  additive: a client that never sends `leaving` behaves exactly as before. The
+  class also defines field validation boundaries shared by both endpoints.
 * `CoWorld/src/main/java/gladiatorsarius/coworld/common/protocol/ProtocolVersion.java`
   identifies the exact wire format. A live connection is accepted only when
   the supported CoWorld and protocol versions match the server's policy.

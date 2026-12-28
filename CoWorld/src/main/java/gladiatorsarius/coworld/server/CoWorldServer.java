@@ -404,7 +404,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			resendUnacknowledgedInputs(server.getTickCount());
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
-			returnDisconnected(server.getTickCount());
+			returnDisconnected(server, server.getTickCount());
 			handOverCrossings(server);
 			startRequestedHandBacks(server.getTickCount());
 			installHandBacks(server, server.getTickCount());
@@ -422,6 +422,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerFailed.TYPE,
 			(payload, context) -> receiveChildFailure(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.Leaving.TYPE,
+			(payload, context) -> receiveLeaving(context.player()));
 		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
 			(payload, context) -> receiveHandBackSnapshot(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE,
@@ -444,22 +446,79 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * those attempts hold, and the reclaim returns the chunks to the real server at a generation newer than the
 	 * session's own, on the frontier the real server already installed.
 	 */
-	private static void returnDisconnected(long tick) {
+	private static void returnDisconnected(MinecraftServer server, long tick) {
 		var backs = handBacks;
 		var spine = ownership;
 		if (backs == null || spine == null) return;
 		var ledger = spine.ledger();
 		for (var returned : backs.tick(tick, ledger::ownedChunks)) {
 			var session = returned.session();
+			if (returned.ownsNothing()) {
+				// Nothing is left with that session: a client waiting to close may do so.
+				replyLeft(server, session);
+				backs.end(session);
+				continue;
+			}
 			var coordinator = handovers;
+			if (coordinator != null && peerOf(server, session) != null) {
+				// The connection is still there, so the units go back through the handover protocol rather than being
+				// reclaimed: readiness, stop, final state and commit, with the source still able to answer.
+				var started = SessionHandBack.start(ledger, coordinator, unitsFrom(ledger), session, tick,
+					HAND_BACK_ATTEMPTS_PER_TICK);
+				CoWorldLog.debug("[disconnect] coordinated hand-back session={} owned={} attempts={} skipped={}",
+					session.sessionId(), returned.units().size(), started.begun(), started.skipped());
+				continue;
+			}
+			// No reachable peer: clean confirmation is impossible, so the real server applies the ungraceful path.
 			if (coordinator != null) coordinator.abandon(session);
 			var retired = ledger.abandonSource(session);
 			var reclaimed = ledger.reclaim(session);
+			replyLeft(server, session);
 			backs.end(session);
 			CoWorldLog.debug("[disconnect] hand-back session={} owned={} retired_attempts={} reclaimed={} kept={} tick={}",
 				session.sessionId(), returned.units().size(), retired.size(), reclaimed.reclaimed().size(),
 				reclaimed.kept().size(), tick);
 		}
+	}
+
+	/**
+	 * A client is logging out and asks for its chunks back before it closes anything. Only that player's own accepted
+	 * session can start this: the session comes from the binding behind the connection that sent the message, never from
+	 * the message, and a player without one is dropped. The grace runs as it does for a disconnect, and the return then
+	 * goes through the handover protocol while the connection is still there.
+	 */
+	private static void receiveLeaving(ServerPlayer player) {
+		var owned = ownershipSessions;
+		var backs = handBacks;
+		if (owned == null || backs == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		backs.begin(new OwnershipLedger.SubServer(session), serverTick);
+		CoWorldLog.debug("[disconnect] leaving session={} player={}", session, player.getUUID());
+	}
+
+	/**
+	 * The border authority's unit lookup as the hand-back starter wants it: one answer for "which unit is this chunk
+	 * in", with a chunk no unit covers answering null.
+	 */
+	private static SessionHandBack.Units unitsFrom(OwnershipLedger ledger) {
+		var units = PlayerBorderMoves.unitsOf(ledger);
+		return (dimension, chunk) -> units.unitAt(dimension, chunk).orElse(null);
+	}
+
+	/** The player behind a session, when the connection that holds it is still there. */
+	private static ServerPlayer peerOf(MinecraftServer server, OwnershipLedger.SubServer session) {
+		var owned = ownershipSessions;
+		var playerId = owned == null ? null : owned.player(session.sessionId());
+		return playerId == null ? null : server.getPlayerList().getPlayer(playerId);
+	}
+
+	/** Tell a client that its session owns nothing any more, so a bounded wait on its side can end. */
+	private static void replyLeft(MinecraftServer server, OwnershipLedger.SubServer session) {
+		var player = peerOf(server, session);
+		if (player == null) return;
+		ServerPlayNetworking.send(player, new CoWorldPackets.Left());
+		CoWorldLog.debug("[disconnect] left sent session={} player={}", session.sessionId(), player.getUUID());
 	}
 
 	/**
