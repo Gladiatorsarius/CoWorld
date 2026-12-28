@@ -6,8 +6,10 @@ import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -38,6 +40,12 @@ import java.util.UUID;
  * names. A chunk nothing has anchored yet is anchored at this completed tick with version zero, because a capture and
  * the version it starts from are one operation; without that anchor the sender would find no boundary for any chunk
  * and nothing would ever be sent.
+ *
+ * <p>A session's chunk sets are built once and kept until an input the docs name changes - its dimension, its centre
+ * chunk, its ownership radius or its view distance - because {@code SessionChunkSets.around} walks the whole square and
+ * a view square of the widest supported view distance is 4225 chunks to allocate every tick otherwise. What that costs
+ * is stated rather than hidden: a chunk that changes class without moving the player keeps the class it was cached
+ * with until the next recompute, which changes its ordering priority and never whether it is sent.
  *
  * <p>What it cannot see is stated in {@code docs/sync.md} and not hidden here: a change no mark covers keeps the
  * chunk's version, the real server's own {@code Level.random} draws are not routed into a partition yet, and a
@@ -99,6 +107,7 @@ public final class ServerChunkSnapshotChain {
 	private final SessionSnapshots stepper;
 	private final Sessions sessions;
 	private final Set<UUID> joined = new LinkedHashSet<>();
+	private final Map<UUID, Built> built = new HashMap<>();
 
 	/**
 	 * Builds the chain around the pieces it joins.
@@ -123,6 +132,15 @@ public final class ServerChunkSnapshotChain {
 			(session, dimension, center) -> chunkSets(session, dimension, center, ownership), this::trackSent);
 	}
 
+	/** The sets one session was last given, and the inputs they were built from. */
+	private record Built(Identifier dimension, ChunkPos center, int ownershipRadius, int viewDistance,
+			SessionChunkSets.Sets sets) {
+		private boolean matches(Identifier dimension, ChunkPos center, int ownershipRadius, int viewDistance) {
+			return this.ownershipRadius == ownershipRadius && this.viewDistance == viewDistance
+				&& this.dimension.equals(dimension) && this.center.equals(center);
+		}
+	}
+
 	/** A session that may receive chunk snapshots: the handshake accepted it for a live connection. */
 	public void join(UUID session) {
 		joined.add(Objects.requireNonNull(session, "session"));
@@ -133,6 +151,7 @@ public final class ServerChunkSnapshotChain {
 		if (session == null || !joined.remove(session)) return;
 		stepper.retire(session);
 		tracking.releaseSession(session);
+		built.remove(session);
 	}
 
 	/**
@@ -182,11 +201,23 @@ public final class ServerChunkSnapshotChain {
 		return boundaries.boundaryOf(chunk);
 	}
 
-	/** The two ordered classes this session's snapshots start from, at the centre the caller sampled. */
+	/**
+	 * The two ordered classes this session's snapshots start from, at the centre the caller sampled.
+	 *
+	 * <p>The square is kept until one of its four inputs changes. {@code docs/sync.md} refreshes the pending queue when
+	 * the player's chunk, its movement or the requested areas change, which are exactly those inputs.
+	 */
 	private SessionChunkSets.Sets chunkSets(UUID session, Identifier dimension, ChunkPos center, Ownership ownership) {
 		int ownershipRadius = sessions.ownershipRadius(session);
 		if (ownershipRadius < 0) return NO_CHUNKS;
-		return SessionChunkSets.around(dimension, center, ownershipRadius, sessions.viewDistance(session), session,
+		int viewDistance = sessions.viewDistance(session);
+		Built cached = built.get(session);
+		if (cached != null && cached.matches(dimension, center, ownershipRadius, viewDistance)) {
+			return cached.sets();
+		}
+		var sets = SessionChunkSets.around(dimension, center, ownershipRadius, viewDistance, session,
 			ownership::ownerSessionOf);
+		built.put(session, new Built(dimension, center, ownershipRadius, viewDistance, sets));
+		return sets;
 	}
 }
