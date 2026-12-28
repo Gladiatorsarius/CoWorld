@@ -77,6 +77,24 @@ class ServerInputPathTest {
 	}
 
 	@Test
+	void aForwardedActionIsRememberedAsAPredictionUntilItsTimeout() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+
+		assertTrue(path.action(WORLD, PLACE, CAUSE, update()).frame().isPresent());
+
+		assertTrue(path.predicted(SESSION, WORLD, PLACE),
+			"the client drew this write itself and has not been told the answer");
+		assertFalse(path.predicted(SESSION, WORLD, PLACE.above()), "another position is not the predicted one");
+		assertFalse(path.predicted(new UUID(0L, 0xBB), WORLD, PLACE), "another session predicted nothing");
+
+		path.tick(ServerInputPath.PREDICTED_TTL_TICKS + 1);
+		assertFalse(path.predicted(SESSION, WORLD, PLACE), "a prediction is not remembered forever");
+	}
+
+	@Test
 	void anActionOnAChunkNobodyOwnsIsLeftAlone() {
 		var lanes = new ServerInputLanes();
 		lanes.joined(SESSION);
