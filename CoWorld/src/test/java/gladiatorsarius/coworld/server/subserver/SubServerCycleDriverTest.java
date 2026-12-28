@@ -133,6 +133,27 @@ class SubServerCycleDriverTest {
 	}
 
 	@Test
+	void aChunkTheChildNeverInstalledIsNeverReported() {
+		// A chunk is tracked only from the anchor an install gave it, so the driver's universe is the tracked set. A
+		// chunk this child generated for itself - a neighbour, the spawn area - has no anchor and cannot ride along.
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
+
+		// No baseline is answered for the other chunk, which is what an unverified install leaves behind.
+		assertFalse(driver.track(null, scope(OTHER_CHUNK), SELECTED, boundary(TICK, VERSION), HISTORY, List.of()),
+			"a chunk whose baseline was never verified is not tracked");
+
+		var produced = driver.tail(noEntities(), TICK + 1).orElseThrow();
+
+		assertEquals(java.util.Set.of(new Chunk(DIMENSION.toString(), CHUNK.x(), CHUNK.z())),
+			produced.frontiers().get(HISTORY).chunks().keySet(),
+			"a cycle names only the chunks an install anchored, so nothing the child generated can be published");
+		assertTrue(produced.records().isEmpty());
+	}
+
+	@Test
 	void aChunkThatCannotProduceItsRowStopsTheDriverFromEmitting() {
 		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
 			new byte[] {1}));
