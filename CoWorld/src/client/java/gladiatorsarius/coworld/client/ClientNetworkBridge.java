@@ -53,11 +53,6 @@ public final class ClientNetworkBridge {
 
 	private final ClientSyncBridge syncBridge;
 	/**
-	 * Handover messages cross this client in one hop: the real server reaches the connection, and the child is
-	 * reachable only over its loopback link. The link is installed by whichever lane launches the child, so
-	 * before that every message is dropped instead of queued.
-	 */
-	/**
 	 * How long a partly received snapshot may wait for its remaining parts. A part travels one per tick, so even the
 	 * largest snapshot completes well inside this; a set that does not is dropped rather than kept forever.
 	 */
@@ -66,6 +61,11 @@ public final class ClientNetworkBridge {
 	private final SnapshotParts.Assembler snapshotAssemblies =
 		new SnapshotParts.Assembler(SNAPSHOT_ASSEMBLY_IDLE_NANOS, System::nanoTime);
 
+	/**
+	 * Handover messages cross this client in one hop: the real server reaches the connection, and the child is
+	 * reachable only over its loopback link. The link is installed by whichever lane launches the child, so
+	 * before that every message is dropped instead of queued.
+	 */
 	private volatile SubServerHandoverRelay.Link childLink;
 	private final SubServerHandoverRelay handovers = new SubServerHandoverRelay(
 		frame -> {
