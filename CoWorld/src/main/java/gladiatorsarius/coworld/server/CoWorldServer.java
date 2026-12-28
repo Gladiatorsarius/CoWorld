@@ -43,6 +43,10 @@ import gladiatorsarius.coworld.server.handover.HandoverPeers;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
+import gladiatorsarius.coworld.server.playerborder.PlayerBorderCoordinator;
+import gladiatorsarius.coworld.server.rejoin.RejoinHashExchange;
+import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
+import gladiatorsarius.coworld.common.protocol.RejoinPackets;
 import gladiatorsarius.coworld.server.ownership.SessionReadiness;
 import gladiatorsarius.coworld.server.ownership.LiveClaimFacts;
 import gladiatorsarius.coworld.server.ownership.ClaimEligibility;
@@ -118,6 +122,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
+	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
+	private static PlayerBorderCoordinator playerBorders;
+	/** What each accepted session declared it already holds, and the answer its next capture gets. */
+	private static RejoinHashExchange rejoinHashes;
 	private static ClaimEligibility claimEligibility;
 	/** The completed-cycle lane of every session that owns something, ticked for liveness. */
 	private static ServerCycleLanes cycleLanes;
@@ -182,6 +190,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			tpsWindows = ownership == null ? null : new SessionTpsWindows(ownership.tpsGuard());
 			handBackIntake = ownership == null ? null : new HandBackSnapshotIntake(ownership.ledger());
 			ownershipSessions = ownership == null ? null : new OwnershipSessions();
+			playerBorders = ownership == null ? null : new PlayerBorderCoordinator(ownership.ledger(),
+				dimension -> knownDimension(server, dimension), config.playerHandoverPredictionTicks());
+			rejoinHashes = ownership == null ? null : new RejoinHashExchange();
 			claimRounds = ownership == null || borders == null ? null
 				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
 			claimEligibility = claimRounds == null ? null
@@ -199,7 +210,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 						dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)),
 						new ServerChunkEntities(),
 						new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), SNAPSHOT_LIMITS),
-					ownershipOf(ownership == null ? null : ownership.ledger()), snapshotSessions, snapshotMarks);
+					ownershipOf(ownership == null ? null : ownership.ledger()), snapshotSessions, snapshotMarks,
+					CoWorldServer::settleDeclaredHash);
 				CoWorldLog.debug("[sync] chunk snapshot chain ready");
 			}
 			var requests = ownership == null ? null : new HandBackRequests();
@@ -269,6 +281,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			inputLanes = null;
 			inputPath = null;
 			pendingDrops = null;
+			playerBorders = null;
+			rejoinHashes = null;
 			forwardPlayerInput = false;
 			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
@@ -289,6 +303,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
 			var drops = pendingDrops;
 			if (drops != null) drops.forgetPlayer(listener.player.getUUID());
+			var bordersView = playerBorders;
+			if (bordersView != null) bordersView.forget(listener.player.getUUID());
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
 			if (handler != null) {
 				leaveChunkSnapshots(handler.activeSession());
@@ -297,6 +313,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var owned = ownershipSessions;
 			if (owned != null) {
 				var session = owned.unbind(listener.player.getUUID());
+				var declared = rejoinHashes;
+				if (session != null && declared != null) declared.forget(session.sessionId());
 				var coordinator = handovers;
 				if (session != null && coordinator != null) coordinator.abandon(session);
 				var lanes = cycleLanes;
@@ -366,6 +384,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			installHandBacks(server, server.getTickCount());
 			guardSubServerTps(server.getTickCount());
 			rankClaims(server, server.getTickCount());
+			tickPlayerBorders(server, server.getTickCount());
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
@@ -385,6 +404,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveCycle(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(InputPackets.Watermark.TYPE,
 			(payload, context) -> receiveWatermark(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(RejoinPackets.ChunkHashes.TYPE,
+			(payload, context) -> receiveDeclaredHashes(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SimulationDistanceUpdate.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
@@ -526,6 +547,85 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 */
 	static boolean claimRoundDue(long tick, int queued) {
 		return queued == 0 && tick % CLAIM_ROUND_INTERVAL_TICKS == 0;
+	}
+
+	/**
+	 * One tick of the player authority view over every standing player. The real server is what ticks players, so a
+	 * player's authority is read from the committed ledger at its own chunk and the tick that produced its position is
+	 * completed here; a crossing hands its transfer ticket to the coordinator as owed state rather than moving anybody.
+	 */
+	private static void tickPlayerBorders(MinecraftServer server, long tick) {
+		var view = playerBorders;
+		if (view == null) return;
+		var players = server.getPlayerList().getPlayers();
+		var standing = new java.util.ArrayList<PlayerBorderCoordinator.Standing>(players.size());
+		for (var player : players) {
+			standing.add(new PlayerBorderCoordinator.Standing(player.getUUID(),
+				player.level().dimension().identifier(), player.getX(), player.getZ()));
+		}
+		view.tick(tick, standing);
+	}
+
+	/**
+	 * One declaration of the chunks a session already holds. The session comes from the connection, so a message cannot
+	 * name somebody else's, and what it declares is only ever compared: it is bounded by the message and by the
+	 * exchange, and it can change nothing but whether one capture is sent.
+	 */
+	private static void receiveDeclaredHashes(ServerPlayer player, RejoinPackets.ChunkHashes hashes) {
+		var exchange = rejoinHashes;
+		var owned = ownershipSessions;
+		var server = player.level().getServer();
+		if (exchange == null || owned == null || server == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		int kept = exchange.accept(session, hashes, server.getTickCount());
+		CoWorldLog.debug("[rejoin] declared hashes session={} dimension={} declared={} kept={}", session,
+			hashes.dimension(), hashes.entries().size(), kept);
+	}
+
+	/**
+	 * Whether this session already holds the capture the snapshot chain is about to send, which is docs/rejoin.md's
+	 * "a matching hash confirms that snapshot/version without resending its payload".
+	 *
+	 * <p>The capture is hashed here, once, and either skipped or sent: no second capture is taken for a comparison. A
+	 * chunk a sub-server owns is never confirmed from this server's copy, because that owner holds its authoritative
+	 * completed state and a digest here may lag behind it.
+	 */
+	private static boolean settleDeclaredHash(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] canonical) {
+		var exchange = rejoinHashes;
+		var spine = ownership;
+		var view = snapshotSessions;
+		if (exchange == null || spine == null || view == null) return false;
+		boolean authoritative = spine.ledger().ownership(chunk.dimension(), chunk.position()).owner()
+			== OwnershipLedger.RealServer.INSTANCE;
+		var decision = exchange.settle(session, chunk.dimension(), chunk.position(),
+			CanonicalChunkHasher.hash(canonical), authoritative);
+		if (decision.isEmpty()) return false;
+		boolean reuse = decision.get() == RejoinPackets.Decision.REUSE;
+		ServerPlayer player = view.player(session);
+		if (player == null) return reuse;
+		var answers = new RejoinPackets.ChunkAnswers(session, chunk.dimension(),
+			List.of(new RejoinPackets.Answer(chunk.position().x(), chunk.position().z(), decision.get())));
+		long bytes = RejoinPackets.accountedBytes(answers);
+		var coordinator = sync;
+		if (coordinator == null || !coordinator.chargeRelay(player, (int) Math.min(Integer.MAX_VALUE, bytes))) {
+			// The decision stands for the send; a client that cannot be told learns the chunk's state from the
+			// snapshot it receives, and a reused chunk needs no message to stay as it is.
+			CoWorldLog.debug("[rejoin] answer not sent session={} chunk={},{} reason=budget", session,
+				chunk.position().x(), chunk.position().z());
+			return reuse;
+		}
+		ServerPlayNetworking.send(player, answers);
+		CoWorldLog.debug("[rejoin] answered session={} chunk={},{} decision={} bytes={}", session,
+			chunk.position().x(), chunk.position().z(), decision.get(), bytes);
+		return reuse;
+	}
+
+	/** A dimension key the ledger may be asked about, or null when this server has no such level. */
+	private static Identifier knownDimension(MinecraftServer server, String key) {
+		var dimension = Identifier.tryParse(key);
+		if (dimension == null) return null;
+		return server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)) == null ? null : dimension;
 	}
 
 	/**
@@ -809,6 +909,23 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * Whether the producing session predicted a write at any position this cycle changed, which is what makes the
+	 * authoritative answer worth sending back to it.
+	 */
+	private static boolean predictedAny(UUID producer, CyclePackets.Cycle cycle) {
+		var path = inputPath;
+		if (path == null) return false;
+		for (var change : cycle.records().values()) {
+			var payload = gladiatorsarius.coworld.common.hash.ResidentChangeRecord.decode(change.encoded()).orElse(null);
+			if (payload == null) continue;
+			if (!(change.target() instanceof CompletedCycles.Chunk chunk)) continue;
+			if (path.predicted(producer, net.minecraft.resources.Identifier.parse(chunk.dimension()),
+				payload.selected())) return true;
+		}
+		return false;
+	}
+
+	/**
 	 * The breaks an installed cycle confirmed. A record that now holds air is a block the owner removed, so the drop
 	 * the real server owes for it is produced here, from the state the owner confirmed rather than from a copy this
 	 * server no longer maintains. A cycle that removed nothing, or one whose payload does not decode, owes nothing.
@@ -888,7 +1005,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (broadcaster == null || view == null) return;
 		var subscribers = new java.util.ArrayList<gladiatorsarius.coworld.server.deltasync.ResultBroadcaster.Subscriber>();
 		for (UUID session : view.sessions()) {
-			if (session.equals(producer)) continue;
+			// The producer is normally excluded: it already has what its own child produced. A player's forwarded
+			// action is the exception, because that client drew the write itself and has never been told the answer.
+			if (session.equals(producer) && !predictedAny(producer, cycle)) continue;
 			var player = view.player(session);
 			if (player == null) continue;
 			var dimension = player.level().dimension().identifier().toString();
@@ -1159,6 +1278,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (snapshots != null) snapshots.join(accept.sessionId(), player);
 		var chain = chunkSnapshots;
 		if (chain != null) chain.join(accept.sessionId());
+		var exchange = rejoinHashes;
+		var server = player.level().getServer();
+		if (exchange != null && server != null) exchange.join(accept.sessionId(), server.getTickCount());
 		sendPayload(player, sender, accept);
 		if (player.level().getServer() != null) {
 			sync.start(player.level().getServer(), player, accept.sessionId(), accept.syncSpeedLimit(),

@@ -10,8 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProtocolVersionTest {
 	@Test
-	void currentEqualsV1() {
-		assertEquals(ProtocolVersion.V1, ProtocolVersion.CURRENT);
+	void currentIsV2() {
+		assertEquals(ProtocolVersion.V2, ProtocolVersion.CURRENT);
 	}
 
 	@Test
@@ -20,8 +20,8 @@ class ProtocolVersionTest {
 	}
 
 	@Test
-	void schemaVersionIsOne() {
-		assertEquals(1, ProtocolVersion.V1_SCHEMA_VERSION);
+	void schemaVersionIsTwo() {
+		assertEquals(2, ProtocolVersion.V1_SCHEMA_VERSION);
 	}
 
 	@Test
@@ -30,7 +30,7 @@ class ProtocolVersionTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(ints = {-1, 0, 2})
+	@ValueSource(ints = {-1, 0, 3})
 	void rejectsUnsupportedVersion(int version) {
 		assertFalse(ProtocolVersion.isSupported(version));
 	}

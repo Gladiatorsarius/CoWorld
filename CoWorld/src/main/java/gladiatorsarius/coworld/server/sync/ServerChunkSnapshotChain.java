@@ -122,13 +122,22 @@ public final class ServerChunkSnapshotChain {
 	 */
 	public ServerChunkSnapshotChain(ServerChunkBoundaries.Ticks ticks, ChunkSnapshotSender.Captures captures,
 			Ownership ownership, Sessions sessions, ServerChunkMarks marks) {
+		this(ticks, captures, ownership, sessions, marks, ChunkSnapshotSender.Hashes.NEVER);
+	}
+
+	/**
+	 * @param hashes whether a session already holds the capture this chain is about to send; a confirmed capture is
+	 *               answered and not sent, per docs/rejoin.md
+	 */
+	public ServerChunkSnapshotChain(ServerChunkBoundaries.Ticks ticks, ChunkSnapshotSender.Captures captures,
+			Ownership ownership, Sessions sessions, ServerChunkMarks marks, ChunkSnapshotSender.Hashes hashes) {
 		this.ticks = Objects.requireNonNull(ticks, "ticks");
 		Objects.requireNonNull(captures, "captures");
 		Objects.requireNonNull(ownership, "ownership");
 		this.sessions = Objects.requireNonNull(sessions, "sessions");
 		this.marks = Objects.requireNonNull(marks, "marks");
 		var boundaries = new ServerChunkBoundaries(ticks, versions, ownership::generationOf);
-		this.sender = new ChunkSnapshotSender(chunk -> boundaryOf(boundaries, chunk), captures, budget, ticks);
+		this.sender = new ChunkSnapshotSender(chunk -> boundaryOf(boundaries, chunk), captures, budget, ticks, hashes);
 		this.tracking = new ServerChunkTracking(versions, marks, MAX_TRACKED_CHUNKS);
 		this.stepper = new SessionSnapshots(sender,
 			(session, dimension, center) -> chunkSets(session, dimension, center, ownership), this::trackSent);

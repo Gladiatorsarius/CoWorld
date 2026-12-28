@@ -14,6 +14,8 @@ The real server tracks player speed and direction. A predicted crossing at or wi
 
 Both sides receive the same player inputs and current player state, including position, rotation, velocity, health, inventory, and effects. The standby also receives nearby world results through the delta stream. Only the current owner publishes authoritative results. Standby simulation is a specific player-transfer exception, not general client prediction or a second authoritative simulation of the destination chunk.
 
+The complete player state a transfer carries is the player's own saved data, which is what vanilla writes for that player and so covers inventory, experience, food and saturation, the selected slot, the ender chest and everything else it saves, plus what that data omits and a transfer needs: at least the cursor stack and the velocity. A transfer is whole or it is refused. A slot or field that cannot be encoded or decoded rejects the entire transfer rather than sending part of it, and the encoded form is bounded in size.
+
 If the player turns away, cancel the unused standby without changing authority.
 
 ## Crossing tick

@@ -1,0 +1,236 @@
+package gladiatorsarius.coworld.server.playerborder;
+
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import gladiatorsarius.coworld.server.playerborder.CrossingPredictor.Assignment;
+import gladiatorsarius.coworld.server.playerborder.CrossingPredictor.Position;
+import gladiatorsarius.coworld.server.playerborder.PlayerAuthorityTracker.StandbyChange;
+import gladiatorsarius.coworld.server.playerborder.PlayerAuthorityTracker.TickCompletion;
+import gladiatorsarius.coworld.server.playerborder.PlayerAuthorityTracker.TickStart;
+import gladiatorsarius.coworld.server.playerborder.PlayerAuthorityTracker.Transfer;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+
+import net.minecraft.resources.Identifier;
+
+/**
+ * The real server's player authority view: which simulator the committed ledger makes authoritative for each standing
+ * player, which one is warming for a predicted crossing, and the transfer ticket a crossing produced.
+ *
+ * <p>{@code docs/player-border-handover.md} fixes what this follows. "A player's authoritative simulator is the owner
+ * of the chunk containing their position", with {@code floor(x / 16)} on both axes, so the authority is read from the
+ * committed ledger at the player's own chunk and never from a radius or a claim. "A predicted crossing at or within
+ * {@code player_handover_prediction_ticks} starts a warm standby on the destination owner", which is the standby this
+ * records. "The current owner finishes tick N, including the movement that places the player in the destination chunk.
+ * It remains the sole player authority for that complete tick. The destination begins with N+1", which is the ticket
+ * {@link PlayerAuthorityTracker} issues with the completed tick and the final position. "A teleport is a
+ * synchronization point, not a predictable continuous crossing", so a sample no player could have walked - a dimension
+ * change or a step longer than {@link #TELEPORT_STEP} - is completed as a teleport and cancels any standby.
+ *
+ * <p>What this does not do is move a player. The real server keeps ticking every player exactly as vanilla does: the
+ * state transfer a ticket describes is a separate path that does not exist yet, and nothing here may stop a player
+ * from being ticked while it does not. A crossing is therefore an <em>owed</em> transfer: the ledger has already
+ * committed the destination, the ticket says what that destination would have to install to be authoritative for N+1,
+ * and the authority view then follows the ledger again, which is the doc's own rule for the chunk a player stands in.
+ *
+ * <p>Server thread only. It reads the ledger through {@link LedgerOwnerLookup}, the same committed owner and generation
+ * every other reader sees, and it changes no ownership, no reservation and no chunk.
+ */
+public final class PlayerBorderCoordinator {
+	/**
+	 * The furthest a player can legitimately travel in one tick. Vanilla's fastest movement (riptide, elytra dives)
+	 * stays well under this; a sample that jumps further did not move there, it was placed there.
+	 */
+	static final double TELEPORT_STEP = 16.0;
+
+	/** One standing player, as the caller sampled it at this completed tick. */
+	public interface Sample {
+		UUID playerId();
+
+		Identifier dimension();
+
+		double x();
+
+		double z();
+	}
+
+	/** One sampled player, for a caller that has nothing but a position to hand over. */
+	public record Standing(UUID playerId, Identifier dimension, double x, double z) implements Sample {
+		public Standing {
+			Objects.requireNonNull(playerId, "playerId");
+			Objects.requireNonNull(dimension, "dimension");
+		}
+	}
+
+	/** One player's authority view: the simulator the ledger commits, and the one warming for a crossing. */
+	public record View(OwnershipLedger.Owner authority, OwnershipLedger.Owner standby) {
+		public View {
+			Objects.requireNonNull(authority, "authority");
+		}
+	}
+
+	/** Everything tracked for one player between ticks. */
+	private static final class Tracked {
+		private PlayerAuthorityTracker<OwnershipLedger.Owner> tracker;
+		private Identifier dimension;
+		private double x;
+		private double z;
+		private OwnershipLedger.Owner standby;
+		private Transfer<OwnershipLedger.Owner> owed;
+
+		private Tracked(PlayerAuthorityTracker<OwnershipLedger.Owner> tracker, Sample sample) {
+			this.tracker = tracker;
+			this.dimension = sample.dimension();
+			this.x = sample.x();
+			this.z = sample.z();
+		}
+	}
+
+	private final LedgerOwnerLookup owners;
+	private final int predictionTicks;
+	private final Map<UUID, Tracked> players = new HashMap<>();
+	/** Reused so a tick over standing players allocates nothing for membership alone. */
+	private final Set<UUID> seen = new HashSet<>();
+
+	/**
+	 * @param ledger the committed ownership this reads, on the thread that serializes it
+	 * @param dimensions the trusted resolver from a known dimension key to its identifier, which is what the ledger is
+	 *                   keyed by; it returns null for a key this server has no level for
+	 * @param predictionTicks {@code player_handover_prediction_ticks}
+	 */
+	public PlayerBorderCoordinator(OwnershipLedger ledger, Function<String, Identifier> dimensions, int predictionTicks) {
+		if (predictionTicks < 0) throw new IllegalArgumentException("negative prediction horizon");
+		this.owners = new LedgerOwnerLookup(Objects.requireNonNull(ledger, "ledger"), Objects.requireNonNull(dimensions));
+		this.predictionTicks = predictionTicks;
+	}
+
+	/**
+	 * One server tick over every standing player. A player first seen here starts with the authority the ledger commits
+	 * at its own position; a player that crossed hands its ticket to {@link #owedTransfer(UUID)}.
+	 *
+	 * <p>Every player is granted and completed in the same tick because the real server is what ticks players: the
+	 * tracker's grant is this server's own tick, and the completion is the position that tick produced.
+	 */
+	public void tick(long tick, List<? extends Sample> standing) {
+		Objects.requireNonNull(standing, "standing");
+		seen.clear();
+		for (Sample sample : standing) {
+			Objects.requireNonNull(sample, "sample");
+			seen.add(sample.playerId());
+			step(tick, sample);
+		}
+		players.keySet().removeIf(player -> !seen.contains(player));
+	}
+
+	private void step(long tick, Sample sample) {
+		Position position = new Position(sample.dimension().toString(), sample.x(), sample.z());
+		Tracked tracked = players.get(sample.playerId());
+		if (tracked == null) {
+			tracked = new Tracked(open(tick, position), sample);
+			players.put(sample.playerId(), tracked);
+		}
+		boolean teleport = !tracked.dimension.equals(sample.dimension())
+			|| Math.abs(sample.x() - tracked.x) > TELEPORT_STEP
+			|| Math.abs(sample.z() - tracked.z) > TELEPORT_STEP;
+		// A teleport is not a direction to predict along, so it predicts with no velocity instead of reading the jump
+		// as speed; a standstill is no movement either, and predicts nothing.
+		double velocityX = teleport ? 0 : sample.x() - tracked.x;
+		double velocityZ = teleport ? 0 : sample.z() - tracked.z;
+		tracked.dimension = sample.dimension();
+		tracked.x = sample.x();
+		tracked.z = sample.z();
+
+		StandbyChange<OwnershipLedger.Owner> standby = tracked.tracker.updateStandby(position, velocityX, velocityZ);
+		if (standby.start() != null || standby.cancel() != null) {
+			tracked.standby = standby.start();
+			CoWorldLog.debug("[playerborder] standby player={} previous={} destination={} horizon_ticks={}",
+				sample.playerId(), name(standby.cancel()), name(standby.start()), predictionTicks);
+		}
+
+		TickStart<OwnershipLedger.Owner> start = tracked.tracker.tryBeginTick(tick);
+		if (start.simulator() == null) {
+			// A ticket from an earlier crossing is still owed: the destination owns the chunk, and the state transfer
+			// that would make it authoritative is not built. Keep the ledger's answer instead of stalling the view.
+			if (start.transfer() != null) tracked.owed = start.transfer();
+			resync(tick, sample, position, tracked, "uninstalled-transfer");
+			return;
+		}
+		TickCompletion<OwnershipLedger.Owner> completion = tracked.tracker.completeTick(start.simulator(), tick,
+			position, teleport);
+		if (completion.cancelStandby() != null) {
+			tracked.standby = null;
+			CoWorldLog.debug("[playerborder] standby cancelled player={} previous={}", sample.playerId(),
+				name(completion.cancelStandby()));
+		}
+		Transfer<OwnershipLedger.Owner> transfer = completion.transfer();
+		if (transfer == null) return;
+		tracked.owed = transfer;
+		CoWorldLog.debug("[playerborder] crossing player={} from={} to={} generation={} tick={} teleport={}",
+			sample.playerId(), name(transfer.source()), name(transfer.destination()), transfer.destinationGeneration(),
+			transfer.completedTick(), transfer.teleport());
+		// The destination is committed by the ledger and the state transfer is owed, so the next tick reads the ledger
+		// again rather than waiting for an install this server cannot produce.
+		resync(tick, sample, position, tracked, "crossing");
+	}
+
+	/**
+	 * Take the ledger's committed authority at this position as the view's authority. A ticket that named the previous
+	 * destination stays in {@link #owedTransfer(UUID)}; this only stops a view that cannot be installed from freezing
+	 * every later tick of the same player.
+	 */
+	private void resync(long tick, Sample sample, Position position, Tracked tracked, String reason) {
+		OwnershipLedger.Owner previous = tracked.tracker.owner();
+		tracked.tracker = open(tick, position);
+		tracked.standby = null;
+		if (!previous.equals(tracked.tracker.owner())) {
+			CoWorldLog.debug("[playerborder] authority follows ledger player={} from={} to={} reason={}",
+				sample.playerId(), name(previous), name(tracked.tracker.owner()), reason);
+		}
+	}
+
+	/** A tracker that starts at the authority the ledger commits at this position, from this tick. */
+	private PlayerAuthorityTracker<OwnershipLedger.Owner> open(long tick, Position position) {
+		Assignment<OwnershipLedger.Owner> committed = owners.assignmentAt(position.dimension(), position.chunkX(),
+			position.chunkZ());
+		return new PlayerAuthorityTracker<>(committed.owner(), position, tick, predictionTicks, owners);
+	}
+
+	/** The authority view of one tracked player, or null when it is not standing. */
+	public View view(UUID player) {
+		Tracked tracked = players.get(Objects.requireNonNull(player, "player"));
+		if (tracked == null) return null;
+		return new View(tracked.tracker.owner(), tracked.standby);
+	}
+
+	/**
+	 * The last transfer this player's authority view produced and this server could not install, or null. It stays
+	 * until a later crossing replaces it or the player stops being tracked; it is the ticket a player-state transfer
+	 * would install, and the record that the destination's authority is owed state rather than complete.
+	 */
+	public Transfer<OwnershipLedger.Owner> owedTransfer(UUID player) {
+		Tracked tracked = players.get(Objects.requireNonNull(player, "player"));
+		return tracked == null ? null : tracked.owed;
+	}
+
+	/** This player's connection ended: nothing about it is tracked any more. */
+	public void forget(UUID player) {
+		players.remove(Objects.requireNonNull(player, "player"));
+	}
+
+	/** How many players this is tracking, which is how many the caller sampled and did not retire. */
+	public int trackedPlayers() {
+		return players.size();
+	}
+
+	private static String name(OwnershipLedger.Owner owner) {
+		if (owner == null) return "none";
+		return owner instanceof OwnershipLedger.SubServer session ? "session:" + session.sessionId() : "server";
+	}
+}

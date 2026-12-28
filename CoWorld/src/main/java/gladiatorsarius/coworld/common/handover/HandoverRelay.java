@@ -18,8 +18,9 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * handover message that arrives damaged must not be repaired into a plausible one, because the next step would
  * act on a transfer nobody agreed to.
  *
- * <p>Only the eight handover messages cross here. Nothing else rides this link, so a payload of any other type
- * is refused instead of being sent to a child that could not decode it.
+ * <p>The eight handover messages cross here, and so do the two rejoin hash messages a client and its child exchange
+ * when the child has to say which cached chunks it still holds. Nothing else rides this link, so a payload of any
+ * other type is refused instead of being sent to a child that could not decode it.
  */
 public final class HandoverRelay {
 	/** The real server's messages to the child. */
@@ -27,6 +28,9 @@ public final class HandoverRelay {
 	public static final byte STOP = 2;
 	public static final byte COMMIT = 3;
 	public static final byte ABORT = 4;
+	/** The rejoin hash exchange between a client and its child, which rides the same link. */
+	public static final byte HASH_REQUEST = 9;
+	public static final byte HASH_REPLY = 10;
 	/** The child's messages to the real server. */
 	public static final byte READY = 5;
 	public static final byte FINAL_MARKER = 6;
@@ -87,6 +91,8 @@ public final class HandoverRelay {
 			case HandoverPackets.FinalMarker ignored -> FINAL_MARKER;
 			case HandoverPackets.Installed ignored -> INSTALLED;
 			case HandoverPackets.AbortApplied ignored -> ABORT_APPLIED;
+			case HashRelay.Request ignored -> HASH_REQUEST;
+			case HashRelay.Reply ignored -> HASH_REPLY;
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		};
 	}
@@ -101,6 +107,8 @@ public final class HandoverRelay {
 			case HandoverPackets.FinalMarker value -> HandoverPackets.FinalMarker.CODEC.encode(body, value);
 			case HandoverPackets.Installed value -> HandoverPackets.Installed.CODEC.encode(body, value);
 			case HandoverPackets.AbortApplied value -> HandoverPackets.AbortApplied.CODEC.encode(body, value);
+			case HashRelay.Request value -> HashRelay.Request.CODEC.encode(body, value);
+			case HashRelay.Reply value -> HashRelay.Reply.CODEC.encode(body, value);
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		}
 	}
@@ -115,6 +123,8 @@ public final class HandoverRelay {
 			case FINAL_MARKER -> HandoverPackets.FinalMarker.CODEC.decode(body);
 			case INSTALLED -> HandoverPackets.Installed.CODEC.decode(body);
 			case ABORT_APPLIED -> HandoverPackets.AbortApplied.CODEC.decode(body);
+			case HASH_REQUEST -> HashRelay.Request.CODEC.decode(body);
+			case HASH_REPLY -> HashRelay.Reply.CODEC.decode(body);
 			default -> throw new IllegalArgumentException("unknown handover frame tag");
 		};
 	}
