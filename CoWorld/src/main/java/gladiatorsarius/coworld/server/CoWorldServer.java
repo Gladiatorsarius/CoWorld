@@ -28,6 +28,7 @@ import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.server.subserver.SubServerFailureCooldown;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
+import gladiatorsarius.coworld.server.handshake.PingMonitor;
 import java.io.IOException;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
 import gladiatorsarius.coworld.common.sync.ManifestBuilder;
@@ -77,6 +78,8 @@ import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
 import gladiatorsarius.coworld.server.handover.HandBackEligibility;
 import gladiatorsarius.coworld.server.handover.HandBackMemberInstall;
+import gladiatorsarius.coworld.server.handover.HandBackRequests;
+import gladiatorsarius.coworld.server.handover.SessionHandBack;
 import gladiatorsarius.coworld.server.handover.LocalDestination;
 
 import java.util.List;
@@ -108,6 +111,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static HandBackSnapshotIntake handBackIntake;
 	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
 	private static LocalDestination localDestination;
+	/** Hand-backs the ping monitor asked for off the server thread, waiting for the tick that starts them. */
+	private static HandBackRequests handBackRequests;
+	/** How many hand-back attempts one tick starts, so one trigger cannot reserve a whole radius at once. */
+	static final int HAND_BACK_ATTEMPTS_PER_TICK = 8;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
@@ -195,6 +202,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					ownershipOf(ownership == null ? null : ownership.ledger()), snapshotSessions, snapshotMarks);
 				CoWorldLog.debug("[sync] chunk snapshot chain ready");
 			}
+			var requests = ownership == null ? null : new HandBackRequests();
+			handBackRequests = requests;
+			PingMonitor.setHandBackRequest(requests == null ? null : requests::sustainedHighPing);
 			localDestination = ownership == null ? null
 				: new LocalDestination(payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server));
 			var eligibility = claimEligibility;
@@ -248,6 +258,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			handBackIntake = null;
 			if (localDestination != null) localDestination.clear();
 			localDestination = null;
+			PingMonitor.setHandBackRequest(null);
+			if (handBackRequests != null) handBackRequests.clear();
+			handBackRequests = null;
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
@@ -349,6 +362,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
 			returnDisconnected(server.getTickCount());
+			startRequestedHandBacks(server.getTickCount());
 			installHandBacks(server, server.getTickCount());
 			guardSubServerTps(server.getTickCount());
 			rankClaims(server, server.getTickCount());
@@ -399,6 +413,42 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				session.sessionId(), returned.units().size(), retired.size(), reclaimed.reclaimed().size(),
 				reclaimed.kept().size(), tick);
 		}
+	}
+
+	/**
+	 * Start the hand-backs the ping monitor asked for. The monitor samples on the network thread and only records the
+	 * session there; every reservation, offer and ownership change happens here, on the serialized server thread.
+	 */
+	private static void startRequestedHandBacks(long tick) {
+		var requests = handBackRequests;
+		var spine = ownership;
+		var coordinator = handovers;
+		if (requests == null || spine == null || coordinator == null) return;
+		for (var sessionId : requests.drain()) {
+			var session = new OwnershipLedger.SubServer(sessionId);
+			var started = SessionHandBack.start(spine.ledger(), coordinator, CoWorldServer::unitOf, session, tick,
+				HAND_BACK_ATTEMPTS_PER_TICK);
+			CoWorldLog.debug("[handover] hand-back started session={} attempts={} skipped={} tick={}", sessionId,
+				started.begun(), started.skipped(), tick);
+		}
+	}
+
+	/**
+	 * The whole unit a chunk belongs to, as the topology proves it, or null when this server cannot place the chunk in
+	 * a unit. A unit is never split: a partial redstone set is what docs/redstone.md forbids.
+	 */
+	private static gladiatorsarius.coworld.common.types.TransferUnit unitOf(Identifier dimension, ChunkPos chunk) {
+		var driver = borders;
+		if (driver == null) return null;
+		var graph = driver.topology().graph(dimension.toString());
+		if (graph == null) return null;
+		var component = graph.component(new Chunk(chunk.x(), chunk.z()));
+		if (component == null || component.chunks().isEmpty()) return null;
+		var members = new java.util.HashSet<ChunkPos>();
+		for (var member : component.chunks()) {
+			members.add(new ChunkPos(member.x(), member.z()));
+		}
+		return new gladiatorsarius.coworld.common.types.TransferUnit(dimension, members);
 	}
 
 	/**
