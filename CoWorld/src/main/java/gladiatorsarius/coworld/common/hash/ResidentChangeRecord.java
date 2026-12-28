@@ -31,6 +31,8 @@ import java.util.regex.Pattern;
 public final class ResidentChangeRecord {
 	/** This payload's format version. A receiver refuses a version it does not know. */
 	public static final int VERSION = 1;
+	/** The longest canonical state string a payload may name. */
+	public static final int MAX_STATE_CHARS = 512;
 	private static final int MAX_ID_CHARS = 64;
 	private static final Pattern CANONICAL_SHA256 = Pattern.compile("[0-9a-f]{64}");
 
