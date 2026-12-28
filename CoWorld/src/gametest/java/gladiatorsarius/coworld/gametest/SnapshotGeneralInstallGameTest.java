@@ -46,6 +46,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (result.get() != null || problem.get() != null) return;
@@ -56,6 +57,7 @@ public final class SnapshotGeneralInstallGameTest {
 			}
 			// The source state the snapshot carries: whatever the test's structure left in the chunk.
 			var source = capture(level, chunk);
+			snapshotBytes.set(source);
 			// Now make the destination differ in more than one slot, which is what the one-slot path refuses, and
 			// add the state a general restore has to replace rather than merge: a block entity and a scheduled tick.
 			var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
@@ -74,7 +76,9 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
-			helper.assertTrue(install.installed(), "the general install refused: " + install.outcome());
+			helper.assertTrue(install.installed(), "the general install refused: " + install.outcome()
+				+ " fields=" + ResidentChunkGeneralInstall.differingFields(capture(helper.getLevel(), chunk),
+					snapshotBytes.get(), LIMITS));
 			var level = helper.getLevel();
 			helper.assertTrue(capture(level, chunk).length > 0, "the chunk is still capturable after the install");
 			helper.succeed();
@@ -86,6 +90,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
 		var carried = new AtomicReference<UUID>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -99,6 +104,7 @@ public final class SnapshotGeneralInstallGameTest {
 			var inSnapshot = stand(level, chunk, origin.getY() + 1, 6);
 			carried.set(inSnapshot.getUUID());
 			var source = capture(level, chunk, List.of(inSnapshot));
+			snapshotBytes.set(source);
 			inSnapshot.discard();
 			// The destination carries one the snapshot does not, so the install has to remove it.
 			stand(level, chunk, origin.getY() + 1, 10);
@@ -116,7 +122,9 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
-			helper.assertTrue(install.installed(), "the entity install refused: " + install.outcome());
+			helper.assertTrue(install.installed(), "the entity install refused: " + install.outcome()
+				+ " fields=" + ResidentChunkGeneralInstall.differingFields(capture(helper.getLevel(), chunk),
+					snapshotBytes.get(), LIMITS));
 			var level = helper.getLevel();
 			helper.assertTrue(level.getEntity(carried.get()) != null, "the snapshot's entity is back in the level");
 			helper.succeed();
@@ -183,9 +191,6 @@ public final class SnapshotGeneralInstallGameTest {
 			boolean withEntity, java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
 		level.getChunk(position.x(), position.z());
 		LevelChunk chunk = level.getChunk(position.x(), position.z());
-		// The fixture captures a lit chunk: any light work an earlier case left pending is settled first, so the
-		// snapshot the case installs is a complete one and a refusal is about the field the case damaged.
-		level.getChunkSource().getLightEngine().runLightUpdates();
 		var partitions = partitions(position);
 		var carried = withEntity ? stand(level, position, ground(level, position, 6) + 1, 6) : null;
 		var entities = carried == null

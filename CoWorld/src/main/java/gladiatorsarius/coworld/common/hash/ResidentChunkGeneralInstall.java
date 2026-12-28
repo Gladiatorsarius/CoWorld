@@ -91,21 +91,29 @@ public final class ResidentChunkGeneralInstall {
 		try {
 			ResidentChunkTerrainInstall.replaceAtPausedTickTail(level, target, root, batch);
 		} catch (RuntimeException terrain) {
+			CoWorldLog.info("[install] section refused chunk={} section=terrain reason={}",
+				position.x() + "," + position.z(), terrain);
 			return Outcome.REFUSED_TERRAIN;
 		}
 		try {
 			ResidentChunkMetadataRestore.replaceAtPausedTickTail(level, target, batch);
 		} catch (RuntimeException metadata) {
+			CoWorldLog.info("[install] section refused chunk={} section=metadata reason={}",
+				position.x() + "," + position.z(), metadata);
 			return Outcome.REFUSED_METADATA;
 		}
 		try {
 			NativeScheduledQueueRestore.replaceAtPausedTickTail(level, target, batch);
 		} catch (RuntimeException scheduled) {
+			CoWorldLog.info("[install] section refused chunk={} section=scheduled reason={}",
+				position.x() + "," + position.z(), scheduled);
 			return Outcome.REFUSED_SCHEDULED;
 		}
 		try {
 			restoreLight(level, target, root);
 		} catch (RuntimeException light) {
+			CoWorldLog.info("[install] section refused chunk={} section=light reason={}",
+				position.x() + "," + position.z(), light);
 			return Outcome.REFUSED_LIGHT;
 		}
 		try {
@@ -113,11 +121,13 @@ public final class ResidentChunkGeneralInstall {
 			// vehicle first, and an entity the snapshot does not carry is gone rather than merged.
 			var entityResult = SnapshotEntityRestore.replaceAtPausedTickTail(level, position, batch, entities);
 			if (!entityResult.replaced()) {
-				CoWorldLog.debug("[install] entities refused chunk={} reason={} detail={}",
+				CoWorldLog.info("[install] entities refused chunk={} reason={} detail={}",
 					position.x() + "," + position.z(), entityResult.outcome(), entityResult.detail());
 				return Outcome.REFUSED_ENTITIES;
 			}
 		} catch (RuntimeException refusal) {
+			CoWorldLog.info("[install] section refused chunk={} section=entities reason={}",
+				position.x() + "," + position.z(), refusal);
 			return Outcome.REFUSED_ENTITIES;
 		}
 		try {
@@ -126,7 +136,7 @@ public final class ResidentChunkGeneralInstall {
 			if (Arrays.equals(after, wanted)) return Outcome.INSTALLED;
 			// The bytes differ and the caller has to drop the chunk, so say which part of the snapshot the recapture
 			// disagrees with: without it a refusal is one opaque answer.
-			CoWorldLog.debug("[install] recapture differs chunk={} fields={}", position.x() + "," + position.z(),
+			CoWorldLog.info("[install] recapture differs chunk={} fields={}", position.x() + "," + position.z(),
 				differingFields(after, wanted, limits));
 			return Outcome.REFUSED_VERIFICATION;
 		} catch (RuntimeException failure) {
@@ -138,7 +148,7 @@ public final class ResidentChunkGeneralInstall {
 	 * The snapshot root fields whose recapture bytes disagree, for the log a refused verification leaves behind.
 	 * The fields are named rather than enumerated so the answer has the same shape whatever else the root carries.
 	 */
-	private static List<String> differingFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
+	public static List<String> differingFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
 		try {
 			var recaptured = CanonicalReader.decodeRoot(after, limits);
 			var expected = CanonicalReader.decodeRoot(wanted, limits);
