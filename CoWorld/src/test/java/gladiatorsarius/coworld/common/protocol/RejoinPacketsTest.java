@@ -220,6 +220,19 @@ class RejoinPacketsTest {
 		return ChunkHashes.CODEC.decode(buf);
 	}
 
+	@Test
+	void eachMessageNamesItsOwnPayloadType() {
+		// The type accessor is what the wire registration keys on: a message whose type() returned null would
+		// encode under no id at all, and nothing else in this test exercises that accessor.
+		var hashes = new ChunkHashes(SESSION, OVERWORLD, List.of(entry(0, 0, 1)));
+		var answers = new ChunkAnswers(SESSION, OVERWORLD, List.of(new Answer(0, 0, Decision.REUSE)));
+
+		assertEquals(ChunkHashes.TYPE, hashes.type());
+		assertEquals(ChunkAnswers.TYPE, answers.type());
+		assertEquals(ChunkHashes.ID, hashes.type().id());
+		assertEquals(ChunkAnswers.ID, answers.type().id());
+	}
+
 	private static ChunkAnswers roundTripAnswers(ChunkAnswers value) {
 		FriendlyByteBuf buf = Wire.buffer();
 		ChunkAnswers.CODEC.encode(buf, value);
