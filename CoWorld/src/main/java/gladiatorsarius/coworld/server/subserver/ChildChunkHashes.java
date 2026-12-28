@@ -45,10 +45,26 @@ public final class ChildChunkHashes {
 	/** How long a loaded chunk may wait for its capture before it is released and left out of the answer. */
 	public static final int HOLD_TIMEOUT_TICKS = 400;
 
+	/** What the child knows about a chunk it was asked for. */
+	public enum Presence {
+		/** The chunk is in the child's own world, so it may be loaded and hashed. */
+		PRESENT,
+		/** The chunk is not in the child's own world: it is left out of the answer and never loaded. */
+		ABSENT,
+		/** The answer is not in yet. Nothing is loaded for it, and it is asked about again on a later tick. */
+		UNKNOWN
+	}
+
 	/** Where a chunk's content comes from, and whether it exists at all. */
 	public interface Source {
-		/** Whether this chunk already exists in the child's own world. A false answer must never be loaded. */
-		boolean exists(Identifier dimension, ChunkPos position);
+		/**
+		 * Whether this chunk already exists in the child's own world. Only {@link Presence#PRESENT} may be loaded; a
+		 * chunk that is not known yet is never loaded on the strength of a guess.
+		 *
+		 * <p>The answer is three-valued because reading the region file happens off the child's thread: a question
+		 * that has not been answered yet is not the same as a chunk that is not there.
+		 */
+		Presence exists(Identifier dimension, ChunkPos position);
 
 		/**
 		 * The canonical digest of this chunk's content, loading and holding it for this call if it has to. Empty when
@@ -78,6 +94,8 @@ public final class ChildChunkHashes {
 	private static final class Answer {
 		private final List<HashRelay.Held> chunks = new ArrayList<>();
 		private final List<ChunkPos> waiting = new ArrayList<>();
+		/** Asked for, but the child does not know yet whether the chunk exists, and the tick it was asked at. */
+		private final Map<ChunkPos, Long> unprobed = new LinkedHashMap<>();
 	}
 
 	private final Source source;
@@ -101,15 +119,22 @@ public final class ChildChunkHashes {
 		int accepted = 0;
 		for (HashRelay.Ask ask : request.chunks()) {
 			ChunkPos position = new ChunkPos(ask.x(), ask.z());
-			if (answer.waiting.contains(position) || holding.containsKey(position)) continue;
-			if (holding.size() >= MAX_HELD) {
+			if (answer.waiting.contains(position) || answer.unprobed.containsKey(position)
+				|| holding.containsKey(position)) continue;
+			if (holding.size() + answer.unprobed.size() >= MAX_HELD) {
 				CoWorldLog.debug("[rejoin] child hash refused chunk={},{} reason=held", ask.x(), ask.z());
 				continue;
 			}
-			if (!source.exists(request.dimension(), position)) continue;
-			holding.put(position, new Held(tick));
-			answer.waiting.add(position);
-			accepted++;
+			switch (source.exists(request.dimension(), position)) {
+				case PRESENT -> {
+					holding.put(position, new Held(tick));
+					answer.waiting.add(position);
+					accepted++;
+				}
+				case UNKNOWN -> answer.unprobed.put(position, tick);
+				case ABSENT -> {
+				}
+			}
 		}
 		return accepted;
 	}
@@ -128,6 +153,27 @@ public final class ChildChunkHashes {
 			Answer answer = entry.getValue();
 			Map<ChunkPos, Held> holding = held.get(dimension);
 			if (holding == null) continue;
+			// A chunk the child was asked about but does not know yet is resolved first: it is never loaded until the
+			// answer is in, so it holds nothing while it waits.
+			for (var asked : new ArrayList<>(answer.unprobed.entrySet())) {
+				ChunkPos position = asked.getKey();
+				if (tick - asked.getValue() >= HOLD_TIMEOUT_TICKS) {
+					answer.unprobed.remove(position);
+					CoWorldLog.debug("[rejoin] child hash gave up chunk={},{} reason=unprobed", position.x(),
+						position.z());
+					continue;
+				}
+				switch (source.exists(dimension, position)) {
+					case PRESENT -> {
+						answer.unprobed.remove(position);
+						holding.put(position, new Held(tick));
+						answer.waiting.add(position);
+					}
+					case ABSENT -> answer.unprobed.remove(position);
+					case UNKNOWN -> {
+					}
+				}
+			}
 			var still = new ArrayList<ChunkPos>(answer.waiting.size());
 			for (ChunkPos position : answer.waiting) {
 				if (budget == 0) {
@@ -157,7 +203,7 @@ public final class ChildChunkHashes {
 			}
 			answer.waiting.clear();
 			answer.waiting.addAll(still);
-			if (answer.waiting.isEmpty()) {
+			if (answer.waiting.isEmpty() && answer.unprobed.isEmpty()) {
 				// Everything asked for is answered: one reply, and this dimension is done.
 				sends.send(new HashRelay.Reply(dimension, answer.chunks));
 				answers.remove(dimension);

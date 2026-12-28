@@ -20,14 +20,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ChildChunkHashesTest {
 	private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
 
-	private final Map<ChunkPos, Boolean> onDisk = new HashMap<>();
+	private final Map<ChunkPos, ChildChunkHashes.Presence> onDisk = new HashMap<>();
 	private final Map<ChunkPos, byte[]> producible = new HashMap<>();
 	private final Set<ChunkPos> released = new HashSet<>();
 	private final List<HashRelay.Reply> replies = new ArrayList<>();
 	private final ChildChunkHashes hashes = new ChildChunkHashes(new ChildChunkHashes.Source() {
 		@Override
-		public boolean exists(Identifier dimension, ChunkPos position) {
-			return onDisk.getOrDefault(position, false);
+		public ChildChunkHashes.Presence exists(Identifier dimension, ChunkPos position) {
+			return onDisk.getOrDefault(position, ChildChunkHashes.Presence.ABSENT);
 		}
 
 		@Override
@@ -52,7 +52,7 @@ class ChildChunkHashesTest {
 	@Test
 	void aChunkOnDiskIsAnsweredWithItsDigestAndReleased() {
 		var position = new ChunkPos(1, 2);
-		onDisk.put(position, true);
+		onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
 		producible.put(position, digest(1));
 		hashes.accept(request(position), 0);
 
@@ -69,7 +69,7 @@ class ChildChunkHashesTest {
 	@Test
 	void aChunkThatCannotBeCapturedYetKeepsItsHoldAndIsTriedAgain() {
 		var position = new ChunkPos(3, 4);
-		onDisk.put(position, true);
+		onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
 		hashes.accept(request(position), 0);
 
 		assertEquals(0, hashes.tick(1, replies::add));
@@ -84,7 +84,7 @@ class ChildChunkHashesTest {
 	@Test
 	void aHoldThatNeverProducesIsReleasedAtTheTimeout() {
 		var position = new ChunkPos(5, 6);
-		onDisk.put(position, true);
+		onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
 		hashes.accept(request(position), 0);
 
 		assertEquals(0, hashes.tick(ChildChunkHashes.HOLD_TIMEOUT_TICKS, replies::add));
@@ -99,7 +99,7 @@ class ChildChunkHashesTest {
 		var positions = new ArrayList<ChunkPos>();
 		for (int index = 0; index < ChildChunkHashes.LOADS_PER_TICK * 2; index++) {
 			positions.add(new ChunkPos(index, 0));
-			onDisk.put(new ChunkPos(index, 0), true);
+			onDisk.put(new ChunkPos(index, 0), ChildChunkHashes.Presence.PRESENT);
 			producible.put(new ChunkPos(index, 0), digest(index));
 		}
 		hashes.accept(request(positions.toArray(new ChunkPos[0])), 0);
@@ -118,7 +118,7 @@ class ChildChunkHashesTest {
 		var positions = new ArrayList<ChunkPos>();
 		for (int index = 0; index < ChildChunkHashes.MAX_HELD + 8; index++) {
 			positions.add(new ChunkPos(index, 1));
-			onDisk.put(new ChunkPos(index, 1), true);
+			onDisk.put(new ChunkPos(index, 1), ChildChunkHashes.Presence.PRESENT);
 		}
 		var many = new ArrayList<HashRelay.Ask>();
 		for (var position : positions) many.add(new HashRelay.Ask(position.x(), position.z()));
@@ -136,7 +136,7 @@ class ChildChunkHashesTest {
 	@Test
 	void clearingReleasesEverythingHeld() {
 		var position = new ChunkPos(7, 8);
-		onDisk.put(position, true);
+		onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
 		hashes.accept(request(position), 0);
 
 		hashes.clear();
@@ -148,11 +148,58 @@ class ChildChunkHashesTest {
 	@Test
 	void aChunkAlreadyHeldIsNotAskedForTwice() {
 		var position = new ChunkPos(9, 9);
-		onDisk.put(position, true);
+		onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
 		hashes.accept(request(position), 0);
 
 		assertEquals(0, hashes.accept(request(position), 0));
 		assertEquals(1, hashes.held());
+	}
+
+	@Test
+	void aChunkWhoseAnswerIsNotInYetIsNotHeldAndIsAskedAgain() {
+		var position = new ChunkPos(11, 12);
+		onDisk.put(position, ChildChunkHashes.Presence.UNKNOWN);
+		producible.put(position, digest(3));
+
+		assertEquals(0, hashes.accept(request(position), 0));
+		assertEquals(0, hashes.held(), "a chunk that is not known to exist is never loaded");
+		assertEquals(0, hashes.tick(1, replies::add));
+		assertTrue(replies.isEmpty(), "the question is not answered while a chunk is still unknown");
+
+		onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
+		assertEquals(1, hashes.tick(2, replies::add));
+		assertEquals(1, replies.size());
+		assertEquals(1, replies.getFirst().chunks().size());
+		assertEquals(11, replies.getFirst().chunks().getFirst().x());
+	}
+
+	@Test
+	void aChunkWhoseAnswerNeverArrivesIsGivenUpAtTheTimeout() {
+		var position = new ChunkPos(13, 14);
+		onDisk.put(position, ChildChunkHashes.Presence.UNKNOWN);
+		hashes.accept(request(position), 0);
+
+		assertEquals(0, hashes.tick(ChildChunkHashes.HOLD_TIMEOUT_TICKS, replies::add));
+
+		assertEquals(1, replies.size(), "the answer goes out without the chunk nobody could place");
+		assertEquals(0, replies.getFirst().chunks().size());
+		assertEquals(0, hashes.held());
+	}
+
+	@Test
+	void anUnknownChunkThatTurnsOutToBeAbsentIsLeftOut() {
+		var position = new ChunkPos(15, 16);
+		onDisk.put(position, ChildChunkHashes.Presence.UNKNOWN);
+		producible.put(position, digest(4));
+		hashes.accept(request(position), 0);
+
+		onDisk.put(position, ChildChunkHashes.Presence.ABSENT);
+		assertEquals(0, hashes.tick(1, replies::add));
+
+		assertEquals(1, replies.size());
+		assertEquals(0, replies.getFirst().chunks().size());
+		assertEquals(0, hashes.held());
+		assertTrue(released.isEmpty(), "a chunk that was never loaded is never released");
 	}
 
 	private static HashRelay.Request request(ChunkPos... positions) {
