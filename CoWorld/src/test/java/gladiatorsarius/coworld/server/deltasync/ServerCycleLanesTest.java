@@ -255,6 +255,71 @@ class ServerCycleLanesTest {
 			"the chunks stay the session's until the disconnect path reclaims them");
 	}
 
+	@Test
+	void aWatermarkBecomesTheFloorTheNextCycleHasToCarry() {
+		var fixture = new Fixture();
+		fixture.lanes.inputs(fixture.inputs);
+		fixture.lanes.committed(fixture.commit(OWNER));
+		fixture.acknowledge(1);
+
+		var below = fixture.lanes.receive(SESSION, fixture.heartbeat(1, 3, 2), 100).orElseThrow();
+
+		assertEquals(CycleInstaller.Outcome.REFUSED_INPUT_FLOOR, below.install(),
+			"the owner acknowledged sequence 1, so a cycle claiming nothing was applied here is refused");
+		assertEquals(0, fixture.lanes.lane(SESSION).orElseThrow().installedSequence(), "nothing was installed");
+	}
+
+	@Test
+	void aCycleCarryingTheAcknowledgedFloorInstalls() {
+		var fixture = new Fixture();
+		fixture.lanes.inputs(fixture.inputs);
+		fixture.lanes.committed(fixture.commit(OWNER));
+		fixture.acknowledge(1);
+		var frontier = new Frontier(fixture.generation(), 3,
+			Map.of(wire(WEST), new Boundary(2, 1), wire(EAST), new Boundary(2, 0)), Set.of());
+
+		var received = fixture.lanes.receive(SESSION,
+			new Cycle(1, Map.of(UnitHistory.of(UNIT), frontier), Map.of()), 100).orElseThrow();
+
+		assertEquals(CycleInstaller.Outcome.INSTALLED, received.install(),
+			"the cycle carries the sequence its owner acknowledged for the chunk it was routed");
+		assertEquals(1, fixture.lanes.lane(SESSION).orElseThrow().installedSequence());
+	}
+
+	@Test
+	void aDisconnectDropsTheSessionsInputRoutingToo() {
+		var fixture = new Fixture();
+		fixture.lanes.inputs(fixture.inputs);
+		fixture.lanes.committed(fixture.commit(OWNER));
+		assertTrue(fixture.inputs.routing(SESSION).isPresent(), "an open lane is a session that may acknowledge inputs");
+
+		fixture.lanes.disconnect(SESSION);
+
+		assertTrue(fixture.inputs.routing(SESSION).isEmpty(), "the routes do not outlive the lane they were assigned for");
+	}
+
+	@Test
+	void aRefusedWriteIsReportedWithItsRefusal() {
+		var fixture = new Fixture(false);
+		fixture.lanes.committed(fixture.commit(OWNER));
+		var frontier = new Frontier(fixture.generation(), 3,
+			Map.of(wire(WEST), new Boundary(3, 0), wire(EAST), new Boundary(2, 0)), Set.of());
+		var payload = new gladiatorsarius.coworld.common.hash.ResidentChangeRecord.Payload(
+			new net.minecraft.core.BlockPos(2, 70, 3),
+			new gladiatorsarius.coworld.common.hash.PlainSlotState("minecraft:stone"),
+			new gladiatorsarius.coworld.common.hash.PlainSlotState("minecraft:andesite"), "a".repeat(64));
+		var cycle = new Cycle(1, Map.of(UnitHistory.of(UNIT), frontier),
+			Map.of(wire(WEST), new Change(wire(WEST), fixture.generation(), 3, 2,
+				gladiatorsarius.coworld.common.hash.ResidentChangeRecord.encode(payload))));
+
+		var received = fixture.lanes.receive(SESSION, cycle, 100).orElseThrow();
+
+		assertEquals(CycleInstaller.Outcome.FAILED, received.install());
+		assertEquals(ServerChunkInstall.Refusal.NO_LEVEL, received.refusal(),
+			"the refusal the install threw is reported, not lost");
+		assertEquals(0, fixture.lanes.lane(SESSION).orElseThrow().installedSequence());
+	}
+
 	private static Chunk wire(ChunkPos position) {
 		return new Chunk(WORLD.toString(), position.x(), position.z());
 	}
@@ -264,8 +329,19 @@ class ServerCycleLanesTest {
 	private static final class Fixture {
 		private final OwnershipLedger ledger = new OwnershipLedger(10);
 		private final ServerChunkVersions versions = new ServerChunkVersions();
+		private final ServerInputLanes inputs = new ServerInputLanes();
 		private final ServerCycleLanes lanes;
 		private long generation;
+
+		/** Route one block update for the west chunk at the committed generation and take the owner's acknowledgement. */
+		private void acknowledge(long sequence) {
+			var key = new gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey(WORLD, WEST);
+			inputs.routing(SESSION).orElseThrow().forward(key, SESSION, generation, new UUID(0L, 1L),
+				new gladiatorsarius.coworld.common.protocol.InputPackets.BlockUpdate(2, 70, 3, "minecraft:andesite"));
+			assertTrue(inputs.acknowledge(SESSION, new gladiatorsarius.coworld.common.protocol.InputPackets.Watermark(
+				new gladiatorsarius.coworld.common.protocol.InputPackets.Scope(WORLD, WEST.x(), WEST.z(), SESSION, generation),
+				sequence)), "the owner's own route accepts its watermark");
+		}
 
 		/** One no-change cycle at the committed generation, which is the epoch its frontier must name. */
 		private Cycle heartbeat(long sequence, long tick, long version) {
