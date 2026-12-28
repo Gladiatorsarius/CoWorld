@@ -606,7 +606,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					for (var seed : dimensionSeeds) {
 						var reason = rounds.refusal(seed);
 						if (reason.isPresent()) {
-							refused = reason.get() + " dimension=" + dimensionId;
+							refused = reason.get() + " dimension=" + dimensionId + " border="
+								+ rounds.refusalDetail(seed).orElse("none");
 							break;
 						}
 					}

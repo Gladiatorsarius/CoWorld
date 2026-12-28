@@ -198,6 +198,36 @@ public final class ClaimRounds {
      * graph has no resolved edge for. A component is resolved only when every border around every member is, so the
      * answer names the border that refuses it and not only that something did.
      */
+    /**
+     * The detail the graph holds for the border that refuses this seed, which names the cell or fact that stopped it.
+     * Empty when the seed has a sample or the refusal is not a border's.
+     */
+    public Optional<String> refusalDetail(Seed seed) {
+        var dimension = seed.dimension().toString();
+        var graph = topology.graph(dimension);
+        if (graph == null) {
+            return Optional.empty();
+        }
+        var component = graph.component(new Chunk(seed.member().x(), seed.member().z()));
+        var seen = new HashSet<Boundary>();
+        for (var chunk : component.chunks()) {
+            for (var boundary : Boundary.around(chunk)) {
+                if (!seen.add(boundary)) {
+                    continue;
+                }
+                var status = graph.borderStatus(boundary);
+                if (status == Status.RESOLVED) {
+                    continue;
+                }
+                var named = boundary.first().x() + "," + boundary.first().z() + "|"
+                    + boundary.second().x() + "," + boundary.second().z() + " ";
+                return Optional.of(status == null ? named + "no edge evaluated"
+                    : named + status + " " + graph.borderDetail(boundary).orElse(""));
+            }
+        }
+        return Optional.empty();
+    }
+
     private static Optional<Refusal> borderRefusal(RedstoneSetGraph graph, RedstoneSetGraph.Component component) {
         var seen = new HashSet<Boundary>();
         for (var chunk : component.chunks()) {

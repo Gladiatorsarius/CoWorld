@@ -244,7 +244,9 @@ public final class BorderBandIndex {
          */
         public BandFacts.BlockEntityShape blockEntityAt(Position position) {
             var summary = sideAt(position);
-            if (!summary.facts().captured()) throw unsupported();
+            if (!summary.facts().captured()) {
+                throw unsupported("block entity facts were not captured at " + position);
+            }
             return summary.facts().blockEntities().get(position);
         }
 
@@ -255,7 +257,12 @@ public final class BorderBandIndex {
 
         /** The adapter cannot prove complete coverage for this boundary. */
         public UnsupportedDependency unsupported() {
-            return new UnsupportedDependency();
+            return unsupported("the adapter cannot prove coverage for this boundary");
+        }
+
+        /** The adapter cannot prove coverage, and this is the cell or fact that stopped it. */
+        public UnsupportedDependency unsupported(String reason) {
+            return new UnsupportedDependency(reason);
         }
 
         private Summary sideAt(Position position) {
@@ -267,20 +274,47 @@ public final class BorderBandIndex {
                     return second;
                 }
             }
-            throw unsupported();
+            throw unsupported("position " + position + " is outside the captured band");
         }
     }
 
     public static final class UnsupportedDependency extends RuntimeException {
-        private UnsupportedDependency() {}
+        private UnsupportedDependency(String reason) {
+            super(reason);
+        }
     }
 
     // Increasing refusal priority for aggregating the status of a whole component.
     public enum Status { RESOLVED, MISSING, STALE, UNSUPPORTED, WORLD_UNSUPPORTED }
 
-    public record Detection(Status status, List<Dependency> dependencies, boolean connected) {
+    /**
+     * One boundary's verdict. {@code detail} names the cell or fact that refused it, which is what turns an
+     * UNSUPPORTED border into something an operator can act on instead of a bare status.
+     */
+    public record Detection(Status status, List<Dependency> dependencies, boolean connected, String detail) {
         public Detection {
             dependencies = List.copyOf(dependencies);
+            detail = detail == null ? "" : detail;
+        }
+
+        public Detection(Status status, List<Dependency> dependencies, boolean connected) {
+            this(status, dependencies, connected, "");
+        }
+
+        /**
+         * The detail is diagnostic: it names the cell or fact that refused a boundary for an operator, and it does
+         * not change what the verdict is. Two detections of the same status over the same dependencies are the same
+         * verdict even when they name different cells.
+         */
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Detection detection && status == detection.status
+                && connected == detection.connected && dependencies.equals(detection.dependencies);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(status, dependencies, connected);
         }
     }
 
@@ -336,7 +370,7 @@ public final class BorderBandIndex {
                 }
             }
         } catch (UnsupportedDependency e) {
-            return refuse(Status.UNSUPPORTED);
+            return refuse(Status.UNSUPPORTED, e.getMessage());
         }
         return new Detection(Status.RESOLVED, dependencies, connected);
     }
@@ -347,5 +381,9 @@ public final class BorderBandIndex {
 
     static Detection refuse(Status status) {
         return new Detection(status, List.of(), false);
+    }
+
+    static Detection refuse(Status status, String detail) {
+        return new Detection(status, List.of(), false, detail);
     }
 }

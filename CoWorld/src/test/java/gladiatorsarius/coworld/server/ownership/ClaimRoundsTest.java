@@ -85,6 +85,18 @@ class ClaimRoundsTest {
     }
 
     @Test
+    void namesTheBorderAndTheDetailThatRefusedIt() {
+        topology.observe(DIMENSION, -64, 384, A);
+        topology.observe(DIMENSION, -64, 384, B);
+
+        assertEquals(java.util.Optional.of(ClaimRounds.Refusal.BORDER_MISSING),
+            rounds.refusal(new Seed(WORLD, A_POS)));
+        var detail = rounds.refusalDetail(new Seed(WORLD, A_POS)).orElseThrow();
+        assertTrue(detail.contains("|") && detail.contains("no edge evaluated"),
+            "the refusal names the border and says nothing evaluated it, so an operator can find it");
+    }
+
+    @Test
     void namesTheMissingGraphAsTheRefusal() {
         assertEquals(java.util.Optional.of(ClaimRounds.Refusal.NO_GRAPH),
             rounds.refusal(new Seed(WORLD, A_POS)), "no observed boundary means no graph to rank");

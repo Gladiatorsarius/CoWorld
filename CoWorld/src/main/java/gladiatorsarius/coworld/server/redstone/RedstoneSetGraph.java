@@ -41,10 +41,11 @@ public final class RedstoneSetGraph {
         }
     }
 
-    private record Edge(Status status, boolean connected, Evidence first, Evidence second, Detection evaluation) {
+    private record Edge(Status status, boolean connected, Evidence first, Evidence second, Detection evaluation,
+                        String detail) {
         Edge invalidate(boolean firstSide, boolean retire) {
             return new Edge(retire ? Status.MISSING : worst(status, Status.STALE), !retire && connected,
-                    firstSide ? null : first, firstSide ? second : null, null);
+                    firstSide ? null : first, firstSide ? second : null, null, detail);
         }
     }
 
@@ -131,7 +132,8 @@ public final class RedstoneSetGraph {
         }
         boolean connected = result.status() == Status.RESOLVED ? result.connected() : prior != null && prior.connected();
         if (firstStamp != null || secondStamp != null) {
-            edges.put(boundary, new Edge(result.status(), connected, firstBand, secondBand, evaluation));
+            edges.put(boundary, new Edge(result.status(), connected, firstBand, secondBand, evaluation,
+                result.detail()));
         }
         return result;
     }
@@ -315,6 +317,13 @@ public final class RedstoneSetGraph {
     public Status borderStatus(Boundary boundary) {
         var edge = edges.get(boundary);
         return edge == null ? null : edge.status();
+    }
+
+    /** Why that edge holds its status, or empty when the graph holds no edge for this border. */
+    public java.util.Optional<String> borderDetail(Boundary boundary) {
+        var edge = edges.get(boundary);
+        return edge == null ? java.util.Optional.empty()
+            : java.util.Optional.of(edge.detail() == null ? "" : edge.detail());
     }
 
     /** Recompute through cached metadata only; stale links conservatively retain their known members. */
