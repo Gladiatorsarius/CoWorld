@@ -14,6 +14,7 @@
 			"gladiatorsarius.coworld.gametest.TickTailGameTest",
 			"gladiatorsarius.coworld.gametest.SnapshotInstallGameTest",
 			"gladiatorsarius.coworld.gametest.LevelBlockEditGameTest",
+			"gladiatorsarius.coworld.gametest.MixinAppliedGameTest",
 			"gladiatorsarius.coworld.gametest.WorldBootstrapGameTest"
 		],
 		"fabric-client-gametest": [
