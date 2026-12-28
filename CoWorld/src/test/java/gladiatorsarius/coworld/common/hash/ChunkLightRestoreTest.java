@@ -18,6 +18,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -68,7 +69,7 @@ class ChunkLightRestoreTest {
 		assertSame(queued, block.getDataLayerData(section));
 		assertEquals(0, block.getLightValue(point));
 		var staged = ChunkLightRestore.stage(rows(row(y * 16, "block", queued.getData())), engine);
-		assertEquals("native target light still has queued layers", assertThrows(IllegalStateException.class,
+		assertEquals("published native light is not the snapshot's: QUEUED", assertThrows(IllegalStateException.class,
 			() -> ResidentChunkLightBoundary.requirePublishedLayers(engine, chunk, staged)).getMessage());
 		var writer = new CanonicalWriter().rootCompound();
 		assertEquals("native target light still has queued layers", assertThrows(IllegalStateException.class,
@@ -79,7 +80,7 @@ class ChunkLightRestoreTest {
 		assertTrue(foreign.getList("light").orElseThrow().isEmpty());
 		ResidentChunkLightBoundary.requirePublishedLayers(engine, new ChunkPos(-1, 3), List.of());
 		engine.queueSectionData(LightLayer.BLOCK, section, null);
-		assertEquals("published native light inventory differs from snapshot", assertThrows(IllegalStateException.class,
+		assertEquals("published native light is not the snapshot's: MISSING", assertThrows(IllegalStateException.class,
 			() -> ResidentChunkLightBoundary.requirePublishedLayers(engine, chunk, staged)).getMessage());
 	}
 

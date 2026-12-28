@@ -114,19 +114,34 @@ public final class ResidentChunkLightBoundary {
 		writer.end();
 	}
 
+	/** What the engine's published light says about one snapshot's rows at one paused tail. */
+	public enum Publication {
+		/** Every layer the snapshot carries is published, with the snapshot's bytes. */
+		PUBLISHED,
+		/** A layer the snapshot carries is still queued for this chunk, so the engine has not published it yet. */
+		QUEUED,
+		/** A layer the snapshot carries is published with other bytes, which no later tail will change by waiting. */
+		BYTES_DIFFER,
+		/** A layer the snapshot carries is neither queued nor published, so it was dropped rather than published. */
+		MISSING
+	}
+
 	/**
-	 * Whether the snapshot's own light layers are in the engine's published storage yet. The engine publishes on its
-	 * own worker after {@code queueSectionData}, so a caller that has just queued them gets false until it has run.
+	 * What the snapshot's own light layers are doing in the engine. The engine publishes on its own worker after
+	 * {@code queueSectionData}, so a caller that has just queued them reads {@link Publication#QUEUED} until it has
+	 * run; a mismatch is not a wait, and the caller refuses at once instead of spending its attempt bound on it.
+	 *
+	 * <p>Only the sections the snapshot carries are compared. A layer the destination publishes for a section the
+	 * snapshot has no row for is the destination's own computation of light the source never published, not a stale
+	 * copy of anything the snapshot owns, and requiring its absence is a condition a live destination can never meet.
 	 */
-	public static boolean layersPublished(net.minecraft.server.level.ServerLevel level, ChunkPos pos, ListTag rows) {
-		var engine = level.getLightEngine();
+	public static Publication publication(net.minecraft.server.level.ServerLevel level, ChunkPos pos, ListTag rows) {
+		return publication(level.getLightEngine(), pos, rows);
+	}
+
+	static Publication publication(LevelLightEngine engine, ChunkPos pos, ListTag rows) {
 		var layers = ChunkLightRestore.stage(rows, engine);
-		try {
-			requirePublishedLayers(engine, pos, layers);
-			return true;
-		} catch (IllegalStateException notYetPublished) {
-			return false;
-		}
+		return compare(engine, pos, layers, publication(engine));
 	}
 
 	static void requirePublishedLayers(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers) {
@@ -135,24 +150,40 @@ public final class ResidentChunkLightBoundary {
 
 	private static void requirePublishedLayers(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers,
 			List<View> views) {
-		int i = 0;
-		for (int y = engine.getMinLightSection(); y < engine.getMaxLightSection(); y++) {
-			long key = SectionPos.of(pos, y).asLong();
-			for (var view : views) {
-				var expected = i < layers.size() ? layers.get(i) : null;
-				DataLayer live = publishedLayer(view, key);
-				if (expected == null || expected.light() != view.light() || expected.sectionY() != y) {
-					if (live != null) throw new IllegalStateException("published native light inventory differs from snapshot");
-					continue;
-				}
-				if (live == null) throw new IllegalStateException("published native light inventory differs from snapshot");
-				var actual = live.isDefinitelyHomogenous() ? live.copy().getData() : live.getData();
-				if (!Arrays.equals(actual, expected.data().getData())) throw new IllegalStateException("published native light bytes differ from snapshot");
-				i++;
-			}
+		Publication state = compare(engine, pos, layers, views);
+		if (state != Publication.PUBLISHED) {
+			throw new IllegalStateException("published native light is not the snapshot's: " + state);
 		}
-		if (i != layers.size()) throw new IllegalStateException("published native light inventory differs from snapshot");
-		requireCurrentPublication(views);
+	}
+
+	private static Publication compare(LevelLightEngine engine, ChunkPos pos,
+			List<ChunkLightRestore.Layer> layers, List<View> views) {
+		boolean queued = false;
+		for (var layer : layers) {
+			View view = null;
+			for (var candidate : views) {
+				if (candidate.light() == layer.light()) view = candidate;
+			}
+			if (view == null) return Publication.MISSING;
+			long key = SectionPos.of(pos, layer.sectionY()).asLong();
+			if (view.queued().containsKey(key)) {
+				// Still queued for this chunk, ours or the destination's: the engine has not published it yet.
+				queued = true;
+				continue;
+			}
+			var live = view.published().getLayer(key);
+			if (live == null) return Publication.MISSING;
+			var actual = live.isDefinitelyHomogenous() ? live.copy().getData() : live.getData();
+			if (!Arrays.equals(actual, layer.data().getData())) return Publication.BYTES_DIFFER;
+		}
+		if (queued) return Publication.QUEUED;
+		try {
+			requireCurrentPublication(views);
+		} catch (IllegalStateException changed) {
+			// The engine swapped its publication while this was read; the next tail reads a settled one.
+			return Publication.QUEUED;
+		}
+		return Publication.PUBLISHED;
 	}
 
 	private static DataLayer publishedLayer(View view, long key) {
