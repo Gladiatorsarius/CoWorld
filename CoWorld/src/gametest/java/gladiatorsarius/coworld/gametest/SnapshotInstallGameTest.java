@@ -41,6 +41,7 @@ public final class SnapshotInstallGameTest {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunk = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var captured = new AtomicReference<Snapshot>();
 		var problem = new AtomicReference<String>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (result.get() != null || problem.get() != null) return;
@@ -50,7 +51,9 @@ public final class SnapshotInstallGameTest {
 				return;
 			}
 			var bytes = capture(level, chunk);
-			result.set(SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)), snapshot(level, chunk, bytes),
+			var snapshot = snapshot(level, chunk, bytes);
+			captured.set(snapshot);
+			result.set(SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)), snapshot,
 				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), new SubServerChunkRandoms()));
 		});
 
@@ -60,6 +63,10 @@ public final class SnapshotInstallGameTest {
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the install refused: " + install.outcome());
 			helper.assertTrue(chunk.equals(install.anchor().position()), "the anchor names the chunk it installed into");
+			helper.assertTrue(install.anchor().completedTick() == captured.get().completedTick(),
+				"the install continues from the completed tick the snapshot identifies");
+			helper.assertTrue(install.anchor().version() == captured.get().version(),
+				"the install continues from the version the snapshot identifies");
 			helper.succeed();
 		});
 	}
