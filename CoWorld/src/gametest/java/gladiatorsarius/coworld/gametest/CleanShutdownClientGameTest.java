@@ -1,74 +1,55 @@
 package gladiatorsarius.coworld.gametest;
 
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
-import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import gladiatorsarius.coworld.gametest.support.ClientChain;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
-import net.minecraft.client.multiplayer.ServerData;
-import net.minecraft.client.multiplayer.resolver.ServerAddress;
-import net.minecraft.network.chat.Component;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.Logger;
-import org.apache.logging.log4j.core.appender.AbstractAppender;
 
 /**
- * The real server answers a leaving marker: a client that says it is leaving is told when its session owns nothing.
+ * The coordinated clean shutdown, end to end: a disconnect a player asks for is held while the real server is told the
+ * client is leaving, the server answers that the session owns nothing, and only then does the close resume and the
+ * child go away.
  *
- * <p>Only a real connection can prove this, so the test joins a dedicated server out of process the way
- * {@link HandshakeClientGameTest} does, sends the marker a quit sends, and waits for the reply the server sends once
- * that session owns nothing. Sending the marker directly is what makes the test independent of the client's hold: a
- * fresh join owns no chunks, so the server answers at once instead of starting a hand-back that needs the install path.
- * What this does not prove is the client's hold and resume, which needs a child holding chunks and a real quit.
+ * <p>The disconnect is driven the way the pause menu drives it - {@code Minecraft.disconnect(screen, saving, progress)}
+ * - so the client mixin on that call is the code under test. Three lines are required, in this order:
+ *
+ * <ol>
+ *   <li>{@code [disconnect] holding the close until the real server answers}: the close was deferred, which is also the
+ *       proof that the mixin applied;</li>
+ *   <li>{@code [disconnect] left received}: the server answered this client. That line can only be logged while the
+ *       connection is up, and the only window where it is up after a disconnect was requested is the hold, so this is
+ *       the proof that the close resumed because of the reply and not because the wait ran out;</li>
+ *   <li>{@code [subserver] child exited}: the held close resumed and handed the child back.</li>
+ * </ol>
+ *
+ * <p>Quitting the game itself cannot be driven from here, because closing the client ends the process the test runs in.
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class CleanShutdownClientGameTest implements FabricClientGameTest {
-	private static final String ACCEPTED = "[handshake] accepted";
+	private static final String HOLDING = "[disconnect] holding the close until the real server answers";
 	private static final String LEFT = "[disconnect] left received";
-	private static final int TIMEOUT_TICKS = 600;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
-		String address = System.getenv().getOrDefault("COWORLD_GAMETEST_SERVER", "127.0.0.1:25565");
-		List<String> lines = new CopyOnWriteArrayList<>();
-		Logger root = (Logger) LogManager.getRootLogger();
-		AbstractAppender capture = new AbstractAppender("coworld-clean-shutdown-gametest", null, null, true) {
-			@Override
-			public void append(LogEvent event) {
-				lines.add(event.getMessage().getFormattedMessage());
-			}
-		};
-		capture.start();
-		root.addAppender(capture);
-		try {
-			context.runOnClient(client -> connect(client, address));
-			context.waitFor(client -> client.player != null, TIMEOUT_TICKS);
-			context.waitFor(client -> lines.stream().anyMatch(line -> line.startsWith(ACCEPTED)), TIMEOUT_TICKS);
-			context.runOnClient(client -> ClientPlayNetworking.send(new CoWorldPackets.Leaving()));
-			context.waitFor(client -> lines.stream().anyMatch(line -> line.startsWith(LEFT)), TIMEOUT_TICKS);
-			context.runOnClient(client -> {
-				if (client.getConnection() != null) {
-					client.getConnection().getConnection().disconnect(Component.literal("coworld gametest done"));
-				}
-			});
-			// The harness fails a test that finishes while still connected, and the disconnect is asynchronous.
-			context.waitFor(client -> client.player == null, TIMEOUT_TICKS);
-			context.runOnClient(client -> client.clearClientLevel(new TitleScreen()));
-			context.waitForScreen(TitleScreen.class);
-		} finally {
-			root.removeAppender(capture);
-			capture.stop();
+		ClientChain.enableClientDebugLog();
+		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
+			ClientChain.join(context, capture);
+			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
+				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
+				"clean shutdown: the client never brought a child up, so there is nothing to hold the close for");
+			context.runOnClient(client -> client.disconnect(new TitleScreen(), false, false));
+			ClientChain.await(context, capture, List.of(HOLDING), List.of(), ClientChain.HAND_BACK_TIMEOUT_TICKS,
+				"clean shutdown: the client closed without holding for the real server, so the leaving marker was never"
+					+ " sent and the coordinated path did not run");
+			ClientChain.await(context, capture, List.of(LEFT), List.of(), ClientChain.HAND_BACK_TIMEOUT_TICKS,
+				"clean shutdown: the close was held and the real server never answered that the session owns nothing, so"
+					+ " the wait ran out instead of the reply ending it");
+			ClientChain.await(context, capture, List.of(ClientChain.CHILD_EXITED), List.of(),
+				ClientChain.HAND_BACK_TIMEOUT_TICKS,
+				"clean shutdown: the held close never resumed, so the child kept running with nothing driving it");
+			ClientChain.backToTitle(context);
 		}
-	}
-
-	private static void connect(Minecraft client, String address) {
-		ConnectScreen.startConnecting(client.gui.screen(), client, ServerAddress.parseString(address),
-			new ServerData("coworld-gametest", address, ServerData.Type.OTHER), false, null);
 	}
 }
