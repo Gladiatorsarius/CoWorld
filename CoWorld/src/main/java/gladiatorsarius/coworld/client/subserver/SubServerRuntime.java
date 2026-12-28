@@ -311,9 +311,9 @@ public final class SubServerRuntime {
 	}
 
 	/**
-	 * The derived listener settings. The child binds loopback on an ephemeral port and needs no
-	 * authentication beyond the link token, so these values must never be inherited from the real
-	 * server's own {@code server.properties}.
+	 * The derived listener settings, plus the one gameplay setting the child has to differ on. The child
+	 * binds loopback on an ephemeral port and needs no authentication beyond the link token, so these
+	 * values must never be inherited from the real server's own {@code server.properties}.
 	 */
 	/** The level directory a child runs for this world, which is where its world bootstrap goes. */
 	public static Path levelDirectory(Path workingDirectory, java.util.UUID worldUuid) {
@@ -327,7 +327,11 @@ public final class SubServerRuntime {
 			+ "server-ip=127.0.0.1\n"
 			+ "server-port=0\n"
 			+ "online-mode=false\n"
-			+ "level-name=" + LEVEL_PREFIX + worldIdentity + "\n";
+			+ "level-name=" + LEVEL_PREFIX + worldIdentity + "\n"
+			// A child never accepts a player, so the dedicated server's own rule would stop its ticking
+			// for good: MinecraftServer.tickServer counts empty ticks, and at pause-when-empty-seconds
+			// (default 60) it ticks only connections and returns without ticking any level.
+			+ "pause-when-empty-seconds=0\n";
 	}
 
 	private static void writeAtomically(Path target, String content) throws IOException {

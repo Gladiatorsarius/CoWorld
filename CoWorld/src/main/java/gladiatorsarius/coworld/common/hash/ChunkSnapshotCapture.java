@@ -63,7 +63,7 @@ public final class ChunkSnapshotCapture {
 			Consumer<CanonicalWriter> nativeSections) {
 		Objects.requireNonNull(partition, "partition");
 		var writer = new CanonicalWriter().rootCompound()
-			.putInt("hash_format", 1).putString("dimension", dimension.toString())
+			.putInt("hash_format", 2).putString("dimension", dimension.toString())
 			.putInt("chunk_x", position.x()).putInt("chunk_z", position.z());
 		writer.beginCompound("redstone").end();
 		writer.beginCompound("random");
