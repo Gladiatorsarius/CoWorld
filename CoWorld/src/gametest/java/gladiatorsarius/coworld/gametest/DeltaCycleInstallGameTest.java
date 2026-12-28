@@ -12,7 +12,10 @@ import gladiatorsarius.coworld.common.cyclesync.CycleEnvelopeCodec;
 import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
 import gladiatorsarius.coworld.common.hash.FixedChunkCycleFacts.ScopeState;
 import gladiatorsarius.coworld.common.hash.ResidentChangeRecord;
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ResidentChunkDeltaInstall;
+import gladiatorsarius.coworld.common.hash.ResidentChunkSourceDriver;
+import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.hash.ResidentOutputCycleFacts;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
@@ -32,15 +35,21 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -70,6 +79,10 @@ public final class DeltaCycleInstallGameTest {
 	private static final long NEXT_VERSION = BASE_VERSION + 1;
 	/** A digest of the shape a record carries. The producer owns its meaning; the record format only bounds it. */
 	private static final String RESULT_SHA256 = "a".repeat(64);
+	/** The canonical reader's limits, the same the child's snapshot path uses. */
+	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	/** The hold a child takes on a chunk it means to capture: loaded, and never ticking. */
+	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
 
 	@GameTest
 	public void aProducedCycleInstallsItsChangeOnTheRealServer(GameTestHelper helper) {
@@ -280,6 +293,128 @@ public final class DeltaCycleInstallGameTest {
 		});
 	}
 
+	/**
+	 * The change a record carries is one the real resident source captured at a completed tail, not a boundary the test
+	 * made up: the producing driver reads the chunk before and after the edit, and its own projection decides the base
+	 * version, the tick and the resulting version.
+	 */
+	@GameTest(maxTicks = 200)
+	public void aCapturedChangeBecomesTheRecordTheServerInstalls(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
+		// Away from the structure and held without ticking, so nothing but the edit can change the chunk between tails.
+		var held = new ChunkPos((origin.getX() >> 4) + 32, (origin.getZ() >> 4) + 32);
+		var slot = new AtomicReference<BlockPos>();
+		var built = new AtomicReference<Fixture>();
+		var scope = new AtomicReference<ChunkCatchUp.Scope>();
+		var driver = new AtomicReference<ResidentChunkSourceDriver>();
+		var attempt = new AtomicReference<ResidentChunkSourceDriver.Attempt>();
+		var outputs = new java.util.ArrayList<ResidentChunkSourceDriver.Output>();
+		var outcome = new AtomicReference<String>();
+		var step = new AtomicInteger();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (outcome.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				switch (step.get()) {
+					case 0 -> {
+						level.getChunkSource().addTicketWithRadius(HOLD, held, 0);
+						step.set(1);
+					}
+					case 1 -> {
+						var loaded = level.getChunkSource().getChunk(held.x(), held.z(), ChunkStatus.FULL, false);
+						if (!(loaded instanceof LevelChunk chunk)) return;
+						var position = new BlockPos(held.getMinBlockX() + 8, origin.getY() + 40,
+							held.getMinBlockZ() + 8);
+						level.setBlockAndUpdate(position, Blocks.STONE.defaultBlockState());
+						slot.set(position);
+						// The commit hands the destination the boundary the capture continues from, one tick ahead of
+						// the tail the baseline is taken at.
+						long tick = level.getGameTime() + 1;
+						var fixture = new Fixture(level, Set.of(held), position, tick, 0L);
+						built.set(fixture);
+						var captureScope = new ChunkCatchUp.Scope(new UUID(0L, 0x55), level.dimension().identifier(),
+							held, fixture.generation);
+						scope.set(captureScope);
+						var partitions = new RngCapture.Partitions();
+						partitions.install(held, new RngCapture.PartitionState(
+							RngCapture.capture(new LegacyRandomSource(42)).orElseThrow(), 0));
+						var source = new ResidentChunkSourceDriver(level, LIMITS);
+						driver.set(source);
+						attempt.set(source.begin(chunk, captureScope, position, new ChunkCatchUp.Boundary(tick, 0),
+							partitions, () -> true, (token, output) -> {
+								outputs.add(output);
+								return true;
+							}));
+						if (!source.onTail(attempt.get(), tick, List.of())) {
+							outcome.set("the baseline tail was refused");
+							return;
+						}
+						step.set(2);
+					}
+					case 2 -> {
+						level.setBlockAndUpdate(slot.get(), Blocks.ANDESITE.defaultBlockState());
+						long logical = level.getGameTime() + 1;
+						if (!driver.get().onTail(attempt.get(), logical, List.of())) {
+							outcome.set("the changed tail was refused");
+							return;
+						}
+						step.set(3);
+					}
+					case 3 -> {
+						var output = outputs.size() > 1 ? outputs.get(1) : null;
+						if (!(output instanceof ResidentChunkSourceDriver.Changed changed)) {
+							outcome.set("the second tail did not produce a change: " + output);
+							return;
+						}
+						// The real server's copy is the state before the change, which is what the record names.
+						level.setBlockAndUpdate(slot.get(), Blocks.STONE.defaultBlockState());
+						var fixture = built.get();
+						var chunk = wire(held, fixture.dimension);
+						var facts = ResidentOutputCycleFacts.projectAccepted(output, scope.get(), fixture.history,
+							chunk, fixture.baseline, OptionalLong.of(0));
+						if (facts.isEmpty()) {
+							outcome.set("the projection refused the captured change");
+							return;
+						}
+						var record = ResidentChangeRecord.record(changed.change());
+						var produced = fixture.producer.produce(ScopeState.FIXED_ACTIVE, fixture.baseline,
+							List.of(facts.get()), List.of(record), 0, fixture.clock.get());
+						if (produced.isEmpty()) {
+							outcome.set("the producer refused the captured change");
+							return;
+						}
+						var received = fixture.lanes.receive(SESSION, fixture.cycle(produced.get().encoded()),
+							fixture.clock.get())
+							.orElseThrow(() -> new IllegalStateException("the session has no lane"));
+						var metadata = changed.change().metadata();
+						outcome.set(metadata.baseVersion() + "/" + metadata.result().completedTick() + "/"
+							+ metadata.result().version() + "/" + metadata.scope().generation() + "/"
+							+ received.admission().admission() + "/" + received.install());
+						step.set(4);
+					}
+					default -> { }
+				}
+			} catch (RuntimeException failed) {
+				outcome.set("failed: " + failed);
+			}
+		});
+
+		helper.runAfterDelay(180, () -> {
+			var answer = outcome.get();
+			helper.assertTrue(answer != null, "the captured change never reached the install");
+			var fixture = built.get();
+			helper.assertTrue(fixture != null, "the fixture was never built: " + answer);
+			// The capture starts at version zero on the commit's boundary, so its one change is tick + 1 and version 1.
+			helper.assertTrue(("0/" + (fixture.baseTick + 1) + "/1/" + fixture.generation + "/ADVANCED/INSTALLED")
+					.equals(answer),
+				"the captured change is not the one the server installed: " + answer);
+			helper.assertTrue(helper.getLevel().getBlockState(slot.get()).is(Blocks.ANDESITE),
+				"the installed record did not reach the real server's chunk: "
+					+ helper.getLevel().getBlockState(slot.get()));
+			helper.succeed();
+		});
+	}
+
 	/** An interior slot of a chunk near the structure, so a section write cannot fall on a chunk edge. */
 	private static BlockPos interior(GameTestHelper helper, int x, int z) {
 		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
@@ -307,10 +442,18 @@ public final class DeltaCycleInstallGameTest {
 		private final DeltaProducer producer;
 		private final HeartbeatEmitter heartbeats;
 		private final long generation;
+		private final long baseTick;
+		private final long baseVersion;
 		/** The frontier the next emitted cycle continues: the commit's, then whatever the last cycle produced. */
 		private Map<History, Frontier> previous;
 
 		private Fixture(ServerLevel level, Set<ChunkPos> chunks, BlockPos slot) {
+			this(level, chunks, slot, BASE_TICK, BASE_VERSION);
+		}
+
+		private Fixture(ServerLevel level, Set<ChunkPos> chunks, BlockPos slot, long baseTick, long baseVersion) {
+			this.baseTick = baseTick;
+			this.baseVersion = baseVersion;
 			this.level = level;
 			this.dimension = level.dimension().identifier();
 			this.unit = new TransferUnit(dimension, chunks);
@@ -326,8 +469,8 @@ public final class DeltaCycleInstallGameTest {
 			var boundaries = new HashMap<ChunkPos, OwnershipLedger.Frontier>();
 			var stoppedTicks = new HashMap<ChunkPos, Long>();
 			for (var member : chunks) {
-				boundaries.put(member, new OwnershipLedger.Frontier(BASE_TICK, BASE_VERSION));
-				stoppedTicks.put(member, BASE_TICK);
+				boundaries.put(member, new OwnershipLedger.Frontier(baseTick, baseVersion));
+				stoppedTicks.put(member, baseTick);
 			}
 			var boundary = new OwnershipLedger.Boundary(boundaries);
 			var stopped = new OwnershipLedger.FinalState(stoppedTicks, boundary, new UUID(0L, 0x77));
