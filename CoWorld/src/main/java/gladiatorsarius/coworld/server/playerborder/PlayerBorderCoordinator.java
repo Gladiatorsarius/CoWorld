@@ -75,8 +75,8 @@ public final class PlayerBorderCoordinator {
 	 * of it. The id is monotonic, so a caller that reads the same crossing twice can tell it is the same one and a
 	 * handover cannot be started twice for it.
 	 */
-	public record Crossing(long id, UUID playerId, Identifier dimension, ChunkPos from, ChunkPos to,
-		OwnershipLedger.Owner source, OwnershipLedger.Owner destination, long destinationGeneration,
+	public record Crossing(long id, UUID playerId, Identifier fromDimension, ChunkPos from, Identifier toDimension,
+		ChunkPos to, OwnershipLedger.Owner source, OwnershipLedger.Owner destination, long destinationGeneration,
 		long completedTick) {
 	}
 
@@ -159,6 +159,7 @@ public final class PlayerBorderCoordinator {
 		double velocityZ = teleport ? 0 : sample.z() - tracked.z;
 		double previousX = tracked.x;
 		double previousZ = tracked.z;
+		Identifier previousDimension = tracked.dimension;
 		tracked.dimension = sample.dimension();
 		tracked.x = sample.x();
 		tracked.z = sample.z();
@@ -188,8 +189,8 @@ public final class PlayerBorderCoordinator {
 		Transfer<OwnershipLedger.Owner> transfer = completion.transfer();
 		if (transfer == null) return;
 		tracked.owed = transfer;
-		tracked.crossing = new Crossing(++crossings, sample.playerId(), sample.dimension(),
-			new ChunkPos(floorChunk(previousX), floorChunk(previousZ)),
+		tracked.crossing = new Crossing(++crossings, sample.playerId(), previousDimension,
+			new ChunkPos(floorChunk(previousX), floorChunk(previousZ)), sample.dimension(),
 			new ChunkPos(floorChunk(sample.x()), floorChunk(sample.z())), transfer.source(),
 			transfer.destination(), transfer.destinationGeneration(), transfer.completedTick());
 		CoWorldLog.debug("[playerborder] crossing player={} from={} to={} generation={} tick={} teleport={}",

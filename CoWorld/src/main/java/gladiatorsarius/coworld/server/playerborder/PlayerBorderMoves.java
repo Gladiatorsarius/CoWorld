@@ -73,8 +73,10 @@ public final class PlayerBorderMoves {
 	public Optional<Crossing> movesFor(PlayerBorderCoordinator.Crossing crossing, Units units) {
 		Objects.requireNonNull(crossing, "crossing");
 		Objects.requireNonNull(units, "units");
-		Optional<TransferUnit> left = units.unitAt(crossing.dimension(), crossing.from());
-		Optional<TransferUnit> entered = units.unitAt(crossing.dimension(), crossing.to());
+		// The chunk the player left may be in another dimension - a portal is a crossing too - so each side is looked
+		// up in its own.
+		Optional<TransferUnit> left = units.unitAt(crossing.fromDimension(), crossing.from());
+		Optional<TransferUnit> entered = units.unitAt(crossing.toDimension(), crossing.to());
 		if (left.isPresent() && entered.isPresent() && left.get().equals(entered.get())) {
 			// The player crossed a chunk border inside one unit: nothing changed hands.
 			return Optional.empty();
