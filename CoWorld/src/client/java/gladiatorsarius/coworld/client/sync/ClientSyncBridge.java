@@ -327,6 +327,11 @@ public final class ClientSyncBridge {
 	/**
 	 * Persists what the client holds after an accepted revision. The record is the client's own
 	 * claim for the next join, so it is written only here, once the bytes are published and verified.
+	 *
+	 * <p>A directory that already records exactly this revision for this address is left alone: the
+	 * bytes are the same bytes, and rewriting the record would claim a fresh publish for content
+	 * nothing re-verified. A different address is still written, because the address is the key that
+	 * finds the record on the next join.
 	 */
 	void record(SyncManifest manifest, String address, long declared) {
 		try {
@@ -338,6 +343,7 @@ public final class ClientSyncBridge {
 				manifest.minecraftVersion(), manifest.cacheFormatVersion(), manifest.hashFormatVersion(),
 				manifest.schemaId(), manifest.schemaVersion(), manifest.revisionId(),
 				manifest.runtimeArtifact(), manifest.manifest());
+			if (ManifestValidator.read(world).map(metadata::equals).orElse(false)) return;
 			ManifestValidator.record(world, metadata, ledger(allCaches, world, declared));
 			CoWorldLog.debug("[cache] recorded revision={} entries={}",
 				HexFormat.of().formatHex(manifest.revisionId()), manifest.manifest().size());
