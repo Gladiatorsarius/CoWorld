@@ -340,6 +340,13 @@ class SnapshotPartsTest {
 	}
 
 	@Test
+	void aPartReportsItsLengthWithoutCopyingIt() {
+		var part = SnapshotParts.split(snapshot(100), SNAPSHOT_ID, 32 * 1024).get(0);
+
+		assertEquals(part.part().length, part.partLength());
+	}
+
+	@Test
 	void aPartReportsItsOwnPayloadType() {
 		var part = SnapshotParts.split(snapshot(100), SNAPSHOT_ID, 32 * 1024).get(0);
 

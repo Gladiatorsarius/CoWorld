@@ -63,6 +63,11 @@ public final class SnapshotPackets {
 			return part.clone();
 		}
 
+		/** How long the part is, without copying it: the send path pays the bucket for exactly this many bytes. */
+		public int partLength() {
+			return part.length;
+		}
+
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 
 		private static void encode(FriendlyByteBuf buf, SnapshotPart value) {
