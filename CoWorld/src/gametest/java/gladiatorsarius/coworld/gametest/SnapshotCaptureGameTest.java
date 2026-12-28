@@ -63,7 +63,7 @@ public final class SnapshotCaptureGameTest {
 
 	private static byte[] captureBlocks(LevelChunk chunk) {
 		CanonicalWriter writer = new CanonicalWriter().rootCompound()
-			.putInt("hash_format", 1)
+			.putInt("hash_format", 2)
 			.putString("dimension", chunk.getLevel().dimension().identifier().toString())
 			.putInt("chunk_x", chunk.getPos().x())
 			.putInt("chunk_z", chunk.getPos().z());

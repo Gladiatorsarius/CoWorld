@@ -26,7 +26,7 @@ class ChunkSnapshotCaptureTest {
 		});
 
 		// The sentinels exercise only composition. They are not valid native sections.
-		var expected = new CanonicalWriter().rootCompound().putInt("hash_format", 1)
+		var expected = new CanonicalWriter().rootCompound().putInt("hash_format", 2)
 			.putString("dimension", "test:simulated").putInt("chunk_x", -3).putInt("chunk_z", 5);
 		expected.beginList("blocks").addString("sentinel").end();
 		expected.beginList("block_entities").end();
