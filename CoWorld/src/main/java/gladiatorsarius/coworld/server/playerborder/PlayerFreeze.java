@@ -85,6 +85,29 @@ public final class PlayerFreeze {
 		return frozen.remove(playerId) != null;
 	}
 
+	/**
+	 * Lift every freeze a child session holds, for the session ending while players are still frozen for it.
+	 *
+	 * <p>A child that dies, times out or disconnects returns nothing, so there is no state to wait for and no owner
+	 * left: the real server unfreezes those players from its own last state. That is the reclaim path, and it is the
+	 * only safe answer - leaving them frozen would leave players who cannot move.
+	 *
+	 * @return how many players this lifted
+	 */
+	public int unfreezeSession(UUID sessionId, Reason reason) {
+		Objects.requireNonNull(sessionId, "sessionId");
+		Objects.requireNonNull(reason, "reason");
+		int lifted = 0;
+		var it = frozen.entrySet().iterator();
+		while (it.hasNext()) {
+			if (it.next().getValue().sessionId().equals(sessionId)) {
+				it.remove();
+				lifted++;
+			}
+		}
+		return lifted;
+	}
+
 	/** Lift every freeze, for a shutdown or a failure that leaves nobody to lift them one by one. */
 	public int reclaim(Reason reason) {
 		Objects.requireNonNull(reason, "reason");

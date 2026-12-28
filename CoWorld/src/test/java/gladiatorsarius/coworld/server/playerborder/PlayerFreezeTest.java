@@ -61,4 +61,36 @@ class PlayerFreezeTest {
 		assertEquals(0, freeze.frozenPlayers());
 		assertFalse(freeze.frozen(PLAYER));
 	}
+
+	@Test
+	void aSessionEndingLiftsOnlyItsOwnPlayers() {
+		var freeze = new PlayerFreeze();
+		UUID first = UUID.randomUUID();
+		UUID second = UUID.randomUUID();
+		UUID other = UUID.randomUUID();
+		UUID ended = new UUID(0, 5);
+		freeze.freeze(first, ended, 1L);
+		freeze.freeze(second, ended, 2L);
+		freeze.freeze(other, new UUID(0, 6), 3L);
+
+		assertEquals(2, freeze.unfreezeSession(ended, PlayerFreeze.Reason.CHILD_GONE));
+		assertFalse(freeze.frozen(first));
+		assertFalse(freeze.frozen(second));
+		assertTrue(freeze.frozen(other), "a player frozen for another session was unfrozen");
+		assertEquals(0, freeze.unfreezeSession(ended, PlayerFreeze.Reason.CHILD_GONE),
+			"a second end of the same session lifted something again");
+	}
+
+	@Test
+	void aChildGoneUnfreezeLeavesNoPlayerFrozen() {
+		var freeze = new PlayerFreeze();
+		UUID player = UUID.randomUUID();
+		UUID ended = new UUID(0, 7);
+		freeze.freeze(player, ended, 9L);
+
+		freeze.unfreezeSession(ended, PlayerFreeze.Reason.CHILD_GONE);
+
+		assertFalse(freeze.frozen(player));
+		assertEquals(0, freeze.frozenPlayers());
+	}
 }
