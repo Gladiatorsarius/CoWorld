@@ -71,6 +71,11 @@ public final class SubServerSnapshotInstall {
 		REFUSED_NOT_ONE_SLOT,
 		/** The one differing slot is a block pair the one-slot restore does not handle. */
 		REFUSED_UNSUPPORTED_PAIR,
+		/**
+		 * The install wrote part of the snapshot and then could not verify it. The chunk is neither its old state nor
+		 * the snapshot's, so it must not be ticked: the caller releases it and lets the real server reclaim.
+		 */
+		REFUSED_UNVERIFIED,
 		/** The arguments or the snapshot's own bytes are unusable. */
 		REFUSED_MALFORMED,
 		/** The primitive threw; it installs all of a cycle or none of it, so nothing is installed. */
@@ -242,7 +247,10 @@ public final class SubServerSnapshotInstall {
 		if (outcome != ResidentChunkGeneralInstall.Outcome.INSTALLED) {
 			CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 				position.x() + "," + position.z(), outcome);
-			return new Result(Outcome.FAILED, null);
+			// Terrain is staged before the first write, so only a refusal there leaves the chunk untouched. Every
+			// later one has already changed it, and a chunk that is neither state must not be ticked.
+			return new Result(outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_TERRAIN
+				? Outcome.REFUSED_NOT_ONE_SLOT : Outcome.REFUSED_UNVERIFIED, null);
 		}
 		if (!session.noteInstalled(scope, boundary)) {
 			throw new IllegalStateException("resident snapshot session changed during install; keep the destination paused");
@@ -282,6 +290,18 @@ public final class SubServerSnapshotInstall {
 			public Installed {
 				Objects.requireNonNull(snapshot, "snapshot");
 				Objects.requireNonNull(anchor, "anchor");
+			}
+		}
+
+		/** What one snapshot in a drain became: an install, or the outcome that refused it. */
+		public record Attempt(SnapshotPackets.Snapshot snapshot, Installed installed, Outcome refusal) {
+			public Attempt {
+				Objects.requireNonNull(snapshot, "snapshot");
+			}
+
+			/** Whether the refusal came after the chunk had already been written, so it must not be ticked. */
+			public boolean untrustworthy() {
+				return installed == null && (refusal == Outcome.REFUSED_UNVERIFIED || refusal == Outcome.FAILED);
 			}
 		}
 
@@ -341,46 +361,46 @@ public final class SubServerSnapshotInstall {
 		 * Every waiting snapshot, in arrival order, installed at this paused tail on the server thread. A refused
 		 * install changes nothing and does not stop the snapshots behind it, because each one is its own attempt.
 		 */
-		public List<Installed> drainAtTickTail(Installer installer) {
+		public List<Attempt> drainAtTickTail(Installer installer) {
 			Objects.requireNonNull(installer, "installer");
 			var taken = new ArrayList<SnapshotPackets.Snapshot>();
 			synchronized (this) {
 				taken.addAll(waiting);
 				waiting.clear();
 			}
-			var installed = new ArrayList<Installed>(taken.size());
+			var attempts = new ArrayList<Attempt>(taken.size());
 			for (var snapshot : taken) {
-				var one = installOne(snapshot, installer);
-				if (one != null) installed.add(one);
+				attempts.add(installOne(snapshot, installer));
 			}
-			return installed;
+			return attempts;
 		}
 
-		private Installed installOne(SnapshotPackets.Snapshot snapshot, Installer installer) {
+		private Attempt installOne(SnapshotPackets.Snapshot snapshot, Installer installer) {
 			var session = ownership.session();
 			if (session.isEmpty() || !session.get().equals(snapshot.sessionId())) {
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 					snapshot.x() + "," + snapshot.z(), "another session");
-				return null;
+				return new Attempt(snapshot, null, Outcome.REFUSED_MALFORMED);
 			}
 			var position = new ChunkPos(snapshot.x(), snapshot.z());
 			if (!authority.authorizes(snapshot.dimension(), position, snapshot.generation())) {
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 					snapshot.x() + "," + snapshot.z(), "not authorized at this generation");
-				return null;
+				return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
 			}
 			var catchUp = new ChunkCatchUpSession(UUID.randomUUID());
 			Result result = installer.install(snapshot, catchUp);
 			if (result == null || !result.installed()) {
+				var outcome = result == null ? Outcome.REFUSED_MALFORMED : result.outcome();
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-					snapshot.x() + "," + snapshot.z(), result == null ? "no answer" : result.outcome());
-				return null;
+					snapshot.x() + "," + snapshot.z(), result == null ? "no answer" : outcome);
+				return new Attempt(snapshot, null, outcome);
 			}
 			var anchor = result.anchor();
 			versions.anchor(position, anchor.completedTick(), anchor.version());
 			CoWorldLog.debug("[subserver] snapshot installed chunk={} tick={} version={} generation={}",
 				snapshot.x() + "," + snapshot.z(), anchor.completedTick(), anchor.version(), anchor.generation());
-			return new Installed(snapshot, anchor);
+			return new Attempt(snapshot, new Installed(snapshot, anchor), null);
 		}
 
 		/** A snapshot this child already installed: same chunk, generation, boundary and version. */

@@ -128,7 +128,7 @@ class SubServerSnapshotIntakeTest {
 		var installed = intake.drainAtTickTail(installer());
 
 		assertEquals(List.of(OTHER_CHUNK, CHUNK), attempted);
-		assertEquals(2, installed.size());
+		assertEquals(2, installed.stream().filter(attempt -> attempt.installed() != null).count());
 		assertEquals(0, intake.waiting());
 	}
 
@@ -140,10 +140,11 @@ class SubServerSnapshotIntakeTest {
 
 		var installed = intake.drainAtTickTail(installer());
 
-		assertEquals(1, installed.size());
+		assertEquals(1, installed.stream().filter(attempt -> attempt.installed() != null).count());
 		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(CHUNK).orElseThrow());
-		assertEquals(VERSION, installed.getFirst().anchor().version());
-		assertEquals(GENERATION, installed.getFirst().anchor().generation());
+		assertEquals(VERSION, installed.getFirst().installed().anchor().version());
+		assertEquals(GENERATION, installed.getFirst().installed().anchor().generation());
+		assertTrue(installed.getFirst().refusal() == null);
 	}
 
 	@Test
@@ -185,7 +186,7 @@ class SubServerSnapshotIntakeTest {
 
 		var installed = intake.drainAtTickTail(installer());
 
-		assertTrue(installed.isEmpty());
+		assertTrue(installed.stream().allMatch(attempt -> attempt.installed() == null));
 		assertTrue(attempted.isEmpty());
 		assertTrue(versions.boundary(CHUNK).isEmpty());
 	}
@@ -198,7 +199,7 @@ class SubServerSnapshotIntakeTest {
 
 		var installed = intake.drainAtTickTail(installer());
 
-		assertEquals(1, installed.size());
+		assertEquals(1, installed.stream().filter(attempt -> attempt.installed() != null).count());
 		assertEquals(List.of(CHUNK), attempted);
 	}
 
@@ -210,7 +211,7 @@ class SubServerSnapshotIntakeTest {
 
 		var installed = intake.drainAtTickTail(installer());
 
-		assertTrue(installed.isEmpty());
+		assertTrue(installed.stream().allMatch(attempt -> attempt.installed() == null));
 		assertTrue(attempted.isEmpty());
 	}
 
@@ -225,7 +226,7 @@ class SubServerSnapshotIntakeTest {
 		var installed = intake.drainAtTickTail(installer());
 
 		assertEquals(List.of(CHUNK, OTHER_CHUNK), attempted);
-		assertEquals(1, installed.size());
+		assertEquals(1, installed.stream().filter(attempt -> attempt.installed() != null).count());
 		assertTrue(versions.boundary(CHUNK).isEmpty());
 		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(OTHER_CHUNK).orElseThrow());
 	}
@@ -238,7 +239,7 @@ class SubServerSnapshotIntakeTest {
 
 		var installed = intake.drainAtTickTail((snapshot, session) -> null);
 
-		assertTrue(installed.isEmpty());
+		assertTrue(installed.stream().allMatch(attempt -> attempt.installed() == null));
 		assertTrue(versions.boundary(CHUNK).isEmpty());
 	}
 

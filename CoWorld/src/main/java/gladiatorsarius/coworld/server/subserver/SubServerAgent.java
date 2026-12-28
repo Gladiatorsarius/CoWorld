@@ -394,8 +394,12 @@ public final class SubServerAgent {
 			if (snapshots.waiting() == 0) {
 				return;
 			}
-			for (var installed : snapshots.drainAtTickTail(this::installSnapshot)) {
-				trackInstalled(installed);
+			for (var attempt : snapshots.drainAtTickTail(this::installSnapshot)) {
+				if (attempt.installed() != null) {
+					trackInstalled(attempt.installed());
+				} else if (attempt.untrustworthy()) {
+					abandon(attempt.snapshot());
+				}
 			}
 		});
 	}
@@ -418,6 +422,18 @@ public final class SubServerAgent {
 					cycle.sequence(), cycle.frontiers().size(), cycle.records().size());
 			});
 		}
+	}
+
+	/**
+	 * A snapshot that was written and then failed verification leaves the chunk in neither state, so this child stops
+	 * holding it: the ticket is released, so it is no longer forced and cannot tick, and its boundary, its random
+	 * partition and its track go with it. The real server reclaims the unit on the session timeout; reporting the
+	 * failure on the link belongs with the server's reclaim path.
+	 */
+	private void abandon(SnapshotPackets.Snapshot snapshot) {
+		CoWorldLog.warn("[subserver] chunk abandoned after an unverified install chunk={}",
+			snapshot.x() + "," + snapshot.z());
+		releaseChunk(snapshot.dimension().toString(), snapshot.x(), snapshot.z());
 	}
 
 	/** Starts producing one installed chunk from the boundary its install anchored it to. */
