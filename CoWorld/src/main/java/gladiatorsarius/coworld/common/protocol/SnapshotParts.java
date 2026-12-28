@@ -123,7 +123,7 @@ public final class SnapshotParts {
 		}
 
 		/** Accept one part, returning the snapshot when the set is complete. */
-		public Result accept(SnapshotPackets.SnapshotPart part) {
+		public synchronized Result accept(SnapshotPackets.SnapshotPart part) {
 			Objects.requireNonNull(part, "part");
 			long now = nanoTime.getAsLong();
 			Assembly existing = assemblies.get(part.sessionId());
@@ -148,12 +148,17 @@ public final class SnapshotParts {
 		}
 
 		/** Drop this session's assembly: it disconnected, or it will receive nothing more. */
-		public boolean drop(UUID session) {
+		public synchronized boolean drop(UUID session) {
 			return assemblies.remove(Objects.requireNonNull(session, "session")) != null;
 		}
 
+		/** Drop every assembly: the connection ended, so no part of any of them can complete. */
+		public synchronized void clear() {
+			assemblies.clear();
+		}
+
 		/** How many sessions have an assembly in flight. */
-		public int assemblyCount() {
+		public synchronized int assemblyCount() {
 			return assemblies.size();
 		}
 	}
