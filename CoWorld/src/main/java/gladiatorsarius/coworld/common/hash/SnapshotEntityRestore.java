@@ -67,9 +67,6 @@ public final class SnapshotEntityRestore {
 		}
 	}
 
-	/** One entity of this chunk, loaded and ready to be added, with the identities it is attached to. */
-	private record Loaded(Entity entity, UUID vehicle, List<UUID> passengers) { }
-
 	private SnapshotEntityRestore() {
 	}
 
@@ -94,22 +91,16 @@ public final class SnapshotEntityRestore {
 			byId.put(member.uuid(), member);
 		}
 		// Everything is loaded and checked before the first entity leaves the level.
-		var loaded = new LinkedHashMap<UUID, Loaded>();
+		var loaded = new LinkedHashMap<UUID, EntityRestoreCore.Loaded>();
 		for (var member : members) {
 			var type = BuiltInRegistries.ENTITY_TYPE.getOptional(member.type()).orElse(null);
 			if (type == null) return new Result(Outcome.REFUSED_UNKNOWN_TYPE, member.type().toString());
 			var data = graph.copyData(member.uuid()).orElseThrow();
-			var problems = new ProblemReporter.Collector();
-			var created = EntityType.create(type, TagValueInput.create(problems, level.registryAccess(), data.copy()),
-				level, EntitySpawnReason.LOAD);
-			if (!problems.isEmpty() || created.isEmpty()) {
+			var created = EntityRestoreCore.create(level, member.uuid(), member.type(), data);
+			if (created.isEmpty()) {
 				return new Result(Outcome.REFUSED_UNLOADABLE, member.type() + " " + member.uuid());
 			}
 			var entity = created.get();
-			if (!entity.getUUID().equals(member.uuid()) || entity.level() != level || entity.isRemoved()) {
-				return new Result(Outcome.REFUSED_UNLOADABLE, member.type() + " " + member.uuid());
-			}
-			EntityCapture.restoreOverlay(data, entity, uuid -> null);
 			for (var passenger : member.passengers()) {
 				if (!byId.containsKey(passenger)) {
 					return new Result(Outcome.REFUSED_INCOMPLETE_GROUP, "passenger " + passenger + " of " + member.uuid());
@@ -119,7 +110,8 @@ public final class SnapshotEntityRestore {
 				return new Result(Outcome.REFUSED_INCOMPLETE_GROUP, "vehicle " + member.vehicle().get() + " of "
 					+ member.uuid());
 			}
-			loaded.put(member.uuid(), new Loaded(entity, member.vehicle().orElse(null), member.passengers()));
+			loaded.put(member.uuid(), new EntityRestoreCore.Loaded(entity, member.vehicle().orElse(null),
+				member.passengers()));
 		}
 		for (var member : members) {
 			var elsewhere = level.getEntity(member.uuid());
@@ -128,62 +120,11 @@ public final class SnapshotEntityRestore {
 			}
 		}
 		try {
-			removeDeepestFirst(current);
-			addVehiclesFirst(level, loaded);
+			EntityRestoreCore.removeDeepestFirst(current);
+			EntityRestoreCore.addVehiclesFirst(level, loaded);
 			return new Result(Outcome.REPLACED, loaded.size() + " entities");
 		} catch (RuntimeException failure) {
 			return new Result(Outcome.FAILED, String.valueOf(failure.getMessage()));
-		}
-	}
-
-	/**
-	 * Takes the destination's entities out of the level, passengers before their vehicles: an entity that still carries
-	 * a passenger is not removed, so this repeats until nothing removable is left.
-	 */
-	private static void removeDeepestFirst(List<? extends Entity> current) {
-		var remaining = new ArrayList<>(current);
-		var removed = new HashSet<UUID>();
-		while (!remaining.isEmpty()) {
-			boolean progress = false;
-			for (var iterator = remaining.iterator(); iterator.hasNext(); ) {
-				var entity = iterator.next();
-				var carried = entity.getPassengers().stream().map(Entity::getUUID)
-					.filter(uuid -> !removed.contains(uuid)).toList();
-				if (carried.isEmpty()) {
-					entity.discard();
-					removed.add(entity.getUUID());
-					iterator.remove();
-					progress = true;
-				}
-			}
-			if (!progress) throw new IllegalStateException("destination entities form a passenger cycle");
-		}
-	}
-
-	/** Adds every member whose vehicle is not part of this snapshot, then its passengers, until nothing is left. */
-	private static void addVehiclesFirst(ServerLevel level, Map<UUID, Loaded> loaded) {
-		var pending = new LinkedHashMap<>(loaded);
-		var added = new HashMap<UUID, Entity>();
-		while (!pending.isEmpty()) {
-			boolean progress = false;
-			for (var iterator = pending.entrySet().iterator(); iterator.hasNext(); ) {
-				var entry = iterator.next();
-				var member = entry.getValue();
-				if (member.vehicle() != null && !added.containsKey(member.vehicle())) continue;
-				var vehicle = member.vehicle() == null ? null : added.get(member.vehicle());
-				if (vehicle != null) {
-					if (!member.entity().startRiding(vehicle)) {
-						throw new IllegalStateException("snapshot passenger refused its vehicle");
-					}
-				}
-				if (!level.addFreshEntity(member.entity())) {
-					throw new IllegalStateException("level refused a snapshot entity");
-				}
-				added.put(entry.getKey(), member.entity());
-				iterator.remove();
-				progress = true;
-			}
-			if (!progress) throw new IllegalStateException("snapshot entity group has no vehicle to start from");
 		}
 	}
 
