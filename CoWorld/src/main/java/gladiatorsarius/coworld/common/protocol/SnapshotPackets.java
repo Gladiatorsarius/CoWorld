@@ -21,9 +21,83 @@ import java.util.UUID;
 public final class SnapshotPackets {
 	/** One snapshot is one chunk's complete state; a chunk that does not fit this is not transportable here. */
 	public static final int SNAPSHOT_LIMIT = 16 * 1024 * 1024;
+	/** The most one part may carry, the same bound the sync file parts use. */
+	public static final int MAX_PART_BYTES = 32 * 1024;
+	/** Parts one snapshot may be split into, so a total cannot be used to ask for unbounded state. */
+	public static final int MAX_PARTS = SNAPSHOT_LIMIT / MAX_PART_BYTES + 1;
 	public static final int MAX_DIMENSION_CHARS = 256;
 
 	private SnapshotPackets() {
+	}
+
+	/**
+	 * One part of a snapshot that was too large to send as one packet.
+	 *
+	 * <p>The boundary travels in every part, not only the first: a part that disagrees with the assembly's boundary
+	 * is refused on its own rather than discovered at the end, and a duplicate is refused by its index. A snapshot
+	 * is complete only when every index arrived exactly once and the parts add up to what the boundary allows.
+	 */
+	public record SnapshotPart(UUID sessionId, long snapshotId, int index, int total, Identifier dimension,
+							   int x, int z, long completedTick, long version, long generation,
+							   byte[] part) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "chunk_snapshot_part");
+		public static final Type<SnapshotPart> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, SnapshotPart> CODEC = StreamCodec.of(
+			SnapshotPart::encode, SnapshotPart::decode);
+
+		public SnapshotPart {
+			if (sessionId == null || dimension == null) throw new IllegalArgumentException("missing snapshot identity");
+			if (total < 1 || total > MAX_PARTS) throw new IllegalArgumentException("invalid part count");
+			if (index < 0 || index >= total) throw new IllegalArgumentException("part index outside its count");
+			if (part == null || part.length == 0 || part.length > MAX_PART_BYTES) {
+				throw new IllegalArgumentException("invalid part size");
+			}
+			if (completedTick < 0 || version < 0 || generation < 0) {
+				throw new IllegalArgumentException("negative snapshot boundary");
+			}
+			part = part.clone();
+		}
+
+		@Override
+		public byte[] part() {
+			return part.clone();
+		}
+
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+
+		private static void encode(FriendlyByteBuf buf, SnapshotPart value) {
+			buf.writeUUID(value.sessionId);
+			buf.writeVarLong(value.snapshotId);
+			buf.writeVarInt(value.index);
+			buf.writeVarInt(value.total);
+			buf.writeUtf(value.dimension.toString(), MAX_DIMENSION_CHARS);
+			buf.writeInt(value.x);
+			buf.writeInt(value.z);
+			buf.writeVarLong(value.completedTick);
+			buf.writeVarLong(value.version);
+			buf.writeVarLong(value.generation);
+			buf.writeByteArray(value.part);
+		}
+
+		private static SnapshotPart decode(FriendlyByteBuf buf) {
+			UUID session = buf.readUUID();
+			long snapshotId = buf.readVarLong();
+			int index = buf.readVarInt();
+			int total = buf.readVarInt();
+			Identifier dimension = Identifier.parse(buf.readUtf(MAX_DIMENSION_CHARS));
+			int x = buf.readInt();
+			int z = buf.readInt();
+			long completedTick = buf.readVarLong();
+			long version = buf.readVarLong();
+			long generation = buf.readVarLong();
+			int length = buf.readVarInt();
+			if (length < 1 || length > MAX_PART_BYTES) throw new IllegalArgumentException("invalid part size");
+			byte[] part = new byte[length];
+			buf.readBytes(part);
+			if (buf.isReadable()) throw new IllegalArgumentException("trailing snapshot part bytes");
+			return new SnapshotPart(session, snapshotId, index, total, dimension, x, z, completedTick, version,
+				generation, part);
+		}
 	}
 
 	/** One chunk's canonical state at one boundary. */
