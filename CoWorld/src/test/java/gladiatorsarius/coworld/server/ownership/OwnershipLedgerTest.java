@@ -204,6 +204,9 @@ class OwnershipLedgerTest {
 		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, EAST),
 			"every member of the committed unit is named, not only the one that was asked about");
 		assertTrue(ledger.unitAt(NETHER, WEST).isEmpty(), "the same position in another dimension is another chunk");
+		// The crossing seam reads the same map, so lane D fills in nothing.
+		assertEquals(java.util.Optional.of(UNIT),
+			gladiatorsarius.coworld.server.playerborder.PlayerBorderMoves.unitsOf(ledger).unitAt(OVERWORLD, EAST));
 	}
 
 	@Test
