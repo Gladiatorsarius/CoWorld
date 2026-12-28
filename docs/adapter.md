@@ -303,7 +303,7 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 
 ## Neighbor updates
 
-**Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. Capture asserts this in tests and debug builds.
+**Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. A game test asserts this; capture itself does not.
 
 If testing proves the invariant can fail, enable accessor category 8 and capture `stack`, `addedThisLayer` and `count` in order, including each inner update type's fields. The exact per-type member encoding is **Unresolved** until that test exists. Until then, a non-empty updater at capture fails closed; it is never silently dropped.
 
