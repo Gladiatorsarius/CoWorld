@@ -59,6 +59,19 @@ class SubServerInputChannelTest {
 		}
 	}
 
+	/** A child that owns whatever it is asked for, so a test can choose the lanes and their delivery order. */
+	private static final class AnyOwned implements SubServerInputChannel.Lanes {
+		private final Map<ChunkHashComparer.ChunkKey, SubServerInputLane> lanes = new HashMap<>();
+
+		@Override
+		public Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, UUID ownerSession,
+				long generation) {
+			if (!OWNER.equals(ownerSession) || generation != GENERATION) return Optional.empty();
+			return Optional.of(lanes.computeIfAbsent(chunk,
+				key -> new SubServerInputLane(key, OWNER, GENERATION, (edited, update) -> { })));
+		}
+	}
+
 	private static InputPackets.Scope scope(ChunkHashComparer.ChunkKey chunk, UUID owner, long generation) {
 		return new InputPackets.Scope(chunk.dimension(), chunk.position().x(), chunk.position().z(), owner,
 			generation);
@@ -226,5 +239,43 @@ class SubServerInputChannelTest {
 		assertTrue(InputRelay.isWatermarkFrame(watermark));
 		assertFalse(InputRelay.isDeliveryFrame(watermark));
 		assertArrayEquals(new byte[]{InputRelay.WATERMARK}, new byte[]{watermark[0]});
+	}
+
+	@Test
+	void theWatermarkOfAChunkIsWhatItsCycleCarries() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
+
+		assertEquals(0L, channel.appliedFor(DIMENSION, CHUNK.position()).orElseThrow(),
+			"a lane that applied nothing reports sequence zero");
+		channel.tick(100L);
+		assertEquals(1L, channel.appliedFor(DIMENSION, CHUNK.position()).orElseThrow());
+		assertTrue(channel.appliedFor(DIMENSION, SECOND.position()).isEmpty(), "no lane, nothing applied");
+		assertTrue(channel.appliedFor(null, CHUNK.position()).isEmpty());
+		assertTrue(channel.appliedFor(DIMENSION, null).isEmpty());
+		assertTrue(channel.appliedFor(Identifier.fromNamespaceAndPath("minecraft", "the_nether"),
+			CHUNK.position()).isEmpty());
+	}
+
+	@Test
+	void theFramesComeBackOrderedByDimensionAndThenX() {
+		// Delivered in the order that is not the sorted order, so only the sort can put the frames right.
+		var channel = new SubServerInputChannel(new AnyOwned());
+		var nether = new ChunkHashComparer.ChunkKey(Identifier.fromNamespaceAndPath("minecraft", "the_nether"),
+			new ChunkPos(1, 1));
+		var lateX = new ChunkHashComparer.ChunkKey(DIMENSION, new ChunkPos(9, 1));
+		var earlyX = new ChunkHashComparer.ChunkKey(DIMENSION, new ChunkPos(3, 9));
+		channel.receive(frame(nether, 1L, CAUSE, OWNER, GENERATION));
+		channel.receive(frame(lateX, 1L, CAUSE, OWNER, GENERATION));
+		channel.receive(frame(earlyX, 1L, CAUSE, OWNER, GENERATION));
+
+		var frames = channel.tick(100L);
+
+		assertEquals(3, frames.size());
+		assertEquals(scope(earlyX, OWNER, GENERATION), InputRelay.watermark(frames.get(0)).scope(),
+			"the overworld comes before the nether, and the smaller x comes first inside a dimension");
+		assertEquals(scope(lateX, OWNER, GENERATION), InputRelay.watermark(frames.get(1)).scope());
+		assertEquals(scope(nether, OWNER, GENERATION), InputRelay.watermark(frames.get(2)).scope());
 	}
 }

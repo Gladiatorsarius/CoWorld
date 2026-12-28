@@ -42,16 +42,17 @@ public final class ResidentChunkSourceOutputStaging {
 	}
 
 	/**
-	 * Call on the actual level tail under the driver's native input and authority rules. An empty result for the
+	 * Call on the actual level tail under the driver's native input and authority rules, with the logical tick this
+	 * tail completes. An empty result for the
 	 * active attempt or an exception retires it. A stale call cannot consume or retire its replacement. Returning
 	 * an output makes it available to this caller only; the caller owns any later delivery and recovery.
 	 */
-	public Optional<Output> onTail(Attempt attempt, List<? extends Entity> entities) {
+	public Optional<Output> onTail(Attempt attempt, long logical, List<? extends Entity> entities) {
 		requireThread();
 		Stage stage = active;
 		if (stage == null || stage.attempt != attempt) return Optional.empty();
 		try {
-			return stage.run(() -> driver.onTail(attempt, entities));
+			return stage.run(() -> driver.onTail(attempt, logical, entities));
 		} finally {
 			if (stage.retired) retire(attempt);
 		}

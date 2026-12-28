@@ -74,6 +74,7 @@ common/
 │   ├── ResidentChunkSourceDriver.java # pair a resident baseline and tracked tail results within one source attempt
 │   ├── ResidentChunkSourceOutputStaging.java # return one valid resident output only after its own driver call succeeds
 │   ├── ResidentChunkSourceTrack.java  # restricted full-capture proof for one source slot
+│   ├── ScheduledTickClock.java        # moves scheduled due times between the source's clock and the child's
 │   ├── ResidentOutputCycleFacts.java  # validate one accepted output as candidate cycle facts
 │   ├── FixedChunkCycleFacts.java     # collect candidate frontiers for a fixed active chunk-only scope
 │   ├── ResidentChunkLightBoundary.java # exact published native layers before restoring the light flag

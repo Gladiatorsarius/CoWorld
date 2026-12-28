@@ -239,7 +239,7 @@ class ResidentOutputCycleFactsTest {
 		var trackConstructor = ResidentChunkSourceTrack.class.getDeclaredConstructors()[0];
 		trackConstructor.setAccessible(true);
 		var track = (ResidentChunkSourceTrack) trackConstructor.newInstance(null, null, SCOPE, null, null, null, null,
-			new byte[] {1}, PRIOR);
+			new byte[] {1}, PRIOR, PRIOR.completedTick(), 0L);
 		return constructor.newInstance(SCOPE, new ResidentChunkSourceTrack.Started(track, boundary, new byte[] {1}));
 	}
 }

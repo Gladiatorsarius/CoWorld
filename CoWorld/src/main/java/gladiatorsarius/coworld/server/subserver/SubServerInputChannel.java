@@ -128,6 +128,17 @@ public final class SubServerInputChannel {
 		return frames;
 	}
 
+	/**
+	 * The last sequence this chunk's lane applied, which is the watermark the cycle for that chunk carries. A chunk
+	 * with no lane has applied nothing, and sequence zero is what "no sequenced outside input has been applied" means.
+	 */
+	public synchronized java.util.OptionalLong appliedFor(net.minecraft.resources.Identifier dimension,
+			net.minecraft.world.level.ChunkPos chunk) {
+		if (dimension == null || chunk == null) return java.util.OptionalLong.empty();
+		var lane = open.get(new ChunkHashComparer.ChunkKey(dimension, chunk));
+		return lane == null ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(lane.appliedSequence());
+	}
+
 	/** Stop keeping this chunk's lane; the caller has already decided it no longer owns the chunk. */
 	public synchronized void forget(ChunkHashComparer.ChunkKey chunk) {
 		var lane = open.remove(Objects.requireNonNull(chunk, "chunk"));
