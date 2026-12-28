@@ -2,6 +2,9 @@ package gladiatorsarius.coworld.gametest;
 import gladiatorsarius.coworld.common.protocol.PlayerPosition;
 
 import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
+import gladiatorsarius.coworld.server.playerborder.PlayerBorderFreezes;
+import gladiatorsarius.coworld.server.playerborder.PlayerBorderMoves;
+import gladiatorsarius.coworld.server.playerborder.PlayerBorderCoordinator;
 import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
 import gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerPositionTarget;
@@ -236,6 +239,47 @@ public final class PlayerFreezeGameTest {
 		public void correct(PlayerPosition position) {
 			corrections.add(position);
 		}
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void aCrossingIntoAChildsUnitFreezesTheRealPlayer(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		var freeze = PlayerFreeze.server();
+		freeze.setEnabled(true);
+		UUID session = new UUID(0, 79);
+		var into = crossing(21L, player.getUUID(),
+			new gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer(session));
+		var back = crossing(22L, player.getUUID(),
+			gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE);
+		var decided = new java.util.concurrent.atomic.AtomicReference<>(into);
+		var freezes = new PlayerBorderFreezes(freeze, playerId -> decided.get());
+
+		var entered = freezes.accept(moved(player.getUUID()));
+		boolean frozenOnEntry = freeze.frozen(player.getUUID());
+		decided.set(back);
+		var returned = freezes.accept(moved(player.getUUID()));
+
+		helper.assertTrue(entered == PlayerBorderFreezes.Outcome.FROZE, "the crossing did not freeze: " + entered);
+		helper.assertTrue(frozenOnEntry, "the real server still publishes a player a child now simulates");
+		helper.assertTrue(returned == PlayerBorderFreezes.Outcome.LIFTED, "coming home did not lift: " + returned);
+		helper.assertTrue(!freeze.frozen(player.getUUID()), "the player is still frozen after coming home");
+		helper.succeed();
+	}
+
+	private static PlayerBorderMoves.Crossing moved(UUID playerId) {
+		var unit = new gladiatorsarius.coworld.common.types.TransferUnit(
+			net.minecraft.resources.Identifier.withDefaultNamespace("overworld"),
+			java.util.Set.of(new net.minecraft.world.level.ChunkPos(1, 1)));
+		return new PlayerBorderMoves.Crossing(21L, playerId,
+			java.util.List.of(new PlayerBorderMoves.Move(unit, PlayerBorderMoves.Direction.ENTERING)));
+	}
+
+	private static PlayerBorderCoordinator.Crossing crossing(long id, UUID playerId,
+			gladiatorsarius.coworld.server.ownership.OwnershipLedger.Owner destination) {
+		var overworld = net.minecraft.resources.Identifier.withDefaultNamespace("overworld");
+		return new PlayerBorderCoordinator.Crossing(id, playerId, overworld,
+			new net.minecraft.world.level.ChunkPos(0, 0), overworld, new net.minecraft.world.level.ChunkPos(1, 1),
+			gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE, destination, 1L, 10L);
 	}
 
 	/** The player's own save, exactly as the player list takes it before writing the file. */
