@@ -1,17 +1,17 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 588 files · ~377,166 words
+- 588 files · ~377,234 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 12 file(s) not represented in the graph (top: (none) 6, .gz 3, .properties 2)
 
 ## Summary
-- 9856 nodes · 39943 edges · 450 communities (177 shown, 273 thin omitted)
+- 9856 nodes · 39944 edges · 450 communities (177 shown, 273 thin omitted)
 - Extraction: 87% EXTRACTED · 13% INFERRED · 0% AMBIGUOUS · INFERRED: 5241 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `aa5fa035`
+- Built from commit: `1bb96285`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1038,4 +1038,4 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `VanillaRepeaterComparatorRuleTest` be split into smaller, more focused modules?**
   _Cohesion score 0.14709851551956815 - nodes in this community are weakly interconnected._
 - **Why does `SyncManifest` connect `ManifestEntry` to `assertequals`, `SubServerLink`, `ClientSubServerHost`, `CachePublisher`, `CachePins`, `net.minecraft.network.protocol.common.custom.CustomPacketPayload`, `CacheCompatibilityValidatorTest`, `.revisionId`, `ServerSyncCoordinator`, `ExecutionSource`, `SyncFilePart`, `.write`, `.prepare`, `.write`, `SyncIdentity`, `ClientNetworkBridge`, `net.minecraft.network.FriendlyByteBuf`, `net.minecraft.world.level.ChunkPos`, `SyncAttempt`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
