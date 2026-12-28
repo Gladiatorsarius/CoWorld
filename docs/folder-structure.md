@@ -327,6 +327,7 @@ client/                                 # src/main
 │   ├── SubServerLifecycle.java         # documented stages, link reader, frame send, hand-back and shutdown
 │   ├── ClientSubServerHost.java        # the client's one child: start, send, commit, hand back, close
 │   ├── ClientSubServerLane.java        # starts the child for an accepted revision and installs its link
+│   ├── ClientHandBacks.java            # hands the child back once per connection, off the client thread
 │   ├── SubServerHandoverRelay.java     # carries handover messages between the real server and this client's child
 │   └── SubServerTpsMeter.java          # own completed ticks per elapsed second
 ├── deltasync/                          # delta-sync.md

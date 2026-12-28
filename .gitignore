@@ -2,3 +2,6 @@ graphify-out/*
 !graphify-out/graph.json
 !graphify-out/graph.html
 !graphify-out/GRAPH_REPORT.md
+
+# A running server writes its own logs; they are never source.
+CoWorld/logs/
