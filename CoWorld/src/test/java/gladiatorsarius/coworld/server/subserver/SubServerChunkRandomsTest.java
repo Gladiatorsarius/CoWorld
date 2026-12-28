@@ -8,6 +8,9 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SubServerChunkRandomsTest {
@@ -78,7 +81,18 @@ class SubServerChunkRandomsTest {
 		assertThrows(NullPointerException.class, () -> randoms.adopt(CHUNK, null));
 		assertThrows(NullPointerException.class, () -> randoms.capture(null));
 		assertThrows(NullPointerException.class, () -> randoms.release(null));
-		assertThrows(NullPointerException.class,
-			() -> SubServerChunkRandoms.partitionOf(null, null, null, null));
+		assertNotNull(randoms.partitions());
+	}
+
+	@Test
+	void aChunkHoldsAPartitionOnlyWhileItIsAdopted() {
+		var randoms = new SubServerChunkRandoms();
+
+		assertFalse(randoms.holds(CHUNK));
+		assertFalse(randoms.holds(null));
+		randoms.adopt(CHUNK, state(41L, 7));
+		assertTrue(randoms.holds(CHUNK));
+		randoms.release(CHUNK);
+		assertFalse(randoms.holds(CHUNK));
 	}
 }

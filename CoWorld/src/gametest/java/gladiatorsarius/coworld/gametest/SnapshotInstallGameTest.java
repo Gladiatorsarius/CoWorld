@@ -7,6 +7,7 @@ import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
 import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -49,8 +50,8 @@ public final class SnapshotInstallGameTest {
 				return;
 			}
 			var bytes = capture(level, chunk);
-			result.set(SubServerSnapshotInstall.install(level, owning(chunk), snapshot(level, chunk, bytes),
-				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of()));
+			result.set(SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)), snapshot(level, chunk, bytes),
+				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), new SubServerChunkRandoms()));
 		});
 
 		helper.runAfterDelay(4, () -> {
@@ -91,8 +92,8 @@ public final class SnapshotInstallGameTest {
 			var bytes = capture(level, chunk);
 			level.setBlockAndUpdate(slot, Blocks.ANDESITE.defaultBlockState());
 			placed.set(slot);
-			result.set(SubServerSnapshotInstall.install(level, owning(chunk), snapshot(level, chunk, bytes),
-				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of()));
+			result.set(SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)), snapshot(level, chunk, bytes),
+				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), new SubServerChunkRandoms()));
 		});
 
 		helper.runAfterDelay(4, () -> {

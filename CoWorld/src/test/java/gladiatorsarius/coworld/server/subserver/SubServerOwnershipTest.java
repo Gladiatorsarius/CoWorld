@@ -148,4 +148,23 @@ class SubServerOwnershipTest {
 		assertFalse(ownership.stopped(3, null));
 		assertTrue(ownership.pendingAttempts().isEmpty());
 	}
+
+	@Test
+	void anOwnedChunkIsFoundInsideItsWholeUnit() {
+		ownership.session(CHILD.sessionId());
+		ownership.stopped(3, UNIT);
+		ownership.committed(3, CHILD, 5);
+
+		assertEquals(5, ownership.generationOf(WORLD, EAST).orElseThrow());
+		assertTrue(ownership.generationOf(WORLD, new ChunkPos(2, 1)).isEmpty());
+		assertTrue(ownership.generationOf(null, EAST).isEmpty());
+		assertTrue(ownership.generationOf(WORLD, null).isEmpty());
+	}
+
+	@Test
+	void aSessionIsAcceptedOnceAndRefusedWhenMissing() {
+		assertFalse(ownership.session(null));
+		assertTrue(ownership.session(CHILD.sessionId()));
+		assertEquals(CHILD.sessionId(), ownership.session().orElseThrow());
+	}
 }
