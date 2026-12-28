@@ -77,7 +77,15 @@ public final class ServerChunkTracking {
 		return versions.advance(chunk, completedTick) ? Outcome.CHANGED : Outcome.UNTRACKED;
 	}
 
-	/** Every tracked chunk, for the caller's tick loop. */
+	/**
+	 * Consume every tracked chunk's marks for this completed tick. This is the tick loop itself, so a per-tick caller
+	 * does not have to copy the tracked set to walk it; a chunk this is not tracking costs nothing either way.
+	 */
+	public void tickAll(long completedTick) {
+		for (var chunk : sessions.keySet()) tick(chunk, completedTick);
+	}
+
+	/** Every tracked chunk, for a caller that needs to look at the set itself. */
 	public java.util.Set<ChunkHashComparer.ChunkKey> tracked() {
 		return java.util.Set.copyOf(sessions.keySet());
 	}

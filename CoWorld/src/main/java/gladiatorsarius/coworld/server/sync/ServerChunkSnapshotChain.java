@@ -1,0 +1,192 @@
+package gladiatorsarius.coworld.server.sync;
+
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * The real server's chunk snapshot chain: the versions, marks, boundaries, ordering, tracking and stepper one
+ * session's snapshots come from, built once per server start and ticked once per server tick.
+ *
+ * <p>{@code docs/sync.md} fixes the path this joins, and every piece of it already exists; this class gives each of
+ * them its production caller instead of adding a second implementation of one:
+ * <ul>
+ * <li>{@link ServerChunkMarks} reports the block, block-entity, entity and scheduled-tick changes into the versions
+ * the snapshots name; the server entrypoint installs the instance this chain watches with, the way it installs the
+ * border trigger, because a mixin cannot hold one.</li>
+ * <li>{@link ServerChunkVersions} is anchored at the completed tick a chunk's first snapshot is taken at, and moves
+ * one version for every tick in which a mark reports a change.</li>
+ * <li>{@link ServerChunkBoundaries} states the tick, version and owner generation a snapshot names.</li>
+ * <li>{@link ChunkSnapshotSender} orders a session's chunks and turns the next one into a packet.</li>
+ * <li>{@link ServerChunkTracking} watches the chunks whose snapshot is in flight, so every later change moves their
+ * version without a capture.</li>
+ * <li>{@link SessionSnapshots} keeps each session's last authoritative sample and sends at most one snapshot per
+ * session per tick.</li>
+ * </ul>
+ *
+ * <p>The order inside one tick is fixed: every tracked chunk's version moves first, then each joined session's next
+ * snapshot goes out. A change made in this tick is therefore part of the version a snapshot sent in the same tick
+ * names. A chunk nothing has anchored yet is anchored at this completed tick with version zero, because a capture and
+ * the version it starts from are one operation; without that anchor the sender would find no boundary for any chunk
+ * and nothing would ever be sent.
+ *
+ * <p>What it cannot see is stated in {@code docs/sync.md} and not hidden here: a change no mark covers keeps the
+ * chunk's version, the real server's own {@code Level.random} draws are not routed into a partition yet, and a
+ * snapshot travels as one packet until the parts path carries it.
+ *
+ * <p>Server thread only. It reads the sets, ownership and samples its caller states and sends nothing itself: the
+ * caller's {@link SessionSnapshots.Sends} is the only thing that leaves this class.
+ */
+public final class ServerChunkSnapshotChain {
+	/** Who owns a chunk, and the generation the owner holds it at. */
+	public interface Ownership {
+		Optional<UUID> ownerSessionOf(Identifier dimension, ChunkPos position);
+
+		long generationOf(ChunkHashComparer.ChunkKey chunk);
+	}
+
+	/** What one joined session asks for, and where its authoritative sample comes from. */
+	public interface Sessions {
+		/** The session's requested ownership radius, or a negative number when it has no live session. */
+		int ownershipRadius(UUID session);
+
+		/** The session's view radius: its client's view distance capped by this server's own. Never negative. */
+		int viewDistance(UUID session);
+
+		/** The authoritative sample of this session's player at this completed tick, or null when it has none. */
+		BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick);
+	}
+
+	/** No chunk is a session's: every chunk is the real server's, at generation zero. */
+	public static final Ownership NO_OWNERSHIP = new Ownership() {
+		@Override
+		public Optional<UUID> ownerSessionOf(Identifier dimension, ChunkPos position) {
+			Objects.requireNonNull(dimension, "dimension");
+			Objects.requireNonNull(position, "position");
+			return Optional.empty();
+		}
+
+		@Override
+		public long generationOf(ChunkHashComparer.ChunkKey chunk) {
+			Objects.requireNonNull(chunk, "chunk");
+			return 0L;
+		}
+	};
+
+	/**
+	 * The most chunks this tracks at once, which bounds what one server can be asked to remember. A view square of the
+	 * widest supported view distance is 65 by 65 chunks, and this holds a whole square for every session the server
+	 * may accept at once before a tracked chunk is refused.
+	 */
+	static final int MAX_TRACKED_CHUNKS = 65_536;
+
+	private static final SessionChunkSets.Sets NO_CHUNKS = new SessionChunkSets.Sets(List.of(), List.of());
+
+	private final ServerChunkBoundaries.Ticks ticks;
+	private final ServerChunkVersions versions = new ServerChunkVersions();
+	private final ServerChunkMarks marks;
+	private final ChunkSnapshotSender sender;
+	private final ServerChunkTracking tracking;
+	private final SessionSnapshots stepper;
+	private final Sessions sessions;
+	private final Set<UUID> joined = new LinkedHashSet<>();
+
+	/**
+	 * Builds the chain around the pieces it joins.
+	 *
+	 * @param ticks the server's completed tick, which is the tick a snapshot may name
+	 * @param captures the real server's capture of one chunk at one boundary
+	 * @param ownership who owns a chunk and at which generation
+	 * @param sessions what a joined session asks for and where its sample comes from
+	 * @param marks the change marks this chain watches chunks with; the caller installs that instance
+	 */
+	public ServerChunkSnapshotChain(ServerChunkBoundaries.Ticks ticks, ChunkSnapshotSender.Captures captures,
+			Ownership ownership, Sessions sessions, ServerChunkMarks marks) {
+		this.ticks = Objects.requireNonNull(ticks, "ticks");
+		Objects.requireNonNull(captures, "captures");
+		Objects.requireNonNull(ownership, "ownership");
+		this.sessions = Objects.requireNonNull(sessions, "sessions");
+		this.marks = Objects.requireNonNull(marks, "marks");
+		var boundaries = new ServerChunkBoundaries(ticks, versions, ownership::generationOf);
+		this.sender = new ChunkSnapshotSender(chunk -> boundaryOf(boundaries, chunk), captures);
+		this.tracking = new ServerChunkTracking(versions, marks, MAX_TRACKED_CHUNKS);
+		this.stepper = new SessionSnapshots(sender,
+			(session, dimension, center) -> chunkSets(session, dimension, center, ownership), this::trackSent);
+	}
+
+	/** A session that may receive chunk snapshots: the handshake accepted it for a live connection. */
+	public void join(UUID session) {
+		joined.add(Objects.requireNonNull(session, "session"));
+	}
+
+	/** Its connection ended: its sample, its plan and the chunks it tracked go with it. */
+	public void leave(UUID session) {
+		if (session == null || !joined.remove(session)) return;
+		stepper.retire(session);
+		tracking.releaseSession(session);
+	}
+
+	/**
+	 * One server tick: move every tracked chunk's version, then send at most one snapshot per joined session.
+	 *
+	 * @param sends where each snapshot goes; the caller owns the connection and its failure handling
+	 */
+	public void tick(SessionSnapshots.Sends sends) {
+		Objects.requireNonNull(sends, "sends");
+		long completedTick = ticks.completedTick();
+		tracking.tickAll(completedTick);
+		for (UUID session : joined) {
+			BackgroundSyncQueue.PlayerSample sample = sessions.sampleOf(session, completedTick);
+			if (sample != null) tickSession(session, sample, sends);
+		}
+	}
+
+	/** The server stopped: nothing is tracked or planned any more. */
+	public void stop() {
+		for (UUID session : List.copyOf(joined)) leave(session);
+	}
+
+	private void tickSession(UUID session, BackgroundSyncQueue.PlayerSample sample, SessionSnapshots.Sends sends) {
+		stepper.tick(session, sample, sends);
+	}
+
+	/**
+	 * Starts tracking a chunk the moment its snapshot goes out: the boundary it was captured at is the version every
+	 * later change advances, and every change from the next tick on is marked while the snapshot is in flight.
+	 *
+	 * <p>The stepper reports it after a successful send, so a snapshot that never went out tracks nothing.
+	 */
+	private void trackSent(UUID session, Identifier dimension, ChunkPos chunk, long completedTick) {
+		tracking.track(new ChunkHashComparer.ChunkKey(dimension, chunk), session, completedTick);
+	}
+
+	/**
+	 * The boundary a snapshot of this chunk names: the one the version bookkeeping already holds, or - for a chunk
+	 * nothing has anchored yet - this completed tick at version zero, which is the state the capture is about to be
+	 * taken from.
+	 */
+	private Optional<ChunkSnapshotSender.Boundary> boundaryOf(ServerChunkBoundaries boundaries,
+			ChunkHashComparer.ChunkKey chunk) {
+		Optional<ChunkSnapshotSender.Boundary> stated = boundaries.boundaryOf(chunk);
+		if (stated.isPresent()) return stated;
+		versions.anchor(chunk, ticks.completedTick(), 0L);
+		return boundaries.boundaryOf(chunk);
+	}
+
+	/** The two ordered classes this session's snapshots start from, at the centre the caller sampled. */
+	private SessionChunkSets.Sets chunkSets(UUID session, Identifier dimension, ChunkPos center, Ownership ownership) {
+		int ownershipRadius = sessions.ownershipRadius(session);
+		if (ownershipRadius < 0) return NO_CHUNKS;
+		return SessionChunkSets.around(dimension, center, ownershipRadius, sessions.viewDistance(session), session,
+			ownership::ownerSessionOf);
+	}
+}
