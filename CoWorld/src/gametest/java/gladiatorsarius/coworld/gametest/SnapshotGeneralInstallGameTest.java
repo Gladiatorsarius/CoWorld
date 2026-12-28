@@ -68,8 +68,8 @@ public final class SnapshotGeneralInstallGameTest {
 				Blocks.DIRT.defaultBlockState());
 			result.set(SubServerSnapshotInstall.install(level,
 				SubServerSnapshotInstall.ownership(owning(chunk)),
-				snapshot(level, chunk, source), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(),
-				new SubServerChunkRandoms()));
+				snapshot(level, chunk, source), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS,
+				entitiesOf(level, chunk), new SubServerChunkRandoms()));
 		});
 
 		helper.runAfterDelay(4, () -> {
@@ -77,8 +77,9 @@ public final class SnapshotGeneralInstallGameTest {
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the general install refused: " + install.outcome()
-				+ " fields=" + ResidentChunkGeneralInstall.differingFields(capture(helper.getLevel(), chunk),
-					snapshotBytes.get(), LIMITS));
+				+ " fields=" + ResidentChunkGeneralInstall.differingFields(
+					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
+					LIMITS));
 			var level = helper.getLevel();
 			helper.assertTrue(capture(level, chunk).length > 0, "the chunk is still capturable after the install");
 			helper.succeed();
@@ -123,8 +124,9 @@ public final class SnapshotGeneralInstallGameTest {
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the entity install refused: " + install.outcome()
-				+ " fields=" + ResidentChunkGeneralInstall.differingFields(capture(helper.getLevel(), chunk),
-					snapshotBytes.get(), LIMITS));
+				+ " fields=" + ResidentChunkGeneralInstall.differingFields(
+					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
+					LIMITS));
 			var level = helper.getLevel();
 			helper.assertTrue(level.getEntity(carried.get()) != null, "the snapshot's entity is back in the level");
 			helper.succeed();
@@ -229,6 +231,13 @@ public final class SnapshotGeneralInstallGameTest {
 		stand.setPos(chunk.getMinBlockX() + offset + 0.5, y, chunk.getMinBlockZ() + offset + 0.5);
 		level.addFreshEntity(stand);
 		return stand;
+	}
+
+	/** The entities the destination chunk holds now, which a capture and the install both compare as part of it. */
+	private static List<? extends net.minecraft.world.entity.Entity> entitiesOf(ServerLevel level,
+			ChunkPos position) {
+		return level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(
+			net.minecraft.world.entity.Entity.class), entity -> entity.chunkPosition().equals(position));
 	}
 
 	/** The install only runs on a resident chunk, so the test says so rather than failing with an opaque outcome. */

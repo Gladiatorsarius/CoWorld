@@ -135,17 +135,31 @@ public final class ResidentChunkGeneralInstall {
 			return Outcome.REFUSED_ENTITIES;
 		}
 		try {
+			// The sub-tick counter belongs to the level, not the chunk: the restore raises it to the larger of the
+			// destination's and the snapshot's, so the snapshot's own value is only the expectation when it won.
+			byte[] expected = withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits);
 			byte[] after = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), entities,
 				partitions);
-			if (Arrays.equals(after, wanted)) return Outcome.INSTALLED;
+			if (Arrays.equals(after, expected)) return Outcome.INSTALLED;
 			// The bytes differ and the caller has to drop the chunk, so say which part of the snapshot the recapture
 			// disagrees with: without it a refusal is one opaque answer.
 			CoWorldLog.info("[install] recapture differs chunk={} fields={}", position.x() + "," + position.z(),
-				differingFields(after, wanted, limits));
+				differingFields(after, expected, limits));
 			return Outcome.REFUSED_VERIFICATION;
 		} catch (RuntimeException failure) {
 			return Outcome.FAILED;
 		}
+	}
+
+	/** The snapshot's bytes with the level's sub-tick counter set to what the destination now holds. */
+	private static byte[] withSubTickCount(byte[] canonical, long subTickCount, CanonicalReader.Limits limits) {
+		var root = CanonicalReader.decodeRoot(canonical, limits);
+		var extra = root.getCompound("extra").orElseThrow();
+		if (extra.getLongOr("sub_tick_count", Long.MIN_VALUE) == subTickCount) return canonical;
+		extra.putLong("sub_tick_count", subTickCount);
+		var writer = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(root, writer);
+		return writer.end().toByteArray();
 	}
 
 	/**
@@ -195,7 +209,9 @@ public final class ResidentChunkGeneralInstall {
 			if (layer.data() == null) throw new IllegalArgumentException("snapshot light layer has no data");
 			engine.queueSectionData(layer.light(), SectionPos.of(position, layer.sectionY()), layer.data());
 		}
-		engine.runLightUpdates();
+		// The engine owns the publication: a direct runLightUpdates is refused off the light thread, so the queue is
+		// handed to the engine's own executor and the data is published on its schedule, not inside this install.
+		engine.tryScheduleUpdate();
 		// The engine is the only writer of stored light: the queue holds the snapshot's layers, and running the
 		// updates publishes them into the storage the verification recaptures. A section with queued data is swapped
 		// in rather than recomputed, so what is published is the snapshot's own light.
