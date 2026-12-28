@@ -25,6 +25,8 @@ import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.common.protocol.SnapshotParts;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncCacheStatus;
@@ -97,6 +99,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		private Future<?> readTask;
 
 		private final long limit;
+		private final SessionSnapshotParts snapshotParts = new SessionSnapshotParts();
 
 		private Session(TokenBucket bucket, long limit, int maxPart) {
 			this.bucket = bucket;
@@ -320,11 +323,56 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				session.ledger.sent(part);
 				session.lastProgress = System.nanoTime();
 			}
+			sendOneSnapshotPart(player, session);
 			if (session.outbound.size() < OUTBOUND_LOW_WATER && !session.producerDone
 				&& session.admission.phase() == SyncAdmission.Phase.SENDING) {
 				fillOutbound(session);
 			}
 		});
+	}
+
+	/**
+	 * Queue a snapshot for this player's session, to be sent in parts that each pay the session's limit.
+	 *
+	 * <p>The queue holds one snapshot per session, so a newer snapshot replaces one that has not finished. A session
+	 * whose limit cannot pay for one part refuses the snapshot outright: sending it would starve the queue forever
+	 * without ever failing, and that is a configuration error, not a slow connection.
+	 *
+	 * @return true when the snapshot was queued
+	 */
+	public boolean sendSnapshot(ServerPlayer player, SnapshotPackets.Snapshot snapshot) {
+		Session session = sessions.get(player);
+		if (session == null || session.closed || session.sessionId == null) {
+			return false;
+		}
+		boolean queued = session.snapshotParts.enqueue(session.sessionId, snapshot, session.limit);
+		if (!queued) {
+			CoWorldLog.warn("[sync] snapshot refused: the session limit cannot pay for one part");
+		}
+		return queued;
+	}
+
+	/**
+	 * Sends at most one snapshot part this tick, paying the session's limit for it first.
+	 *
+	 * <p>One part per tick is the pacing: a 16 MiB snapshot is spread over the ticks it needs instead of arriving as one
+	 * unbudgeted send. A part the bucket cannot pay for waits, and the session's progress timer still moves with every
+	 * file part, so a slow snapshot is not mistaken for a stalled session.
+	 */
+	private void sendOneSnapshotPart(ServerPlayer player, Session session) {
+		if (session.sessionId == null) {
+			return;
+		}
+		SnapshotPackets.SnapshotPart part = session.snapshotParts.next(session.sessionId);
+		if (part == null) {
+			return;
+		}
+		if (!session.bucket.tryTake(SnapshotParts.headerBytes() + part.partLength())) {
+			return;
+		}
+		session.snapshotParts.sent(session.sessionId);
+		ServerPlayNetworking.send(player, part);
+		session.lastProgress = System.nanoTime();
 	}
 
 	/**
@@ -471,6 +519,9 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			return;
 		}
 		session.closed = true;
+		if (session.sessionId != null) {
+			session.snapshotParts.drop(session.sessionId);
+		}
 		if (session.readTask != null) {
 			session.readTask.cancel(true);
 		}

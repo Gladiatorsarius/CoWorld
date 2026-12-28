@@ -143,4 +143,22 @@ class ServerChunkTrackingTest {
 		assertThrows(NullPointerException.class, () -> tracking.release(null));
 		assertThrows(NullPointerException.class, () -> tracking.releaseSession(null));
 	}
+
+	@Test
+	void aBoundaryFromBeforeAReleaseCannotMatchTheReanchoredOne() {
+		var marks = marks();
+		var versions = new ServerChunkVersions();
+		var tracking = new ServerChunkTracking(versions, marks, 8);
+		tracking.track(CHUNK, SESSION, 100L);
+		// The snapshot sent before the unload carried this boundary.
+		var inFlight = versions.boundary(CHUNK).orElseThrow();
+		tracking.release(CHUNK);
+		tracking.track(CHUNK, SESSION, 900L);
+		var reanchored = versions.boundary(CHUNK).orElseThrow();
+
+		assertEquals(0L, inFlight.version());
+		assertEquals(0L, reanchored.version());
+		assertTrue(inFlight.completedTick() != reanchored.completedTick());
+		assertFalse(inFlight.equals(reanchored));
+	}
 }
