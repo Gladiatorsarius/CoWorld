@@ -2,6 +2,8 @@ package gladiatorsarius.coworld.server.sync;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -24,6 +26,10 @@ public final class ServerCaptureBudget {
 	private long budgetedTick = -1L;
 	private boolean spent;
 	private final Deque<UUID> waiting = new ArrayDeque<>();
+	private final Map<UUID, Long> lastAsked = new HashMap<>();
+
+	/** How many ticks a waiting session may go without asking before it loses its place, so a gone session cannot block. */
+	static final long ASK_GRACE_TICKS = 2L;
 
 	/**
 	 * Ask for this tick's capture.
@@ -50,6 +56,8 @@ public final class ServerCaptureBudget {
 		if (serverTick < 0L) throw new IllegalArgumentException("negative server tick");
 		if (session == null) throw new IllegalArgumentException("session is required");
 		rollTo(serverTick);
+		lastAsked.put(session, serverTick);
+		skipSessionsThatStoppedAsking(serverTick);
 		if (spent) {
 			enqueue(session);
 			return false;
@@ -61,6 +69,34 @@ public final class ServerCaptureBudget {
 		spent = true;
 		waiting.remove(session);
 		return true;
+	}
+
+	/**
+	 * A session that was waiting and stopped asking loses its place, so a session that disconnected - or simply has
+	 * nothing left to send - cannot hold the head of the queue and block every other session.
+	 */
+	private void skipSessionsThatStoppedAsking(long serverTick) {
+		while (!waiting.isEmpty() && stoppedAsking(waiting.peekFirst(), serverTick)) {
+			waiting.pollFirst();
+		}
+	}
+
+	/** Whether this session has gone longer than the grace without asking for the budget. */
+	private boolean stoppedAsking(UUID session, long serverTick) {
+		Long asked = lastAsked.get(session);
+		return asked == null || serverTick - asked > ASK_GRACE_TICKS;
+	}
+
+	/** Whether this session is still known to the budget, either waiting or having asked recently. */
+	boolean tracked(UUID session) {
+		return lastAsked.containsKey(session);
+	}
+
+	/** Let go of a session's place: it disconnected, or it will ask for nothing more. */
+	public void release(UUID session) {
+		if (session == null) return;
+		waiting.remove(session);
+		lastAsked.remove(session);
 	}
 
 	private void enqueue(UUID session) {
@@ -89,5 +125,6 @@ public final class ServerCaptureBudget {
 		budgetedTick = -1L;
 		spent = false;
 		waiting.clear();
+		lastAsked.clear();
 	}
 }
