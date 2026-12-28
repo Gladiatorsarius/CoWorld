@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.common.config.CoWorldDefaults;import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Accept;
+import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Accept;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
@@ -28,6 +29,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
@@ -69,7 +72,8 @@ public final class HandshakeServerGameTest {
 			defaults.redstoneTakeoverMaxChunks(), defaults.handoverOfferTimeoutTicks(), defaults.disconnectGraceTicks(),
 			defaults.resendHistoryTicks(), defaults.resendHistoryBytes(), defaults.disconnectTimeoutTicks(),
 			defaults.minSubserverTps(), defaults.subserverTpsWindowTicks(), defaults.playerHandoverPredictionTicks(),
-			defaults.handoverVerificationTicks(), defaults.redstoneClaimRadiusChunks(), defaults.forwardPlayerInput());
+			defaults.handoverVerificationTicks(), defaults.redstoneClaimRadiusChunks(), defaults.forwardPlayerInput(),
+			defaults.subserverPropertyCarry());
 	}
 
 	private static CoWorldConfig config() {
@@ -348,6 +352,33 @@ public final class HandshakeServerGameTest {
 			"the accept names a session the server now holds");
 		helper.assertTrue(accept.modState() == ModStateVerdict.UNVERIFIED && !accept.modState().permitsLaunch(),
 			"no evidence is unverified, which permits no launch");
+		helper.succeed();
+	}
+
+	/**
+	 * The mod-state table the mod ships, read the way the server reads it. A test that built its own table would prove
+	 * the classifier and not the verdict a real server hands out.
+	 */
+	private static ModStateTable shippedTable() {
+		try (InputStream stream = HandshakeServerGameTest.class.getResourceAsStream("/coworld-modstate.json")) {
+			if (stream == null) throw new AssertionError("the shipped mod-state table is not on the classpath");
+			return ModStateTable.parse(new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+		} catch (IOException exception) {
+			throw new AssertionError("could not read the shipped mod-state table: " + exception.getMessage(), exception);
+		}
+	}
+
+	@GameTest
+	public void aClassifiedModsRootPermitsTheLaunch(GameTestHelper helper) {
+		ManifestEntry coworld = new ManifestEntry(1, "coworld-" + CoWorldDefaults.releaseVersion() + ".jar", 1L,
+			new byte[32]);
+		TableModStateEvidence evidence = TableModStateEvidence.of(shippedTable(), List.of(coworld));
+		Negotiation negotiation = negotiation(helper, config(), evidence);
+
+		Accept accept = accept(negotiation, hello(true, ALLOWANCE, SIMULATION_DISTANCE));
+
+		helper.assertTrue(accept.modState() == ModStateVerdict.COMPATIBLE && accept.modState().permitsLaunch(),
+			"the shipped table classifies this mod's own jar, which permits the launch");
 		helper.succeed();
 	}
 
