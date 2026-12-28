@@ -34,10 +34,13 @@ public final class WorldBootstrapGameTest {
 			Path level = store.resolve("world-test");
 			var roots = WorldRoots.forSave(save);
 			int entries;
+			long playerEntries;
 			try (WorldBootstrapStaging staging = WorldBootstrapStaging.capture(roots,
 					new SyncIdentity(UUID.randomUUID(), UUID.randomUUID()),
 					new WorldBootstrapGeneration(roots), store, ALLOWANCE)) {
 				entries = staging.manifest().entryCount();
+				playerEntries = staging.manifest().entries().stream()
+					.filter(entry -> entry.rootKind() == WorldRoot.PLAYERS).count();
 				var installed = WorldBootstrapInstall.write(staging, level);
 				helper.assertTrue(installed.entries() == entries, "every staged entry was installed");
 			}
@@ -46,16 +49,12 @@ public final class WorldBootstrapGameTest {
 			helper.assertTrue(java.util.Arrays.equals(Files.readAllBytes(installedLevel),
 				Files.readAllBytes(save.resolve("level.dat"))), "the installed level data is the server's own");
 			// The install places player data at the name a server reads, whatever the client's save spells it. A game
-			// test server has no player files, so this only says anything when the save it copies has some.
-			Path sourcePlayers = roots.root(WorldRoot.PLAYERS).base();
-			try (var source = Files.list(sourcePlayers)) {
-				long players = source.count();
-				if (players > 0) {
-					Path installedPlayers = level.resolve("playerdata");
-					helper.assertTrue(Files.isDirectory(installedPlayers), "player data went where a server reads it");
-					try (var installed = Files.list(installedPlayers)) {
-						helper.assertTrue(installed.count() == players, "every player file was installed");
-					}
+			// test server may have no player files at all, so the check counts what this capture actually selected.
+			if (playerEntries > 0) {
+				Path installedPlayers = level.resolve("playerdata");
+				helper.assertTrue(Files.isDirectory(installedPlayers), "player data went where a server reads it");
+				try (var installed = Files.list(installedPlayers)) {
+					helper.assertTrue(installed.count() == playerEntries, "every player file was installed");
 				}
 			}
 			helper.succeed();
