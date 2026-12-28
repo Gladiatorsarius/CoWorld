@@ -143,6 +143,15 @@ public final class ServerChunkSnapshotChain {
 		}
 	}
 
+	/**
+	 * The version bookkeeping every snapshot boundary and every installed owner cycle goes through. There is one such
+	 * object per server, and the caller that installs a cycle has to use this one: a second instance would let a
+	 * snapshot name a boundary the installed state has already moved past.
+	 */
+	public ServerChunkVersions versions() {
+		return versions;
+	}
+
 	/** A session that may receive chunk snapshots: the handshake accepted it for a live connection. */
 	public void join(UUID session) {
 		joined.add(Objects.requireNonNull(session, "session"));

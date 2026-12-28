@@ -107,6 +107,30 @@ public final class SessionCycles {
 	}
 
 	/**
+	 * The same install, handing the admitted cycle to the transaction so the caller installs exactly what was
+	 * validated. The candidate is only reachable from inside the install, so a caller that has to write a world cannot
+	 * ask for it separately without racing the admission.
+	 */
+	public CycleInstaller.Outcome installNext(java.util.function.Predicate<CompletedCycles.Change> payloadValid,
+											  java.util.Map<CompletedCycles.Chunk, Long> inputFloors,
+											  java.util.function.Consumer<CompletedCycles.Candidate> transaction) {
+		if (retired) {
+			return CycleInstaller.Outcome.NOTHING_READY;
+		}
+		return installer.installNext(payloadValid, inputFloors, transaction);
+	}
+
+	/** The frontier this session has installed, which is the baseline a rebuilt lane has to carry forward. */
+	public java.util.Map<CompletedCycles.History, CompletedCycles.Frontier> installed() {
+		return cycles.installed();
+	}
+
+	/** The sequence of the last cycle this session installed, which a rebuilt lane continues from. */
+	public long installedSequence() {
+		return cycles.installedSequence();
+	}
+
+	/**
 	 * Ages the session by one server tick. Returns the reclaim when the liveness timer expired, so the caller can
 	 * unbind the session and report it; empty means the session is alive, has not committed ownership, or was
 	 * already retired by an earlier tick.

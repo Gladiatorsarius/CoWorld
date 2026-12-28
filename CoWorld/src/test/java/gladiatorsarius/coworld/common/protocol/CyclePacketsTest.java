@@ -243,6 +243,118 @@ class CyclePacketsTest {
 	}
 
 	@Test
+	void theAccountedBytesAreTheEncodedLengthOfTheMessage() {
+		var frontier = new Frontier(3, 121, Map.of(WEST, new Boundary(6, 2), EAST, new Boundary(1, 0)), Set.of(GROUP));
+		var records = new LinkedHashMap<Target, Change>();
+		records.put(WEST, new Change(WEST, 3, 121, 5, new byte[] {1, 2, 3}));
+		records.put(new Group(OVERWORLD, GROUP), Change.group(new Group(OVERWORLD, GROUP), 3, 121, new byte[] {4}));
+		var cycle = new Cycle(5, Map.of(new History(OVERWORLD, HISTORY), frontier), records);
+
+		assertEquals(encode(cycle).readableBytes(), CyclePackets.accountedBytes(cycle),
+			"the receiver accounts the message it decoded, so the count has to be the encoder's own length");
+	}
+
+	@Test
+	void theSizeHelpersMatchTheRealEncodersAtEveryBoundary() {
+		int[] ints = {0, 1, 127, 128, 16_383, 16_384, 2_097_151, 2_097_152, 268_435_455, 268_435_456,
+			Integer.MAX_VALUE, -1, Integer.MIN_VALUE};
+		for (int value : ints) {
+			FriendlyByteBuf buf = Wire.buffer();
+			buf.writeVarInt(value);
+			assertEquals(buf.readableBytes(), CyclePackets.varInt(value), "varint " + value);
+		}
+		long[] longs = {0L, 1L, 127L, 128L, 16_383L, 16_384L, 2_097_151L, 2_097_152L, 268_435_455L,
+			268_435_456L, 34_359_738_367L, 34_359_738_368L, Long.MAX_VALUE, -1L, Long.MIN_VALUE};
+		for (long value : longs) {
+			FriendlyByteBuf buf = Wire.buffer();
+			buf.writeVarLong(value);
+			assertEquals(buf.readableBytes(), CyclePackets.varLong(value), "varlong " + value);
+		}
+		String[] strings = {"", "a", "\u00f6", "\u20ac", "\ud83d\ude00", "minecraft:overworld",
+			"\u007f".repeat(127), "\u007f".repeat(128)};
+		for (String value : strings) {
+			FriendlyByteBuf buf = Wire.buffer();
+			buf.writeUtf(value, 1024);
+			assertEquals(buf.readableBytes(), CyclePackets.utf(value), "utf " + value.length());
+		}
+	}
+
+	@Test
+	void theAccountedBytesCountUtf8BytesRatherThanCharacters() {
+		var cycle = new Cycle(1, Map.of(new History("minecraft:w\u00f6rld", HISTORY),
+			new Frontier(0, 1, Map.of(WEST, new Boundary(1, 0)), Set.of())), Map.of());
+
+		assertEquals(encode(cycle).readableBytes(), CyclePackets.accountedBytes(cycle));
+	}
+
+	@Test
+	void theAccountedBytesFollowEveryVarIntSizeClass() {
+		long[] sequences = {1, 127, 128, 16_383, 16_384, 2_097_151, 2_097_152, 268_435_455, 268_435_456,
+			Long.MAX_VALUE};
+		for (long sequence : sequences) {
+			var cycle = new Cycle(sequence, Map.of(new History(OVERWORLD, HISTORY),
+				new Frontier(0, 1, Map.of(WEST, new Boundary(1, 0)), Set.of())), Map.of());
+			assertEquals(encode(cycle).readableBytes(), CyclePackets.accountedBytes(cycle),
+				"sequence " + sequence + " must count its own varint length");
+		}
+	}
+
+	@Test
+	void theAccountedBytesCountEachStringSizeClass() {
+		for (String dimension : new String[] {"minecraft:overworld", "minecraft:w\u00f6rld",
+			"minecraft:\u20ac\u20ac", "minecraft:\ud83d\ude00"}) {
+			var cycle = new Cycle(1, Map.of(new History(dimension, HISTORY),
+				new Frontier(0, 1, Map.of(new Chunk(dimension, 0, 0), new Boundary(1, 0)), Set.of())), Map.of());
+			assertEquals(encode(cycle).readableBytes(), CyclePackets.accountedBytes(cycle),
+				"a string of " + dimension.length() + " characters must count its UTF-8 bytes");
+		}
+	}
+
+	@Test
+	void theAccountedBytesCountZeroCountsAsOneByteEach() {
+		var cycle = new Cycle(1, Map.of(), Map.of());
+
+		assertEquals(encode(cycle).readableBytes(), CyclePackets.accountedBytes(cycle),
+			"a zero history and record count is still a varint on the wire");
+	}
+
+	@Test
+	void theAccountedBytesCountARecordWhoseLengthNeedsFourVarintBytes() {
+		var chunk = new Chunk(OVERWORLD, 0, 0);
+		var payload = new byte[2_100_000];
+		var cycle = new Cycle(1, Map.of(new History(OVERWORLD, HISTORY),
+			new Frontier(0, 1, Map.of(chunk, new Boundary(1, 0)), Set.of())),
+			Map.of(chunk, new Change(chunk, 0, 1, 0, payload)));
+
+		assertEquals(encode(cycle).readableBytes(), CyclePackets.accountedBytes(cycle),
+			"a record length above two megabytes counts as a four-byte varint");
+	}
+
+	@Test
+	void theAccountedBytesCountEachUtf8LengthBoundary() {
+		for (String dimension : new String[] {"minecraft:\u007f", "minecraft:\u0080", "minecraft:\u07ff",
+			"minecraft:\u0800", "minecraft:\ud83d\ude00x", "minecraft:x\ud83d\ude00"}) {
+			var cycle = new Cycle(1, Map.of(new History(dimension, HISTORY),
+				new Frontier(0, 1, Map.of(new Chunk(dimension, 0, 0), new Boundary(1, 0)), Set.of())), Map.of());
+			assertEquals(encode(cycle).readableBytes(), CyclePackets.accountedBytes(cycle),
+				"a character at a UTF-8 length boundary must count its own width");
+		}
+	}
+
+	@Test
+	void theAccountedBytesCountLargeFrontiers() {
+		var chunks = new LinkedHashMap<Chunk, Boundary>();
+		for (int x = 0; x < 200; x++) {
+			chunks.put(new Chunk(OVERWORLD, x, 0), new Boundary(x, x));
+		}
+		var cycle = new Cycle(1, Map.of(new History(OVERWORLD, HISTORY), new Frontier(3, 5, chunks, Set.of())),
+			Map.of());
+
+		assertEquals(encode(cycle).readableBytes(), CyclePackets.accountedBytes(cycle),
+			"a count above one byte of varint must still be counted exactly");
+	}
+
+	@Test
 	void rejectsARepeatedRecordTarget() {
 		FriendlyByteBuf buf = recordCycle(WEST);
 		record(buf, WEST);
