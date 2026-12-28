@@ -18,32 +18,32 @@ import java.util.UUID;
  * destination position and relevant dimension. Authority changes at the next tick boundary only after that state is
  * installed." And for a crossing: "The current owner finishes tick N, including the movement that places the player in
  * the destination chunk. It remains the sole player authority for that complete tick. The destination begins with N+1
- * after applying the final authoritative player state through N." So one message is one player, one completed tick,
- * one position and the state that goes with it, and it names the destination and the generation it was transferred to
- * so an install can be matched to the ticket that produced it.
+ * after applying the final authoritative player state through N."
  *
- * <p>What it carries is what the doc lists as the player's current state: "position, rotation, velocity, health,
- * inventory, and effects". The inventory is not in this format yet, deliberately: an item stack is its item and its
- * component data, and a format that carries a partial stack could duplicate or lose items. It goes in as its own
- * bounded field once the component encoding is decided, and until then this message cannot be installed anywhere - it
- * is a format and its tests, not a path that moves a player.
+ * <p>What "complete" means is fixed by the doc too: "The complete player state a transfer carries is the player's own
+ * saved data, which is what vanilla writes for that player and so covers inventory, experience, food and saturation,
+ * the selected slot, the ender chest and everything else it saves, plus what that data omits and a transfer needs: at
+ * least the cursor stack and the velocity." So this message carries that saved data whole, as the bytes vanilla's own
+ * save writes, and the cursor stack beside it because vanilla does not save the stack a player carries on the cursor.
+ * Position, rotation, velocity, health, experience, food and the inventory are inside the saved data; the header only
+ * adds what a receiver needs before it parses any of it - who, which session, which tick, which dimension and which
+ * owner generation, so an install can be matched to the ticket that produced it.
+ *
+ * <p>"A transfer is whole or it is refused." Nothing here sends part of a player: the saved data is one value, the
+ * cursor stack is one value, and a caller that cannot encode either has nothing to send. Both are bounded, so a
+ * message cannot grow past what one payload carries.
+ *
+ * <p>This is a format and its tests. Nothing registers or sends it, and no path in the mod can install it or move a
+ * player with it.
  */
 public final class PlayerStatePackets {
-	/** The most effects one transfer may carry; a player has at most a few dozen. */
-	public static final int MAX_EFFECTS = 64;
 	public static final int MAX_IDENTIFIER_CHARS = 256;
-	/** The most a position or velocity component may be: far outside any world, inside a double's own range. */
-	private static final double MAX_COORDINATE = 3.0e7;
+	/** The most a player's saved data may be. A full inventory and ender chest are far smaller than this. */
+	public static final int MAX_SAVED_DATA_BYTES = 1024 * 1024;
+	/** The most the cursor stack's encoded form may be: one stack with its components. */
+	public static final int MAX_CURSOR_BYTES = 256 * 1024;
 
 	private PlayerStatePackets() {
-	}
-
-	/** One active effect: what it is, how strong, and how long it has left in ticks. */
-	public record Effect(Identifier id, int amplifier, int durationTicks) {
-		public Effect {
-			Objects.requireNonNull(id, "effect id");
-			if (amplifier < 0 || durationTicks < 0) throw new IllegalArgumentException("negative effect state");
-		}
 	}
 
 	/**
@@ -52,12 +52,14 @@ public final class PlayerStatePackets {
 	 * @param playerId the player this state belongs to
 	 * @param sessionId the destination session the state is sent to, so a receiver can only install its own
 	 * @param completedTick the last tick this state includes; the destination's first tick is the next one
+	 * @param dimension the dimension the player is in at that boundary
 	 * @param destinationGeneration the owner generation the state is transferred to, which is the ticket's own
 	 * @param teleport whether a teleport rather than a continuous crossing produced this state
+	 * @param savedData the player's own saved data as vanilla's save writes it, whole
+	 * @param cursorStack the stack on the player's cursor, which that saved data does not contain
 	 */
-	public record Transfer(UUID playerId, UUID sessionId, long completedTick, Identifier dimension, double x, double y,
-						   double z, float yaw, float pitch, double velocityX, double velocityY, double velocityZ,
-						   float health, List<Effect> effects, long destinationGeneration, boolean teleport)
+	public record Transfer(UUID playerId, UUID sessionId, long completedTick, Identifier dimension,
+						   long destinationGeneration, boolean teleport, byte[] savedData, byte[] cursorStack)
 		implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "player_state_transfer");
 		public static final Type<Transfer> TYPE = new Type<>(ID);
@@ -71,22 +73,24 @@ public final class PlayerStatePackets {
 			if (completedTick < 0 || destinationGeneration < 0) {
 				throw new IllegalArgumentException("negative player state tick or generation");
 			}
-			checkCoordinate(x);
-			checkCoordinate(y);
-			checkCoordinate(z);
-			checkCoordinate(velocityX);
-			checkCoordinate(velocityY);
-			checkCoordinate(velocityZ);
-			if (!Float.isFinite(yaw) || !Float.isFinite(pitch)) {
-				throw new IllegalArgumentException("player state rotation is not finite");
+			if (savedData == null || savedData.length == 0 || savedData.length > MAX_SAVED_DATA_BYTES) {
+				throw new IllegalArgumentException("invalid player saved data size");
 			}
-			if (!Float.isFinite(health) || health < 0) {
-				throw new IllegalArgumentException("player state health is not a valid amount");
+			if (cursorStack == null || cursorStack.length > MAX_CURSOR_BYTES) {
+				throw new IllegalArgumentException("invalid cursor stack size");
 			}
-			if (effects == null || effects.size() > MAX_EFFECTS) {
-				throw new IllegalArgumentException("invalid player state effect count");
-			}
-			effects = List.copyOf(effects);
+			savedData = savedData.clone();
+			cursorStack = cursorStack.clone();
+		}
+
+		@Override
+		public byte[] savedData() {
+			return savedData.clone();
+		}
+
+		@Override
+		public byte[] cursorStack() {
+			return cursorStack.clone();
 		}
 
 		@Override
@@ -99,23 +103,12 @@ public final class PlayerStatePackets {
 			buf.writeUUID(value.sessionId);
 			buf.writeVarLong(value.completedTick);
 			buf.writeUtf(value.dimension.toString(), MAX_IDENTIFIER_CHARS);
-			buf.writeDouble(value.x);
-			buf.writeDouble(value.y);
-			buf.writeDouble(value.z);
-			buf.writeFloat(value.yaw);
-			buf.writeFloat(value.pitch);
-			buf.writeDouble(value.velocityX);
-			buf.writeDouble(value.velocityY);
-			buf.writeDouble(value.velocityZ);
-			buf.writeFloat(value.health);
-			buf.writeVarInt(value.effects.size());
-			for (Effect effect : value.effects) {
-				buf.writeUtf(effect.id().toString(), MAX_IDENTIFIER_CHARS);
-				buf.writeVarInt(effect.amplifier());
-				buf.writeVarInt(effect.durationTicks());
-			}
 			buf.writeVarLong(value.destinationGeneration);
 			buf.writeBoolean(value.teleport);
+			buf.writeVarInt(value.savedData.length);
+			buf.writeBytes(value.savedData);
+			buf.writeVarInt(value.cursorStack.length);
+			buf.writeBytes(value.cursorStack);
 		}
 
 		private static Transfer decode(FriendlyByteBuf buf) {
@@ -123,28 +116,25 @@ public final class PlayerStatePackets {
 			UUID session = buf.readUUID();
 			long completedTick = buf.readVarLong();
 			Identifier dimension = identifier(buf.readUtf(MAX_IDENTIFIER_CHARS));
-			double x = buf.readDouble();
-			double y = buf.readDouble();
-			double z = buf.readDouble();
-			float yaw = buf.readFloat();
-			float pitch = buf.readFloat();
-			double velocityX = buf.readDouble();
-			double velocityY = buf.readDouble();
-			double velocityZ = buf.readDouble();
-			float health = buf.readFloat();
-			int count = buf.readVarInt();
-			if (count < 0 || count > MAX_EFFECTS) throw new IllegalArgumentException("invalid effect count");
-			var effects = new ArrayList<Effect>(count);
-			for (int index = 0; index < count; index++) {
-				effects.add(new Effect(identifier(buf.readUtf(MAX_IDENTIFIER_CHARS)), buf.readVarInt(),
-					buf.readVarInt()));
-			}
 			long generation = buf.readVarLong();
 			boolean teleport = buf.readBoolean();
+			byte[] savedData = bytes(buf, MAX_SAVED_DATA_BYTES, 1);
+			byte[] cursorStack = bytes(buf, MAX_CURSOR_BYTES, 0);
 			if (buf.isReadable()) throw new IllegalArgumentException("trailing player state bytes");
-			return new Transfer(player, session, completedTick, dimension, x, y, z, yaw, pitch, velocityX,
-				velocityY, velocityZ, health, effects, generation, teleport);
+			return new Transfer(player, session, completedTick, dimension, generation, teleport, savedData,
+				cursorStack);
 		}
+	}
+
+	/** A length-prefixed byte field, refused when the length it declares cannot be in this message. */
+	private static byte[] bytes(FriendlyByteBuf buf, int max, int min) {
+		int length = buf.readVarInt();
+		if (length < min || length > max || length > buf.readableBytes()) {
+			throw new IllegalArgumentException("invalid player state field size");
+		}
+		byte[] value = new byte[length];
+		buf.readBytes(value);
+		return value;
 	}
 
 	private static Identifier identifier(String value) {
@@ -153,9 +143,4 @@ public final class PlayerStatePackets {
 		return parsed;
 	}
 
-	private static void checkCoordinate(double value) {
-		if (!Double.isFinite(value) || Math.abs(value) > MAX_COORDINATE) {
-			throw new IllegalArgumentException("player state coordinate outside any world");
-		}
-	}
 }
