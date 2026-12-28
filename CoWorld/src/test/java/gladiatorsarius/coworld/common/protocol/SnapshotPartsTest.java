@@ -195,6 +195,7 @@ class SnapshotPartsTest {
 	@Test
 	void aPartCountFollowsItsBoundaries() {
 		assertEquals(1, SnapshotParts.partCount(1, 1024));
+		assertEquals(100, SnapshotParts.partCount(100, 1));
 		assertEquals(1, SnapshotParts.partCount(SnapshotPackets.MAX_PART_BYTES, SnapshotPackets.MAX_PART_BYTES));
 		assertEquals(2, SnapshotParts.partCount(SnapshotPackets.MAX_PART_BYTES + 1, SnapshotPackets.MAX_PART_BYTES));
 		assertEquals(SnapshotPackets.SNAPSHOT_LIMIT / SnapshotPackets.MAX_PART_BYTES,
@@ -280,6 +281,35 @@ class SnapshotPartsTest {
 
 		assertEquals(SnapshotParts.Outcome.REFUSED, assembler.accept(firstPartOf(new UUID(0L, 200L))).outcome());
 		assertEquals(SnapshotParts.Assembler.MAX_ASSEMBLIES, assembler.assemblyCount());
+	}
+
+	@Test
+	void aSnapshotOfExactlyTheBoundAssembles() {
+		var original = snapshot(SnapshotPackets.SNAPSHOT_LIMIT);
+		var parts = SnapshotParts.split(original, SNAPSHOT_ID, SnapshotPackets.MAX_PART_BYTES);
+		var assembler = assembler(new long[]{0L});
+
+		SnapshotParts.Result last = null;
+		for (var part : parts) last = assembler.accept(part);
+
+		assertEquals(SnapshotPackets.SNAPSHOT_LIMIT / SnapshotPackets.MAX_PART_BYTES, parts.size());
+		assertEquals(SnapshotParts.Outcome.COMPLETE, last.outcome());
+		assertEquals(SnapshotPackets.SNAPSHOT_LIMIT, last.snapshot().canonical().length);
+	}
+
+	@Test
+	void aPartThatWouldTakeTheAssemblyPastTheBoundIsRefused() {
+		// A count of MAX_PARTS is allowed, and the parts add up past the snapshot bound, so the last is refused.
+		int total = SnapshotPackets.MAX_PARTS;
+		var assembler = assembler(new long[]{0L});
+		SnapshotParts.Result last = null;
+		for (int index = 0; index < total; index++) {
+			last = assembler.accept(new SnapshotPackets.SnapshotPart(SESSION, SNAPSHOT_ID, index, total, DIMENSION,
+				4, -3, 1200L, 5L, 2L, new byte[SnapshotPackets.MAX_PART_BYTES]));
+		}
+
+		assertEquals(SnapshotParts.Outcome.REFUSED, last.outcome());
+		assertEquals(1, assembler.assemblyCount());
 	}
 
 	@Test

@@ -137,11 +137,8 @@ public final class SnapshotParts {
 				if (assemblies.size() >= MAX_ASSEMBLIES) {
 					return Result.refused("too many assemblies in flight");
 				}
-				int count = part.total();
-				// Checked before anything is allocated: the declared count times the largest part must fit the bound.
-				if ((long) count * SnapshotPackets.MAX_PART_BYTES > SnapshotPackets.SNAPSHOT_LIMIT + SnapshotPackets.MAX_PART_BYTES) {
-					return Result.refused("part count exceeds the snapshot bound");
-				}
+				// The declared count needs no separate check: a part refuses a count above MAX_PARTS, so the array
+				// allocated here is bounded by that same cap.
 				existing = new Assembly(part, now);
 				assemblies.put(part.sessionId(), existing);
 			}
