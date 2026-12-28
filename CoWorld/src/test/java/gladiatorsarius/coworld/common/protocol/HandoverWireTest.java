@@ -335,6 +335,9 @@ class HandoverWireTest {
 		buffer.writeLong(1L);
 		utf(buffer, OVERWORLD.toString());
 		buffer.writeInt(count);
+		// A unit's group count follows its chunks, so the crafted buffer carries one: the refusal under test is the
+		// chunk count, not a truncated frame.
+		buffer.writeInt(0);
 		return buffer;
 	}
 

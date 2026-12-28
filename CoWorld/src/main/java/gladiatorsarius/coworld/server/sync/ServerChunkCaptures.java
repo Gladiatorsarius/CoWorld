@@ -10,6 +10,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -54,8 +56,15 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 
 	@Override
 	public Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, ChunkSnapshotSender.Boundary boundary) {
+		return capture(chunk, boundary, Set.of());
+	}
+
+	@Override
+	public Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, ChunkSnapshotSender.Boundary boundary,
+			Set<UUID> carriedMembers) {
 		Objects.requireNonNull(chunk, "chunk");
 		Objects.requireNonNull(boundary, "boundary");
+		Objects.requireNonNull(carriedMembers, "carriedMembers");
 		ServerLevel level = levels.level(chunk.dimension());
 		if (level == null) return Optional.empty();
 		if (level.isHandlingTick()) return Optional.empty();
@@ -63,6 +72,19 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 		if (loaded == null) return Optional.empty();
 		randoms.adopt(chunk);
 		return Optional.of(ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
-			entities.entities(level, chunk.position()), randoms.partitions(chunk.dimension())));
+			without(entities.entities(level, chunk.position()), carriedMembers), randoms.partitions(chunk.dimension())));
+	}
+
+	/**
+	 * The chunk's entities without the members an entity group carries in its own payload. A member whose position
+	 * lies in this chunk is still the group's, and the group is installed whole at the destination.
+	 */
+	static List<? extends Entity> without(List<? extends Entity> entities, Set<UUID> carriedMembers) {
+		if (carriedMembers.isEmpty()) return entities;
+		var kept = new java.util.ArrayList<Entity>(entities.size());
+		for (Entity entity : entities) {
+			if (!carriedMembers.contains(entity.getUUID())) kept.add(entity);
+		}
+		return kept;
 	}
 }
