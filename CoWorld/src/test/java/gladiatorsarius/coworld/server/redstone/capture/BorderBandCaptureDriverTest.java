@@ -89,6 +89,46 @@ class BorderBandCaptureDriverTest {
     }
 
     @Test
+    void drainsTheBorderNearestAPlayerFirst() {
+        var far = new Boundary(new Chunk(40, 40), new Chunk(41, 40));
+        var near = new Boundary(new Chunk(0, 0), new Chunk(1, 0));
+        var entries = List.of(far, near);
+
+        assertEquals(near, BorderBandCaptureDriver.nearest(entries, boundary -> boundary,
+            List.of(new net.minecraft.world.level.ChunkPos(0, 0))),
+            "the borders around a player are the ones a claim can use, so they are captured first");
+    }
+
+    @Test
+    void selectsTheWholeBatchInOnePassNearestFirst() {
+        var far = new Boundary(new Chunk(40, 40), new Chunk(41, 40));
+        var middle = new Boundary(new Chunk(5, 0), new Chunk(6, 0));
+        var near = new Boundary(new Chunk(0, 0), new Chunk(1, 0));
+
+        assertEquals(List.of(near, middle), BorderBandCaptureDriver.nearestBatch(List.of(far, middle, near),
+                boundary -> boundary, List.of(new net.minecraft.world.level.ChunkPos(0, 0)), 2),
+            "the batch is the nearest entries, nearest first, chosen in one scan");
+    }
+
+    @Test
+    void keepsInsertionOrderWhenNoPlayerIsConnected() {
+        var first = new Boundary(new Chunk(40, 40), new Chunk(41, 40));
+        var second = new Boundary(new Chunk(0, 0), new Chunk(1, 0));
+
+        assertEquals(first, BorderBandCaptureDriver.nearest(List.of(first, second), boundary -> boundary, List.of()),
+            "with nobody to measure from, the queue drains as it always did");
+    }
+
+    @Test
+    void breaksATieByInsertionOrder() {
+        var first = new Boundary(new Chunk(0, 0), new Chunk(1, 0));
+        var second = new Boundary(new Chunk(0, -1), new Chunk(1, -1));
+
+        assertEquals(first, BorderBandCaptureDriver.nearest(List.of(first, second), boundary -> boundary,
+            List.of(new net.minecraft.world.level.ChunkPos(0, 0))), "equal distance is not a reordering");
+    }
+
+    @Test
     void refusesABandThatIsNotTheLevels() {
         assertTrue(BorderBandCaptureDriver.bandMatchesLevel(-64, 384, -64, 384));
         assertFalse(BorderBandCaptureDriver.bandMatchesLevel(192, 16, -64, 384),
