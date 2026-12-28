@@ -74,6 +74,19 @@ public final class ServerInputLanes {
 	}
 
 	/**
+	 * The sequence this session's route for the target acknowledged, or zero when nothing was ever sequenced for it.
+	 * This is the floor a commit carries: it is what the owner said it applied, which is the only evidence the real
+	 * server has of it.
+	 */
+	public long acknowledgedFloor(UUID session, ChunkHashComparer.ChunkKey chunk) {
+		var routing = routes.get(Objects.requireNonNull(session, "session"));
+		if (routing == null) return 0L;
+		var route = routing.route(Objects.requireNonNull(chunk, "chunk"));
+		if (route.isEmpty() || !route.get().ownerSession().equals(session)) return 0L;
+		return routing.floors().get(chunk).lastAppliedSequence();
+	}
+
+	/**
 	 * Take one acknowledgement from an owner. The watermark names its own target, session and generation, and a
 	 * session can only acknowledge its own routing.
 	 */

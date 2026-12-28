@@ -93,7 +93,8 @@ public final class ServerCycleLanes {
 		Objects.requireNonNull(commit, "commit");
 		var unit = commit.offer().unit();
 		var history = UnitHistory.of(unit);
-		var frontier = ServerCycleLane.frontierOf(commit, commit.ownership().generation());
+		var frontier = ServerCycleLane.frontierOf(commit, commit.ownership().generation(),
+			appliedInputs(commit, unit));
 		if (commit.ownership().owner() instanceof OwnershipLedger.SubServer destination) {
 			var existing = lanes.get(destination.sessionId());
 			var baseline = new HashMap<History, Frontier>();
@@ -206,4 +207,24 @@ public final class ServerCycleLanes {
 		}
 		return lane;
 	}
+	/**
+	 * The input sequence the session handing this unit over acknowledged for each member, which is the floor the
+	 * destination's baseline starts from. A hand-back from the real server has no input route, so every member
+	 * floors at zero.
+	 */
+	private Map<net.minecraft.world.level.ChunkPos, Long> appliedInputs(OwnershipLedger.Commit commit,
+			gladiatorsarius.coworld.common.types.TransferUnit unit) {
+		var lanes = this.inputs;
+		if (lanes == null || !(commit.offer().source() instanceof OwnershipLedger.SubServer source)) {
+			return Map.of();
+		}
+		var applied = new HashMap<net.minecraft.world.level.ChunkPos, Long>();
+		for (var member : unit.chunks()) {
+			applied.put(member, lanes.acknowledgedFloor(source.sessionId(),
+				new ChunkHashComparer.ChunkKey(unit.dimension(), member)));
+		}
+		return applied;
+	}
+
+
 }
