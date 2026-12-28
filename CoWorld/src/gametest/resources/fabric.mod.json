@@ -1,38 +1,40 @@
 {
-	"schemaVersion": 1,
-	"id": "coworld-gametest",
-	"version": "1.0.0",
-	"name": "CoWorld game tests",
-	"environment": "*",
-	"entrypoints": {
-		"fabric-gametest": [
-			"gladiatorsarius.coworld.gametest.ServerSettingsCarryGameTest",
-			"gladiatorsarius.coworld.gametest.BlockEntityMarksGameTest",
-			"gladiatorsarius.coworld.gametest.ClaimRoundGameTest",
-			"gladiatorsarius.coworld.gametest.ChunkScheduledTickMarksGameTest",
-			"gladiatorsarius.coworld.gametest.ChunkSnapshotCaptureGameTest",
-			"gladiatorsarius.coworld.gametest.ChunkSnapshotDeliveryGameTest",
-			"gladiatorsarius.coworld.gametest.ChunkEntityMarksGameTest",
-			"gladiatorsarius.coworld.gametest.EntityGroupStateGameTest",
-			"gladiatorsarius.coworld.gametest.ChunkTrackingCostGameTest",
-			"gladiatorsarius.coworld.gametest.SnapshotCaptureGameTest",
-			"gladiatorsarius.coworld.gametest.TickTailGameTest",
-			"gladiatorsarius.coworld.gametest.SnapshotGeneralInstallGameTest",
-			"gladiatorsarius.coworld.gametest.SnapshotInstallGameTest",
-			"gladiatorsarius.coworld.gametest.SnapshotSectionsGameTest",
-			"gladiatorsarius.coworld.gametest.LevelBlockEditGameTest",
-			"gladiatorsarius.coworld.gametest.MixinAppliedGameTest",
-			"gladiatorsarius.coworld.gametest.WorldBootstrapGameTest",
-			"gladiatorsarius.coworld.gametest.HeldChunkCaptureGameTest",
-			"gladiatorsarius.coworld.gametest.HandBackInstallGameTest"
-		],
-		"fabric-client-gametest": [
-			"gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
-		]
-	},
-	"depends": {
-		"coworld": "*",
-		"fabric-api": "*",
-		"minecraft": "~26.3"
-	}
+  "schemaVersion": 1,
+  "id": "coworld-gametest",
+  "version": "1.0.0",
+  "name": "CoWorld game tests",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": [
+      "gladiatorsarius.coworld.gametest.ServerSettingsCarryGameTest",
+      "gladiatorsarius.coworld.gametest.BlockEntityMarksGameTest",
+      "gladiatorsarius.coworld.gametest.ClaimRoundGameTest",
+      "gladiatorsarius.coworld.gametest.ChunkScheduledTickMarksGameTest",
+      "gladiatorsarius.coworld.gametest.ChunkSnapshotCaptureGameTest",
+      "gladiatorsarius.coworld.gametest.ChunkSnapshotDeliveryGameTest",
+      "gladiatorsarius.coworld.gametest.ChunkEntityMarksGameTest",
+      "gladiatorsarius.coworld.gametest.EntityGroupStateGameTest",
+      "gladiatorsarius.coworld.gametest.ChunkTrackingCostGameTest",
+      "gladiatorsarius.coworld.gametest.SnapshotCaptureGameTest",
+      "gladiatorsarius.coworld.gametest.TickTailGameTest",
+      "gladiatorsarius.coworld.gametest.SnapshotGeneralInstallGameTest",
+      "gladiatorsarius.coworld.gametest.SnapshotInstallGameTest",
+      "gladiatorsarius.coworld.gametest.SnapshotSectionsGameTest",
+      "gladiatorsarius.coworld.gametest.LevelBlockEditGameTest",
+      "gladiatorsarius.coworld.gametest.MixinAppliedGameTest",
+      "gladiatorsarius.coworld.gametest.WorldBootstrapGameTest",
+      "gladiatorsarius.coworld.gametest.HeldChunkCaptureGameTest",
+      "gladiatorsarius.coworld.gametest.HandBackInstallGameTest",
+      "gladiatorsarius.coworld.gametest.ServerSeedCaptureGameTest",
+      "gladiatorsarius.coworld.gametest.ServerConfigFileGameTest"
+    ],
+    "fabric-client-gametest": [
+      "gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
+    ]
+  },
+  "depends": {
+    "coworld": "*",
+    "fabric-api": "*",
+    "minecraft": "~26.3"
+  }
 }
