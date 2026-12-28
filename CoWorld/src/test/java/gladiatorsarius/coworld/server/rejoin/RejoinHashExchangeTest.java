@@ -28,7 +28,7 @@ class RejoinHashExchangeTest {
 		byte[] digest = digest(1);
 		declare(new Entry(CHUNK.x(), CHUNK.z(), digest));
 
-		assertEquals(Decision.REUSE, exchange.settle(SESSION, OVERWORLD, CHUNK, digest).orElseThrow());
+		assertEquals(Decision.REUSE, exchange.settle(SESSION, OVERWORLD, CHUNK, digest, true).orElseThrow());
 		assertEquals(0, exchange.pending(SESSION));
 	}
 
@@ -36,30 +36,40 @@ class RejoinHashExchangeTest {
 	void aDifferingCaptureIsReplacedAndTheSameCaptureIsStillSent() {
 		declare(new Entry(CHUNK.x(), CHUNK.z(), digest(1)));
 
-		assertEquals(Decision.REPLACEMENT, exchange.settle(SESSION, OVERWORLD, CHUNK, digest(2)).orElseThrow());
+		assertEquals(Decision.REPLACEMENT, exchange.settle(SESSION, OVERWORLD, CHUNK, digest(2), true).orElseThrow());
 	}
 
 	@Test
 	void aChunkNothingWasDeclaredForIsAnsweredNothing() {
 		declare(new Entry(CHUNK.x(), CHUNK.z(), digest(1)));
 
-		assertTrue(exchange.settle(SESSION, OVERWORLD, new ChunkPos(9, 9), digest(1)).isEmpty());
+		assertTrue(exchange.settle(SESSION, OVERWORLD, new ChunkPos(9, 9), digest(1), true).isEmpty());
+	}
+
+	@Test
+	void aChunkASubServerOwnsIsNeverReusedFromThisServersCopy() {
+		byte[] digest = digest(1);
+		declare(new Entry(CHUNK.x(), CHUNK.z(), digest));
+
+		assertEquals(Decision.REPLACEMENT,
+			exchange.settle(SESSION, OVERWORLD, CHUNK, digest, false).orElseThrow());
+		assertEquals(0, exchange.pending(SESSION));
 	}
 
 	@Test
 	void aSecondCaptureForTheSameChunkIsAnsweredNothing() {
 		byte[] digest = digest(1);
 		declare(new Entry(CHUNK.x(), CHUNK.z(), digest));
-		exchange.settle(SESSION, OVERWORLD, CHUNK, digest).orElseThrow();
+		exchange.settle(SESSION, OVERWORLD, CHUNK, digest, true).orElseThrow();
 
-		assertTrue(exchange.settle(SESSION, OVERWORLD, CHUNK, digest).isEmpty());
+		assertTrue(exchange.settle(SESSION, OVERWORLD, CHUNK, digest, true).isEmpty());
 	}
 
 	@Test
 	void anotherDimensionsChunkIsADifferentKey() {
 		declare(new Entry(CHUNK.x(), CHUNK.z(), digest(1)));
 
-		assertTrue(exchange.settle(SESSION, Identifier.withDefaultNamespace("the_nether"), CHUNK, digest(1))
+		assertTrue(exchange.settle(SESSION, Identifier.withDefaultNamespace("the_nether"), CHUNK, digest(1), true)
 			.isEmpty());
 	}
 
@@ -106,7 +116,7 @@ class RejoinHashExchangeTest {
 
 		exchange.forget(SESSION);
 
-		assertTrue(exchange.settle(SESSION, OVERWORLD, CHUNK, digest(1)).isEmpty());
+		assertTrue(exchange.settle(SESSION, OVERWORLD, CHUNK, digest(1), true).isEmpty());
 		assertEquals(0, exchange.pending(SESSION));
 	}
 
@@ -121,7 +131,7 @@ class RejoinHashExchangeTest {
 
 	private boolean throwsOnBadDigest(byte[] digest) {
 		try {
-			exchange.settle(SESSION, OVERWORLD, CHUNK, digest);
+			exchange.settle(SESSION, OVERWORLD, CHUNK, digest, true);
 			return false;
 		} catch (IllegalArgumentException expected) {
 			return true;
