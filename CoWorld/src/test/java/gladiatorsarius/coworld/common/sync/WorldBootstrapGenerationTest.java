@@ -63,6 +63,30 @@ class WorldBootstrapGenerationTest {
 		assertThrows(IOException.class, generation::completed);
 	}
 
+	/**
+	 * The fields fold with their own lengths, so two saves whose fields would concatenate to the same bytes still
+	 * report different generations. `players/a1` of two bytes and `players/a` of twelve is exactly that pair.
+	 */
+	@Test
+	void twoSavesThatWouldConcatenateTheSameWayStillDiffer() throws Exception {
+		long time = 1_700_000_000_000L;
+		Path first = Files.createDirectories(temp.resolve("first"));
+		Files.createDirectories(first.resolve("players"));
+		Files.writeString(first.resolve("level.dat"), "level", StandardCharsets.UTF_8);
+		Files.writeString(first.resolve("players/a1"), "xy", StandardCharsets.UTF_8);
+		Path second = Files.createDirectories(temp.resolve("second"));
+		Files.createDirectories(second.resolve("players"));
+		Files.writeString(second.resolve("level.dat"), "level", StandardCharsets.UTF_8);
+		Files.writeString(second.resolve("players/a"), "xyzwxyzwxyzw", StandardCharsets.UTF_8);
+		for (Path file : new Path[]{first.resolve("level.dat"), first.resolve("players/a1"),
+				second.resolve("level.dat"), second.resolve("players/a")}) {
+			Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(time));
+		}
+
+		assertNotEquals(new WorldBootstrapGeneration(WorldRoots.forSave(first)).completed(),
+			new WorldBootstrapGeneration(WorldRoots.forSave(second)).completed());
+	}
+
 	@Test
 	void refusesToWorkWithoutRoots() {
 		assertThrows(NullPointerException.class, () -> new WorldBootstrapGeneration(null));

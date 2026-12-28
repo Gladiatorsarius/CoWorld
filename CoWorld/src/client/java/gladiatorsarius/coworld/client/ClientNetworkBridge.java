@@ -128,11 +128,6 @@ public final class ClientNetworkBridge {
 	}
 
 	/**
-	 * Starts this client's child for the revision the server just accepted. The plan comes from the accepted
-	 * manifest, so the child runs exactly what this client holds; a failure here leaves the client playing
-	 * without a child rather than taking the session down.
-	 */
-	/**
 	 * The world the child runs: this client's own integrated save, copied before the process starts.
 	 *
 	 * <p>A child started without it generates a fresh world, and the docs forbid reusing that as synced data. The copy
@@ -150,7 +145,7 @@ public final class ClientNetworkBridge {
 			try (WorldBootstrapStaging staging = WorldBootstrapStaging.capture(roots,
 				new SyncIdentity(manifest.serverUuid(), manifest.worldUuid()),
 					new WorldBootstrapGeneration(roots), store, WORLD_BOOTSTRAP_ALLOWANCE)) {
-					var installed = WorldBootstrapInstall.write(staging,
+				var installed = WorldBootstrapInstall.write(staging,
 					SubServerRuntime.levelDirectory(plan.workingDirectory(), manifest.worldUuid()));
 				CoWorldLog.debug("[subserver] world bootstrap installed entries={} bytes={}", installed.entries(),
 					installed.bytes());
@@ -160,6 +155,11 @@ public final class ClientNetworkBridge {
 		}
 	}
 
+	/**
+	 * Starts this client's child for the revision the server just accepted. The plan comes from the accepted
+	 * manifest, so the child runs exactly what this client holds; a failure here leaves the client playing
+	 * without a child rather than taking the session down.
+	 */
 	private void startChild(SyncManifest manifest) {
 		try {
 			var lane = subServers;

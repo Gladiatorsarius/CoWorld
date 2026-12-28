@@ -38,12 +38,12 @@ public final class WorldBootstrapGeneration implements WorldBootstrapStaging.Sav
 	public long completed() throws IOException {
 		MessageDigest digest = ManifestBuilder.digest();
 		for (WorldRoot root : roots.roots()) {
-			digest.update(Integer.toString(root.rootKind()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
 			Path base = root.base();
 			if (!Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) {
-				digest.update((byte) 0);
+				field(digest, ("absent:" + root.rootKind()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
 				continue;
 			}
+			field(digest, ("present:" + root.rootKind()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
 			List<String> selected = root.selectedEntries();
 			if (selected.isEmpty()) {
 				walk(base, base, digest);
@@ -88,9 +88,16 @@ public final class WorldBootstrapGeneration implements WorldBootstrapStaging.Sav
 		BasicFileAttributes attributes =
 			Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
 		String relative = base.relativize(file).toString().replace('\\', '/');
-		digest.update(relative.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-		digest.update(Long.toString(attributes.size()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-		digest.update(Long.toString(attributes.lastModifiedTime().toMillis())
+		// Each field carries its own length, so no two different entries can fold to the same bytes.
+		field(digest, relative.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		field(digest, Long.toString(attributes.size()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		field(digest, Long.toString(attributes.lastModifiedTime().toMillis())
 			.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+	}
+
+	/** One length-prefixed field, so the fold is unambiguous. */
+	private static void field(MessageDigest digest, byte[] value) {
+		digest.update(java.nio.ByteBuffer.allocate(Integer.BYTES).putInt(value.length).array());
+		digest.update(value);
 	}
 }
