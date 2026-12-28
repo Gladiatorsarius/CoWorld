@@ -36,6 +36,8 @@ public class CoWorldCommon implements ModInitializer {
 		PayloadTypeRegistry.serverboundPlay().register(InputPackets.Watermark.TYPE, InputPackets.Watermark.CODEC);
 		PayloadTypeRegistry.clientboundPlay().registerLarge(SnapshotPackets.Snapshot.TYPE,
 			SnapshotPackets.Snapshot.CODEC, SnapshotPackets.SNAPSHOT_LIMIT);
+		PayloadTypeRegistry.clientboundPlay().register(SnapshotPackets.SnapshotPart.TYPE,
+			SnapshotPackets.SnapshotPart.CODEC);
 		PayloadTypeRegistry.serverboundPlay().registerLarge(CyclePackets.Cycle.TYPE,
 			CyclePackets.Cycle.CODEC, CyclePackets.CYCLE_PAYLOAD_LIMIT);
 		PayloadTypeRegistry.serverboundPlay().register(CoWorldPackets.SubServerFailed.TYPE,
