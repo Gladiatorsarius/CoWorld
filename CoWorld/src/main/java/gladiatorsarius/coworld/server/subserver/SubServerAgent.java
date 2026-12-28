@@ -15,9 +15,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.Queue;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
+import gladiatorsarius.coworld.common.handover.HashRelay;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
@@ -102,6 +105,13 @@ public final class SubServerAgent {
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	/** The random partitions those baselines carry, one per installed chunk. */
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
+	/** This child's own world, answering whether a chunk exists and what the digest of its content is. */
+	private final ChildChunkSource chunkSource = new ChildChunkSource(this::levelFor, this::entitiesOf, randoms,
+		SNAPSHOT_LIMITS);
+	/** What the client asked about its cached chunks, bounded and answered at a tail. */
+	private final ChildChunkHashes hashes = new ChildChunkHashes(chunkSource);
+	/** Questions taken on the link thread, settled on the server thread at the next tail. */
+	private final Queue<HashRelay.Request> hashQuestions = new ConcurrentLinkedQueue<>();
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
@@ -360,6 +370,10 @@ public final class SubServerAgent {
 				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
 					commit.attemptId(), commit.generation(), ownership.units().size());
 			}
+			case HashRelay.Request request -> {
+				// The level is only touched at a tail, so a question waits for the next one rather than reading here.
+				hashQuestions.add(request);
+			}
 			case HandoverPackets.Abort abort -> {
 				ownership.aborted(abort.attemptId());
 				offers.retire(abort.attemptId());
@@ -396,6 +410,7 @@ public final class SubServerAgent {
 	private void applySnapshots() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
+			answerHashQuestions(current);
 			produceCycles(current);
 			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
 			// had a tick to publish the light it queued, so the verdict is the chunk's own state, and a chunk that
@@ -409,6 +424,26 @@ public final class SubServerAgent {
 			for (var attempt : snapshots.drainAtTickTail(this::installSnapshot)) {
 				settle(attempt);
 			}
+		});
+	}
+
+	/**
+	 * Answers what the client asked about the chunks it still holds. The question was taken on the link thread and is
+	 * settled here, at the tail: nothing reads a level off the server thread, and a capture lands at the completed tick
+	 * it requires. One reply goes out per dimension, once every chunk asked for is answered or given up.
+	 */
+	private void answerHashQuestions(MinecraftServer current) {
+		long tick = current.getTickCount();
+		HashRelay.Request question;
+		while ((question = hashQuestions.poll()) != null) {
+			int held = hashes.accept(question, tick);
+			CoWorldLog.debug("[rejoin] child hash question dimension={} asked={} held={}", question.dimension(),
+				question.chunks().size(), held);
+		}
+		hashes.tick(tick, reply -> {
+			send(HandoverRelay.frame(reply));
+			CoWorldLog.debug("[rejoin] child hash answered dimension={} chunks={}", reply.dimension(),
+				reply.chunks().size());
 		});
 	}
 
@@ -632,6 +667,12 @@ public final class SubServerAgent {
 	private void halt(String reason) {
 		CoWorldLog.info("[subserver] stopping reason={}", reason);
 		MinecraftServer current = server;
+		// A chunk held for a rejoin answer is given back here: the tickets are this child's, and a stopped child must
+		// not leave them forcing chunks in a world another process is about to take over.
+		if (current != null && current.isSameThread()) {
+			hashes.clear();
+			chunkSource.clear();
+		}
 		if (current == null) {
 			Runtime.getRuntime().halt(0);
 			return;
