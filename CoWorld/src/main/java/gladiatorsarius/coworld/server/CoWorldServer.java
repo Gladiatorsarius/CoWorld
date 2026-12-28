@@ -75,6 +75,7 @@ import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
+import gladiatorsarius.coworld.server.handover.LocalDestination;
 
 import java.util.List;
 import java.util.Map;
@@ -103,6 +104,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static SessionTpsWindows tpsWindows;
 	/** The gate a hand-back snapshot has to pass before it may write a real world chunk. */
 	private static HandBackSnapshotIntake handBackIntake;
+	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
+	private static LocalDestination localDestination;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
@@ -186,12 +189,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					ownershipOf(ownership == null ? null : ownership.ledger()), snapshotSessions, snapshotMarks);
 				CoWorldLog.debug("[sync] chunk snapshot chain ready");
 			}
+			localDestination = ownership == null ? null
+				: new LocalDestination(payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server));
 			var eligibility = claimEligibility;
 			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
 					eligibility == null ? offer -> false : eligibility,
 					new HandoverPeers<ServerPlayer>(ownershipSessions,
 							id -> server.getPlayerList().getPlayer(id),
-							payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server),
+							payload -> receiveLocal(payload, server),
 							ServerPlayNetworking::send));
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
@@ -231,6 +236,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			tpsWindows = null;
 			if (handBackIntake != null) handBackIntake.clear();
 			handBackIntake = null;
+			if (localDestination != null) localDestination.clear();
+			localDestination = null;
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
@@ -494,6 +501,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={}",
 				tick, seeds, offers, complete);
 		}
+	}
+
+	/**
+	 * One handover payload the real server received as a role rather than as the coordinator. The destination's own
+	 * copies of the offer and the final marker are the local destination's to hold; everything else is the
+	 * coordinator's, exactly as a remote role's message is.
+	 */
+	private static void receiveLocal(CustomPacketPayload payload, MinecraftServer server) {
+		var destination = localDestination;
+		if (destination != null && destination.accept(payload)) return;
+		receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server);
 	}
 
 	/**
