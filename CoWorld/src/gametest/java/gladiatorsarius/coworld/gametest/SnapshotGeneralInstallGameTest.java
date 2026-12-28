@@ -1,6 +1,9 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
+import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
+import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
@@ -13,11 +16,13 @@ import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
 import java.util.List;
@@ -116,6 +121,98 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(level.getEntity(carried.get()) != null, "the snapshot's entity is back in the level");
 			helper.succeed();
 		});
+	}
+
+	/**
+	 * Every section of the general install refuses on its own, and the refusal names that section.
+	 *
+	 * <p>Each case damages exactly the one field its section reads, so the outcome says where the install stopped.
+	 * Terrain is staged before the first write, which is why a refusal there leaves the chunk as it was; every later
+	 * section has already written, so its refusal means the chunk must not be ticked. The last case leaves every
+	 * section intact and only hands the verification bytes from another chunk: the install writes the snapshot and
+	 * then refuses the result, which is the gate that keeps a half-restored chunk out of service.
+	 */
+	@GameTest
+	public void eachSectionRefusesItsOwnMalformedSnapshot(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
+		var base = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		var outcomes = new AtomicReference<String>();
+		var problem = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (outcomes.get() != null || problem.get() != null) return;
+			var level = helper.getLevel();
+			try {
+				var seen = new StringBuilder();
+				seen.append("terrain=").append(installWith(level, new ChunkPos(base.x() + 1, base.z() + 4), false,
+					root -> root.getList("blocks").orElseThrow().getCompound(0).orElseThrow().putInt("y", 400), null));
+				seen.append(" metadata=").append(installWith(level, new ChunkPos(base.x() + 2, base.z() + 4), false,
+					root -> root.getCompound("extra").orElseThrow().putLong("inhabited_time", -1L), null));
+				seen.append(" scheduled=").append(installWith(level, new ChunkPos(base.x() + 3, base.z() + 4), false,
+					root -> root.getCompound("extra").orElseThrow().putLong("sub_tick_count", -1L), null));
+				seen.append(" light=").append(installWith(level, new ChunkPos(base.x() + 4, base.z() + 4), false,
+					root -> root.getCompound("extra").orElseThrow().getList("light").orElseThrow().clear(), null));
+				seen.append(" entities=").append(installWith(level, new ChunkPos(base.x() + 5, base.z() + 4), true,
+					root -> root.getList("entities").orElseThrow().getCompound(0).orElseThrow()
+						.getCompound("data").orElseThrow().putString("id", "coworld:missing_type"), null));
+				seen.append(" verification=").append(installWith(level, new ChunkPos(base.x() + 6, base.z() + 4),
+					false, root -> { }, capture(level, base)));
+				outcomes.set(seen.toString());
+			} catch (RuntimeException failure) {
+				problem.set(failure.toString());
+			}
+		});
+
+		helper.runAfterDelay(4, () -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			var seen = outcomes.get();
+			helper.assertTrue(seen != null, "the refusals never ran");
+			for (var expected : List.of("terrain=REFUSED_TERRAIN", "metadata=REFUSED_METADATA",
+				"scheduled=REFUSED_SCHEDULED", "light=REFUSED_LIGHT", "entities=REFUSED_ENTITIES",
+				"verification=REFUSED_VERIFICATION")) {
+				helper.assertTrue(seen.contains(expected), "expected " + expected + " in: " + seen);
+			}
+			helper.succeed();
+		});
+	}
+
+	/**
+	 * One refusal against one destination chunk: capture the chunk, make it differ in more than one block, damage the
+	 * one field a section reads, then install. The partition is the chunk's own, so a refusal is never about randoms.
+	 */
+	private static ResidentChunkGeneralInstall.Outcome installWith(ServerLevel level, ChunkPos position,
+			boolean withEntity, java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
+		level.getChunk(position.x(), position.z());
+		LevelChunk chunk = level.getChunk(position.x(), position.z());
+		var partitions = partitions(position);
+		var carried = withEntity ? stand(level, position, ground(level, position, 6) + 1, 6) : null;
+		var entities = carried == null
+			? List.<net.minecraft.world.entity.Entity>of() : List.of(carried);
+		var source = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), entities, partitions);
+		var root = SnapshotAdapter.decodeRoot(source, LIMITS, level.dimension().identifier(), position);
+		if (carried != null) carried.discard();
+		level.setBlockAndUpdate(new BlockPos(position.getMinBlockX() + 3, ground(level, position, 3) + 1,
+			position.getMinBlockZ() + 3), Blocks.DIRT.defaultBlockState());
+		level.setBlockAndUpdate(new BlockPos(position.getMinBlockX() + 9, ground(level, position, 9) + 1,
+			position.getMinBlockZ() + 9), Blocks.GRAVEL.defaultBlockState());
+		damage.accept(root);
+		var unit = new TransferUnit(level.dimension().identifier(), Set.of(position));
+		var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+			level.getGameTime(), 1, GENERATION, root)));
+		return ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, root,
+			wantedOverride == null ? source : wantedOverride, batch, LIMITS, List.of(), partitions);
+	}
+
+	/** The first y above the terrain at this column, so a test block lands on the surface rather than in the void. */
+	private static int ground(ServerLevel level, ChunkPos position, int offset) {
+		return level.getHeight(Heightmap.Types.MOTION_BLOCKING,
+			position.getMinBlockX() + offset, position.getMinBlockZ() + offset);
+	}
+
+	private static RngCapture.Partitions partitions(ChunkPos position) {
+		var partitions = new RngCapture.Partitions();
+		partitions.install(position,
+			new RngCapture.PartitionState(RngCapture.capture(new LegacyRandomSource(42)).orElseThrow(), 0));
+		return partitions;
 	}
 
 	private static net.minecraft.world.entity.Entity stand(ServerLevel level, ChunkPos chunk, int y, int offset) {
