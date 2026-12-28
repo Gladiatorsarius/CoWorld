@@ -3,7 +3,7 @@ package gladiatorsarius.coworld.server.playerborder;
 import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
 import net.minecraft.nbt.CompoundTag;
 
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -33,8 +33,10 @@ import java.util.UUID;
  * <p>Server thread only, once it is wired; it holds nothing but the transfers it has already applied.
  */
 public final class PlayerStateInstall {
-	/** How many applied transfers are remembered, so a retry of any of them is refused. */
-	public static final int REMEMBERED = 64;
+	/**
+	 * Nothing is remembered per transfer: what a player has applied is one record, so a long session cannot push an
+	 * older one out and let a late retry through.
+	 */
 
 	/** What a transfer is applied to: the player's own state, read and written as one thing. */
 	public interface Target {
@@ -49,18 +51,23 @@ public final class PlayerStateInstall {
 	public enum Result {
 		/** The player now holds the transfer's state, and this transfer will not be applied again. */
 		INSTALLED,
-		/** The same transfer was already applied; nothing changed. */
-		REFUSED_ALREADY_APPLIED,
+		/**
+		 * The transfer is not newer than the one this player was last given - the same generation, an older one, or a
+		 * session they are no longer on. Nothing changed.
+		 */
+		REFUSED_STALE,
 		/** The transfer does not read, so the player was not touched. */
 		REFUSED_UNREADABLE,
 		/** Applying it failed and the player was put back to the state they had. */
 		ROLLED_BACK
 	}
 
-	private record Key(UUID sessionId, long destinationGeneration) {
+	/** The transfer a player was last given: the session it belonged to and the generation it carried. */
+	private record Applied(UUID sessionId, long destinationGeneration) {
 	}
 
-	private final Map<Key, Boolean> applied = new LinkedHashMap<>();
+	/** One record per player, so this is bounded by how many players a server has, not by how long it runs. */
+	private final Map<UUID, Applied> applied = new HashMap<>();
 
 	/**
 	 * Apply one transfer.
@@ -71,8 +78,16 @@ public final class PlayerStateInstall {
 	public Result install(PlayerStatePackets.Transfer transfer, Target target) {
 		Objects.requireNonNull(transfer, "transfer");
 		Objects.requireNonNull(target, "target");
-		Key key = new Key(transfer.sessionId(), transfer.destinationGeneration());
-		if (applied.containsKey(key)) return Result.REFUSED_ALREADY_APPLIED;
+		Applied last = applied.get(transfer.playerId());
+		if (last != null) {
+			// A transfer only moves a player forward. The same generation is a retry that would put the same inventory
+			// on them twice, an older one would put back what a later transfer already replaced, and a different
+			// session is a chain this player is no longer on: all three are refused rather than applied.
+			if (!last.sessionId().equals(transfer.sessionId())
+				|| transfer.destinationGeneration() <= last.destinationGeneration()) {
+				return Result.REFUSED_STALE;
+			}
+		}
 		PlayerStateRead.State incoming;
 		try {
 			incoming = PlayerStateRead.read(transfer);
@@ -92,27 +107,24 @@ public final class PlayerStateInstall {
 			}
 			return Result.ROLLED_BACK;
 		}
-		remember(key);
+		applied.put(transfer.playerId(), new Applied(transfer.sessionId(), transfer.destinationGeneration()));
 		return Result.INSTALLED;
 	}
 
-	/** How many transfers this instance will still refuse as already applied. */
+	/** How many players this instance holds a record for. */
 	public int remembered() {
 		return applied.size();
 	}
 
-	/** Forgets what was applied, for a session that ended: a later session's transfer is a different key anyway. */
-	public void clear() {
-		applied.clear();
+	/** A player's session ended: their next session's transfer is not held to this one's generation. */
+	public void clear(UUID playerId) {
+		Objects.requireNonNull(playerId, "playerId");
+		applied.remove(playerId);
 	}
 
-	private void remember(Key key) {
-		applied.put(key, Boolean.TRUE);
-		while (applied.size() > REMEMBERED) {
-			var eldest = applied.keySet().iterator();
-			eldest.next();
-			eldest.remove();
-		}
+	/** Every record is dropped, for a shutdown. */
+	public void clear() {
+		applied.clear();
 	}
 
 	/** The state a target reports, as the format carries it: a convenience for a target built from plain fields. */

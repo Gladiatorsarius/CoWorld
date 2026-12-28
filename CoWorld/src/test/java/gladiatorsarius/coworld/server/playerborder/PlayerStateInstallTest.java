@@ -72,9 +72,60 @@ class PlayerStateInstallTest {
 
 		var result = install.install(transfer, player);
 
-		assertEquals(PlayerStateInstall.Result.REFUSED_ALREADY_APPLIED, result);
+		assertEquals(PlayerStateInstall.Result.REFUSED_STALE, result);
 		assertEquals(1, player.writes, "the second attempt wrote nothing");
 		assertEquals(afterFirst, player.state, "the state the first attempt made is what stays");
+	}
+
+	@Test
+	void anOlderGenerationIsRefusedOutright() {
+		var player = new FakePlayer(current());
+		install.install(transfer(5L, playerState(), cursor()), player);
+		var afterNewer = player.state;
+
+		var result = install.install(transfer(4L, write(tag("older")), cursor()), player);
+
+		assertEquals(PlayerStateInstall.Result.REFUSED_STALE, result);
+		assertEquals(1, player.writes, "an older transfer never reaches the player");
+		assertEquals(afterNewer, player.state, "what the newer transfer put there stays");
+	}
+
+	@Test
+	void aTransferFromASessionThePlayerIsNoLongerOnIsRefused() {
+		var player = new FakePlayer(current());
+		install.install(transfer(SESSION, 1L, playerState(), write(cursor())), player);
+		var other = new UUID(0, 33);
+
+		var result = install.install(transfer(other, 99L, write(tag("other session")), write(cursor())), player);
+
+		assertEquals(PlayerStateInstall.Result.REFUSED_STALE, result);
+		assertEquals(1, player.writes);
+	}
+
+	@Test
+	void aNewerGenerationInTheSameSessionIsApplied() {
+		var player = new FakePlayer(current());
+		install.install(transfer(1L, playerState(), cursor()), player);
+
+		var result = install.install(transfer(2L, write(tag("second")), cursor()), player);
+
+		assertEquals(PlayerStateInstall.Result.INSTALLED, result);
+		assertEquals("second", player.state.savedData().getString("mark").orElseThrow());
+	}
+
+	@Test
+	void aRecordIsHeldPerPlayerNotPerTransfer() {
+		var player = new FakePlayer(current());
+		for (long generation = 1; generation <= 100; generation++) {
+			install.install(transfer(generation, playerState(), cursor()), player);
+		}
+
+		assertEquals(1, install.remembered(), "one player, one record, however many transfers");
+
+		install.clear(PLAYER);
+		assertEquals(PlayerStateInstall.Result.INSTALLED,
+			install.install(transfer(1L, playerState(), cursor()), player),
+			"a session that ended does not hold the next one to its generation");
 	}
 
 	@Test
@@ -110,21 +161,11 @@ class PlayerStateInstallTest {
 		var player = new FakePlayer(current());
 		var before = player.state;
 
-		var result = install.install(transfer(1L, new byte[]{1, 2, 3}, write(cursor())), player);
+		var result = install.install(transfer(1L, new byte[]{1, 2, 3}, cursor()), player);
 
 		assertEquals(PlayerStateInstall.Result.REFUSED_UNREADABLE, result);
 		assertEquals(0, player.writes, "an unreadable transfer is refused before anything is written");
 		assertEquals(before, player.state);
-	}
-
-	@Test
-	void onlyTheMostRecentTransfersAreRemembered() {
-		var player = new FakePlayer(current());
-		for (long generation = 0; generation < PlayerStateInstall.REMEMBERED + 5; generation++) {
-			install.install(transfer(generation, playerState(), cursor()), player);
-		}
-
-		assertEquals(PlayerStateInstall.REMEMBERED, install.remembered(), "the memory is bounded");
 	}
 
 	private static PlayerStateRead.State current() {
@@ -149,11 +190,12 @@ class PlayerStateInstallTest {
 	}
 
 	private static PlayerStatePackets.Transfer transfer(long generation, byte[] savedData, CompoundTag cursor) {
-		return transfer(generation, savedData, write(cursor));
+		return transfer(SESSION, generation, savedData, write(cursor));
 	}
 
-	private static PlayerStatePackets.Transfer transfer(long generation, byte[] savedData, byte[] cursorStack) {
-		return new PlayerStatePackets.Transfer(PLAYER, SESSION, 40L, OVERWORLD, 0.25, -0.5, 0.0, generation, true,
+	private static PlayerStatePackets.Transfer transfer(UUID session, long generation, byte[] savedData,
+			byte[] cursorStack) {
+		return new PlayerStatePackets.Transfer(PLAYER, session, 40L, OVERWORLD, 0.25, -0.5, 0.0, generation, true,
 			savedData, cursorStack);
 	}
 
