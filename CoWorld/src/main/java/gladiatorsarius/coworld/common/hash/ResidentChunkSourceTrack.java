@@ -53,12 +53,16 @@ public final class ResidentChunkSourceTrack {
 	private final RngCapture.Partitions partitions;
 	private final CanonicalReader.Limits limits;
 	private final BooleanSupplier current;
+	/** The child level tick the last capture read, which is the clock the native queue and the captures use. */
+	private long childTick;
+	/** Logical tick minus child tick, fixed at the baseline and unchanged while both advance one per completed tick. */
+	private final long offset;
 	private byte[] previous;
 	private ChunkCatchUp.Boundary boundary;
 
 	private ResidentChunkSourceTrack(ServerLevel level, LevelChunk target, ChunkCatchUp.Scope scope, BlockPos selected,
 			RngCapture.Partitions partitions, CanonicalReader.Limits limits, BooleanSupplier current, byte[] initial,
-			ChunkCatchUp.Boundary boundary) {
+			ChunkCatchUp.Boundary boundary, long childTick, long offset) {
 		this.level = level;
 		this.target = target;
 		this.scope = scope;
@@ -68,6 +72,8 @@ public final class ResidentChunkSourceTrack {
 		this.current = current;
 		this.previous = initial;
 		this.boundary = boundary;
+		this.childTick = childTick;
+		this.offset = offset;
 	}
 
 	/** One detached first baseline for the recipient, with the matching source track already initialized. */
@@ -111,11 +117,16 @@ public final class ResidentChunkSourceTrack {
 			|| target.isOutsideBuildHeight(slot) || onChunkEdge(slot)) {
 			throw new IllegalArgumentException("native source track requires the selected interior resident singleton");
 		}
-		byte[] bytes = capture(level, target, boundary.completedTick(), entities, partitions, current);
+		// The capture reads this level at the tick it just finished; the boundary it reports is the logical tick the
+		// snapshot stated. The difference between the two is the chunk's offset, and every later capture keeps it.
+		long captureTick = level.getGameTime();
+		long offset = Math.subtractExact(boundary.completedTick(), captureTick);
+		byte[] bytes = ScheduledTickClock.shifted(capture(level, target, captureTick, entities, partitions, current),
+			offset, limits);
 		CompoundTag root = SnapshotAdapter.decodeRoot(bytes, limits, scope.dimension(), position);
 		slotState(row(root, target, slot));
 		return new Started(new ResidentChunkSourceTrack(level, target, scope, slot, partitions, limits, current, bytes,
-			boundary), boundary, bytes);
+			boundary, captureTick, offset), boundary, bytes);
 	}
 
 	/** The boundary of the last captured completed tick; it advances with every checked tick, changed or not. */
@@ -125,7 +136,8 @@ public final class ResidentChunkSourceTrack {
 	}
 
 	/**
-	 * Captures this exact consecutive completed tick on the source's server thread. An empty result means the tick
+	 * Captures this exact consecutive completed tick on the source's server thread, reading the level at its own next
+	 * completed tick and reporting {@code logical} as the boundary. An empty result means the tick
 	 * was checked and the complete capture is identical apart from the level-global sub-tick counter, so the version
 	 * is kept and only the completed boundary advances. Otherwise the one supported slot change is returned with the previous boundary's version as its base
 	 * version; the boundary record itself is not carried. Any other difference, a missed or repeated tick, an
@@ -133,16 +145,21 @@ public final class ResidentChunkSourceTrack {
 	 * call then reports the retired track instead of the tick as unchanged. A call on another thread is refused
 	 * before any state changes, so it neither retires the track nor counts as a lost tick.
 	 */
-	public Optional<ResidentChunkDeltaInstall.Change> captureNextAtTickTail(long completed, List<? extends Entity> entities) {
+	public Optional<ResidentChunkDeltaInstall.Change> captureNextAtTickTail(long logical, List<? extends Entity> entities) {
 		requireThread(level);
 		byte[] previous = this.previous;
 		if (previous == null) throw new IllegalStateException("native source track is retired");
 		try {
 			Objects.requireNonNull(entities, "entities");
-			if (boundary.completedTick() == Long.MAX_VALUE || completed != boundary.completedTick() + 1) {
+			if (boundary.completedTick() == Long.MAX_VALUE || logical != boundary.completedTick() + 1) {
 				throw new IllegalArgumentException("native source missed the exact next completed tick");
 			}
-			byte[] bytes = capture(level, target, completed, entities, partitions, current);
+			long captureTick = level.getGameTime();
+			if (childTick == Long.MAX_VALUE || captureTick != childTick + 1) {
+				throw new IllegalArgumentException("native source missed the level's exact next completed tick");
+			}
+			byte[] bytes = ScheduledTickClock.shifted(capture(level, target, captureTick, entities, partitions, current),
+				offset, limits);
 			CompoundTag oldRoot = SnapshotAdapter.decodeRoot(previous, limits, scope.dimension(), scope.position());
 			CompoundTag newRoot = SnapshotAdapter.decodeRoot(bytes, limits, scope.dimension(), scope.position());
 			// A decode is not promised to be lossless for every native float payload, so the substitution proof
@@ -169,7 +186,8 @@ public final class ResidentChunkSourceTrack {
 			CanonicalNbt.putAll(oldRoot, unchanged);
 			if (Arrays.equals(unchanged.end().toByteArray(), bytes)) {
 				this.previous = bytes;
-				boundary = new ChunkCatchUp.Boundary(completed, boundary.version());
+				this.childTick = captureTick;
+				boundary = new ChunkCatchUp.Boundary(logical, boundary.version());
 				return Optional.empty();
 			}
 			CompoundTag oldRow = row(oldRoot, target, selected);
@@ -182,11 +200,12 @@ public final class ResidentChunkSourceTrack {
 			if (!Arrays.equals(writer.end().toByteArray(), bytes)) {
 				throw new IllegalArgumentException("native source changed outside the supported slot");
 			}
-			ChunkCatchUp.Boundary result = new ChunkCatchUp.Boundary(completed, Math.incrementExact(boundary.version()));
+			ChunkCatchUp.Boundary result = new ChunkCatchUp.Boundary(logical, Math.incrementExact(boundary.version()));
 			ChunkCatchUp.Delta metadata = new ChunkCatchUp.Delta(scope, boundary.version(), result);
 			ResidentChunkDeltaInstall.Change change = new ResidentChunkDeltaInstall.Change(metadata, selected, from, to,
 				CanonicalChunkHasher.hex(CanonicalChunkHasher.hash(bytes)));
 			this.previous = bytes;
+			this.childTick = captureTick;
 			boundary = result;
 			return Optional.of(change);
 		} catch (RuntimeException | Error failure) {

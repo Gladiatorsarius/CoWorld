@@ -197,7 +197,7 @@ class ResidentChunkSourceOutputStagingTest {
 		var constructor = ResidentChunkSourceTrack.class.getDeclaredConstructors()[0];
 		constructor.setAccessible(true);
 		var track = (ResidentChunkSourceTrack) constructor.newInstance(null, null, SCOPE, null, null, null, null,
-			new byte[] {1}, FIRST);
+			new byte[] {1}, FIRST, FIRST.completedTick(), 0L);
 		return new ResidentChunkSourceTrack.Started(track, FIRST, new byte[] {1});
 	}
 }
