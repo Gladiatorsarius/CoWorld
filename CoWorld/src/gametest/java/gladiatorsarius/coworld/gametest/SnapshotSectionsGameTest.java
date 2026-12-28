@@ -1,0 +1,203 @@
+package gladiatorsarius.coworld.gametest;
+
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
+import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
+import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.material.Fluids;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * The format-1 sections of the real server's capture, filled from live world state.
+ *
+ * <p>Unit tests exercise the same writers over synthetic chunks. These run the capture at the completed tick tail of a
+ * live level, so a section that silently stopped reading the real runtime - a renamed field, a moved queue - fails here
+ * instead of on a server. A unit test cannot reach that: the capture refuses while the level is handling a tick.
+ */
+public final class SnapshotSectionsGameTest {
+	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+
+	/** Returns null when the root is right, or the reason it is not. */
+	private interface Check {
+		String problem(CompoundTag root);
+	}
+
+	private static RngCapture.PartitionState seed(long value) {
+		var draws = new CompoundTag();
+		draws.putString("kind", RngCapture.State.LEGACY);
+		draws.putLong("seed", value);
+		draws.putByte("have_next_next_gaussian", (byte) 0);
+		draws.putDouble("next_next_gaussian", 0.0);
+		draws.putInt("position_state", 0);
+		return RngCapture.PartitionState.read(draws);
+	}
+
+	private static void captureAtTickTail(GameTestHelper helper, BlockPos target,
+			ServerChunkCaptures.Entities entities, Check check) {
+		var result = new AtomicReference<String>("not run");
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (!"not run".equals(result.get())) return;
+			try {
+				var level = helper.getLevel();
+				var chunkPos = new ChunkPos(target.getX() >> 4, target.getZ() >> 4);
+				var captures = new ServerChunkCaptures(dimension -> level, entities,
+					new ServerChunkRandoms(ignored -> seed(11L)), LIMITS);
+				byte[] bytes = captures.capture(
+					new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos),
+					new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L)).orElseThrow();
+				String problem = check.problem(CanonicalReader.decodeRoot(bytes, LIMITS));
+				result.set(problem == null ? "ok" : problem);
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+		helper.runAfterDelay(4, () -> {
+			helper.assertTrue("ok".equals(result.get()), "snapshot section: " + result.get());
+			helper.succeed();
+		});
+	}
+
+	@GameTest
+	public void blockEntitiesCarryALiveChestWithItsItems(GameTestHelper helper) {
+		var pos = helper.absolutePos(new BlockPos(2, 1, 2));
+		helper.getLevel().setBlockAndUpdate(pos, Blocks.CHEST.defaultBlockState());
+		var placed = helper.getLevel().getBlockEntity(pos);
+		if (!(placed instanceof ChestBlockEntity chest)) {
+			throw new IllegalStateException("no chest block entity at " + pos + ": " + placed);
+		}
+		chest.setItem(0, new ItemStack(Items.DIAMOND, 3));
+
+		captureAtTickTail(helper, pos, (level, chunk) -> List.of(), root -> {
+			var list = root.getList("block_entities").orElseThrow();
+			for (Tag tag : list) {
+				var entry = (CompoundTag) tag;
+				if (entry.getInt("x").orElse(Integer.MIN_VALUE) != pos.getX()
+					|| entry.getInt("y").orElse(Integer.MIN_VALUE) != pos.getY()
+					|| entry.getInt("z").orElse(Integer.MIN_VALUE) != pos.getZ()) {
+					continue;
+				}
+				var data = entry.getCompound("data").orElseThrow();
+				if (!"minecraft:chest".equals(data.getString("id").orElse(""))) {
+					return "block entity id is " + data.getString("id").orElse("<none>");
+				}
+				return data.toString().contains("minecraft:diamond")
+					? null : "the chest's captured items lost the diamond";
+			}
+			return "no block entity entry at " + pos;
+		});
+	}
+
+	@GameTest
+	public void entitiesCarryALiveEntity(GameTestHelper helper) {
+		var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+		var stand = helper.spawn(EntityTypes.ARMOR_STAND, pos);
+
+		captureAtTickTail(helper, pos, (level, chunk) -> List.of(stand), root -> {
+			var list = root.getList("entities").orElseThrow();
+			for (Tag tag : list) {
+				var entry = (CompoundTag) tag;
+				var data = entry.getCompound("data").orElseThrow();
+				if (!"minecraft:armor_stand".equals(data.getString("id").orElse(""))) continue;
+				if (!entry.contains("uuid")) return "the entity entry carries no uuid";
+				var recordedPos = data.getList("Pos").orElseThrow();
+				double x = ((DoubleTag) recordedPos.get(0)).doubleValue();
+				double z = ((DoubleTag) recordedPos.get(2)).doubleValue();
+				if (Math.abs(x - stand.getX()) > 1.0 || Math.abs(z - stand.getZ()) > 1.0) {
+					return "the captured entity is at " + x + "," + z + " but was spawned at "
+						+ stand.getX() + "," + stand.getZ();
+				}
+				return null;
+			}
+			return "the captured entities list has no armor stand";
+		});
+	}
+
+	@GameTest
+	public void scheduledBlockTicksCarryAQueuedTick(GameTestHelper helper) {
+		var pos = helper.absolutePos(new BlockPos(3, 1, 3));
+		var level = helper.getLevel();
+		level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+		level.scheduleTick(pos, Blocks.STONE, 20);
+		long due = level.getGameTime() + 20;
+
+		captureAtTickTail(helper, pos, (at, chunk) -> List.of(),
+			root -> tickProblem(root, "block_ticks", pos, due));
+	}
+
+	@GameTest
+	public void scheduledFluidTicksCarryAQueuedTick(GameTestHelper helper) {
+		var pos = helper.absolutePos(new BlockPos(4, 1, 4));
+		var level = helper.getLevel();
+		level.setBlockAndUpdate(pos, Blocks.WATER.defaultBlockState());
+		level.scheduleTick(pos, Fluids.WATER, 20);
+
+		// Water schedules its own spread tick and the queue keeps one entry per position and type, so the due
+		// tick is the level's rather than the one asked for. The entry and its target are what matter here.
+		captureAtTickTail(helper, pos, (at, chunk) -> List.of(),
+			root -> tickTargetProblem(root, "fluid_ticks", pos, "minecraft:water"));
+	}
+
+	@GameTest
+	public void formatOneCarriesNoRedstoneOrModData(GameTestHelper helper) {
+		captureAtTickTail(helper, helper.absolutePos(new BlockPos(0, 1, 0)), (level, chunk) -> List.of(), root -> {
+			if (!root.getCompound("redstone").orElseThrow().isEmpty()) return "the redstone root is not empty";
+			if (!root.getCompound("mod_data").orElseThrow().isEmpty()) return "the mod_data root is not empty";
+			return null;
+		});
+	}
+
+	private static String tickTargetProblem(CompoundTag root, String section, BlockPos pos, String target) {
+		var list = root.getList(section).orElseThrow();
+		for (Tag tag : list) {
+			var entry = (CompoundTag) tag;
+			if (entry.getInt("x").orElse(Integer.MIN_VALUE) != pos.getX()
+				|| entry.getInt("y").orElse(Integer.MIN_VALUE) != pos.getY()
+				|| entry.getInt("z").orElse(Integer.MIN_VALUE) != pos.getZ()) {
+				continue;
+			}
+			if (!target.equals(entry.getString("target").orElse(""))) {
+				return section + " recorded target " + entry.getString("target").orElse("<none>");
+			}
+			if (entry.getLong("due_tick").orElse(Long.MIN_VALUE) < 0) return section + " recorded no due tick";
+			return null;
+		}
+		return section + " has no entry at " + pos;
+	}
+
+	private static String tickProblem(CompoundTag root, String section, BlockPos pos, long due) {
+		var list = root.getList(section).orElseThrow();
+		boolean found = false;
+		long first = Long.MIN_VALUE;
+		for (Tag tag : list) {
+			var entry = (CompoundTag) tag;
+			if (entry.getInt("x").orElse(Integer.MIN_VALUE) != pos.getX()
+				|| entry.getInt("y").orElse(Integer.MIN_VALUE) != pos.getY()
+				|| entry.getInt("z").orElse(Integer.MIN_VALUE) != pos.getZ()) {
+				continue;
+			}
+			found = true;
+			long recorded = entry.getLong("due_tick").orElse(Long.MIN_VALUE);
+			if (recorded == due) return null;
+			if (first == Long.MIN_VALUE) first = recorded;
+		}
+		if (!found) return section + " has no entry at " + pos;
+		return section + " recorded due_tick " + first + " at that position, expected " + due;
+	}
+}
