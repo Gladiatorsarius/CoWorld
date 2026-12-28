@@ -444,7 +444,7 @@ public final class SubServerAgent {
 			send(HandoverRelay.frame(reply));
 			CoWorldLog.debug("[rejoin] child hash answered dimension={} chunks={}", reply.dimension(),
 				reply.chunks().size());
-		});
+		}, ChildChunkHashes.CAPTURE_BUDGET_NANOS, System::nanoTime);
 	}
 
 	/** One cycle per completed tick per level, carrying that tick's changed records or the heartbeat alone. */
