@@ -48,18 +48,25 @@ public final class PlayerStateRead {
 	 */
 	public static State read(PlayerStatePackets.Transfer transfer) {
 		Objects.requireNonNull(transfer, "transfer");
-		CompoundTag savedData = compound(transfer.savedData(), "saved data");
+		CompoundTag savedData = compound(transfer.savedData(), "saved data",
+			PlayerStatePackets.MAX_SAVED_DATA_BYTES);
 		if (savedData.isEmpty()) throw new IllegalArgumentException("empty player saved data");
-		CompoundTag cursorStack = compound(transfer.cursorStack(), "cursor stack");
+		CompoundTag cursorStack = compound(transfer.cursorStack(), "cursor stack",
+			PlayerStatePackets.MAX_CURSOR_BYTES);
 		return new State(savedData, cursorStack, transfer.velocityX(), transfer.velocityY(), transfer.velocityZ());
 	}
 
-	/** One field of the transfer, parsed as the compound it must be, within the bytes the transfer already bounds. */
-	private static CompoundTag compound(byte[] bytes, String what) {
+	/**
+	 * One field of the transfer, parsed as the compound it must be.
+	 *
+	 * <p>The quota is the field's own protocol bound rather than a multiple of what arrived: the counter charges each
+	 * tag's own overhead on top of its payload, so a real player's save - many small tags - costs noticeably more than
+	 * its length, and a quota sized to the length refuses a state the format allows. The bytes were already bounded by
+	 * the transfer, so the ceiling here is the same ceiling.
+	 */
+	private static CompoundTag compound(byte[] bytes, String what, int bound) {
 		Objects.requireNonNull(bytes, what);
-		// The counter charges each tag's own overhead on top of its payload, so a quota equal to the byte length would
-		// refuse a state that fits. The bytes are already bounded by the transfer, so this bound is the packet's.
-		var counter = NbtAccounter.create(Math.max(1024L, (long) bytes.length * 4));
+		var counter = NbtAccounter.create(Math.max(1024L, (long) bound * 4));
 		try (var input = new DataInputStream(new ByteArrayInputStream(bytes))) {
 			CompoundTag tag = NbtIo.read(input, counter);
 			if (input.available() > 0) throw new IllegalArgumentException("trailing bytes after the " + what);
