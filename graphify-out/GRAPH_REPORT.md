@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 702 files · ~472,907 words
+- 702 files · ~472,978 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `b340dcab`
+- Built from commit: `2900c7c2`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1239,7 +1239,7 @@ Nodes (7): land, environment, if, needs, outputs, runs-on, receipt
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `TransferUnit` connect `TransferUnit` to `net.minecraft.resources.Identifier`, `net.minecraft.world.level.block.state.BlockState`, `list`, `ClientNetworkBridge.java`, `.rejects`, `net.minecraft.network.FriendlyByteBuf`, `LedgerBackedArbitrationTest`, `ConsolidationReservationCompositionTest.java`, `OwnershipLedger`, `SubServerSnapshotIntakeTest`, `.shifted`, `ConsolidationHold`, `Attempt`, `ModStateVerdict`, `HandoverCoordinatorTest`, `LocalDestination`, `arraylist`, `ClaimRoundsTest`, `Offer`, `.install`, `.fixture`, `ModStateVetoEvidenceTest`, `ConsolidationCornerReservationCompositionTest`, `SubServerChunkRandoms`, `.view`, `ConsolidationScopeProjectionTest`, `AdapterManifestTest`, `SubServer`, `HandBackSnapshotIntakeTest`, `.ready`, `Position`, `ServerCycleLanesTest`, `HandBackEligibilityTest`, `HandoverRelayTest`, `VanillaPistonMoveRuleTest`, `.vetoes`, `SubServerAgent`, `SubServerOffers`, `LiveClaimFacts`, `Revision`, `net.minecraft.world.level.ChunkPos`, `HandoverWireTest`, `Classified`, `Position`, `Member`, `SnapshotEnvelopeBatch`, `SnapshotGeneralInstallGameTest`, `OwnershipReclaimer`, `SnapshotEntityGraph`, `net.minecraft.core.BlockPos`, `Summary`, `ChunkOwnershipTest`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+  _High betweenness centrality (0.019) - this node is a cross-community bridge._
 - **What connects `BOUND`, `NOT_PAIRED`, `NOT_LIVE` to the rest of the system?**
   _308 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `ResidentBorderBandCaptureTest` be split into smaller, more focused modules?**
