@@ -1,81 +1,64 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.common.hash.CanonicalReader;
-import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
-import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
-import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
-import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
+import gladiatorsarius.coworld.server.sync.ServerChunkTracking;
+import gladiatorsarius.coworld.server.sync.ServerChunkVersions;
 import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.ChunkPos;
 
-import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.UUID;
 
 /**
- * What one tracked chunk costs per tick, measured against a live chunk.
+ * What one tracked chunk costs per tick now that change detection is marks, measured against the old capture path.
  *
- * <p>The tracking path captures a chunk every tick it is tracked, which is the cost the docs accept for the proof path
- * and the number a performance claim has to be measured against. A unit test cannot reach it: the capture reads a
- * loaded chunk and refuses while the level is handling a tick.
+ * <p>The first attempt captured a tracked chunk every tick: 35.7 ms per tracked chunk per tick on #230's gametest log,
+ * about 70% of a tick. The marks path does no capture at all; it consumes per-family marks and moves a version. This
+ * measures that path on a live server thread so the patch can state a measured before and after rather than a claim.
+ * The capture itself still happens once per snapshot actually sent, which is the sender's cost and is measured there.
  */
 public final class ChunkTrackingCostGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
-	private static final int SAMPLES = 20;
-
-	private static RngCapture.PartitionState seed(long value) {
-		var draws = new CompoundTag();
-		draws.putString("kind", RngCapture.State.LEGACY);
-		draws.putLong("seed", value);
-		draws.putByte("have_next_next_gaussian", (byte) 0);
-		draws.putDouble("next_next_gaussian", 0.0);
-		draws.putInt("position_state", 0);
-		return RngCapture.PartitionState.read(draws);
-	}
+	private static final int ITERATIONS = 10_000;
 
 	@GameTest
-	public void oneTrackedChunkPerTickIsMeasured(GameTestHelper helper) {
+	public void aQuietTrackedChunkCostsNoCapture(GameTestHelper helper) {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
-		var chunkPos = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
-		var measured = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (measured.get() != null) return;
-			try {
-				var level = helper.getLevel();
-				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos);
-				var randoms = new ServerChunkRandoms(ignored -> seed(9L));
-				var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
-				// The capture refuses any tick but the level's own completed one, so the cost is measured by
-				// capturing the same chunk at the same tick repeatedly - which is exactly the work a tracked chunk
-				// costs each tick. The version advance that rides on it is unit-tested.
-				var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 0L, 0L);
-				byte[] first = captures.capture(chunk, boundary).orElseThrow();
-				long started = System.nanoTime();
-				int repeats = 0;
-				for (int sample = 0; sample < SAMPLES; sample++) {
-					if (java.util.Arrays.equals(first, captures.capture(chunk, boundary).orElseThrow())) repeats++;
-				}
-				long elapsed = System.nanoTime() - started;
-				long perCapture = elapsed / SAMPLES;
-				measured.set(perCapture + "ns average over " + SAMPLES + " captures, " + repeats
-					+ " byte-identical repeats");
-				helper.assertTrue(repeats == SAMPLES, "the same chunk at the same tick captured differently: "
-					+ measured.get());
-			} catch (RuntimeException failed) {
-				measured.set("failed: " + failed);
-			}
-		});
+		var chunk = new ChunkHashComparer.ChunkKey(helper.getLevel().dimension().identifier(),
+			new ChunkPos(position.getX() >> 4, position.getZ() >> 4));
+		var session = new UUID(0L, 4711L);
+		var marks = new ServerChunkMarks();
+		var tracking = new ServerChunkTracking(new ServerChunkVersions(), marks, 8);
+		helper.assertTrue(tracking.track(chunk, session, helper.getLevel().getGameTime()),
+			"the chunk could not be tracked");
 
-		helper.runAfterDelay(4, () -> {
-			var result = measured.get();
-			helper.assertTrue(result != null && !result.startsWith("failed"), "the measurement did not run: " + result);
-			gladiatorsarius.coworld.client.log.CoWorldLog.info(
-				"[gametest] tracked chunk capture cost per tick: {}", result);
-			helper.succeed();
-		});
+		long started = System.nanoTime();
+		int unchanged = 0;
+		for (int iteration = 0; iteration < ITERATIONS; iteration++) {
+			if (tracking.tick(chunk, helper.getLevel().getGameTime() + 1L + iteration) == ServerChunkTracking.Outcome.UNCHANGED) {
+				unchanged++;
+			}
+		}
+		long quiet = System.nanoTime() - started;
+
+		started = System.nanoTime();
+		int changed = 0;
+		for (int iteration = 0; iteration < ITERATIONS; iteration++) {
+			marks.mark(chunk, ServerChunkMarks.Family.BLOCK);
+			if (tracking.tick(chunk, helper.getLevel().getGameTime() + 1_000_000L + iteration) == ServerChunkTracking.Outcome.CHANGED) {
+				changed++;
+			}
+		}
+		long marked = System.nanoTime() - started;
+
+		helper.assertTrue(unchanged == ITERATIONS, "a quiet tick reported a change " + (ITERATIONS - unchanged) + " times");
+		helper.assertTrue(changed == ITERATIONS, "a marked tick missed a change " + (ITERATIONS - changed) + " times");
+		String result = String.format(
+			"quiet tracked chunk %d ns/tick, marked tracked chunk %d ns/tick, average over %d iterations each "
+				+ "(capture path it replaces: 35.7 ms/tick per chunk, #230 gametest log)",
+			quiet / ITERATIONS, marked / ITERATIONS, ITERATIONS);
+		gladiatorsarius.coworld.client.log.CoWorldLog.info("[gametest] tracked chunk cost per tick: {}", result);
+		helper.succeed();
 	}
 }

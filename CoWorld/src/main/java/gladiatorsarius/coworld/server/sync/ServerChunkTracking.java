@@ -2,110 +2,91 @@ package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Tracks the chunks whose snapshot or transfer is in flight, so their versions advance while they travel.
  *
  * <p>docs/sync.md requires capturing a snapshot at an identified tick and tracking every later change while it is in
- * transit, and docs/delta-sync.md allows a full capture per tracked tick for the proof path. This is that tracking, and
- * it is the only place a chunk's version advances on the real server: the capture is compared with the previous one by
- * content, and a difference advances the version by one for that tick while an identical capture moves the tick and
- * keeps the version. Comparing a digest of the capture rather than the capture itself keeps the tracked state small:
- * one 32-byte digest per chunk instead of a whole canonical root.
+ * transit. The first attempt tracked a chunk by capturing it every tick and comparing the capture, which measured at
+ * roughly 36 ms per tracked chunk per tick - about 70% of a tick - and cannot be paid on a production path. Detection is
+ * therefore driven by {@link ServerChunkMarks}: a caller marks the family it saw change, and a tick consumes the marks
+ * and moves the version. A quiet tracked chunk costs a map lookup, and the full capture happens only when a snapshot is
+ * actually sent.
  *
- * <p>Cost is bounded by design, because a capture per tracked chunk per tick is real work. Only chunks a caller has
- * tracked are ever captured, a session's tracking is released on completion, abort, unload and session end, and a
- * tracker with nothing tracked returns without reading anything - so a server nobody is offloading from pays nothing.
- * The tracked set has a hard limit and refuses to grow past it rather than tracking without bound.
+ * <p>Cost is bounded by design: only chunks a caller tracked are ever looked at, a chunk is released when its transfer
+ * completes or aborts and when it unloads, a session's chunks are released when the session ends, the tracked set has a
+ * hard limit and refuses to grow rather than tracking without bound, and a tracker with nothing tracked does nothing at
+ * all - so a server nobody is offloading from pays nothing.
  *
- * <p>This decides only that a chunk changed. It does not capture for the snapshot itself, send anything, or prove that
- * a version's state is what a receiver will install.
+ * <p>What this cannot see is what nothing marks: a change no caller marks keeps the version, and a snapshot taken from
+ * such a chunk would describe state its version does not distinguish. The marks are the coverage.
  *
  * <p>Server thread only.
  */
 public final class ServerChunkTracking {
 	/** What one tracked tick did to a chunk. */
 	public enum Outcome {
-		/** The chunk changed: its version advanced by one for this tick. */
+		/** The chunk was marked as changed: its version advanced by one for this tick. */
 		CHANGED,
-		/** The chunk did not change: the tick moved and the version stayed. */
+		/** Nothing marked the chunk as changed: the tick moved and the version stayed. */
 		UNCHANGED,
-		/** The chunk is not tracked, so nothing was captured. */
-		UNTRACKED,
-		/** The chunk could not be captured, so its version did not move and the caller must not claim a boundary. */
-		UNCAPTURED
-	}
-
-	/** One canonical capture of a chunk at a completed tick, or empty when it cannot be taken. */
-	public interface Captures {
-		Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, long completedTick);
+		/** The chunk is not tracked, so nothing was recorded. */
+		UNTRACKED
 	}
 
 	private final ServerChunkVersions versions;
-	private final Captures captures;
+	private final ServerChunkMarks marks;
 	private final int limit;
-	private final Map<ChunkHashComparer.ChunkKey, byte[]> digests = new HashMap<>();
 	private final Map<ChunkHashComparer.ChunkKey, UUID> sessions = new HashMap<>();
 
-	public ServerChunkTracking(ServerChunkVersions versions, Captures captures, int limit) {
+	public ServerChunkTracking(ServerChunkVersions versions, ServerChunkMarks marks, int limit) {
 		this.versions = Objects.requireNonNull(versions, "versions");
-		this.captures = Objects.requireNonNull(captures, "captures");
+		this.marks = Objects.requireNonNull(marks, "marks");
 		if (limit <= 0) throw new IllegalArgumentException("invalid tracking limit");
 		this.limit = limit;
 	}
 
 	/**
-	 * Start tracking this chunk for a session, at the boundary its state is taken from.
+	 * Start tracking this chunk for a session, at the boundary its state is taken from. No capture happens here: the
+	 * caller has just sent a snapshot, and the marks start clean.
 	 *
-	 * @return false when the set is full, the chunk is already tracked, or the chunk cannot be captured
+	 * @return false when the set is full or the chunk is already tracked
 	 */
 	public boolean track(ChunkHashComparer.ChunkKey chunk, UUID session, long completedTick) {
 		Objects.requireNonNull(chunk, "chunk");
 		Objects.requireNonNull(session, "session");
-		if (digests.containsKey(chunk)) return false;
-		if (digests.size() >= limit) return false;
-		Optional<byte[]> captured = captures.capture(chunk, completedTick);
-		if (captured.isEmpty()) return false;
-		byte[] digest = digest(captured.get());
+		if (sessions.containsKey(chunk)) return false;
+		if (sessions.size() >= limit) return false;
 		versions.anchor(chunk, completedTick, 0L);
-		digests.put(chunk, digest);
+		marks.watch(chunk);
 		sessions.put(chunk, session);
 		return true;
 	}
 
-	/** Compare this chunk's state with the last tracked one and move its boundary. */
+	/** Consume this chunk's marks and move its boundary. Nothing is captured. */
 	public Outcome tick(ChunkHashComparer.ChunkKey chunk, long completedTick) {
 		Objects.requireNonNull(chunk, "chunk");
-		byte[] known = digests.get(chunk);
-		if (known == null) return Outcome.UNTRACKED;
-		Optional<byte[]> captured = captures.capture(chunk, completedTick);
-		if (captured.isEmpty()) return Outcome.UNCAPTURED;
-		byte[] digest = digest(captured.get());
-		if (java.util.Arrays.equals(known, digest)) {
-			return versions.unchanged(chunk, completedTick) ? Outcome.UNCHANGED : Outcome.UNCAPTURED;
+		if (!sessions.containsKey(chunk)) return Outcome.UNTRACKED;
+		if (!marks.takeChanged(chunk)) {
+			return versions.unchanged(chunk, completedTick) ? Outcome.UNCHANGED : Outcome.UNTRACKED;
 		}
-		if (!versions.advance(chunk, completedTick)) return Outcome.UNCAPTURED;
-		digests.put(chunk, digest);
-		return Outcome.CHANGED;
+		return versions.advance(chunk, completedTick) ? Outcome.CHANGED : Outcome.UNTRACKED;
 	}
 
 	/** Every tracked chunk, for the caller's tick loop. */
 	public java.util.Set<ChunkHashComparer.ChunkKey> tracked() {
-		return java.util.Set.copyOf(digests.keySet());
+		return java.util.Set.copyOf(sessions.keySet());
 	}
 
 	/** Stop tracking one chunk: its transfer completed, aborted, or the chunk unloaded. */
 	public boolean release(ChunkHashComparer.ChunkKey chunk) {
 		Objects.requireNonNull(chunk, "chunk");
-		sessions.remove(chunk);
-		return digests.remove(chunk) != null;
+		marks.unwatch(chunk);
+		return sessions.remove(chunk) != null;
 	}
 
 	/** Stop tracking everything one session held: it ended. */
@@ -117,7 +98,7 @@ public final class ServerChunkTracking {
 			var entry = entries.next();
 			if (!entry.getValue().equals(session)) continue;
 			entries.remove();
-			digests.remove(entry.getKey());
+			marks.unwatch(entry.getKey());
 			dropped++;
 		}
 		return dropped;
@@ -125,14 +106,6 @@ public final class ServerChunkTracking {
 
 	/** How many chunks are tracked. */
 	public int trackedCount() {
-		return digests.size();
-	}
-
-	private static byte[] digest(byte[] canonical) {
-		try {
-			return MessageDigest.getInstance("SHA-256").digest(canonical);
-		} catch (NoSuchAlgorithmException impossible) {
-			throw new IllegalStateException("SHA-256 is unavailable", impossible);
-		}
+		return sessions.size();
 	}
 }
