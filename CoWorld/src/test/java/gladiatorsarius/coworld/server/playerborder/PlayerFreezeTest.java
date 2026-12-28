@@ -12,7 +12,7 @@ class PlayerFreezeTest {
 	private static final UUID PLAYER = new UUID(0, 101);
 	private static final UUID SESSION = new UUID(0, 102);
 
-	private final PlayerFreeze freeze = new PlayerFreeze();
+	private final PlayerFreeze freeze = enabledFreeze();
 
 	@Test
 	void aFrozenPlayerIsNotPublishedAndIsFrozenOnce() {
@@ -64,7 +64,7 @@ class PlayerFreezeTest {
 
 	@Test
 	void aSessionEndingLiftsOnlyItsOwnPlayers() {
-		var freeze = new PlayerFreeze();
+		var freeze = enabledFreeze();
 		UUID first = UUID.randomUUID();
 		UUID second = UUID.randomUUID();
 		UUID other = UUID.randomUUID();
@@ -83,7 +83,7 @@ class PlayerFreezeTest {
 
 	@Test
 	void aChildGoneUnfreezeLeavesNoPlayerFrozen() {
-		var freeze = new PlayerFreeze();
+		var freeze = enabledFreeze();
 		UUID player = UUID.randomUUID();
 		UUID ended = new UUID(0, 7);
 		freeze.freeze(player, ended, 9L);
@@ -92,5 +92,31 @@ class PlayerFreezeTest {
 
 		assertFalse(freeze.frozen(player));
 		assertEquals(0, freeze.frozenPlayers());
+	}
+
+	@Test
+	void freezingIsOffUntilItIsSwitchedOn() {
+		var freeze = new PlayerFreeze();
+		UUID player = UUID.randomUUID();
+
+		assertFalse(freeze.enabled(), "freezing is on by default, which would leave players stuck in production");
+		assertFalse(freeze.freeze(player, new UUID(0, 8), 1L), "a freeze was taken while freezing is off");
+		assertFalse(freeze.frozen(player));
+		assertEquals(0, freeze.frozenPlayers());
+
+		freeze.setEnabled(true);
+		assertTrue(freeze.freeze(player, new UUID(0, 8), 1L));
+		assertTrue(freeze.frozen(player));
+
+		freeze.setEnabled(false);
+		assertTrue(freeze.frozen(player), "switching freezing off lifted a freeze instead of leaving it to reclaim");
+		assertEquals(1, freeze.reclaim(PlayerFreeze.Reason.RECLAIMED));
+	}
+
+	/** A table with freezing switched on, which is what every case but the gate itself is about. */
+	private static PlayerFreeze enabledFreeze() {
+		var freeze = new PlayerFreeze();
+		freeze.setEnabled(true);
+		return freeze;
 	}
 }

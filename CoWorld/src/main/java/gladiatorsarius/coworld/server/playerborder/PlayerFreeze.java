@@ -49,6 +49,16 @@ public final class PlayerFreeze {
 
 	private final Map<UUID, Frozen> frozen = new HashMap<>();
 
+	/**
+	 * Whether freezing is switched on at all.
+	 *
+	 * <p>Off by default and off in production until the whole round trip exists: a freeze is only safe once input
+	 * reaches the child, the child's position reaches the real client and the state comes back. Frozen without those,
+	 * a player cannot move and nothing tells their client why. While this is off nothing can be frozen, so the tick
+	 * guard finds an empty table and costs a boolean.
+	 */
+	private boolean enabled;
+
 	/** The table this server freezes players in: the tick guard reads the same one the handover writes. */
 	public static PlayerFreeze server() {
 		return SERVER;
@@ -62,11 +72,22 @@ public final class PlayerFreeze {
 	public boolean freeze(UUID playerId, UUID sessionId, long ticketId) {
 		Objects.requireNonNull(playerId, "playerId");
 		Objects.requireNonNull(sessionId, "sessionId");
+		if (!enabled) return false;
 		var wanted = new Frozen(sessionId, ticketId);
 		Frozen current = frozen.get(playerId);
 		if (wanted.equals(current)) return false;
 		frozen.put(playerId, wanted);
 		return true;
+	}
+
+	/** Switch freezing on or off. Switching it off lifts nothing: that is what {@link #reclaim} is for. */
+	public void setEnabled(boolean enabled) {
+		this.enabled = enabled;
+	}
+
+	/** Whether freezing is switched on. */
+	public boolean enabled() {
+		return enabled;
 	}
 
 	/** Whether this player's state is the child's to publish rather than this server's. */

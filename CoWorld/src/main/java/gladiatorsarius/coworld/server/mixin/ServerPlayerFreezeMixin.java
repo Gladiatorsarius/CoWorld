@@ -24,6 +24,8 @@ public final class ServerPlayerFreezeMixin {
 	@Inject(method = "tick", at = @At("HEAD"), cancellable = true)
 	private void coworld$skipTickWhileFrozen(CallbackInfo ci) {
 		ServerPlayer player = (ServerPlayer) (Object) this;
-		if (PlayerFreeze.server().frozen(player.getUUID())) ci.cancel();
+		PlayerFreeze freeze = PlayerFreeze.server();
+		// Nothing is frozen while freezing is switched off, so the lookup is skipped entirely rather than run per tick.
+		if (freeze.enabled() && freeze.frozen(player.getUUID())) ci.cancel();
 	}
 }

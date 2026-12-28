@@ -47,6 +47,8 @@ public final class PlayerFreezeGameTest {
 		double frozenStart = frozen.getY();
 		double controlStart = control.getY();
 		var freeze = PlayerFreeze.server();
+		// The table is off in production until the whole player round trip exists; a gametest switches it on.
+		freeze.setEnabled(true);
 		freeze.freeze(frozen.getUUID(), new UUID(0, 71), 12L);
 
 		helper.runAfterDelay(FALL_TICKS, () -> {
@@ -67,6 +69,7 @@ public final class PlayerFreezeGameTest {
 		ServerPlayer target = helper.makeMockServerPlayerInLevel();
 		source.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 3));
 		var freeze = PlayerFreeze.server();
+		freeze.setEnabled(true);
 		freeze.freeze(source.getUUID(), new UUID(0, 72), 13L);
 
 		// The read is the player's save, the same one an autosave writes: while frozen it must still see what this
@@ -91,6 +94,7 @@ public final class PlayerFreezeGameTest {
 		ServerPlayer player = helper.makeMockServerPlayerInLevel();
 		player.getInventory().setItem(0, new ItemStack(Items.EMERALD, 4));
 		var freeze = PlayerFreeze.server();
+		freeze.setEnabled(true);
 		freeze.freeze(player.getUUID(), new UUID(0, 73), 14L);
 
 		// The save the player list writes for an autosave, into the file the player list would write it to, taken

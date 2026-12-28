@@ -146,6 +146,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		CoWorldLog.info("Server loading");
 		CoWorldConfig config = CoWorldConfig.load();
 		forwardPlayerInput = config.forwardPlayerInput();
+		// Off unless the config says otherwise: a freeze without the whole player round trip leaves players stuck.
+		PlayerFreeze.server().setEnabled(config.playerFreezeEnabled());
 		CoWorldLog.configure(config.logLevel());
 		SnapshotAdapter.load();
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
