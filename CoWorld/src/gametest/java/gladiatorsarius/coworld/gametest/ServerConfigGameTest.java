@@ -160,11 +160,14 @@ public final class ServerConfigGameTest {
 		helper.assertTrue(bucket.credit() == (double) config.syncSpeedLimit(),
 			"the bucket started with " + bucket.credit() + " bytes of credit, not sync_speed_limit="
 				+ config.syncSpeedLimit());
-		bucket.take(oneAllowance(config));
+		helper.assertTrue(bucket.tryTake(oneAllowance(config)),
+			"the bucket could not pay one second of allowance in a single request");
 		clock[0] += 1_000_000_000L;
-		helper.assertTrue(bucket.credit() == (double) config.syncSpeedLimit(),
-			"one elapsed second refilled the bucket to " + bucket.credit() + " bytes, not sync_speed_limit="
-				+ config.syncSpeedLimit());
+		// credit() reports the balance without refilling, so the refill has to be asked for through a take.
+		helper.assertTrue(bucket.tryTake(oneAllowance(config)),
+			"one elapsed second did not refill the bucket to sync_speed_limit=" + config.syncSpeedLimit());
+		helper.assertTrue(bucket.credit() == 0.0,
+			"the bucket held " + bucket.credit() + " bytes after spending its whole one-second allowance");
 		helper.succeed();
 	}
 
