@@ -111,6 +111,9 @@ class SubServerSnapshotIntakeTest {
 	private static SubServerSnapshotInstall.Intake.Verifier verifier(SubServerSnapshotInstall.Outcome outcome) {
 		return state -> {
 			var pending = (SubServerSnapshotInstall.Pending) state;
+			if (outcome == SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION) {
+				return new SubServerSnapshotInstall.Result(outcome, null, pending);
+			}
 			if (outcome != SubServerSnapshotInstall.Outcome.INSTALLED) {
 				return new SubServerSnapshotInstall.Result(outcome, null);
 			}
@@ -447,6 +450,27 @@ class SubServerSnapshotIntakeTest {
 
 		assertEquals(2, intake.dropAllPending());
 
+		assertEquals(0, intake.pendingCount());
+	}
+
+	@Test
+	void aPendingInstallIsDroppedWhenTheLightNeverPublishes() {
+		own(CHUNK);
+		pendingChunks.add(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		intake.drainAtTickTail(installer());
+		var pendingVerdict = verifier(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION);
+
+		// The engine has as many tails as it needs, but not forever: the last one drops the chunk.
+		for (int tail = 0; tail < SubServerSnapshotInstall.Intake.MAX_VERIFY_ATTEMPTS; tail++) {
+			assertTrue(intake.verifyAtTickTail(pendingVerdict).isEmpty(), "still pending at tail " + tail);
+			assertEquals(1, intake.pendingCount());
+		}
+
+		var settled = intake.verifyAtTickTail(pendingVerdict);
+
+		assertEquals(1, settled.stream().filter(attempt -> attempt.untrustworthy()).count());
 		assertEquals(0, intake.pendingCount());
 	}
 }

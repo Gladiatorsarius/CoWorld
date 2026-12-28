@@ -414,7 +414,16 @@ public final class SubServerSnapshotInstall {
 		private final int capacity;
 		private final ArrayDeque<SnapshotPackets.Snapshot> waiting = new ArrayDeque<>();
 		/** Installs that wrote their chunk and are waiting for the engine to publish the light they queued. */
-		private final Map<Key, Object> pending = new LinkedHashMap<>();
+		private final Map<Key, Held> pending = new LinkedHashMap<>();
+		/**
+		 * How many tails a pending install may wait for the engine to publish its light. One verification runs per
+		 * tail, so this is also the number of ticks: a worker that never publishes must not hold a chunk forever.
+		 */
+		static final int MAX_VERIFY_ATTEMPTS = 100;
+
+		/** One pending install and how many tails it has been waiting. */
+		private record Held(Object state, int attempts) {
+		}
 
 		public Intake(SubServerOwnership ownership, SubServerOffers offers, SubServerChunkVersions versions,
 				int capacity) {
@@ -496,7 +505,7 @@ public final class SubServerSnapshotInstall {
 			Result result = installer.install(snapshot, catchUp);
 			if (result != null && result.awaitsVerification()) {
 				synchronized (this) {
-					pending.put(new Key(snapshot.dimension().toString(), position), result.pending());
+					pending.put(new Key(snapshot.dimension().toString(), position), new Held(result.pending(), 0));
 				}
 				CoWorldLog.debug("[subserver] snapshot pending verification chunk={} tick={}",
 					snapshot.x() + "," + snapshot.z(), snapshot.completedTick());
@@ -522,27 +531,42 @@ public final class SubServerSnapshotInstall {
 		 */
 		public List<Attempt> verifyAtTickTail(Verifier verifier) {
 			Objects.requireNonNull(verifier, "verifier");
-			List<Map.Entry<Key, Object>> taken;
+			List<Map.Entry<Key, Held>> taken;
 			synchronized (this) {
 				taken = new ArrayList<>(pending.entrySet());
 			}
 			var settled = new ArrayList<Attempt>();
 			for (var entry : taken) {
-				var state = entry.getValue();
+				var held = entry.getValue();
+				var state = held.state();
 				var snapshot = snapshotOf(state);
 				var session = ownership.session();
 				if (snapshot == null || session.isEmpty() || !session.get().equals(snapshot.sessionId())) {
 					synchronized (this) {
-						pending.remove(entry.getKey(), state);
+						pending.remove(entry.getKey(), held);
 					}
+					continue;
+				}
+				if (held.attempts() >= MAX_VERIFY_ATTEMPTS) {
+					// The engine never published the light this install queued, so the chunk can never be shown to
+					// hold the snapshot: it is dropped like any other unverified install rather than waiting forever.
+					synchronized (this) {
+						pending.remove(entry.getKey(), held);
+					}
+					CoWorldLog.warn("[subserver] chunk abandoned after {} tails without a published light chunk={}",
+						held.attempts(), entry.getKey().position().x() + "," + entry.getKey().position().z());
+					settled.add(new Attempt(snapshot, null, Outcome.REFUSED_UNVERIFIED));
 					continue;
 				}
 				Result result = verifier.verify(state);
 				if (result != null && result.awaitsVerification()) {
+					synchronized (this) {
+						pending.put(entry.getKey(), new Held(state, held.attempts() + 1));
+					}
 					continue;
 				}
 				synchronized (this) {
-					pending.remove(entry.getKey(), state);
+					pending.remove(entry.getKey(), held);
 				}
 				if (result == null || !result.installed()) {
 					var outcome = result == null ? Outcome.REFUSED_MALFORMED : result.outcome();
