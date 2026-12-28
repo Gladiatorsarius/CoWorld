@@ -111,6 +111,10 @@ public final class ResidentChunkGeneralInstall {
 		}
 		try {
 			restoreLight(level, target, root);
+			// The snapshot carries the chunk's light flag, and the engine publishes the queued layers only when it
+			// runs. Until the flag is the snapshot's, a recapture states a different light state than the snapshot
+			// did, so the verification would refuse an install that is in fact the snapshot's.
+			ResidentChunkLightBoundary.restoreFlagAtPausedTickTail(level, target, batch);
 		} catch (RuntimeException light) {
 			CoWorldLog.info("[install] section refused chunk={} section=light reason={}",
 				position.x() + "," + position.z(), light);
@@ -191,9 +195,9 @@ public final class ResidentChunkGeneralInstall {
 			if (layer.data() == null) throw new IllegalArgumentException("snapshot light layer has no data");
 			engine.queueSectionData(layer.light(), SectionPos.of(position, layer.sectionY()), layer.data());
 		}
-		// The queue writes the snapshot's own light into the engine's storage, which is what the verification
-		// recaptures. Running the updates here would let the engine recompute that light from this level's
-		// neighbours instead of the source's, and it dirties their sections too, so the chunk would never verify
-		// against the snapshot it was installed from. The engine propagates the queued data on its own schedule.
+		engine.runLightUpdates();
+		// The engine is the only writer of stored light: the queue holds the snapshot's layers, and running the
+		// updates publishes them into the storage the verification recaptures. A section with queued data is swapped
+		// in rather than recomputed, so what is published is the snapshot's own light.
 	}
 }
