@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 703 files · ~473,710 words
+- 703 files · ~473,751 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 6, .properties 2, .bat 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `cc4ed4fe`
+- Built from commit: `4a3e6436`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1215,7 +1215,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `ResidentBorderBandCaptureTest` be split into smaller, more focused modules?**
   _Cohesion score 0.08647936786654961 - nodes in this community are weakly interconnected._
 - **Why does `TransferUnit` connect `net.minecraft.world.level.ChunkPos` to `CoWorldServer.java`, `net.minecraft.core.Direction`, `list`, `ClientNetworkBridge.java`, `.rejects`, `net.minecraft.network.FriendlyByteBuf`, `LedgerBackedArbitrationTest`, `OwnershipLedger`, `Assignment`, `Limits`, `SubServerSnapshotIntakeTest`, `.shifted`, `HistoryBoundary`, `Attempt`, `HandoverCoordinatorTest`, `LocalDestination`, `net.minecraft.nbt.ListTag`, `BorderTopology`, `.install`, `.fixture`, `TopologyChangeDecisionTest`, `ModStateVetoEvidenceTest`, `ConsolidationCornerReservationCompositionTest`, `SubServerChunkRandoms`, `.view`, `ConsolidationScopeProjectionTest`, `AdapterManifestTest`, `HandBackTrackerTest`, `SnapshotEntityGraph`, `HandBackSnapshotIntakeTest`, `Offer`, `ServerConfigGameTest`, `History`, `HandBackEligibilityTest`, `HandoverRelayTest`, `SubServerOwnership`, `VanillaPistonMoveRuleTest`, `.vetoes`, `SubServerAgent`, `SubServerOffers`, `LiveClaimFacts`, `ConsolidationSourcePlannerTest`, `assertequals`, `HandoverWireTest`, `ServerCycleLanesTest`, `Revision`, `Classified`, `Position`, `Member`, `OwnershipReclaimer`, `SnapshotEntityGraphTest`, `OwnedChunkLanesTest`, `net.minecraft.core.BlockPos`?**
-  _High betweenness centrality (0.015) - this node is a cross-community bridge._
+  _High betweenness centrality (0.014) - this node is a cross-community bridge._
 - **Should `VanillaRepeaterComparatorRuleTest` be split into smaller, more focused modules?**
   _Cohesion score 0.14709851551956815 - nodes in this community are weakly interconnected._
 - **Why does `Delta sync` connect `Delta sync` to `coremodel.md`, `ResultBroadcaster`, `BlockUpdate`?**
