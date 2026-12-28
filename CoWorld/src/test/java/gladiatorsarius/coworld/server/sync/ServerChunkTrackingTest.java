@@ -120,6 +120,21 @@ class ServerChunkTrackingTest {
 	}
 
 	@Test
+	void theWholeTrackedSetIsTickedAtOnce() {
+		var marks = marks();
+		var versions = new ServerChunkVersions();
+		var tracking = new ServerChunkTracking(versions, marks, 8);
+		tracking.track(CHUNK, SESSION, 10L);
+		tracking.track(OTHER, OTHER_SESSION, 10L);
+		marks.mark(CHUNK, ServerChunkMarks.Family.BLOCK);
+
+		tracking.tickAll(11L);
+
+		assertEquals(new ServerChunkVersions.Boundary(11L, 1L), versions.boundary(CHUNK).orElseThrow());
+		assertEquals(new ServerChunkVersions.Boundary(11L, 0L), versions.boundary(OTHER).orElseThrow());
+	}
+
+	@Test
 	void endingASessionReleasesOnlyItsChunks() {
 		var tracking = new ServerChunkTracking(new ServerChunkVersions(), marks(), 8);
 		tracking.track(CHUNK, SESSION, 10L);

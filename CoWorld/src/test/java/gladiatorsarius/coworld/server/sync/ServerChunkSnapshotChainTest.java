@@ -1,0 +1,300 @@
+package gladiatorsarius.coworld.server.sync;
+
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ServerChunkSnapshotChainTest {
+	private static final Identifier DIMENSION = Identifier.fromNamespaceAndPath("minecraft", "overworld");
+	private static final ChunkPos CENTER = new ChunkPos(0, 0);
+	private static final ChunkHashComparer.ChunkKey CHUNK =
+		new ChunkHashComparer.ChunkKey(DIMENSION, CENTER);
+	private static final UUID SESSION = new UUID(0L, 71L);
+	private static final byte[] CANONICAL = {7, 8, 9};
+
+	/** One assembled chain, its fakes and what it sent. */
+	private static final class Fixture {
+		private final ServerChunkMarks marks = new ServerChunkMarks();
+		private final List<SnapshotPackets.Snapshot> sent = new ArrayList<>();
+		private final List<ChunkHashComparer.ChunkKey> captured = new ArrayList<>();
+		private final SessionSnapshots.Sends sends = (session, snapshot) -> sent.add(snapshot);
+		private long tick = 7L;
+		private boolean ownsTheChunk = true;
+		private boolean ownsEveryChunk;
+		private long generation;
+		private int ownershipRadius;
+		private int viewDistance;
+		private boolean hasSample = true;
+		private ServerChunkSnapshotChain chain;
+
+		private Fixture() {
+			chain = new ServerChunkSnapshotChain(() -> tick,
+				(chunk, boundary) -> {
+					captured.add(chunk);
+					return Optional.of(CANONICAL.clone());
+				},
+				new ServerChunkSnapshotChain.Ownership() {
+					@Override
+					public Optional<UUID> ownerSessionOf(Identifier dimension, ChunkPos position) {
+						boolean owned = ownsEveryChunk || (ownsTheChunk && CENTER.equals(position));
+						return owned && DIMENSION.equals(dimension) ? Optional.of(SESSION) : Optional.empty();
+					}
+
+					@Override
+					public long generationOf(ChunkHashComparer.ChunkKey chunk) {
+						return generation;
+					}
+				},
+				new ServerChunkSnapshotChain.Sessions() {
+					@Override
+					public int ownershipRadius(UUID session) {
+						return ownershipRadius;
+					}
+
+					@Override
+					public int viewDistance(UUID session) {
+						return viewDistance;
+					}
+
+					@Override
+					public BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick) {
+						return hasSample
+							? new BackgroundSyncQueue.PlayerSample(completedTick, DIMENSION, 1.0, 1.0, false) : null;
+					}
+				}, marks);
+		}
+
+		private void tick() {
+			chain.tick(sends);
+		}
+	}
+
+	@Test
+	void aJoinedSessionReceivesItsChunkSnapshot() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+
+		fixture.tick();
+
+		assertEquals(1, fixture.sent.size());
+		var snapshot = fixture.sent.get(0);
+		assertEquals(SESSION, snapshot.sessionId());
+		assertEquals(DIMENSION, snapshot.dimension());
+		assertEquals(CENTER.x(), snapshot.x());
+		assertEquals(CENTER.z(), snapshot.z());
+		assertArrayEquals(CANONICAL, snapshot.canonical());
+	}
+
+	@Test
+	void theFirstSnapshotIsAnchoredAtTheTickItIsTakenAt() {
+		var fixture = new Fixture();
+		fixture.generation = 4L;
+		fixture.chain.join(SESSION);
+
+		fixture.tick();
+
+		var snapshot = fixture.sent.get(0);
+		assertEquals(7L, snapshot.completedTick());
+		assertEquals(0L, snapshot.version());
+		assertEquals(4L, snapshot.generation());
+	}
+
+	@Test
+	void anUnchangedChunkKeepsItsVersionAndMovesItsTick() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+		fixture.tick = 8L;
+
+		fixture.tick();
+
+		assertEquals(2, fixture.sent.size());
+		assertEquals(8L, fixture.sent.get(1).completedTick());
+		assertEquals(0L, fixture.sent.get(1).version());
+	}
+
+	@Test
+	void aMarkedChunkAdvancesTheVersionItsNextSnapshotNames() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+		fixture.marks.mark(CHUNK, ServerChunkMarks.Family.BLOCK);
+		fixture.tick = 8L;
+
+		fixture.tick();
+
+		assertEquals(2, fixture.sent.size());
+		assertEquals(8L, fixture.sent.get(1).completedTick());
+		assertEquals(1L, fixture.sent.get(1).version());
+	}
+
+	@Test
+	void anUnownedChunkIsStillSentAsAViewChunk() {
+		var fixture = new Fixture();
+		fixture.ownsTheChunk = false;
+		fixture.chain.join(SESSION);
+
+		fixture.tick();
+
+		assertEquals(1, fixture.sent.size());
+		assertEquals(0L, fixture.sent.get(0).generation());
+	}
+
+	@Test
+	void aSessionWithoutALiveSessionReceivesNothing() {
+		var fixture = new Fixture();
+		fixture.ownershipRadius = -1;
+		fixture.chain.join(SESSION);
+
+		fixture.tick();
+
+		assertTrue(fixture.sent.isEmpty());
+		assertTrue(fixture.captured.isEmpty());
+	}
+
+	@Test
+	void aSessionWithoutASampleIsSkipped() {
+		var fixture = new Fixture();
+		fixture.hasSample = false;
+		fixture.chain.join(SESSION);
+
+		fixture.tick();
+
+		assertTrue(fixture.sent.isEmpty());
+		assertTrue(fixture.captured.isEmpty());
+	}
+
+	@Test
+	void aLeftSessionReceivesNothing() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+
+		fixture.chain.leave(SESSION);
+		fixture.tick = 8L;
+		fixture.tick();
+
+		assertEquals(1, fixture.sent.size());
+	}
+
+	@Test
+	void aLeftSessionReleasesTheChunksItTracked() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+		assertTrue(fixture.marks.watching(CHUNK), "the sent chunk was not tracked");
+
+		fixture.chain.leave(SESSION);
+
+		assertFalse(fixture.marks.watching(CHUNK));
+	}
+
+	@Test
+	void aLeftSessionStartsItsPlanAgain() {
+		var fixture = new Fixture();
+		fixture.ownsEveryChunk = true;
+		fixture.ownershipRadius = 1;
+		fixture.chain.join(SESSION);
+		fixture.tick();
+		SnapshotPackets.Snapshot first = fixture.sent.get(0);
+
+		fixture.chain.leave(SESSION);
+		fixture.chain.join(SESSION);
+		fixture.tick = 8L;
+		fixture.tick();
+
+		assertEquals(2, fixture.sent.size());
+		assertEquals(first.x(), fixture.sent.get(1).x());
+		assertEquals(first.z(), fixture.sent.get(1).z());
+	}
+
+	@Test
+	void leavingWithoutASessionChangesNothing() {
+		var fixture = new Fixture();
+
+		assertDoesNotThrow(() -> fixture.chain.leave(null));
+		assertDoesNotThrow(() -> fixture.chain.leave(SESSION));
+	}
+
+	@Test
+	void stoppingStopsTheSnapshots() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+
+		fixture.chain.stop();
+		fixture.tick = 8L;
+		fixture.tick();
+
+		assertEquals(1, fixture.sent.size());
+	}
+
+	@Test
+	void refusesToWorkWithoutItsInputs() {
+		var fixture = new Fixture();
+		assertThrows(NullPointerException.class, () -> fixture.chain.tick(null));
+		assertThrows(NullPointerException.class, () -> new ServerChunkSnapshotChain(() -> 0L,
+			(chunk, boundary) -> Optional.empty(), ServerChunkSnapshotChain.NO_OWNERSHIP,
+			new ServerChunkSnapshotChain.Sessions() {
+				@Override
+				public int ownershipRadius(UUID session) {
+					return 0;
+				}
+
+				@Override
+				public int viewDistance(UUID session) {
+					return 0;
+				}
+
+				@Override
+				public BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick) {
+					return null;
+				}
+			}, null));
+		assertThrows(NullPointerException.class, () -> fixture.chain.join(null));
+		assertThrows(NullPointerException.class, () -> new ServerChunkSnapshotChain(null,
+			(chunk, boundary) -> Optional.empty(), ServerChunkSnapshotChain.NO_OWNERSHIP,
+			new ServerChunkSnapshotChain.Sessions() {
+				@Override
+				public int ownershipRadius(UUID session) {
+					return 0;
+				}
+
+				@Override
+				public int viewDistance(UUID session) {
+					return 0;
+				}
+
+				@Override
+				public BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick) {
+					return null;
+				}
+			}, new ServerChunkMarks()));
+	}
+
+	@Test
+	void noOwnershipLeavesEveryChunkToTheRealServer() {
+		assertFalse(ServerChunkSnapshotChain.NO_OWNERSHIP.ownerSessionOf(DIMENSION, CENTER).isPresent());
+		assertEquals(0L, ServerChunkSnapshotChain.NO_OWNERSHIP.generationOf(CHUNK));
+		assertThrows(NullPointerException.class,
+			() -> ServerChunkSnapshotChain.NO_OWNERSHIP.ownerSessionOf(null, CENTER));
+		assertThrows(NullPointerException.class,
+			() -> ServerChunkSnapshotChain.NO_OWNERSHIP.ownerSessionOf(DIMENSION, null));
+		assertThrows(NullPointerException.class, () -> ServerChunkSnapshotChain.NO_OWNERSHIP.generationOf(null));
+	}
+}

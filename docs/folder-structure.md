@@ -218,6 +218,7 @@ server/
 │   ├── ServerChunkSeeds.java           # the server-owned seed for one chunk's random partition
 │   ├── SessionChunkSets.java           # one session's ownership and view chunk sets at one centre
 │   ├── SessionSnapshots.java           # at most one chunk snapshot per session per tick
+│   ├── ServerChunkSnapshotChain.java   # the chain built once per server start: marks, versions, captures, boundaries, sender, tracking, stepper
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
