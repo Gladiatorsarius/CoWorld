@@ -116,6 +116,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static gladiatorsarius.coworld.server.deltasync.ServerInputPath inputPath;
 	/** Whether a player action on a chunk a child owns leaves the real server as that owner's input. */
 	private static boolean forwardPlayerInput;
+	/** Where a frozen player's position comes from while a child simulates them. */
+	private static gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay playerPositions;
+	/** How far a frozen player's client may drift before it is corrected, in blocks. */
+	private static double positionCorrectionThreshold;
 	/** The breaks that left the real server and wait for the owner's cycle to confirm them before they drop. */
 	private static gladiatorsarius.coworld.server.deltasync.PendingDrops pendingDrops;
 	/** The server's tick as of its last completed tick, which is the clock the input path ages by. */
@@ -148,6 +152,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		forwardPlayerInput = config.forwardPlayerInput();
 		// Off unless the config says otherwise: a freeze without the whole player round trip leaves players stuck.
 		PlayerFreeze.server().setEnabled(config.playerFreezeEnabled());
+		positionCorrectionThreshold = config.playerPositionCorrectionThreshold();
 		CoWorldLog.configure(config.logLevel());
 		SnapshotAdapter.load();
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
@@ -234,6 +239,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			playerBorders = null;
 			rejoinHashes = null;
 			forwardPlayerInput = false;
+			playerPositions = null;
 			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
 		});
@@ -347,6 +353,28 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveWatermark(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(RejoinPackets.ChunkHashes.TYPE,
 			(payload, context) -> receiveDeclaredHashes(context.player(), payload));
+		playerPositions = new gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay(PlayerFreeze.server());
+		ServerPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.PlayerPosition.TYPE, (position, context) -> {
+				var player = context.player();
+				context.server().execute(() -> {
+					var relay = playerPositions;
+					if (relay == null) return;
+					if (!position.playerId().equals(player.getUUID())) {
+						CoWorldLog.debug("[playerborder] position for another player dropped player={} from={}",
+							position.playerId(), player.getUUID());
+						return;
+					}
+					var applier = new gladiatorsarius.coworld.server.playerborder.PlayerPositionApplier(
+						new gladiatorsarius.coworld.server.playerborder.ServerPlayerPositionTarget(player),
+						positionCorrectionThreshold);
+					var result = relay.accept(position, applier);
+					if (result != gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay.Result.APPLIED) {
+						CoWorldLog.debug("[playerborder] position dropped player={} reason={}", player.getUUID(),
+							result.name().toLowerCase(java.util.Locale.ROOT));
+					}
+				});
+			});
 		ServerPlayNetworking.registerGlobalReceiver(SimulationDistanceUpdate.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
