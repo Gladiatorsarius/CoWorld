@@ -200,6 +200,7 @@ server/
 │   ├── LevelBlockEdit.java             # where an applied input lands: one block in one owned chunk
 │   ├── OwnedChunkLanes.java            # this child's ownership answering for one chunk's input lane
 │   ├── SubServerInputLane.java         # one owned chunk's outside inputs, from the wire to the world edit
+│   ├── SubServerOffers.java            # the offers this child is preparing, and what they authorize
 │   ├── SubServerOwnership.java         # this child's committed units, sessions, generations and attempts
 │   └── SubServerSnapshotInstall.java   # refuses or installs one chunk snapshot at a paused tail
 ├── deltasync/                          # delta-sync.md
