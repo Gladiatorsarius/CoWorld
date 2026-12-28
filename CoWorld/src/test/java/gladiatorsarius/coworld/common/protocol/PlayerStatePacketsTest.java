@@ -91,6 +91,56 @@ class PlayerStatePacketsTest {
 	}
 
 	@Test
+	void acceptsTheFirstTickAndGenerationZero() {
+		// A session's first completed tick is 0 and a chunk nobody has handed over is at generation 0, so both are
+		// real values rather than boundaries to refuse.
+		Check.accepts(() -> new Transfer(PLAYER, SESSION, 0L, OVERWORLD, 0.25, -0.5, 0.75, 0L, false, savedData(),
+			cursor()));
+	}
+
+	@Test
+	void acceptsOneByteOfSavedDataAndRefusesNone() {
+		Check.accepts(() -> new Transfer(PLAYER, SESSION, 40L, OVERWORLD, 0, 0, 0, 7L, true, new byte[]{1},
+			new byte[0]));
+		Check.rejects(() -> new Transfer(PLAYER, SESSION, 40L, OVERWORLD, 0, 0, 0, 7L, true, new byte[0],
+			new byte[0]));
+	}
+
+	@Test
+	void acceptsACursorStackExactlyAtItsBound() {
+		Check.accepts(() -> new Transfer(PLAYER, SESSION, 40L, OVERWORLD, 0, 0, 0, 7L, true, savedData(),
+			new byte[PlayerStatePackets.MAX_CURSOR_BYTES]));
+	}
+
+	@Test
+	void acceptsAVelocityExactlyAtItsBound() {
+		Check.accepts(() -> new Transfer(PLAYER, SESSION, 40L, OVERWORLD, PlayerStatePackets.MAX_VELOCITY, 0,
+			-PlayerStatePackets.MAX_VELOCITY, 7L, true, savedData(), cursor()));
+	}
+
+	@Test
+	void aDecodedFieldAtItsBoundsIsAcceptedAndPastThemRefused() {
+		FriendlyByteBuf smallest = Wire.buffer();
+		Transfer.CODEC.encode(smallest, new Transfer(PLAYER, SESSION, 40L, OVERWORLD, 0, 0, 0, 7L, false,
+			new byte[]{1}, new byte[0]));
+		assertEquals(1, Transfer.CODEC.decode(smallest).savedData().length);
+
+		// One byte is the smallest saved data a decode may accept, and an empty field is refused.
+		FriendlyByteBuf emptySavedData = Wire.buffer();
+		emptySavedData.writeUUID(PLAYER).writeUUID(SESSION).writeVarLong(40L)
+			.writeUtf(OVERWORLD.toString()).writeDouble(0).writeDouble(0).writeDouble(0)
+			.writeVarLong(7L).writeBoolean(false).writeVarInt(0).writeVarInt(0);
+		Check.rejects(() -> Transfer.CODEC.decode(emptySavedData));
+
+		// A field longer than the message carries is refused rather than read past the end.
+		FriendlyByteBuf overrun = Wire.buffer();
+		overrun.writeUUID(PLAYER).writeUUID(SESSION).writeVarLong(40L)
+			.writeUtf(OVERWORLD.toString()).writeDouble(0).writeDouble(0).writeDouble(0)
+			.writeVarLong(7L).writeBoolean(false).writeVarInt(2).writeByte(1);
+		Check.rejects(() -> Transfer.CODEC.decode(overrun));
+	}
+
+	@Test
 	void rejectsNegativeTicksAndGenerations() {
 		Check.rejects(() -> new Transfer(PLAYER, SESSION, -1L, OVERWORLD, 0.25, -0.5, 0.75, 7L, true, savedData(), cursor()));
 		Check.rejects(() -> new Transfer(PLAYER, SESSION, 40L, OVERWORLD, 0.25, -0.5, 0.75, -1L, true, savedData(), cursor()));
