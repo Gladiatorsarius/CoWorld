@@ -212,6 +212,7 @@ server/
 │   ├── ServerChunkRandoms.java         # the real server's own random partitions, one per captured chunk
 │   ├── ServerChunkCaptures.java        # one real-server chunk captured at a completed tick, or nothing
 │   ├── ServerChunkVersions.java        # the version and completed tick of every chunk being snapshotted
+│   ├── ServerChunkTracking.java        # the in-flight chunks whose versions advance while they travel
 │   ├── SessionChunkSets.java           # one session's ownership and view chunk sets at one centre
 │   ├── SessionSnapshots.java           # at most one chunk snapshot per session per tick
 │   ├── CycleInstaller.java             # validates and atomically installs one cycle

@@ -8,6 +8,7 @@
 		"fabric-gametest": [
 			"gladiatorsarius.coworld.gametest.ClaimRoundGameTest",
 			"gladiatorsarius.coworld.gametest.ChunkSnapshotCaptureGameTest",
+			"gladiatorsarius.coworld.gametest.ChunkTrackingCostGameTest",
 			"gladiatorsarius.coworld.gametest.SnapshotCaptureGameTest",
 			"gladiatorsarius.coworld.gametest.TickTailGameTest",
 			"gladiatorsarius.coworld.gametest.SnapshotInstallGameTest",
