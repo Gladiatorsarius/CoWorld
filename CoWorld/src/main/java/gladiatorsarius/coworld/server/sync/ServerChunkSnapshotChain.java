@@ -49,8 +49,9 @@ import java.util.UUID;
  * with until the next recompute, which changes its ordering priority and never whether it is sent.
  *
  * <p>What it cannot see is stated in {@code docs/sync.md} and not hidden here: a change no mark covers keeps the
- * chunk's version, the real server's own {@code Level.random} draws are not routed into a partition yet, and a
- * snapshot travels as one packet until the parts path carries it.
+ * chunk's version, and the real server's own {@code Level.random} draws are not routed into a partition yet. A
+ * snapshot leaves this class as one packet; {@code ServerSyncCoordinator.sendSnapshot} is what splits it into parts
+ * and paces them, one part per session per tick.
  *
  * <p>Server thread only. It reads the sets, ownership and samples its caller states and sends nothing itself: the
  * caller's {@link SessionSnapshots.Sends} is the only thing that leaves this class.

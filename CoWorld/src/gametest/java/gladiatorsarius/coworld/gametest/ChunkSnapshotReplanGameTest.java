@@ -1,0 +1,195 @@
+package gladiatorsarius.coworld.gametest;
+
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.server.handshake.SessionManager;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
+import gladiatorsarius.coworld.server.sync.ServerChunkEntities;
+import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
+import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
+import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
+import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
+import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * A change of movement direction replaces the plan the session is working through.
+ *
+ * <p>{@code docs/sync.md} refreshes the pending queue when the player's chunk, their movement direction or the requested
+ * areas change, and leaves a snapshot already under way alone. Only a running server can show it: the plan is a real
+ * order of real chunks, every entry is captured from the live level at a completed tick, and the refresh has to happen
+ * inside a tick without restarting the send that is in flight.
+ *
+ * <p>The case walks the player east after a few stationary ticks. The stationary order of a full ring sorts by signed
+ * chunk X first, so it starts at the western column; the eastward order starts at the eastern column. A plan that was
+ * not refreshed keeps sending the stationary order, which is exactly what the assertion rules out.
+ */
+public final class ChunkSnapshotReplanGameTest {
+	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	/** A held chunk has to load before it can be captured, and the default limit is on the structure's setup. */
+	private static final int VERDICT_TICKS = 300;
+	/** How many stationary ticks the plan gets before the player starts walking. */
+	private static final int STATIONARY_TICKS = 2;
+	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
+
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void aChangeOfMovementDirectionReordersTheNextSnapshot(GameTestHelper helper) {
+		var level = helper.getLevel();
+		var dimension = level.dimension().identifier();
+		var origin = helper.absolutePos(new BlockPos(0, 2, 0));
+		var center = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		var sessions = new SessionManager(1);
+		var session = sessions.acceptSession(2, 1);
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		// The tick the player starts walking, set once the chunks are loaded so the sample's own ticks line up.
+		var walkingFrom = new AtomicLong(Long.MAX_VALUE);
+		var chain = new ServerChunkSnapshotChain(level.getServer()::getTickCount,
+			new ServerChunkCaptures(
+				d -> level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
+				new ServerChunkEntities(), new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), LIMITS),
+			owning(dimension, session, ring(center, 1)), turning(dimension, origin, walkingFrom), marks);
+		chain.join(session);
+		var held = square(center, 1);
+		var sent = new ArrayList<SnapshotPackets.Snapshot>();
+		var ready = new AtomicBoolean();
+		var requested = new AtomicBoolean();
+		var finished = new AtomicBoolean();
+		var failed = new AtomicReference<Throwable>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (finished.get() || failed.get() != null) return;
+			try {
+				if (!requested.getAndSet(true)) request(level, held);
+				if (!ready.get()) {
+					ready.set(allLoaded(level, held));
+					return;
+				}
+				walkingFrom.compareAndSet(Long.MAX_VALUE, server.getTickCount() + STATIONARY_TICKS);
+				chain.tick((id, snapshot) -> sent.add(snapshot));
+			} catch (Throwable thrown) {
+				failed.set(thrown);
+			}
+		});
+
+		helper.runAfterDelay(VERDICT_TICKS - 20, () -> {
+			finished.set(true);
+			try {
+				helper.assertTrue(failed.get() == null, "the chain failed: " + failed.get());
+				helper.assertTrue(sent.size() >= 3, "expected three snapshots, received " + sent.size());
+				assertAt(helper, sent.get(0), new ChunkPos(center.x() - 1, center.z() - 1), "the stationary plan");
+				assertAt(helper, sent.get(1), new ChunkPos(center.x() - 1, center.z()), "the stationary plan");
+				assertAt(helper, sent.get(2), new ChunkPos(center.x() + 1, center.z() - 1), "the eastward plan");
+			} finally {
+				chain.stop();
+				ServerChunkMarks.clear();
+			}
+			helper.succeed();
+		});
+	}
+
+	private static void assertAt(GameTestHelper helper, SnapshotPackets.Snapshot snapshot, ChunkPos expected,
+			String which) {
+		helper.assertTrue(snapshot.x() == expected.x() && snapshot.z() == expected.z(),
+			"the snapshot for " + which + " was " + snapshot.x() + "," + snapshot.z());
+	}
+
+	private static ServerChunkSnapshotChain.Ownership owning(Identifier dimension, UUID session,
+			List<ChunkPos> chunks) {
+		Set<ChunkPos> owned = new HashSet<>(chunks);
+		return new ServerChunkSnapshotChain.Ownership() {
+			@Override
+			public Optional<UUID> ownerSessionOf(Identifier at, ChunkPos position) {
+				return dimension.equals(at) && owned.contains(position) ? Optional.of(session) : Optional.empty();
+			}
+
+			@Override
+			public long generationOf(ChunkHashComparer.ChunkKey chunk) {
+				return 0L;
+			}
+		};
+	}
+
+	/** A player who stands still until {@code walkingFrom}, then walks one block east per tick. */
+	private static ServerChunkSnapshotChain.Sessions turning(Identifier dimension, BlockPos at,
+			AtomicLong walkingFrom) {
+		return new ServerChunkSnapshotChain.Sessions() {
+			@Override
+			public int ownershipRadius(UUID session) {
+				return 1;
+			}
+
+			@Override
+			public int viewDistance(UUID session) {
+				return 0;
+			}
+
+			@Override
+			public BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick) {
+				long from = walkingFrom.get();
+				double x = completedTick < from ? at.getX() : at.getX() + (completedTick - from + 1);
+				return new BackgroundSyncQueue.PlayerSample(completedTick, dimension, x, at.getZ(), false);
+			}
+		};
+	}
+
+	/**
+	 * The chunks one ring out from the centre, without the centre itself: the centre sorts before every ring, so a plan
+	 * that owned it would start with the same chunk before and after the turn and hide which order is in force.
+	 */
+	private static List<ChunkPos> ring(ChunkPos center, int radius) {
+		var positions = new ArrayList<ChunkPos>();
+		for (int dx = -radius; dx <= radius; dx++) {
+			for (int dz = -radius; dz <= radius; dz++) {
+				if (Math.max(Math.abs(dx), Math.abs(dz)) == radius) {
+					positions.add(new ChunkPos(center.x() + dx, center.z() + dz));
+				}
+			}
+		}
+		return positions;
+	}
+
+	private static List<ChunkPos> square(ChunkPos center, int radius) {
+		var positions = new ArrayList<ChunkPos>();
+		for (int dx = -radius; dx <= radius; dx++) {
+			for (int dz = -radius; dz <= radius; dz++) {
+				positions.add(new ChunkPos(center.x() + dx, center.z() + dz));
+			}
+		}
+		return positions;
+	}
+
+	private static void request(ServerLevel level, List<ChunkPos> positions) {
+		var source = level.getChunkSource();
+		for (var position : positions) source.addTicketWithRadius(HOLD, position, 0);
+	}
+
+	private static boolean allLoaded(ServerLevel level, List<ChunkPos> positions) {
+		var source = level.getChunkSource();
+		for (var position : positions) {
+			if (source.getChunk(position.x(), position.z(), ChunkStatus.FULL, false) == null) return false;
+		}
+		return true;
+	}
+}

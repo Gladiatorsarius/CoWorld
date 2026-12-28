@@ -25,6 +25,10 @@ import java.util.UUID;
  * tick and version the real server holds the chunk at, the owner generation the snapshot names, and the canonical
  * bytes.
  *
+ * <p>A plan stands until it is exhausted or its inputs move: the player's chunk, the direction they are
+ * facing, or the chunk sets. A refresh replaces pending work only, so a snapshot already under way is never
+ * restarted to reorder it.
+ *
  * <p>Everything it cannot establish it refuses rather than sends. A chunk whose boundary the caller cannot state, or
  * whose capture produces nothing, is finished without a packet and comes back on the next replan if it is still
  * needed; it is never sent with a guessed tick, version or generation. One snapshot is in flight per session, so a
@@ -115,6 +119,9 @@ public final class ChunkSnapshotSender {
 	/** How long a unit's chunk waits before it is offered again, in case the destination refused the first one. */
 	static final int RESEND_TICKS = 20;
 
+	/** The inputs each session's pending plan was built from, so a plan is replaced only when they move. */
+	private final Map<UUID, Planned> planned = new HashMap<>();
+
 	public ChunkSnapshotSender(Boundaries boundaries, Captures captures, ServerCaptureBudget budget,
 			ServerChunkBoundaries.Ticks ticks) {
 		this(boundaries, captures, budget, ticks, Hashes.NEVER);
@@ -173,6 +180,16 @@ public final class ChunkSnapshotSender {
 		Objects.requireNonNull(background, "background chunks");
 		Objects.requireNonNull(preparing, "preparing chunks");
 		BackgroundSyncQueue queue = queues.computeIfAbsent(sessionId, key -> new BackgroundSyncQueue());
+		// A replan replaces the pending order and leaves the in-flight chunk alone, so planning again when the inputs
+		// have moved is safe; it is not free, which is why the trigger is a change and not every call. It comes before
+		// the prepend below, because a replan replaces pending work and would otherwise drop a unit's chunks.
+		Planned inputs = new Planned(previous, current, ownership, view);
+		boolean replanned = false;
+		if (!inputs.matches(planned.get(sessionId))) {
+			queue.replan(previous, current, ownership, view, background);
+			planned.put(sessionId, inputs);
+			replanned = true;
+		}
 		// A unit being prepared does not wait for the rest of the plan: the destination can prepare nothing else, and
 		// the plan already holds hundreds of chunks the destination will refuse because it was offered none of them.
 		var sent = delivered.computeIfAbsent(sessionId, key -> new java.util.HashMap<>());
@@ -191,10 +208,8 @@ public final class ChunkSnapshotSender {
 			}
 			queue.prepend(current.dimension(), fresh);
 		}
-		// Plan only when nothing is pending: a replan replaces the pending order, so replanning on every call would
-		// send the first chunk again and never reach the rest of the plan.
 		Optional<BackgroundSyncQueue.Chunk> next = queue.beginNext();
-		if (next.isEmpty()) {
+		if (next.isEmpty() && !replanned) {
 			queue.replan(previous, current, ownership, view, background);
 			next = queue.beginNext();
 		}
@@ -240,11 +255,64 @@ public final class ChunkSnapshotSender {
 	public void retire(UUID sessionId) {
 		queues.remove(Objects.requireNonNull(sessionId, "session"));
 		delivered.remove(sessionId);
+		planned.remove(Objects.requireNonNull(sessionId, "session"));
 		budget.release(sessionId);
 	}
 
 	/** How many sessions this sender is planning for. */
 	public int sessionCount() {
 		return queues.size();
+	}
+
+	/**
+	 * The inputs one session's current plan was built from.
+	 *
+	 * <p>{@code docs/sync.md} refreshes the pending queue when the player's chunk, the direction they are moving, or the
+	 * requested areas change, which is exactly these fields: the chunk the sample falls in, the sign of the movement on
+	 * each horizontal axis, and the two chunk sets. The vector itself is not the trigger - it changes on almost every
+	 * tick a player walks, and a re-sort of a full view square measures about 0.5 ms, so a per-tick re-sort would cost
+	 * more than the ordering it buys. The sets are compared by identity and length because the chain hands the same
+	 * instances until its own inputs change; a caller that builds a fresh collection every tick replans every tick.
+	 */
+	private static final class Planned {
+		private final Identifier dimension;
+		private final int centerX;
+		private final int centerZ;
+		private final int facingX;
+		private final int facingZ;
+		private final Collection<ChunkPos> ownership;
+		private final Collection<ChunkPos> view;
+		private final int ownershipSize;
+		private final int viewSize;
+
+		private Planned(BackgroundSyncQueue.PlayerSample previous, BackgroundSyncQueue.PlayerSample current,
+				Collection<ChunkPos> ownership, Collection<ChunkPos> view) {
+			this.dimension = current.dimension();
+			this.centerX = chunkCoordinate(current.x());
+			this.centerZ = chunkCoordinate(current.z());
+			boolean moving = previous != null && previous.tick() == current.tick() - 1
+				&& previous.dimension().equals(current.dimension())
+				&& !previous.discontinuous() && !current.discontinuous();
+			this.facingX = moving ? (int) Math.signum(current.x() - previous.x()) : 0;
+			this.facingZ = moving ? (int) Math.signum(current.z() - previous.z()) : 0;
+			this.ownership = ownership;
+			this.view = view;
+			this.ownershipSize = ownership.size();
+			this.viewSize = view.size();
+		}
+
+		private boolean matches(Planned other) {
+			return other != null
+				&& facingX == other.facingX && facingZ == other.facingZ
+				&& centerX == other.centerX && centerZ == other.centerZ
+				&& dimension.equals(other.dimension)
+				&& ownership == other.ownership && ownershipSize == other.ownershipSize
+				&& view == other.view && viewSize == other.viewSize;
+		}
+	}
+
+	/** The chunk a block position falls in, using the same rounding the ordering queue uses. */
+	private static int chunkCoordinate(double blocks) {
+		return (int) Math.floor(Math.floor(blocks) / 16.0);
 	}
 }
