@@ -47,6 +47,8 @@ public final class HandshakeHandler {
 	private CacheDeclaration declaredCache;
 	/** The mod-state evidence this server holds for the session being negotiated. */
 	private final ModStateEvidence modState;
+	/** The gameplay settings every accept carries, so the child simulates the world it offloads from. */
+	private final java.util.Map<String, String> settings;
 
 	public HandshakeHandler(CoWorldConfig config, SessionManager sessions,
 							ServerGamePacketListenerImpl listener, String schemaId, int schemaVersion) {
@@ -62,6 +64,13 @@ public final class HandshakeHandler {
 	public HandshakeHandler(CoWorldConfig config, SessionManager sessions,
 							ServerGamePacketListenerImpl listener, String releaseVersion,
 							String schemaId, int schemaVersion, ModStateEvidence modState) {
+		this(config, sessions, listener, releaseVersion, schemaId, schemaVersion, modState, java.util.Map.of());
+	}
+
+	public HandshakeHandler(CoWorldConfig config, SessionManager sessions,
+							ServerGamePacketListenerImpl listener, String releaseVersion,
+							String schemaId, int schemaVersion, ModStateEvidence modState,
+							java.util.Map<String, String> settings) {
 		this.config = config;
 		this.sessions = sessions;
 		this.listener = listener;
@@ -71,6 +80,8 @@ public final class HandshakeHandler {
 		this.schemaId = schemaId;
 		this.schemaVersion = schemaVersion;
 		this.modState = Objects.requireNonNull(modState, "mod state evidence");
+		this.settings = gladiatorsarius.coworld.common.protocol.CarriedServerSettings.of(
+			Objects.requireNonNull(settings, "carried settings"));
 	}
 
 	public State state() {
@@ -179,7 +190,7 @@ public final class HandshakeHandler {
 		// A launch is permitted only on positive evidence, never by the absence of a veto, so a server that has
 		// established no mod-state evidence sends UNVERIFIED and the client launches no child.
 		return new Accept(ProtocolVersion.V1, requestedRadius, config.syncSpeedLimit(), sessionId,
-			modState.verdict(sessionId));
+			modState.verdict(sessionId), settings);
 	}
 
 	/**
