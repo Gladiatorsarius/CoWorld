@@ -31,6 +31,8 @@ public final class HandoverRelay {
 	/** The rejoin hash exchange between a client and its child, which rides the same link. */
 	public static final byte HASH_REQUEST = 9;
 	public static final byte HASH_REPLY = 10;
+	/** The player's own state on its way to the side that has to become authoritative for them. */
+	public static final byte PLAYER_STATE = 11;
 	/** The child's messages to the real server. */
 	public static final byte READY = 5;
 	public static final byte FINAL_MARKER = 6;
@@ -93,6 +95,7 @@ public final class HandoverRelay {
 			case HandoverPackets.AbortApplied ignored -> ABORT_APPLIED;
 			case HashRelay.Request ignored -> HASH_REQUEST;
 			case HashRelay.Reply ignored -> HASH_REPLY;
+			case gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer ignored -> PLAYER_STATE;
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		};
 	}
@@ -109,6 +112,8 @@ public final class HandoverRelay {
 			case HandoverPackets.AbortApplied value -> HandoverPackets.AbortApplied.CODEC.encode(body, value);
 			case HashRelay.Request value -> HashRelay.Request.CODEC.encode(body, value);
 			case HashRelay.Reply value -> HashRelay.Reply.CODEC.encode(body, value);
+			case gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer value ->
+				gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC.encode(body, value);
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		}
 	}
@@ -125,6 +130,7 @@ public final class HandoverRelay {
 			case ABORT_APPLIED -> HandoverPackets.AbortApplied.CODEC.decode(body);
 			case HASH_REQUEST -> HashRelay.Request.CODEC.decode(body);
 			case HASH_REPLY -> HashRelay.Reply.CODEC.decode(body);
+			case PLAYER_STATE -> gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC.decode(body);
 			default -> throw new IllegalArgumentException("unknown handover frame tag");
 		};
 	}
