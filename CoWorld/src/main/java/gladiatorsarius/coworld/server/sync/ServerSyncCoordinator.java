@@ -62,6 +62,8 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	private static final int OUTBOUND_HIGH_WATER = 64;
 
 	private final Map<ServerPlayer, Session> sessions = new ConcurrentHashMap<>();
+	/** Chunk snapshots for these sessions, once a caller supplies them. */
+	private volatile SessionSnapshots snapshots;
 	private final ExecutorService manifestExecutor = boundedExecutor("coworld-sync-manifest", 16);
 	private final ExecutorService readExecutor = boundedExecutor("coworld-sync-read", 64);
 
@@ -265,6 +267,11 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			manifest.manifest());
 	}
 
+	/** Supply the chunk-snapshot stepper. Without one, this coordinator sends file data only. */
+	public void snapshots(SessionSnapshots snapshots) {
+		this.snapshots = snapshots;
+	}
+
 	public void tick() {
 		sessions.forEach((player, session) -> {
 			if (session.failureReason != 0) {
@@ -292,6 +299,10 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				}
 				session.manifestSent = true;
 				session.lastProgress = System.nanoTime();
+			}
+			SessionSnapshots stepper = this.snapshots;
+			if (stepper != null && session.sessionId != null) {
+				sendSnapshot(stepper, player, session);
 			}
 			if (!session.needsTransfer) {
 				return;
@@ -425,9 +436,27 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		sessions.remove(player);
 	}
 
+	/** One chunk snapshot for this session, if one is ready. The player's own position is the ordering sample. */
+	private static void sendSnapshot(SessionSnapshots stepper, ServerPlayer player, Session session) {
+		var level = (net.minecraft.server.level.ServerLevel) player.level();
+		var sample = new gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue.PlayerSample(
+			level.getGameTime(), level.dimension().identifier(), player.getX(), player.getZ(), false);
+		try {
+			stepper.tick(session.sessionId, sample,
+				(id, snapshot) -> ServerPlayNetworking.send(player, snapshot));
+		} catch (RuntimeException failed) {
+			CoWorldLog.debug("[sync] chunk snapshot not sent session={} reason={}", session.sessionId,
+				failed.getMessage());
+		}
+	}
+
 	public void disconnect(ServerPlayer player) {
 		Session session = sessions.remove(player);
 		close(session);
+		SessionSnapshots stepper = this.snapshots;
+		if (stepper != null && session != null && session.sessionId != null) {
+			stepper.retire(session.sessionId);
+		}
 	}
 
 	public void stop() {

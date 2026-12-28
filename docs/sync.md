@@ -32,6 +32,8 @@ The server-side `BackgroundSyncQueue` orders pending candidates supplied by a fu
 
 `SessionChunkSets` supplies the two classes the ordering starts from for one session: the chunks of its requested ownership radius whose committed owner is that session, and the chunks of its view radius. A chunk in both is offered as ownership, because the queue keeps the first class a chunk appears in. Background chunks are not included - they are stored world chunks outside both squares, which needs the store rather than the ledger, and the docs forbid generating terrain to fill the cache, so an empty background set is a smaller cache rather than a wrong order. `SessionSnapshots` then sends at most one snapshot per session per tick, keeping each session's last authoritative sample so the queue can tell a moving player from a stationary one, and retiring a session's sample and queue when it disconnects.
 
+`ServerChunkBoundaries` joins the three facts a snapshot names, each from its own owner: the completed tick from the server's tick counter, the version from `ServerChunkVersions`, and the owner generation from the ownership record. A chunk nothing has anchored has no boundary, and the sender then sends nothing for it. The sync coordinator calls the snapshot stepper once per session per tick after the manifest is out, and retires a session's stepper on disconnect, so the ordering sample, the queue and the tracked chunks are released with the session.
+
 ## Snapshot and delta ordering
 
 Capture a complete chunk snapshot at the end of an identified tick N, with its chunk version V. Capturing that boundary and starting delta tracking are one consistent operation: every later change is queued, including changes made while the snapshot is still in transit.
