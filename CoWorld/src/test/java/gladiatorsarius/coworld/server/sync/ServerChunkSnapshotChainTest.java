@@ -40,6 +40,10 @@ class ServerChunkSnapshotChainTest {
 		private int ownershipRadius;
 		private int viewDistance;
 		private boolean hasSample = true;
+		private Identifier sampleDimension = DIMENSION;
+		private double sampleX = 1.0;
+		private double sampleZ = 1.0;
+		private int ownershipLookups;
 		private ServerChunkSnapshotChain chain;
 
 		private Fixture() {
@@ -51,6 +55,7 @@ class ServerChunkSnapshotChainTest {
 				new ServerChunkSnapshotChain.Ownership() {
 					@Override
 					public Optional<UUID> ownerSessionOf(Identifier dimension, ChunkPos position) {
+						ownershipLookups++;
 						boolean owned = ownsEveryChunk || (ownsTheChunk && CENTER.equals(position));
 						return owned && DIMENSION.equals(dimension) ? Optional.of(SESSION) : Optional.empty();
 					}
@@ -74,7 +79,8 @@ class ServerChunkSnapshotChainTest {
 					@Override
 					public BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick) {
 						return hasSample
-							? new BackgroundSyncQueue.PlayerSample(completedTick, DIMENSION, 1.0, 1.0, false) : null;
+							? new BackgroundSyncQueue.PlayerSample(completedTick, sampleDimension, sampleX, sampleZ,
+								false) : null;
 					}
 				}, marks);
 		}
@@ -190,6 +196,81 @@ class ServerChunkSnapshotChainTest {
 		fixture.tick();
 
 		assertEquals(1, fixture.sent.size());
+	}
+
+	@Test
+	void theChunkSetsAreKeptUntilAnInputChanges() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+		assertEquals(1, fixture.ownershipLookups);
+
+		fixture.tick();
+		fixture.tick = 9L;
+		fixture.tick();
+
+		assertEquals(1, fixture.ownershipLookups);
+	}
+
+	@Test
+	void aMovedPlayerRebuildsTheChunkSets() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+
+		fixture.sampleX = 40.0;
+		fixture.tick();
+
+		assertEquals(2, fixture.ownershipLookups);
+	}
+
+	@Test
+	void aChangedViewDistanceRebuildsTheChunkSets() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+
+		fixture.viewDistance = 1;
+		fixture.tick();
+
+		assertTrue(fixture.ownershipLookups > 1, "a new view distance reused the cached sets");
+	}
+
+	@Test
+	void aChangedOwnershipRadiusRebuildsTheChunkSets() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+
+		fixture.ownershipRadius = 1;
+		fixture.tick();
+
+		assertTrue(fixture.ownershipLookups > 1, "a new ownership radius reused the cached sets");
+	}
+
+	@Test
+	void aChangedDimensionRebuildsTheChunkSets() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+
+		fixture.sampleDimension = Identifier.fromNamespaceAndPath("minecraft", "the_nether");
+		fixture.tick();
+
+		assertEquals(2, fixture.ownershipLookups);
+	}
+
+	@Test
+	void aLeftSessionBuildsItsChunkSetsAgain() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+
+		fixture.chain.leave(SESSION);
+		fixture.chain.join(SESSION);
+		fixture.tick();
+
+		assertEquals(2, fixture.ownershipLookups);
 	}
 
 	@Test
