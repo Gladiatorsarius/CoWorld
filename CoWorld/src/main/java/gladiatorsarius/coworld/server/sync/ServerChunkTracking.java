@@ -90,11 +90,19 @@ public final class ServerChunkTracking {
 		return java.util.Set.copyOf(sessions.keySet());
 	}
 
-	/** Stop tracking one chunk: its transfer completed, aborted, or the chunk unloaded. */
+	/**
+	 * Stop tracking one chunk: its transfer completed, aborted, or the chunk unloaded.
+	 *
+	 * <p>The version goes with it. A chunk that unloads and comes back cannot be trusted to have changed nothing while
+	 * it was gone - its saved scheduled ticks come back without a mark - so a stale version must not survive to be read
+	 * as a boundary. Tracking it again anchors a fresh version from the state that is sent then.
+	 */
 	public boolean release(ChunkHashComparer.ChunkKey chunk) {
 		Objects.requireNonNull(chunk, "chunk");
 		marks.unwatch(chunk);
-		return sessions.remove(chunk) != null;
+		boolean tracked = sessions.remove(chunk) != null;
+		versions.drop(chunk);
+		return tracked;
 	}
 
 	/** Stop tracking everything one session held: it ended. */
@@ -107,6 +115,7 @@ public final class ServerChunkTracking {
 			if (!entry.getValue().equals(session)) continue;
 			entries.remove();
 			marks.unwatch(entry.getKey());
+			versions.drop(entry.getKey());
 			dropped++;
 		}
 		return dropped;
