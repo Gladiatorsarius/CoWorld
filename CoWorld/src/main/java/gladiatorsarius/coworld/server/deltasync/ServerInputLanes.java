@@ -55,6 +55,25 @@ public final class ServerInputLanes {
 	}
 
 	/**
+	 * Move one target from the session handing it over to the session taking it, at the floor the handing-over session
+	 * acknowledged. The sequence history travels with the target, so the new owner's routing answers for it and the
+	 * old owner's no longer does.
+	 *
+	 * @return false when the handing-over session has no such target, so nothing was moved
+	 */
+	public boolean handOver(ChunkHashComparer.ChunkKey chunk, UUID fromSession, UUID toSession, long toGeneration) {
+		Objects.requireNonNull(chunk, "chunk");
+		Objects.requireNonNull(fromSession, "fromSession");
+		Objects.requireNonNull(toSession, "toSession");
+		var from = routes.get(fromSession);
+		if (from == null) return false;
+		var sequencer = from.take(chunk, fromSession, toSession, toGeneration);
+		if (sequencer == null) return false;
+		routes.computeIfAbsent(toSession, ignored -> new InputRouting()).adopt(chunk, sequencer);
+		return true;
+	}
+
+	/**
 	 * Take one acknowledgement from an owner. The watermark names its own target, session and generation, and a
 	 * session can only acknowledge its own routing.
 	 */

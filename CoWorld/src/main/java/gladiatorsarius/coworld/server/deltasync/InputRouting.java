@@ -179,6 +179,39 @@ public final class InputRouting {
 	}
 
 	/**
+	 * Take this target out of this routing so another session's routing can own it, committed to the next scope on the
+	 * floor this routing itself acknowledged.
+	 *
+	 * <p>A handover moves a target between sessions, and each session has its own routing, so the sequence history has
+	 * to travel with the target: leaving it here would route the new owner's actions to a session that no longer owns
+	 * the chunk. The watermark is built here, from this routing's own acknowledged floor, because that is the only
+	 * evidence the real server has of what the owner applied before it let go.
+	 *
+	 * @return the sequencer to adopt, or null when this routing has no such target or it is not routed to that session
+	 */
+	InputSequencer take(ChunkHashComparer.ChunkKey chunk, UUID expectedSession, UUID nextSession, long nextGeneration) {
+		var sequencer = sequencers.get(Objects.requireNonNull(chunk, "chunk"));
+		if (sequencer == null) return null;
+		var current = sequencer.acknowledged().scope();
+		if (!current.ownerSession().equals(expectedSession)) return null;
+		var installed = new InputPackets.Watermark(new InputPackets.Scope(chunk.dimension(),
+			chunk.position().x(), chunk.position().z(), current.ownerSession(), current.generation()),
+			sequencer.acknowledged().lastAppliedSequence());
+		if (!commit(chunk, current.ownerSession(), current.generation(), nextSession, nextGeneration, installed)) {
+			return null;
+		}
+		sequencers.remove(chunk);
+		return sequencer;
+	}
+
+	/** Adopt a target another routing handed over, so this session's routing answers for it from now on. */
+	void adopt(ChunkHashComparer.ChunkKey chunk, InputSequencer sequencer) {
+		Objects.requireNonNull(chunk, "chunk");
+		Objects.requireNonNull(sequencer, "sequencer");
+		sequencers.put(chunk, sequencer);
+	}
+
+	/**
 	 * The acknowledged floor per target, which is the map {@link BaselineInputFloors#project} takes as its
 	 * authoritative watermarks. A target with nothing acknowledged yet reports a floor of zero, which is a real floor.
 	 */
