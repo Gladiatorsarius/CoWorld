@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -181,6 +182,104 @@ class SnapshotPartsTest {
 		assertEquals(32 * 1024, SnapshotParts.partBytes(1_000_000L));
 		assertEquals(4096 - SnapshotParts.headerBytes(), SnapshotParts.partBytes(4096L));
 		assertTrue(SnapshotParts.partBytes(1L) >= 1);
+	}
+
+	@Test
+	void theHeaderIsTheOverheadTheBucketPaysForAPart() {
+		// The boundary and framing a part costs beyond its content. Pinned, because it is a wire size: a change here
+		// changes what every part costs the bucket.
+		assertEquals(8 + 2 + 2 + 2 + SnapshotPackets.MAX_DIMENSION_CHARS + 4 + 4 + 3 * 8 + 4,
+			SnapshotParts.headerBytes());
+	}
+
+	@Test
+	void aPartCountFollowsItsBoundaries() {
+		assertEquals(1, SnapshotParts.partCount(1, 1024));
+		assertEquals(1, SnapshotParts.partCount(SnapshotPackets.MAX_PART_BYTES, SnapshotPackets.MAX_PART_BYTES));
+		assertEquals(2, SnapshotParts.partCount(SnapshotPackets.MAX_PART_BYTES + 1, SnapshotPackets.MAX_PART_BYTES));
+		assertEquals(SnapshotPackets.SNAPSHOT_LIMIT / SnapshotPackets.MAX_PART_BYTES,
+			SnapshotParts.partCount(SnapshotPackets.SNAPSHOT_LIMIT, SnapshotPackets.MAX_PART_BYTES));
+		assertThrows(IllegalArgumentException.class,
+			() -> SnapshotParts.partCount(SnapshotPackets.SNAPSHOT_LIMIT + 1, 1024));
+		assertThrows(IllegalArgumentException.class,
+			() -> SnapshotParts.partCount(100, SnapshotPackets.MAX_PART_BYTES + 1));
+	}
+
+	@Test
+	void aPartIndexAndCountFollowTheirBoundaries() {
+		var part = new byte[]{1};
+		assertDoesNotThrow(() -> new SnapshotPackets.SnapshotPart(SESSION, 1L, 0, 1, DIMENSION, 0, 0, 0L, 0L, 0L,
+			part));
+		assertDoesNotThrow(() -> new SnapshotPackets.SnapshotPart(SESSION, 1L, SnapshotPackets.MAX_PARTS - 1,
+			SnapshotPackets.MAX_PARTS, DIMENSION, 0, 0, 0L, 0L, 0L, part));
+		assertDoesNotThrow(() -> new SnapshotPackets.SnapshotPart(SESSION, 1L, 0, SnapshotPackets.MAX_PARTS, DIMENSION,
+			0, 0, 0L, 0L, 0L, part));
+		assertThrows(IllegalArgumentException.class, () -> new SnapshotPackets.SnapshotPart(SESSION, 1L, 0,
+			SnapshotPackets.MAX_PARTS + 1, DIMENSION, 0, 0, 0L, 0L, 0L, part));
+		assertThrows(IllegalArgumentException.class,
+			() -> new SnapshotPackets.SnapshotPart(SESSION, 1L, -1, 2, DIMENSION, 0, 0, 0L, 0L, 0L, part));
+		assertThrows(IllegalArgumentException.class,
+			() -> new SnapshotPackets.SnapshotPart(SESSION, 1L, 2, 2, DIMENSION, 0, 0, 0L, 0L, 0L, part));
+	}
+
+	@Test
+	void aPartSizeFollowsItsBoundaries() {
+		assertDoesNotThrow(() -> new SnapshotPackets.SnapshotPart(SESSION, 1L, 0, 1, DIMENSION, 0, 0, 0L, 0L, 0L,
+			new byte[1]));
+		assertDoesNotThrow(() -> new SnapshotPackets.SnapshotPart(SESSION, 1L, 0, 1, DIMENSION, 0, 0, 0L, 0L, 0L,
+			new byte[SnapshotPackets.MAX_PART_BYTES]));
+		assertThrows(IllegalArgumentException.class,
+			() -> new SnapshotPackets.SnapshotPart(SESSION, 1L, 0, 1, DIMENSION, 0, 0, 0L, 0L, 0L,
+				new byte[SnapshotPackets.MAX_PART_BYTES + 1]));
+		assertThrows(IllegalArgumentException.class,
+			() -> new SnapshotPackets.SnapshotPart(SESSION, 1L, 0, 1, DIMENSION, 0, 0, 0L, 0L, 0L, new byte[0]));
+	}
+
+	@Test
+	void anIdleTimeoutOfOneNanosecondIsAllowed() {
+		assertDoesNotThrow(() -> new SnapshotParts.Assembler(1L, () -> 0L));
+		assertThrows(IllegalArgumentException.class, () -> new SnapshotParts.Assembler(0L, () -> 0L));
+	}
+
+	@Test
+	void anAssemblyIsKeptUntilTheTimeoutHasPassed() {
+		long[] clock = {1_000_000_000L};
+		var parts = SnapshotParts.split(snapshot(70_000), SNAPSHOT_ID, 32 * 1024);
+		var assembler = assembler(clock);
+		assembler.accept(parts.get(0));
+
+		// Exactly the timeout later the assembly is still the one being assembled, so its first part is a duplicate.
+		clock[0] = 2_000_000_000L;
+
+		assertEquals(SnapshotParts.Outcome.PART, assembler.accept(parts.get(1)).outcome());
+		assertEquals(SnapshotParts.Outcome.REFUSED, assembler.accept(parts.get(0)).outcome());
+	}
+
+	@Test
+	void aPartFromAnAssemblyStartedAtTheSameInstantIsKept() {
+		long[] clock = {1_000_000_000L};
+		var assembler = assembler(clock);
+		for (int index = 0; index < SnapshotParts.Assembler.MAX_ASSEMBLIES; index++) {
+			assembler.accept(firstPartOf(new UUID(0L, 100L + index)));
+		}
+
+		assertEquals(SnapshotParts.Outcome.REFUSED, assembler.accept(firstPartOf(new UUID(0L, 200L))).outcome());
+		assertEquals(SnapshotParts.Assembler.MAX_ASSEMBLIES, assembler.assemblyCount());
+	}
+
+	@Test
+	void anAssemblyIsNotSweptBeforeItsTimeout() {
+		long[] clock = {0L};
+		var assembler = assembler(clock);
+		for (int index = 0; index < SnapshotParts.Assembler.MAX_ASSEMBLIES; index++) {
+			assembler.accept(firstPartOf(new UUID(0L, 100L + index)));
+		}
+
+		// Exactly the timeout: still held, so the cap still refuses a fifth.
+		clock[0] = 1_000_000_000L;
+
+		assertEquals(SnapshotParts.Outcome.REFUSED, assembler.accept(firstPartOf(new UUID(0L, 200L))).outcome());
+		assertEquals(SnapshotParts.Assembler.MAX_ASSEMBLIES, assembler.assemblyCount());
 	}
 
 	@Test
