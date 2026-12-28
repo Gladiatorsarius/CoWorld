@@ -128,6 +128,8 @@ class SubServerCycleDriverTest {
 
 		assertEquals(1, driver.tail(noEntities(), TICK + 1).orElseThrow().sequence());
 		assertEquals(2, driver.tail(noEntities(), TICK + 2).orElseThrow().sequence());
+		assertEquals(List.of(TICK, TICK + 1, TICK + 2), source.asked,
+			"the baseline is read at its own boundary and each tail asks for the next logical tick");
 	}
 
 	@Test
@@ -138,6 +140,7 @@ class SubServerCycleDriverTest {
 
 		assertTrue(driver.tail(noEntities(), TICK + 1).isEmpty(), "no row means no heartbeat");
 		assertEquals(0, driver.trackedCount());
+		assertTrue(source.calls.contains("retire"), "the track that could not produce is retired");
 		assertTrue(driver.tail(noEntities(), TICK + 2).isEmpty());
 	}
 
@@ -172,6 +175,8 @@ class SubServerCycleDriverTest {
 		assertTrue(driver.track(null, scope(CHUNK), SELECTED, boundary(TICK + 5, VERSION + 4), HISTORY, List.of()));
 
 		assertEquals(1, driver.trackedCount());
+		assertEquals(List.of("begin", "tail", "retire", "begin", "tail"), source.calls,
+			"the replaced track is retired before its replacement starts");
 		assertEquals(TICK + 5, driver.frontiers().get(HISTORY).tick());
 	}
 
@@ -184,6 +189,7 @@ class SubServerCycleDriverTest {
 		driver.retire(CHUNK);
 
 		assertEquals(0, driver.trackedCount());
+		assertTrue(source.calls.contains("retire"), "the source track is retired with the chunk");
 		assertTrue(driver.frontiers().isEmpty());
 		assertTrue(driver.tail(noEntities(), TICK + 1).isEmpty());
 	}
