@@ -7,9 +7,11 @@
 		"ConnectionSendMixin",
 		"LevelBlockEventMixin",
 		"LevelChunkSetBlockStateMixin",
+		"LevelTicksMixin",
 		"PersistentEntitySectionCallbackMixin",
 		"ServerKeepAliveMixin",
-		"ServerLevelEntityCallbacksMixin"
+		"ServerLevelEntityCallbacksMixin",
+		"ServerLevelTickSourcesMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

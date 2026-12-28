@@ -39,18 +39,19 @@ public final class ServerLevelEntityCallbacksMixin {
 		var dimension = this$0.dimension().identifier();
 		ServerChunkMarks.onEntityArrived(dimension, entity.getUUID(), entity.getBlockX(), entity.getBlockZ());
 		for (Entity passenger : entity.getPassengers()) {
-			ServerChunkMarks.onEntityChanged(this$0, passenger);
+			ServerChunkMarks.onEntityChanged(this$0.dimension().identifier(), passenger.getBlockX(),
+				passenger.getBlockZ());
 		}
 	}
 
 	@Inject(method = "onTrackingStart(Lnet/minecraft/world/entity/Entity;)V", at = @At("RETURN"))
 	private void coworld$markEntityTracked(Entity entity, CallbackInfo ci) {
-		ServerChunkMarks.onEntityChanged(this$0, entity);
+		ServerChunkMarks.onEntityChanged(this$0.dimension().identifier(), entity.getBlockX(), entity.getBlockZ());
 	}
 
 	@Inject(method = "onTrackingEnd(Lnet/minecraft/world/entity/Entity;)V", at = @At("RETURN"))
 	private void coworld$markEntityUntracked(Entity entity, CallbackInfo ci) {
-		ServerChunkMarks.onEntityChanged(this$0, entity);
+		ServerChunkMarks.onEntityChanged(this$0.dimension().identifier(), entity.getBlockX(), entity.getBlockZ());
 		// An entity that stopped being tracked will not arrive anywhere: its recorded departure is dead weight.
 		ServerChunkMarks.clearDeparture(entity.getUUID());
 	}

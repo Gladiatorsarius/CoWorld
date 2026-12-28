@@ -28,7 +28,7 @@ public final class LevelChunkSetBlockStateMixin {
 		boolean changed = cir.getReturnValue() != null;
 		BandChangeTrigger.onStateChanged(chunk, pos, changed);
 		if (changed) {
-			ServerChunkMarks.onBlockStateChanged(chunk, pos);
+			ServerChunkMarks.onBlockStateChanged(chunk.getLevel().dimension().identifier(), pos);
 		}
 	}
 }
