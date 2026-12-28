@@ -257,6 +257,20 @@ public final class ResidentChunkGeneralInstall {
 		return writer.end().toByteArray();
 	}
 
+	/**
+	 * The fields that differ between a capture and the snapshot, compared the way the install's own verdict compares
+	 * them: the level's sub-tick counter stands in for the snapshot's, because that counter belongs to the destination
+	 * and counts its own sub-ticks, and the entity rows come from the capture, because entities are compared separately
+	 * at the install tail. Anything else is a real difference and is named.
+	 */
+	public static List<String> differingFieldsAsInstalled(ServerLevel level, byte[] after, byte[] wanted,
+			CanonicalReader.Limits limits) {
+		Objects.requireNonNull(level, "level");
+		var expected = withEntities(withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), after,
+			limits);
+		return differingFields(after, expected, limits);
+	}
+
 	/** The snapshot's bytes with the level's sub-tick counter set to what the destination now holds. */
 	static byte[] withSubTickCount(byte[] canonical, long subTickCount, CanonicalReader.Limits limits) {
 		var root = CanonicalReader.decodeRoot(canonical, limits);
