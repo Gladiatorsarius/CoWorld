@@ -7,6 +7,7 @@ import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.server.handover.HandoverCoordinator;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -110,6 +111,16 @@ public final class ServerCycleLanes {
 				var baseline = new HashMap<>(existing.installed());
 				baseline.remove(history);
 				lanes.put(source.sessionId(), open(source, baseline, existing.installedSequence()));
+			}
+		}
+		var inputs = this.inputs;
+		if (inputs != null && commit.offer().source() instanceof OwnershipLedger.SubServer source
+				&& commit.ownership().owner() instanceof OwnershipLedger.SubServer destination) {
+			// The sequence history of every member travels with the unit: a target left on the old session's routing
+			// would send the new owner's actions to a session that no longer owns the chunk.
+			for (var member : unit.chunks()) {
+				inputs.handOver(new ChunkHashComparer.ChunkKey(unit.dimension(), member), source.sessionId(),
+					destination.sessionId(), commit.ownership().generation());
 			}
 		}
 	}

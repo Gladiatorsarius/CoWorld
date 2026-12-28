@@ -79,6 +79,32 @@ class ServerInputLanesTest {
 	}
 
 	@Test
+	void aHandoverMovesTheTargetToTheSessionThatTookIt() {
+		var lanes = new ServerInputLanes();
+		var next = new UUID(0L, 0xBB);
+		lanes.joined(SESSION);
+		lanes.joined(next);
+		lanes.routing(SESSION).orElseThrow().forward(KEY, SESSION, 4, new UUID(0L, 1L), update());
+
+		assertTrue(lanes.handOver(KEY, SESSION, next, 5), "the target moves with the unit");
+
+		assertTrue(lanes.routing(SESSION).orElseThrow().route(KEY).isEmpty(),
+			"the session that handed the unit over no longer answers for its inputs");
+		var moved = lanes.routing(next).orElseThrow().route(KEY).orElseThrow();
+		assertEquals(next, moved.ownerSession());
+		assertEquals(5, moved.generation(), "and the new owner's generation is the one the commit installed");
+	}
+
+	@Test
+	void aHandoverForATargetTheSourceNeverHeldMovesNothing() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+
+		assertFalse(lanes.handOver(KEY, SESSION, new UUID(0L, 0xBB), 5),
+			"nothing was sequenced for that target, so there is nothing to move");
+	}
+
+	@Test
 	void aDisconnectDropsTheRoutes() {
 		var lanes = new ServerInputLanes();
 		lanes.joined(SESSION);
