@@ -9,6 +9,7 @@ import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Position;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.MemberSample;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.Sample;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Offer;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
@@ -148,10 +149,18 @@ public final class ClaimRounds {
     public enum Refusal {
         /** The dimension has no set graph yet, so nothing says which chunks form a unit. */
         NO_GRAPH,
-        /** The seed's component is not resolved, so the unit it would belong to is still moving. */
-        COMPONENT_UNRESOLVED,
+        /** The rule registry itself is not resolved, so no border of the dimension can be. */
+        REGISTRY_UNRESOLVED,
         /** The seed's component holds no chunk. */
         COMPONENT_EMPTY,
+        /** A border of the component was never evaluated, so the component is not proven closed. */
+        BORDER_MISSING,
+        /** A border of the component is stale: its captured summary no longer matches the chunk's revision. */
+        BORDER_STALE,
+        /** A border of the component is at a height or in a world the rules cannot evaluate. */
+        BORDER_UNSUPPORTED,
+        /** A border of the component was evaluated and left unresolved, so the rules could not prove it. */
+        BORDER_UNRESOLVED,
         /** A chunk of the component has no captured revision, so the unit cannot be attested. */
         MISSING_REVISION
     }
@@ -166,9 +175,12 @@ public final class ClaimRounds {
         if (graph == null) {
             return Optional.of(Refusal.NO_GRAPH);
         }
+        if (graph.registryStatus() != Status.RESOLVED) {
+            return Optional.of(Refusal.REGISTRY_UNRESOLVED);
+        }
         var component = graph.component(new Chunk(seed.member().x(), seed.member().z()));
         if (component.status() != Status.RESOLVED) {
-            return Optional.of(Refusal.COMPONENT_UNRESOLVED);
+            return borderRefusal(graph, component);
         }
         if (component.chunks().isEmpty()) {
             return Optional.of(Refusal.COMPONENT_EMPTY);
@@ -179,6 +191,40 @@ public final class ClaimRounds {
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * Why a component that holds chunks is still unresolved: the first border around one of its chunks that this
+     * graph has no resolved edge for. A component is resolved only when every border around every member is, so the
+     * answer names the border that refuses it and not only that something did.
+     */
+    private static Optional<Refusal> borderRefusal(RedstoneSetGraph graph, RedstoneSetGraph.Component component) {
+        var seen = new HashSet<Boundary>();
+        for (var chunk : component.chunks()) {
+            for (var boundary : Boundary.around(chunk)) {
+                if (!seen.add(boundary)) {
+                    continue;
+                }
+                var status = graph.borderStatus(boundary);
+                if (status == null) {
+                    return Optional.of(Refusal.BORDER_MISSING);
+                }
+                switch (status) {
+                    case STALE -> {
+                        return Optional.of(Refusal.BORDER_STALE);
+                    }
+                    case UNSUPPORTED, WORLD_UNSUPPORTED -> {
+                        return Optional.of(Refusal.BORDER_UNSUPPORTED);
+                    }
+                    case MISSING -> {
+                        return Optional.of(Refusal.BORDER_MISSING);
+                    }
+                    case RESOLVED -> {
+                    }
+                }
+            }
+        }
+        return Optional.of(Refusal.BORDER_UNRESOLVED);
     }
 
     private Sample sample(long tick, Seed seed, Facts facts) {

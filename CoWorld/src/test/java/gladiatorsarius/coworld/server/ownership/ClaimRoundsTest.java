@@ -71,6 +71,20 @@ class ClaimRoundsTest {
     }
 
     @Test
+    void refusesAComponentWhoseTrackedNeighbourHasNoEdge() {
+        var north = new Chunk(A.x(), A.z() - 1);
+        var first = topology.observe(DIMENSION, -64, 384, A);
+        var second = topology.observe(DIMENSION, -64, 384, B);
+        topology.observe(DIMENSION, -64, 384, north);
+        topology.accept(new Summary(DIMENSION, EAST, A, first, ID, -64, 320, Map.of()));
+        topology.accept(new Summary(DIMENSION, EAST, B, second, ID, -64, 320, Map.of()));
+
+        assertEquals(java.util.Optional.of(ClaimRounds.Refusal.BORDER_MISSING),
+            rounds.refusal(new Seed(WORLD, A_POS)),
+            "a tracked chunk whose border was never evaluated still refuses the whole component");
+    }
+
+    @Test
     void namesTheMissingGraphAsTheRefusal() {
         assertEquals(java.util.Optional.of(ClaimRounds.Refusal.NO_GRAPH),
             rounds.refusal(new Seed(WORLD, A_POS)), "no observed boundary means no graph to rank");
@@ -81,8 +95,8 @@ class ClaimRoundsTest {
         topology.observe(DIMENSION, -64, 384, A);
         topology.accept(new Summary(DIMENSION, EAST, A, new Revision(0, 1), ID, -64, 320, Map.of()));
 
-        assertEquals(java.util.Optional.of(ClaimRounds.Refusal.COMPONENT_UNRESOLVED),
-            rounds.refusal(new Seed(WORLD, A_POS)), "a half-joined boundary refuses the seed, and says so");
+        assertEquals(java.util.Optional.of(ClaimRounds.Refusal.BORDER_MISSING),
+            rounds.refusal(new Seed(WORLD, A_POS)), "a border nobody evaluated refuses the seed, and says so");
     }
 
     @Test

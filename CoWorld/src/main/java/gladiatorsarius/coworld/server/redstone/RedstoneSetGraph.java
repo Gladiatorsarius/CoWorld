@@ -306,6 +306,17 @@ public final class RedstoneSetGraph {
         return components;
     }
 
+    /** The rule registry's own status, which refuses every component before any border is considered. */
+    public Status registryStatus() {
+        return index.registryStatus();
+    }
+
+    /** The status of one border's edge, or null when this graph holds no edge for it. */
+    public Status borderStatus(Boundary boundary) {
+        var edge = edges.get(boundary);
+        return edge == null ? null : edge.status();
+    }
+
     /** Recompute through cached metadata only; stale links conservatively retain their known members. */
     public Component component(Chunk start) {
         var status = index.registryStatus();
