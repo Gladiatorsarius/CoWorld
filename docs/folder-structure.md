@@ -233,6 +233,8 @@ server/
 │   └── ResultBroadcaster.java          # relays owner results to other players
 ├── handover/                           # handover.md
 │   ├── HandoverCoordinator.java        # offer and adopt driver: readiness, stop, marker, install, commit, abort and its retry
+│   ├── LocalDestination.java           # the real server's own destination role: holds the offer, attests readiness and installation
+│   ├── HandBackMemberInstall.java      # writes one hand-back member into the real server's chunk and verifies it
 │   ├── HandoverPeers.java              # the connection each simulation role is reached through, in process for the real server
 │   ├── HandoverRelay.java              # the loopback frame format for one handover message between a client and its child
 │   ├── TransferReservation.java        # reserves a unit during an attempt
@@ -327,6 +329,7 @@ client/                                 # src/main
 │   ├── SubServerLifecycle.java         # documented stages, link reader, frame send, hand-back and shutdown
 │   ├── ClientSubServerHost.java        # the client's one child: start, send, commit, hand back, close
 │   ├── ClientSubServerLane.java        # starts the child for an accepted revision and installs its link
+│   ├── ClientHandBacks.java            # hands the child back once per connection, off the client thread
 │   ├── SubServerHandoverRelay.java     # carries handover messages between the real server and this client's child
 │   └── SubServerTpsMeter.java          # own completed ticks per elapsed second
 ├── deltasync/                          # delta-sync.md

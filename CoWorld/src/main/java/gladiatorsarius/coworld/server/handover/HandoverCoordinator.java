@@ -100,6 +100,9 @@ public final class HandoverCoordinator {
 	private final StopEligibility eligibility;
 	private final Function<OwnershipLedger.Owner, Peer> peers;
 	private final Map<Long, OwnershipLedger.Offer> active = new LinkedHashMap<>();
+	/** The attempts this coordinator began itself, which the caller's own stop-time rule answers for. */
+	private final Set<Long> begun = new LinkedHashSet<>();
+	private StopEligibility handBackEligibility;
 	private final Set<Long> awaitingStop = new LinkedHashSet<>();
 	private final Map<Long, Unconfirmed> unconfirmed = new LinkedHashMap<>();
 	private final ArrayDeque<Object> queue = new ArrayDeque<>();
@@ -128,7 +131,25 @@ public final class HandoverCoordinator {
 				|| peers.apply(source) == null || peers.apply(destination) == null) {
 			return Optional.empty();
 		}
-		return ledger.offer(unit, source, destination, now).flatMap(offer -> start(offer, now));
+		var started = ledger.offer(unit, source, destination, now).flatMap(offer -> start(offer, now));
+		started.ifPresent(offer -> begun.add(offer.id()));
+		return started;
+	}
+
+	/**
+	 * The stop-time rule for attempts this coordinator began itself, such as a hand-back the real server started. An
+	 * adopted claim offer keeps the rule the caller supplied at construction, because a round's remembered sample is
+	 * what makes its stop answerable; an attempt begun here has no remembered sample, so without its own rule its stop
+	 * could never be requested.
+	 */
+	public void handBackEligibility(StopEligibility eligibility) {
+		this.handBackEligibility = eligibility;
+	}
+
+	/** The rule that answers for this attempt's stop: its own hand-back rule, or the caller's claim rule. */
+	private StopEligibility stopRule(OwnershipLedger.Offer offer) {
+		var handBack = handBackEligibility;
+		return handBack != null && begun.contains(offer.id()) ? handBack : eligibility;
 	}
 
 	/**
@@ -159,6 +180,7 @@ public final class HandoverCoordinator {
 			var offer = abort.offer();
 			active.remove(offer.id());
 			awaitingStop.remove(offer.id());
+			begun.remove(offer.id());
 			var payload = abortPayload(abort);
 			if (abort.cancelStop()) unconfirmed.put(offer.id(), new Unconfirmed(offer, payload, now + ABORT_RETRY_TICKS));
 			dispatchAbort(offer, payload, now);
@@ -267,7 +289,7 @@ public final class HandoverCoordinator {
 			refused(offer.id(), "readiness refused");
 			return;
 		}
-		if (!ledger.requestStop(offer, eligibility.stillEligible(offer), now)) {
+		if (!ledger.requestStop(offer, stopRule(offer).stillEligible(offer), now)) {
 			awaitingStop.add(offer.id());
 			refused(offer.id(), "stop not requested");
 			return;
@@ -280,7 +302,7 @@ public final class HandoverCoordinator {
 		var iterator = awaitingStop.iterator();
 		while (iterator.hasNext()) {
 			var offer = active.get(iterator.next());
-			if (offer == null || !ledger.requestStop(offer, eligibility.stillEligible(offer), now)) continue;
+			if (offer == null || !ledger.requestStop(offer, stopRule(offer).stillEligible(offer), now)) continue;
 			iterator.remove();
 			stop(offer, now);
 		}
@@ -312,6 +334,7 @@ public final class HandoverCoordinator {
 		}
 		active.remove(offer.id());
 		awaitingStop.remove(offer.id());
+		begun.remove(offer.id());
 		if (starting != null && starting == offer.id()) startingCommitted = true;
 		var ownership = commit.get().ownership();
 		CoWorldLog.debug("[handover] commit attempt={} owner={} generation={} tick={}",
@@ -350,6 +373,7 @@ public final class HandoverCoordinator {
 	private void abortAttempt(OwnershipLedger.Offer offer, long now) {
 		active.remove(offer.id());
 		awaitingStop.remove(offer.id());
+		begun.remove(offer.id());
 		var abort = ledger.abort(offer);
 		if (abort.isEmpty()) return;
 		var payload = abortPayload(abort.get());

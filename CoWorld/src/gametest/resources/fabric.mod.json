@@ -23,7 +23,8 @@
 			"gladiatorsarius.coworld.gametest.LevelBlockEditGameTest",
 			"gladiatorsarius.coworld.gametest.MixinAppliedGameTest",
 			"gladiatorsarius.coworld.gametest.WorldBootstrapGameTest",
-			"gladiatorsarius.coworld.gametest.HeldChunkCaptureGameTest"
+			"gladiatorsarius.coworld.gametest.HeldChunkCaptureGameTest",
+			"gladiatorsarius.coworld.gametest.HandBackInstallGameTest"
 		],
 		"fabric-client-gametest": [
 			"gladiatorsarius.coworld.gametest.HandshakeClientGameTest"

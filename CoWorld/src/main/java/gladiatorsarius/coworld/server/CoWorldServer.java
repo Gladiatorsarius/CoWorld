@@ -81,6 +81,8 @@ import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
+import gladiatorsarius.coworld.server.handover.HandBackEligibility;
+import gladiatorsarius.coworld.server.handover.LocalDestination;
 
 import java.util.List;
 import java.util.Map;
@@ -109,6 +111,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static SessionTpsWindows tpsWindows;
 	/** The gate a hand-back snapshot has to pass before it may write a real world chunk. */
 	private static HandBackSnapshotIntake handBackIntake;
+	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
+	private static LocalDestination localDestination;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
@@ -211,13 +215,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					CoWorldServer::settleDeclaredHash);
 				CoWorldLog.debug("[sync] chunk snapshot chain ready");
 			}
+			localDestination = ownership == null ? null
+				: new LocalDestination(payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server));
 			var eligibility = claimEligibility;
 			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
 					eligibility == null ? offer -> false : eligibility,
 					new HandoverPeers<ServerPlayer>(ownershipSessions,
 							id -> server.getPlayerList().getPlayer(id),
-							payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server),
+							payload -> receiveLocal(payload, server),
 							ServerPlayNetworking::send));
+			if (handovers != null && ownership != null) {
+				handovers.handBackEligibility(new HandBackEligibility(ownership.ledger(), handBackFacts(server),
+					HandBackEligibility.Reason.ROUTINE, config.vanillaPlayerHandoverReleaseDistance()));
+			}
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
 				cycleRelays = new gladiatorsarius.coworld.server.deltasync.ResultBroadcaster();
@@ -256,6 +266,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			tpsWindows = null;
 			if (handBackIntake != null) handBackIntake.clear();
 			handBackIntake = null;
+			if (localDestination != null) localDestination.clear();
+			localDestination = null;
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
@@ -608,6 +620,44 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={}",
 				tick, seeds, offers, complete);
 		}
+	}
+
+	/**
+	 * The live facts a hand-back's stop-time rule reads: the old owner's player chunk, and whether an unmodded player
+	 * stands in a member. Both are sampled when the stop is decided, never cached across ticks.
+	 */
+	private static HandBackEligibility.Facts handBackFacts(MinecraftServer server) {
+		var owned = ownershipSessions;
+		return new HandBackEligibility.Facts() {
+			@Override
+			public ChunkPos ownerChunk(UUID sessionId, Identifier dimension) {
+				var playerId = owned == null ? null : owned.player(sessionId);
+				var player = playerId == null ? null : server.getPlayerList().getPlayer(playerId);
+				return player == null || !player.level().dimension().identifier().equals(dimension) ? null
+					: player.chunkPosition();
+			}
+
+			@Override
+			public boolean unmoddedPlayerAt(Identifier dimension, ChunkPos chunk) {
+				for (var player : server.getPlayerList().getPlayers()) {
+					if (!player.level().dimension().identifier().equals(dimension)) continue;
+					if (owned != null && owned.session(player.getUUID()) != null) continue;
+					if (player.chunkPosition().equals(chunk)) return true;
+				}
+				return false;
+			}
+		};
+	}
+
+	/**
+	 * One handover payload the real server received as a role rather than as the coordinator. The destination's own
+	 * copies of the offer and the final marker are the local destination's to hold; everything else is the
+	 * coordinator's, exactly as a remote role's message is.
+	 */
+	private static void receiveLocal(CustomPacketPayload payload, MinecraftServer server) {
+		var destination = localDestination;
+		if (destination != null && destination.accept(payload)) return;
+		receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server);
 	}
 
 	/**
