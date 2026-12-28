@@ -33,6 +33,30 @@ class InputPacketsTest {
 	private static final byte[] ACTION = {1, 2, 3};
 
 	@Test
+	void accountedBytesCountsTheEncodedDelivery() {
+		var delivery = new Delivery(SCOPE, 3, CAUSE, new byte[] {1, 2, 3, 4, 5, 6, 7});
+		var buf = new FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+
+		Delivery.CODEC.encode(buf, delivery);
+
+		assertEquals(buf.readableBytes(), InputPackets.accountedBytes(delivery),
+			"the budget is charged for the bytes the message actually carries");
+	}
+
+	@Test
+	void accountedBytesCountsMultiByteFields() {
+		byte[] action = new byte[300];
+		Arrays.fill(action, (byte) 7);
+		var delivery = new Delivery(new Scope(DIMENSION, 12, -34, OWNER, 300L), 20_000L, CAUSE, action);
+		var buf = new FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+
+		Delivery.CODEC.encode(buf, delivery);
+
+		assertEquals(buf.readableBytes(), InputPackets.accountedBytes(delivery),
+			"a sequence, generation and action long enough to need more than one varint byte are counted too");
+	}
+
+	@Test
 	void scopeRejectsIncompleteIdentity() {
 		Check.rejects(() -> new Scope(null, 0, 0, OWNER, 1));
 		Check.rejects(() -> new Scope(DIMENSION, 0, 0, null, 1));

@@ -469,6 +469,32 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * One action the real server decided to forward, sent to its chunk's owner as the sequenced delivery. The session
+	 * that owns the chunk is the only recipient, and the message pays that session's transfer budget like any other
+	 * bulk frame, so an owner that cannot afford it does not get the action this tick. A decision that forwards nothing
+	 * sends nothing.
+	 */
+	private static void forwardInput(UUID owner,
+			gladiatorsarius.coworld.server.deltasync.ServerInputForwarding.Forwarding forwarding) {
+		if (forwarding.decision() != gladiatorsarius.coworld.server.deltasync.ServerInputForwarding.Decision.FORWARDED) {
+			return;
+		}
+		var view = snapshotSessions;
+		var player = view == null ? null : view.player(owner);
+		if (player == null) return;
+		var delivery = gladiatorsarius.coworld.common.protocol.InputRelay.delivery(forwarding.frame().orElseThrow());
+		long bytes = InputPackets.accountedBytes(delivery);
+		var sync = CoWorldServer.sync;
+		if (sync == null || !sync.chargeRelay(player, (int) Math.min(Integer.MAX_VALUE, bytes))) {
+			CoWorldLog.debug("[deltasync] input not sent session={} bytes={} reason=budget", owner, bytes);
+			return;
+		}
+		ServerPlayNetworking.send(player, delivery);
+		CoWorldLog.debug("[deltasync] input forwarded session={} chunk={},{} sequence={} bytes={}", owner,
+			delivery.scope().x(), delivery.scope().z(), delivery.sequence(), bytes);
+	}
+
+	/**
 	 * One cycle the real server installed, relayed to the other sessions whose view holds a chunk it changed. The
 	 * producer is never sent its own result, a session is never sent a version it already received, and the message
 	 * pays the receiving session's transfer budget: a relay is bulk data, so a session that cannot afford it simply

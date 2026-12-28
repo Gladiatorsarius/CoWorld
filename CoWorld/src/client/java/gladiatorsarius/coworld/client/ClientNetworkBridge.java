@@ -284,6 +284,11 @@ public final class ClientNetworkBridge {
 			CoWorldLog.info("[handshake] declined reason={}", payload.reasonName()));
 		ClientPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE, (payload, context) ->
 			context.client().execute(() -> applyRelayed(payload, context.client())));
+		// A forwarded action is for the child, never for this client: it is relayed into the link the child reads, and
+		// the child routes it to the lane for the chunk its own ownership gave it.
+		ClientPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.InputPackets.Delivery.TYPE,
+			(payload, context) -> toChild(gladiatorsarius.coworld.common.protocol.InputRelay.deliveryFrame(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
 			(payload, context) -> toChild(SnapshotRelay.frame(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE, (payload, context) -> {
