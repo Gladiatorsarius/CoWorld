@@ -38,12 +38,30 @@ public final class ServerInputPath {
 	public static final int RESEND_TIMEOUT_TICKS = 20;
 	/** The longest a resend waits, so a session that stays silent is not retried forever at full rate. */
 	public static final int RESEND_BACKOFF_CAP_TICKS = 200;
+	/** How many times an action is sent before the server stops trying to deliver it. */
+	public static final int MAX_RESEND_ATTEMPTS = 4;
+	/** How long an action is retried before it is given up, which is when its prediction is corrected. */
+	public static final int GIVE_UP_TICKS = 400;
 
-	/** One unacknowledged action: when it is next due, and how many times it has been sent. */
-	private record Retry(long dueAt, int attempts) {
+	/** One unacknowledged action: when it is next due, how many times it was sent, and when it was first sent. */
+	private record Retry(long dueAt, int attempts, long firstSentAt) {
 		private Retry resent(long now) {
-			int next = Math.min(attempts + 1, 4);
-			return new Retry(now + Math.min(RESEND_TIMEOUT_TICKS << (next - 1), RESEND_BACKOFF_CAP_TICKS), next);
+			int next = Math.min(attempts + 1, MAX_RESEND_ATTEMPTS);
+			return new Retry(now + Math.min(RESEND_TIMEOUT_TICKS << (next - 1), RESEND_BACKOFF_CAP_TICKS),
+				next, firstSentAt);
+		}
+
+		/** Whether this action has had its last attempt and waited long enough to be given up. */
+		private boolean givenUp(long now) {
+			return attempts >= MAX_RESEND_ATTEMPTS && now - firstSentAt >= GIVE_UP_TICKS;
+		}
+	}
+
+	/** One write a client predicted and this server will never confirm: the position it has to give back. */
+	public record GivenUp(Identifier dimension, BlockPos position) {
+		public GivenUp {
+			Objects.requireNonNull(dimension, "dimension");
+			Objects.requireNonNull(position, "position");
 		}
 	}
 
@@ -58,12 +76,14 @@ public final class ServerInputPath {
 	/** How long a predicted write stays interesting: the client's own prediction is only worth correcting that long. */
 	public static final long PREDICTED_TTL_TICKS = 200;
 
-	/** One write a client predicted locally because its action was forwarded. */
-	private record Predicted(Identifier dimension, BlockPos position, long recordedAt) {
+	/** One write a client predicted locally because its action was forwarded, and the action it belongs to. */
+	private record Predicted(Identifier dimension, BlockPos position, long recordedAt, Sent action) {
 	}
 
 	private final Map<UUID, Map<Sent, Retry>> retries = new java.util.HashMap<>();
 	private final Map<UUID, java.util.ArrayDeque<Predicted>> predicted = new java.util.HashMap<>();
+	/** The predictions this server has stopped trying to deliver, waiting for the caller to correct them. */
+	private final Map<UUID, java.util.List<GivenUp>> givenUp = new java.util.HashMap<>();
 	private long now;
 
 	public ServerInputPath(ServerInputForwarding.Owners owners, ServerInputLanes lanes) {
@@ -85,11 +105,12 @@ public final class ServerInputPath {
 		var forwarding = new ServerInputForwarding(owners, routing.get()).action(dimension, position, cause, update);
 		if (forwarding.decision() == ServerInputForwarding.Decision.FORWARDED) {
 			var delivery = gladiatorsarius.coworld.common.protocol.InputRelay.delivery(forwarding.frame().orElseThrow());
+			var sent = new Sent(chunk, delivery.sequence());
 			retries.computeIfAbsent(owner.get().ownerSession(), ignored -> new java.util.HashMap<>())
-				.put(new Sent(chunk, delivery.sequence()), new Retry(now + RESEND_TIMEOUT_TICKS, 1));
+				.put(sent, new Retry(now + RESEND_TIMEOUT_TICKS, 1, now));
 			var writes = predicted.computeIfAbsent(owner.get().ownerSession(), ignored -> new java.util.ArrayDeque<>());
 			if (writes.size() >= MAX_PREDICTED) writes.removeFirst();
-			writes.addLast(new Predicted(dimension, position.immutable(), now));
+			writes.addLast(new Predicted(dimension, position.immutable(), now, sent));
 		}
 		return forwarding;
 	}
@@ -131,6 +152,7 @@ public final class ServerInputPath {
 	public java.util.List<InputPackets.Delivery> replay(UUID session) {
 		var pending = retries.get(session);
 		if (pending == null || pending.isEmpty()) return java.util.List.of();
+		sweepGivenUp(session, pending);
 		boolean due = false;
 		for (var retry : pending.values()) {
 			if (retry.dueAt() <= now) {
@@ -151,6 +173,49 @@ public final class ServerInputPath {
 			pending.put(key, retry.resent(now));
 		}
 		return deliveries;
+	}
+
+	/**
+	 * Stops trying to deliver the actions that have had their last attempt and waited out the give-up window, and
+	 * keeps the positions their predictions left behind. A given-up action is never retried again: the client's copy
+	 * is corrected instead, which is the only way it can be brought back to what the real server holds.
+	 */
+	private void sweepGivenUp(UUID session, Map<Sent, Retry> pending) {
+		var writes = predicted.get(session);
+		for (var iterator = pending.entrySet().iterator(); iterator.hasNext(); ) {
+			var entry = iterator.next();
+			if (!entry.getValue().givenUp(now)) {
+				continue;
+			}
+			iterator.remove();
+			if (writes == null || writes.isEmpty()) {
+				continue;
+			}
+			for (var writeIterator = writes.iterator(); writeIterator.hasNext(); ) {
+				var write = writeIterator.next();
+				if (!write.action().equals(entry.getKey())) {
+					continue;
+				}
+				writeIterator.remove();
+				givenUp.computeIfAbsent(session, ignored -> new java.util.ArrayList<>())
+					.add(new GivenUp(write.dimension(), write.position()));
+			}
+		}
+		if (writes != null && writes.isEmpty()) {
+			predicted.remove(session);
+		}
+		if (pending.isEmpty()) {
+			retries.remove(session);
+		}
+	}
+
+	/**
+	 * The predictions this server has given up on since the last call: every position whose action will never be
+	 * confirmed, which the caller corrects with the real server's own state. Taking them clears them.
+	 */
+	public java.util.List<GivenUp> takeGivenUp(UUID session) {
+		var waiting = givenUp.remove(session);
+		return waiting == null ? java.util.List.of() : java.util.List.copyOf(waiting);
 	}
 
 	/** Take one acknowledgement from an owner; only its own route can accept it. */

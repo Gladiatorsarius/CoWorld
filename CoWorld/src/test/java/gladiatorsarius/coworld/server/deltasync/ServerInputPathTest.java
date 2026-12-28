@@ -51,6 +51,46 @@ class ServerInputPathTest {
 	}
 
 	@Test
+	void givesUpAnActionNoOwnerAnsweredAndNamesThePredictionItLeft() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		path.action(WORLD, PLACE, CAUSE, update());
+
+		for (long tick = 0; tick < ServerInputPath.GIVE_UP_TICKS; tick += ServerInputPath.RESEND_TIMEOUT_TICKS) {
+			path.tick(tick);
+			path.replay(SESSION);
+			assertTrue(path.takeGivenUp(SESSION).isEmpty(), "an action still inside its window is not given up");
+		}
+
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1);
+		path.replay(SESSION);
+		var gone = path.takeGivenUp(SESSION);
+
+		assertEquals(1, gone.size(), "an action the owner never answered is given up once its window passes");
+		assertEquals(PLACE, gone.getFirst().position(), "the position it predicted is the one to correct");
+		assertEquals(WORLD, gone.getFirst().dimension());
+		assertTrue(path.takeGivenUp(SESSION).isEmpty(), "taking them clears them");
+	}
+
+	@Test
+	void doesNotGiveUpAnActionTheOwnerAcknowledged() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		var sent = InputRelay.delivery(path.action(WORLD, PLACE, CAUSE, update()).frame().orElseThrow());
+		path.acknowledge(SESSION, new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x(), POSITION.z(), SESSION, GENERATION), sent.sequence()));
+
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1);
+		path.replay(SESSION);
+
+		assertTrue(path.takeGivenUp(SESSION).isEmpty(), "an acknowledged action has nothing to correct");
+	}
+
+	@Test
 	void anUnacknowledgedActionIsResentOnlyAfterItsTimeout() {
 		var lanes = new ServerInputLanes();
 		lanes.joined(SESSION);

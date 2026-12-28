@@ -169,6 +169,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `cycle sent sequence={} histories={} records={}` | One completed cycle went to the link for the client to relay: its sequence, how many logical histories its frontier names and how many changed records it carries. |
 | `CoWorldServer` | `[subserver]` | `chunk tracking refused chunk={} reason={}` | An installed chunk is not produced: the level is not loaded, or the baseline the producer captured did not verify. |
 | `CoWorldServer` | `[subserver]` | `handover step ignored kind={}` | A handover message this child has no use for arrived; it changed nothing. |
+| `CoWorldServer` | `[deltasync]` | `prediction reverted player={} dimension={} position={}` | A prediction this server gave up on was corrected at that position with the real server's own block state. |
+| `CoWorldServer` | `[deltasync]` | `prediction correction queued out player={} position={}` | A given-up prediction could not be queued because the player's correction queue is full; the client keeps that prediction until the queue drains or the player relinks. |
 
 ## Warnings and errors (always shown)
 
