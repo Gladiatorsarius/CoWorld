@@ -71,6 +71,10 @@ public final class EntityGroupStateGameTest {
 					result.set("the boat's state does not name a boat: " + boatData.getStringOr("id", ""));
 					return;
 				}
+				if (!gladiatorsarius.coworld.common.hash.EntityRestoreCore.passengersOf(boatData).contains(riderId)) {
+					result.set("the boat's state does not name its rider: fields=" + boatData.keySet());
+					return;
+				}
 				// The group is the authority: the originals leave before the payload's members arrive.
 				var slots = new ServerEntityGroupSlots(level, LIMITS);
 				slots.remove(riderId);
@@ -88,7 +92,8 @@ public final class EntityGroupStateGameTest {
 				}
 				Entity vehicle = backRider.getVehicle();
 				if (vehicle == null || !vehicle.getUUID().equals(boatId)) {
-					result.set("the rider came back detached");
+					result.set("the rider came back detached: vehicle=" + vehicle
+						+ " riding=" + backRider.isPassenger() + " boatPassengers=" + backBoat.getPassengers().size());
 					return;
 				}
 				result.set("installed");

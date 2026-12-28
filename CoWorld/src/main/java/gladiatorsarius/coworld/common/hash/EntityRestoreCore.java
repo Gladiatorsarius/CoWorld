@@ -62,17 +62,31 @@ public final class EntityRestoreCore {
 		return Optional.of(entity);
 	}
 
-	/** The saved data without the passengers it lists, so creating the entity does not create them too. */
+	/**
+	 * The saved data without the links it carries, so creating the entity does not create or attach its passengers.
+	 * The capture writes them as {@code passengers} and {@code vehicle} next to the vanilla fields and removes the
+	 * vanilla {@code Passengers} list, so both spellings are taken out.
+	 */
 	public static CompoundTag withoutPassengers(CompoundTag data) {
 		Objects.requireNonNull(data, "data");
 		var copy = data.copy();
 		copy.remove("Passengers");
+		copy.remove("passengers");
+		copy.remove("vehicle");
 		return copy;
 	}
 
 	/** The identities of the passengers one entity's saved data lists. */
 	public static List<UUID> passengersOf(CompoundTag data) {
 		Objects.requireNonNull(data, "data");
+		if (data.get("passengers") instanceof ListTag captured) {
+			var ids = new ArrayList<UUID>(captured.size());
+			for (int index = 0; index < captured.size(); index++) {
+				var id = capturedUuid(captured.get(index));
+				if (id != null) ids.add(id);
+			}
+			return ids;
+		}
 		if (!(data.get("Passengers") instanceof ListTag passengers)) return List.of();
 		var ids = new ArrayList<UUID>(passengers.size());
 		for (int index = 0; index < passengers.size(); index++) {
@@ -81,6 +95,21 @@ public final class EntityRestoreCore {
 			if (id != null) ids.add(id);
 		}
 		return ids;
+	}
+
+	/** The vehicle this entity rides, when its saved data names one. */
+	public static Optional<UUID> vehicleOf(CompoundTag data) {
+		Objects.requireNonNull(data, "data");
+		return Optional.ofNullable(capturedUuid(data.get("vehicle")));
+	}
+
+	/** A captured identity: sixteen bytes, most significant first. */
+	private static UUID capturedUuid(net.minecraft.nbt.Tag value) {
+		if (!(value instanceof net.minecraft.nbt.ByteArrayTag encoded) || encoded.getAsByteArray().length != 16) {
+			return null;
+		}
+		var bytes = java.nio.ByteBuffer.wrap(encoded.getAsByteArray());
+		return new UUID(bytes.getLong(), bytes.getLong());
 	}
 
 	/** A vanilla entity UUID, saved as four ints. */
