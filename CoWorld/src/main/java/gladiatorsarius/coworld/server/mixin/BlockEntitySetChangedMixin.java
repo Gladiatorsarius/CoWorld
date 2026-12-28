@@ -23,6 +23,6 @@ public final class BlockEntitySetChangedMixin {
 		BlockEntity self = (BlockEntity) (Object) this;
 		Level level = self.getLevel();
 		if (level == null || level.isClientSide()) return;
-		ServerChunkMarks.onBlockEntityChanged(level, self.getBlockPos());
+		ServerChunkMarks.onBlockEntityChanged(level.dimension().identifier(), self.getBlockPos());
 	}
 }

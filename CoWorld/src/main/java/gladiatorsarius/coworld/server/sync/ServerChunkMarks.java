@@ -3,14 +3,17 @@ package gladiatorsarius.coworld.server.sync;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
 
+import net.minecraft.resources.Identifier;
+
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * The cheap change marks that replace a per-tick full capture.
@@ -45,6 +48,17 @@ public final class ServerChunkMarks {
 
 	private static volatile ServerChunkMarks installed;
 
+	/**
+	 * Which dimension each level's scheduled-tick container belongs to.
+	 *
+	 * <p>A scheduled tick is the one change that arrives without a level: it is handed to the level's own tick
+	 * container, which knows nothing but its filter. The container is registered here when its level is created, so a
+	 * scheduled tick can name the chunk it belongs to. Keys are weak, so a level that goes away takes its entries with
+	 * it. A container that is not registered marks nothing rather than guessing a dimension.
+	 */
+	private static final Map<Object, Identifier> TICK_SOURCES =
+		Collections.synchronizedMap(new WeakHashMap<>());
+
 	private final Map<ChunkHashComparer.ChunkKey, EnumSet<Family>> marks = new HashMap<>();
 
 	/**
@@ -53,6 +67,11 @@ public final class ServerChunkMarks {
 	 */
 	public static void install(ServerChunkMarks marks) {
 		installed = Objects.requireNonNull(marks, "marks");
+	}
+
+	/** Whether an instance is installed; the native entry points do nothing when none is. */
+	static boolean watchingInstalled() {
+		return installed != null;
 	}
 
 	/** Stops reporting, so a stopped server marks nothing. */
@@ -66,20 +85,16 @@ public final class ServerChunkMarks {
 	 * trigger. It does nothing at all while nothing is watched, so a server with no transfer in flight pays one
 	 * volatile read per changed block.
 	 */
-	public static void onBlockStateChanged(LevelChunk chunk, BlockPos pos) {
-		ServerChunkMarks marks = installed;
-		if (marks == null || marks.marks.isEmpty()) return;
-		marks.mark(new ChunkHashComparer.ChunkKey(chunk.getLevel().dimension().identifier(), chunk.getPos()), Family.BLOCK);
+	public static void onBlockStateChanged(Identifier dimension, BlockPos pos) {
+		markFromNative(Family.BLOCK, dimension, pos.getX(), pos.getZ());
 	}
 
 	/**
 	 * A block entity's data changed, from the block entity's own {@code setChanged}. It is separate from the block
 	 * state hook because an inventory or a sign changes the chunk without changing any block state.
 	 */
-	public static void onBlockEntityChanged(Level level, BlockPos pos) {
-		ServerChunkMarks marks = installed;
-		if (marks == null || marks.marks.isEmpty()) return;
-		marks.mark(new ChunkHashComparer.ChunkKey(level.dimension().identifier(), new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4)), Family.BLOCK_ENTITY);
+	public static void onBlockEntityChanged(Identifier dimension, BlockPos pos) {
+		markFromNative(Family.BLOCK_ENTITY, dimension, pos.getX(), pos.getZ());
 	}
 
 	/** Record that this chunk changed in this family. An unwatched chunk records nothing. */
@@ -96,11 +111,40 @@ public final class ServerChunkMarks {
 	 * <p>Called for every tracked entity event on the server, so it returns before doing anything while nothing is
 	 * watched: the cost when no transfer is in flight is one volatile read.
 	 */
-	public static void onEntityChanged(Level level, net.minecraft.world.entity.Entity entity) {
+	public static void onEntityChanged(Identifier dimension, int blockX, int blockZ) {
+		markFromNative(Family.ENTITY, dimension, blockX, blockZ);
+	}
+
+	/** The one place a native entry point turns a position into a marked chunk, so all three behave alike. */
+	private static void markFromNative(Family family, Identifier dimension, int blockX, int blockZ) {
 		ServerChunkMarks marks = installed;
-		if (marks == null || marks.marks.isEmpty() || entity == null) return;
-		marks.mark(new ChunkHashComparer.ChunkKey(level.dimension().identifier(),
-			new ChunkPos(entity.getBlockX() >> 4, entity.getBlockZ() >> 4)), Family.ENTITY);
+		if (marks == null || marks.marks.isEmpty()) return;
+		if (dimension == null) return;
+		marks.mark(new ChunkHashComparer.ChunkKey(dimension, new ChunkPos(blockX >> 4, blockZ >> 4)), family);
+	}
+
+	/** Register a level's scheduled-tick container against the dimension it belongs to. */
+	public static void registerTickSource(Object levelTicks, Identifier dimension) {
+		TICK_SOURCES.put(Objects.requireNonNull(levelTicks, "levelTicks"), Objects.requireNonNull(dimension, "dimension"));
+	}
+
+	/** Forget a container whose level is going away. */
+	public static void unregisterTickSource(Object levelTicks) {
+		TICK_SOURCES.remove(Objects.requireNonNull(levelTicks, "levelTicks"));
+	}
+
+	/**
+	 * A block or fluid tick was scheduled, from the level's own tick container.
+	 *
+	 * <p>This is the only place a schedule passes through, so it is the only hook that can see every one. A container
+	 * whose level is unknown marks nothing.
+	 */
+	public static void onScheduledTick(Object levelTicks, BlockPos pos) {
+		ServerChunkMarks marks = installed;
+		if (marks == null || marks.marks.isEmpty()) return;
+		Identifier dimension = TICK_SOURCES.get(levelTicks);
+		if (dimension == null) return;
+		markFromNative(Family.SCHEDULED_TICK, dimension, pos.getX(), pos.getZ());
 	}
 
 	private static final Map<java.util.UUID, long[]> DEPARTURES = new HashMap<>();
