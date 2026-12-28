@@ -56,8 +56,14 @@ public final class HandoverClientGameTest implements FabricClientGameTest {
 					throw new AssertionError("CoWorld declined the handshake: " + line);
 				}
 			}
-			context.waitFor(client -> lines.stream().anyMatch(line -> line.startsWith(RELAYED)),
-				CHAIN_TIMEOUT_TICKS);
+			try {
+				context.waitFor(client -> lines.stream().anyMatch(line -> line.startsWith(RELAYED)),
+					CHAIN_TIMEOUT_TICKS);
+			} catch (AssertionError timeout) {
+				throw new AssertionError("no relayed cycle reached this client: the chain stopped before another session's"
+					+ " installed result could be applied here. The job's server-log assertion says which link was missing"
+					+ " (no session, no handover adopted, or a handover without an installed cycle).", timeout);
+			}
 			for (String line : lines) {
 				if (line.startsWith(RELAYED) && !line.endsWith("dropped=0")) {
 					throw new AssertionError("a relayed cycle was not applied whole: " + line);
