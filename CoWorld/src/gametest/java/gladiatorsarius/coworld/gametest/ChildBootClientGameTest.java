@@ -1,0 +1,51 @@
+package gladiatorsarius.coworld.gametest;
+
+import java.util.List;
+
+import gladiatorsarius.coworld.gametest.support.ClientChain;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+
+/**
+ * The child boot link: the accepted revision is staged and the client starts its child, which then has to run on the
+ * real server's own settings. A child that boots on its own defaults simulates a different world from the one it
+ * offloads, so the settings the real server carried are asserted from the scaffold the client wrote for the child.
+ *
+ * <p>The failure this test exists for is the launch refusal itself: the client reports why it could not start a child,
+ * and that line is what the assertion carries. Without a child there is no ownership, no handover and no hand-back, so
+ * every later link is unreachable and this is the link that has to be green first.
+ */
+@SuppressWarnings("UnstableApiUsage")
+public final class ChildBootClientGameTest implements FabricClientGameTest {
+	/** The gameplay keys the real server carries into the child's own settings. */
+	private static final List<String> CARRIED_KEYS =
+		List.of("difficulty=", "hardcore=", "max-chained-neighbor-updates=", "max-tick-time=");
+
+	@Override
+	public void runTest(ClientGameTestContext context) {
+		ClientChain.enableClientDebugLog();
+		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
+			ClientChain.join(context, capture);
+			ClientChain.await(context, capture, List.of(ClientChain.WORLD_BOOTSTRAP_INSTALLED),
+				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
+				"child boot: the client never staged a world for its child, so the launch stopped before the process"
+					+ " started");
+			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
+				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
+				"child boot: the child was staged but its loopback link never came up, so this client has no child to"
+					+ " relay a handover to");
+			String properties = ClientChain.stagedServerProperties();
+			if (properties == null) {
+				throw new AssertionError("child boot: the child's working directory under " + ClientChain.cacheRoot()
+					+ " has no server.properties, so the launch scaffold this client wrote cannot be checked");
+			}
+			boolean carried = CARRIED_KEYS.stream().anyMatch(properties::contains);
+			if (!carried) {
+				throw new AssertionError("child boot: the child's derived settings carry none of the real server's"
+					+ " gameplay keys (" + CARRIED_KEYS + "), so the child would simulate the world on its own defaults."
+					+ " The scaffold is: " + properties.replace("\n", " | "));
+			}
+			ClientChain.leave(context);
+		}
+	}
+}

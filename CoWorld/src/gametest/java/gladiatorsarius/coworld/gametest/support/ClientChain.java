@@ -1,0 +1,374 @@
+package gladiatorsarius.coworld.gametest.support;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
+
+import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
+import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.network.chat.Component;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+
+/**
+ * The pieces every client-side link of the CoWorld chain needs: a join to the real dedicated server, the client's own
+ * log captured, a wait that names the link it is waiting on, and the two file locations the client's half leaves
+ * behind (the published revision and the child's own working directory).
+ *
+ * <p>One link per test class, so a red job names the link that broke instead of only timing out. Each wait takes the
+ * lines that mean "this link is broken" as well as the line that means "it is up", so a link that fails inside itself
+ * fails the test at once instead of after the timeout.
+ *
+ * <p>This class lives in its own package because {@code GameTestRegistrationTest} requires every class under
+ * {@code src/gametest/java} outside {@code ...gametest.support} to be registered with the game test server.
+ */
+@SuppressWarnings("UnstableApiUsage")
+public final class ClientChain {
+	/** The handshake was accepted: the session exists and the sync offer follows. */
+	public static final String HANDSHAKE_ACCEPTED = "[handshake] accepted";
+	public static final String HANDSHAKE_DECLINED = "[handshake] declined";
+	public static final String HANDSHAKE_NOT_SENT = "[handshake] hello not sent";
+	public static final String HANDSHAKE_FAILED = "[handshake] hello failed";
+	/** The client verified and published the revision the server offered. */
+	public static final String REVISION_PUBLISHED = "[cache] recorded revision=";
+	/** Every client-side sync refusal starts with this tag; none of them belongs to a healthy admission. */
+	public static final String SYNC_REFUSED = "[sync] ";
+	/** The client could not prepare or start its child for the accepted revision. */
+	public static final String CHILD_LAUNCH_FAILED = "[subserver] child launch failed reason=";
+	/** The server's mod-state evidence did not permit a launch at all. */
+	public static final String LAUNCH_REFUSED = "[subserver] launch refused verdict=";
+	public static final String WORLD_BOOTSTRAP_INSTALLED = "[subserver] world bootstrap installed entries=";
+	/** The child's loopback link is up, so this client has a child it can relay to. */
+	public static final String LINK_ESTABLISHED = "[subserver] link established port=";
+	public static final String CHILD_EXITED = "[subserver] child exited";
+	public static final String HANDING_BACK = "[subserver] handing back and shutting down";
+	public static final String HANDING_BACK_AFTER_FAILURE = "[subserver] handing back after a failure";
+	public static final String REJOIN_ASKED = "[rejoin] asked child for cached chunks";
+	public static final String REJOIN_ANSWERED = "[rejoin] child answered cached chunks";
+	public static final String REJOIN_DECLARED = "[rejoin] declared cached chunks";
+	/**
+	 * The child's own install of a unit, as the child logs it and the client forwards it. It is a debug line on the
+	 * child side too, so a child running at the normal log level proves nothing either way; the failure message says so.
+	 */
+	public static final String CHILD_SNAPSHOT_INSTALLED = "[subserver] snapshot installed chunk=";
+	public static final String CHILD_COMMIT = "[subserver] commit attempt=";
+
+	private static final int POLL_TICKS = 10;
+	/** A join plus the handshake, which is a real login to a real server. */
+	public static final int JOIN_TIMEOUT_TICKS = 1_200;
+	/** A sync offer is a file transfer; the dedicated server's own limit decides how long it takes. */
+	public static final int SYNC_TIMEOUT_TICKS = 3_600;
+	/** Preparing the plan and starting a forked JVM. */
+	public static final int CHILD_TIMEOUT_TICKS = 2_400;
+	/** A claim round, the offer, the stop and the install. */
+	public static final int CLAIM_TIMEOUT_TICKS = 3_600;
+	/** A hand-back is bounded by the server's own grace and transfer budget. */
+	public static final int HAND_BACK_TIMEOUT_TICKS = 1_200;
+
+	private ClientChain() {
+	}
+
+	/** The dedicated server the job started, out of process, with the mod loaded on its own side. */
+	public static String address() {
+		return System.getenv().getOrDefault("COWORLD_GAMETEST_SERVER", "127.0.0.1:25565");
+	}
+
+	/**
+	 * Turns the client's debug log on for this run. Most links of the chain are debug lines, and the config is read
+	 * again on every join, so writing it before the first join is enough. Only the log level is forced: a setting the
+	 * run already has is kept, so a job can still pin the heap or the disk allowance.
+	 */
+	public static void enableClientDebugLog() {
+		Path file = FabricLoader.getInstance().getConfigDir().resolve("coworld-client.properties");
+		Properties properties = new Properties();
+		try {
+			if (Files.isRegularFile(file)) {
+				try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+					properties.load(reader);
+				}
+			}
+			properties.setProperty("log_level", "debug");
+			if (!properties.containsKey("offloading")) {
+				properties.setProperty("offloading", "true");
+			}
+			if (!properties.containsKey("subserver_max_heap_mb")) {
+				properties.setProperty("subserver_max_heap_mb",
+					Integer.toString(CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB));
+			}
+			Files.createDirectories(file.getParent());
+			try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+				properties.store(writer, "CoWorld client settings, written by the client game tests");
+			}
+		} catch (IOException exception) {
+			throw new AssertionError("could not write " + file + ": " + exception.getMessage(), exception);
+		}
+	}
+
+	/** Joins the real dedicated server and waits for the handshake to be accepted. */
+	public static void join(ClientGameTestContext context, Capture capture) {
+		String address = address();
+		context.runOnClient(client -> ConnectScreen.startConnecting(client.gui.screen(), client,
+			ServerAddress.parseString(address), new ServerData("coworld-gametest", address, ServerData.Type.OTHER),
+			false, null));
+		try {
+			context.waitFor(client -> client.player != null, JOIN_TIMEOUT_TICKS);
+		} catch (AssertionError timeout) {
+			throw new AssertionError("join: the client never got into the world at " + address + "; CoWorld lines seen: "
+				+ capture.summary(), timeout);
+		}
+		await(context, capture, List.of(HANDSHAKE_ACCEPTED),
+			List.of(HANDSHAKE_DECLINED, HANDSHAKE_NOT_SENT, HANDSHAKE_FAILED), JOIN_TIMEOUT_TICKS,
+			"join: this client never saw its CoWorld handshake accepted, so no session exists to sync or claim on");
+	}
+
+	/** Ends the connection without waiting for the client to leave the world. */
+	public static void disconnect(ClientGameTestContext context) {
+		context.runOnClient(client -> {
+			if (client.getConnection() != null) {
+				client.getConnection().getConnection().disconnect(Component.literal("coworld gametest done"));
+			}
+		});
+	}
+
+	/**
+	 * Waits for the client to be back on the title screen. The harness fails a test that finishes while still
+	 * connected, and the client lands on the disconnected screen, which it does not accept as a finished test.
+	 */
+	public static void backToTitle(ClientGameTestContext context) {
+		context.waitFor(client -> client.player == null, JOIN_TIMEOUT_TICKS);
+		context.runOnClient(client -> client.clearClientLevel(new TitleScreen()));
+		context.waitForScreen(TitleScreen.class);
+	}
+
+	/** Ends the connection and puts the client back on the title screen. */
+	public static void leave(ClientGameTestContext context) {
+		disconnect(context);
+		backToTitle(context);
+	}
+
+	/**
+	 * Waits for one of {@code wanted} to appear in the client's own log, and throws as soon as one of {@code broken}
+	 * does. The failure names the link and carries the CoWorld lines that were seen, so a red test is readable without
+	 * the job log.
+	 */
+	public static String await(ClientGameTestContext context, Capture capture, List<String> wanted,
+							   List<String> broken, int ticks, String failure) {
+		for (int waited = 0; ; waited += POLL_TICKS) {
+			for (String prefix : broken) {
+				String line = capture.first(prefix);
+				if (line != null) {
+					throw new AssertionError(failure + ". The client reported: " + line);
+				}
+			}
+			for (String prefix : wanted) {
+				String line = capture.first(prefix);
+				if (line != null) {
+					return line;
+				}
+			}
+			if (waited >= ticks) {
+				throw new AssertionError(failure + " within " + ticks + " ticks; CoWorld lines seen: "
+					+ capture.summary());
+			}
+			context.waitTicks(POLL_TICKS);
+		}
+	}
+
+	/**
+	 * Waits for a line only the child produces. The client forwards the child's own output into its log at debug
+	 * level, so the line is looked for as a substring, and the child's log file is read as the second source in case
+	 * the client's line pump lost it.
+	 */
+	public static void awaitChildLine(ClientGameTestContext context, Capture capture, List<String> wanted,
+									  int ticks, String failure) {
+		for (int waited = 0; ; waited += POLL_TICKS) {
+			for (String needle : wanted) {
+				if (capture.firstContaining(needle) != null || childLogContains(needle)) {
+					return;
+				}
+			}
+			if (waited >= ticks) {
+				Path log = childLog();
+				throw new AssertionError(failure + " within " + ticks + " ticks. The child's own log is "
+					+ (log == null ? "not present: no child working directory was found under " + cacheRoot()
+					: log + " and carries " + (Files.isRegularFile(log) ? "no such line" : "nothing"))
+					+ "; a child running at the normal log level writes none of its own install lines, so the job's"
+					+ " server config has to set log_level=debug for this link to be observable."
+					+ " CoWorld lines seen: " + capture.summary());
+			}
+			context.waitTicks(POLL_TICKS);
+		}
+	}
+
+	/** Fails when one of {@code prefixes} appeared, which is how a link reports its own failure. */
+	public static void requireNone(Capture capture, String prefix, String failure) {
+		String line = capture.first(prefix);
+		if (line != null) {
+			throw new AssertionError(failure + ". The client reported: " + line);
+		}
+	}
+
+	/** The root the client publishes its revisions and runs its child under. */
+	public static Path cacheRoot() {
+		return CacheDirectoryManager.rootFor(FabricLoader.getInstance().getGameDir());
+	}
+
+	/**
+	 * The working directory of the child this client started: the cache directory that holds a launch scaffold. The
+	 * client writes that scaffold before it starts the process, so its presence is also the record that a launch was
+	 * prepared at all.
+	 */
+	public static Path childWorkingDirectory() {
+		Path root = cacheRoot();
+		if (!Files.isDirectory(root)) {
+			return null;
+		}
+		try (Stream<Path> paths = Files.walk(root, 4)) {
+			return paths
+				.filter(path -> path.getFileName() != null && "server.properties".equals(path.getFileName().toString()))
+				.map(Path::getParent)
+				.max(Comparator.comparingLong(ClientChain::lastModified))
+				.orElse(null);
+		} catch (IOException exception) {
+			return null;
+		}
+	}
+
+	/** The child's derived listener and gameplay settings, or null when no launch was prepared. */
+	public static String stagedServerProperties() {
+		Path directory = childWorkingDirectory();
+		if (directory == null) {
+			return null;
+		}
+		try {
+			Path file = directory.resolve("server.properties");
+			return Files.isRegularFile(file) ? Files.readString(file, StandardCharsets.UTF_8) : null;
+		} catch (IOException exception) {
+			return null;
+		}
+	}
+
+	/** The child's own log, which is where its half of the chain is written. */
+	public static Path childLog() {
+		Path directory = childWorkingDirectory();
+		if (directory == null) {
+			return null;
+		}
+		Path log = directory.resolve("logs").resolve("latest.log");
+		return Files.isRegularFile(log) ? log : null;
+	}
+
+	private static boolean childLogContains(String needle) {
+		Path log = childLog();
+		if (log == null) {
+			return false;
+		}
+		try {
+			return Files.readString(log, StandardCharsets.UTF_8).contains(needle);
+		} catch (IOException exception) {
+			return false;
+		}
+	}
+
+	private static long lastModified(Path path) {
+		try {
+			return Files.getLastModifiedTime(path).toMillis();
+		} catch (IOException exception) {
+			return 0L;
+		}
+	}
+
+	/** The client's own log, captured from the root logger for the length of one test. */
+	public static final class Capture implements AutoCloseable {
+		private final List<String> lines;
+		private final Logger root;
+		private final AbstractAppender appender;
+
+		private Capture(List<String> lines, Logger root, AbstractAppender appender) {
+			this.lines = lines;
+			this.root = root;
+			this.appender = appender;
+		}
+
+		public static Capture install() {
+			List<String> lines = new CopyOnWriteArrayList<>();
+			Logger root = (Logger) LogManager.getRootLogger();
+			AbstractAppender appender = new AbstractAppender("coworld-chain-gametest", null, null, true) {
+				@Override
+				public void append(LogEvent event) {
+					lines.add(event.getMessage().getFormattedMessage());
+				}
+			};
+			appender.start();
+			root.addAppender(appender);
+			return new Capture(lines, root, appender);
+		}
+
+		/** The first captured line that starts with {@code prefix}, or null. */
+		public String first(String prefix) {
+			for (String line : lines) {
+				if (line.startsWith(prefix)) {
+					return line;
+				}
+			}
+			return null;
+		}
+
+		/** The first captured line that contains {@code needle}, or null. */
+		public String firstContaining(String needle) {
+			for (String line : lines) {
+				if (line.contains(needle)) {
+					return line;
+				}
+			}
+			return null;
+		}
+
+		/** How many captured lines start with {@code prefix}, which is how a second join is told from the first. */
+		public int count(String prefix) {
+			int seen = 0;
+			for (String line : lines) {
+				if (line.startsWith(prefix)) {
+					seen++;
+				}
+			}
+			return seen;
+		}
+
+		/** The CoWorld lines seen so far, so a failed wait says what the client did instead. */
+		public String summary() {
+			List<String> tags = new CopyOnWriteArrayList<>();
+			for (String line : lines) {
+				if (line.startsWith("[handshake]") || line.startsWith("[sync]") || line.startsWith("[cache]")
+					|| line.startsWith("[subserver]") || line.startsWith("[rejoin]") || line.startsWith("[handover]")
+					|| line.startsWith("[deltasync]") || line.startsWith("[config]")) {
+					tags.add(line);
+				}
+			}
+			int from = Math.max(0, tags.size() - 12);
+			return tags.isEmpty() ? "none" : String.join(" | ", tags.subList(from, tags.size()));
+		}
+
+		@Override
+		public void close() {
+			root.removeAppender(appender);
+			appender.stop();
+		}
+	}
+}
