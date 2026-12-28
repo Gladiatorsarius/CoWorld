@@ -17,7 +17,8 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity;
  * see it.
  *
  * <p>A unit test cannot fire the vanilla path, and the hook is a mixin whose target name no compiler checks, so this
- * is the only place the two are proven together.
+ * is the only place the two are proven together. The marks are installed, exercised and cleared inside one tick, so
+ * another game test's own marks instance can never be the one the hook reports to.
  */
 public final class BlockEntityMarksGameTest {
 	private static ChunkHashComparer.ChunkKey chunkOf(GameTestHelper helper, BlockPos position) {
@@ -29,23 +30,30 @@ public final class BlockEntityMarksGameTest {
 	public void aChestInsertMarksItsChunk(GameTestHelper helper) {
 		var position = helper.absolutePos(new BlockPos(2, 1, 2));
 		var chunk = chunkOf(helper, position);
-		var marks = new ServerChunkMarks();
-		marks.watch(chunk);
-		ServerChunkMarks.install(marks);
 		helper.setBlock(position, Blocks.CHEST);
 
 		helper.runAfterDelay(2, () -> {
 			var chest = helper.getBlockEntity(position, ChestBlockEntity.class);
 			helper.assertTrue(chest != null, "the placed chest has no block entity");
-			chest.setItem(0, new ItemStack(Items.STONE, 1));
 
-			helper.runAfterDelay(1, () -> {
-				var marked = marks.marked(chunk);
-				ServerChunkMarks.clear();
-				helper.assertTrue(marked.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
-					"a chest insert did not mark its chunk as a block-entity change, marks were " + marked);
-				helper.succeed();
-			});
+			var marks = new ServerChunkMarks();
+			marks.watch(chunk);
+			ServerChunkMarks.install(marks);
+
+			// First the entry point on its own, so a failure says whether the chunk key or the hook is at fault.
+			ServerChunkMarks.onBlockEntityChanged(helper.getLevel(), position);
+			var direct = marks.marked(chunk);
+			marks.takeChanged(chunk);
+
+			chest.setItem(0, new ItemStack(Items.STONE, 1));
+			var throughTheHook = marks.marked(chunk);
+			ServerChunkMarks.clear();
+
+			helper.assertTrue(direct.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
+				"the entry point did not mark the chunk it was given, marks were " + direct);
+			helper.assertTrue(throughTheHook.contains(ServerChunkMarks.Family.BLOCK_ENTITY),
+				"a chest insert did not mark its chunk as a block-entity change, marks were " + throughTheHook);
+			helper.succeed();
 		});
 	}
 }
