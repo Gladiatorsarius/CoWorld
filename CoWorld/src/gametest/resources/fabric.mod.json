@@ -30,7 +30,9 @@
       "gladiatorsarius.coworld.gametest.ServerRuntimeGameTest",
       "gladiatorsarius.coworld.gametest.CoreModelGameTest",
       "gladiatorsarius.coworld.gametest.ChangeRecordInstallGameTest",
-      "gladiatorsarius.coworld.gametest.BootstrapContractGameTest"
+      "gladiatorsarius.coworld.gametest.BootstrapContractGameTest",
+      "gladiatorsarius.coworld.gametest.ServerConfigGameTest",
+      "gladiatorsarius.coworld.gametest.CoWorldLogLevelGameTest"
     ],
     "fabric-client-gametest": [
       "gladiatorsarius.coworld.gametest.HandshakeClientGameTest"

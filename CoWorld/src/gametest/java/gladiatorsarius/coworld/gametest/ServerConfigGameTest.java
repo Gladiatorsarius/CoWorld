@@ -1,0 +1,323 @@
+package gladiatorsarius.coworld.gametest;
+
+import gladiatorsarius.coworld.client.deltasync.ResendHistory;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
+import gladiatorsarius.coworld.common.sync.TokenBucket;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter;
+import gladiatorsarius.coworld.server.arbitration.TpsGuard;
+import gladiatorsarius.coworld.server.config.CoWorldConfig;
+import gladiatorsarius.coworld.server.disconnect.HandBackTracker;
+import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
+import gladiatorsarius.coworld.server.handshake.PingMonitor;
+import gladiatorsarius.coworld.server.handshake.SessionManager;
+import gladiatorsarius.coworld.server.handshake.SustainedPingCounter;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
+import gladiatorsarius.coworld.server.playerborder.CrossingPredictor;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * The server settings of {@code docs/configs.md} at the values this server actually loaded.
+ *
+ * <p>Every other proof of a setting is a unit test with a number the test picked itself, which cannot show that the
+ * running server reads the file's value and hands it to the component that acts on it. Each test here takes the
+ * config the dedicated server loaded at start, builds the same object the server builds from it, and asserts the
+ * documented behaviour at exactly the configured value: the inclusive squares, the equality boundaries, the one
+ * second of sync allowance, the offer timeout, the grace, the retention age and the sustained-ping threshold.
+ *
+ * <p>A setting whose only consumer is the handshake (offload_enabled, require_coworld, max_ping,
+ * max_ownership_radius' Hello cap, the Hello and probe deadlines) needs a live connection to reach, so it is not
+ * asserted here.
+ */
+public final class ServerConfigGameTest {
+	private static final Identifier OVERWORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
+	private static final ChunkPos ORIGIN = new ChunkPos(0, 0);
+
+	/** The block coordinate at the centre of a chunk column, used to stand a player exactly on a chunk. */
+	private static double blockX(int chunkX) {
+		return chunkX * 16.0 + 8.0;
+	}
+
+	@GameTest
+	public void theOwnershipSpineTakesItsArbiterLimitsFromTheConfig(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		ClaimArbiter arbiter = OwnershipSpine.from(config).arbiter();
+		helper.assertTrue(arbiter.maxSetChunks() == config.redstoneTakeoverMaxChunks(),
+			"the arbiter holds max_set_chunks=" + arbiter.maxSetChunks() + " but redstone_takeover_max_chunks="
+				+ config.redstoneTakeoverMaxChunks());
+		helper.assertTrue(arbiter.occupiedReleaseDistance() == config.vanillaPlayerHandoverReleaseDistance(),
+			"the arbiter holds release_distance=" + arbiter.occupiedReleaseDistance()
+				+ " but vanilla_player_handover_release_distance="
+				+ config.vanillaPlayerHandoverReleaseDistance());
+		helper.succeed();
+	}
+
+	@GameTest
+	public void theOwnershipSpineTakesItsTpsGuardFromTheConfig(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		TpsGuard guard = OwnershipSpine.from(config).tpsGuard();
+		helper.assertTrue(guard.minimumTps() == config.minSubserverTps(),
+			"the guard holds minimum_tps=" + guard.minimumTps() + " but min_subserver_tps="
+				+ config.minSubserverTps());
+		helper.assertTrue(guard.windowTicks() == config.subserverTpsWindowTicks(),
+			"the guard holds window_ticks=" + guard.windowTicks() + " but subserver_tps_window_ticks="
+				+ config.subserverTpsWindowTicks());
+		helper.succeed();
+	}
+
+	@GameTest
+	public void aChunkExactlyAtTheReleaseDistanceStaysProtected(GameTestHelper helper) {
+		int distance = CoWorldConfig.load().vanillaPlayerHandoverReleaseDistance();
+		ClaimArbiter.Position atTheEdge = new ClaimArbiter.Position(OVERWORLD, blockX(distance), blockX(0));
+		ClaimArbiter.Position oneFurther = new ClaimArbiter.Position(OVERWORLD, blockX(distance + 1), blockX(0));
+		helper.assertFalse(ClaimArbiter.movedBeyond(ORIGIN, atTheEdge, distance),
+			"a player exactly " + distance + " chunks away released the chunk it occupies");
+		helper.assertTrue(ClaimArbiter.movedBeyond(ORIGIN, oneFurther, distance),
+			"a player " + (distance + 1) + " chunks away did not release the chunk it occupies");
+		helper.succeed();
+	}
+
+	@GameTest
+	public void aMemberExactlyAtTheClaimRadiusIsRequested(GameTestHelper helper) {
+		int radius = CoWorldConfig.load().redstoneClaimRadiusChunks();
+		TransferUnit unit = new TransferUnit(OVERWORLD, Set.of(ORIGIN));
+		ClaimArbiter.Position atTheEdge = new ClaimArbiter.Position(OVERWORLD, blockX(radius), blockX(0));
+		ClaimArbiter.Position oneFurther = new ClaimArbiter.Position(OVERWORLD, blockX(radius + 1), blockX(0));
+		helper.assertTrue(ClaimArbiter.requests(unit, atTheEdge, radius),
+			"a member exactly " + radius + " chunks away was not requested");
+		helper.assertFalse(ClaimArbiter.requests(unit, oneFurther, radius),
+			"a member " + (radius + 1) + " chunks away was requested");
+		helper.succeed();
+	}
+
+	@GameTest
+	public void theSessionCapRefusesOneSessionMoreThanTheConfig(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		SessionManager sessions = new SessionManager(config.maxSubServers());
+		acceptSessions(sessions, config.maxSubServers());
+		helper.assertTrue(sessions.reservedSlots() == config.maxSubServers(),
+			"the session manager reserved " + sessions.reservedSlots() + " of max_sub_servers="
+				+ config.maxSubServers());
+		helper.assertTrue(sessions.acceptSession(8, 8) == null,
+			"the server admitted a session past max_sub_servers=" + config.maxSubServers());
+		helper.succeed();
+	}
+
+	@GameTest
+	public void theAcceptRadiusCapIsTheConfiguredOne(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		SessionManager sessions = new SessionManager(1);
+		UUID sessionId = sessions.acceptSession(32, 32);
+		sessions.applySimulationDistance(sessionId, 32, 1, config.maxOwnershipRadius());
+		helper.assertTrue(sessions.session(sessionId).nominalRadius() == Math.min(32, config.maxOwnershipRadius()),
+			"a client at simulation distance 32 was given radius " + sessions.session(sessionId).nominalRadius()
+				+ " under max_ownership_radius=" + config.maxOwnershipRadius());
+		helper.succeed();
+	}
+
+	@GameTest
+	public void aWindowAtTheMinimumTpsKeepsTheRadius(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		TpsGuard guard = new TpsGuard(config.minSubserverTps(), config.subserverTpsWindowTicks());
+		int window = config.subserverTpsWindowTicks();
+		helper.assertTrue(guard.reductionAfterSample(0, window, elapsedNanos(window), completedAtMinimum(config, window)) == 0,
+			"a window at exactly min_subserver_tps=" + config.minSubserverTps() + " reduced the radius");
+		helper.assertTrue(TpsGuard.effectiveRadius(32, config.maxOwnershipRadius(), 1)
+				== Math.max(0, Math.min(32, config.maxOwnershipRadius()) - 1),
+			"one chunk of reduction did not lower the effective radius by one");
+		helper.succeed();
+	}
+
+	@GameTest
+	public void aWindowBelowTheMinimumTpsReducesOneChunk(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		TpsGuard guard = new TpsGuard(config.minSubserverTps(), config.subserverTpsWindowTicks());
+		int window = config.subserverTpsWindowTicks();
+		long short_ = Math.max(0, completedAtMinimum(config, window) - 1);
+		helper.assertTrue(guard.reductionAfterSample(0, window, elapsedNanos(window), short_)
+				== reductionBelowMinimum(config),
+			"a window below min_subserver_tps=" + config.minSubserverTps() + " gave reduction "
+				+ guard.reductionAfterSample(0, window, elapsedNanos(window), short_));
+		helper.assertTrue(guard.reductionAfterSample(3, window, elapsedNanos(window), short_)
+				== 3 + reductionBelowMinimum(config),
+			"a failed window did not add to the reduction the session already carried");
+		helper.succeed();
+	}
+
+	@GameTest
+	public void theSyncBucketHoldsOneSecondOfAllowance(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		long[] clock = {0L};
+		TokenBucket bucket = new TokenBucket(config.syncSpeedLimit(), () -> clock[0]);
+		helper.assertTrue(bucket.credit() == (double) config.syncSpeedLimit(),
+			"the bucket started with " + bucket.credit() + " bytes of credit, not sync_speed_limit="
+				+ config.syncSpeedLimit());
+		bucket.take(oneAllowance(config));
+		clock[0] += 1_000_000_000L;
+		helper.assertTrue(bucket.credit() == (double) config.syncSpeedLimit(),
+			"one elapsed second refilled the bucket to " + bucket.credit() + " bytes, not sync_speed_limit="
+				+ config.syncSpeedLimit());
+		helper.succeed();
+	}
+
+	@GameTest
+	public void anOfferExpiresAtItsConfiguredTimeout(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		OwnershipSpine spine = OwnershipSpine.from(config);
+		OwnershipLedger ledger = spine.ledger();
+		int timeout = config.handoverOfferTimeoutTicks();
+		TransferUnit unit = new TransferUnit(OVERWORLD, Set.of(ORIGIN));
+		var destination = new OwnershipLedger.SubServer(UUID.randomUUID());
+		ledger.offer(unit, OwnershipLedger.RealServer.INSTANCE, destination, 0L).orElseThrow();
+		helper.assertTrue(reservationStatus(ledger, unit, timeout - 1)
+				== OwnershipLedger.ReservationStatus.ACTIVE,
+			"the offer was not active one tick before handover_offer_timeout_ticks=" + timeout);
+		helper.assertTrue(reservationStatus(ledger, unit, timeout)
+				== OwnershipLedger.ReservationStatus.EXPIRED_PENDING_RETIREMENT,
+			"the offer was still active at handover_offer_timeout_ticks=" + timeout);
+		spine.tick(timeout);
+		helper.assertTrue(reservationStatus(ledger, unit, timeout) == null,
+			"the expired attempt still held its reservation after the tick that retires it");
+		helper.assertTrue(ledger.ownership(OVERWORLD, ORIGIN).owner().equals(OwnershipLedger.RealServer.INSTANCE),
+			"an expired offer moved the chunk to " + ledger.ownership(OVERWORLD, ORIGIN).owner());
+		helper.succeed();
+	}
+
+	@GameTest
+	public void theGraceRunsBeforeAnyChunkIsReturned(GameTestHelper helper) {
+		int grace = CoWorldConfig.load().disconnectGraceTicks();
+		OwnershipReclaimer reclaimer = new OwnershipReclaimer(grace);
+		var session = new OwnershipLedger.SubServer(UUID.randomUUID());
+		reclaimer.begin(session, 0L);
+		helper.assertTrue(reclaimer.phase(session.sessionId()) == HandBackTracker.Phase.GRACE,
+			"a disconnect started in phase " + reclaimer.phase(session.sessionId()) + ", not the grace");
+		helper.assertTrue(reclaimer.tick(grace - 1, owned -> Map.of()).isEmpty(),
+			"the hand-back started one tick before disconnect_grace_ticks=" + grace);
+		helper.assertTrue(reclaimer.tick(grace, owned -> Map.of()).size() == 1,
+			"the hand-back did not start at disconnect_grace_ticks=" + grace);
+		helper.succeed();
+	}
+
+	@GameTest
+	public void aRetainedBatchIsDroppedWhenItsAgeReachesTheConfiguredLimit(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		ResendHistory history = new ResendHistory(config.resendHistoryTicks(), config.resendHistoryBytes());
+		var chunk = new CompletedCycles.Chunk(OVERWORLD.toString(), 0, 0);
+		helper.assertTrue(history.retain(1L, Map.of(chunk, 1L), new byte[] {1, 2, 3}, 3L, 0L),
+			"the history refused a three-byte batch inside resend_history_bytes=" + config.resendHistoryBytes());
+		helper.assertTrue(history.resend(chunk, 0L, 1L, config.resendHistoryTicks() - 1).isPresent(),
+			"the batch was dropped before resend_history_ticks=" + config.resendHistoryTicks());
+		helper.assertTrue(history.resend(chunk, 0L, 1L, config.resendHistoryTicks()).isEmpty(),
+			"the batch survived resend_history_ticks=" + config.resendHistoryTicks());
+		helper.succeed();
+	}
+
+	@GameTest
+	public void aBatchOverTheByteBoundIsRefusedAndTheOldestGoesFirst(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		long bound = config.resendHistoryBytes();
+		ResendHistory history = new ResendHistory(config.resendHistoryTicks(), bound);
+		var oldest = new CompletedCycles.Chunk(OVERWORLD.toString(), 0, 0);
+		var newest = new CompletedCycles.Chunk(OVERWORLD.toString(), 1, 0);
+		helper.assertTrue(history.retain(1L, Map.of(oldest, 1L), new byte[] {1}, Math.max(1L, bound - 1), 0L),
+			"the history refused a batch inside resend_history_bytes=" + bound);
+		helper.assertFalse(history.retain(2L, Map.of(newest, 1L), new byte[] {1}, bound + 1, 0L),
+			"the history retained a batch larger than resend_history_bytes=" + bound);
+		helper.assertTrue(history.retain(3L, Map.of(newest, 1L), new byte[] {1}, 2L, 0L),
+			"the history refused a batch that fits once the oldest is evicted");
+		helper.assertTrue(history.resend(oldest, 0L, 1L, 0L).isEmpty(),
+			"the oldest batch survived the resend_history_bytes=" + bound + " bound");
+		helper.assertTrue(history.resend(newest, 0L, 1L, 0L).isPresent(),
+			"the newest batch did not survive the resend_history_bytes=" + bound + " bound");
+		helper.succeed();
+	}
+
+	@GameTest
+	public void theHighPingCounterAsksOncePerStretch(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		int interval = PingMonitor.SAMPLE_INTERVAL_TICKS;
+		SustainedPingCounter counter = new SustainedPingCounter(config.maxPing(), config.highPingTicks(), interval);
+		int samplesToThreshold = (config.highPingTicks() + interval - 1) / interval;
+		helper.assertTrue(highSamples(counter, samplesToThreshold, config.maxPing()) == 1,
+			"reaching high_ping_ticks=" + config.highPingTicks() + " over " + samplesToThreshold
+				+ " samples did not raise exactly one request");
+		helper.assertTrue(highSamples(counter, 1, config.maxPing()) == 0,
+			"a later sample in the same stretch raised a second request");
+		helper.assertFalse(counter.record(config.maxPing()), "a sample at max_ping did not end the stretch");
+		helper.assertTrue(highSamples(counter, samplesToThreshold, config.maxPing()) == 1,
+			"a new stretch of high ping did not raise its own request");
+		helper.succeed();
+	}
+
+	@GameTest
+	public void theCrossingHorizonIsTheConfiguredPrediction(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		var start = new CrossingPredictor.Position(OVERWORLD.toString(), blockX(0) + 7.5, blockX(0));
+		var owners = new CrossingPredictor.OwnerLookup<String>() {
+			@Override
+			public CrossingPredictor.Assignment<String> assignmentAt(String dimension, int chunkX, int chunkZ) {
+				return new CrossingPredictor.Assignment<>(chunkX >= 1 ? "child" : "server", 1L);
+			}
+		};
+		String crossed = CrossingPredictor.destination(start, 1.0, 0.0, config.playerHandoverPredictionTicks(),
+			"server", owners);
+		helper.assertTrue("child".equals(crossed),
+			"a crossing inside player_handover_prediction_ticks=" + config.playerHandoverPredictionTicks()
+				+ " was not predicted: " + crossed);
+		helper.assertTrue(CrossingPredictor.destination(start, 1.0e-9, 0.0,
+				config.playerHandoverPredictionTicks(), "server", owners) == null,
+			"a path that stays inside its chunk was predicted to cross");
+		helper.succeed();
+	}
+
+	/** Fill the manager to its cap, so the next accept is the one the cap has to refuse. */
+	private static void acceptSessions(SessionManager sessions, int cap) {
+		for (int i = 0; i < cap; i++) {
+			sessions.acceptSession(8, 8);
+		}
+	}
+
+	/** One completed window at twenty real-server ticks per second, as the doc measures it. */
+	private static long elapsedNanos(int windowTicks) {
+		return windowTicks * 50_000_000L;
+	}
+
+	/** The completed ticks that are exactly the configured minimum over that window, rounded up so it is never below. */
+	private static long completedAtMinimum(CoWorldConfig config, int windowTicks) {
+		return ((long) config.minSubserverTps() * windowTicks + 19L) / 20L;
+	}
+
+	/** A minimum of zero has nothing below it, so a failed window is only possible above zero. */
+	private static int reductionBelowMinimum(CoWorldConfig config) {
+		return config.minSubserverTps() == 0 ? 0 : 1;
+	}
+
+	/** The largest single request the bucket can carry, which is one second of allowance. */
+	private static int oneAllowance(CoWorldConfig config) {
+		return (int) Math.min(Integer.MAX_VALUE, Math.max(1L, config.syncSpeedLimit()));
+	}
+
+	private static OwnershipLedger.ReservationStatus reservationStatus(OwnershipLedger ledger, TransferUnit unit,
+			long now) {
+		OwnershipLedger.ReservationView reservation = ledger.view(unit, now).members().get(ORIGIN)
+			.reservation().orElse(null);
+		return reservation instanceof OwnershipLedger.Reservation offer ? offer.status() : null;
+	}
+
+	/** Feed high samples and count how many of them raised a hand-back request. */
+	private static int highSamples(SustainedPingCounter counter, int samples, int maxPing) {
+		int requests = 0;
+		for (int i = 0; i < samples; i++) {
+			if (counter.record(maxPing + 1L)) requests++;
+		}
+		return requests;
+	}
+}
