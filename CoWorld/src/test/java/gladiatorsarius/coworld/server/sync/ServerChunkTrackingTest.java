@@ -176,4 +176,48 @@ class ServerChunkTrackingTest {
 		assertTrue(inFlight.completedTick() != reanchored.completedTick());
 		assertFalse(inFlight.equals(reanchored));
 	}
+
+	@Test
+	void releasingAChunkDropsItsVersion() {
+		var marks = marks();
+		var versions = new ServerChunkVersions();
+		var tracking = new ServerChunkTracking(versions, marks, 8);
+		tracking.track(CHUNK, SESSION, 10L);
+		marks.mark(CHUNK, ServerChunkMarks.Family.BLOCK);
+		tracking.tick(CHUNK, 11L);
+		assertEquals(1L, versions.boundary(CHUNK).orElseThrow().version());
+
+		tracking.release(CHUNK);
+
+		assertTrue(versions.boundary(CHUNK).isEmpty());
+	}
+
+	@Test
+	void trackingAChunkAgainReanchorsItAtVersionZero() {
+		var marks = marks();
+		var versions = new ServerChunkVersions();
+		var tracking = new ServerChunkTracking(versions, marks, 8);
+		tracking.track(CHUNK, SESSION, 10L);
+		marks.mark(CHUNK, ServerChunkMarks.Family.BLOCK);
+		tracking.tick(CHUNK, 11L);
+		tracking.release(CHUNK);
+
+		assertTrue(tracking.track(CHUNK, SESSION, 500L));
+
+		assertEquals(new ServerChunkVersions.Boundary(500L, 0L), versions.boundary(CHUNK).orElseThrow());
+		assertTrue(marks.watching(CHUNK));
+	}
+
+	@Test
+	void endingASessionDropsItsVersionsToo() {
+		var versions = new ServerChunkVersions();
+		var tracking = new ServerChunkTracking(versions, marks(), 8);
+		tracking.track(CHUNK, SESSION, 10L);
+		tracking.track(OTHER, OTHER_SESSION, 10L);
+
+		tracking.releaseSession(SESSION);
+
+		assertTrue(versions.boundary(CHUNK).isEmpty());
+		assertTrue(versions.boundary(OTHER).isPresent());
+	}
 }
