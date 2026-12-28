@@ -53,7 +53,17 @@ public final class ServerInputPath {
 
 	private final ServerInputForwarding.Owners owners;
 	private final ServerInputLanes lanes;
+	/** How many predicted writes one session may have outstanding, which bounds what a client can make the server hold. */
+	public static final int MAX_PREDICTED = 64;
+	/** How long a predicted write stays interesting: the client's own prediction is only worth correcting that long. */
+	public static final long PREDICTED_TTL_TICKS = 200;
+
+	/** One write a client predicted locally because its action was forwarded. */
+	private record Predicted(Identifier dimension, BlockPos position, long recordedAt) {
+	}
+
 	private final Map<UUID, Map<Sent, Retry>> retries = new java.util.HashMap<>();
+	private final Map<UUID, java.util.ArrayDeque<Predicted>> predicted = new java.util.HashMap<>();
 	private long now;
 
 	public ServerInputPath(ServerInputForwarding.Owners owners, ServerInputLanes lanes) {
@@ -77,8 +87,30 @@ public final class ServerInputPath {
 			var delivery = gladiatorsarius.coworld.common.protocol.InputRelay.delivery(forwarding.frame().orElseThrow());
 			retries.computeIfAbsent(owner.get().ownerSession(), ignored -> new java.util.HashMap<>())
 				.put(new Sent(chunk, delivery.sequence()), new Retry(now + RESEND_TIMEOUT_TICKS, 1));
+			var writes = predicted.computeIfAbsent(owner.get().ownerSession(), ignored -> new java.util.ArrayDeque<>());
+			if (writes.size() >= MAX_PREDICTED) writes.removeFirst();
+			writes.addLast(new Predicted(dimension, position.immutable(), now));
 		}
 		return forwarding;
+	}
+
+	/**
+	 * Whether this session predicted a write at this position recently. The player's own action was drawn locally
+	 * before the server answered, so a cycle carrying this position is the authoritative answer that client is owed,
+	 * even though it is the one that produced it.
+	 */
+	public boolean predicted(UUID session, Identifier dimension, BlockPos position) {
+		var writes = predicted.get(session);
+		if (writes == null || writes.isEmpty()) return false;
+		writes.removeIf(write -> now - write.recordedAt() > PREDICTED_TTL_TICKS);
+		if (writes.isEmpty()) {
+			predicted.remove(session);
+			return false;
+		}
+		for (var write : writes) {
+			if (write.dimension().equals(dimension) && write.position().equals(position)) return true;
+		}
+		return false;
 	}
 
 	/** Move this path's clock, which is what decides when an unacknowledged action is due again. */
