@@ -100,6 +100,40 @@ class CarriedServerSettingsTest {
 	}
 
 	@Test
+	void decodesAValueOfExactlyTheLongestLength() {
+		String longest = "x".repeat(CarriedServerSettings.MAX_VALUE_CHARS);
+		var buf = Wire.buffer();
+		buf.writeInt(2).writeInt(8).writeLong(1024).writeUUID(Wire.SERVER_UUID);
+		buf.writeByte(CoWorldPackets.ModStateVerdict.COMPATIBLE.ordinal());
+		buf.writeByte(1);
+		buf.writeUtf(CarriedServerSettings.DIFFICULTY, CarriedServerSettings.MAX_KEY_CHARS);
+		buf.writeUtf(longest, CarriedServerSettings.MAX_VALUE_CHARS);
+
+		var received = Accept.CODEC.decode(buf);
+
+		assertEquals(longest, received.settings().get(CarriedServerSettings.DIFFICULTY),
+			"the bound refuses a value longer than the maximum, not one exactly at it");
+	}
+
+	@Test
+	void refusesAValueOneCharacterLongerOnTheWire() {
+		var buf = Wire.buffer();
+		buf.writeInt(2).writeInt(8).writeLong(1024).writeUUID(Wire.SERVER_UUID);
+		buf.writeByte(CoWorldPackets.ModStateVerdict.COMPATIBLE.ordinal());
+		buf.writeByte(1);
+		buf.writeUtf(CarriedServerSettings.DIFFICULTY, CarriedServerSettings.MAX_KEY_CHARS);
+		// Written raw: FriendlyByteBuf's own bound is what a longer value would trip, so the length prefix is set
+		// by hand and the decoder's own check is the one under test.
+		byte[] tooLong = "x".repeat(CarriedServerSettings.MAX_VALUE_CHARS + 1)
+			.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		buf.writeVarInt(tooLong.length);
+		buf.writeBytes(tooLong);
+
+		// The buffer's own string bound refuses it before the carry's check does, and either way it is refused.
+		org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () -> Accept.CODEC.decode(buf));
+	}
+
+	@Test
 	void refusesAnEmptyOrOversizeValue() {
 		Check.rejects(() -> CarriedServerSettings.of(Map.of(DIFFICULTY, "")));
 		Check.rejects(() -> CarriedServerSettings.of(Map.of(DIFFICULTY,
