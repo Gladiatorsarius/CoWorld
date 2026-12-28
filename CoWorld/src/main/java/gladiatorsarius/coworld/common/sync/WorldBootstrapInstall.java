@@ -1,0 +1,167 @@
+package gladiatorsarius.coworld.common.sync;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Writes a staged world bootstrap into the level directory a child will run, all of it or none of it.
+ *
+ * <p>{@link WorldBootstrapStaging} captures the save and holds a verified private copy;
+ * {@code docs/syncing-order.md} requires that copy in the child's world before authoritative ticking, and a child
+ * started without it generates a fresh world, which the doc forbids reusing as synced data. This is the step in
+ * between.
+ *
+ * <p>The whole install is atomic: every entry is written under a temporary directory beside the level directory,
+ * checked against its recorded length and SHA-256 as it is written, and only a complete copy is moved into place. A
+ * destination that already holds anything is refused rather than merged, because a level directory with content is
+ * either a world from an earlier launch or one the child generated, and neither is this capture. A failure at any
+ * point leaves no level directory behind.
+ *
+ * <p>The kinds are placed where a vanilla server reads them: the world root at the level directory itself, datapacks
+ * under {@code datapacks/}, players under {@code playerdata/}, advancements under {@code advancements/} and statistics
+ * under {@code stats/}. An entry whose path would escape its directory is refused.
+ *
+ * <p>This copies verified bytes into a directory; it does not prove the capture is the save the real server owns, and
+ * it starts nothing.
+ */
+public final class WorldBootstrapInstall {
+	/** What one install wrote: how many files and how many bytes. */
+	public record Installed(int entries, long bytes) {
+		public Installed {
+			if (entries < 0 || bytes < 0) throw new IllegalArgumentException("negative install count");
+		}
+	}
+
+	private static final int BUFFER_BYTES = 64 * 1024;
+
+	private WorldBootstrapInstall() {
+	}
+
+	/**
+	 * The path one staged entry takes inside a level directory.
+	 *
+	 * @throws SyncFailure when the entry's path would escape the directory it belongs in
+	 */
+	public static Path destination(Path levelDirectory, WorldManifestEntry entry) throws SyncFailure {
+		Objects.requireNonNull(levelDirectory, "level directory");
+		Objects.requireNonNull(entry, "entry");
+		Path base = levelDirectory.normalize();
+		Path resolved = base.resolve(directory(entry.rootKind()));
+		for (String segment : entry.path().split("/")) {
+			resolved = resolved.resolve(segment);
+		}
+		Path normalized = resolved.normalize();
+		if (!normalized.startsWith(base)) {
+			throw SyncFailure.unsupported("world bootstrap entry escapes the level directory: " + entry.path());
+		}
+		return normalized;
+	}
+
+	/**
+	 * Write every entry of this staging into {@code levelDirectory}, which must not exist or be empty.
+	 *
+	 * @throws SyncFailure when the destination is not empty, an entry does not match its recorded bytes, or the
+	 * 	install could not be completed
+	 */
+	public static Installed write(WorldBootstrapStaging staging, Path levelDirectory)
+		throws IOException, SyncFailure {
+		Objects.requireNonNull(staging, "staging");
+		Objects.requireNonNull(levelDirectory, "level directory");
+		Path target = levelDirectory.toAbsolutePath().normalize();
+		if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !isEmptyDirectory(target)) {
+			throw SyncFailure.unsupported("level directory is not empty: " + target);
+		}
+		Path parent = target.getParent();
+		if (parent == null) throw SyncFailure.unsupported("level directory has no parent: " + target);
+		Files.createDirectories(parent);
+		Path stagingDirectory = parent.resolve(".coworld-world-" + UUID.randomUUID());
+		Files.createDirectory(stagingDirectory);
+		boolean published = false;
+		try {
+			int entries = 0;
+			long bytes = 0;
+			byte[] buffer = new byte[BUFFER_BYTES];
+			for (int index = 0; index < staging.manifest().entryCount(); index++) {
+				WorldManifestEntry entry = staging.manifest().entries().get(index);
+				Path destination = destination(stagingDirectory, entry);
+				Files.createDirectories(destination.getParent());
+				MessageDigest digest = ManifestBuilder.digest();
+				long copied = 0;
+				try (InputStream input = staging.open(index);
+					 OutputStream output = Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW,
+						 StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+					int read;
+					while ((read = input.read(buffer)) >= 0) {
+						digest.update(buffer, 0, read);
+						output.write(buffer, 0, read);
+						copied += read;
+					}
+				}
+				if (copied != entry.storedLength() || !Arrays.equals(digest.digest(), entry.sha256())) {
+					throw SyncFailure.hashMismatch("world bootstrap entry does not match its capture: "
+						+ entry.path());
+				}
+				entries++;
+				bytes += copied;
+			}
+			moveIntoPlace(stagingDirectory, target);
+			published = true;
+			return new Installed(entries, bytes);
+		} finally {
+			if (!published) deleteTree(stagingDirectory);
+		}
+	}
+
+	/** The one directory each world root kind takes inside a level directory. */
+	private static String directory(int rootKind) {
+		return switch (rootKind) {
+			case WorldRoot.WORLD -> "";
+			case WorldRoot.DATAPACKS -> "datapacks";
+			case WorldRoot.PLAYERS -> "playerdata";
+			case WorldRoot.ADVANCEMENTS -> "advancements";
+			case WorldRoot.STATISTICS -> "stats";
+			default -> throw new IllegalArgumentException("invalid world root kind");
+		};
+	}
+
+	private static boolean isEmptyDirectory(Path path) throws SyncFailure {
+		if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+			throw SyncFailure.unsupported("level directory is not a plain directory: " + path);
+		}
+		try (var entries = Files.list(path)) {
+			return entries.findAny().isEmpty();
+		} catch (IOException failure) {
+			throw SyncFailure.writeFailure("level directory could not be read: " + path, failure);
+		}
+	}
+
+	private static void moveIntoPlace(Path staged, Path target) throws SyncFailure {
+		try {
+			if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) Files.delete(target);
+			Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE);
+		} catch (AtomicMoveNotSupportedException unsupported) {
+			throw SyncFailure.unsupported("level directory cannot be published atomically: " + target, unsupported);
+		} catch (IOException failure) {
+			throw SyncFailure.writeFailure("level directory could not be published: " + target, failure);
+		}
+	}
+
+	private static void deleteTree(Path root) throws IOException {
+		if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
+		try (var walk = Files.walk(root)) {
+			var paths = walk.sorted(java.util.Comparator.reverseOrder()).toList();
+			for (Path path : paths) Files.deleteIfExists(path);
+		}
+	}
+}

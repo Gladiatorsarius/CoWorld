@@ -25,14 +25,21 @@ public final class ClientSubServerLane {
 		SubServerRuntime.Plan plan(SyncManifest manifest, Path cacheRoot, int heapMb) throws IOException;
 	}
 
+	/** Stages the world this child will run before the process starts. */
+	@FunctionalInterface
+	public interface WorldBootstrap {
+		void stage(SyncManifest manifest, SubServerRuntime.Plan plan) throws IOException;
+	}
+
 	private final ClientSubServerHost host;
 	private final Consumer<SubServerHandoverRelay.Link> installLink;
 	private final Planner planner;
 	private final Path cacheRoot;
 	private final int heapMb;
+	private final WorldBootstrap worldBootstrap;
 
 	public ClientSubServerLane(ClientSubServerHost host, Consumer<SubServerHandoverRelay.Link> installLink,
-							   Planner planner, Path cacheRoot, int heapMb) {
+							   Planner planner, Path cacheRoot, int heapMb, WorldBootstrap worldBootstrap) {
 		this.host = Objects.requireNonNull(host, "host");
 		this.installLink = Objects.requireNonNull(installLink, "installLink");
 		this.planner = Objects.requireNonNull(planner, "planner");
@@ -41,6 +48,7 @@ public final class ClientSubServerLane {
 			throw new IllegalArgumentException("invalid child heap");
 		}
 		this.heapMb = heapMb;
+		this.worldBootstrap = Objects.requireNonNull(worldBootstrap, "world bootstrap");
 	}
 
 	/**
@@ -57,11 +65,25 @@ public final class ClientSubServerLane {
 			return false;
 		}
 		var plan = planner.plan(manifest, cacheRoot, heapMb);
+		try {
+			worldBootstrap.stage(manifest, plan);
+		} catch (IOException | RuntimeException refused) {
+			closeQuietly(plan);
+			throw refused;
+		}
 		if (!host.start(plan)) {
 			return false;
 		}
 		installLink.accept(host::send);
 		return true;
+	}
+
+	private static void closeQuietly(SubServerRuntime.Plan plan) {
+		try {
+			plan.retention().close();
+		} catch (Exception ignored) {
+			// The launch is already failing; the pin is the only thing left to release.
+		}
 	}
 
 	/** Hands the unit back and drops the link, so a later handover message reports that no child runs. */

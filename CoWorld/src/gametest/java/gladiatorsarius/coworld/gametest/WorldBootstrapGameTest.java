@@ -1,0 +1,49 @@
+package gladiatorsarius.coworld.gametest;
+
+import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import gladiatorsarius.coworld.common.sync.WorldBootstrapGeneration;
+import gladiatorsarius.coworld.common.sync.WorldBootstrapInstall;
+import gladiatorsarius.coworld.common.sync.WorldBootstrapStaging;
+import gladiatorsarius.coworld.common.sync.WorldRoots;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.storage.LevelResource;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.UUID;
+
+/**
+ * The world bootstrap joint against a real running server: this server's own save is captured, staged and installed
+ * into a level directory a child could run, and the installed world is the server's own.
+ */
+public final class WorldBootstrapGameTest {
+	private static final long ALLOWANCE = 512L * 1024 * 1024;
+
+	@GameTest
+	public void theRunningServersWorldIsStagedIntoALevelDirectory(GameTestHelper helper) {
+		try {
+			var server = helper.getLevel().getServer();
+			Path save = server.getWorldPath(LevelResource.ROOT);
+			Path store = Files.createTempDirectory("coworld-world-bootstrap");
+			Path level = store.resolve("world-test");
+			var roots = WorldRoots.forSave(save);
+			int entries;
+			try (WorldBootstrapStaging staging = WorldBootstrapStaging.capture(roots,
+					new SyncIdentity(UUID.randomUUID(), UUID.randomUUID()),
+					new WorldBootstrapGeneration(roots), store, ALLOWANCE)) {
+				entries = staging.manifest().entryCount();
+				var installed = WorldBootstrapInstall.write(staging, level);
+				helper.assertTrue(installed.entries() == entries, "every staged entry was installed");
+			}
+			Path installedLevel = level.resolve("level.dat");
+			helper.assertTrue(Files.isRegularFile(installedLevel), "the level data was installed");
+			helper.assertTrue(java.util.Arrays.equals(Files.readAllBytes(installedLevel),
+				Files.readAllBytes(save.resolve("level.dat"))), "the installed level data is the server's own");
+			helper.assertTrue(Files.isDirectory(level.resolve("playerdata")), "player data went where a server reads it");
+			helper.succeed();
+		} catch (Exception failure) {
+			helper.fail("world bootstrap failed: " + failure);
+		}
+	}
+}

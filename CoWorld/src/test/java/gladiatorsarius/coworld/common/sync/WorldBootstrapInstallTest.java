@@ -1,0 +1,155 @@
+package gladiatorsarius.coworld.common.sync;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.UUID;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class WorldBootstrapInstallTest {
+	private static final SyncIdentity IDENTITY = new SyncIdentity(
+		UUID.fromString("c3333333-3333-4333-8333-333333333333"),
+		UUID.fromString("d4444444-4444-4444-8444-444444444444"));
+	private static final long LIMIT = 1_000_000L;
+
+	@TempDir
+	Path temp;
+
+	private Path save() throws IOException {
+		Path save = Files.createDirectories(temp.resolve("save"));
+		Files.writeString(save.resolve("level.dat"), "level", StandardCharsets.UTF_8);
+		Path data = Files.createDirectories(save.resolve("data"));
+		Files.writeString(data.resolve("raids.dat"), "raids", StandardCharsets.UTF_8);
+		Path players = Files.createDirectories(save.resolve("players"));
+		Files.writeString(players.resolve("player.dat"), "player", StandardCharsets.UTF_8);
+		Path datapacks = Files.createDirectories(save.resolve("datapacks"));
+		Files.writeString(datapacks.resolve("pack.zip"), "pack", StandardCharsets.UTF_8);
+		Path advancements = Files.createDirectories(save.resolve("advancements"));
+		Files.writeString(advancements.resolve("player.json"), "advancement", StandardCharsets.UTF_8);
+		Path stats = Files.createDirectories(save.resolve("stats"));
+		Files.writeString(stats.resolve("player.json"), "stats", StandardCharsets.UTF_8);
+		return save;
+	}
+
+	private WorldBootstrapStaging capture(Path save) throws IOException, SyncFailure {
+		return WorldBootstrapStaging.capture(WorldRoots.forSave(save), IDENTITY, () -> 7L,
+			Files.createDirectories(temp.resolve("store")), LIMIT);
+	}
+
+	@Test
+	void writesEveryStagedFileIntoTheLevelDirectory() throws Exception {
+		Path level = temp.resolve("child").resolve("world-test");
+		try (WorldBootstrapStaging staging = capture(save())) {
+			var installed = WorldBootstrapInstall.write(staging, level);
+
+			assertEquals(staging.manifest().entryCount(), installed.entries());
+			assertEquals("level", Files.readString(level.resolve("level.dat")));
+			assertEquals("raids", Files.readString(level.resolve("data/raids.dat")));
+			assertEquals("player", Files.readString(level.resolve("playerdata/player.dat")));
+			assertEquals("pack", Files.readString(level.resolve("datapacks/pack.zip")));
+			assertEquals("advancement", Files.readString(level.resolve("advancements/player.json")));
+			assertEquals("stats", Files.readString(level.resolve("stats/player.json")));
+		}
+	}
+
+	@Test
+	void leavesNoTemporaryDirectoryBehind() throws Exception {
+		Path child = Files.createDirectories(temp.resolve("child"));
+		Path level = child.resolve("world-test");
+		try (WorldBootstrapStaging staging = capture(save())) {
+			WorldBootstrapInstall.write(staging, level);
+		}
+
+		try (Stream<Path> entries = Files.list(child)) {
+			assertEquals(1, entries.count(), "only the level directory is published");
+		}
+	}
+
+	@Test
+	void refusesALevelDirectoryThatAlreadyHoldsSomething() throws Exception {
+		Path level = Files.createDirectories(temp.resolve("child").resolve("world-test"));
+		Files.writeString(level.resolve("level.dat"), "generated", StandardCharsets.UTF_8);
+		try (WorldBootstrapStaging staging = capture(save())) {
+			var refused = assertThrows(SyncFailure.class, () -> WorldBootstrapInstall.write(staging, level));
+
+			assertEquals("generated", Files.readString(level.resolve("level.dat")));
+			assertTrue(refused.getMessage().contains("not empty"));
+		}
+	}
+
+	@Test
+	void refusesALevelDirectoryThatIsAFile() throws Exception {
+		Path child = Files.createDirectories(temp.resolve("child"));
+		Path level = child.resolve("world-test");
+		Files.writeString(level, "not a directory", StandardCharsets.UTF_8);
+		try (WorldBootstrapStaging staging = capture(save())) {
+			assertThrows(SyncFailure.class, () -> WorldBootstrapInstall.write(staging, level));
+		}
+	}
+
+	@Test
+	void aFailedCopyPublishesNothing() throws Exception {
+		Path child = Files.createDirectories(temp.resolve("child"));
+		Path level = child.resolve("world-test");
+		WorldBootstrapStaging staging = capture(save());
+		staging.close();
+
+		assertThrows(IOException.class, () -> WorldBootstrapInstall.write(staging, level));
+
+		assertFalse(Files.exists(level));
+		try (Stream<Path> entries = Files.list(child)) {
+			assertEquals(0, entries.count(), "a failed install leaves no directory");
+		}
+	}
+
+	@Test
+	void anEmptyExistingDirectoryIsAccepted() throws Exception {
+		Path level = Files.createDirectories(temp.resolve("child").resolve("world-test"));
+		try (WorldBootstrapStaging staging = capture(save())) {
+			assertEquals(staging.manifest().entryCount(), WorldBootstrapInstall.write(staging, level).entries());
+		}
+	}
+
+	@Test
+	void eachKindGoesWhereAVanillaServerReadsIt() throws Exception {
+		Path level = temp.resolve("world-test").toAbsolutePath();
+
+		assertEquals(level.resolve("level.dat"),
+			WorldBootstrapInstall.destination(level, new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 0,
+				new byte[32])));
+		assertEquals(level.resolve("datapacks/pack.zip"),
+			WorldBootstrapInstall.destination(level, new WorldManifestEntry(WorldRoot.DATAPACKS, "pack.zip", 0,
+				new byte[32])));
+		assertEquals(level.resolve("playerdata/player.dat"),
+			WorldBootstrapInstall.destination(level, new WorldManifestEntry(WorldRoot.PLAYERS, "player.dat", 0,
+				new byte[32])));
+		assertEquals(level.resolve("advancements/player.json"),
+			WorldBootstrapInstall.destination(level, new WorldManifestEntry(WorldRoot.ADVANCEMENTS, "player.json", 0,
+				new byte[32])));
+		assertEquals(level.resolve("stats/player.json"),
+			WorldBootstrapInstall.destination(level, new WorldManifestEntry(WorldRoot.STATISTICS, "player.json", 0,
+				new byte[32])));
+	}
+
+	@Test
+	void refusesToWorkWithoutItsInputs() throws Exception {
+		assertThrows(NullPointerException.class, () -> WorldBootstrapInstall.write(null, temp.resolve("x")));
+		assertThrows(NullPointerException.class, () -> WorldBootstrapInstall.write(null, null));
+		try (WorldBootstrapStaging staging = capture(save())) {
+			assertThrows(NullPointerException.class, () -> WorldBootstrapInstall.write(staging, null));
+			assertThrows(NullPointerException.class, () -> WorldBootstrapInstall.destination(null,
+				new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 0, new byte[32])));
+			assertThrows(NullPointerException.class,
+				() -> WorldBootstrapInstall.destination(temp, null));
+		}
+	}
+}

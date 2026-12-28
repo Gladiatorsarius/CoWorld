@@ -19,6 +19,15 @@ import gladiatorsarius.coworld.client.sync.ClientSyncBridge;
 import gladiatorsarius.coworld.client.subserver.SubServerHandoverRelay;
 import java.io.IOException;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
+import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import gladiatorsarius.coworld.common.sync.WorldBootstrapGeneration;
+import gladiatorsarius.coworld.common.sync.WorldBootstrapInstall;
+import gladiatorsarius.coworld.common.sync.WorldBootstrapStaging;
+import gladiatorsarius.coworld.common.sync.WorldRoots;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.LevelResource;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import gladiatorsarius.coworld.client.subserver.SubServerTransport;
 import gladiatorsarius.coworld.client.subserver.SubServerRuntime;
@@ -36,6 +45,11 @@ import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 
 public final class ClientNetworkBridge {
+	/** Where the staged world copy lives inside the child's working directory. */
+	static final String WORLD_BOOTSTRAP_STORE = "world-bootstrap";
+	/** The allowance for one world bootstrap copy, until the disk accounting includes it. */
+	static final long WORLD_BOOTSTRAP_ALLOWANCE = 512L * 1024 * 1024;
+
 	private final ClientSyncBridge syncBridge;
 	/**
 	 * Handover messages cross this client in one hop: the real server reaches the connection, and the child is
@@ -118,6 +132,34 @@ public final class ClientNetworkBridge {
 	 * manifest, so the child runs exactly what this client holds; a failure here leaves the client playing
 	 * without a child rather than taking the session down.
 	 */
+	/**
+	 * The world the child runs: this client's own integrated save, copied before the process starts.
+	 *
+	 * <p>A child started without it generates a fresh world, and the docs forbid reusing that as synced data. The copy
+	 * is staged privately and installed into the level directory the plan names, all of it or none of it, so a failure
+	 * here refuses the launch instead of starting a child on the wrong world.
+	 */
+	private void stageWorldBootstrap(SyncManifest manifest, SubServerRuntime.Plan plan) throws IOException {
+		MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
+		if (server == null) {
+			throw new IOException("no integrated server to stage the world from");
+		}
+		try {
+			WorldRoots roots = WorldRoots.forSave(server.getWorldPath(LevelResource.ROOT));
+			Path store = Files.createDirectories(plan.workingDirectory().resolve(WORLD_BOOTSTRAP_STORE));
+			try (WorldBootstrapStaging staging = WorldBootstrapStaging.capture(roots,
+				new SyncIdentity(manifest.serverUuid(), manifest.worldUuid()),
+					new WorldBootstrapGeneration(roots), store, WORLD_BOOTSTRAP_ALLOWANCE)) {
+					var installed = WorldBootstrapInstall.write(staging,
+					SubServerRuntime.levelDirectory(plan.workingDirectory(), manifest.worldUuid()));
+				CoWorldLog.debug("[subserver] world bootstrap installed entries={} bytes={}", installed.entries(),
+					installed.bytes());
+			}
+		} catch (SyncFailure failure) {
+			throw new IOException(failure.getMessage(), failure);
+		}
+	}
+
 	private void startChild(SyncManifest manifest) {
 		try {
 			var lane = subServers;
@@ -137,7 +179,7 @@ public final class ClientNetworkBridge {
 							throw new IOException(failure.getMessage(), failure);
 						}
 					},
-					syncBridge.cacheRoot(), childHeapMb);
+					syncBridge.cacheRoot(), childHeapMb, this::stageWorldBootstrap);
 				if (sessionId != null) {
 					host.session(sessionId);
 				}
