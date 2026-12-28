@@ -66,6 +66,8 @@ public class CoWorldCommon implements ModInitializer {
 			RedstonePackets.Band.CODEC, RedstonePackets.BAND_SUMMARY_LIMIT);
 		PayloadTypeRegistry.clientboundPlay().registerLarge(GroupPackets.EntityGroupState.TYPE,
 			GroupPackets.EntityGroupState.CODEC, GroupPackets.GROUP_PAYLOAD_LIMIT);
+		PayloadTypeRegistry.serverboundPlay().register(GroupPackets.GroupInstalled.TYPE,
+			GroupPackets.GroupInstalled.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Offer.TYPE, HandoverPackets.Offer.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Stop.TYPE, HandoverPackets.Stop.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.FinalMarker.TYPE,

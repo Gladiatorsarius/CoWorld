@@ -191,6 +191,21 @@ public final class EntityTransferCoordinator {
 		return true;
 	}
 
+	/**
+	 * Record that the destination refused or failed one group at the attempt that was sent: the members are released,
+	 * the group keeps the authority it still has, and the next attempt waits the backoff.
+	 *
+	 * @return false when this attempt is not the one holding the group
+	 */
+	public boolean failed(Identifier dimension, UUID lead, long generation, long tick, long now) {
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(lead, "lead");
+		var key = new EntityGroupInstalls.GroupKey(dimension, lead);
+		if (!transfers.release(key, generation, tick)) return false;
+		retries.computeIfAbsent(dimension, unused -> new HashMap<>()).put(lead, now + RETRY_TICKS);
+		return true;
+	}
+
 	/** Whether this entity may tick: false while a group holding it is on its way to another owner. */
 	public boolean mayTick(UUID member) {
 		return transfers.mayTick(member);

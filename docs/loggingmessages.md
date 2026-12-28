@@ -194,6 +194,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=incomplete` | The source no longer holds every member, so the group cannot travel whole; it is planned again at the next completed tick. |
 | `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=no connection` | The destination owner has no live connection, so nothing was sent and the group stays where it is. |
 | `CoWorldServer` | `[entity]` | `group released dimension={} lead={} reason=no install` | A group stayed held past the transfer timeout without the destination reporting the install, so the hold ended and the group stays with the owner it has; the next attempt waits the backoff. |
+| `CoWorldServer` | `[entity]` | `install report refused lead={} attempt={} installed={}` | A destination's answer named an attempt the server is not holding, or came from a player with no accepted session, so no hold ended and no authority moved. |
 | `CoWorldServer` | `[entity]` | `reconcile failed dimension={} reason={}` | One tick's entity reconcile threw for a level; the tick continues and the next one retries. |
 
 ## Warnings and errors (always shown)

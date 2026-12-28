@@ -153,4 +153,20 @@ class GroupPacketsTest {
 		}
 		return members;
 	}
+
+	@Test
+	void anInstallReportNamesTheAttemptItAnswers() {
+		var sent = new GroupPackets.GroupInstalled(5L, OVERWORLD, LEAD, 7L, 41L, true);
+		var buffer = buffer();
+		GroupPackets.GroupInstalled.CODEC.encode(buffer, sent);
+		var read = GroupPackets.GroupInstalled.CODEC.decode(buffer);
+		assertEquals(5L, read.attemptId());
+		assertEquals(OVERWORLD, read.dimension());
+		assertEquals(LEAD, read.lead());
+		assertEquals(7L, read.generation());
+		assertEquals(41L, read.completedTick());
+		assertTrue(read.installed());
+		assertThrows(IllegalArgumentException.class,
+			() -> new GroupPackets.GroupInstalled(-1L, OVERWORLD, LEAD, 7L, 41L, true));
+	}
 }

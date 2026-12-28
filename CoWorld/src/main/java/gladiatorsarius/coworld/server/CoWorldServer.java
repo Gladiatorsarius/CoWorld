@@ -66,6 +66,7 @@ import gladiatorsarius.coworld.server.deltasync.ServerCycleLanes;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
@@ -419,6 +420,23 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveHandBackSnapshot(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE,
 			(payload, context) -> receiveHandBackPart(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(GroupPackets.GroupInstalled.TYPE, (payload, context) -> {
+			var coordinator = entityTransfers;
+			var owned = ownershipSessions;
+			if (coordinator == null || owned == null) return;
+			var owner = owned.owner(context.player().getUUID());
+			// Only a session owns chunks, so a report from a player with no accepted session cannot end a hold.
+			if (!(owner instanceof OwnershipLedger.SubServer)) return;
+			boolean applied = payload.installed()
+				? coordinator.installed(payload.dimension(), payload.lead(), payload.generation(),
+					payload.completedTick(), owner)
+				: coordinator.failed(payload.dimension(), payload.lead(), payload.generation(),
+					payload.completedTick(), serverTick);
+			if (!applied) {
+				CoWorldLog.debug("[entity] install report refused lead={} attempt={} installed={}",
+					payload.lead(), payload.attemptId(), payload.installed());
+			}
+		});
 		ServerPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE,
 			(payload, context) -> receiveCycle(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(InputPackets.Watermark.TYPE,

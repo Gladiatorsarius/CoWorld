@@ -55,6 +55,48 @@ public final class GroupPackets {
 		}
 	}
 
+	/**
+	 * The destination's answer to one group payload: whether that attempt's group is installed here.
+	 *
+	 * <p>The real server holds a group's members from the moment it sends them until this answer arrives, so the
+	 * answer names the attempt, not just the group: an answer for an older attempt cannot end the hold a newer
+	 * transfer owns.
+	 */
+	public record GroupInstalled(long attemptId, Identifier dimension, UUID lead, long generation, long completedTick,
+			boolean installed) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "entity_group_installed");
+		public static final Type<GroupInstalled> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, GroupInstalled> CODEC =
+			StreamCodec.of(GroupInstalled::encode, GroupInstalled::decode);
+
+		public GroupInstalled {
+			Objects.requireNonNull(dimension, "dimension");
+			Objects.requireNonNull(lead, "lead");
+			if (attemptId < 0 || generation < 0 || completedTick < 0) {
+				throw new IllegalArgumentException("negative install boundary");
+			}
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, GroupInstalled value) {
+			buf.writeVarLong(value.attemptId());
+			buf.writeUtf(value.dimension().toString(), MAX_DIMENSION_CHARS);
+			buf.writeUUID(value.lead());
+			buf.writeVarLong(value.generation());
+			buf.writeVarLong(value.completedTick());
+			buf.writeBoolean(value.installed());
+		}
+
+		private static GroupInstalled decode(FriendlyByteBuf buf) {
+			return new GroupInstalled(buf.readVarLong(), Identifier.parse(buf.readUtf(MAX_DIMENSION_CHARS)),
+				buf.readUUID(), buf.readVarLong(), buf.readVarLong(), buf.readBoolean());
+		}
+	}
+
 	/** One group's whole state at one attempt, with its links inside each member's own state. */
 	public record EntityGroupState(long attemptId, Identifier dimension, UUID lead, ChunkPos leadChunk, long generation,
 			long completedTick, List<Member> members) implements CustomPacketPayload {
