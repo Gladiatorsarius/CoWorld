@@ -72,18 +72,30 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 		if (loaded == null) return Optional.empty();
 		randoms.adopt(chunk);
 		return Optional.of(ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
-			without(entities.entities(level, chunk.position()), carriedMembers), randoms.partitions(chunk.dimension())));
+			withoutEntities(entities.entities(level, chunk.position()), carriedMembers), randoms.partitions(chunk.dimension())));
 	}
 
 	/**
 	 * The chunk's entities without the members an entity group carries in its own payload. A member whose position
 	 * lies in this chunk is still the group's, and the group is installed whole at the destination.
 	 */
-	static List<? extends Entity> without(List<? extends Entity> entities, Set<UUID> carriedMembers) {
-		if (carriedMembers.isEmpty()) return entities;
-		var kept = new java.util.ArrayList<Entity>(entities.size());
-		for (Entity entity : entities) {
-			if (!carriedMembers.contains(entity.getUUID())) kept.add(entity);
+	static List<? extends Entity> withoutEntities(List<? extends Entity> entities, Set<UUID> carriedMembers) {
+		return without(entities, Entity::getUUID, carriedMembers);
+	}
+
+	/**
+	 * The items whose identity the carried set does not name. The capture only has entities, but the decision is about
+	 * identities, so it is decided here where it can be proven without a level.
+	 */
+	static <T> List<T> without(List<T> items, java.util.function.Function<T, UUID> identity,
+			Set<UUID> carriedMembers) {
+		Objects.requireNonNull(items, "items");
+		Objects.requireNonNull(identity, "identity");
+		Objects.requireNonNull(carriedMembers, "carriedMembers");
+		if (carriedMembers.isEmpty()) return items;
+		var kept = new java.util.ArrayList<T>(items.size());
+		for (T item : items) {
+			if (!carriedMembers.contains(identity.apply(item))) kept.add(item);
 		}
 		return kept;
 	}
