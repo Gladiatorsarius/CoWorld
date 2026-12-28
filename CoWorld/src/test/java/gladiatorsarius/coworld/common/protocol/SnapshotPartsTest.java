@@ -347,6 +347,25 @@ class SnapshotPartsTest {
 	}
 
 	@Test
+	void partCountAcceptsEverySizeItsBoundsAllow() {
+		assertEquals(1, SnapshotParts.partCount(1, 1));
+		assertEquals(1, SnapshotParts.partCount(32, 32));
+		assertEquals(2, SnapshotParts.partCount(33, 32));
+		assertEquals(512, SnapshotParts.partCount(SnapshotPackets.SNAPSHOT_LIMIT, 32 * 1024));
+		assertEquals(1, SnapshotParts.partCount(SnapshotPackets.MAX_PART_BYTES, SnapshotPackets.MAX_PART_BYTES));
+	}
+
+	@Test
+	void partCountRefusesOneStepOutsideItsBounds() {
+		assertThrows(IllegalArgumentException.class, () -> SnapshotParts.partCount(0, 1024));
+		assertThrows(IllegalArgumentException.class,
+			() -> SnapshotParts.partCount(SnapshotPackets.SNAPSHOT_LIMIT + 1, 1024));
+		assertThrows(IllegalArgumentException.class, () -> SnapshotParts.partCount(100, 0));
+		assertThrows(IllegalArgumentException.class,
+			() -> SnapshotParts.partCount(100, SnapshotPackets.MAX_PART_BYTES + 1));
+	}
+
+	@Test
 	void refusesWhatItCannotSplit() {
 		assertThrows(IllegalArgumentException.class, () -> SnapshotParts.partCount(0, 1024));
 		assertThrows(IllegalArgumentException.class, () -> SnapshotParts.partCount(100, 0));
