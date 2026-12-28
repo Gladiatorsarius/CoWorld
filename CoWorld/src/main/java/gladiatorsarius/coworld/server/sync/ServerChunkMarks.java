@@ -89,6 +89,19 @@ public final class ServerChunkMarks {
 		if (families != null) families.add(family);
 	}
 
+	/**
+	 * An entity entered, left or moved inside this chunk, from the level's own tracking callbacks.
+	 *
+	 * <p>Called for every tracked entity event on the server, so it returns before doing anything while nothing is
+	 * watched: the cost when no transfer is in flight is one volatile read.
+	 */
+	public static void onEntityChanged(Level level, net.minecraft.world.entity.Entity entity) {
+		ServerChunkMarks marks = installed;
+		if (marks == null || marks.marks.isEmpty() || entity == null) return;
+		marks.mark(new ChunkHashComparer.ChunkKey(level.dimension().identifier(),
+			new ChunkPos(entity.getBlockX() >> 4, entity.getBlockZ() >> 4)), Family.ENTITY);
+	}
+
 	/** Start watching this chunk. */
 	public void watch(ChunkHashComparer.ChunkKey chunk) {
 		marks.putIfAbsent(Objects.requireNonNull(chunk, "chunk"), EnumSet.noneOf(Family.class));
