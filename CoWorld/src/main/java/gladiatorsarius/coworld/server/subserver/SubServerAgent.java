@@ -516,6 +516,13 @@ public final class SubServerAgent {
 				anchor.position().x() + "," + anchor.position().z(), "the level is not loaded");
 			return;
 		}
+		// Only a chunk this level already holds can be tracked. Asking for one it does not hold would generate it
+		// from this child's own seed, and its first capture would then be terrain the real server never had.
+		if (!level.hasChunk(anchor.position().x(), anchor.position().z())) {
+			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
+				anchor.position().x() + "," + anchor.position().z(), "the installed chunk is not loaded");
+			return;
+		}
 		LevelChunk chunk = level.getChunk(anchor.position().x(), anchor.position().z());
 		// The unit's history is derived from the unit, so the real server names the same one when it admits these
 		// cycles; a random id here would be one the server cannot reproduce, and its cycles would be refused.

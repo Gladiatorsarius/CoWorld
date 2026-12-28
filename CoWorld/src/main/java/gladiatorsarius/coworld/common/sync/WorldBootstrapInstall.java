@@ -77,6 +77,40 @@ public final class WorldBootstrapInstall {
 	public static Installed write(WorldBootstrapStaging staging, Path levelDirectory)
 		throws IOException, SyncFailure {
 		Objects.requireNonNull(staging, "staging");
+		return install(staging.manifest(), staging::open, levelDirectory);
+	}
+
+	/**
+	 * Write a staging directory that arrived as a transfer into {@code levelDirectory}, which must not exist or be
+	 * empty.
+	 *
+	 * <p>This is the same install as a captured save takes, from a directory instead of a capture: every entry is
+	 * read from where {@link #destination} puts it under {@code stagingDirectory}, checked against its recorded length
+	 * and SHA-256 as it is written, and the whole thing is moved into place only when all of it matched. A caller that
+	 * received the entries itself does not have to trust that it verified them, because this verifies them again.
+	 *
+	 * @throws SyncFailure when the destination is not empty, an entry is missing or does not match its recorded bytes,
+	 * 	or the install could not be completed
+	 */
+	public static Installed write(WorldManifest manifest, Path stagingDirectory, Path levelDirectory)
+		throws IOException, SyncFailure {
+		Objects.requireNonNull(manifest, "manifest");
+		Objects.requireNonNull(stagingDirectory, "staging directory");
+		Path source = stagingDirectory.toAbsolutePath().normalize();
+		return install(manifest, index -> Files.newInputStream(destination(source, manifest.entries().get(index))),
+			levelDirectory);
+	}
+
+	/** Where one install reads an entry's bytes from. */
+	@FunctionalInterface
+	private interface EntrySource {
+		InputStream open(int index) throws IOException, SyncFailure;
+	}
+
+	private static Installed install(WorldManifest manifest, EntrySource source, Path levelDirectory)
+		throws IOException, SyncFailure {
+		Objects.requireNonNull(manifest, "manifest");
+		Objects.requireNonNull(source, "entry source");
 		Objects.requireNonNull(levelDirectory, "level directory");
 		Path target = levelDirectory.toAbsolutePath().normalize();
 		if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !isEmptyDirectory(target)) {
@@ -92,13 +126,13 @@ public final class WorldBootstrapInstall {
 			int entries = 0;
 			long bytes = 0;
 			byte[] buffer = new byte[BUFFER_BYTES];
-			for (int index = 0; index < staging.manifest().entryCount(); index++) {
-				WorldManifestEntry entry = staging.manifest().entries().get(index);
+			for (int index = 0; index < manifest.entryCount(); index++) {
+				WorldManifestEntry entry = manifest.entries().get(index);
 				Path destination = destination(stagingDirectory, entry);
 				Files.createDirectories(destination.getParent());
 				MessageDigest digest = ManifestBuilder.digest();
 				long copied = 0;
-				try (InputStream input = staging.open(index);
+				try (InputStream input = source.open(index);
 					 OutputStream output = Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW,
 						 StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
 					int read;

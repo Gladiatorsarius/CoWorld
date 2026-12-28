@@ -57,6 +57,9 @@ public final class SnapshotGeneralInstallGameTest {
 		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
+		// What the chunk looked like at the tail that produced the verdict. The world keeps ticking after that tail,
+		// so a comparison made later says what the level did next, not what the install produced.
+		var atVerdict = new AtomicReference<List<String>>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (result.get() != null || problem.get() != null) return;
 			var level = helper.getLevel();
@@ -69,15 +72,22 @@ public final class SnapshotGeneralInstallGameTest {
 				// entities it holds, which the install and the recapture both compare as part of it.
 				snapshotBytes.set(capture(level, chunk, entitiesOf(level, chunk)));
 				// Now make the destination differ in more than one slot, which is what the one-slot path refuses,
-				// and add the state a general restore has to replace rather than merge.
+				// and add the state a general restore has to replace rather than merge. Stone, not gravel: a falling
+				// block is a scheduled tick that keeps changing the chunk after a correct install.
 				var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
 				var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
 				level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
-				level.setBlockAndUpdate(second, Blocks.GRAVEL.defaultBlockState());
+				level.setBlockAndUpdate(second, Blocks.STONE.defaultBlockState());
 				level.setBlockAndUpdate(new BlockPos(first.getX(), first.getY() + 1, first.getZ()),
 					Blocks.DIRT.defaultBlockState());
 			}
 			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
+			if (result.get() != null && atVerdict.get() == null) {
+				// Compared the way the install's own verdict compares: the destination's sub-tick counter stands in
+				// for the snapshot's, and the entity rows come from the capture. Everything else must match.
+				atVerdict.set(ResidentChunkGeneralInstall.differingFieldsAsInstalled(level,
+					capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
+			}
 		});
 
 		// The light worker's publish time is not fixed, so the test waits for the verdict rather than counting ticks.
@@ -86,9 +96,14 @@ public final class SnapshotGeneralInstallGameTest {
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the general install refused: " + install.outcome()
-				+ " fields=" + ResidentChunkGeneralInstall.differingFields(
+				+ " fields=" + ResidentChunkGeneralInstall.differingFieldsAsInstalled(helper.getLevel(),
 					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
 					LIMITS));
+			// The proof is the comparison at the verdict tail, where the chunk was exactly the snapshot's. Comparing
+			// again here would compare a chunk the level has kept ticking.
+			var fields = atVerdict.get();
+			helper.assertTrue(fields != null, "the verdict never carried a comparison");
+			helper.assertTrue(fields.isEmpty(), "the chunk did not match the snapshot at the verdict tail: " + fields);
 			var level = helper.getLevel();
 			helper.assertTrue(capture(level, chunk).length > 0, "the chunk is still capturable after the install");
 		});
@@ -103,6 +118,13 @@ public final class SnapshotGeneralInstallGameTest {
 		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
 		var carried = new AtomicReference<UUID>();
+		// Both lookups, taken at the tail that produced the verdict: the entity manager's UUID lookup and the chunk
+		// query the install itself verifies with. Taken here because the level keeps ticking afterwards, and an entity
+		// that is present at the verdict can be gone from the world by a later check for reasons the install did not
+		// cause. A real install bug still fails: the UUID lookup must resolve at the verdict tail.
+		var atVerdict = new AtomicReference<String>();
+		var byId = new AtomicReference<Boolean>();
+		var byChunkQuery = new AtomicReference<Boolean>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (result.get() != null || problem.get() != null) return;
 			var level = helper.getLevel();
@@ -111,19 +133,28 @@ public final class SnapshotGeneralInstallGameTest {
 				return;
 			}
 			if (snapshotBytes.get() == null) {
-				// The snapshot carries this armor stand: it exists before the capture and is gone by the install.
-				var inSnapshot = stand(level, chunk, origin.getY() + 1, 6);
+				// The snapshot carries this armor stand: it exists before the capture and is gone by the install. It
+				// stands on the surface, like the refusal helper's stand, so it is not falling while the install runs.
+				var inSnapshot = stand(level, chunk, ground(level, chunk, 6) + 1, 6);
 				carried.set(inSnapshot.getUUID());
 				snapshotBytes.set(capture(level, chunk, List.of(inSnapshot)));
 				inSnapshot.discard();
 				// The destination carries one the snapshot does not, so the install has to remove it.
-				stand(level, chunk, origin.getY() + 1, 10);
+				stand(level, chunk, ground(level, chunk, 10) + 1, 10);
 				level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, origin.getY() + 1,
 					chunk.getMinBlockZ() + 4), Blocks.DIRT.defaultBlockState());
 				level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, origin.getY() + 1,
-					chunk.getMinBlockZ() + 11), Blocks.GRAVEL.defaultBlockState());
+					chunk.getMinBlockZ() + 11), Blocks.STONE.defaultBlockState());
 			}
 			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
+			if (result.get() != null && atVerdict.get() == null) {
+				var found = level.getEntity(carried.get());
+				var seen = entitiesOf(level, chunk).stream()
+					.anyMatch(entity -> entity.getUUID().equals(carried.get()));
+				byId.set(found != null);
+				byChunkQuery.set(seen);
+				atVerdict.set("byId=" + (found == null ? "null" : found.position().toString()) + " inChunk=" + seen);
+			}
 		});
 
 		// The verdict arrives when the light worker publishes, and the entity is the snapshot's once it does, so the
@@ -136,8 +167,13 @@ public final class SnapshotGeneralInstallGameTest {
 				+ " fields=" + ResidentChunkGeneralInstall.differingFields(
 					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
 					LIMITS));
-			helper.assertTrue(helper.getLevel().getEntity(carried.get()) != null,
-				"the snapshot's entity is back in the level");
+			// Checked at the verdict tail, where the install was true: the chunk query the install verifies with, and
+			// the UUID lookup a caller would use. A later re-read would only say what the level did next.
+			helper.assertTrue(atVerdict.get() != null, "the verdict never recorded the entity");
+			helper.assertTrue(byChunkQuery.get(), "the snapshot's entity was not in the chunk at the verdict tail: "
+				+ atVerdict.get());
+			helper.assertTrue(byId.get(), "the snapshot's entity was in the chunk but not resolvable by its UUID at the"
+				+ " verdict tail: " + atVerdict.get());
 		});
 	}
 

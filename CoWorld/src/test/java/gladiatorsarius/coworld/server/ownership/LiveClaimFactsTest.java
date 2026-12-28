@@ -95,7 +95,30 @@ class LiveClaimFactsTest {
     }
 
     private LiveClaimFacts facts(List<Standing> standing, SessionReadiness readiness) {
-        return new LiveClaimFacts(standing, sessions, readiness, 8);
+        return new LiveClaimFacts(standing, sessions, readiness, session -> 8);
+    }
+
+    @Test
+    void theEffectiveClaimReachIsTheReducedOwnershipRadiusCappedByTheRedstoneReach() {
+        var manager = new gladiatorsarius.coworld.server.handshake.SessionManager(2);
+        var sessionId = manager.acceptSession(12, 8);
+        var reach = LiveClaimFacts.effective(manager, 8);
+
+        assertEquals(8, reach.radiusOf(sessionId));
+
+        manager.session(sessionId).applyReduction(5);
+
+        assertEquals(3, reach.radiusOf(sessionId), "a reduction shrinks what the session may claim next");
+        assertEquals(8, reach.radiusOf(OTHER), "a session the manager does not know keeps the configured reach");
+    }
+
+    @Test
+    void aZeroRadiusClaimsNothing() {
+        var manager = new gladiatorsarius.coworld.server.handshake.SessionManager(2);
+        var sessionId = manager.acceptSession(12, 3);
+        manager.session(sessionId).applyReduction(3);
+
+        assertEquals(0, LiveClaimFacts.effective(manager, 8).radiusOf(sessionId));
     }
 
     private static Standing player(UUID playerId, boolean modded) {

@@ -30,7 +30,9 @@ import java.util.UUID;
  * {@link RejoinPackets#MAX_CHUNKS}, one session may hold at most {@link #MAX_PENDING} declared chunks, an entry is
  * consumed by the one capture it settles, and a declaration more than {@link #DECLARATION_WINDOW_TICKS} after the
  * session joined is ignored - the join's hashes belong to the join, and a late one would only ask about chunks already
- * sent.
+ * sent. The held limit is a whole view square, so the area a client declares on a rejoin fits without a cutoff, and a
+ * declaration that would go past it keeps the entries that still fit instead of being refused whole: a dropped message
+ * would cost the client a full send for chunks it does hold while gaining nothing.
  *
  * <p>Only the real server's own chunk may be compared. A chunk a sub-server owns has its authoritative completed state
  * with that owner, so a copy here may lag; the caller answers that chunk {@code REPLACEMENT} and sends it without
@@ -39,8 +41,17 @@ import java.util.UUID;
  * <p>Server thread only. It captures nothing, sends nothing and installs nothing.
  */
 public final class RejoinHashExchange {
-	/** How many declared chunks one session may hold waiting for their capture. */
-	public static final int MAX_PENDING = RejoinPackets.MAX_CHUNKS * 4;
+	/**
+	 * The widest view distance a client can run, in chunks. Vanilla caps a client's view distance at 32, and the active
+	 * area is one square of {@code 2 * radius + 1} chunks on a side.
+	 */
+	public static final int MAX_VIEW_RADIUS = 32;
+	/**
+	 * How many declared chunks one session may hold waiting for their capture: one whole view square at the widest view
+	 * distance, which is the most a client's active area can name for one dimension. A full square of digests is a few
+	 * hundred kilobytes, and entries are consumed as their captures go out, so the memory is short-lived.
+	 */
+	public static final int MAX_PENDING = (2 * MAX_VIEW_RADIUS + 1) * (2 * MAX_VIEW_RADIUS + 1);
 	/**
 	 * How long after a session joins its declaration still counts, in ticks.
 	 *
@@ -75,10 +86,10 @@ public final class RejoinHashExchange {
 	}
 
 	/**
-	 * Take one declaration from a session, or refuse it whole.
+	 * Take one declaration from a session, keeping as many of its chunks as still fit.
 	 *
-	 * @return how many chunks were kept; zero when the session is unknown, the declaration came after the window, or
-	 * 	the session already holds as many declared chunks as it may
+	 * @return how many new chunks were kept; zero when the session is unknown, the declaration came after the window,
+	 * 	the session already holds as many declared chunks as it may, or every chunk it named is already held
 	 */
 	public int accept(UUID session, ChunkHashes hashes, long tick) {
 		Objects.requireNonNull(hashes, "hashes");
@@ -87,15 +98,17 @@ public final class RejoinHashExchange {
 		if (tick - joinedAt > DECLARATION_WINDOW_TICKS) return 0;
 		Map<Key, byte[]> held = declared.get(session);
 		if (held == null) return 0;
-		if (held.size() + hashes.entries().size() > MAX_PENDING) {
-			CoWorldLog.debug("[rejoin] declared hashes refused session={} held={} declared={}", session,
-				held.size(), hashes.entries().size());
-			return 0;
-		}
+		int before = held.size();
 		for (RejoinPackets.Entry entry : hashes.entries()) {
+			if (held.size() >= MAX_PENDING) break;
 			held.put(new Key(hashes.dimension(), entry.x(), entry.z()), entry.digest());
 		}
-		return hashes.entries().size();
+		int kept = held.size() - before;
+		if (kept < hashes.entries().size()) {
+			CoWorldLog.debug("[rejoin] declared hashes trimmed session={} held={} declared={}", session,
+				held.size(), hashes.entries().size());
+		}
+		return kept;
 	}
 
 	/**

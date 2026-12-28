@@ -4,7 +4,7 @@ Time windows use real-server ticks and `_ticks` names. Seconds below assume 20 T
 
 ## Server install layout
 
-The server directory must contain all four execution roots: `mods/`, `config/`, `versions/` and `libraries/`. The server offers them as one manifest and the child is launched from the `versions/` and `libraries/` entries, so a missing root is not a warning to work around: no manifest is built, no client is admitted, and nothing is offloaded. A dedicated server installed by the Fabric installer has `libraries/` but no `versions/`, because that directory belongs to the launcher, so copy the launcher's `versions/` directory beside the server before starting it. The server names every root it is missing at start.
+The server directory must contain all four execution roots: `mods/`, `config/`, `versions/` and `libraries/`. The server offers them as one manifest and the child is launched from the `versions/` and `libraries/` entries, so a missing root is not a warning to work around: no manifest is built, no client is admitted, and nothing is offloaded. A dedicated Fabric server has all four once it has been started once: running the server jar unpacks `libraries/` and `versions/<version>/server-<version>.jar` into the working directory before it stops at the EULA, and the executable server launcher does the same beside its own copies under `.fabric/server/`. `mods/` is created by the server as well. `config/` is the one that may be absent, because nothing creates it until a mod writes a config. A server that has never been started has none of them yet, which is what a test harness has to create before it expects an admission. The server names every root it is missing at start.
 
 ## Admission and ownership
 
@@ -55,6 +55,7 @@ disabling offloading; an invalid client `log_level` only falls back to `normal`.
 - `redstone_claim_radius_chunks`: How far from a member chunk a session's player may stand and still claim that member in a claim round. The round only reserves, so this decides no ownership by itself. **Unit:** chunks. **Default:** 8.
 
 - `forward_player_input`: Whether a player action that writes a block in a chunk a child owns leaves the real server as that owner's sequenced input instead of being applied here. Off, every player action is applied by the real server exactly as it is today. **Unit:** boolean. **Default:** false.
+- `subserver_property_carry`: Extra `server.properties` keys, comma-separated, whose values a child inherits on top of the four settings it always carries (`difficulty`, `hardcore`, `max-chained-neighbor-updates`, `max-tick-time`). A listed key is copied only when this server's own `server.properties` has a value for it. Secrets and network/login settings are never carried even when listed - `rcon`, `query`, `server-ip`, `server-port`, `online-mode`, `management-server-*`, resource-pack keys, whitelist and status keys and their families - and the settings the child derives or pins itself (`server-ip`, `server-port`, `online-mode`, `level-name`, `pause-when-empty-seconds`) cannot be overridden through this list. **Unit:** comma-separated key names. **Default:** empty.
 
 ## Transfer and liveness
 

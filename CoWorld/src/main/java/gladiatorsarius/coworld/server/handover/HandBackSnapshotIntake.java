@@ -42,6 +42,11 @@ public final class HandBackSnapshotIntake {
 		NOT_A_MEMBER,
 		/** The generation is not the one the attempt recorded for this member. */
 		WRONG_GENERATION,
+		/**
+		 * The boundary is behind the frontier the real server already installed for this member, so installing it
+		 * would roll the chunk back to a state the server has already passed.
+		 */
+		WRONG_BOUNDARY,
 		/** The attempt's unit is already spent: this session sent more than one member's worth for it. */
 		OVER_BUDGET
 	}
@@ -84,6 +89,9 @@ public final class HandBackSnapshotIntake {
 		var admitted = admit(connectionSession, payloadSession, dimension, x, z, generation,
 			canonical == null ? 0 : canonical.length, now);
 		if (!admitted.accepted()) return admitted;
+		if (behindTheInstalledFrontier(dimension, x, z, completedTick, version)) {
+			return new Verdict(Decision.WRONG_BOUNDARY, admitted.offer());
+		}
 		var stored = assembly.whole(admitted.offer(), dimension, x, z, completedTick, version, generation, canonical);
 		return new Verdict(stored == HandBackSnapshotAssembly.Result.TOO_LARGE
 			? Decision.OVER_BUDGET : Decision.ACCEPTED, admitted.offer(), stored);
@@ -98,10 +106,23 @@ public final class HandBackSnapshotIntake {
 		var admitted = admit(connectionSession, payloadSession, dimension, x, z, generation,
 			part == null ? 0 : part.length, now);
 		if (!admitted.accepted()) return admitted;
+		if (behindTheInstalledFrontier(dimension, x, z, completedTick, version)) {
+			return new Verdict(Decision.WRONG_BOUNDARY, admitted.offer());
+		}
 		var stored = assembly.part(admitted.offer(), dimension, x, z, index, total, completedTick, version,
 			generation, part);
 		return new Verdict(stored == HandBackSnapshotAssembly.Result.TOO_LARGE
 			? Decision.OVER_BUDGET : Decision.ACCEPTED, admitted.offer(), stored);
+	}
+
+	/**
+	 * Whether the boundary a payload carries is behind what the real server already installed for that member. The
+	 * source is the committed owner and is ahead of the server by definition, so a boundary below the installed
+	 * frontier is either a stale replay or a lie; either way installing it would roll the chunk back.
+	 */
+	private boolean behindTheInstalledFrontier(Identifier dimension, int x, int z, long completedTick, long version) {
+		var frontier = ledger.frontier(dimension, new ChunkPos(x, z));
+		return completedTick < frontier.completedTick() || version < frontier.version();
 	}
 
 	/** The buffer the install seam takes a completed member from. */
