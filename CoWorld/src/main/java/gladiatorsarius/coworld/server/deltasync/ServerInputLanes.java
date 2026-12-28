@@ -66,6 +66,12 @@ public final class ServerInputLanes {
 		return routing != null && routing.pause(Objects.requireNonNull(chunk, "chunk"), session, generation);
 	}
 
+	/** Whether this session's target is held for a handover right now. */
+	public boolean paused(UUID session, ChunkHashComparer.ChunkKey chunk) {
+		var routing = routes.get(Objects.requireNonNull(session, "session"));
+		return routing != null && routing.paused(Objects.requireNonNull(chunk, "chunk"));
+	}
+
 	/** Resume a target whose attempt failed, so the owner receives its retained actions again. */
 	public boolean resume(ChunkHashComparer.ChunkKey chunk, UUID session, long generation) {
 		var routing = routes.get(Objects.requireNonNull(session, "session"));

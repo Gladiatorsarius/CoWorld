@@ -165,6 +165,18 @@ public final class InputRouting {
 		return true;
 	}
 
+	/**
+	 * Whether this target is held for a handover right now, so an action waiting for it is waiting for the routing
+	 * rather than for an answer from an owner that is stopping.
+	 */
+	public boolean paused(ChunkHashComparer.ChunkKey chunk) {
+		Objects.requireNonNull(chunk, "chunk");
+		for (var scope : paused) {
+			if (scope.target().equals(chunk)) return true;
+		}
+		return false;
+	}
+
 	/** Resume a paused target without reassigning it. */
 	public boolean resume(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
 		Objects.requireNonNull(chunk, "chunk");

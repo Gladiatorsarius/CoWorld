@@ -43,12 +43,26 @@ public final class ServerInputPath {
 	/** How long an action is retried before it is given up, which is when its prediction is corrected. */
 	public static final int GIVE_UP_TICKS = 400;
 
-	/** One unacknowledged action: when it is next due, how many times it was sent, and when it was first sent. */
-	private record Retry(long dueAt, int attempts, long firstSentAt) {
+	/**
+	 * One unacknowledged action: when it is next due, how many times it was sent, when it was first sent, and whether
+	 * its target was held for a handover at the last look. A held target is waiting for its routing rather than for an
+	 * answer from an owner that is stopping, so the action's window does not run while it is held and starts again
+	 * when the routing resumes.
+	 */
+	private record Retry(long dueAt, int attempts, long firstSentAt, boolean paused) {
 		private Retry resent(long now) {
 			int next = Math.min(attempts + 1, MAX_RESEND_ATTEMPTS);
 			return new Retry(now + Math.min(RESEND_TIMEOUT_TICKS << (next - 1), RESEND_BACKOFF_CAP_TICKS),
-				next, firstSentAt);
+				next, firstSentAt, paused);
+		}
+
+		private Retry held(boolean held) {
+			return new Retry(dueAt, attempts, firstSentAt, held);
+		}
+
+		/** The routing came back: the action gets a whole window from here, so the pause costs it nothing. */
+		private Retry resumed(long now) {
+			return new Retry(now + RESEND_TIMEOUT_TICKS, attempts, now, false);
 		}
 
 		/** Whether this action has had its last attempt and waited long enough to be given up. */
@@ -109,7 +123,7 @@ public final class ServerInputPath {
 			var delivery = gladiatorsarius.coworld.common.protocol.InputRelay.delivery(forwarding.frame().orElseThrow());
 			var sent = new Sent(chunk, delivery.sequence());
 			retries.computeIfAbsent(owner.get().ownerSession(), ignored -> new java.util.HashMap<>())
-				.put(sent, new Retry(now + RESEND_TIMEOUT_TICKS, 1, now));
+				.put(sent, new Retry(now + RESEND_TIMEOUT_TICKS, 1, now, false));
 			var writes = predicted.computeIfAbsent(owner.get().ownerSession(), ignored -> new java.util.ArrayDeque<>());
 			if (writes.size() >= MAX_PREDICTED) writes.removeFirst();
 			writes.addLast(new Predicted(dimension, position.immutable(), now, sent));
@@ -178,7 +192,8 @@ public final class ServerInputPath {
 			// its first send is the one that starts the clock, which is what keeps a long handover from giving up on
 			// an action that was only waiting for the routing to resume.
 			deliveries.add(delivery);
-			pending.put(key, retry == null ? new Retry(now + RESEND_TIMEOUT_TICKS, 1, now) : retry.resent(now));
+			pending.put(key, retry == null ? new Retry(now + RESEND_TIMEOUT_TICKS, 1, now, false)
+				: retry.resent(now));
 		}
 		return deliveries;
 	}
@@ -190,9 +205,23 @@ public final class ServerInputPath {
 	 */
 	private void sweepGivenUp(UUID session, Map<Sent, Retry> pending) {
 		var writes = predicted.get(session);
+		var routing = lanes.routing(session);
 		for (var iterator = pending.entrySet().iterator(); iterator.hasNext(); ) {
 			var entry = iterator.next();
-			if (!entry.getValue().givenUp(now)) {
+			var retry = entry.getValue();
+			boolean held = routing.isPresent() && routing.get().paused(entry.getKey().chunk());
+			// A target held for a handover is waiting for its routing rather than for an owner that is stopping, so the
+			// action's window does not run while it is held, and it starts again whole when the routing comes back.
+			if (held && !retry.paused()) {
+				entry.setValue(retry.held(true));
+				continue;
+			}
+			if (!held && retry.paused()) {
+				entry.setValue(retry.resumed(now));
+				continue;
+			}
+			if (held) continue;
+			if (!retry.givenUp(now)) {
 				continue;
 			}
 			iterator.remove();

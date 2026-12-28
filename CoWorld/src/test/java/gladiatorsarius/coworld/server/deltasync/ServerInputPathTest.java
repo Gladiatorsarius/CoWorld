@@ -110,6 +110,30 @@ class ServerInputPathTest {
 	}
 
 	@Test
+	void anActionInFlightWhenItsTargetIsPausedDoesNotAgeOut() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		path.action(WORLD, PLACE, CAUSE, update());
+		assertTrue(lanes.pause(KEY, SESSION, GENERATION), "the target is paused for a handover");
+		assertTrue(lanes.paused(SESSION, KEY), "and it reads as paused for the action waiting on it");
+
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1);
+		assertTrue(path.replay(SESSION).isEmpty(), "nothing is delivered while the target is paused");
+		assertTrue(path.takeGivenUp(SESSION).isEmpty(),
+			"an action already in flight when the pause began is not given up for waiting");
+
+		assertTrue(lanes.resume(KEY, SESSION, GENERATION), "the attempt failed and the target resumes");
+		assertFalse(lanes.paused(SESSION, KEY), "so it no longer reads as paused");
+		assertTrue(path.replay(SESSION).isEmpty(), "the resumed action gets a whole window before it is sent again");
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1 + ServerInputPath.RESEND_TIMEOUT_TICKS);
+
+		assertEquals(1, path.replay(SESSION).size(), "and it is sent again once that window allows a resend");
+		assertTrue(path.takeGivenUp(SESSION).isEmpty(), "so a long pause never costs the client its prediction");
+	}
+
+	@Test
 	void anAcknowledgedActionStopsWaiting() {
 		var lanes = new ServerInputLanes();
 		lanes.joined(SESSION);
