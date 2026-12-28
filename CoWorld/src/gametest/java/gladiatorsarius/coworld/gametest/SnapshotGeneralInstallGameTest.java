@@ -76,6 +76,56 @@ public final class SnapshotGeneralInstallGameTest {
 		});
 	}
 
+	@GameTest
+	public void theSnapshotReplacesTheChunkEntities(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
+		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var problem = new AtomicReference<String>();
+		var carried = new AtomicReference<UUID>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null || problem.get() != null) return;
+			var level = helper.getLevel();
+			if (!resident(level, chunk)) {
+				problem.set("the chunk is not resident at the tail: " + chunk);
+				return;
+			}
+			// The snapshot carries this armor stand: it exists before the capture and is gone by the install.
+			var inSnapshot = stand(level, chunk, origin.getY() + 1, 6);
+			carried.set(inSnapshot.getUUID());
+			var source = capture(level, chunk, List.of(inSnapshot));
+			inSnapshot.discard();
+			// The destination carries one the snapshot does not, so the install has to remove it.
+			stand(level, chunk, origin.getY() + 1, 10);
+			level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, origin.getY() + 1,
+				chunk.getMinBlockZ() + 4), Blocks.DIRT.defaultBlockState());
+			level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, origin.getY() + 1,
+				chunk.getMinBlockZ() + 11), Blocks.GRAVEL.defaultBlockState());
+			result.set(SubServerSnapshotInstall.install(level,
+				SubServerSnapshotInstall.ownership(owning(chunk)),
+				snapshot(level, chunk, source), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS,
+				List.of(), new SubServerChunkRandoms()));
+		});
+
+		helper.runAfterDelay(4, () -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			var install = result.get();
+			helper.assertTrue(install != null, "the install never ran");
+			helper.assertTrue(install.installed(), "the entity install refused: " + install.outcome());
+			var level = helper.getLevel();
+			helper.assertTrue(level.getEntity(carried.get()) != null, "the snapshot's entity is back in the level");
+			helper.succeed();
+		});
+	}
+
+	private static net.minecraft.world.entity.Entity stand(ServerLevel level, ChunkPos chunk, int y, int offset) {
+		var stand = net.minecraft.world.entity.EntityTypes.ARMOR_STAND.create(level,
+			net.minecraft.world.entity.EntitySpawnReason.STRUCTURE);
+		stand.setPos(chunk.getMinBlockX() + offset + 0.5, y, chunk.getMinBlockZ() + offset + 0.5);
+		level.addFreshEntity(stand);
+		return stand;
+	}
+
 	/** The install only runs on a resident chunk, so the test says so rather than failing with an opaque outcome. */
 	private static boolean resident(ServerLevel level, ChunkPos position) {
 		level.getChunk(position.x(), position.z());
@@ -83,11 +133,16 @@ public final class SnapshotGeneralInstallGameTest {
 	}
 
 	private static byte[] capture(ServerLevel level, ChunkPos position) {
+		return capture(level, position, List.of());
+	}
+
+	private static byte[] capture(ServerLevel level, ChunkPos position,
+			java.util.List<? extends net.minecraft.world.entity.Entity> entities) {
 		var partitions = new RngCapture.Partitions();
 		var random = new LegacyRandomSource(42);
 		partitions.install(position, new RngCapture.PartitionState(RngCapture.capture(random).orElseThrow(), 0));
 		LevelChunk chunk = level.getChunk(position.x(), position.z());
-		return ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(), partitions);
+		return ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), entities, partitions);
 	}
 
 	private static Snapshot snapshot(ServerLevel level, ChunkPos position, byte[] bytes) {

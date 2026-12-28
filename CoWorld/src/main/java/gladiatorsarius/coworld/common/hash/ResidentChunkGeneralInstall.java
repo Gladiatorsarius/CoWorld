@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.hash;
 
+import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -22,8 +23,9 @@ import java.util.Set;
  *
  * <p>Order matters and is the reason this class exists rather than the caller calling each piece: light is computed
  * from terrain, heightmaps are derived from terrain, and the scheduled queues are indexed against the sections they
- * point into. The steps run terrain, metadata, scheduled queues, light, and only then the verification, which
- * recaptures the chunk and requires it to equal the snapshot byte for byte.
+ * point into. The steps run terrain, metadata, scheduled queues, light, entities, and only then the verification,
+ * which recaptures the chunk and requires it to equal the snapshot byte for byte. The entities go last because
+ * replacing them is the only step that reaches outside the chunk's own storage and into the level's entity manager.
  *
  * <p>Fail closed, and honestly: every step stages and checks what it needs before it writes, so a refusal before the
  * first write leaves the destination exactly as it was. A failure after a write has already changed the chunk, so the
@@ -45,6 +47,8 @@ public final class ResidentChunkGeneralInstall {
 		REFUSED_SCHEDULED,
 		/** The light layers could not be queued; the chunk's state is already partly the snapshot's. */
 		REFUSED_LIGHT,
+		/** The entity set could not be replaced; the chunk's state is already partly the snapshot's. */
+		REFUSED_ENTITIES,
 		/** The recapture does not equal the snapshot: the chunk is neither its old state nor the snapshot's. */
 		REFUSED_VERIFICATION,
 		/** A step threw; the same warning as a refusal after a write applies. */
@@ -103,6 +107,18 @@ public final class ResidentChunkGeneralInstall {
 			restoreLight(level, target, root);
 		} catch (RuntimeException light) {
 			return Outcome.REFUSED_LIGHT;
+		}
+		try {
+			// The entities go last before verification: the destination's leave the level, the snapshot's arrive
+			// vehicle first, and an entity the snapshot does not carry is gone rather than merged.
+			var entityResult = SnapshotEntityRestore.replaceAtPausedTickTail(level, position, batch, entities);
+			if (!entityResult.replaced()) {
+				CoWorldLog.debug("[install] entities refused chunk={} reason={} detail={}",
+					position.x() + "," + position.z(), entityResult.outcome(), entityResult.detail());
+				return Outcome.REFUSED_ENTITIES;
+			}
+		} catch (RuntimeException refusal) {
+			return Outcome.REFUSED_ENTITIES;
 		}
 		try {
 			byte[] after = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), entities,
