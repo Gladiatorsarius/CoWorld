@@ -9,6 +9,7 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 
@@ -20,7 +21,8 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 							int resendHistoryTicks, long resendHistoryBytes, int disconnectTimeoutTicks,
 							int minSubserverTps, int subserverTpsWindowTicks,
 							int playerHandoverPredictionTicks, int handoverVerificationTicks,
-							int redstoneClaimRadiusChunks, boolean forwardPlayerInput) {
+							int redstoneClaimRadiusChunks, boolean forwardPlayerInput,
+							java.util.List<String> subserverPropertyCarry) {
 	public CoWorldConfig {
 		if (maxSubServers < 0 || maxPing < 0 || maxOwnershipRadius < 0
 			|| syncSpeedLimit < 0 || helloTimeoutTicks < 0 || pingProbeTimeoutTicks < 0
@@ -32,6 +34,9 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 			|| minSubserverTps <= 0 || subserverTpsWindowTicks <= 0
 			|| playerHandoverPredictionTicks <= 0 || handoverVerificationTicks < 0
 			|| redstoneClaimRadiusChunks <= 0) {
+			throw new IllegalArgumentException("invalid CoWorld server configuration");
+		}
+		if (subserverPropertyCarry == null) {
 			throw new IllegalArgumentException("invalid CoWorld server configuration");
 		}
 	}
@@ -46,7 +51,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 			CoWorldDefaults.RESEND_HISTORY_TICKS, CoWorldDefaults.RESEND_HISTORY_BYTES, CoWorldDefaults.DISCONNECT_TIMEOUT_TICKS,
 			CoWorldDefaults.MIN_SUBSERVER_TPS, CoWorldDefaults.SUBSERVER_TPS_WINDOW_TICKS,
 			CoWorldDefaults.PLAYER_HANDOVER_PREDICTION_TICKS, CoWorldDefaults.HANDOVER_VERIFICATION_TICKS,
-			CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS, CoWorldDefaults.FORWARD_PLAYER_INPUT);
+			CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS, CoWorldDefaults.FORWARD_PLAYER_INPUT, List.of());
 	}
 
 	public static CoWorldConfig load() {
@@ -95,7 +100,8 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				intProperty(properties, "handover_verification_ticks", defaults.handoverVerificationTicks(), 0, Integer.MAX_VALUE),
 				intProperty(properties, "redstone_claim_radius_chunks", defaults.redstoneClaimRadiusChunks(),
 					1, Integer.MAX_VALUE),
-				booleanProperty(properties, "forward_player_input", defaults.forwardPlayerInput()));
+				booleanProperty(properties, "forward_player_input", defaults.forwardPlayerInput()),
+				listProperty(properties, "subserver_property_carry", defaults.subserverPropertyCarry()));
 		} catch (IllegalArgumentException exception) {
 			CoWorldLog.error("[config] invalid CoWorld server config {}: {}", file, exception.getMessage());
 			throw new IllegalStateException("Invalid CoWorld server configuration " + file, exception);
@@ -133,6 +139,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				handover_verification_ticks=%d
 				redstone_claim_radius_chunks=%d
 				forward_player_input=%s
+				subserver_property_carry=%s
 				""", defaults.offloadEnabled(), defaults.requireCoworld(), defaults.maxSubServers(), defaults.maxPing(),
 				defaults.maxOwnershipRadius(), defaults.syncSpeedLimit(),
 				defaults.helloTimeoutTicks(), defaults.pingProbeTimeoutTicks(), defaults.highPingTicks(),
@@ -142,11 +149,18 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				defaults.resendHistoryTicks(), defaults.resendHistoryBytes(), defaults.disconnectTimeoutTicks(),
 				defaults.minSubserverTps(), defaults.subserverTpsWindowTicks(),
 				defaults.playerHandoverPredictionTicks(), defaults.handoverVerificationTicks(),
-				defaults.redstoneClaimRadiusChunks(), defaults.forwardPlayerInput());
+				defaults.redstoneClaimRadiusChunks(), defaults.forwardPlayerInput(),
+				String.join(",", defaults.subserverPropertyCarry()));
 			Files.writeString(file, text, StandardCharsets.UTF_8);
 		} catch (IOException exception) {
 			CoWorldLog.error("[config] could not write CoWorld server config {}", file, exception);
 		}
+	}
+
+	private static List<String> listProperty(Properties properties, String key, List<String> defaultValue) {
+		String value = properties.getProperty(key);
+		if (value == null || value.isBlank()) return defaultValue;
+		return List.of(value.split(",")).stream().map(String::trim).filter(entry -> !entry.isEmpty()).toList();
 	}
 
 	private static boolean booleanProperty(Properties properties, String key, boolean defaultValue) {

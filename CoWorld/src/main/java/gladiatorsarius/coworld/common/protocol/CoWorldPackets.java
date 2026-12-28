@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -170,11 +171,15 @@ public final class CoWorldPackets {
 	}
 
 	public record Accept(int protocolVersion, int requestedRadius, long syncSpeedLimit, UUID sessionId,
-						 ModStateVerdict modState) implements CustomPacketPayload {
+						 ModStateVerdict modState, Map<String, String> settings) implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "accept");
 		public static final Type<Accept> TYPE = new Type<>(ID);
 		public static final StreamCodec<FriendlyByteBuf, Accept> CODEC = StreamCodec.of(
-			(buf, value) -> buf.writeInt(value.protocolVersion).writeInt(value.requestedRadius).writeLong(value.syncSpeedLimit).writeUUID(value.sessionId).writeByte(value.modState.ordinal()),
+			(buf, value) -> {
+				buf.writeInt(value.protocolVersion).writeInt(value.requestedRadius).writeLong(value.syncSpeedLimit)
+					.writeUUID(value.sessionId).writeByte(value.modState.ordinal());
+				CarriedServerSettings.write(buf, value.settings);
+			},
 			buf -> {
 				int protocolVersion = buf.readInt();
 				int requestedRadius = buf.readInt();
@@ -184,16 +189,24 @@ public final class CoWorldPackets {
 				if (verdict < 0 || verdict >= ModStateVerdict.values().length) {
 					throw new IllegalArgumentException("invalid mod-state verdict");
 				}
+				Map<String, String> settings = CarriedServerSettings.read(buf);
 				Accept value = new Accept(protocolVersion, requestedRadius, syncSpeedLimit, sessionId,
-					ModStateVerdict.values()[verdict]);
+					ModStateVerdict.values()[verdict], settings);
 				if (buf.isReadable()) throw new IllegalArgumentException("trailing accept bytes");
 				return value;
 			});
+		/** An accept that carries no gameplay settings, which is what a server with none to carry sends. */
+		public Accept(int protocolVersion, int requestedRadius, long syncSpeedLimit, UUID sessionId,
+					  ModStateVerdict modState) {
+			this(protocolVersion, requestedRadius, syncSpeedLimit, sessionId, modState, Map.of());
+		}
+
 		public Accept {
 			if (!ProtocolVersion.isSupported(protocolVersion) || requestedRadius < 0 || syncSpeedLimit < 0
 					|| sessionId == null || modState == null) {
 				throw new IllegalArgumentException("invalid accept");
 			}
+			settings = CarriedServerSettings.of(settings);
 		}
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
