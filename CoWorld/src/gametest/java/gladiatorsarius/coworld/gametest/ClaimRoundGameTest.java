@@ -5,11 +5,14 @@ import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Claimant;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Position;
+import gladiatorsarius.coworld.server.handover.HandBackEligibility;
+import gladiatorsarius.coworld.server.ownership.ClaimEligibility;
 import gladiatorsarius.coworld.server.ownership.ClaimRounds;
 import gladiatorsarius.coworld.server.ownership.ClaimRounds.Facts;
 import gladiatorsarius.coworld.server.ownership.ClaimRounds.Seed;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
@@ -25,8 +28,13 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * In-game checks of the claim round against a live server: the real band capture fills the topology from
@@ -99,6 +107,78 @@ public final class ClaimRoundGameTest {
 		helper.assertTrue(ledger.ownership(fixture.dimensionId(),
 				new ChunkPos(fixture.west().x(), fixture.west().z())).owner() == RealServer.INSTANCE,
 			"reserving must leave the committed owner in place");
+		helper.succeed();
+	}
+
+	/**
+	 * {@code docs/player-border-handover.md}: "Their occupied chunk blocks routine chunk handovers in either
+	 * direction." The stop recheck of a won claim refuses the offer while an unmodded player stands in a member, and
+	 * the same offer is eligible when nobody does.
+	 */
+	@GameTest
+	public void anOccupiedMemberRefusesTheWonClaimAtTheStopRecheck(GameTestHelper helper) {
+		var fixture = fixture(helper);
+		var ledger = new OwnershipLedger(10);
+		var arbiter = new ClaimArbiter(CoWorldDefaults.REDSTONE_TAKEOVER_MAX_CHUNKS, 12);
+		var rounds = new ClaimRounds(ledger, arbiter, fixture.topology());
+		var component = fixture.topology().graph(fixture.dimension()).component(fixture.west());
+		var centre = centre(component.chunks());
+		var claimant = new Claimant(UUID.randomUUID(), UUID.randomUUID(),
+			new Position(fixture.dimensionId(), centre.x() * 16 + 8, centre.z() * 16 + 8), 8, true, true);
+		var seed = new Seed(fixture.dimensionId(), new ChunkPos(fixture.west().x(), fixture.west().z()));
+		var facts = new AtomicReference<Facts>(new StopFacts(claimant, claimant.position(), false));
+		var eligibility = new ClaimEligibility(fixture.topology(), ledger, arbiter, facts::get);
+
+		var won = List.<ClaimRounds.Won>of();
+		var offers = java.util.Optional.<List<ClaimRounds.Won>>empty();
+		for (int attempt = 0; attempt < 3 && won.isEmpty(); attempt++) {
+			offers = rounds.round(helper.getLevel().getServer().getTickCount() + attempt, true, List.of(seed),
+				facts.get());
+			won = offers.orElse(List.of());
+		}
+		eligibility.remember(won);
+		facts.set(new StopFacts(claimant, claimant.position(), true));
+
+		helper.assertFalse(eligibility.stillEligible(won.getFirst().offer()),
+			"an unmodded player standing in a member must refuse the won handover");
+		facts.set(new StopFacts(claimant, claimant.position(), false));
+		helper.assertTrue(eligibility.stillEligible(won.getFirst().offer()),
+			"the same won handover with nobody standing in it stays eligible");
+		helper.succeed();
+	}
+
+	/**
+	 * The same rule on the hand-back path: a routine hand-back of a unit whose member an unmodded player occupies is
+	 * refused until the old owner's player has moved strictly farther than the configured 12 chunks from that member,
+	 * and a clean owner shutdown may move it anyway.
+	 */
+	@GameTest
+	public void anOccupiedMemberBlocksARoutineHandBackUntilTheOldOwnerIsFarEnough(GameTestHelper helper) {
+		var fixture = fixture(helper);
+		var ledger = new OwnershipLedger(10);
+		var component = fixture.topology().graph(fixture.dimension()).component(fixture.west());
+		var chunks = new HashSet<ChunkPos>();
+		for (var chunk : component.chunks()) chunks.add(new ChunkPos(chunk.x(), chunk.z()));
+		var oldOwner = new SubServer(UUID.randomUUID());
+		var occupied = new ChunkPos(fixture.west().x(), fixture.west().z());
+		var ownerChunk = new AtomicReference<>(occupied);
+		var facts = new OccupantFacts(occupied, ownerChunk::get);
+		var releaseDistance = CoWorldDefaults.VANILLA_PLAYER_HANDOVER_RELEASE_DISTANCE;
+		commitTo(ledger, fixture.dimensionId(), chunks, oldOwner, 10);
+		var offer = ledger.offer(new TransferUnit(fixture.dimensionId(), chunks), oldOwner, RealServer.INSTANCE, 11)
+			.orElseThrow(() -> helper.assertionException("the ledger refused the hand-back offer"));
+		var routine = new HandBackEligibility(ledger, facts, HandBackEligibility.Reason.ROUTINE, releaseDistance);
+		var shutdown = new HandBackEligibility(ledger, facts, HandBackEligibility.Reason.CLEAN_SHUTDOWN,
+			releaseDistance);
+
+		helper.assertFalse(routine.stillEligible(offer),
+			"an unmodded player standing in a member must refuse a routine hand-back");
+		ownerChunk.set(new ChunkPos(occupied.x() + 12, occupied.z()));
+		helper.assertFalse(routine.stillEligible(offer),
+			"an old owner exactly 12 chunks away stays protected");
+		ownerChunk.set(new ChunkPos(occupied.x() + 13, occupied.z()));
+		helper.assertTrue(routine.stillEligible(offer), "13 chunks away releases the occupied member");
+		helper.assertTrue(shutdown.stillEligible(offer), "a clean owner shutdown may move an occupied member");
 		helper.succeed();
 	}
 
@@ -190,6 +270,68 @@ public final class ClaimRoundGameTest {
 
 	private record Fixture(BorderTopology topology, String dimension, Identifier dimensionId, Chunk west, Chunk east,
 					   Boundary boundary) {
+	}
+
+	/** Commit every member to one session through the ledger's real offer, readiness, stop and install phases. */
+	private static void commitTo(OwnershipLedger ledger, Identifier dimension, Set<ChunkPos> chunks, SubServer owner,
+			long tick) {
+		var ready = new HashMap<ChunkPos, OwnershipLedger.Frontier>();
+		var finalFrontiers = new HashMap<ChunkPos, OwnershipLedger.Frontier>();
+		var stops = new HashMap<ChunkPos, Long>();
+		for (var chunk : chunks) {
+			ready.put(chunk, new OwnershipLedger.Frontier(tick, 0));
+			finalFrontiers.put(chunk, new OwnershipLedger.Frontier(tick + 1, 0));
+			stops.put(chunk, tick);
+		}
+		var offer = ledger.offer(new TransferUnit(dimension, chunks), RealServer.INSTANCE, owner, tick)
+			.orElseThrow(() -> new IllegalStateException("the ledger refused the offer"));
+		var stopped = new OwnershipLedger.FinalState(stops, new OwnershipLedger.Boundary(finalFrontiers),
+			UUID.randomUUID());
+		if (!ledger.ready(offer, owner, new OwnershipLedger.Boundary(ready), tick)) {
+			throw new IllegalStateException("the ledger refused the readiness");
+		}
+		if (!ledger.requestStop(offer, true, tick)) throw new IllegalStateException("the ledger refused the stop");
+		if (!ledger.sourceStopped(offer, RealServer.INSTANCE, stopped, tick)) {
+			throw new IllegalStateException("the ledger refused the final state");
+		}
+		ledger.destinationInstalled(offer, owner, stopped, tick)
+			.orElseThrow(() -> new IllegalStateException("the ledger refused the install"));
+	}
+
+	/** A round's facts for a stop recheck: who is claiming, where they stand, and whether a member is occupied. */
+	private record StopFacts(Claimant claimant, Position claimantPosition, boolean occupied) implements Facts {
+		@Override
+		public List<Claimant> candidates() {
+			return List.of(claimant);
+		}
+
+		@Override
+		public boolean caughtUp(UUID sessionId, TransferUnit unit) {
+			return claimant.sessionId().equals(sessionId);
+		}
+
+		@Override
+		public boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member) {
+			return occupied;
+		}
+
+		@Override
+		public Position ownerPosition(UUID sessionId) {
+			return claimantPosition;
+		}
+	}
+
+	/** The occupant rule's live facts: one occupied member, and where the old owner's player stands. */
+	private record OccupantFacts(ChunkPos occupied, Supplier<ChunkPos> owner) implements HandBackEligibility.Facts {
+		@Override
+		public ChunkPos ownerChunk(UUID sessionId, Identifier dimension) {
+			return owner.get();
+		}
+
+		@Override
+		public boolean unmoddedPlayerAt(Identifier dimension, ChunkPos chunk) {
+			return occupied.equals(chunk);
+		}
 	}
 
 	/** A round's facts held fixed, so the game test checks the sampling and the reservation, not the sync lane. */
