@@ -24,7 +24,8 @@
 			"gladiatorsarius.coworld.gametest.HeldChunkCaptureGameTest",
 			"gladiatorsarius.coworld.gametest.PlayerStateInstallGameTest",
 			"gladiatorsarius.coworld.gametest.ChildSidePlayerGameTest",
-			"gladiatorsarius.coworld.gametest.PlayerFreezeGameTest"
+			"gladiatorsarius.coworld.gametest.PlayerFreezeGameTest",
+			"gladiatorsarius.coworld.gametest.PlayerBorderRoundTripGameTest"
 		],
 		"fabric-client-gametest": [
 			"gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
