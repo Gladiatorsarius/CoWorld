@@ -224,6 +224,9 @@ class InputRoutingTest {
 		assertEquals(Forwarded.HELD, routing.forward(CHUNK, OWNER, GENERATION, CAUSE, UPDATE).forwarded(),
 			"so the first action of a handover is held instead of being sent to an owner that is stopping");
 
+		assertTrue(routing.replay(OWNER).isEmpty(),
+			"and the sequencer holds it too, so a resend does not hand it out while the target is paused");
+
 		assertTrue(routing.resume(CHUNK, OWNER, GENERATION), "the attempt failed and the target resumes");
 		assertEquals(Forwarded.SENT, routing.forward(CHUNK, OWNER, GENERATION, OTHER_CAUSE, UPDATE).forwarded(),
 			"and the owner receives actions again");

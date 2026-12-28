@@ -6,11 +6,18 @@
   "environment": "*",
   "entrypoints": {
     "fabric-gametest": [
+<<<<<<< HEAD
+=======
+      "gladiatorsarius.coworld.gametest.ServerSettingsCarryGameTest",
+>>>>>>> origin/main
       "gladiatorsarius.coworld.gametest.BlockEntityMarksGameTest",
       "gladiatorsarius.coworld.gametest.ClaimRoundGameTest",
       "gladiatorsarius.coworld.gametest.ChunkScheduledTickMarksGameTest",
       "gladiatorsarius.coworld.gametest.ChunkSnapshotCaptureGameTest",
+<<<<<<< HEAD
       "gladiatorsarius.coworld.gametest.HandoverPauseGameTest",
+=======
+>>>>>>> origin/main
       "gladiatorsarius.coworld.gametest.ChunkSnapshotDeliveryGameTest",
       "gladiatorsarius.coworld.gametest.ChunkEntityMarksGameTest",
       "gladiatorsarius.coworld.gametest.EntityGroupStateGameTest",
@@ -25,10 +32,19 @@
       "gladiatorsarius.coworld.gametest.WorldBootstrapGameTest",
       "gladiatorsarius.coworld.gametest.HeldChunkCaptureGameTest",
       "gladiatorsarius.coworld.gametest.HandBackInstallGameTest",
+<<<<<<< HEAD
       "gladiatorsarius.coworld.gametest.HandshakeClientGameTest",
       "gladiatorsarius.coworld.gametest.HandoverClientGameTest",
       "gladiatorsarius.coworld.gametest.ForwardedActionClientGameTest",
       "gladiatorsarius.coworld.gametest.HandoverInputRouteGameTest"
+=======
+      "gladiatorsarius.coworld.gametest.ServerSeedCaptureGameTest",
+      "gladiatorsarius.coworld.gametest.ServerConfigFileGameTest",
+      "gladiatorsarius.coworld.gametest.ServerRuntimeGameTest",
+      "gladiatorsarius.coworld.gametest.CoreModelGameTest",
+      "gladiatorsarius.coworld.gametest.ChangeRecordInstallGameTest",
+      "gladiatorsarius.coworld.gametest.BootstrapContractGameTest"
+>>>>>>> origin/main
     ],
     "fabric-client-gametest": [
       "gladiatorsarius.coworld.gametest.HandshakeClientGameTest"

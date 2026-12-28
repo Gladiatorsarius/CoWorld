@@ -14,6 +14,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
@@ -28,6 +29,7 @@ import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.server.subserver.SubServerFailureCooldown;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
+import gladiatorsarius.coworld.server.handshake.ServerSettings;
 import java.io.IOException;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
 import gladiatorsarius.coworld.common.sync.ManifestBuilder;
@@ -140,6 +142,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static boolean offloadEnabled;
 	/** The launch verdict this server's selected mod files and the curated table support. */
 	private static ModStateEvidence modStateEvidence = ModStateEvidence.NONE;
+	/** The gameplay settings every accept carries, read once from this server's own dedicated properties. */
+	private static java.util.Map<String, String> carriedSettings = java.util.Map.of();
 	/** How far from a member a session's player must stand to claim it, from the server config. */
 	private static int claimRadiusChunks = CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS;
 	/**
@@ -203,6 +207,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			offloadEnabled = config.offloadEnabled();
 			modStateEvidence = tableEvidence(server);
+			// Only a dedicated server has properties to carry; an integrated one carries nothing.
+			carriedSettings = server instanceof DedicatedServer dedicated
+				? ServerSettings.carried(dedicated.getProperties(),
+					serverPropertiesFile(server.getServerDirectory()), config.subserverPropertyCarry())
+				: java.util.Map.of();
 			if (sessions != null) {
 				snapshotSessions = new SnapshotSessions(server, sessions);
 				var snapshotMarks = new ServerChunkMarks();
@@ -285,6 +294,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			rejoinHashes = null;
 			forwardPlayerInput = false;
 			modStateEvidence = ModStateEvidence.NONE;
+			carriedSettings = java.util.Map.of();
 			RedstoneRuleGate.stop();
 		});
 		if (SubServerAgent.isSubServerRole()) {
@@ -296,7 +306,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> {
 			HandshakeHandler handler = new HandshakeHandler(config, sessions, listener,
 				CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
-				modStateEvidence);
+				modStateEvidence, carriedSettings);
 			handler.start(server.getTickCount());
 			HANDSHAKES.put(listener.player, handler);
 		});
@@ -349,7 +359,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			HandshakeHandler handler = HANDSHAKES.computeIfAbsent(context.player(),
 				player -> new HandshakeHandler(config, sessions, player.connection,
 					CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
-					modStateEvidence));
+					modStateEvidence, carriedSettings));
 			Object result = handler.receiveHello(payload);
 		sendHandshakeResult(context.player(), context.responseSender(), result,
 			handler.declaredCache());
@@ -1092,6 +1102,21 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * root that cannot be hashed, a table that does not parse, and a table that does not know a file all end in a
 	 * verdict that refuses the launch, because the gate must not open by accident.
 	 */
+	/** The real server's own {@code server.properties}, as the file itself holds it; empty when it cannot be read. */
+	private static java.util.Properties serverPropertiesFile(java.nio.file.Path serverDirectory) {
+		java.nio.file.Path file = serverDirectory.resolve("server.properties");
+		if (!java.nio.file.Files.isRegularFile(file)) return new java.util.Properties();
+		var properties = new java.util.Properties();
+		try (var in = java.nio.file.Files.newInputStream(file)) {
+			properties.load(in);
+			return properties;
+		} catch (java.io.IOException | RuntimeException unreadable) {
+			CoWorldLog.warn("[handshake] server properties unreadable path={} reason={}", file,
+				unreadable.getMessage());
+			return new java.util.Properties();
+		}
+	}
+
 	private static ModStateEvidence tableEvidence(MinecraftServer server) {
 		try (var stream = CoWorldServer.class.getResourceAsStream("/coworld-modstate.json")) {
 			var table = stream == null ? ModStateTable.empty()

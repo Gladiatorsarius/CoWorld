@@ -87,6 +87,9 @@ public final class InputRouting {
 		if (!routed) return new Result(Forwarded.UNROUTED, Optional.empty());
 		long sequence = sequencer.submit(cause, update);
 		if (paused.contains(scope)) {
+			// The pause may have been remembered before this target had a sequencer, so the sequencer is told now:
+			// otherwise the action would be held here and still handed to a resend by the sequencer's own retention.
+			sequencer.pause(scope);
 			return new Result(Forwarded.HELD, Optional.empty());
 		}
 		var assigned = sequencer.delivery(scope, sequence);
