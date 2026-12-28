@@ -31,6 +31,24 @@ class PredictionRevertsTest {
 	}
 
 	@Test
+	void aDrainOfExactlyTheQueueSizeTakesAllOfIt() {
+		var reverts = new PredictionReverts();
+		reverts.revert(PLAYER, WORLD, new BlockPos(0, 70, 0));
+		reverts.revert(PLAYER, WORLD, new BlockPos(1, 70, 0));
+
+		assertEquals(2, reverts.drain(PLAYER, 2).size(), "a cap equal to the queue takes the queue, not one more");
+	}
+
+	@Test
+	void aCapOfZeroSendsNothing() {
+		var reverts = new PredictionReverts();
+		reverts.revert(PLAYER, WORLD, new BlockPos(0, 70, 0));
+
+		assertEquals(0, reverts.drain(PLAYER, 0).size(), "a cap of zero is a tick that sends nothing");
+		assertEquals(1, reverts.queued(PLAYER), "and leaves the queue alone");
+	}
+
+	@Test
 	void refusesToQueueBeyondItsBound() {
 		var reverts = new PredictionReverts();
 		for (int x = 0; x < PredictionReverts.MAX_QUEUED; x++) {

@@ -218,6 +218,17 @@ public final class ServerInputPath {
 		return waiting == null ? java.util.List.of() : java.util.List.copyOf(waiting);
 	}
 
+	/** How many actions this session still has waiting for an answer. */
+	int pending(UUID session) {
+		var waiting = retries.get(session);
+		return waiting == null ? 0 : waiting.size();
+	}
+
+	/** Whether this session still has a retry map at all, which an empty one is not. */
+	boolean tracked(UUID session) {
+		return retries.containsKey(session);
+	}
+
 	/** Take one acknowledgement from an owner; only its own route can accept it. */
 	public boolean acknowledge(UUID session, InputPackets.Watermark watermark) {
 		boolean acknowledged = lanes.acknowledge(session, watermark);

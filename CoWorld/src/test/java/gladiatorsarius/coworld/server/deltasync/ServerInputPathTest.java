@@ -51,6 +51,125 @@ class ServerInputPathTest {
 	}
 
 	@Test
+	void aPredictionStaysAnswerableForItsWholeWindow() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(100);
+		path.action(WORLD, PLACE, CAUSE, update());
+
+		path.tick(100 + ServerInputPath.PREDICTED_TTL_TICKS);
+		assertTrue(path.predicted(SESSION, WORLD, PLACE),
+			"a prediction is still the answer its client is owed at the end of its window, not only inside it");
+
+		path.tick(100 + ServerInputPath.PREDICTED_TTL_TICKS + 1);
+		assertFalse(path.predicted(SESSION, WORLD, PLACE), "one tick later it is history");
+	}
+
+	@Test
+	void theOldestPredictionIsForgottenAtTheBound() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		for (int i = 0; i < ServerInputPath.MAX_PREDICTED; i++) {
+			path.action(WORLD, PLACE.offset(i, 0, 0), CAUSE, update());
+		}
+		assertTrue(path.predicted(SESSION, WORLD, PLACE), "the queue holds its full bound");
+
+		path.action(WORLD, PLACE.offset(ServerInputPath.MAX_PREDICTED, 0, 0), CAUSE, update());
+
+		assertFalse(path.predicted(SESSION, WORLD, PLACE),
+			"one more write drops the oldest, which is what keeps the bound a bound");
+	}
+
+	@Test
+	void anAcknowledgedActionStopsWaiting() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		var sent = InputRelay.delivery(path.action(WORLD, PLACE, CAUSE, update()).frame().orElseThrow());
+		assertEquals(1, path.pending(SESSION), "the action waits for an answer");
+		assertTrue(path.tracked(SESSION), "a session with something waiting is tracked");
+
+		assertTrue(path.acknowledge(SESSION, new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x(), POSITION.z(), SESSION, GENERATION), sent.sequence())));
+
+		assertEquals(0, path.pending(SESSION), "an acknowledged action stops waiting");
+		assertFalse(path.tracked(SESSION), "and a session with nothing waiting keeps no map at all");
+	}
+
+	@Test
+	void anAcknowledgementForAnotherTargetLeavesThisOneWaiting() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		var sent = InputRelay.delivery(path.action(WORLD, PLACE, CAUSE, update()).frame().orElseThrow());
+
+		path.acknowledge(SESSION, new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x() + 1, POSITION.z(), SESSION, GENERATION), sent.sequence()));
+
+		assertEquals(1, path.pending(SESSION), "another chunk's acknowledgement is not this chunk's answer");
+	}
+
+	@Test
+	void anAcknowledgementBelowAnEarlierOneLeavesTheNewerActionWaiting() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		var first = InputRelay.delivery(path.action(WORLD, PLACE, CAUSE, update()).frame().orElseThrow());
+		var second = InputRelay.delivery(path.action(WORLD, PLACE.offset(1, 0, 0), new UUID(0L, 2L), update())
+			.frame().orElseThrow());
+
+		path.acknowledge(SESSION, new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x(), POSITION.z(), SESSION, GENERATION), first.sequence()));
+
+		assertEquals(1, path.pending(SESSION), "the second action is still above the acknowledged sequence");
+		assertTrue(second.sequence() > first.sequence());
+	}
+
+	@Test
+	void aGivenUpPredictionIsNeitherPredictedNorResentAgain() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		path.action(WORLD, PLACE, CAUSE, update());
+		for (long tick = 0; tick < ServerInputPath.GIVE_UP_TICKS; tick += ServerInputPath.RESEND_TIMEOUT_TICKS) {
+			path.tick(tick);
+			path.replay(SESSION);
+		}
+
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1);
+		path.replay(SESSION);
+
+		assertFalse(path.predicted(SESSION, WORLD, PLACE), "a given-up action no longer answers for its position");
+		path.tick(ServerInputPath.GIVE_UP_TICKS + 1000);
+		assertTrue(path.replay(SESSION).isEmpty(),
+			"and it is never sent again, even once the resend it would have been due at has passed");
+		assertTrue(path.takeGivenUp(SESSION).size() == 1);
+		assertTrue(path.takeGivenUp(SESSION).isEmpty(), "the correction is handed over once");
+	}
+
+	@Test
+	void anAcknowledgementFromAnotherSessionForgetsNothing() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+		path.tick(0);
+		var sent = InputRelay.delivery(path.action(WORLD, PLACE, CAUSE, update()).frame().orElseThrow());
+
+		assertFalse(path.acknowledge(new UUID(0L, 0xDD), new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x(), POSITION.z(), SESSION, GENERATION), sent.sequence())),
+			"another session cannot acknowledge this route");
+		path.tick(ServerInputPath.RESEND_TIMEOUT_TICKS);
+		assertEquals(1, path.replay(SESSION).size(), "so the action is still waiting and still resent");
+	}
+
+	@Test
 	void givesUpAnActionNoOwnerAnsweredAndNamesThePredictionItLeft() {
 		var lanes = new ServerInputLanes();
 		lanes.joined(SESSION);
