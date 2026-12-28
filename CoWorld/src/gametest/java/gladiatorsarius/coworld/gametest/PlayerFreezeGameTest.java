@@ -4,6 +4,8 @@ import gladiatorsarius.coworld.common.protocol.PlayerPosition;
 import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
 import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
 import gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay;
+import gladiatorsarius.coworld.server.playerborder.ServerPlayerPositionTarget;
+import gladiatorsarius.coworld.server.playerborder.PlayerPositionApplier;
 import gladiatorsarius.coworld.server.playerborder.PlayerStateInstall;
 import gladiatorsarius.coworld.server.playerborder.PlayerStateRead;
 import gladiatorsarius.coworld.server.playerborder.PlayerStateReturn;
@@ -187,6 +189,53 @@ public final class PlayerFreezeGameTest {
 
 	private static PlayerPosition position(UUID playerId, UUID session, long tick, double x) {
 		return new PlayerPosition(session, playerId, tick, x, 64.0, 0.0, 0.0, 0.0, 0.0, 30.0f, 0.0f, true);
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void aDriftedClientIsCorrectedAndASmallOneIsNot(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		player.setPos(0.0, 64.0, 0.0);
+		var corrections = new java.util.ArrayList<PlayerPosition>();
+		var target = new RecordingTarget(new ServerPlayerPositionTarget(player), corrections);
+		var applier = new PlayerPositionApplier(target);
+
+		var near = applier.accept(position(player.getUUID(), new UUID(0, 77), 1L, 0.2));
+		var far = applier.accept(position(player.getUUID(), new UUID(0, 77), 2L, 5.0));
+
+		helper.assertTrue(near == PlayerPositionApplier.Result.MOVED, "a small drift corrected the client: " + near);
+		helper.assertTrue(far == PlayerPositionApplier.Result.MOVED_AND_CORRECTED,
+			"a client five blocks out was not corrected: " + far);
+		helper.assertTrue(corrections.size() == 1, "the client was corrected " + corrections.size() + " times");
+		helper.succeed();
+	}
+
+	/** A real player's target with the correction recorded, because a mock player has no connection to send it to. */
+	private record RecordingTarget(ServerPlayerPositionTarget real, java.util.List<PlayerPosition> corrections)
+		implements PlayerPositionApplier.Target {
+		@Override
+		public double x() {
+			return real.x();
+		}
+
+		@Override
+		public double y() {
+			return real.y();
+		}
+
+		@Override
+		public double z() {
+			return real.z();
+		}
+
+		@Override
+		public void moveTo(double x, double y, double z, float yaw, float pitch) {
+			real.moveTo(x, y, z, yaw, pitch);
+		}
+
+		@Override
+		public void correct(PlayerPosition position) {
+			corrections.add(position);
+		}
 	}
 
 	/** The player's own save, exactly as the player list takes it before writing the file. */
