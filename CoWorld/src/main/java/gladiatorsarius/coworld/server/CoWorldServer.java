@@ -101,6 +101,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static gladiatorsarius.coworld.server.deltasync.ResultBroadcaster cycleRelays;
 	/** The input routes and acknowledged floors of every session that owns something. */
 	private static gladiatorsarius.coworld.server.deltasync.ServerInputLanes inputLanes;
+	private static gladiatorsarius.coworld.server.deltasync.ServerInputPath inputPath;
 	/** The facts of the last ranked round, so an eligibility check can ask what is true now. */
 	private static volatile ClaimRounds.Facts lastClaimFacts;
 	/** Whether a won claim may be handed over, from the server config. */
@@ -172,6 +173,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				ownership.ledger().onCommit(cycleLanes::committed);
 				cycleLanes.relay(CoWorldServer::relayInstalled);
 				inputLanes = new gladiatorsarius.coworld.server.deltasync.ServerInputLanes();
+				inputPath = new gladiatorsarius.coworld.server.deltasync.ServerInputPath(
+					CoWorldServer::committedOwner, inputLanes);
 				cycleLanes.inputs(inputLanes);
 			}
 			if (ownership != null) {
@@ -197,6 +200,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			cycleLanes = null;
 			cycleRelays = null;
 			inputLanes = null;
+			inputPath = null;
 			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
 		});
@@ -433,17 +437,32 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * The chunk's committed owner as the input path asks for it: the real server's own routing, and nothing when no
+	 * child owns the chunk or the real server holds it itself.
+	 */
+	private static java.util.Optional<gladiatorsarius.coworld.common.inputsync.InputScope<
+			gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey>> committedOwner(
+			gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey chunk) {
+		var spine = ownership;
+		if (spine == null) return java.util.Optional.empty();
+		var committed = spine.ledger().ownership(chunk.dimension(), chunk.position());
+		if (!(committed.owner() instanceof OwnershipLedger.SubServer owner)) return java.util.Optional.empty();
+		return java.util.Optional.of(new gladiatorsarius.coworld.common.inputsync.InputScope<>(chunk,
+			owner.sessionId(), committed.generation()));
+	}
+
+	/**
 	 * One acknowledgement from an owner: the last input sequence it applied on one target. The session comes from the
 	 * connection, and a session can only acknowledge its own route. The acknowledged floor is what its next completed
 	 * cycle has to carry, so a cycle that falls behind it is refused rather than installed.
 	 */
 	private static void receiveWatermark(ServerPlayer player, InputPackets.Watermark watermark) {
-		var lanes = inputLanes;
+		var path = inputPath;
 		var owned = ownershipSessions;
-		if (lanes == null || owned == null) return;
+		if (path == null || owned == null) return;
 		var session = owned.session(player.getUUID());
 		if (session == null) return;
-		boolean acknowledged = lanes.acknowledge(session, watermark);
+		boolean acknowledged = path.acknowledge(session, watermark);
 		CoWorldLog.debug("[deltasync] watermark session={} chunk={},{},{} sequence={} accepted={}", session,
 			watermark.scope().x(), watermark.scope().z(), watermark.scope().generation(),
 			watermark.lastAppliedSequence(), acknowledged);

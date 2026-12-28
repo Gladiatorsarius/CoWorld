@@ -1,0 +1,114 @@
+package gladiatorsarius.coworld.server.deltasync;
+
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Boundary;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History;
+import gladiatorsarius.coworld.common.inputsync.InputScope;
+import gladiatorsarius.coworld.common.protocol.InputPackets;
+import gladiatorsarius.coworld.common.protocol.InputRelay;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ServerInputPathTest {
+	private static final Identifier WORLD = Identifier.withDefaultNamespace("overworld");
+	private static final ChunkPos POSITION = new ChunkPos(1, 2);
+	private static final ChunkHashComparer.ChunkKey KEY = new ChunkHashComparer.ChunkKey(WORLD, POSITION);
+	private static final Chunk CHUNK = new Chunk(WORLD.toString(), 1, 2);
+	private static final UUID SESSION = new UUID(0L, 0xAA);
+	private static final UUID HISTORY = new UUID(0L, 7L);
+	private static final long GENERATION = 4;
+	private static final BlockPos PLACE = new BlockPos(17, 70, 34);
+	private static final UUID CAUSE = new UUID(0L, 1L);
+
+	private static ServerInputForwarding.Owners ownerAt(Optional<InputScope<ChunkHashComparer.ChunkKey>> owner) {
+		return chunk -> owner;
+	}
+
+	private static InputScope<ChunkHashComparer.ChunkKey> scope() {
+		return new InputScope<>(KEY, SESSION, GENERATION);
+	}
+
+	private static InputPackets.BlockUpdate update() {
+		return new InputPackets.BlockUpdate(17, 70, 34, "minecraft:andesite");
+	}
+
+	private static Map<History, Frontier> frontier(long appliedInput) {
+		return Map.of(new History(WORLD.toString(), HISTORY),
+			new Frontier(GENERATION, 5, Map.of(CHUNK, new Boundary(3, appliedInput)), Set.of()));
+	}
+
+	@Test
+	void anActionOnAChunkNobodyOwnsIsLeftAlone() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.empty()), lanes);
+
+		var forwarding = path.action(WORLD, PLACE, CAUSE, update());
+
+		assertEquals(ServerInputForwarding.Decision.LEFT_ALONE, forwarding.decision());
+		assertTrue(forwarding.frame().isEmpty(), "an unowned chunk sends nothing");
+		assertTrue(lanes.routing(SESSION).orElseThrow().floors().isEmpty(),
+			"an unowned chunk's action is not sequenced, retained or sent");
+	}
+
+	@Test
+	void anActionOnAnOwnedChunkComesBackAsThatOwnersDelivery() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+
+		var forwarding = path.action(WORLD, PLACE, CAUSE, update());
+
+		assertEquals(ServerInputForwarding.Decision.FORWARDED, forwarding.decision());
+		var delivery = InputRelay.delivery(forwarding.frame().orElseThrow());
+		assertEquals(1, delivery.sequence(), "the owner's first sequenced action");
+		assertEquals(SESSION, delivery.scope().ownerSession());
+		assertEquals(GENERATION, delivery.scope().generation());
+		assertEquals(CAUSE, delivery.cause());
+	}
+
+	@Test
+	void anOwnedChunkWhoseSessionHasNoRouteIsRefused() {
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), new ServerInputLanes());
+
+		var forwarding = path.action(WORLD, PLACE, CAUSE, update());
+
+		assertEquals(ServerInputForwarding.Decision.REFUSED, forwarding.decision(),
+			"an owned chunk is never handed back to the real server to apply");
+		assertTrue(forwarding.frame().isEmpty());
+	}
+
+	@Test
+	void aForwardedActionBecomesTheFloorItsOwnerAcknowledges() {
+		var lanes = new ServerInputLanes();
+		lanes.joined(SESSION);
+		var path = new ServerInputPath(ownerAt(Optional.of(scope())), lanes);
+
+		var delivery = InputRelay.delivery(path.action(WORLD, PLACE, CAUSE, update()).frame().orElseThrow());
+		assertEquals(Map.of(CHUNK, 0L), path.floors(SESSION, frontier(0)),
+			"until the owner answers, the chunk's floor is zero");
+
+		assertTrue(path.acknowledge(SESSION, new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x(), POSITION.z(), SESSION, GENERATION),
+			delivery.sequence())), "the owner's own route accepts the sequence it was sent");
+
+		assertEquals(Map.of(CHUNK, 1L), path.floors(SESSION, frontier(1)),
+			"the sequence the owner acknowledged is the floor its next cycle has to carry");
+		assertFalse(path.acknowledge(SESSION, new InputPackets.Watermark(
+			new InputPackets.Scope(WORLD, POSITION.x(), POSITION.z(), new UUID(0L, 0xBB), GENERATION), 1)),
+			"another session cannot acknowledge this route");
+	}
+}
