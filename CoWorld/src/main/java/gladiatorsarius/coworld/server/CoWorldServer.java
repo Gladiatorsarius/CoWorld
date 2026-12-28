@@ -461,7 +461,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			new net.minecraft.world.level.ChunkPos(position.getX() >> 4, position.getZ() >> 4));
 		var owner = committedOwner(chunk);
 		if (owner.isEmpty()) return false;
-		var forwarding = path.action(dimension, position, UUID.randomUUID(),
+		var forwarding = path.action(dimension, position,
+			gladiatorsarius.coworld.server.deltasync.PlayerInputAction.cause(dimension, position, carried.id()),
 			new InputPackets.BlockUpdate(position.getX(), position.getY(), position.getZ(), carried.id()));
 		if (forwarding.decision() != gladiatorsarius.coworld.server.deltasync.ServerInputForwarding.Decision.FORWARDED) {
 			CoWorldLog.debug("[deltasync] player action not forwarded chunk={},{} decision={}", chunk.position().x(),
