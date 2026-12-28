@@ -120,6 +120,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay playerPositions;
 	/** How far a frozen player's client may drift before it is corrected, in blocks. */
 	private static double positionCorrectionThreshold;
+	/** Where a player's state comes home from the child that was publishing it. */
+	private static gladiatorsarius.coworld.server.playerborder.PlayerStateReturn playerStateReturns;
 	/** The breaks that left the real server and wait for the owner's cycle to confirm them before they drop. */
 	private static gladiatorsarius.coworld.server.deltasync.PendingDrops pendingDrops;
 	/** The server's tick as of its last completed tick, which is the clock the input path ages by. */
@@ -240,6 +242,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			rejoinHashes = null;
 			forwardPlayerInput = false;
 			playerPositions = null;
+			playerStateReturns = null;
 			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
 		});
@@ -354,6 +357,28 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayNetworking.registerGlobalReceiver(RejoinPackets.ChunkHashes.TYPE,
 			(payload, context) -> receiveDeclaredHashes(context.player(), payload));
 		playerPositions = new gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay(PlayerFreeze.server());
+		playerStateReturns = new gladiatorsarius.coworld.server.playerborder.PlayerStateReturn(PlayerFreeze.server());
+		ServerPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE, (transfer, context) -> {
+				var sender = context.player();
+				context.server().execute(() -> {
+					var returns = playerStateReturns;
+					if (returns == null) return;
+					if (!transfer.playerId().equals(sender.getUUID())) {
+						CoWorldLog.debug("[playerborder] returned state for another player dropped player={} from={}",
+							transfer.playerId(), sender.getUUID());
+						return;
+					}
+					var outcome = returns.returned(transfer, playerId -> {
+						var player = context.server().getPlayerList().getPlayer(playerId);
+						return player == null ? java.util.Optional.empty()
+							: java.util.Optional.of(new gladiatorsarius.coworld.server.playerborder.ServerPlayerTarget(player));
+					});
+					outcome.ifPresent(result -> CoWorldLog.debug(
+						"[playerborder] returned state player={} result={} unfrozen={}", transfer.playerId(),
+						result.result().name().toLowerCase(java.util.Locale.ROOT), result.unfrozen()));
+				});
+			});
 		ServerPlayNetworking.registerGlobalReceiver(
 			gladiatorsarius.coworld.common.protocol.PlayerPosition.TYPE, (position, context) -> {
 				var player = context.player();

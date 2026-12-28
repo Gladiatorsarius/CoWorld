@@ -37,6 +37,10 @@ public class CoWorldCommon implements ModInitializer {
 		// Where a frozen player is, from the child that simulates them, relayed up by that player's own client.
 		PayloadTypeRegistry.serverboundPlay().register(gladiatorsarius.coworld.common.protocol.PlayerPosition.TYPE,
 			gladiatorsarius.coworld.common.protocol.PlayerPosition.CODEC);
+		// A player's state coming home from the child that was publishing it, relayed up by that player's own client.
+		PayloadTypeRegistry.serverboundPlay().register(
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE,
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(InputPackets.Watermark.TYPE, InputPackets.Watermark.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(RejoinPackets.ChunkHashes.TYPE,
 			RejoinPackets.ChunkHashes.CODEC);
