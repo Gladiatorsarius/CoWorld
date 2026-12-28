@@ -38,6 +38,14 @@ public final class SessionSnapshots {
 	}
 
 	/**
+	 * Where a sent chunk's version starts moving: the chunk the snapshot names, tracked for that session from the tick
+	 * the snapshot was taken at, so every later change advances it while the snapshot is in transit.
+	 */
+	public interface Tracking {
+		void track(UUID session, Identifier dimension, ChunkPos chunk, long completedTick);
+	}
+
+	/**
 	 * The furthest a player can legitimately travel in one tick. Vanilla's fastest movement (riptide, elytra dives)
 	 * stays well under this; a sample that jumps further did not move there, it was placed there.
 	 */
@@ -45,11 +53,13 @@ public final class SessionSnapshots {
 
 	private final ChunkSnapshotSender sender;
 	private final Chunks chunks;
+	private final Tracking tracking;
 	private final Map<UUID, BackgroundSyncQueue.PlayerSample> last = new HashMap<>();
 
-	public SessionSnapshots(ChunkSnapshotSender sender, Chunks chunks) {
+	public SessionSnapshots(ChunkSnapshotSender sender, Chunks chunks, Tracking tracking) {
 		this.sender = Objects.requireNonNull(sender, "sender");
 		this.chunks = Objects.requireNonNull(chunks, "chunks");
+		this.tracking = Objects.requireNonNull(tracking, "tracking");
 	}
 
 	/**
@@ -69,7 +79,9 @@ public final class SessionSnapshots {
 		var snapshot = sender.next(session, previous, authoritative, sets.ownership(), sets.view(), Map.of());
 		last.put(session, authoritative);
 		if (snapshot.isEmpty()) return false;
-		sends.send(session, snapshot.get());
+		var sent = snapshot.get();
+		sends.send(session, sent);
+		tracking.track(session, sent.dimension(), new ChunkPos(sent.x(), sent.z()), sent.completedTick());
 		return true;
 	}
 

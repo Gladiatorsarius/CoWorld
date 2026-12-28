@@ -26,11 +26,26 @@ class SessionSnapshotsTest {
 		return new BackgroundSyncQueue.PlayerSample(tick, DIMENSION, 0.0, 0.0, false);
 	}
 
+	/** Records what the stepper asks tracking to follow, so a test can see the boundary it started from. */
+	private static final class Recording implements SessionSnapshots.Tracking {
+		private final List<String> calls = new ArrayList<>();
+
+		@Override
+		public void track(UUID session, Identifier dimension, ChunkPos chunk, long completedTick) {
+			calls.add(session + "|" + dimension + "|" + chunk.x() + "," + chunk.z() + "|" + completedTick);
+		}
+	}
+
 	private static SessionSnapshots stepper(List<SnapshotPackets.Snapshot> sent,
 			SessionChunkSets.Sets sets) {
+		return stepper(sent, sets, new Recording());
+	}
+
+	private static SessionSnapshots stepper(List<SnapshotPackets.Snapshot> sent,
+			SessionChunkSets.Sets sets, SessionSnapshots.Tracking tracking) {
 		var sender = new ChunkSnapshotSender(chunk -> Optional.of(new ChunkSnapshotSender.Boundary(5L, 1L, 0L)),
 			(chunk, boundary) -> Optional.of(new byte[]{1, 2}));
-		return new SessionSnapshots(sender, (session, dimension, center) -> sets);
+		return new SessionSnapshots(sender, (session, dimension, center) -> sets, tracking);
 	}
 
 	@Test
@@ -71,7 +86,7 @@ class SessionSnapshotsTest {
 		var sender = new ChunkSnapshotSender(chunk -> Optional.empty(),
 			(chunk, boundary) -> Optional.of(new byte[]{1}));
 		var stepper = new SessionSnapshots(sender,
-			(session, dimension, center) -> new SessionChunkSets.Sets(List.of(CENTER), List.of()));
+			(session, dimension, center) -> new SessionChunkSets.Sets(List.of(CENTER), List.of()), new Recording());
 
 		assertFalse(stepper.tick(SESSION, sample(1L), (session, snapshot) -> sent.add(snapshot)));
 
@@ -99,7 +114,7 @@ class SessionSnapshotsTest {
 		var stepper = new SessionSnapshots(sender, (session, dimension, center) -> {
 			centres.add(center);
 			return new SessionChunkSets.Sets(List.of(), List.of());
-		});
+		}, new Recording());
 
 		stepper.tick(SESSION, new BackgroundSyncQueue.PlayerSample(1L, DIMENSION, 48.0, -16.5, false),
 			(session, snapshot) -> { });
@@ -110,9 +125,13 @@ class SessionSnapshotsTest {
 	@Test
 	void refusesToWorkWithoutItsInputs() {
 		assertThrows(NullPointerException.class, () -> new SessionSnapshots(null,
-			(session, dimension, center) -> new SessionChunkSets.Sets(List.of(), List.of())));
+			(session, dimension, center) -> new SessionChunkSets.Sets(List.of(), List.of()), new Recording()));
 		assertThrows(NullPointerException.class, () -> new SessionSnapshots(
-			new ChunkSnapshotSender(chunk -> Optional.empty(), (chunk, boundary) -> Optional.empty()), null));
+			new ChunkSnapshotSender(chunk -> Optional.empty(), (chunk, boundary) -> Optional.empty()), null,
+			new Recording()));
+		assertThrows(NullPointerException.class, () -> new SessionSnapshots(
+			new ChunkSnapshotSender(chunk -> Optional.empty(), (chunk, boundary) -> Optional.empty()),
+			(session, dimension, center) -> new SessionChunkSets.Sets(List.of(), List.of()), null));
 		var stepper = stepper(new ArrayList<>(), new SessionChunkSets.Sets(List.of(), List.of()));
 		assertThrows(NullPointerException.class, () -> stepper.tick(null, sample(1L), (session, snapshot) -> { }));
 		assertThrows(NullPointerException.class, () -> stepper.tick(SESSION, null, (session, snapshot) -> { }));
@@ -161,5 +180,79 @@ class SessionSnapshotsTest {
 		var marked = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, 0.1, 0.1, true);
 
 		assertTrue(SessionSnapshots.withDiscontinuity(previous, marked).discontinuous());
+	}
+
+	@Test
+	void aSentChunkStartsBeingTrackedAtTheSnapshotBoundary() {
+		var tracking = new Recording();
+		var stepper = stepper(new ArrayList<>(), new SessionChunkSets.Sets(List.of(CENTER), List.of()), tracking);
+
+		stepper.tick(SESSION, sample(1L), (session, snapshot) -> { });
+
+		assertEquals(1, tracking.calls.size());
+		assertEquals(SESSION + "|" + DIMENSION + "|0,0|5", tracking.calls.get(0));
+	}
+
+	@Test
+	void aChunkThatWasNotSentIsNotTracked() {
+		var tracking = new Recording();
+		var sender = new ChunkSnapshotSender(chunk -> Optional.empty(), (chunk, boundary) -> Optional.of(new byte[]{1}));
+		var stepper = new SessionSnapshots(sender,
+			(session, dimension, center) -> new SessionChunkSets.Sets(List.of(CENTER), List.of()), tracking);
+
+		stepper.tick(SESSION, sample(1L), (session, snapshot) -> { });
+
+		assertTrue(tracking.calls.isEmpty());
+	}
+
+	@Test
+	void aStepOfExactlyTheMaximumIsStillMovement() {
+		var previous = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 0.0, 0.0, false);
+		var edge = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, SessionSnapshots.MAX_STEP, 0.0, false);
+
+		assertFalse(SessionSnapshots.withDiscontinuity(previous, edge).discontinuous());
+	}
+
+	@Test
+	void aStepJustOverTheMaximumIsDiscontinuous() {
+		var previous = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 0.0, 0.0, false);
+		var over = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, SessionSnapshots.MAX_STEP + 0.001, 0.0, false);
+
+		assertTrue(SessionSnapshots.withDiscontinuity(previous, over).discontinuous());
+	}
+
+	@Test
+	void aBackwardJumpOverTheMaximumIsDiscontinuous() {
+		var previous = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 20.0, 0.0, false);
+		var jumped = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, -20.0, 0.0, false);
+
+		assertTrue(SessionSnapshots.withDiscontinuity(previous, jumped).discontinuous());
+	}
+
+	@Test
+	void aBackwardStepInZOverTheMaximumIsDiscontinuous() {
+		var previous = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 0.0, 20.0, false);
+		var jumped = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, 0.0, -20.0, false);
+
+		assertTrue(SessionSnapshots.withDiscontinuity(previous, jumped).discontinuous());
+	}
+
+	@Test
+	void theStepperCountsTheSessionItTracks() {
+		var stepper = stepper(new ArrayList<>(), new SessionChunkSets.Sets(List.of(CENTER), List.of()));
+
+		stepper.tick(SESSION, sample(1L), (session, snapshot) -> { });
+
+		assertEquals(1, stepper.sessionCount());
+	}
+
+	@Test
+	void aZStepOfExactlyTheMaximumIsStillMovement() {
+		var previous = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 0.0, 0.0, false);
+		var edge = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, 0.0, SessionSnapshots.MAX_STEP, false);
+		var over = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, 0.0, SessionSnapshots.MAX_STEP + 0.001, false);
+
+		assertFalse(SessionSnapshots.withDiscontinuity(previous, edge).discontinuous());
+		assertTrue(SessionSnapshots.withDiscontinuity(previous, over).discontinuous());
 	}
 }
