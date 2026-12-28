@@ -26,17 +26,28 @@ class EntityGroupInstallTest {
 	private static final byte[] LEAD_STATE = {1, 2, 3};
 	private static final byte[] PASSENGER_STATE = {4, 5};
 
-	/** The destination, as a map of member to complete state, with a way to fail one write. */
+	/** The destination, as a map of member to complete state, with a way to fail one step. */
 	private static final class FakeSlots implements EntityGroupInstall.Slots {
 		private final Map<UUID, byte[]> held = new HashMap<>();
-		private final List<UUID> writes = new ArrayList<>();
-		private final Map<UUID, Integer> failures = new HashMap<>();
-		private final Map<UUID, Integer> attempts = new HashMap<>();
+		private final List<List<UUID>> creates = new ArrayList<>();
+		private boolean failCreate;
+		private boolean failRemove;
+		private UUID failRemoveFor;
+		private boolean failUndo;
 
-		/** Fail this member's nth write, counting from one. */
-		FakeSlots failOn(UUID member, int nth) {
-			failures.put(member, nth);
-			return this;
+		@Override
+		public EntityGroupInstall.Undo install(List<Member> members) {
+			if (failCreate) throw new IllegalStateException("create refused");
+			var created = new ArrayList<UUID>();
+			for (Member member : members) {
+				held.put(member.uuid(), member.data());
+				created.add(member.uuid());
+			}
+			creates.add(created);
+			return () -> {
+				if (failUndo) throw new IllegalStateException("undo refused");
+				created.forEach(held::remove);
+			};
 		}
 
 		@Override
@@ -45,16 +56,14 @@ class EntityGroupInstallTest {
 		}
 
 		@Override
-		public void write(UUID member, byte[] state) {
-			int attempt = attempts.merge(member, 1, Integer::sum);
-			if (failures.getOrDefault(member, -1) == attempt) throw new IllegalStateException("write refused");
-			held.put(member, state);
-			writes.add(member);
+		public void remove(UUID member) {
+			if (failRemove || member.equals(failRemoveFor)) throw new IllegalStateException("remove refused");
+			held.remove(member);
 		}
 
 		@Override
-		public void remove(UUID member) {
-			held.remove(member);
+		public void restore(UUID member, byte[] state) {
+			held.put(member, state);
 		}
 	}
 
@@ -71,7 +80,8 @@ class EntityGroupInstallTest {
 
 		assertArrayEquals(LEAD_STATE, slots.held.get(LEAD));
 		assertArrayEquals(PASSENGER_STATE, slots.held.get(PASSENGER));
-		assertEquals(List.of(LEAD, PASSENGER), slots.writes, "the members are written in the order they arrived");
+		assertEquals(List.of(List.of(LEAD, PASSENGER)), slots.creates,
+			"the group is created in one call, in the order it arrived");
 	}
 
 	@Test
@@ -98,57 +108,67 @@ class EntityGroupInstallTest {
 	}
 
 	@Test
-	void aFailedWriteLeavesNothingBehind() {
+	void aRefusedCreateChangesNothing() {
 		var slots = new FakeSlots();
 		slots.held.put(LEAD, new byte[]{7, 7});
-		slots.failOn(PASSENGER, 1);
+		slots.failCreate = true;
 
 		assertEquals(Outcome.FAILED, EntityGroupInstall.install(slots,
 			List.of(member(LEAD, LEAD_STATE), member(PASSENGER, PASSENGER_STATE)), Set.of()));
 
-		assertArrayEquals(new byte[]{7, 7}, slots.held.get(LEAD), "the member that was already here is back");
+		assertArrayEquals(new byte[]{7, 7}, slots.held.get(LEAD), "the create is all or nothing on its own");
 		assertFalse(slots.held.containsKey(PASSENGER));
 	}
 
 	@Test
-	void aMemberWrittenIntoAnEmptySlotIsTakenOutAgainWhenALaterWriteFails() {
+	void aRefusedRemovalPutsTheGroupBack() {
 		var slots = new FakeSlots();
-		slots.failOn(PASSENGER, 1);
+		slots.held.put(STRANGER, new byte[]{9});
+		slots.failRemove = true;
 
-		assertEquals(Outcome.FAILED, EntityGroupInstall.install(slots,
-			List.of(member(LEAD, LEAD_STATE), member(PASSENGER, PASSENGER_STATE)), Set.of()));
+		assertEquals(Outcome.FAILED, EntityGroupInstall.install(slots, List.of(member(LEAD, LEAD_STATE)),
+			Set.of(STRANGER)));
 
-		assertFalse(slots.held.containsKey(LEAD), "the member this install created is gone again");
+		assertFalse(slots.held.containsKey(LEAD), "the group this install created is gone again");
+		assertArrayEquals(new byte[]{9}, slots.held.get(STRANGER));
+	}
+
+	@Test
+	void aResidentRemovedBeforeAFailedOneIsPutBack() {
+		var slots = new FakeSlots();
+		var other = new UUID(0L, 0x44);
+		slots.held.put(STRANGER, new byte[]{9});
+		slots.held.put(other, new byte[]{8});
+		slots.failRemoveFor = other;
+
+		var residents = new java.util.LinkedHashSet<UUID>();
+		residents.add(STRANGER);
+		residents.add(other);
+
+		assertEquals(Outcome.FAILED, EntityGroupInstall.install(slots, List.of(member(LEAD, LEAD_STATE)), residents));
+
+		assertArrayEquals(new byte[]{9}, slots.held.get(STRANGER), "the resident that already left is back");
+		assertArrayEquals(new byte[]{8}, slots.held.get(other));
+		assertFalse(slots.held.containsKey(LEAD), "the group this install created is gone again");
 	}
 
 	@Test
 	void aFailedUndoIsReportedAsSuch() {
 		var slots = new FakeSlots();
-		// The lead was here before, so undoing it is a write back, and that write is the one that fails.
-		slots.held.put(LEAD, new byte[]{7, 7});
-		slots.failOn(PASSENGER, 1);
-		slots.failOn(LEAD, 2);
+		slots.held.put(STRANGER, new byte[]{9});
+		slots.failRemove = true;
+		slots.failUndo = true;
 
-		assertEquals(Outcome.FAILED_ROLLBACK, EntityGroupInstall.install(slots,
-			List.of(member(LEAD, LEAD_STATE), member(PASSENGER, PASSENGER_STATE)), Set.of()));
+		assertEquals(Outcome.FAILED_ROLLBACK, EntityGroupInstall.install(slots, List.of(member(LEAD, LEAD_STATE)),
+			Set.of(STRANGER)));
 	}
 
 	@Test
 	void aGroupIsAtLeastOneMemberAndEachOnce() {
-		assertThrows(IllegalArgumentException.class, () -> EntityGroupInstall.install(new FakeSlots(), List.of(), Set.of()));
+		assertThrows(IllegalArgumentException.class,
+			() -> EntityGroupInstall.install(new FakeSlots(), List.of(), Set.of()));
 		assertThrows(IllegalArgumentException.class, () -> EntityGroupInstall.install(new FakeSlots(),
 			List.of(member(LEAD, LEAD_STATE), member(LEAD, LEAD_STATE)), Set.of()));
-	}
-
-	@Test
-	void anEmptyGroupOverAResidentTakesItOut() {
-		var slots = new FakeSlots();
-		slots.held.put(STRANGER, new byte[]{9});
-
-		assertEquals(Outcome.INSTALLED, EntityGroupInstall.install(slots, List.of(member(LEAD, LEAD_STATE)),
-			Set.of(STRANGER)));
-
-		assertFalse(slots.held.containsKey(STRANGER));
 	}
 
 	@Test
@@ -164,9 +184,9 @@ class EntityGroupInstallTest {
 	@Test
 	void aResidentSetIsNotRequiredToBeDisjointFromTheGroup() {
 		var slots = new FakeSlots();
-		var residents = new HashSet<>(Set.of(LEAD));
 
-		assertEquals(Outcome.INSTALLED, EntityGroupInstall.install(slots, List.of(member(LEAD, LEAD_STATE)), residents));
+		assertEquals(Outcome.INSTALLED, EntityGroupInstall.install(slots, List.of(member(LEAD, LEAD_STATE)),
+			new HashSet<>(Set.of(LEAD))));
 
 		assertArrayEquals(LEAD_STATE, slots.held.get(LEAD));
 	}

@@ -3,48 +3,60 @@ package gladiatorsarius.coworld.server.entity;
 import gladiatorsarius.coworld.common.protocol.GroupPackets.Member;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 /**
- * Installs one entity group's complete state at the destination, as one step.
+ * Installs one entity group at the destination as one step.
  *
  * <p>[Entity handover](../../../../../docs/entity-handover.md) has the destination install the whole group before any
- * member starts the next tick, and it has the real server reject superseded entity authority. So this writes every
- * member the group carries, takes out the entities the destination held that the group does not carry, and puts the
- * destination back exactly as it found it if any write fails: a half-installed group is neither the old authority nor
- * the new one.
+ * member starts the next tick, and it has the real server reject superseded entity authority. So this creates the
+ * group, takes out the entities the destination held that the group does not carry, and puts the destination back
+ * exactly as it found it if any of that fails: a half-installed group is neither the old authority nor the new one.
  *
- * <p>The member states are opaque here. They are written in the order they arrive, because a vehicle has to exist
- * before its passenger, and establishing that order belongs to whoever produces the state, since that is what reads
- * the links. Server thread only.
+ * <p>The group is created through one call, because creating members one at a time cannot restore what links them: an
+ * entity's saved data holds its passengers, not a pointer to its vehicle, so the destination has to create every
+ * member first and attach vehicles before passengers - the same order the snapshot entity restore already
+ * implements. This class owns the order of the whole operation and its rollback; the seam owns the entity format.
+ *
+ * <p>Server thread only.
  */
 public final class EntityGroupInstall {
+	/** What one created group can be taken back with. */
+	public interface Undo {
+		/** Put back everything the create replaced, and remove everything it created. */
+		void undo();
+	}
+
 	/** Where one group's members land, and what they replace. */
 	public interface Slots {
+		/**
+		 * Create every member, attaching vehicles before passengers, and return the handle that undoes exactly this.
+		 * A failure leaves the destination as it was: this call is all or nothing on its own.
+		 */
+		Undo install(List<Member> members);
+
 		/** The complete state this member has here now, or empty when the destination does not hold it. */
 		Optional<byte[]> resident(UUID member);
 
-		/** Put one member's complete state in, replacing whatever held its identity. */
-		void write(UUID member, byte[] state);
-
 		/** Take one member out, because the group does not carry it. */
 		void remove(UUID member);
+
+		/** Put back a member {@link #remove} took out, with the state it had. */
+		void restore(UUID member, byte[] state);
 	}
 
 	/** How one group install ended. */
 	public enum Outcome {
 		/** Every member is in, and everything the group does not carry is gone. */
 		INSTALLED,
-		/** Nothing changed: a write failed and every earlier write was undone. */
+		/** Nothing changed: a step failed and every earlier step was undone. */
 		FAILED,
-		/** A write failed and the undo failed too, so the destination holds neither state. */
+		/** A step failed and the undo failed too, so the destination holds neither state. */
 		FAILED_ROLLBACK
 	}
 
@@ -67,41 +79,36 @@ public final class EntityGroupInstall {
 			// A malformed group is refused before anything is written, not installed and then undone.
 			if (!carried.add(member.uuid())) throw new IllegalArgumentException("member twice in one group");
 		}
-		var undo = new ArrayList<UUID>();
-		var replaced = new HashMap<UUID, byte[]>();
+		Undo created;
 		try {
-			for (Member member : members) {
-				var previous = slots.resident(member.uuid());
-				slots.write(member.uuid(), member.data());
-				undo.add(member.uuid());
-				previous.ifPresent(state -> replaced.put(member.uuid(), state));
-			}
+			created = slots.install(members);
+		} catch (RuntimeException failure) {
+			return Outcome.FAILED;
+		}
+		var removed = new ArrayList<UUID>();
+		var previous = new ArrayList<byte[]>();
+		try {
 			for (UUID resident : residents) {
 				if (carried.contains(resident)) continue;
-				var previous = slots.resident(resident);
-				if (previous.isEmpty()) continue;
+				var state = slots.resident(resident);
+				if (state.isEmpty()) continue;
 				slots.remove(resident);
-				undo.add(resident);
-				replaced.put(resident, previous.get());
+				removed.add(resident);
+				previous.add(state.get());
 			}
 			return Outcome.INSTALLED;
 		} catch (RuntimeException failure) {
-			return rollback(slots, undo, replaced) ? Outcome.FAILED : Outcome.FAILED_ROLLBACK;
+			return undo(slots, created, removed, previous) ? Outcome.FAILED : Outcome.FAILED_ROLLBACK;
 		}
 	}
 
 	/** Put the destination back the way it was, in the reverse order of what changed. */
-	private static boolean rollback(Slots slots, List<UUID> undo, Map<UUID, byte[]> replaced) {
+	private static boolean undo(Slots slots, Undo created, List<UUID> removed, List<byte[]> previous) {
 		try {
-			for (int index = undo.size() - 1; index >= 0; index--) {
-				UUID member = undo.get(index);
-				byte[] state = replaced.get(member);
-				if (state == null) {
-					slots.remove(member);
-				} else {
-					slots.write(member, state);
-				}
+			for (int index = removed.size() - 1; index >= 0; index--) {
+				slots.restore(removed.get(index), previous.get(index));
 			}
+			created.undo();
 			return true;
 		} catch (RuntimeException rollbackFailure) {
 			return false;
