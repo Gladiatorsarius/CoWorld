@@ -102,6 +102,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/** The input routes and acknowledged floors of every session that owns something. */
 	private static gladiatorsarius.coworld.server.deltasync.ServerInputLanes inputLanes;
 	private static gladiatorsarius.coworld.server.deltasync.ServerInputPath inputPath;
+	/** Whether a player action on a chunk a child owns leaves the real server as that owner's input. */
+	private static boolean forwardPlayerInput;
 	/** The facts of the last ranked round, so an eligibility check can ask what is true now. */
 	private static volatile ClaimRounds.Facts lastClaimFacts;
 	/** Whether a won claim may be handed over, from the server config. */
@@ -127,6 +129,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	public void onInitializeServer() {
 		CoWorldLog.info("Server loading");
 		CoWorldConfig config = CoWorldConfig.load();
+		forwardPlayerInput = config.forwardPlayerInput();
 		CoWorldLog.configure(config.logLevel());
 		SnapshotAdapter.load();
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
@@ -201,6 +204,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			cycleRelays = null;
 			inputLanes = null;
 			inputPath = null;
+			forwardPlayerInput = false;
 			modStateEvidence = ModStateEvidence.NONE;
 			RedstoneRuleGate.stop();
 		});
@@ -434,6 +438,38 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var lane = received.get();
 		CoWorldLog.debug("[deltasync] cycle session={} sequence={} admission={} install={} refused={}",
 			session, cycle.sequence(), lane.admission().admission(), lane.install(), lane.refusal());
+	}
+
+	/**
+	 * One write a player action caused. When the server forwards player actions and a child owns the chunk, the write
+	 * leaves as that owner's sequenced input and the real server does not apply it; the caller cancels its own write
+	 * on a true answer. A state that is not one plain block write, a chunk nobody owns, a route that does not exist
+	 * and a server that was not configured to forward all answer false, so the real server keeps its own behaviour
+	 * rather than dropping a player's action.
+	 */
+	public static boolean forwardPlayerAction(net.minecraft.resources.Identifier dimension,
+			net.minecraft.core.BlockPos position, net.minecraft.world.level.block.state.BlockState state) {
+		var path = inputPath;
+		if (!forwardPlayerInput || path == null) return false;
+		gladiatorsarius.coworld.common.hash.PlainSlotState carried;
+		try {
+			carried = gladiatorsarius.coworld.common.hash.PlainSlotState.of(state);
+		} catch (IllegalArgumentException notOneWrite) {
+			return false;
+		}
+		var chunk = new gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey(dimension,
+			new net.minecraft.world.level.ChunkPos(position.getX() >> 4, position.getZ() >> 4));
+		var owner = committedOwner(chunk);
+		if (owner.isEmpty()) return false;
+		var forwarding = path.action(dimension, position, UUID.randomUUID(),
+			new InputPackets.BlockUpdate(position.getX(), position.getY(), position.getZ(), carried.id()));
+		if (forwarding.decision() != gladiatorsarius.coworld.server.deltasync.ServerInputForwarding.Decision.FORWARDED) {
+			CoWorldLog.debug("[deltasync] player action not forwarded chunk={},{} decision={}", chunk.position().x(),
+				chunk.position().z(), forwarding.decision());
+			return false;
+		}
+		forwardInput(owner.get().ownerSession(), forwarding);
+		return true;
 	}
 
 	/**

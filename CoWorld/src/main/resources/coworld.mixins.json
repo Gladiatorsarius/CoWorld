@@ -11,7 +11,8 @@
 		"PersistentEntitySectionCallbackMixin",
 		"ServerKeepAliveMixin",
 		"ServerLevelEntityCallbacksMixin",
-		"ServerLevelTickSourcesMixin"
+		"ServerLevelTickSourcesMixin",
+		"ServerPlayerInputMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
