@@ -397,7 +397,8 @@ public final class ClientNetworkBridge {
 				accepted = payload;
 				distanceUpdates.accept(payload.sessionId());
 				syncBridge.accept(sender, payload.sessionId());
-				declareCachedChunks(payload);
+				// Nothing is declared here: at this point the child has not said what it still holds, and a hash this
+				// client cannot stand behind would make the server skip a send. The declaration follows its answer.
 			});
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Decline.TYPE, (payload, context) ->
