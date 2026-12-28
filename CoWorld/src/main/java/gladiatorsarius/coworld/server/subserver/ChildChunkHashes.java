@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.LongSupplier;
 
 /**
  * The child's answer to a client's rejoin question: which of the chunks it was asked about can it still produce, and
@@ -44,6 +45,12 @@ public final class ChildChunkHashes {
 	public static final int LOADS_PER_TICK = 2;
 	/** How long a loaded chunk may wait for its capture before it is released and left out of the answer. */
 	public static final int HOLD_TIMEOUT_TICKS = 400;
+	/**
+	 * How much of one child tick a rejoin answer may spend capturing. A capture is a whole chunk written canonically,
+	 * so two of them can cost more than the tick has; this is the ceiling the answer is held to, and it is a constant
+	 * rather than a setting because a child that spends its tick here stops simulating its own chunks.
+	 */
+	public static final long CAPTURE_BUDGET_NANOS = 2_000_000L;
 
 	/** What the child knows about a chunk it was asked for. */
 	public enum Presence {
@@ -145,7 +152,23 @@ public final class ChildChunkHashes {
 	 * @return how many chunks were captured this tick
 	 */
 	public int tick(long tick, Sends sends) {
+		return tick(tick, sends, Long.MAX_VALUE, System::nanoTime);
+	}
+
+	/**
+	 * Answer what can be answered now, spending at most {@code budgetNanos} of this tick on captures.
+	 *
+	 * <p>The chunk count is not the whole cost: a capture is a whole chunk written canonically, so the time one takes
+	 * depends on the chunk. Once the budget is spent the rest keep waiting for a later tick rather than being given up
+	 * or answered with something less than their digest.
+	 *
+	 * @param clock the source of the elapsed time, so a test can spend the budget deterministically
+	 * @return how many chunks were captured this tick
+	 */
+	public int tick(long tick, Sends sends, long budgetNanos, LongSupplier clock) {
 		Objects.requireNonNull(sends, "sends");
+		Objects.requireNonNull(clock, "clock");
+		long start = clock.getAsLong();
 		int budget = LOADS_PER_TICK;
 		int captured = 0;
 		for (var entry : answers.entrySet()) {
@@ -176,7 +199,7 @@ public final class ChildChunkHashes {
 			}
 			var still = new ArrayList<ChunkPos>(answer.waiting.size());
 			for (ChunkPos position : answer.waiting) {
-				if (budget == 0) {
+				if (budget == 0 || clock.getAsLong() - start >= budgetNanos) {
 					still.add(position);
 					continue;
 				}
