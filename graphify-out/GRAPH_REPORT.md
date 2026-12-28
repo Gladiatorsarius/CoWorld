@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 633 files · ~421,567 words
+- 633 files · ~421,667 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 13 file(s) not represented in the graph (top: (none) 6, .gz 4, .properties 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `929c8611`
+- Built from commit: `39efd3e2`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1152,7 +1152,7 @@ Nodes (5): State, LAUNCHING, NEW, STARTED, STOPPED
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Position` connect `Position` to `ResidentBorderBandCaptureTest`, `VanillaRepeaterComparatorRuleTest`, `list`, `LedgerBackedArbitrationTest`, `VanillaQuasiConnectivityRuleTest`, `VanillaConductorRuleTest`, `BandFactsTest`, `.assertEquals`, `net.minecraft.world.level.block.state.BlockState`, `TopologyChangeDecisionTest`, `ConsolidationSourcePlannerTest`, `VanillaNeighborNotificationRuleTest`, `.view`, `RedstoneSetGraphTest`, `ConsolidationCornerReservationCompositionTest`, `VanillaPistonMoveRuleTest`, `MultiBorderPreviewTest`, `.band`, `VanillaDustRuleTest`, `Fact`, `VanillaObserverRearNotificationRuleTest`, `TransferUnit`, `BandSummary`, `VanillaObserverRuleTest`, `Chunk`, `net.minecraft.core.BlockPos`, `Border-only connection detection`, `.preflight`, `BorderTopology`, `OwnershipLedger`, `DependencyRuleRegistry`?**
-  _High betweenness centrality (0.027) - this node is a cross-community bridge._
+  _High betweenness centrality (0.028) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `TransferUnit` (e.g. with `.comparesMembersWithoutInputOrder()` and `.copiesMembershipAtConstruction()`) actually correct?**
   _`TransferUnit` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `BOUND`, `NOT_PAIRED`, `NOT_LIVE` to the rest of the system?**

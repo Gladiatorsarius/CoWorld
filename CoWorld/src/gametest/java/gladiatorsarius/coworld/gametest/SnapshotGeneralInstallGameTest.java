@@ -40,8 +40,16 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class SnapshotGeneralInstallGameTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 	private static final long GENERATION = 5;
+	/**
+	 * How long the test may take. The framework's default is 20 ticks, and the install cannot finish inside it: the
+	 * first tail only writes the chunk and queues its light, the engine publishes that light on its own worker, and
+	 * a later tail verifies it. A loaded runner can take many tails to publish, so the bound here is twice the
+	 * production verdict bound ({@code SubServerSnapshotInstall.MAX_VERIFY_ATTEMPTS}, 100 tails) rather than a
+	 * number that happens to pass on an idle machine.
+	 */
+	private static final int VERDICT_TICKS = 200;
 
-	@GameTest
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChunkThatDiffersEverywhereIsReplacedByTheSnapshot(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
@@ -86,7 +94,7 @@ public final class SnapshotGeneralInstallGameTest {
 		});
 	}
 
-	@GameTest
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theSnapshotReplacesTheChunkEntities(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
@@ -142,7 +150,7 @@ public final class SnapshotGeneralInstallGameTest {
 	 * section intact and only hands the verification bytes from another chunk: the install writes the snapshot and
 	 * then refuses the result, which is the gate that keeps a half-restored chunk out of service.
 	 */
-	@GameTest
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void eachSectionRefusesItsOwnMalformedSnapshot(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
 		var base = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
