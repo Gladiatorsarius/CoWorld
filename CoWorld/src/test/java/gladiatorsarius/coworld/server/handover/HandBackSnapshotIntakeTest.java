@@ -132,6 +132,25 @@ class HandBackSnapshotIntakeTest {
 	}
 
 	@Test
+	void aBoundaryBehindWhatTheServerAlreadyInstalledIsRefused() {
+		handBack();
+
+		// The commit installed tick 35 at version 14, so a member at 30/11 would roll the chunk back.
+		assertEquals(Decision.WRONG_BOUNDARY, intake.chunk(ALICE.sessionId(), ALICE.sessionId(), OVERWORLD, WEST.x(),
+			WEST.z(), 30, 11, 1, STATE, 101).decision());
+		assertTrue(intake.chunk(ALICE.sessionId(), ALICE.sessionId(), OVERWORLD, WEST.x(), WEST.z(), 35, 14, 1, STATE,
+			101).accepted(), "the installed frontier itself is not behind it");
+	}
+
+	@Test
+	void aPartBehindTheInstalledFrontierIsRefusedToo() {
+		handBack();
+
+		assertEquals(Decision.WRONG_BOUNDARY, intake.part(ALICE.sessionId(), ALICE.sessionId(), OVERWORLD, EAST.x(),
+			EAST.z(), 0, 2, 30, 11, 1, STATE, 101).decision());
+	}
+
+	@Test
 	void aGenerationTheAttemptDidNotRecordIsRefused() {
 		handBack();
 

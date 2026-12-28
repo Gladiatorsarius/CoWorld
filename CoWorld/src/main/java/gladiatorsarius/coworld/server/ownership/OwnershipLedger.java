@@ -208,6 +208,15 @@ public final class OwnershipLedger {
 	}
 
 	/**
+	 * The frontier the real server last installed for this chunk: the completed tick and version its committed state
+	 * carries. A chunk nobody transferred is at {@link #INITIAL}'s frontier, which is the zero tick and version zero.
+	 */
+	public Frontier frontier(Identifier dimension, ChunkPos position) {
+		var current = committed.get(new Chunk(dimension, position));
+		return current == null ? new Frontier(0, 0) : current.frontier();
+	}
+
+	/**
 	 * Every committed chunk this session owns, by dimension, ordered by chunk X then Z. Read-only: it reserves
 	 * nothing and moves nothing. A member a fence still holds is listed, because it is still committed to the
 	 * session; retiring that fence is {@link #abandonSource(SubServer)}'s job.
