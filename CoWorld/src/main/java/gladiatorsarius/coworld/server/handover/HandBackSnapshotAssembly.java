@@ -162,6 +162,24 @@ public final class HandBackSnapshotAssembly {
 			member.boundary.version(), member.boundary.generation(), member.bytes());
 	}
 
+	/** One member's complete state without dropping it, for a caller that has to verify before it takes it. */
+	public Assembled peek(long attemptId, Identifier dimension, ChunkPos chunk) {
+		var member = members.get(new Key(attemptId, dimension, chunk));
+		if (member == null || !member.complete()) return null;
+		return new Assembled(attemptId, dimension, chunk, member.boundary.completedTick(), member.boundary.version(),
+			member.boundary.generation(), member.bytes());
+	}
+
+	/** Take one member's complete state by attempt, which is what a caller that holds only the attempt id uses. */
+	public Assembled take(long attemptId, Identifier dimension, ChunkPos chunk) {
+		var key = new Key(attemptId, dimension, chunk);
+		var member = members.get(key);
+		if (member == null || !member.complete()) return null;
+		members.remove(key);
+		return new Assembled(attemptId, dimension, chunk, member.boundary.completedTick(), member.boundary.version(),
+			member.boundary.generation(), member.bytes());
+	}
+
 	/** Whether this attempt holds anything for that member. */
 	public boolean holding(OwnershipLedger.Offer offer, Identifier dimension, int x, int z) {
 		return members.containsKey(new Key(offer.id(), dimension, new ChunkPos(x, z)));

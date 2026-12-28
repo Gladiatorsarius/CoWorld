@@ -85,6 +85,7 @@ import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
 import gladiatorsarius.coworld.server.handover.HandBackEligibility;
+import gladiatorsarius.coworld.server.handover.HandBackMemberInstall;
 import gladiatorsarius.coworld.server.handover.LocalDestination;
 
 import java.util.List;
@@ -388,6 +389,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
 			returnDisconnected(server.getTickCount());
+			installHandBacks(server, server.getTickCount());
 			guardSubServerTps(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 			tickPlayerBorders(server, server.getTickCount());
@@ -439,6 +441,52 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CoWorldLog.debug("[disconnect] hand-back session={} owned={} retired_attempts={} reclaimed={} kept={} tick={}",
 				session.sessionId(), returned.units().size(), retired.size(), reclaimed.reclaimed().size(),
 				reclaimed.kept().size(), tick);
+		}
+	}
+
+	/**
+	 * Install what a hand-back's source sent, one member at a time, and let the destination attest. A member is written
+	 * at this paused tail and dropped from the buffer once it installed; a member whose light the engine has not
+	 * published yet keeps its state and is verified on a later tick instead of being attested early; a refusal drops
+	 * the member and is logged, because a state that cannot be written here is the source's to send again after the
+	 * offer timeout. Readiness goes out from the destination once every member of the unit installed.
+	 */
+	private static void installHandBacks(MinecraftServer server, long tick) {
+		var intake = handBackIntake;
+		var destination = localDestination;
+		if (intake == null || destination == null) return;
+		var assembly = intake.assembly();
+		for (long attemptId : destination.attemptIds()) {
+			var unit = destination.unit(attemptId);
+			if (unit == null) continue;
+			var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, unit.dimension()));
+			if (level == null) continue;
+			for (var member : destination.awaitingVerification(attemptId)) {
+				var state = assembly.peek(attemptId, unit.dimension(), member);
+				if (state == null) continue;
+				var result = HandBackMemberInstall.verify(level, state, SNAPSHOT_LIMITS,
+					new ServerChunkEntities().entities(level, member));
+				if (result.installed()) {
+					assembly.take(attemptId, unit.dimension(), member);
+					destination.memberInstalled(attemptId, member, result.frontier());
+				}
+			}
+			for (var member : destination.pendingMembers(attemptId)) {
+				var state = assembly.peek(attemptId, unit.dimension(), member);
+				if (state == null) continue;
+				var result = HandBackMemberInstall.install(level, state, SNAPSHOT_LIMITS,
+					new ServerChunkEntities().entities(level, member));
+				if (result.installed()) {
+					assembly.take(attemptId, unit.dimension(), member);
+					destination.memberInstalled(attemptId, member, result.frontier());
+				} else if (result.pending()) {
+					destination.memberWritten(attemptId, member);
+				} else {
+					assembly.take(attemptId, unit.dimension(), member);
+					CoWorldLog.debug("[handover] hand-back member not installed attempt={} chunk={},{} outcome={} reason={}",
+						attemptId, member.x(), member.z(), result.outcome(), result.reason());
+				}
+			}
 		}
 	}
 

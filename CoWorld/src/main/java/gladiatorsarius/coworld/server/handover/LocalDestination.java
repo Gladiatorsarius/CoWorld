@@ -36,17 +36,20 @@ public final class LocalDestination {
 	private record Held(TransferUnit unit, Map<net.minecraft.world.level.ChunkPos, Long> sourceGenerations,
 			HandoverPackets.FinalState finalState, boolean ready,
 			Map<net.minecraft.world.level.ChunkPos, HandoverPackets.Frontier> installed,
-			java.util.Set<net.minecraft.world.level.ChunkPos> finalInstalled) {
+			java.util.Set<net.minecraft.world.level.ChunkPos> finalInstalled,
+			java.util.Set<net.minecraft.world.level.ChunkPos> written) {
 		private Held withInstalled(net.minecraft.world.level.ChunkPos member, HandoverPackets.Frontier frontier) {
 			var next = new java.util.LinkedHashMap<>(installed);
 			next.put(member, frontier);
-			return new Held(unit, sourceGenerations, finalState, ready, next, finalInstalled);
+			var pending = new java.util.LinkedHashSet<>(written);
+			pending.remove(member);
+			return new Held(unit, sourceGenerations, finalState, ready, next, finalInstalled, pending);
 		}
 
 		private Held withFinalInstalled(net.minecraft.world.level.ChunkPos member) {
 			var next = new java.util.LinkedHashSet<>(finalInstalled);
 			next.add(member);
-			return new Held(unit, sourceGenerations, finalState, ready, installed, next);
+			return new Held(unit, sourceGenerations, finalState, ready, installed, next, written);
 		}
 
 		private boolean everyMemberInstalled() {
@@ -91,7 +94,7 @@ public final class LocalDestination {
 		if (attempt == null || attempt.ready() || boundary == null) return false;
 		if (!boundary.chunks().keySet().equals(attempt.unit().chunks())) return false;
 		held.put(attemptId, new Held(attempt.unit(), attempt.sourceGenerations(), attempt.finalState(), true,
-			attempt.installed(), attempt.finalInstalled()));
+			attempt.installed(), attempt.finalInstalled(), attempt.written()));
 		attest.accept(new HandoverPackets.Ready(attemptId, boundary));
 		return true;
 	}
@@ -141,6 +144,46 @@ public final class LocalDestination {
 		return finalStateInstalled(attemptId);
 	}
 
+	/** The unit a held attempt carries, or null when this destination does not hold it. */
+	public TransferUnit unit(long attemptId) {
+		var attempt = held.get(attemptId);
+		return attempt == null ? null : attempt.unit();
+	}
+
+	/** The members of a held attempt that still need a state written, in unit order. */
+	public java.util.Set<net.minecraft.world.level.ChunkPos> pendingMembers(long attemptId) {
+		var attempt = held.get(attemptId);
+		if (attempt == null) return java.util.Set.of();
+		var pending = new java.util.LinkedHashSet<>(attempt.unit().chunks());
+		pending.removeAll(attempt.installed().keySet());
+		pending.removeAll(attempt.written());
+		return java.util.Set.copyOf(pending);
+	}
+
+	/** The members whose state was written and whose verification is still owed, in unit order. */
+	public java.util.Set<net.minecraft.world.level.ChunkPos> awaitingVerification(long attemptId) {
+		var attempt = held.get(attemptId);
+		return attempt == null ? java.util.Set.of() : java.util.Set.copyOf(attempt.written());
+	}
+
+	/** The attempt ids this destination holds. */
+	public java.util.Set<Long> attemptIds() {
+		return java.util.Set.copyOf(held.keySet());
+	}
+
+	/**
+	 * One member's state is written but the engine has not published its light yet, so the verification is still owed.
+	 * A member in this state is not installed and attests nothing.
+	 */
+	public void memberWritten(long attemptId, net.minecraft.world.level.ChunkPos member) {
+		var attempt = held.get(attemptId);
+		if (attempt == null || !attempt.unit().chunks().contains(member)) return;
+		var written = new java.util.LinkedHashSet<>(attempt.written());
+		written.add(member);
+		held.put(attemptId, new Held(attempt.unit(), attempt.sourceGenerations(), attempt.finalState(),
+			attempt.ready(), attempt.installed(), attempt.finalInstalled(), written));
+	}
+
 	/** Whether this destination holds the attempt at all. */
 	public boolean holding(long attemptId) {
 		return held.containsKey(attemptId);
@@ -162,7 +205,7 @@ public final class LocalDestination {
 		held.clear();
 	}
 
-	public int heldAttempts() {
+	public int held() {
 		return held.size();
 	}
 
@@ -171,7 +214,7 @@ public final class LocalDestination {
 		if (isRealServer(offer.source())) return false;
 		if (held.size() >= MAX_HELD && !held.containsKey(offer.attemptId())) return false;
 		held.put(offer.attemptId(), new Held(offer.unit(), Map.copyOf(offer.sourceGenerations()), null, false,
-			Map.of(), java.util.Set.of()));
+			Map.of(), java.util.Set.of(), java.util.Set.of()));
 		return true;
 	}
 
@@ -179,7 +222,7 @@ public final class LocalDestination {
 		var attempt = held.get(marker.attemptId());
 		if (attempt == null) return false;
 		held.put(marker.attemptId(), new Held(attempt.unit(), attempt.sourceGenerations(), marker.state(),
-			attempt.ready(), attempt.installed(), attempt.finalInstalled()));
+			attempt.ready(), attempt.installed(), attempt.finalInstalled(), attempt.written()));
 		return true;
 	}
 

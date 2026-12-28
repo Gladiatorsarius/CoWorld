@@ -2,10 +2,12 @@ package gladiatorsarius.coworld.server.handover;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -147,6 +149,27 @@ class LocalDestinationTest {
 	}
 
 	@Test
+	void aMemberWhoseLightIsStillQueuedIsNotInstalledAndAttestsNothing() {
+		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
+
+		destination.memberWritten(7, WEST);
+
+		assertEquals(Set.of(WEST), destination.awaitingVerification(7));
+		assertEquals(Set.of(EAST), destination.pendingMembers(7), "a written member needs no second write");
+		assertTrue(sent.isEmpty());
+	}
+
+	@Test
+	void theUnitOfAHeldAttemptIsReadableAndEmptyForAnUnknownOne() {
+		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
+
+		assertEquals(UNIT, destination.unit(7));
+		assertNull(destination.unit(8));
+		assertTrue(destination.pendingMembers(8).isEmpty());
+		assertTrue(destination.awaitingVerification(8).isEmpty());
+	}
+
+	@Test
 	void aMemberOutsideTheUnitIsIgnored() {
 		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
 
@@ -161,7 +184,7 @@ class LocalDestinationTest {
 
 		destination.clear();
 
-		assertEquals(0, destination.heldAttempts());
+		assertEquals(0, destination.held());
 	}
 
 	private static HandoverPackets.Offer offer(long attemptId, HandoverPackets.OwnerRef source,
