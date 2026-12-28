@@ -163,7 +163,7 @@ public final class ResidentChunkGeneralInstall {
 					entity -> entity.chunkPosition().equals(position)), partitions);
 			byte[] expectedSettled = withEntities(
 				withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), settled, limits);
-			if (!Arrays.equals(withoutLight(settled, limits), withoutLight(expectedSettled, limits))) {
+			if (!Arrays.equals(withoutDeferredLight(settled, limits), withoutDeferredLight(expectedSettled, limits))) {
 				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
 					position.x() + "," + position.z(), differingFields(settled, expectedSettled, limits),
 					subTickCountOf(expectedSettled, limits), subTickCountOf(settled, limits));
@@ -242,10 +242,16 @@ public final class ResidentChunkGeneralInstall {
 		}
 	}
 
-	/** The same canonical chunk without its light rows, for a comparison that leaves the light to a later tail. */
-	static byte[] withoutLight(byte[] canonical, CanonicalReader.Limits limits) {
+	/**
+	 * The same canonical chunk without the light it defers: the light rows and the light-correct flag. Both belong to
+	 * the later tail, because the engine publishes the light then and the flag is restored with it - so comparing them
+	 * at the install tail would refuse an install for a field the install has not set yet.
+	 */
+	static byte[] withoutDeferredLight(byte[] canonical, CanonicalReader.Limits limits) {
 		var root = CanonicalReader.decodeRoot(canonical, limits);
-		root.getCompound("extra").orElseThrow().remove("light");
+		var extra = root.getCompound("extra").orElseThrow();
+		extra.remove("light");
+		extra.remove("light_correct");
 		var writer = new CanonicalWriter().rootCompound();
 		CanonicalNbt.putAll(root, writer);
 		return writer.end().toByteArray();
