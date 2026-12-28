@@ -229,6 +229,22 @@ public final class OwnershipLedger {
 		return Collections.unmodifiableMap(ordered);
 	}
 
+	/**
+	 * The attempts this session still sources, in the order they were offered, excluding the ones already expired.
+	 * A caller uses it to answer what a live hand-back attempt of that session covers; it decides nothing about
+	 * eligibility and moves no ownership.
+	 */
+	public List<Offer> liveAttempts(SubServer source, long now) {
+		Objects.requireNonNull(source, "session");
+		if (attempts.isEmpty()) return List.of();
+		var live = new ArrayList<Offer>();
+		for (var attempt : attempts.values()) {
+			if (!source.equals(attempt.offer.source()) || expired(attempt, now)) continue;
+			live.add(attempt.offer);
+		}
+		return List.copyOf(live);
+	}
+
 	/** Read on the server thread at the current server tick, without retiring expired offers. */
 	public UnitView view(TransferUnit unit, long now) {
 		var members = new HashMap<ChunkPos, MemberView>();
