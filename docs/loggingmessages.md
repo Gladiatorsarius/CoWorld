@@ -145,7 +145,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `offer attempt={} held={}` | The real server offered this child a unit to prepare before its commit; held is false when the offer names another session or the attempt is already known or retired. |
 | `CoWorldServer` | `[subserver]` | `snapshot refused chunk={} reason={}` | A relayed snapshot was not installed and why: another session, the intake is full, not authorized at this generation, or the install's own outcome. |
 | `CoWorldServer` | `[subserver]` | `snapshot installed chunk={} tick={} version={} generation={}` | A relayed snapshot was installed into this child's chunk; tick is the child level's own completed tick the chunk continues from. |
-| `CoWorldServer` | `[subserver]` | `snapshot ready chunk={} version={}` | A snapshot installed at this tail is ready for the producing side to track. |
+| `CoWorldServer` | `[subserver]` | `cycle sent sequence={} histories={} records={}` | One completed cycle went to the link for the client to relay: its sequence, how many logical histories its frontier names and how many changed records it carries. |
+| `CoWorldServer` | `[subserver]` | `chunk tracking refused chunk={} reason={}` | An installed chunk is not produced: the level is not loaded, or the baseline the producer captured did not verify. |
 | `CoWorldServer` | `[subserver]` | `handover step ignored kind={}` | A handover message this child has no use for arrived; it changed nothing. |
 
 ## Warnings and errors (always shown)

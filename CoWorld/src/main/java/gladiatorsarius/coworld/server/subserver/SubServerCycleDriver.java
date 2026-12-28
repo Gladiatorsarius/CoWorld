@@ -2,10 +2,18 @@ package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.client.deltasync.HeartbeatEmitter;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Change;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Target;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.FixedChunkCycleFacts;
+import gladiatorsarius.coworld.common.hash.ResidentChangeRecord;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSourceDriver;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSourceOutputStaging;
 import gladiatorsarius.coworld.common.hash.ResidentOutputCycleFacts;
+import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -20,7 +28,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.UUID;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 /**
  * The child's producing side per completed tick: one restricted source per owned chunk, the facts it reports, and one
@@ -30,16 +40,19 @@ import java.util.UUID;
  * it has any and sent alone when it does not. This class drives the pieces that already exist: a tracked chunk's tail
  * goes through {@link ResidentChunkSourceOutputStaging}, is projected to facts by
  * {@link ResidentOutputCycleFacts#projectAccepted} against the frontiers this driver last emitted and the input
- * watermark the caller attests, and the tick is emitted through {@link HeartbeatEmitter}.
+ * watermark the caller attests, and the tick is emitted through {@link HeartbeatEmitter}, with each changed chunk
+ * carried as the record {@link ResidentChangeRecord#record} builds for it.
  *
- * <p>What it will not do is report a change it cannot carry. A tick in which any tracked chunk reports a change is
- * refused here rather than emitted as a heartbeat with no records, because that would claim the chunk did not change
- * when it did. The record encoder is the missing piece, and this class refuses instead of faking an inventory. A tick
- * in which every tracked chunk is checked-and-unchanged emits the liveness heartbeat the docs allow.
+ * <p>A chunk is tracked from the baseline an install anchored it to: {@link #track} seeds the frontier that baseline
+ * states and consumes the source's first capture, which is that baseline verified against the level. Every later tail
+ * therefore reports a row, so the frontiers advance by exactly one logical tick per cycle for every chunk in them.
  *
- * <p>A chunk whose tail is missing, whose projection is refused or whose staging retires stops being tracked and the
- * caller needs a fresh baseline for it. Nothing here captures a chunk on its own, installs anything, acknowledges an
- * input or decides that a chunk is caught up. Server thread only, and no production caller constructs one yet.
+ * <p>What it will not do is report a change it cannot carry. A tail in which a tracked chunk cannot produce its row -
+ * a capture that failed, a chunk whose state moved outside the supported slot, a projection the frontier refuses -
+ * stops this driver from emitting for the rest of the session rather than advertising a frontier that skips a chunk it
+ * still holds. The real server then ages the session out and reclaims, which is the documented recovery for an owner
+ * that cannot produce. Nothing here captures a chunk on its own, installs anything, acknowledges an input or decides
+ * that a chunk is caught up. Server thread only, and the child's agent drives one per level from its tick tail.
  */
 public final class SubServerCycleDriver {
 	/** The input watermark this child has applied for a chunk, which the projection must be told. */
@@ -47,62 +60,95 @@ public final class SubServerCycleDriver {
 		OptionalLong appliedFor(ChunkPos chunk);
 	}
 
-	private record Tracked(ResidentChunkSourceDriver.Attempt attempt, ChunkCatchUp.Scope scope,
-		CompletedCycles.History history, CompletedCycles.Chunk chunk) { }
+	/** One cycle this driver emitted: its sequence, the frontiers it advertised and the records it carried. */
+	public record Produced(long sequence, Map<History, Frontier> frontiers, Map<Target, Change> records) {
+		public Produced {
+			if (sequence < 1) throw new IllegalArgumentException("invalid cycle sequence");
+			frontiers = Map.copyOf(frontiers);
+			records = Map.copyOf(records);
+		}
+	}
 
-	private final ResidentChunkSourceOutputStaging staging;
-	private final SubServerChunkRandoms randoms;
+	/** The producing source this driver drives, so a test can supply outputs without a live level. */
+	interface Source {
+		Object begin(LevelChunk chunk, ChunkCatchUp.Scope scope, BlockPos selected, ChunkCatchUp.Boundary first,
+				BooleanSupplier current);
+
+		Optional<ResidentChunkSourceDriver.Output> onTail(Object attempt, long logical,
+				List<? extends Entity> entities);
+
+		void retire(Object attempt);
+	}
+
+	private record Tracked(Object attempt, ChunkCatchUp.Scope scope, History history, Chunk chunk) { }
+
+	private final Source source;
 	private final HeartbeatEmitter emitter;
 	private final AppliedInputs applied;
 	private final Map<ChunkPos, Tracked> tracked = new LinkedHashMap<>();
-	private final Map<CompletedCycles.History, CompletedCycles.Frontier> frontiers = new LinkedHashMap<>();
+	private final Map<History, Frontier> frontiers = new LinkedHashMap<>();
 
 	/** A driver producing from one child level. */
 	public static SubServerCycleDriver forLevel(ServerLevel level, CanonicalReader.Limits limits,
 			SubServerChunkRandoms randoms, HeartbeatEmitter emitter, AppliedInputs applied) {
 		Objects.requireNonNull(level, "level");
 		Objects.requireNonNull(limits, "limits");
-		return new SubServerCycleDriver(new ResidentChunkSourceOutputStaging(level, limits), randoms, emitter,
-			applied);
+		return new SubServerCycleDriver(new StagingSource(level, limits, randoms), emitter, applied);
 	}
 
-	SubServerCycleDriver(ResidentChunkSourceOutputStaging staging, SubServerChunkRandoms randoms,
-			HeartbeatEmitter emitter, AppliedInputs applied) {
-		this.staging = staging;
-		this.randoms = randoms;
+	SubServerCycleDriver(Source source, HeartbeatEmitter emitter, AppliedInputs applied) {
+		this.source = source;
 		this.emitter = emitter;
 		this.applied = Objects.requireNonNull(applied, "applied");
 	}
 
 	/**
-	 * Start producing this chunk from the boundary it was installed at. The caller supplies the scope, the selected
-	 * slot the install anchored it to, that boundary and the logical history it belongs to.
+	 * Start producing this chunk from the boundary an install anchored it to. The caller supplies the scope, the slot
+	 * the install selected, that boundary and the logical history it belongs to.
+	 *
+	 * <p>The first capture is taken here rather than on the next tail: it is the baseline verified against the level,
+	 * and a tail that had to produce it would leave every other tracked chunk without a row for that tick.
+	 *
+	 * @return whether the chunk is now tracked; a baseline the source refuses leaves it untracked
 	 */
-	public void track(LevelChunk chunk, ChunkCatchUp.Scope scope, BlockPos selected, ChunkCatchUp.Boundary first,
-			CompletedCycles.History history) {
-		Objects.requireNonNull(chunk, "chunk");
+	public boolean track(LevelChunk chunk, ChunkCatchUp.Scope scope, BlockPos selected, ChunkCatchUp.Boundary first,
+			History history, List<? extends Entity> entities) {
 		Objects.requireNonNull(scope, "scope");
 		Objects.requireNonNull(history, "history");
-		var attempt = staging.begin(chunk, scope, selected, first, randoms.partitions(), () -> true);
-		tracked.put(scope.position(), new Tracked(attempt, scope, history,
-			new CompletedCycles.Chunk(scope.dimension().toString(), scope.position().x(), scope.position().z())));
+		Objects.requireNonNull(entities, "entities");
+		retire(scope.position());
+		Object attempt = source.begin(chunk, scope, selected, first, () -> true);
+		var baseline = source.onTail(attempt, first.completedTick(), entities);
+		if (baseline.isEmpty() || !(baseline.get() instanceof ResidentChunkSourceDriver.Baseline)) {
+			source.retire(attempt);
+			return false;
+		}
+		var target = new Chunk(scope.dimension().toString(), scope.position().x(), scope.position().z());
+		tracked.put(scope.position(), new Tracked(attempt, scope, history, target));
+		frontiers.put(history, new Frontier(scope.generation(), first.completedTick(),
+			Map.of(target, new CompletedCycles.Boundary(first.version(), applied(applied, scope.position()))),
+			Set.of()));
+		return true;
 	}
 
 	/**
 	 * One completed tick over every tracked chunk.
 	 *
-	 * @return the heartbeat frame to send, or empty when nothing is tracked, when a chunk changed (no record encoder
-	 * 	yet) or when the tick produced no liveness to report
+	 * @param entities the eligible entities of one chunk, which the caller supplies per chunk
+	 * @param realTick the latest authoritative server tick, for the resend history's age
+	 * @return the cycle to send, or empty when nothing is tracked, when a chunk could not produce its row, or when the
+	 * 	envelope refused the cycle
 	 */
-	public Optional<byte[]> tail(long realTick, List<? extends Entity> entities) {
+	public Optional<Produced> tail(Function<ChunkPos, List<? extends Entity>> entities, long realTick) {
 		Objects.requireNonNull(entities, "entities");
 		if (tracked.isEmpty()) return Optional.empty();
 		var rows = new ArrayList<ResidentOutputCycleFacts.Facts>();
+		var records = new ArrayList<Change>();
 		var lost = new ArrayList<ChunkPos>();
-		boolean changed = false;
 		for (var entry : tracked.entrySet()) {
 			var track = entry.getValue();
-			var output = staging.onTail(track.attempt(), entities);
+			long logical = frontiers.get(track.history()).tick() + 1;
+			var output = source.onTail(track.attempt(), logical, entities.apply(entry.getKey()));
 			if (output.isEmpty()) {
 				lost.add(entry.getKey());
 				continue;
@@ -113,29 +159,38 @@ public final class SubServerCycleDriver {
 				lost.add(entry.getKey());
 				continue;
 			}
-			changed |= facts.get().changed();
+			if (output.get() instanceof ResidentChunkSourceDriver.Changed changed) {
+				records.add(ResidentChangeRecord.record(changed.change()));
+			}
 			rows.add(facts.get());
 		}
-		for (ChunkPos chunk : lost) {
-			var track = tracked.remove(chunk);
-			if (track != null) staging.retire(track.attempt());
+		if (!lost.isEmpty()) {
+			// A chunk that cannot produce its row cannot be advertised as having completed this tick, and a frontier
+			// that skips a chunk this child still holds would be a false progress claim. Stop emitting; the session
+			// then ages out and the real server reclaims.
+			for (ChunkPos chunk : lost) {
+				var track = tracked.remove(chunk);
+				if (track != null) source.retire(track.attempt());
+			}
+			return Optional.empty();
 		}
-		if (changed) return Optional.empty();
-		var collected = gladiatorsarius.coworld.common.hash.FixedChunkCycleFacts.collect(
-			gladiatorsarius.coworld.common.hash.FixedChunkCycleFacts.ScopeState.FIXED_ACTIVE, frontiers, rows);
+		var collected = FixedChunkCycleFacts.collect(FixedChunkCycleFacts.ScopeState.FIXED_ACTIVE, frontiers, rows);
 		if (collected.isEmpty()) return Optional.empty();
-		var emitted = emitter.emit(gladiatorsarius.coworld.common.hash.FixedChunkCycleFacts.ScopeState.FIXED_ACTIVE,
-			frontiers, rows, List.of(), 0L, realTick);
+		var emitted = emitter.emit(FixedChunkCycleFacts.ScopeState.FIXED_ACTIVE, frontiers, rows, records, 0L,
+			realTick);
 		if (emitted.isEmpty()) return Optional.empty();
 		frontiers.clear();
 		frontiers.putAll(collected.get().frontiers());
-		return Optional.of(emitted.get().encoded());
+		return Optional.of(new Produced(emitted.get().sequence(), collected.get().frontiers(), byTarget(records)));
 	}
 
 	/** Stop producing this chunk; the caller has decided it no longer owns it or it needs a fresh baseline. */
 	public void retire(ChunkPos chunk) {
 		var track = tracked.remove(Objects.requireNonNull(chunk, "chunk"));
-		if (track != null) staging.retire(track.attempt());
+		if (track != null) {
+			source.retire(track.attempt());
+			frontiers.remove(track.history());
+		}
 	}
 
 	/** How many chunks this driver is producing. */
@@ -144,7 +199,47 @@ public final class SubServerCycleDriver {
 	}
 
 	/** The frontiers this driver last emitted, which the next tick's projection is checked against. */
-	public Map<CompletedCycles.History, CompletedCycles.Frontier> frontiers() {
+	public Map<History, Frontier> frontiers() {
 		return Map.copyOf(frontiers);
+	}
+
+	private static long applied(AppliedInputs applied, ChunkPos chunk) {
+		return applied.appliedFor(chunk).orElse(0L);
+	}
+
+	private static Map<Target, Change> byTarget(List<Change> records) {
+		var byTarget = new LinkedHashMap<Target, Change>();
+		for (Change record : records) {
+			byTarget.put(record.target(), record);
+		}
+		return byTarget;
+	}
+
+	/** The production source: one restricted track per chunk, driven through the staging that owns the tail rules. */
+	private static final class StagingSource implements Source {
+		private final ResidentChunkSourceOutputStaging staging;
+		private final SubServerChunkRandoms randoms;
+
+		StagingSource(ServerLevel level, CanonicalReader.Limits limits, SubServerChunkRandoms randoms) {
+			this.staging = new ResidentChunkSourceOutputStaging(level, limits);
+			this.randoms = randoms;
+		}
+
+		@Override
+		public Object begin(LevelChunk chunk, ChunkCatchUp.Scope scope, BlockPos selected, ChunkCatchUp.Boundary first,
+				BooleanSupplier current) {
+			return staging.begin(chunk, scope, selected, first, randoms.partitions(), current);
+		}
+
+		@Override
+		public Optional<ResidentChunkSourceDriver.Output> onTail(Object attempt, long logical,
+				List<? extends Entity> entities) {
+			return staging.onTail((ResidentChunkSourceDriver.Attempt) attempt, logical, entities);
+		}
+
+		@Override
+		public void retire(Object attempt) {
+			staging.retire((ResidentChunkSourceDriver.Attempt) attempt);
+		}
 	}
 }

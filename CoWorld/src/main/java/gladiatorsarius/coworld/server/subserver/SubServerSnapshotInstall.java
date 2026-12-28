@@ -5,6 +5,7 @@ import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSnapshotInstall;
 import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.common.hash.ScheduledTickClock;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.hash.SnapshotSlotDiff;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
@@ -166,7 +167,10 @@ public final class SubServerSnapshotInstall {
 			var boundary = new ChunkCatchUp.Boundary(snapshot.completedTick(), snapshot.version());
 			var scope = new ChunkCatchUp.Scope(session.attempt(), snapshot.dimension(), position, snapshot.generation());
 			long captureTick = level.getGameTime();
-			byte[] wanted = snapshot.canonical();
+			// The snapshot states its scheduled due times on the source's logical clock; this level reads them on its
+			// own, so they move by the offset this install fixes: logical = child tick + offset.
+			long offset = Math.subtractExact(snapshot.completedTick(), captureTick);
+			byte[] wanted = ScheduledTickClock.shifted(snapshot.canonical(), -offset, limits);
 			var wantedRoot = SnapshotAdapter.decodeRoot(wanted, limits, snapshot.dimension(), position);
 			var partition = RngCapture.PartitionState.read(wantedRoot.getCompound("random")
 				.orElseThrow(() -> new IllegalArgumentException("the snapshot carries no random root")));
