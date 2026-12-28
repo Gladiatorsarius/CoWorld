@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-28)
 
 ## Corpus Check
-- 561 files · ~362,570 words
+- 561 files · ~362,611 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 6, .properties 2, .gz 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `9eeb6367`
+- Built from commit: `2881788a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1048,7 +1048,7 @@ Nodes (7): land, environment, if, needs, outputs, runs-on, receipt
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `TransferUnit` connect `net.minecraft.world.level.ChunkPos` to `objects`, `SnapshotEnvelopeBatch`, `Position`, `TopologyChangeDecisionTest`, `ConsolidationReservationCompositionTest.java`, `.rejects`, `Assignment`, `OwnershipLedger`, `Attempt`, `HandBackTrackerTest`, `ConsolidationAttemptLedgerTest`, `HandoverCoordinatorTest`, `CoWorldServer.java`, `arraylist`, `HandoverRelayTest`, `net.minecraft.network.protocol.common.custom.CustomPacketPayload`, `.fixture`, `ModStateVetoEvidenceTest`, `Snapshot adapter`, `SubServer`, `ConsolidationScopeProjectionTest`, `AdapterManifestTest`, `ClaimArbiter`, `LedgerBackedArbitrationTest`, `.install`, `ClaimRoundGameTest.java`, `ConsolidationSourcePlannerTest`, `ClaimArbiterTest`, `.view`, `SubServerOwnership`, `VanillaPistonMoveRuleTest`, `ObservedStopProjectionTest`, `LedgerBackedArbitration.java`, `list`, `net.minecraft.core.BlockPos`, `OwnedChunkLanesTest`, `map`, `SourceHandoverFenceTest`, `.vetoes`, `Classified`, `.bind`, `ChunkOwnershipTest`, `net.minecraft.network.FriendlyByteBuf`, `HandBackTrackerTest.java`, `ClaimEligibility`, `.applyNextAtPausedTickTail`, `LiveClaimFacts`, `net.minecraft.core.Direction`, `View`, `Chunk`?**
-  _High betweenness centrality (0.036) - this node is a cross-community bridge._
+  _High betweenness centrality (0.034) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `TransferUnit` (e.g. with `.comparesMembersWithoutInputOrder()` and `.copiesMembershipAtConstruction()`) actually correct?**
   _`TransferUnit` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `BOUND`, `NOT_PAIRED`, `NOT_LIVE` to the rest of the system?**
