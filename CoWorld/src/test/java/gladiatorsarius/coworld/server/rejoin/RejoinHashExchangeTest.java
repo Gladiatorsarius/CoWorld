@@ -101,23 +101,30 @@ class RejoinHashExchangeTest {
 	}
 
 	@Test
-	void aDeclarationBeyondTheHeldLimitIsRefusedWhole() {
+	void aWholeViewSquareIsHeld() {
 		exchange.join(SESSION, JOIN_TICK);
-		int accepted = 0;
-		while (accepted + RejoinPackets.MAX_CHUNKS <= RejoinHashExchange.MAX_PENDING) {
-			var entries = new ArrayList<Entry>(RejoinPackets.MAX_CHUNKS);
-			for (int index = 0; index < RejoinPackets.MAX_CHUNKS; index++) {
-				entries.add(new Entry(accepted + index, 0, digest(1)));
-			}
-			accepted += exchange.accept(SESSION, hashes(entries), JOIN_TICK);
-		}
-		var entries = new ArrayList<Entry>(RejoinPackets.MAX_CHUNKS);
-		for (int index = 0; index < RejoinPackets.MAX_CHUNKS; index++) {
-			entries.add(new Entry(accepted + index, 0, digest(1)));
-		}
 
-		assertEquals(RejoinHashExchange.MAX_PENDING, accepted);
-		assertEquals(0, exchange.accept(SESSION, hashes(entries), JOIN_TICK));
+		assertEquals(VIEW_SQUARE, fill(VIEW_SQUARE));
+		assertEquals(VIEW_SQUARE, exchange.pending(SESSION));
+	}
+
+	@Test
+	void aDeclarationBeyondTheHeldLimitKeepsWhatFits() {
+		exchange.join(SESSION, JOIN_TICK);
+		fill(VIEW_SQUARE - RejoinPackets.MAX_CHUNKS);
+
+		assertEquals(RejoinPackets.MAX_CHUNKS, exchange.accept(SESSION,
+			hashes(fresh(VIEW_SQUARE - RejoinPackets.MAX_CHUNKS, RejoinPackets.MAX_CHUNKS)), JOIN_TICK));
+		assertEquals(VIEW_SQUARE, exchange.pending(SESSION));
+	}
+
+	@Test
+	void aDeclarationForAChunkAlreadyHeldKeepsItsRoom() {
+		exchange.join(SESSION, JOIN_TICK);
+		exchange.accept(SESSION, hashes(List.of(new Entry(0, 0, digest(1)))), JOIN_TICK);
+
+		assertEquals(0, exchange.accept(SESSION, hashes(List.of(new Entry(0, 0, digest(2)))), JOIN_TICK));
+		assertEquals(1, exchange.pending(SESSION));
 	}
 
 	@Test
@@ -155,6 +162,27 @@ class RejoinHashExchangeTest {
 
 	private static ChunkHashes hashes(List<Entry> entries) {
 		return new ChunkHashes(SESSION, OVERWORLD, entries);
+	}
+
+	/** The chunks a whole view square holds at the widest supported view distance, 32 chunks. */
+	private static final int VIEW_SQUARE = (2 * 32 + 1) * (2 * 32 + 1);
+
+	/** Declares in whole messages until {@code count} chunks are held, and answers how many were kept. */
+	private int fill(int count) {
+		int accepted = 0;
+		for (int message = 0; message < 16 && accepted < count; message++) {
+			int size = Math.min(RejoinPackets.MAX_CHUNKS, count - accepted);
+			accepted += exchange.accept(SESSION, hashes(fresh(accepted, size)), JOIN_TICK);
+		}
+		return accepted;
+	}
+
+	private static List<Entry> fresh(int first, int count) {
+		var entries = new ArrayList<Entry>(count);
+		for (int index = 0; index < count; index++) {
+			entries.add(new Entry(first + index, 0, digest(1)));
+		}
+		return entries;
 	}
 
 	private static byte[] digest(int seed) {
