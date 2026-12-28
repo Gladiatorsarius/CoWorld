@@ -79,6 +79,42 @@ public final class InputPackets {
 		}
 	}
 
+	/**
+	 * The bytes one delivery carries, counted from what was decoded rather than from a size any peer declared. The
+	 * real server charges a session's transfer budget for the message it actually sends, and a decoded message no
+	 * longer knows its envelope length; the count is the encoder's own field layout, so a re-encoded delivery cannot
+	 * come out larger than this says.
+	 */
+	public static long accountedBytes(Delivery delivery) {
+		java.util.Objects.requireNonNull(delivery, "delivery");
+		var scope = delivery.scope();
+		long bytes = utf8(scope.dimension().toString()) + 4L + 4L + 16L + varLong(scope.generation());
+		bytes += varLong(delivery.sequence()) + 16L + varInt(delivery.action().length);
+		return bytes + delivery.action().length;
+	}
+
+	private static long utf8(String value) {
+		return 1L + value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+	}
+
+	private static long varInt(int value) {
+		long bytes = 1;
+		while ((value & -128) != 0) {
+			value >>>= 7;
+			bytes++;
+		}
+		return bytes;
+	}
+
+	private static long varLong(long value) {
+		long bytes = 1;
+		while ((value & -128L) != 0) {
+			value >>>= 7;
+			bytes++;
+		}
+		return bytes;
+	}
+
 	/** What the owner applied last on one target, so the real server can hold it to that floor. */
 	public record Watermark(Scope scope, long lastAppliedSequence) implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "input_watermark");
