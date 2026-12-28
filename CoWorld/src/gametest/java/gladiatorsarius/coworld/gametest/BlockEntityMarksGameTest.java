@@ -36,6 +36,8 @@ public final class BlockEntityMarksGameTest {
 
 			marks.watch(chunk);
 			ServerChunkMarks.onBlockEntityChanged(helper.getLevel(), position);
+			gladiatorsarius.coworld.client.log.CoWorldLog.info("[marks] test watching={} level={} pos={}",
+				marks.watching(chunk), helper.getLevel(), position);
 			var watched = marks.marked(chunk);
 			ServerChunkMarks.clear();
 
