@@ -33,6 +33,7 @@ import gladiatorsarius.coworld.client.subserver.SubServerTransport;
 import gladiatorsarius.coworld.client.subserver.SubServerRuntime;
 import gladiatorsarius.coworld.client.subserver.SubServerProcess;
 import gladiatorsarius.coworld.client.subserver.SubServerLauncher;
+import gladiatorsarius.coworld.client.subserver.ClientHandBacks;
 import gladiatorsarius.coworld.client.subserver.ClientSubServerLane;
 import gladiatorsarius.coworld.client.subserver.ClientSubServerHost;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
@@ -81,6 +82,15 @@ public final class ClientNetworkBridge {
 	private final SimulationDistanceSender distanceUpdates = new SimulationDistanceSender();
 	/** The child lane, built once this client first accepts a revision and the cache root is known. */
 	private volatile ClientSubServerLane subServers;
+	/**
+	 * Hands this client's child back when the connection to the real server ends. The stop is dispatched to its own
+	 * thread: the disconnect event runs on the client thread, and stopping a process there would freeze the client.
+	 */
+	private final ClientHandBacks handBacks = new ClientHandBacks(this::handBackChild, task -> {
+		var thread = new Thread(task, "coworld-subserver-hand-back");
+		thread.setDaemon(true);
+		thread.start();
+	});
 	private volatile int childHeapMb = CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB;
 	/** The verdict the last accept carried; unverified until a server sends one. */
 	private volatile CoWorldPackets.ModStateVerdict modState = CoWorldPackets.ModStateVerdict.UNVERIFIED;
@@ -134,6 +144,19 @@ public final class ClientNetworkBridge {
 		} catch (java.io.IOException | RuntimeException exception) {
 			CoWorldLog.debug("[subserver] snapshot to the child failed reason={}", exception.getMessage());
 		}
+	}
+
+	/**
+	 * Hands the child back and forgets it, so a frame that arrives after this finds no child instead of a dead link.
+	 * Runs on the hand-back thread, never on the client thread.
+	 */
+	private void handBackChild() {
+		var lane = subServers;
+		subServers = null;
+		childLink = null;
+		if (lane == null) return;
+		lane.handBack();
+		CoWorldLog.debug("[subserver] child handed back on disconnect");
 	}
 
 	/** The loopback link to this client's child, installed by the lane that launches it. */
@@ -260,6 +283,7 @@ public final class ClientNetworkBridge {
 		syncBridge.onAcceptedRevision(manifest ->
 			Minecraft.getInstance().execute(() -> startChild(manifest)));
 		ClientPlayConnectionEvents.JOIN.register((listener, sender, client) -> {
+			handBacks.onJoin();
 			String address = serverAddress(client);
 			try {
 				startHandshake(listener, sender, client, address);
@@ -320,6 +344,8 @@ public final class ClientNetworkBridge {
 		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> {
 			distanceUpdates.disconnect();
 			snapshotAssemblies.clear();
+			// Clean shutdown (docs/disconnect.md): the child stops with the connection, not with the game process.
+			handBacks.onDisconnect();
 		});
 	}
 }
