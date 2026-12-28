@@ -7,12 +7,16 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 
 /**
- * The rejoin link: a second join asks the client's own child which cached chunks it can still produce, and only the
- * chunks the child names are declared to the real server. Nothing is declared on the strength of what the client
- * remembers holding, so the question and the answer come first and the declaration follows them.
+ * The rejoin link: a join asks the client's own child which cached chunks it can still produce, and only what the child
+ * names may be declared to the real server. A child that generated its own world holds terrain the real server never
+ * had, so the declaration is refused for it and the client says why. That refusal is what a dedicated-server join can
+ * prove: it is the safety half of the link, and it has to be made again for every connection, because a rejoin starts a
+ * new child.
  *
- * <p>The same three lines appear on a first join, where the child has nothing to offer yet, so this test counts them
- * before and after the rejoin and requires a new round for the second connection.
+ * <p>The declaration half needs a child running a copy of this client's save, which a join to a dedicated server never
+ * has, so it is not reachable from this job and is not asserted here. What is asserted is that the client neither asks
+ * the child for cached chunks nor declares anything when the child's world is its own, on the first join and again on
+ * the rejoin.
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class RejoinClientGameTest implements FabricClientGameTest {
@@ -24,29 +28,27 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
 				"rejoin: the client never brought a child up, so there is no child that could hold a cached chunk");
-			// The first join's round is waited out, so the count below is this connection's own and a late declaration
-			// from the first one cannot be read as the rejoin's.
-			ClientChain.await(context, capture, List.of(ClientChain.REJOIN_DECLARED), List.of(),
+			ClientChain.await(context, capture, List.of(ClientChain.REJOIN_GENERATED_WORLD), List.of(),
 				ClientChain.CHILD_TIMEOUT_TICKS,
-				"rejoin: the first join's child never answered the cached-chunk question, so a second join has nothing to"
-					+ " be compared against");
+				"rejoin: the client neither asked its child for cached chunks nor refused to, so the rejoin link never"
+					+ " decided anything for this connection");
+			ClientChain.requireNone(capture, ClientChain.REJOIN_ASKED,
+				"rejoin: the client asked its child for cached chunks although the child runs a world this client"
+					+ " generated, so terrain the real server never had could be declared as its own");
+			int refused = capture.count(ClientChain.REJOIN_GENERATED_WORLD);
 			ClientChain.leave(context);
-			int declaredBefore = capture.count(ClientChain.REJOIN_DECLARED);
 
 			ClientChain.join(context, capture);
 			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
 				"rejoin: the second join never brought a child up, so nothing could be asked about the cached chunks");
-			ClientChain.await(context, capture, List.of(ClientChain.REJOIN_ASKED), List.of(),
+			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_GENERATED_WORLD, refused + 1,
 				ClientChain.CHILD_TIMEOUT_TICKS,
-				"rejoin: the client never asked its child which cached chunks it can still produce");
-			ClientChain.await(context, capture, List.of(ClientChain.REJOIN_ANSWERED), List.of(),
-				ClientChain.CHILD_TIMEOUT_TICKS,
-				"rejoin: the child never answered the client's question about the chunks it holds");
-			if (capture.count(ClientChain.REJOIN_DECLARED) <= declaredBefore) {
-				throw new AssertionError("rejoin: the child answered and the client declared nothing new, so the rejoin"
-					+ " did not declare what the child said it holds. CoWorld lines seen: " + capture.summary());
-			}
+				"rejoin: the second connection did not decide the cached-chunk question for its own child, so the"
+					+ " rejoin path never ran for it");
+			ClientChain.requireNone(capture, ClientChain.REJOIN_ASKED,
+				"rejoin: the client asked its child for cached chunks although the child runs a world this client"
+					+ " generated, so terrain the real server never had could be declared as its own");
 			ClientChain.leave(context);
 		}
 	}

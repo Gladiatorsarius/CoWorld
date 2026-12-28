@@ -11,9 +11,10 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
  * real server's own settings. A child that boots on its own defaults simulates a different world from the one it
  * offloads, so the settings the real server carried are asserted from the scaffold the client wrote for the child.
  *
- * <p>The failure this test exists for is the launch refusal itself: the client reports why it could not start a child,
- * and that line is what the assertion carries. Without a child there is no ownership, no handover and no hand-back, so
- * every later link is unreachable and this is the link that has to be green first.
+ * <p>The world link has two legitimate outcomes and both are waited for: a client that has an integrated save copies it
+ * into the child, and a join to a dedicated server has none, so the child generates its own world and nothing of it is
+ * ever treated as synced data. What must not happen is a launch that stops before the process starts, and that line is
+ * what this test carries when it fails.
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class ChildBootClientGameTest implements FabricClientGameTest {
@@ -26,14 +27,15 @@ public final class ChildBootClientGameTest implements FabricClientGameTest {
 		ClientChain.enableClientDebugLog();
 		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
 			ClientChain.join(context, capture);
-			ClientChain.await(context, capture, List.of(ClientChain.WORLD_BOOTSTRAP_INSTALLED),
+			ClientChain.await(context, capture,
+				List.of(ClientChain.WORLD_BOOTSTRAP_INSTALLED, ClientChain.CHILD_GENERATES_ITS_WORLD),
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
-				"child boot: the client never staged a world for its child, so the launch stopped before the process"
-					+ " started");
+				"child boot: the client never decided what world its child runs, so the launch stopped before the"
+					+ " process started");
 			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
-				"child boot: the child was staged but its loopback link never came up, so this client has no child to"
-					+ " relay a handover to");
+				"child boot: the child's world was decided but its loopback link never came up, so this client has no"
+					+ " child to relay a handover to");
 			String properties = ClientChain.stagedServerProperties();
 			if (properties == null) {
 				throw new AssertionError("child boot: the child's working directory under " + ClientChain.cacheRoot()

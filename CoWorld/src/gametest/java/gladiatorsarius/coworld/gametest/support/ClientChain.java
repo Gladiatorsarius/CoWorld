@@ -54,6 +54,11 @@ public final class ClientChain {
 	/** The server's mod-state evidence did not permit a launch at all. */
 	public static final String LAUNCH_REFUSED = "[subserver] launch refused verdict=";
 	public static final String WORLD_BOOTSTRAP_INSTALLED = "[subserver] world bootstrap installed entries=";
+	/**
+	 * A join to a dedicated server has no integrated save to copy, so the child generates its own world and nothing of
+	 * it may ever be declared as synced data. This is the decision, not a failure.
+	 */
+	public static final String CHILD_GENERATES_ITS_WORLD = "[subserver] no integrated save to stage";
 	/** The child's loopback link is up, so this client has a child it can relay to. */
 	public static final String LINK_ESTABLISHED = "[subserver] link established port=";
 	public static final String CHILD_EXITED = "[subserver] child exited";
@@ -62,6 +67,9 @@ public final class ClientChain {
 	public static final String REJOIN_ASKED = "[rejoin] asked child for cached chunks";
 	public static final String REJOIN_ANSWERED = "[rejoin] child answered cached chunks";
 	public static final String REJOIN_DECLARED = "[rejoin] declared cached chunks";
+	/** The rejoin declaration is refused, on purpose, when the child runs a world this client generated. */
+	public static final String REJOIN_GENERATED_WORLD =
+		"[rejoin] no cached chunks asked for reason=child runs a generated world";
 	/**
 	 * The child's own install of a unit, as the child logs it and the client forwards it. It is a debug line on the
 	 * child side too, so a child running at the normal log level proves nothing either way; the failure message says so.
@@ -211,6 +219,24 @@ public final class ClientChain {
 					+ "; a child running at the normal log level writes none of its own install lines, so the job's"
 					+ " server config has to set log_level=debug for this link to be observable."
 					+ " CoWorld lines seen: " + capture.summary());
+			}
+			context.waitTicks(POLL_TICKS);
+		}
+	}
+
+	/**
+	 * Waits for {@code prefix} to appear at least {@code atLeast} times, which is how a second connection is told from
+	 * the first: the same decision is made once per connection, and a count that does not grow means it was not made.
+	 */
+	public static void awaitCount(ClientGameTestContext context, Capture capture, String prefix, int atLeast,
+								  int ticks, String failure) {
+		for (int waited = 0; ; waited += POLL_TICKS) {
+			if (capture.count(prefix) >= atLeast) {
+				return;
+			}
+			if (waited >= ticks) {
+				throw new AssertionError(failure + " within " + ticks + " ticks; CoWorld lines seen: "
+					+ capture.summary());
 			}
 			context.waitTicks(POLL_TICKS);
 		}
