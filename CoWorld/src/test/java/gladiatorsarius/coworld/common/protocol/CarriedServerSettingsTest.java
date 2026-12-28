@@ -61,6 +61,45 @@ class CarriedServerSettingsTest {
 	}
 
 	@Test
+	void carriesExactlyTheMostSettingsTheWireAllows() {
+		var most = new LinkedHashMap<String, String>();
+		for (int index = 0; index < CarriedServerSettings.MAX_ENTRIES; index++) {
+			most.put("key-" + index, "1");
+		}
+
+		assertEquals(CarriedServerSettings.MAX_ENTRIES, CarriedServerSettings.of(most).size(),
+			"the bound is a refusal above the maximum, not at it");
+	}
+
+	@Test
+	void decodesExactlyTheMostSettingsTheWireAllows() {
+		var buf = Wire.buffer();
+		buf.writeInt(2).writeInt(8).writeLong(1024).writeUUID(Wire.SERVER_UUID);
+		buf.writeByte(CoWorldPackets.ModStateVerdict.COMPATIBLE.ordinal());
+		buf.writeByte(CarriedServerSettings.MAX_ENTRIES);
+		for (int index = 0; index < CarriedServerSettings.MAX_ENTRIES; index++) {
+			buf.writeUtf("key-" + index, CarriedServerSettings.MAX_KEY_CHARS);
+			buf.writeUtf("1", CarriedServerSettings.MAX_VALUE_CHARS);
+		}
+
+		assertEquals(CarriedServerSettings.MAX_ENTRIES, Accept.CODEC.decode(buf).settings().size());
+	}
+
+	@Test
+	void refusesASecretFamilyEvenWhenTheExactNameIsNotListed() {
+		for (String key : List.of("rcon.enabled", "query.enabled", "management-server-anything",
+				"resource-pack-anything", "server-resource-pack-anything")) {
+			Map<String, String> settings = Map.of(key, "1");
+			Check.rejects(() -> CarriedServerSettings.of(settings));
+		}
+	}
+
+	@Test
+	void acceptsAKeyOfExactlyTheLongestLength() {
+		Check.accepts(() -> CarriedServerSettings.of(Map.of("k".repeat(CarriedServerSettings.MAX_KEY_CHARS), "1")));
+	}
+
+	@Test
 	void refusesAnEmptyOrOversizeValue() {
 		Check.rejects(() -> CarriedServerSettings.of(Map.of(DIFFICULTY, "")));
 		Check.rejects(() -> CarriedServerSettings.of(Map.of(DIFFICULTY,

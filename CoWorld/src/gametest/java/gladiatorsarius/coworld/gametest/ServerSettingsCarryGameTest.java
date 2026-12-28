@@ -45,6 +45,7 @@ public final class ServerSettingsCarryGameTest {
 			"the watchdog limit the file states is not the one carried: " + carried);
 		helper.assertTrue(carried.size() == CarriedServerSettings.GAMEPLAY_KEYS.size(),
 			"a file with no extra keys listed carried more than the gameplay settings: " + carried);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = 40)
@@ -74,6 +75,7 @@ public final class ServerSettingsCarryGameTest {
 		}
 		helper.assertTrue(CarriedServerSettings.GAMEPLAY_KEYS.stream().allMatch(carried::containsKey),
 			"the gameplay settings stopped travelling when a denied key was listed: " + carried);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = 40)
@@ -91,6 +93,7 @@ public final class ServerSettingsCarryGameTest {
 			"a second configured extra key was not carried: " + carried);
 		helper.assertTrue(!carried.containsKey("absent-key"),
 			"a key the file does not hold was carried: " + carried);
+		helper.succeed();
 	}
 
 	/** Writes this test's own properties file beside the world, drives the carry from it, and removes it again. */

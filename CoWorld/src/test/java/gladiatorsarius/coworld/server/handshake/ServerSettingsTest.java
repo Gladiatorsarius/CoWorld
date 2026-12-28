@@ -69,6 +69,21 @@ class ServerSettingsTest {
 	}
 
 	@Test
+	void dropsAnExtraKeyWhoseValueIsEmpty() {
+		Properties file = new Properties();
+		file.setProperty("spawn-protection", "");
+		// The dedicated properties write their defaults back into the file they are built from, so the raw file the
+		// carry reads is a copy taken before that.
+		Properties raw = new Properties();
+		raw.putAll(file);
+
+		Map<String, String> carried = ServerSettings.carried(new DedicatedServerProperties(file), raw,
+			java.util.List.of("spawn-protection"));
+
+		assertFalse(carried.containsKey("spawn-protection"), "an empty value is not a setting to carry");
+	}
+
+	@Test
 	void readsTheDefaultsOfAFileThatNamesNoneOfThem() {
 		Map<String, String> carried = ServerSettings.carried(new DedicatedServerProperties(new Properties()), new Properties(), java.util.List.of());
 
