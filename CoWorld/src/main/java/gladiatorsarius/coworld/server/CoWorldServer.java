@@ -44,6 +44,7 @@ import gladiatorsarius.coworld.server.handover.HandoverPeers;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
+import gladiatorsarius.coworld.server.ownership.MovementClaims;
 import gladiatorsarius.coworld.server.playerborder.PlayerBorderCoordinator;
 import gladiatorsarius.coworld.server.rejoin.RejoinHashExchange;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
@@ -116,6 +117,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
+	/** The movement trigger: which chunks a player entered since the previous tick. */
+	private static final MovementClaims movementClaims = new MovementClaims();
 	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
 	private static PlayerBorderCoordinator playerBorders;
 	/** What each accepted session declared it already holds, and the answer its next capture gets. */
@@ -537,6 +540,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		return server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)) == null ? null : dimension;
 	}
 
+	/** Where every standing player is this tick, for the movement trigger. */
+	private static java.util.List<MovementClaims.Standing> movementStanding(MinecraftServer server) {
+		var players = server.getPlayerList().getPlayers();
+		var standing = new java.util.ArrayList<MovementClaims.Standing>(players.size());
+		for (var player : players) {
+			standing.add(MovementClaims.standing(player));
+		}
+		return standing;
+	}
+
 	/**
 	 * Ranks one claim round over everything this server captured this tick. It reserves only: no offer is sent,
 	 * no phase advances and no chunk changes hands, so a server that never adopts a won offer is unaffected by
@@ -547,7 +560,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var rounds = claimRounds;
 		var driver = borders;
 		var sessions = ownershipSessions;
-		if (rounds == null || driver == null || sessions == null || !claimRoundDue(tick, driver.queued())) {
+		if (rounds == null || driver == null || sessions == null) {
+			return;
+		}
+		// The movement trigger of handover.md: a crossing is ranked on the tick it happens, not on the next cadence
+		// tick, and the direction of travel is ranked before the chunks behind the player. Sampling is one small
+		// record per standing player; everything below stays behind the gate.
+		boolean due = claimRoundDue(tick, driver.queued());
+		var moved = movementClaims.entered(movementStanding(server));
+		if (!due && moved.isEmpty()) {
 			return;
 		}
 		var standing = new java.util.ArrayList<LiveClaimFacts.Standing>();
@@ -591,7 +612,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		int offers = 0;
 		for (var dimensionId : topology.dimensions()) {
 			var dimension = net.minecraft.resources.Identifier.parse(dimensionId);
-			var dimensionSeeds = ClaimRounds.seeds(topology, dimension);
+			var dimensionSeeds = MovementClaims.priority(
+				ClaimRounds.seeds(topology, dimension), moved.stream()
+					.filter(seed -> seed.dimension().equals(dimension)).toList());
 			if (dimensionSeeds.isEmpty()) {
 				continue;
 			}

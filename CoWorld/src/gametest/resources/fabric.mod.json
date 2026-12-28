@@ -31,7 +31,8 @@
       "gladiatorsarius.coworld.gametest.CoreModelGameTest",
       "gladiatorsarius.coworld.gametest.ChangeRecordInstallGameTest",
       "gladiatorsarius.coworld.gametest.BootstrapContractGameTest",
-      "gladiatorsarius.coworld.gametest.RejoinGameTest"
+      "gladiatorsarius.coworld.gametest.RejoinGameTest",
+      "gladiatorsarius.coworld.gametest.MovementTriggerGameTest"
     ],
     "fabric-client-gametest": [
       "gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
