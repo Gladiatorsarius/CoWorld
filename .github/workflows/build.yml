@@ -177,7 +177,12 @@ jobs:
           printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\nwhite-list=false\nenforce-whitelist=false\n' > server/server.properties
           # The chain's later links are debug lines only, and the child inherits this config through the synced
           # revision, so the child's own install lines exist only when the real server's log level is debug.
-          printf 'log_level=debug\n' > server/config/coworld-server.properties
+          # The offer timeout is the real server's budget for one uncommitted attempt, and its 100-tick (5 second)
+          # default is shorter than preparation takes here: the server sends the unit's snapshots to the client, the
+          # client relays them over a loopback link to a child that installs them at a paused tail, and the child then
+          # answers readiness. At the default the attempt aborted before that answer, so the chain never reached the
+          # stop at all. The timeout is raised for this job only; the shipped default stays 100.
+          printf 'log_level=debug\nhandover_offer_timeout_ticks=12000\n' > server/config/coworld-server.properties
           # The launch verdict is per mod file: a jar the table does not know vetoes the launch, so mods/ holds only
           # these two. The digests are printed beside the pin the shipped table carries, because a pin that no longer
           # matches its jar vetoes the launch for every client, and that is invisible from the verdict alone.
