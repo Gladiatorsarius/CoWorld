@@ -40,6 +40,9 @@ public final class SyncPackets {
 	public static final int REJECT_PROTOCOL_VIOLATION = 5;
 	public static final int REJECT_REVISION_CHANGED = 6;
 
+	/** A world manifest's identity is hashed apart from an execution revision, so the two can never collide. */
+	private static final byte[] WORLD_REVISION_SALT =
+		"coworld-world-manifest-v1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 	private static final byte[] REVISION_SALT =
 		"coworld-sync-revision-1".getBytes(StandardCharsets.UTF_8);
 
@@ -170,6 +173,118 @@ public final class SyncPackets {
 					schemaId, schemaVersion, artifact, manifest);
 			} catch (CharacterCodingException exception) {
 				throw new IllegalArgumentException("invalid sync manifest encoding", exception);
+			}
+		}
+	}
+
+	/** One file of the world save: its world root kind, its path inside that root, and its verified bytes. */
+	public record WorldManifestEntry(int rootKind, String path, long storedLength, byte[] sha256) {
+		public WorldManifestEntry {
+			if (rootKind < WorldManifest.WORLD_ROOT_WORLD || rootKind > WorldManifest.WORLD_ROOT_STATISTICS) {
+				throw new IllegalArgumentException("invalid world manifest root");
+			}
+			CoWorldPackets.validateManifestPath(path);
+			if (storedLength < 0) {
+				throw new IllegalArgumentException("invalid world manifest length");
+			}
+			if (sha256 == null || sha256.length != HASH_BYTES) {
+				throw new IllegalArgumentException("invalid world manifest hash");
+			}
+			sha256 = sha256.clone();
+		}
+
+		@Override
+		public byte[] sha256() {
+			return sha256.clone();
+		}
+	}
+
+	/**
+	 * The real server's world save as its own manifest: the world metadata, datapacks and player data a child needs
+	 * before any chunk it ticks ([syncing-order](../../../../../docs/syncing-order.md) step 4), with its own identity so
+	 * a saved player or a written level never moves the execution revision ([sync](../../../../../docs/sync.md)).
+	 *
+	 * <p>Its entries are the five world roots only - never an execution root - and its revision id is the hash of the
+	 * identity, the save generation and the entries, so a client can tell a manifest it already staged from one that
+	 * moved. Region files are not in it: chunks keep arriving as snapshots.
+	 */
+	public record WorldManifest(UUID sessionId, UUID serverUuid, UUID worldUuid, long generation, byte[] revisionId,
+								List<WorldManifestEntry> manifest) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "world_manifest");
+		public static final Type<WorldManifest> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, WorldManifest> CODEC =
+			StreamCodec.of(WorldManifest::encode, WorldManifest::decode);
+		/** The world root kinds of the syncing order; these are not execution roots. */
+		public static final int WORLD_ROOT_WORLD = 5;
+		public static final int WORLD_ROOT_STATISTICS = 9;
+
+		public WorldManifest(UUID sessionId, UUID serverUuid, UUID worldUuid, long generation,
+							 List<WorldManifestEntry> manifest) {
+			this(sessionId, serverUuid, worldUuid, generation,
+				revisionIdOf(serverUuid, worldUuid, generation, manifest), manifest);
+		}
+
+		public WorldManifest {
+			if (sessionId == null || serverUuid == null || worldUuid == null) {
+				throw new IllegalArgumentException("session and cache identities are required");
+			}
+			if (generation < 0) {
+				throw new IllegalArgumentException("invalid save generation");
+			}
+			if (revisionId == null || revisionId.length != HASH_BYTES) {
+				throw new IllegalArgumentException("invalid revision id");
+			}
+			if (manifest == null || manifest.isEmpty()) {
+				throw new IllegalArgumentException("invalid world manifest");
+			}
+			checkEntryCount(manifest.size());
+			manifest = List.copyOf(manifest);
+			requireWorldCanonicalOrder(manifest);
+			requireWorldNoAliasCollision(manifest);
+			byte[] expected = revisionIdOf(serverUuid, worldUuid, generation, manifest);
+			if (!java.util.Arrays.equals(revisionId, expected)) {
+				throw new IllegalArgumentException("world revision does not match its entries");
+			}
+		}
+
+		@Override
+		public byte[] revisionId() {
+			return revisionId.clone();
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, WorldManifest value) {
+			int start = buf.writerIndex();
+			buf.writeUUID(value.sessionId);
+			buf.writeUUID(value.serverUuid);
+			buf.writeUUID(value.worldUuid);
+			buf.writeLong(value.generation);
+			buf.writeBytes(value.revisionId);
+			writeWorldManifest(buf, value.manifest, start);
+		}
+
+		private static WorldManifest decode(FriendlyByteBuf buf) {
+			try {
+				if (buf.readableBytes() > SYNC_MANIFEST_LIMIT) {
+					throw new IllegalArgumentException("world manifest exceeds 8 MiB");
+				}
+				UUID sessionId = buf.readUUID();
+				UUID serverUuid = buf.readUUID();
+				UUID worldUuid = buf.readUUID();
+				long generation = buf.readLong();
+				byte[] revisionId = new byte[HASH_BYTES];
+				buf.readBytes(revisionId);
+				List<WorldManifestEntry> manifest = readWorldManifest(buf);
+				if (buf.isReadable()) {
+					throw new IllegalArgumentException("trailing world manifest bytes");
+				}
+				return new WorldManifest(sessionId, serverUuid, worldUuid, generation, revisionId, manifest);
+			} catch (CharacterCodingException exception) {
+				throw new IllegalArgumentException("invalid world manifest encoding", exception);
 			}
 		}
 	}
@@ -638,6 +753,33 @@ public final class SyncPackets {
 		}
 	}
 
+	/** The world manifest's own identity: this save's files at this generation, and nothing about the execution set. */
+	static byte[] revisionIdOf(UUID serverUuid, UUID worldUuid, long generation,
+							   List<WorldManifestEntry> manifest) {
+		try {
+			MessageDigest digest = MessageDigest.getInstance("SHA-256");
+			digest.update(WORLD_REVISION_SALT);
+			ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+			DataOutputStream out = new DataOutputStream(bytes);
+			writeDigestUuid(out, serverUuid);
+			writeDigestUuid(out, worldUuid);
+			out.writeLong(generation);
+			out.writeInt(manifest == null ? 0 : manifest.size());
+			for (WorldManifestEntry entry : manifest == null ? List.<WorldManifestEntry>of() : manifest) {
+				out.writeByte(entry.rootKind());
+				writeDigestString(out, entry.path());
+				out.writeLong(entry.storedLength());
+				out.write(entry.sha256());
+			}
+			digest.update(bytes.toByteArray());
+			return digest.digest();
+		} catch (IOException exception) {
+			throw new UncheckedIOException(exception);
+		} catch (NoSuchAlgorithmException exception) {
+			throw new IllegalStateException("SHA-256 is unavailable", exception);
+		}
+	}
+
 	private static void writeDigestUuid(DataOutputStream out, UUID value) throws IOException {
 		out.writeBoolean(value != null);
 		if (value != null) {
@@ -668,6 +810,58 @@ public final class SyncPackets {
 
 	public static int manifestEntryBytes(String path) {
 		return 1 + Integer.BYTES + CoWorldPackets.encodedLength(path) + Long.BYTES + HASH_BYTES;
+	}
+
+	private static void writeWorldManifest(FriendlyByteBuf buf, List<WorldManifestEntry> manifest, int start) {
+		buf.writeInt(manifest.size());
+		for (WorldManifestEntry entry : manifest) {
+			buf.writeByte(entry.rootKind());
+			byte[] path = entry.path().getBytes(StandardCharsets.UTF_8);
+			buf.writeInt(path.length);
+			buf.writeBytes(path);
+			buf.writeLong(entry.storedLength());
+			buf.writeBytes(entry.sha256());
+			if (buf.writerIndex() - start > SYNC_MANIFEST_LIMIT) {
+				throw new IllegalArgumentException("manifest exceeds the world manifest limit");
+			}
+		}
+	}
+
+	private static List<WorldManifestEntry> readWorldManifest(FriendlyByteBuf buf) throws CharacterCodingException {
+		int count = buf.readInt();
+		checkEntryCount(count);
+		List<WorldManifestEntry> manifest = new ArrayList<>(count);
+		for (int i = 0; i < count; i++) {
+			int rootKind = buf.readUnsignedByte();
+			String path = CoWorldPackets.readIntLengthUtf(buf, 4096);
+			long storedLength = buf.readLong();
+			byte[] hash = new byte[HASH_BYTES];
+			buf.readBytes(hash);
+			manifest.add(new WorldManifestEntry(rootKind, path, storedLength, hash));
+		}
+		return manifest;
+	}
+
+	private static final java.util.Comparator<WorldManifestEntry> WORLD_CANONICAL_ORDER = (left, right) -> {
+		int root = Integer.compare(left.rootKind(), right.rootKind());
+		return root != 0 ? root : CoWorldPackets.comparedBytes(left.path(), right.path());
+	};
+
+	private static void requireWorldCanonicalOrder(List<WorldManifestEntry> manifest) {
+		List<WorldManifestEntry> sorted = new ArrayList<>(manifest);
+		sorted.sort(WORLD_CANONICAL_ORDER);
+		if (!sorted.equals(manifest)) {
+			throw new IllegalArgumentException("world manifest entries are not canonical");
+		}
+	}
+
+	private static void requireWorldNoAliasCollision(List<WorldManifestEntry> manifest) {
+		java.util.HashSet<String> files = new java.util.HashSet<>();
+		for (WorldManifestEntry entry : manifest) {
+			if (!files.add(entry.rootKind() + ":" + CoWorldPackets.platformAliasKey(entry.path()))) {
+				throw new IllegalArgumentException("duplicate or platform-colliding world manifest path");
+			}
+		}
 	}
 
 	private static void writeManifest(FriendlyByteBuf buf, List<ManifestEntry> manifest, int start) {

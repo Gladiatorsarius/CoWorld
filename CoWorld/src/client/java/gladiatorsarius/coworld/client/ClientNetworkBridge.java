@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.client;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Accept;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
@@ -138,6 +139,18 @@ public final class ClientNetworkBridge {
 	 * be declared as cached.
 	 */
 	private volatile boolean worldStaged;
+	/**
+	 * The world the server offered this session, and the parts of it that arrived. The child's launch waits for it:
+	 * a launch on a world the server never gave this client would tick terrain the real server does not have.
+	 */
+	private volatile ClientWorldTransfer worldTransfer;
+	/** The revision the execution files were accepted at, held back until the world transfer resolves. */
+	private volatile gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest pendingChildLaunch;
+	/** How long a deferred launch waits for the world before it is refused. */
+	private static final int WORLD_TRANSFER_DEADLINE_TICKS = 20 * 120;
+	/** The directory under the cache root the received world parts are staged in. */
+	private static final String WORLD_TRANSFER_STORE = "world-transfer";
+	private int pendingLaunchTicks;
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
@@ -276,6 +289,18 @@ public final class ClientNetworkBridge {
 	 */
 	private void stageWorldBootstrap(SyncManifest manifest, SubServerRuntime.Plan plan) throws IOException {
 		worldStaged = false;
+		var transfer = worldTransfer;
+		if (transfer != null && transfer.status() == ClientWorldTransfer.Status.RECEIVING && transfer.complete()) {
+			// The world came from the real server, so it is installed rather than copied from this client's own save:
+			// the install verifies every entry against the manifest and writes the level directory all at once.
+			Path level = SubServerRuntime.levelDirectory(plan.workingDirectory(), manifest.worldUuid());
+			if (!transfer.installInto(level)) {
+				throw new IOException(transfer.reason() == null ? "world transfer install failed" : transfer.reason());
+			}
+			worldStaged = true;
+			CoWorldLog.debug("[subserver] world transfer installed into the child level directory");
+			return;
+		}
 		MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
 		if (server == null) {
 			// A dedicated join: the child generates its own world and nothing of it is synced world data.
@@ -304,6 +329,96 @@ public final class ClientNetworkBridge {
 	 * manifest, so the child runs exactly what this client holds; a failure here leaves the client playing
 	 * without a child rather than taking the session down.
 	 */
+	/** The staging root this client's world transfer writes into, beside the cache it already uses. */
+	private ClientWorldTransfer worldTransfer() {
+		ClientWorldTransfer transfer = worldTransfer;
+		if (transfer == null) {
+			transfer = new ClientWorldTransfer(syncBridge.cacheRoot().resolve(WORLD_TRANSFER_STORE));
+			worldTransfer = transfer;
+		}
+		return transfer;
+	}
+
+	/** Where the child for this world will run, which is what the transfer installs into. */
+	private Path worldLevelDirectory(java.util.UUID worldUuid) {
+		return SubServerRuntime.levelDirectory(syncBridge.cacheRoot(), worldUuid);
+	}
+
+	/**
+	 * The world the server offered: open a transfer for its revision and answer with what this client already holds, so
+	 * only the rest travels.
+	 */
+	private void onWorldManifest(PacketSender sender, SyncPackets.WorldManifest manifest) {
+		ClientWorldTransfer transfer = worldTransfer();
+		try {
+			transfer.onManifest(manifest);
+			int[] held = transfer.haveList(worldLevelDirectory(manifest.worldUuid()));
+			sender.sendPacket(new SyncPackets.SyncWorldHave(manifest.sessionId(), manifest.revisionId(), held));
+			CoWorldLog.debug("[sync] world manifest offered revision={} held={} of {}",
+				hex(manifest.revisionId()), held.length, manifest.manifest().size());
+		} catch (IOException | SyncFailure | RuntimeException unusable) {
+			transfer.refuse(unusable.getMessage());
+			CoWorldLog.warn("[sync] world transfer refused reason={}", unusable.getMessage());
+		}
+	}
+
+	/** One part of the offered world, written at its offset; the install waits until every entry is here. */
+	private void onWorldPart(SyncPackets.SyncWorldPart part) {
+		ClientWorldTransfer transfer = worldTransfer;
+		if (transfer == null) return;
+		try {
+			if (!transfer.onPart(part)) {
+				CoWorldLog.debug("[sync] world part ignored entry={} reason=not this revision", part.entryIndex());
+				return;
+			}
+			if (transfer.complete()) {
+				CoWorldLog.debug("[sync] world transfer complete revision={}", hex(transfer.manifest().revisionId()));
+			}
+		} catch (IOException | SyncFailure failed) {
+			transfer.refuse(failed.getMessage());
+			CoWorldLog.warn("[sync] world transfer refused reason={}", failed.getMessage());
+		}
+	}
+
+	/**
+	 * Start the child the moment its world is settled, and not before: a transfer still receiving holds it, a refused
+	 * transfer stops it, and a client that was offered no manifest launches on its own save as it always did. The
+	 * deadline is what stops a client waiting forever on a server that stopped sending.
+	 */
+	private void tickPendingLaunch() {
+		SyncManifest pending = pendingChildLaunch;
+		if (pending == null) return;
+		ClientWorldTransfer transfer = worldTransfer;
+		var status = transfer == null
+			? gladiatorsarius.coworld.common.sync.ClientTransferStatus.NONE : transfer.gateStatus();
+		boolean complete = transfer != null && transfer.complete();
+		var decision = gladiatorsarius.coworld.common.sync.WorldLaunchGate.decide(status, complete,
+			pendingLaunchTicks, WORLD_TRANSFER_DEADLINE_TICKS);
+		if (decision == gladiatorsarius.coworld.common.sync.WorldLaunchGate.Decision.WAIT) {
+			pendingLaunchTicks++;
+			return;
+		}
+		pendingChildLaunch = null;
+		int waited = pendingLaunchTicks;
+		pendingLaunchTicks = 0;
+		if (decision == gladiatorsarius.coworld.common.sync.WorldLaunchGate.Decision.REFUSE) {
+			CoWorldLog.warn("[subserver] child launch refused reason={} waited_ticks={}",
+				gladiatorsarius.coworld.common.sync.WorldLaunchGate.reason(status,
+					transfer == null ? null : transfer.reason()), waited);
+			return;
+		}
+		startChild(pending);
+	}
+
+	private static String hex(byte[] bytes) {
+		if (bytes == null) return "none";
+		StringBuilder text = new StringBuilder(8);
+		for (int i = 0; i < Math.min(4, bytes.length); i++) {
+			text.append(String.format("%02x", bytes[i]));
+		}
+		return text.toString();
+	}
+
 	private void startChild(SyncManifest manifest) {
 		try {
 			var lane = subServers;
@@ -425,8 +540,12 @@ public final class ClientNetworkBridge {
 	}
 
 	public void register() {
-		syncBridge.onAcceptedRevision(manifest ->
-			Minecraft.getInstance().execute(() -> startChild(manifest)));
+		syncBridge.onAcceptedRevision(manifest -> Minecraft.getInstance().execute(() -> {
+			// The world transfer decides when the child may start: a transfer still receiving holds the launch, one
+			// that was refused stops it, and a client that was offered no manifest launches as it always did.
+			pendingLaunchTicks = 0;
+			pendingChildLaunch = manifest;
+		}));
 		ClientPlayConnectionEvents.JOIN.register((listener, sender, client) -> {
 			handBacks.onJoin();
 			String address = serverAddress(client);
@@ -493,9 +612,16 @@ public final class ClientNetworkBridge {
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE,
 			(payload, context) -> handovers.toChild(payload));
-		ClientTickEvents.END_CLIENT_TICK.register(client -> distanceUpdates
-			.poll(client.options.simulationDistance().get())
-			.ifPresent(ClientPlayNetworking::send));
+		ClientPlayNetworking.registerGlobalReceiver(SyncPackets.WorldManifest.TYPE, (payload, context) -> {
+			PacketSender sender = context.responseSender();
+			context.client().execute(() -> onWorldManifest(sender, payload));
+		});
+		ClientPlayNetworking.registerGlobalReceiver(SyncPackets.SyncWorldPart.TYPE, (payload, context) ->
+			context.client().execute(() -> onWorldPart(payload)));
+		ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			distanceUpdates.poll(client.options.simulationDistance().get()).ifPresent(ClientPlayNetworking::send);
+			tickPendingLaunch();
+		});
 		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> {
 			distanceUpdates.disconnect();
 			snapshotAssemblies.clear();
@@ -505,6 +631,13 @@ public final class ClientNetworkBridge {
 			// connection starts another one, so nothing here may be declared again.
 			digests.clear();
 			hashQuestions.clear();
+			// A pending launch must not start on a connection that is gone, and the next session starts its own
+			// transfer: nothing of this one may be reused for it.
+			pendingChildLaunch = null;
+			pendingLaunchTicks = 0;
+			var transfer = worldTransfer;
+			if (transfer != null) transfer.clear();
+			worldTransfer = null;
 			accepted = null;
 		});
 	}
