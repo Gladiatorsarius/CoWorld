@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.redstone;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -249,20 +250,77 @@ public final class BorderTopology {
         }
         for (var boundary : sides.boundaries()) {
             store.statuses.remove(boundary);
+            clearPending(dimension, boundary);
+        }
+        var counts = pendingSeams.get(dimension);
+        if (counts != null) {
+            counts.remove(chunk);
         }
     }
 
     /** How often each boundary was queued for capture and how often it was visited, per dimension. */
     private final Map<String, Map<Boundary, int[]>> captureCounts = new HashMap<>();
+    /**
+     * The boundaries queued for capture and not visited since, per dimension. The queue itself is the capture
+     * driver's; this is the one answer the claim round needs from it, because a boundary still queued is a join the
+     * round has not seen and the unit beside it cannot be ranked yet. A boundary the driver drops without visiting -
+     * a retired chunk, a band refused for a chunk that is not resident - leaves this set in {@link #retire(Chunk)},
+     * so a seam that will never be read cannot hold its component out of the round for good.
+     */
+    private final Map<String, Set<Boundary>> pending = new HashMap<>();
+    /**
+     * How many queued seams each chunk takes part in, per dimension, so the claim round asks one integer per member
+     * instead of walking four boundaries and allocating them. It is derived state: every write below is guarded by
+     * the {@link #pending} set's own add or remove, so the two cannot disagree.
+     */
+    private final Map<String, Map<Chunk, Integer>> pendingSeams = new HashMap<>();
 
     /** Records that a boundary was queued for capture, which is the only way its band is ever read. */
     public void noteQueued(String dimension, Boundary boundary) {
         counts(dimension, boundary)[0]++;
+        if (pending.computeIfAbsent(dimension, ignored -> new HashSet<>()).add(boundary)) {
+            countPending(dimension, boundary.first(), 1);
+            countPending(dimension, boundary.second(), 1);
+        }
     }
 
     /** Records that a boundary was visited, whether or not a side was read. */
     public void noteVisited(String dimension, Boundary boundary) {
         counts(dimension, boundary)[1]++;
+        clearPending(dimension, boundary);
+    }
+
+    /** Whether any seam around these chunks is queued for capture, so their unit cannot be ranked yet. */
+    public boolean pendingSeam(String dimension, Collection<Chunk> chunks) {
+        var counts = pendingSeams.get(dimension);
+        if (counts == null) {
+            return false;
+        }
+        for (var chunk : chunks) {
+            if (counts.getOrDefault(chunk, 0) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void clearPending(String dimension, Boundary boundary) {
+        var queued = pending.get(dimension);
+        if (queued == null || !queued.remove(boundary)) {
+            return;
+        }
+        countPending(dimension, boundary.first(), -1);
+        countPending(dimension, boundary.second(), -1);
+    }
+
+    private void countPending(String dimension, Chunk chunk, int delta) {
+        var counts = pendingSeams.computeIfAbsent(dimension, ignored -> new HashMap<>());
+        int now = counts.getOrDefault(chunk, 0) + delta;
+        if (now <= 0) {
+            counts.remove(chunk);
+        } else {
+            counts.put(chunk, now);
+        }
     }
 
     /** How many times a boundary was queued for capture. Zero means nothing ever marked it dirty. */
