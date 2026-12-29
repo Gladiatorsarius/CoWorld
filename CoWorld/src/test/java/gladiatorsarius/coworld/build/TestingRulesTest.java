@@ -49,7 +49,7 @@ class TestingRulesTest {
 			"build.gradle does not configure the test task with useJUnitPlatform(), so ./gradlew test would not run the "
 				+ "JUnit 5 tests in src/test");
 
-		List<String> tests = testClasses();
+		List<Path> tests = testClasses();
 		assertTrue(!tests.isEmpty(), "src/test holds no test class, so ./gradlew test runs nothing");
 		List<String> notJUnitFive = new ArrayList<>();
 		for (Path file : tests) {
