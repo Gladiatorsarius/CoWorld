@@ -1,15 +1,28 @@
-# Build and smoke-test the mod on every pull request and push to main.
+# Build and smoke-test the mod on every ready pull request and every push to main.
 
 name: build
 on:
   pull_request:
     branches: [main]
+    # A draft pull request runs nothing. The suite starts when the pull request is marked ready
+    # for review, and every later push to a ready pull request runs it again.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main, 'release-stage/**']
   workflow_dispatch:
 
+# A new push to a pull request cancels the run it supersedes. Every other event gets a group of its
+# own, so a push to main or to a release stage branch is never cancelled by another one.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
+    # Nothing runs for a draft pull request, so a draft cannot burn runners or post a result that a
+    # merge could read as green. A ready pull request runs every job below, so no required check is
+    # ever satisfied by a skipped job once the pull request is ready for review.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -33,7 +46,9 @@ jobs:
         if: startsWith(github.ref, 'refs/heads/release-stage/')
         run: ./gradlew clientClasses
       - name: build
-        run: ./gradlew build
+        # The game tests run in their own job; build runs them too, so exclude them here instead of
+        # running the same suite twice. A game test failure reds the gametest job only.
+        run: ./gradlew build -x runGameTest
       - name: capture build artifacts
         if: ${{ !startsWith(github.ref, 'refs/heads/release-stage/') }}
         uses: actions/upload-artifact@v7
@@ -51,6 +66,7 @@ jobs:
           retention-days: 14
 
   gametest:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -81,6 +97,7 @@ jobs:
           if-no-files-found: ignore
 
   client-gametest:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -105,12 +122,33 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
+      - name: cache the headless display packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/coworld-apt
+          key: coworld-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/build.yml') }}
       - name: install headless display libraries
+        env:
+          PACKAGES: xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libgles2 mesa-vulkan-drivers libopenal1
         run: |
+          set -euo pipefail
+          missing=''
+          for package in $PACKAGES; do
+            dpkg -s "$package" > /dev/null 2>&1 || missing="$missing $package"
+          done
+          if [ -z "$missing" ]; then
+            echo 'the headless display libraries are already installed'
+            exit 0
+          fi
+          # The runner image ships a current package index and the first run leaves its .debs in the
+          # cache, so this usually needs neither an update nor a download. If it fails, the plain
+          # path below runs instead.
+          mkdir -p "$HOME/.cache/coworld-apt/partial"
+          if sudo apt-get -o Dir::Cache::archives="$HOME/.cache/coworld-apt" install -y --no-install-recommends $missing; then
+            exit 0
+          fi
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libgles2 \
-            mesa-vulkan-drivers libopenal1
+          sudo apt-get install -y --no-install-recommends $missing
       - name: prepare the dedicated server run directory
         run: |
           mkdir -p run
@@ -213,6 +251,7 @@ jobs:
           if-no-files-found: ignore
 
   server-smoke:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -274,6 +313,7 @@ jobs:
           if-no-files-found: ignore
 
   client-start:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -292,8 +332,31 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
+      - name: cache the headless display packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/coworld-apt
+          key: coworld-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/build.yml') }}
       - name: install headless display libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libgl1 libgl1-mesa-dri libopenal1
+        env:
+          PACKAGES: xvfb libgl1 libgl1-mesa-dri libopenal1
+        run: |
+          set -euo pipefail
+          missing=''
+          for package in $PACKAGES; do
+            dpkg -s "$package" > /dev/null 2>&1 || missing="$missing $package"
+          done
+          if [ -z "$missing" ]; then
+            echo 'the headless display libraries are already installed'
+            exit 0
+          fi
+          # Same cached path as the client game test job; see the comment there.
+          mkdir -p "$HOME/.cache/coworld-apt/partial"
+          if sudo apt-get -o Dir::Cache::archives="$HOME/.cache/coworld-apt" install -y --no-install-recommends $missing; then
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $missing
       - name: start dev client and check it stays alive
         run: |
           timeout --kill-after=5s 180 xvfb-run -a ./gradlew runClient > client.log 2>&1 &
@@ -340,6 +403,7 @@ jobs:
           if-no-files-found: ignore
 
   mutation:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
