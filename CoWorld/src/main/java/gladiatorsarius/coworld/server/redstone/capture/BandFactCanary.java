@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.lang.reflect.Method;
@@ -59,6 +60,7 @@ public final class BandFactCanary {
 			BlockGetter.class, BlockPos.class, Direction.class),
 		new Declaration(BlockState.class, "getCollisionShape", VoxelShape.class,
 			BlockGetter.class, BlockPos.class),
+		new Declaration(VoxelShape.class, "isEmpty", boolean.class),
 		new Declaration(BlockState.class, "hasBlockEntity", boolean.class),
 		new Declaration(LevelChunk.class, "getBlockState", BlockState.class, BlockPos.class),
 		new Declaration(LevelChunk.class, "getBlockEntities", Map.class));
@@ -129,6 +131,8 @@ public final class BandFactCanary {
 		drift = narrowing();
 		if (drift != null) return drift;
 		drift = answers();
+		if (drift != null) return drift;
+		drift = emptyShape();
 		if (drift != null) return drift;
 		return probes();
 	}
@@ -209,6 +213,22 @@ public final class BandFactCanary {
 		if (!VanillaBandFacts.signalFaces(Blocks.REDSTONE_BLOCK.defaultBlockState())
 			.equals(List.of(BandFacts.Face.values()))) {
 			return new Drift(PoweredBlock.class.getName(), "signalFaces", "powered block faces narrowed");
+		}
+		return null;
+	}
+
+	/**
+	 * The one relation the block-entity read branches on: an empty shape answers {@code isEmpty}. The read used to ask
+	 * such a shape for its bounds, which throws, so this is what the guard is allowed to assume.
+	 */
+	private static Drift emptyShape() {
+		if (!Shapes.empty().isEmpty()) return new Drift("VoxelShape", "isEmpty", "an empty shape did not answer empty");
+		var box = Shapes.box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+		if (box.isEmpty()) return new Drift("VoxelShape", "isEmpty", "a full box answered empty");
+		try {
+			box.bounds();
+		} catch (UnsupportedOperationException thrown) {
+			return new Drift("VoxelShape", "bounds", "a non-empty box refused its bounds");
 		}
 		return null;
 	}

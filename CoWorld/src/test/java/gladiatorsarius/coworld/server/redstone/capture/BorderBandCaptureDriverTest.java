@@ -17,7 +17,9 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BorderBandCaptureDriverTest {
@@ -73,6 +75,127 @@ class BorderBandCaptureDriverTest {
 
         assertTrue(counts.size() > afterRefusal, "the boundary is re-marked once the missing side is resident");
         assertEquals(Status.RESOLVED, topology.status(DIMENSION, EAST));
+    }
+
+    @Test
+    void reportsAThrowOncePerBoundarySideAndModFrame() {
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)), "the first throw reports");
+        assertFalse(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)), "the same failure stays quiet");
+        assertTrue(driver.recordsFirstThrow(tracked, B, thrownAt("one", 10)),
+            "the same failure on the other side of the boundary is its own line");
+        assertTrue(driver.recordsFirstThrow(tracked, A, new UnsupportedOperationException("other class")),
+            "another exception class is a different failure");
+    }
+
+    @Test
+    void aNewModFrameOrLineOfTheSameExceptionClassStillReports() {
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)), "the first failure reports");
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("two", 20)),
+            "the same class from another mod frame is a new failure");
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("two", 21)),
+            "the same method at another line is a new failure, since one method can throw from several places");
+    }
+
+    @Test
+    void clearingABoundarysRecordsLetsItsNextThrowReportAgain() {
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
+        assertFalse(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
+
+        driver.forgetBoundaryThrows(tracked);
+
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)),
+            "a cleared boundary reports the same failure again");
+    }
+
+    /** A throw whose stack starts inside this mod, so the frame and line in the key are the test's own. */
+    private static RuntimeException thrownAt(String method, int line) {
+        var thrown = new IllegalStateException(method + ":" + line);
+        thrown.setStackTrace(new StackTraceElement[]{
+            new StackTraceElement("gladiatorsarius.coworld.Capture", method, "Capture.java", line)});
+        return thrown;
+    }
+
+    @Test
+    void retiringAChunkClearsTheRecordsOfItsBoundaries() {
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
+        assertEquals(1, driver.distinctThrows(tracked));
+
+        driver.retire(DIMENSION, A);
+
+        assertEquals(0, driver.distinctThrows(tracked),
+            "a retired boundary must not leave throw records behind");
+    }
+
+    @Test
+    void aReadableSideDoesNotClearTheOtherSidesFailureRecord() {
+        // Side A throws on every read while side B reads fine. If a success on B cleared the whole boundary, A's
+        // record would be gone after the first visit and the count would be 0, which is the log stream the dedupe
+        // exists to prevent. This depends on the visit order: A is boundary.first(), so it throws before B's
+        // successful read in the same visit.
+        driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(), (server, request, tokens) -> {
+            if (request.chunk().equals(A)) {
+                throw new IllegalStateException("No bounds for empty shape");
+            }
+            return Optional.of(new Summary(request.dimension(), request.boundary(), request.chunk(),
+                request.revision(), request.rules(), MIN_Y, MIN_Y + HEIGHT, Map.of()));
+        });
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+
+        driver.tick(null);
+
+        // Checked after one tick, because B is captured on the first visit and skipped afterwards: a later count would
+        // be 1 under a whole-boundary clear too, and the test could not fail.
+        assertEquals(1, driver.distinctThrows(tracked),
+            "B's successful read must not clear A's record on the same visit");
+
+        for (int tick = 0; tick < 2; tick++) {
+            driver.markDirty(DIMENSION, EAST);
+            driver.tick(null);
+        }
+
+        assertEquals(1, driver.distinctThrows(tracked),
+            "and A's one failure stays one record however often the boundary is visited");
+    }
+
+    @Test
+    void aSideThatReadsAgainReportsItsNextFailure() {
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
+
+        driver.forgetSideThrows(tracked, A);
+
+        assertEquals(0, driver.distinctThrows(tracked), "the side's record is gone");
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)),
+            "after a successful read the same failure reports again");
+        assertEquals(1, driver.distinctThrows(tracked), "and it is still one record");
+    }
+
+    @Test
+    void treatsAThrowingCaptureAsARefusalInsteadOfLettingItEscapeTheTick() {
+        // The capture runs at the completed tick tail, so anything it throws reaches the server tick and stops the
+        // server. An unreadable band is a refusal, which is what the capture asks for with an empty answer.
+        driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
+            (server, request, tokens) -> {
+                throw new IllegalStateException("No bounds for empty shape");
+            });
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+
+        assertDoesNotThrow(() -> driver.tick(null), "a throwing capture must not escape the tick");
+
+        assertEquals(0, driver.queued(), "a thrown capture consumes the boundary like a refusal");
+        assertNotEquals(Status.RESOLVED, topology.status(DIMENSION, EAST),
+            "a band that could not be read leaves the boundary unresolved");
     }
 
     @Test
