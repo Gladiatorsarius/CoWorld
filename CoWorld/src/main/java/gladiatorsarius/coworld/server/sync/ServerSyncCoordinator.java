@@ -136,6 +136,12 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		private volatile boolean needsTransfer;
 		/** Written by both threads: the tick loop and every received packet refresh it. */
 		private volatile long lastProgress = System.nanoTime();
+		/**
+		 * When this session last wrote its state line. A transfer that stops between the manifest and the first file
+		 * part leaves no trace otherwise: no part is logged, and the idle check is 120 s away, so a red client test
+		 * shows a silent server for minutes. One line every few seconds names which half is stuck.
+		 */
+		private long lastHeartbeat = System.nanoTime();
 		private int manifestBytes;
 		private Future<?> manifestTask;
 		private volatile boolean producerDone;
@@ -349,6 +355,9 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			manifest.manifest());
 	}
 
+	/** How often a live session writes its own state, so a stall is visible while it happens. */
+	static final long HEARTBEAT_NANOS = 5_000_000_000L;
+
 	/** How long a session may sit without a manifest before the admission is abandoned. */
 	static final long MANIFEST_DEADLINE_NANOS = 60_000_000_000L;
 
@@ -368,6 +377,17 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			if (System.nanoTime() - session.lastProgress >= SyncAdmission.IDLE_TIMEOUT_NANOS) {
 				abort(player, session, SyncPackets.REJECT_WRITE_FAILURE);
 				return;
+			}
+			if (System.nanoTime() - session.lastHeartbeat >= HEARTBEAT_NANOS) {
+				session.lastHeartbeat = System.nanoTime();
+				// Read once: the admission is created on the manifest thread and is null until then.
+				SyncAdmission admission = session.admission;
+				CoWorldLog.info("[sync] session heartbeat player={} manifestSent={} needsTransfer={} phase={}"
+						+ " outbound={} producerDone={} reading={} idleMs={}",
+					player.getGameProfile().name(), session.manifestSent, session.needsTransfer,
+					admission == null ? "none" : admission.phase().name(), session.outbound.size(),
+					session.producerDone, session.reading.get(),
+					TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - session.lastProgress));
 			}
 			SyncManifest manifest = session.manifest;
 			if (manifest == null) {

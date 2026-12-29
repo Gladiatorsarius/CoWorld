@@ -69,6 +69,9 @@ public final class ClientSyncBridge {
 	private final Supplier<Path> caches;
 	private volatile Consumer<SyncManifest> acceptedRevision = manifest -> {
 	};
+	/** How often a transfer that is receiving parts writes how far it has got. */
+	private static final long PARTS_HEARTBEAT_NANOS = 5_000_000_000L;
+
 	private final LongSupplier clock;
 	// The monitor serializes listener retirement (which can run on Netty) and attempt installation.
 	private Object pendingListener;
@@ -78,6 +81,9 @@ public final class ClientSyncBridge {
 	private UUID acceptedSession;
 	private long generation;
 	private long lastProgress;
+	/** How many parts of the current offer have arrived, and when that count was last written. */
+	private int partsReceived;
+	private long lastPartsHeartbeat;
 	private CachePins.Pin sessionPin;
 
 	public ClientSyncBridge() {
@@ -240,6 +246,8 @@ public final class ClientSyncBridge {
 					status -> sendCurrent(current, offeredGeneration, status),
 					writes, current.clientExecutor());
 				lastProgress = clock.getAsLong();
+				partsReceived = 0;
+				lastPartsHeartbeat = clock.getAsLong();
 				attempt = created;
 				retention = new Retention();
 			}
@@ -265,6 +273,12 @@ public final class ClientSyncBridge {
 			}
 			if (current.sessionId().equals(part.sessionId()) && !current.isTerminal()) {
 				lastProgress = clock.getAsLong();
+				partsReceived++;
+				long now = clock.getAsLong();
+				if (now - lastPartsHeartbeat >= PARTS_HEARTBEAT_NANOS) {
+					lastPartsHeartbeat = now;
+					CoWorldLog.info("[sync] attempt progress session={} parts={}", current.sessionId(), partsReceived);
+				}
 			}
 		}
 		current.part(part);
