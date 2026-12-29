@@ -315,15 +315,15 @@ public final class ClientSyncBridge {
 			CoWorldLog.warn("[sync] payload dropped reason=not current id={}", payload.type().id());
 			return;
 		}
-		// The handler the payload is written through is named here, with the connection this client is on now: a
-		// payload that leaves through a handler from an earlier connection looks exactly like one never sent at all.
+		// Sent through the API's own sender instead of the handler captured at join. A client that hands off from one
+		// connection to another leaves that captured handler on the earlier connection, and a payload written through
+		// it is lost with no error on either side - which is what a second join in one client process looks like.
+		// Both identities are still named, so a send that goes out while the client has already moved on is visible.
 		Object handler = expected.sender();
-		// Null-safe: the unit tests drive this path with no client at all, so the singleton can be absent and the
-		// sender can be a plain stand-in. Naming both is what makes a dead handler visible; a null one is still named.
 		Minecraft client = Minecraft.getInstance();
 		Object live = client == null ? null : client.getConnection();
-		expected.send().accept(payload);
-		CoWorldLog.info("[sync] payload sent id={} handler={}#{} live={}#{}",
+		ClientPlayNetworking.send(payload);
+		CoWorldLog.info("[sync] payload sent id={} via=live-connection handler={}#{} live={}#{}",
 			payload.type().id(), handler == null ? "none" : handler.getClass().getSimpleName(),
 			handler == null ? 0 : System.identityHashCode(handler),
 			live == null ? "none" : live.getClass().getSimpleName(),
