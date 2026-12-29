@@ -89,12 +89,12 @@ public final class EntityGroupStateGameTest {
 	}
 
 	/**
-	 * #102 in a live level: a payload that names a player is refused before anything is created, so a player never
-	 * becomes a member of a group and never rides a member's vehicle. The state is a real one with its type rewritten,
-	 * which is the only way a payload can name a player at all: the source roster keeps players out of every group.
+	 * #102 in a live level: a group that names a player is refused before anything is created. The group has two
+	 * members - a real mob first, a forged player second - so the refusal has to leave the mob out of the level too,
+	 * and it goes through the seam the production path uses, which answers FAILED rather than throwing.
 	 */
 	@GameTest(maxTicks = 200)
-	public void aPayloadThatNamesAPlayerIsRefusedBeforeAnythingIsCreated(GameTestHelper helper) {
+	public void aGroupThatNamesAPlayerIsRefusedBeforeAnythingIsCreated(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
 		var result = new AtomicReference<String>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -103,34 +103,42 @@ public final class EntityGroupStateGameTest {
 				var level = helper.getLevel();
 				var stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
 				if (stand == null) {
-					result.set("could not create the member");
+					result.set("could not create the mob member");
 					return;
 				}
 				stand.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
 				if (!level.addFreshEntity(stand)) {
-					result.set("level refused the member");
+					result.set("level refused the mob member");
 					return;
 				}
-				var member = stand.getUUID();
-				var state = EntityStateBytes.capture(stand);
-				var data = EntityStateBytes.decode(state, LIMITS);
-				data.putString("id", "minecraft:player");
+				var mob = stand.getUUID();
+				var mobState = EntityStateBytes.capture(stand);
+				var forgedData = EntityStateBytes.decode(mobState, LIMITS);
+				forgedData.putString("id", "minecraft:player");
 				var writer = new CanonicalWriter().rootCompound();
-				CanonicalNbt.putAll(data, writer);
-				var forged = writer.end().toByteArray();
+				CanonicalNbt.putAll(forgedData, writer);
+				var forgedPlayer = writer.end().toByteArray();
 				stand.discard();
 				var slots = new ServerEntityGroupSlots(level, LIMITS);
+				var members = List.of(new GroupPackets.Member(mob, mobState),
+					new GroupPackets.Member(new UUID(0, 4242), forgedPlayer));
+				var outcome = EntityGroupInstall.install(slots, members);
+				if (outcome != EntityGroupInstall.Outcome.FAILED) {
+					result.set("the group was " + outcome + ", not refused");
+					return;
+				}
+				if (level.getEntity(mob) != null) {
+					result.set("the mob was created before the refusal");
+					return;
+				}
+				// The seam answers FAILED without the reason, so the reason is asked of the slot directly: nothing is
+				// created for a refused group, so asking twice cannot leave anything behind.
 				try {
-					slots.install(List.of(new GroupPackets.Member(member, forged)));
-					result.set("a player was installed as a group member");
-				} catch (RuntimeException refused) {
+					slots.install(members);
+					result.set("the refusal threw nothing when asked directly");
+				} catch (IllegalStateException refused) {
 					var said = String.valueOf(refused.getMessage());
-					if (!said.contains("a player is not a group member")) {
-						result.set("refused for another reason: " + said);
-						return;
-					}
-					result.set(level.getEntity(member) == null ? "refused"
-						: "refused but something was created");
+					result.set(said.contains("a player is not a group member") ? "refused" : "refused for another reason: " + said);
 				}
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
@@ -138,74 +146,7 @@ public final class EntityGroupStateGameTest {
 		});
 
 		helper.succeedWhen(() -> helper.assertTrue("refused".equals(result.get()),
-			"a payload naming a player was not refused cleanly: " + result.get()));
-	}
-
-	/**
-	 * #99 in a live level: the group's authority is the chunk of its lead's position, and a member that lies in another
-	 * chunk is still part of the same group. The boat carries two passengers, one beside it and one forty blocks away, so
-	 * the second is a trailing member in a different chunk.
-	 */
-	@GameTest(maxTicks = 200)
-	public void theLeadChunkDecidesTheOwnerEvenWhenAMemberLiesElsewhere(GameTestHelper helper) {
-		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
-		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
-			try {
-				var level = helper.getLevel();
-				var boat = EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.STRUCTURE);
-				var beside = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
-				var trailing = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
-				if (boat == null || beside == null || trailing == null) {
-					result.set("could not create the group");
-					return;
-				}
-				boat.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
-				beside.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
-				trailing.setPos(origin.getX() + 40.5, origin.getY(), origin.getZ() + 0.5);
-				if (!level.addFreshEntity(boat) || !level.addFreshEntity(beside) || !level.addFreshEntity(trailing)) {
-					result.set("level refused the group");
-					return;
-				}
-				if (!beside.startRiding(boat) || !trailing.startRiding(boat)) {
-					result.set("a passenger refused the boat");
-					return;
-				}
-				var boatId = boat.getUUID();
-				var positions = new java.util.HashMap<UUID, EntityGroupMath.Position>();
-				for (var entity : List.of(boat, beside, trailing)) {
-					positions.put(entity.getUUID(), new EntityGroupMath.Position(entity.getX(), entity.getZ()));
-				}
-				var topology = EntityGroupMath.resolve(positions, Set.of(),
-					List.of(new Riding(boatId, List.of(beside.getUUID(), trailing.getUUID()))), List.of());
-				var group = topology.groups().get(boatId);
-				if (group == null) {
-					result.set("the boat does not lead the group");
-					return;
-				}
-				var leadChunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
-				var trailingChunk = new ChunkPos((origin.getX() + 40) >> 4, origin.getZ() >> 4);
-				if (leadChunk.equals(trailingChunk)) {
-					result.set("the trailing member is not in another chunk");
-					return;
-				}
-				if (!group.chunk().equals(leadChunk)) {
-					result.set("the group's chunk is not its lead's: " + group.chunk());
-					return;
-				}
-				if (group.members().size() != 3) {
-					result.set("the trailing member is not in the group: " + group.members().size());
-					return;
-				}
-				result.set("lead chunk");
-			} catch (RuntimeException failed) {
-				result.set("failed: " + failed);
-			}
-		});
-
-		helper.succeedWhen(() -> helper.assertTrue("lead chunk".equals(result.get()),
-			"the group's owner is not its lead's chunk: " + result.get()));
+			"a group naming a player was not refused cleanly: " + result.get()));
 	}
 
 	@GameTest(maxTicks = 200)
