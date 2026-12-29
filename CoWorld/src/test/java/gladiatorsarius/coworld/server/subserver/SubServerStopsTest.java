@@ -40,6 +40,16 @@ class SubServerStopsTest {
 			: Optional.empty());
 	}
 
+	private static byte[] frame(ChunkPos chunk, long sequence, UUID cause) {
+		var action = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+		InputPackets.BlockUpdate.CODEC.encode(action, UPDATE);
+		byte[] bytes = new byte[action.readableBytes()];
+		action.readBytes(bytes);
+		action.release();
+		return InputRelay.deliveryFrame(new InputPackets.Delivery(
+			new InputPackets.Scope(WORLD, chunk.x(), chunk.z(), SESSION, GENERATION), sequence, cause, bytes));
+	}
+
 	private static byte[] frame(long sequence, UUID cause) {
 		var action = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
 		InputPackets.BlockUpdate.CODEC.encode(action, UPDATE);
@@ -102,6 +112,36 @@ class SubServerStopsTest {
 		assertTrue(pending.getValue().refusal().contains("does not encode"),
 			"and the refusal is about the bookkeeping, not about a missing boundary, got "
 				+ pending.getValue().refusal());
+	}
+
+	@Test
+	void aRefusedCaptureStillKeepsEveryLaneItFroze() {
+		var second = new ChunkPos(4, 3);
+		var secondKey = new ChunkHashComparer.ChunkKey(WORLD, second);
+		var unit = new TransferUnit(WORLD, Set.of(CHUNK, second));
+		var channel = new SubServerInputChannel((chunk, session, generation) ->
+			chunk.equals(KEY) || chunk.equals(secondKey)
+				? Optional.of(new SubServerInputLane(chunk, SESSION, GENERATION, (edited, update) -> { }))
+				: Optional.empty());
+		for (int i = 0; i <= InputSnapshotCodecs.LIMITS.pendingCount(); i++) {
+			channel.receive(frame(CHUNK, i + 1L, new UUID(0L, 700L + i)));
+		}
+		// The second member's lane holds one action, so it is a lane that a hand-back has to put back even though the
+		// refusal comes from its neighbour's window.
+		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(second, 1L, new UUID(0L, 900L))));
+		var versions = new SubServerChunkVersions();
+		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
+		assertTrue(versions.anchor(WORLD, second, 40L, 3L));
+		var stops = new SubServerStops();
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(11L, unit));
+
+		stops.capture(versions, channel, 40L);
+		var pending = stops.nextToReport(41L);
+
+		assertNotNull(pending);
+		assertNotNull(pending.getValue().refusal(), "a window past the codec bound refuses the reply");
+		assertTrue(pending.getValue().frozen().keySet().containsAll(Set.of(CHUNK, second)),
+			"while every lane the capture froze comes back with the refusal, not only the ones that fitted");
 	}
 
 	@Test

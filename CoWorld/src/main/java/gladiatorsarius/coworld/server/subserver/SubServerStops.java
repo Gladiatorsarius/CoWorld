@@ -7,10 +7,9 @@ import gladiatorsarius.coworld.server.deltasync.InputSnapshotCodecs;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.world.level.ChunkPos;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -36,15 +35,22 @@ public final class SubServerStops {
 			InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate> window) {
 	}
 
-	/** One stop in flight: the unit, the boundary each member had, and the bookkeeping its lane held. */
+	/** One member of a stopping unit, as it was frozen: what it had reached, and the lane and window it held. */
+	public record Member(long stoppedAt, SubServerChunkVersions.Boundary frontier, Frozen lane, byte[] window) {
+		public Member {
+			Objects.requireNonNull(frontier, "frontier");
+		}
+	}
+
+	/**
+	 * One stop in flight: the unit, and one entry per member that had a completed boundary when it was frozen.
+	 *
+	 * <p>A member with no boundary has no entry, which is how "this unit cannot be reported" is stored rather than a
+	 * list kept in step with the others: the report refuses when the map does not name every chunk of the unit.
+	 */
 	public static final class Pending {
 		private final TransferUnit unit;
-		private final Map<ChunkPos, Long> stoppedAt = new HashMap<>();
-		private final Map<ChunkPos, SubServerChunkVersions.Boundary> frontier = new HashMap<>();
-		private final Map<ChunkPos, byte[]> windows = new HashMap<>();
-		/** What each member's lane held at the freeze, kept so an abort or a refused reply can put the lane back. */
-		private final Map<ChunkPos, Frozen> frozen = new HashMap<>();
-		private final List<ChunkPos> unbound = new ArrayList<>();
+		private final Map<ChunkPos, Member> members = new HashMap<>();
 		private String refusal;
 		private long capturedTick = Long.MIN_VALUE;
 		/** The state id this attempt was answered with, so a retransmitted stop is not answered a second time. */
@@ -55,12 +61,42 @@ public final class SubServerStops {
 		}
 
 		public TransferUnit unit() { return unit; }
-		public Map<ChunkPos, Long> stoppedAt() { return stoppedAt; }
-		public Map<ChunkPos, SubServerChunkVersions.Boundary> frontier() { return frontier; }
-		public Map<ChunkPos, byte[]> windows() { return Map.copyOf(windows); }
+
+		/** The members that had a completed boundary at the freeze, one entry per chunk. */
+		public Map<ChunkPos, Member> members() { return Map.copyOf(members); }
+
+		/** The tick each member had reached, in the shape the reply is built from. */
+		public Map<ChunkPos, Long> stoppedAt() {
+			var ticks = new HashMap<ChunkPos, Long>();
+			members.forEach((chunk, member) -> ticks.put(chunk, member.stoppedAt()));
+			return ticks;
+		}
+
+		/** The boundary each member had reached, in the shape the reply is built from. */
+		public Map<ChunkPos, SubServerChunkVersions.Boundary> frontier() {
+			var boundaries = new HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
+			members.forEach((chunk, member) -> boundaries.put(chunk, member.frontier()));
+			return boundaries;
+		}
+
+		/** The encoded window each member's lane held, for the members whose lane had one. */
+		public Map<ChunkPos, byte[]> windows() {
+			var windows = new HashMap<ChunkPos, byte[]>();
+			members.forEach((chunk, member) -> {
+				if (member.window() != null) windows.put(chunk, member.window());
+			});
+			return windows;
+		}
 
 		/** The lane each member held when the unit was frozen, which is what an abort puts back. */
-		public Map<ChunkPos, Frozen> frozen() { return Map.copyOf(frozen); }
+		public Map<ChunkPos, Frozen> frozen() {
+			var lanes = new HashMap<ChunkPos, Frozen>();
+			members.forEach((chunk, member) -> {
+				if (member.lane() != null) lanes.put(chunk, member.lane());
+			});
+			return lanes;
+		}
+
 		public String refusal() { return refusal; }
 
 		/** Whether this attempt has been frozen, which is what {@link #capturedTick()} dates. */
@@ -133,31 +169,34 @@ public final class SubServerStops {
 				+ SubServerStopReply.STATE_OVERHEAD_BYTES);
 		long encoded = 0L;
 		for (var chunk : pending.unit.chunks()) {
-			versions.boundary(pending.unit.dimension(), chunk).ifPresentOrElse(member -> {
-				pending.stoppedAt.put(chunk, member.completedTick());
-				pending.frontier.put(chunk, member);
-			}, () -> pending.unbound.add(chunk));
-			var key = new ChunkHashComparer.ChunkKey(pending.unit.dimension(), chunk);
-			var taken = inputs.takeSnapshotAndForget(key);
+			var boundary = versions.boundary(pending.unit.dimension(), chunk);
+			var taken = inputs.takeSnapshotAndForget(new ChunkHashComparer.ChunkKey(pending.unit.dimension(), chunk));
+			byte[] window = null;
+			Frozen lane = null;
 			if (taken.isPresent()) {
-				var window = taken.get();
-				pending.frozen.put(chunk, new Frozen(window.ownerSession(), window.generation(), window.window()));
-				if (pending.refusal != null) continue;
-				try {
-					byte[] bytes = InputSnapshotCodecs.BLOCK_UPDATES.encode(window.window());
-					encoded += bytes.length;
-					if (encoded > budget) {
-						pending.refusal = "bookkeeping does not fit the frame: " + encoded + " bytes";
-						continue;
+				var held = taken.get();
+				// The lane is kept whether or not this member's window can be encoded: a refused reply hands the unit
+				// back, and every lane it froze has to come back with it, not only the ones that fitted the frame.
+				lane = new Frozen(held.ownerSession(), held.generation(), held.window());
+				if (pending.refusal == null) {
+					try {
+						byte[] bytes = InputSnapshotCodecs.BLOCK_UPDATES.encode(held.window());
+						encoded += bytes.length;
+						if (encoded > budget) {
+							pending.refusal = "bookkeeping does not fit the frame: " + encoded + " bytes";
+						} else {
+							window = bytes;
+						}
+					} catch (java.io.IOException | RuntimeException notEncodable) {
+						pending.refusal = "bookkeeping for " + chunk + " does not encode: " + notEncodable.getMessage();
 					}
-					pending.windows.put(chunk, bytes);
-				} catch (java.io.IOException | RuntimeException notEncodable) {
-					pending.refusal = "bookkeeping for " + chunk + " does not encode: " + notEncodable.getMessage();
 				}
 			}
-		}
-		if (!pending.unbound.isEmpty()) {
-			pending.refusal = "no completed boundary for " + pending.unbound;
+			if (boundary.isEmpty()) {
+				// No entry is the record of "this member cannot be reported"; the report refuses on the missing entry.
+				continue;
+			}
+			pending.members.put(chunk, new Member(boundary.get().completedTick(), boundary.get(), lane, window));
 		}
 	}
 
