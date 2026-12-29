@@ -96,7 +96,7 @@ class ClientSubServerHostTest {
 		AtomicBoolean retentionClosed = new AtomicBoolean();
 		ClientSubServerHost host = host(child, false);
 
-		assertThrows(IllegalStateException.class, () -> host.start(plan(retentionClosed)));
+		assertThrows(IllegalStateException.class, () -> host.start(plan(() -> retentionClosed.set(true))));
 
 		assertFalse(host.running(), "a child that cannot be told its session is never left running");
 		assertTrue(host.stage().isEmpty());
