@@ -463,7 +463,7 @@ class EntityTransferCoordinatorTest {
 		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
 
 		long expired = 41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS;
-		assertEquals(0, coordinator.tick(OVERWORLD, expired, horseAndRider(), committed, states(true)));
+		coordinator.expire(expired);
 		assertTrue(coordinator.mayTick(LEAD));
 		assertEquals(0, coordinator.tick(OVERWORLD, expired + 1, horseAndRider(), committed, states(true)));
 		assertEquals(1, delivery.sent.size());
@@ -640,11 +640,27 @@ class EntityTransferCoordinatorTest {
 		// One tick before the window closes the hold is still the transfer's, so the boundary is not shifted early.
 		assertEquals(0, coordinator.tick(OVERWORLD,
 			41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS - 1, horseAndRider(), committed, states(true)));
+		coordinator.expire(41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS - 1);
 		assertFalse(coordinator.mayTick(LEAD));
 
-		assertEquals(0, coordinator.tick(OVERWORLD, 41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS,
-			horseAndRider(), committed, states(true)));
+		coordinator.expire(41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS);
 		assertTrue(coordinator.mayTick(LEAD));
+	}
+
+	@Test
+	void aHoldExpiresWithNoLevelReconcileAtAll() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+		assertFalse(coordinator.mayTick(LEAD));
+
+		// The level is gone, or its reconcile throws, so nothing reconciles it again: the hold still ends on its own.
+		coordinator.expire(40 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS);
+		assertFalse(coordinator.mayTick(LEAD), "the window has not closed yet");
+		coordinator.expire(41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS);
+		assertTrue(coordinator.mayTick(LEAD), "a hold nobody answers must not outlive its window");
 	}
 
 	@Test
