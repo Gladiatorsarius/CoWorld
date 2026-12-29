@@ -277,9 +277,7 @@ public final class ResidentChunkGeneralInstall {
 	 */
 	public static List<String> differingFieldsAsInstalled(ServerLevel level, byte[] after, byte[] wanted,
 			CanonicalReader.Limits limits) {
-		Objects.requireNonNull(level, "level");
-		var expected = withEntities(withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), after,
-			limits);
+		var expected = expectedAsInstalled(level, after, wanted, limits);
 		return differingFields(after, expected, limits);
 	}
 
@@ -292,10 +290,15 @@ public final class ResidentChunkGeneralInstall {
 	 */
 	public static List<String> differingFieldsAsInstalledAtInstallTail(ServerLevel level, byte[] after, byte[] wanted,
 			CanonicalReader.Limits limits) {
-		Objects.requireNonNull(level, "level");
-		var expected = withEntities(withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), after,
-			limits);
+		var expected = expectedAsInstalled(level, after, wanted, limits);
 		return differingFields(withoutDeferredLight(after, limits), withoutDeferredLight(expected, limits), limits);
+	}
+
+	/** The snapshot's bytes as the install leaves them: the level's sub-tick counter, and the capture's entity rows. */
+	private static byte[] expectedAsInstalled(ServerLevel level, byte[] after, byte[] wanted,
+			CanonicalReader.Limits limits) {
+		Objects.requireNonNull(level, "level");
+		return withEntities(withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), after, limits);
 	}
 
 	/** The snapshot's bytes with the level's sub-tick counter set to what the destination now holds. */
