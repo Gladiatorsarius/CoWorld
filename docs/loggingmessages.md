@@ -183,7 +183,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `child still running after a forced kill` | Even a forced kill did not end the child. |
 | `CoWorldClient` | `[subserver]` | `dropped {} child lines` | The bounded pump lost lines rather than stalling a chatty child. |
 | `CoWorldClient` | `[subserver]` | `output closed: {}` | One child output stream ended; the pump stops reading it. |
-| `CoWorldClient` | `[subserver]` | `revision pin not released: {}` | Releasing the revision retention pin failed during shutdown. |
+| `CoWorldClient` | `[subserver]` | `revision pin not released: {}` | Releasing the revision retention pin failed: during shutdown, or where the host closes a lifecycle because it refuses a launch. |
 | `CoWorldClient` | `[subserver]` | `launch timed out after {} ms` | The child never announced its link port within the start timeout. |
 | `CoWorldClient` | `[subserver]` | `failed reason={}` | The sub-server failed; the client keeps running and the real server reclaims. |
 | `CoWorldClient` | `[subserver]` | `inbound frame bytes={}` | One frame arrived on the client's link to the child. |
