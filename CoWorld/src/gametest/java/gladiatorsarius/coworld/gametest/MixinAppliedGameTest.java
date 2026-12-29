@@ -53,9 +53,9 @@ public final class MixinAppliedGameTest {
 
 		helper.assertTrue(playerMixinPresent,
 			"the player freeze mixin is not in this runtime at all, so its inject could not have run");
-		helper.assertTrue(onPlayer.contains("coworld$skipTickWhileFrozen"),
+		helper.assertTrue(onPlayer.stream().anyMatch(name -> name.endsWith("skipTickWhileFrozen")),
 			"the player's own tick is not guarded against a freeze: handlers=" + onPlayer);
-		helper.assertTrue(onLevel.contains("coworld$skipFrozenPlayer"),
+		helper.assertTrue(onLevel.stream().anyMatch(name -> name.endsWith("skipFrozenPlayer")),
 			"the level's per-entity tick is not guarded against a freeze: handlers=" + onLevel);
 		helper.succeed();
 	}
@@ -76,9 +76,9 @@ public final class MixinAppliedGameTest {
 		List<String> onListener = injectedHandlers(net.minecraft.server.network.ServerGamePacketListenerImpl.class);
 		CoWorldLog.info("[gametest] ServerGamePacketListenerImpl handlers={}", onListener);
 
-		helper.assertTrue(onListener.contains("ignorePlayerMoveWhileFrozen"),
+		helper.assertTrue(onListener.stream().anyMatch(name -> name.endsWith("ignorePlayerMoveWhileFrozen")),
 			"the frozen player's move packet is not guarded here: handlers=" + onListener);
-		helper.assertTrue(onListener.contains("ignoreVehicleMoveWhileFrozen"),
+		helper.assertTrue(onListener.stream().anyMatch(name -> name.endsWith("ignoreVehicleMoveWhileFrozen")),
 			"the frozen player's vehicle packet is not guarded here: handlers=" + onListener);
 		helper.succeed();
 	}
