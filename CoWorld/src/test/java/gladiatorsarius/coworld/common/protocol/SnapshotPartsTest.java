@@ -85,11 +85,27 @@ class SnapshotPartsTest {
 	}
 
 	@Test
-	void aPartFromAnotherSnapshotIsRefused() {
+	void aNewerSnapshotReplacesTheAssemblyItSuperseded() {
 		var assembler = assembler(new long[]{0L});
 		assembler.accept(SnapshotParts.split(snapshot(70_000), SNAPSHOT_ID, 32 * 1024).get(0));
+		// The sender keeps one snapshot per session and a newer one replaces the one it has not finished, so the
+		// receiver has to start again rather than refuse every part of the replacement.
+		var replacement = SnapshotParts.split(snapshot(70_000), SNAPSHOT_ID + 1, 32 * 1024);
 
-		var refused = assembler.accept(SnapshotParts.split(snapshot(70_000), SNAPSHOT_ID + 1, 32 * 1024).get(1));
+		assertEquals(SnapshotParts.Outcome.PART, assembler.accept(replacement.get(0)).outcome());
+		assertEquals(SnapshotParts.Outcome.PART, assembler.accept(replacement.get(1)).outcome());
+		var done = assembler.accept(replacement.get(2));
+
+		assertEquals(SnapshotParts.Outcome.COMPLETE, done.outcome());
+		assertArrayEquals(snapshot(70_000).canonical(), done.snapshot().canonical());
+	}
+
+	@Test
+	void aStalePartOfASupersededSnapshotIsRefused() {
+		var assembler = assembler(new long[]{0L});
+		assembler.accept(SnapshotParts.split(snapshot(70_000), SNAPSHOT_ID + 1, 32 * 1024).get(0));
+
+		var refused = assembler.accept(SnapshotParts.split(snapshot(70_000), SNAPSHOT_ID, 32 * 1024).get(1));
 
 		assertEquals(SnapshotParts.Outcome.REFUSED, refused.outcome());
 		assertEquals("another snapshot's part", refused.reason());

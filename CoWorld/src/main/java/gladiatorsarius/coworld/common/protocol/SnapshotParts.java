@@ -142,6 +142,16 @@ public final class SnapshotParts {
 				assemblies.remove(part.sessionId());
 				existing = null;
 			}
+			if (existing != null && part.snapshotId() != existing.snapshotId()) {
+				// The sender keeps one snapshot per session and a newer one supersedes the one it has not finished
+				// (SessionSnapshotParts.enqueue): the parts that follow a replacement belong to a snapshot this
+				// receiver never saw the start of. Holding the old assembly would refuse every one of them and nothing
+				// would assemble again, so a newer id replaces the assembly and starts its own. An older id is a stale
+				// part of a set that was already superseded, which stays refused.
+				if (part.snapshotId() < existing.snapshotId()) return Result.refused("another snapshot's part");
+				assemblies.remove(part.sessionId());
+				existing = null;
+			}
 			if (existing == null) {
 				// Every accept sweeps, so an abandoned assembly cannot occupy a slot until its own session returns.
 				assemblies.values().removeIf(assembly -> now - assembly.lastPartNanos > idleTimeoutNanos);
@@ -201,6 +211,11 @@ public final class SnapshotParts {
 			this.version = first.version();
 			this.generation = first.generation();
 			this.lastPartNanos = now;
+		}
+
+		/** The snapshot this assembly belongs to, which a part naming a newer one replaces. */
+		private long snapshotId() {
+			return snapshotId;
 		}
 
 		private Result accept(SnapshotPackets.SnapshotPart part, long now) {
