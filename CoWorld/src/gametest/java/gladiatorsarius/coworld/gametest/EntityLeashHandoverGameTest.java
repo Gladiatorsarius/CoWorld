@@ -115,6 +115,9 @@ public final class EntityLeashHandoverGameTest {
 							return true;
 						}
 
+						gladiatorsarius.coworld.server.entity.LeashTickTrace.watch(cowUuid);
+						gladiatorsarius.coworld.server.entity.LeashTickTrace.watch(boatUuid);
+
 						// The group is the authority: the originals leave before the payload's members arrive.
 						var slots = new ServerEntityGroupSlots(level, LIMITS);
 						slots.remove(cowUuid);
