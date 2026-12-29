@@ -63,6 +63,21 @@ public final class EntityTransferCoordinator {
 		Ownership ownership(ChunkPos position);
 	}
 
+	/**
+	 * Told which members one install released, so the source can drop the copies it was holding: the destination is the
+	 * authority from that answer on, and a source that keeps its own copy keeps two.
+	 */
+	@FunctionalInterface
+	public interface Release {
+		/**
+		 * The destination installed this group, so these members are no longer the source's to keep.
+		 *
+		 * @return the members that actually left the source, which is what the authority may move for: a member the
+		 *     level did not hold, or one kept because its group carries a player passenger, is still the source's
+		 */
+		Set<UUID> released(Identifier dimension, Set<UUID> members);
+	}
+
 	/** Where one group's payload goes: the destination owner's connection. */
 	public interface Delivery {
 		/** Hand one group to the owner that must install it. False when that owner has no live connection. */
@@ -136,6 +151,8 @@ public final class EntityTransferCoordinator {
 	private final EntityGroupInstalls installs;
 	private final EntityGroupTransfers transfers;
 	private final Delivery delivery;
+	/** What to do with the members an install released, which is to drop the source's copies of them. */
+	private final Release release;
 	/**
 	 * The owner each member was last settled with, per dimension. Kept per member rather than per lead: a member that
 	 * joins another group keeps its own owner, which is what makes that member's crossing visible.
@@ -148,10 +165,19 @@ public final class EntityTransferCoordinator {
 	/** The attempt id of the payloads this server has sent, which the destination echoes back. */
 	private long attempts;
 
+	/**
+	 * A coordinator whose caller has no level to drop members from, such as a test that only reads the bookkeeping:
+	 * every member is reported as gone, so the answer settles them all.
+	 */
 	public EntityTransferCoordinator(EntityGroupInstalls installs, Delivery delivery) {
+		this(installs, delivery, (dimension, members) -> members);
+	}
+
+	public EntityTransferCoordinator(EntityGroupInstalls installs, Delivery delivery, Release release) {
 		this.installs = Objects.requireNonNull(installs, "installs");
 		this.transfers = new EntityGroupTransfers(installs);
 		this.delivery = Objects.requireNonNull(delivery, "delivery");
+		this.release = Objects.requireNonNull(release, "release");
 	}
 
 	/**
@@ -248,6 +274,15 @@ public final class EntityTransferCoordinator {
 				for (UUID member : candidate.group().members()) owners.put(member, candidate.destination().owner());
 				refusals.remove(lead);
 				CoWorldLog.debug("[entity] group kept dimension={} lead={} reason=real server", dimension, lead);
+				continue;
+			}
+			// A group carrying a player passenger cannot travel yet: the install writes a member's own state and the
+			// links between members, so the player would be left behind with nothing to ride. Sending it would also
+			// mean the source could not drop its copy afterwards, which is two owners of one entity. So it is not sent
+			// at all until the passenger work lands, and the group stays where it is.
+			if (carriesPlayerPassenger(candidate.group(), topology.riding(), roster.players())) {
+				CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason=player passenger", dimension,
+					lead);
 				continue;
 			}
 			// A group larger than the protocol describes can never travel, and building its payload would throw out of
@@ -394,15 +429,38 @@ public final class EntityTransferCoordinator {
 		var held = transfers.pending(key).orElse(null);
 		if (held == null || !held.answers(attemptId, generation, tick, destination)) return false;
 		transfers.release(key, generation, tick);
+		// The destination holds the group now, so the source's copies of its members are not authoritative and go.
+		var removed = release.released(dimension, held.members());
 		var owners = authority.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var seen = lastSeen.computeIfAbsent(dimension, unused -> new HashMap<>());
 		for (UUID member : held.members()) {
+			// Only a member that actually left moves: one still in the level is still the source's, and settling it on
+			// the destination would make the next boundary plan it again as a crossing it has already made.
+			if (!removed.contains(member)) continue;
 			owners.put(member, destination);
 			seen.put(member, tick);
+		}
+		if (!removed.containsAll(held.members())) {
+			// A member was not in the level when the answer arrived, so it stays the source's and keeps its authority:
+			// the next boundary reads the group again and plans whatever of it is still there. Nothing is backed off
+			// here - a member that comes back with its chunk is a group that crosses again, which is correct.
+			CoWorldLog.debug("[entity] group partly kept dimension={} lead={} removed={} members={}", dimension, lead,
+				removed.size(), held.members().size());
 		}
 		var failures = refused.get(dimension);
 		if (failures != null) failures.remove(lead);
 		return true;
+	}
+
+	/** Whether any member of this group carries a player as a passenger. */
+	private static boolean carriesPlayerPassenger(Group group, List<Riding> riding, Set<UUID> players) {
+		for (var link : riding) {
+			if (!group.members().contains(link.vehicle())) continue;
+			for (UUID passenger : link.passengers()) {
+				if (players.contains(passenger)) return true;
+			}
+		}
+		return false;
 	}
 
 	/**

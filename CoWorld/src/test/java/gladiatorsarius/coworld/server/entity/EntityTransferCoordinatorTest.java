@@ -112,6 +112,17 @@ class EntityTransferCoordinatorTest {
 		return member -> holdsEveryMember ? Optional.of(new byte[] {1}) : Optional.empty();
 	}
 
+	/** A release that records what it was asked to drop, and can refuse to drop some of it. */
+	private static final class Released {
+		final List<Set<UUID>> asked = new ArrayList<>();
+		Set<UUID> keepOnly = null;
+
+		Set<UUID> released(Identifier dimension, Set<UUID> members) {
+			asked.add(members);
+			return keepOnly == null ? members : keepOnly;
+		}
+	}
+
 	private static Roster horseAndRider() {
 		return new Roster().at(LEAD, 1, 1).at(RIDER, 2, 2).riding(LEAD, RIDER);
 	}
@@ -127,6 +138,92 @@ class EntityTransferCoordinatorTest {
 		assertEquals(0, begun);
 		assertTrue(delivery.sent.isEmpty());
 		assertTrue(coordinator.mayTick(LEAD));
+	}
+
+	@Test
+	void aGroupCarryingAPlayerPassengerIsNotSent() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var released = new Released();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery, released::released);
+		var player = new UUID(0L, 0x44);
+		var roster = new Roster().at(LEAD, 1, 1).riding(LEAD, player);
+		roster.players.add(player);
+
+		coordinator.tick(OVERWORLD, 40, roster, committed, states(true));
+		assertEquals(0, coordinator.tick(OVERWORLD, 41, roster, committed.owns(new ChunkPos(0, 0), OFFLOADED),
+			states(true)), "a group carrying a player passenger cannot travel yet, so it is not sent");
+
+		assertTrue(delivery.sent.isEmpty(), "nothing was captured or sent");
+		assertTrue(coordinator.mayTick(LEAD), "the member was never held");
+	}
+
+	@Test
+	void aMemberTheSourceStillHoldsKeepsItsAuthorityAndIsPlannedAgain() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var released = new Released();
+		// The rider was not in the level when the answer arrived, so the source could not drop it.
+		released.keepOnly = Set.of(LEAD);
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery, released::released);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var payload = delivery.sent.getFirst();
+
+		assertTrue(coordinator.installed(payload.attemptId(), payload.dimension(), payload.lead(),
+			payload.generation(), payload.completedTick(), OFFLOADED.owner()));
+
+		assertEquals(Set.of(LEAD, RIDER), released.asked.getFirst());
+		// The member the source still holds keeps the authority it had, so its group is planned again at the next
+		// boundary instead of being settled on a destination that does not hold it.
+		assertEquals(1, coordinator.tick(OVERWORLD, 42, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)),
+			"a member the source still holds is planned again");
+	}
+
+	@Test
+	void anInstallReleasesTheSourceCopiesOfEveryMember() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var released = new HashMap<Identifier, Set<UUID>>();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery,
+			(dimension, members) -> {
+				released.put(dimension, members);
+				return members;
+			});
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var payload = delivery.sent.getFirst();
+		assertTrue(released.isEmpty(), "nothing leaves the source before the destination answers");
+
+		assertTrue(coordinator.installed(payload.attemptId(), payload.dimension(), payload.lead(),
+			payload.generation(), payload.completedTick(), OFFLOADED.owner()));
+
+		assertEquals(Set.of(LEAD, RIDER), released.get(OVERWORLD),
+			"the destination holds the group, so the source's copies of its members go");
+	}
+
+	@Test
+	void aRefusalKeepsTheSourceCopies() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var released = new ArrayList<Set<UUID>>();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery,
+			(dimension, members) -> {
+				released.add(members);
+				return members;
+			});
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var payload = delivery.sent.getFirst();
+
+		assertTrue(coordinator.failed(payload.attemptId(), payload.dimension(), payload.lead(),
+			payload.generation(), payload.completedTick(), 42, OFFLOADED.owner()));
+
+		assertTrue(released.isEmpty(), "a refused group is still the source's, so its members stay");
 	}
 
 	@Test
@@ -462,26 +559,30 @@ class EntityTransferCoordinatorTest {
 	void anInstallThatNamesAnotherAttemptChangesNothing() {
 		var delivery = new Delivery();
 		var committed = new Committed();
-		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		var released = new Released();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery, released::released);
 		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
 		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
 		long attempt = delivery.sent.getFirst().attemptId();
 
 		assertFalse(coordinator.installed(attempt, OVERWORLD, LEAD, 7, 40, new SubServer(SESSION)));
 		assertFalse(coordinator.mayTick(LEAD));
+		assertTrue(released.asked.isEmpty(), "an answer that names no held attempt drops nothing");
 	}
 
 	@Test
 	void anInstallNamingAnotherAttemptIdChangesNothing() {
 		var delivery = new Delivery();
 		var committed = new Committed();
-		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		var released = new Released();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery, released::released);
 		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
 		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
 		long attempt = delivery.sent.getFirst().attemptId();
 
 		assertFalse(coordinator.installed(attempt + 1, OVERWORLD, LEAD, 7, 41, new SubServer(SESSION)));
 		assertFalse(coordinator.mayTick(LEAD));
+		assertTrue(released.asked.isEmpty(), "a duplicate answer drops nothing");
 	}
 
 	@Test

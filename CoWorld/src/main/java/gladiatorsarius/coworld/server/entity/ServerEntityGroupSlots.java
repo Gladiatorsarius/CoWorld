@@ -4,14 +4,18 @@ import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.EntityRestoreCore;
 import gladiatorsarius.coworld.common.hash.EntityStateBytes;
 import gladiatorsarius.coworld.common.protocol.GroupPackets.Member;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Map;
@@ -134,6 +138,41 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 		var entity = level.getEntity(member);
 		if (entity == null || entity.isRemoved()) return Optional.empty();
 		return Optional.of(EntityStateBytes.capture(entity));
+	}
+
+	/**
+	 * Remove these members from one level and answer which ones actually left.
+	 *
+	 * <p>A member the level does not hold at this moment is not removed and is not reported: a caller that moves
+	 * authority on an install answer has to know which members it no longer holds, or one that was out of the level
+	 * when the answer arrived becomes a duplicate that ticks where it stands forever.
+	 *
+	 * <p>A group carrying a player passenger keeps its source copy. The install does not carry that passenger yet, so
+	 * removing the vehicle here would leave the player behind with nothing to ride; the group stays whole where it is
+	 * until the passenger work lands.
+	 */
+	public static Set<UUID> discard(ServerLevel level, Collection<UUID> members) {
+		Objects.requireNonNull(level, "level");
+		Objects.requireNonNull(members, "members");
+		var found = new ArrayList<Entity>(members.size());
+		for (var member : members) {
+			var entity = level.getEntity(member);
+			if (entity == null) continue;
+			for (var passenger : entity.getPassengers()) {
+				if (passenger instanceof Player) {
+					CoWorldLog.debug("[entity] source copy kept member={} reason=player passenger", member);
+					return Set.of();
+				}
+			}
+			found.add(entity);
+		}
+		var removed = new HashSet<UUID>(found.size());
+		for (var entity : found) {
+			for (var passenger : List.copyOf(entity.getPassengers())) passenger.stopRiding();
+			entity.discard();
+			removed.add(entity.getUUID());
+		}
+		return Set.copyOf(removed);
 	}
 
 	@Override

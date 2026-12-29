@@ -89,6 +89,7 @@ import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
 import gladiatorsarius.coworld.server.entity.EntityTransferCoordinator;
+import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupDelivery;
 import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
 import gladiatorsarius.coworld.server.entity.ServerEntityStates;
@@ -101,6 +102,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
@@ -339,7 +341,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				: new EntityTransferCoordinator(new EntityGroupInstalls(),
 					new ServerEntityGroupDelivery(
 						playerId -> server.getPlayerList().getPlayer(playerId), ownershipSessions,
-						ServerPlayNetworking::send));
+						ServerPlayNetworking::send),
+					(dimension, members) -> dropSourceCopies(server, dimension, members));
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
 				cycleRelays = new ResultBroadcaster();
@@ -720,6 +723,22 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		crossings.tick(ids,
 			PlayerBorderCrossingFeed.crossingsOf(view),
 			PlayerBorderMoves.unitsOf(spine.ledger()), freezes);
+	}
+
+	/**
+	 * The destination installed a group, so the source's copies of its members are no longer authoritative and leave the
+	 * level. This is the other half of the no-duplicate rule: the hold stopped them ticking, and this takes them away
+	 * once the answer says the destination has them.
+	 *
+	 * @return the members that actually left, which is what the authority may move for
+	 */
+	private static Set<UUID> dropSourceCopies(MinecraftServer server, Identifier dimension, Set<UUID> members) {
+		var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
+		if (level == null) return Set.of();
+		var removed = ServerEntityGroupSlots.discard(level, members);
+		CoWorldLog.debug("[entity] source copies dropped dimension={} removed={} requested={}", dimension,
+			removed.size(), members.size());
+		return removed;
 	}
 
 	/**
