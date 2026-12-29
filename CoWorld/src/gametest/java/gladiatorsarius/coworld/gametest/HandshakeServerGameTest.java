@@ -110,7 +110,7 @@ public final class HandshakeServerGameTest {
 	}
 
 	private static Hello hello(boolean offloading, long diskAllowance, int simulationDistance) {
-		return new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.V1, offloading, diskAllowance,
+		return new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.ANNOUNCED, offloading, diskAllowance,
 			simulationDistance, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION, null);
 	}
 
@@ -161,13 +161,17 @@ public final class HandshakeServerGameTest {
 		Object first = negotiation.handler().receiveHello(hello);
 		Object second = answer(negotiation, first);
 		Object third = answer(negotiation, second);
-		return (Accept) answer(negotiation, third);
+		Object fourth = answer(negotiation, third);
+		if (!(fourth instanceof Accept accept)) {
+			throw new IllegalStateException("expected an Accept, got " + fourth);
+		}
+		return accept;
 	}
 
 	@GameTest
 	public void aHelloForAnotherSchemaDeclinesWithIncompatibleVersions(GameTestHelper helper) {
 		Negotiation negotiation = negotiation(helper);
-		Hello hello = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.V1, true, ALLOWANCE,
+		Hello hello = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.ANNOUNCED, true, ALLOWANCE,
 			SIMULATION_DISTANCE, "coworld-v2", ProtocolVersion.V1_SCHEMA_VERSION, null);
 
 		Object result = negotiation.handler().receiveHello(hello);
@@ -181,7 +185,7 @@ public final class HandshakeServerGameTest {
 	@GameTest
 	public void aHelloForAnotherSchemaVersionDeclinesWithIncompatibleVersions(GameTestHelper helper) {
 		Negotiation negotiation = negotiation(helper);
-		Hello hello = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.V1, true, ALLOWANCE,
+		Hello hello = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.ANNOUNCED, true, ALLOWANCE,
 			SIMULATION_DISTANCE, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION + 1, null);
 
 		Object result = negotiation.handler().receiveHello(hello);
@@ -194,7 +198,7 @@ public final class HandshakeServerGameTest {
 	@GameTest
 	public void aHelloFromAnotherReleaseDeclinesWithIncompatibleVersions(GameTestHelper helper) {
 		Negotiation negotiation = negotiation(helper);
-		Hello hello = new Hello("0.0.1-other", ProtocolVersion.V1, true, ALLOWANCE, SIMULATION_DISTANCE,
+		Hello hello = new Hello("0.0.1-other", ProtocolVersion.ANNOUNCED, true, ALLOWANCE, SIMULATION_DISTANCE,
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION, null);
 
 		Object result = negotiation.handler().receiveHello(hello);

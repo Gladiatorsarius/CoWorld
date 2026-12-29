@@ -130,8 +130,9 @@ it.
   `coworld:decline`. The class also defines field validation boundaries shared
   by both endpoints.
 * `CoWorld/src/main/java/gladiatorsarius/coworld/common/protocol/ProtocolVersion.java`
-  identifies the exact wire format. A live connection is accepted only when
-  the supported CoWorld and protocol versions match the server's policy.
+  holds the accepted range, the exact version a session needs (`ANNOUNCED`, V1
+  today) and the top of the range (`CURRENT`). A live connection is accepted only
+  when the CoWorld release matches and the announced version is in the range.
 * `CoWorld/src/main/java/gladiatorsarius/coworld/server/handshake/HandshakeHandler.java`
   owns the per-connection state machine, Hello deadline, version and field
   checks, and Accept/Decline construction. It drains probe results on the
@@ -320,7 +321,7 @@ fallback: V1 negotiation alone does not claim offloading readiness.
 
 ### Accept and Decline behavior
 
-Accept contains the agreed protocol, the candidate radius
+Accept contains the protocol version the server writes, the candidate radius
 `min(client simulation distance, max_ownership_radius)`, the configured sync
 speed limit, and a newly generated session ID. On this branch it carries those
 values only: the client logs the result and no sync, ticking, ownership
@@ -624,8 +625,9 @@ Common CoWorldPackets <----> Server HandshakeHandler
 * **Rationale**: Keep Fabric client-only networking calls out of `src/main`
   code; the shared payload registration lives in `CoWorldCommon`.
 * **Implemented content**: Registers Accept and Decline receivers, sends Hello,
-  and logs the terminal result without the session UUID. No common client
-  handshake state or sync/rejoin orchestrator is driven by those results.
+  and logs the terminal result without the session UUID. It refuses an Accept whose
+  protocol version is not the one it announced, and logs that refusal. No common
+  client handshake state or sync/rejoin orchestrator is driven by those results.
 
 #### 12. `CoWorld/src/main/java/gladiatorsarius/coworld/common/CoWorldCommon.java` (Modify)
 

@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.common.protocol;
 
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -9,6 +11,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProtocolVersionTest {
+	@Test
+	void announcedIsTheNumberEveryDeployedPeerSees() {
+		assertEquals(1, ProtocolVersion.ANNOUNCED, "a session needs both sides on this number, so it is pinned");
+	}
+
 	@Test
 	void currentIsV3() {
 		assertEquals(3, ProtocolVersion.CURRENT, "the wire number is part of the contract, not just the constant");
@@ -25,14 +32,18 @@ class ProtocolVersionTest {
 	}
 
 	@Test
-	void acceptsEveryVersionInTheRangeAndNothingOutsideIt() {
-		for (int version = ProtocolVersion.V1; version <= ProtocolVersion.CURRENT; version++) {
-			assertTrue(ProtocolVersion.isSupported(version), "the range must be contiguous at " + version);
+	void acceptsExactlyTheDeclaredVersions() {
+		// Declared, not derived: a loop over the range would pass against a range implementation whatever the numbers
+		// are, which is exactly what this test is supposed to catch.
+		assertEquals(List.of(1, 2, 3), List.of(ProtocolVersion.V1, ProtocolVersion.V2, ProtocolVersion.V3),
+			"the accepted versions are 1, 2 and 3");
+		for (int version : new int[]{ProtocolVersion.V1, ProtocolVersion.V2, ProtocolVersion.V3}) {
+			assertTrue(ProtocolVersion.isSupported(version));
 		}
-		assertFalse(ProtocolVersion.isSupported(ProtocolVersion.V1 - 1));
-		assertFalse(ProtocolVersion.isSupported(ProtocolVersion.CURRENT + 1));
-		assertTrue(ProtocolVersion.ANNOUNCED >= ProtocolVersion.V1
-			&& ProtocolVersion.ANNOUNCED <= ProtocolVersion.CURRENT, "the announced version is inside the range");
+		assertFalse(ProtocolVersion.isSupported(0));
+		assertFalse(ProtocolVersion.isSupported(4));
+		assertTrue(List.of(ProtocolVersion.V1, ProtocolVersion.V2, ProtocolVersion.V3)
+			.contains(ProtocolVersion.ANNOUNCED), "the announced version is one of them");
 	}
 
 	@ParameterizedTest

@@ -6,8 +6,13 @@ import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 
 public final class HelloSender {
-	/** The protocol version this build announces in its Hello. The Accept has to carry this one back. */
-	public static final int ANNOUNCED = ProtocolVersion.ANNOUNCED;
+	/**
+	 * Whether an Accept answers the Hello this build sent. The accepted range is wider than one version, so the answer
+	 * can name a version this client never announced; a session needs both sides on the announced one.
+	 */
+	public static boolean answersOurHello(int acceptedVersion) {
+		return acceptedVersion == ProtocolVersion.ANNOUNCED;
+	}
 
 	private final String releaseVersion;
 	private final String schemaId;
@@ -24,7 +29,7 @@ public final class HelloSender {
 	}
 
 	public Hello build(ClientSettings settings, CacheDeclaration cache) {
-		return new Hello(releaseVersion, ANNOUNCED, settings.offloading(),
+		return new Hello(releaseVersion, ProtocolVersion.ANNOUNCED, settings.offloading(),
 			settings.diskAllowance(), settings.simulationDistance(), schemaId, schemaVersion, cache);
 	}
 }
