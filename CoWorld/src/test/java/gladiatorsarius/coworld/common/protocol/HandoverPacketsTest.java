@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class HandoverPacketsTest {
 	private static final Identifier OVERWORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
@@ -87,6 +88,27 @@ class HandoverPacketsTest {
 		assertEquals(new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, Map.of(CHUNK, one)),
 			new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, Map.of(CHUNK, other)),
 			"two states carrying the same bookkeeping are the same state");
+	}
+
+	@Test
+	void payloadsWithDifferentBytesAreNotTheSameValue() {
+		var one = new HandoverPackets.InputBookkeeping(new byte[] {1, 2});
+		var other = new HandoverPackets.InputBookkeeping(new byte[] {1, 3});
+
+		assertNotEquals(one, other, "different bytes are different bookkeeping");
+		assertNotEquals(one, new HandoverPackets.InputBookkeeping(new byte[] {1, 2, 0}),
+			"a longer payload is not the shorter one either");
+		assertNotEquals(new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, Map.of(CHUNK, one)),
+			new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, Map.of(CHUNK, other)),
+			"so two states carrying different bookkeeping are different states");
+	}
+
+	@Test
+	void aPayloadHashesItsBytes() {
+		byte[] bytes = {4, 5, 6};
+
+		assertEquals(java.util.Arrays.hashCode(bytes), new HandoverPackets.InputBookkeeping(bytes).hashCode(),
+			"the hash is the bytes' own hash, not a constant");
 	}
 
 	@Test
