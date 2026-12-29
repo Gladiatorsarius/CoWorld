@@ -70,6 +70,7 @@ import gladiatorsarius.coworld.server.ownership.LiveClaimFacts;
 import gladiatorsarius.coworld.server.ownership.ClaimEligibility;
 import gladiatorsarius.coworld.server.ownership.ClaimRounds;
 import gladiatorsarius.coworld.server.ownership.ConsolidationDriver;
+import gladiatorsarius.coworld.server.ownership.ConsolidationCoordinator;
 import gladiatorsarius.coworld.server.ownership.ConsolidationPreparation;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
@@ -177,6 +178,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 	private static ConsolidationDriver consolidation;
 	private static ConsolidationPreparation consolidationPreparation;
+	private static ConsolidationCoordinator consolidationCoordinator;
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
 	/** Hand-back requests raised off the server thread by the ping monitor and the TPS guard, drained by the tick. */
@@ -367,6 +369,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// The preparation half of a hold: a source's observation becomes the ledger's receipt for that exact hold,
 			// which is what beginConsolidation needs before any source can be asked to stop.
 			consolidationPreparation = consolidation == null ? null : new ConsolidationPreparation(ownership.ledger());
+			consolidationCoordinator = consolidation == null || cycleLanes == null ? null
+				: new ConsolidationCoordinator(ownership.ledger(), consolidation, session -> {
+					var lanes = cycleLanes;
+					return lanes == null ? java.util.Optional.empty() : lanes.cycles(session.sessionId());
+				});
 			if (consolidation != null) {
 				// A hold asks its sources for the observation they prepared, through the client that hosts each one.
 				consolidation.peers((source, payload) -> {
@@ -534,6 +541,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			borders = null;
 			consolidation = null;
 			consolidationPreparation = null;
+			consolidationCoordinator = null;
 			ownership = null;
 			ownershipSessions = null;
 			handovers = null;
@@ -709,6 +717,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			var consolidations = consolidation;
 			if (consolidations != null) consolidations.tick(server.getTickCount());
+			var consolidationGroups = consolidationCoordinator;
+			if (consolidationGroups != null) consolidationGroups.tick(server.getTickCount());
 			if (driver != null) driver.tick(server);
 			var lanes = cycleLanes;
 			if (lanes != null) closeTimedOutSessions(lanes.tick(server.getTickCount()));

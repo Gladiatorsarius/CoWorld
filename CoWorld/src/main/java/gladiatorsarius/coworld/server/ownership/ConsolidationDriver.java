@@ -88,6 +88,11 @@ public final class ConsolidationDriver {
         }
     }
 
+    /** Every live hold, in the order they were placed. Read-only: the driver still owns expiry. */
+    public java.util.List<ConsolidationHold> holds() {
+        return java.util.Collections.unmodifiableList(holds);
+    }
+
     /** Route a hold's preparation request to a source session; without peers nothing is asked. */
     public void peers(Peers peers) {
         this.peers = Objects.requireNonNull(peers);

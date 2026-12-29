@@ -146,6 +146,13 @@ public final class ServerCycleLanes {
 	 * receipt compares a source's observation against this, so it is the destination's own answer and never the
 	 * message's.
 	 */
+	/** The completed-cycle lane one session is admitted against, or empty when it owns nothing. */
+	public Optional<CompletedCycles> cycles(UUID session) {
+		var lane = lanes.get(session);
+		if (lane == null) return Optional.empty();
+		return Optional.of(lane.cycles());
+	}
+
 	public Optional<CompletedCycles.InstalledScope> installedScope(UUID session) {
 		var lane = lanes.get(session);
 		return lane == null ? Optional.empty() : lane.installedScope();

@@ -60,6 +60,11 @@ public final class SessionCycles {
 		this.handovers = Objects.requireNonNull(handovers, "handovers");
 	}
 
+	/** The admission book behind this lane. */
+	public CompletedCycles cycles() {
+		return cycles;
+	}
+
 	/** The installed scope this lane can attest, or empty while it has none to attest. */
 	public java.util.Optional<CompletedCycles.InstalledScope> installedScope() {
 		return cycles.installedScope(session.sessionId());
