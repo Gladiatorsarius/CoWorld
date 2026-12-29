@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.entity;
 
 import gladiatorsarius.coworld.common.protocol.GroupPackets.Member;
+import net.minecraft.nbt.CompoundTag;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstall.Outcome;
 import org.junit.jupiter.api.Test;
 
@@ -31,7 +32,12 @@ class EntityGroupInstallTest {
 		private boolean failCreate;
 
 		@Override
-		public void install(List<Member> members) {
+		public List<CompoundTag> admit(List<Member> members) {
+			return members.stream().map(member -> new CompoundTag()).toList();
+		}
+
+		@Override
+		public void install(List<Member> members, List<CompoundTag> admitted) {
 			if (failCreate) throw new IllegalStateException("create refused");
 			var created = new ArrayList<UUID>();
 			for (Member member : members) {
@@ -44,6 +50,11 @@ class EntityGroupInstallTest {
 		@Override
 		public boolean holds(UUID member) {
 			return resident(member).isPresent();
+		}
+
+		@Override
+		public boolean holdsPlayer(UUID member) {
+			return false;
 		}
 
 		@Override

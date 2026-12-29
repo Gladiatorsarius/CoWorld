@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import net.minecraft.nbt.CompoundTag;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -333,18 +334,97 @@ class SubServerAgentTest {
 		assertEquals(Set.of(), SubServerAgent.presentMembers(slots, group(7, 3, 41).members()).keySet());
 	}
 
+	/** The first byte of a member state that stands for a payload naming a player. */
+	private static final byte FORGED_PLAYER = 0x7D;
+
+	@Test
+	void aGroupThatWouldRemoveAPlayerIsRefusedBeforeAnyMemberIsRemoved() {
+		// The destination holds a player under one member's identity. A player cannot be recreated from group bytes, so
+		// the refusal has to come before the first removal: otherwise the player is gone and nothing puts it back.
+		var player = new UUID(0L, 0x22);
+		var slots = new InstallingSlots(Set.of(player));
+		SubServerAgent.installAt(slots, List.of(new GroupPackets.Member(LEAD, new byte[] {1})));
+		slots.removed.clear();
+
+		var outcome = SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(LEAD, new byte[] {1}), new GroupPackets.Member(player, new byte[] {2})));
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED, outcome);
+		assertTrue(slots.removed.isEmpty(), "nothing was taken out for a group that cannot be installed");
+		assertTrue(slots.holds(LEAD), "the destination still holds what it held");
+	}
+
+	@Test
+	void aGroupNamingAPlayerIsRefusedEvenWhenTheDestinationHoldsEveryMember() {
+		// The case the game test found: every member is here, and the payload for one of them names a player. The
+		// all-present answer must not win over the payload rule, and the members here must be left where they are.
+		var slots = new InstallingSlots();
+		var other = new UUID(0L, 0x22);
+		assertEquals(EntityGroupInstall.Outcome.INSTALLED, SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(LEAD, new byte[] {1}), new GroupPackets.Member(other, new byte[] {2}))));
+		slots.removed.clear();
+
+		var outcome = SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(LEAD, new byte[] {1}), new GroupPackets.Member(other, new byte[] {FORGED_PLAYER})));
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED, outcome);
+		assertTrue(slots.removed.isEmpty(), "nothing was taken out");
+		assertTrue(slots.holds(LEAD) && slots.holds(other), "both members are still here");
+	}
+
+	@Test
+	void aGroupThatWouldRemoveAPlayerIsRefusedEvenWhenThePayloadClaimsAnotherType() {
+		// The forged payload says nothing about a player: the question is what the destination holds under that
+		// identity, so a payload claiming an armour stand cannot take the player out.
+		var player = new UUID(0L, 0x22);
+		var slots = new InstallingSlots(Set.of(player));
+		var outcome = SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(LEAD, new byte[] {1}), new GroupPackets.Member(player, new byte[] {9})));
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED, outcome);
+		assertTrue(slots.removed.isEmpty());
+		assertTrue(slots.holdsPlayer(player), "the player is still there");
+	}
+
 	/** Slots that keep what they install, so two installs into one chunk can be observed side by side. */
 	private static final class InstallingSlots implements EntityGroupInstall.Slots {
 		private final Set<UUID> held = new HashSet<>();
+		private final Set<UUID> players;
+		private final List<UUID> removed = new ArrayList<>();
+
+		private InstallingSlots() {
+			this(Set.of());
+		}
+
+		private InstallingSlots(Set<UUID> players) {
+			this.players = Set.copyOf(players);
+		}
 
 		@Override
-		public void install(List<GroupPackets.Member> members) {
+		public List<CompoundTag> admit(List<GroupPackets.Member> members) {
+			var admitted = new ArrayList<CompoundTag>();
+			for (GroupPackets.Member member : members) {
+				if (member.data().length > 0 && member.data()[0] == FORGED_PLAYER) {
+					throw new IllegalStateException("a player is not a group member: " + member.uuid());
+				}
+				admitted.add(new CompoundTag());
+			}
+			return admitted;
+		}
+
+		@Override
+		public void install(List<GroupPackets.Member> members, List<CompoundTag> admitted) {
 			for (GroupPackets.Member member : members) held.add(member.uuid());
 		}
 
 		@Override
 		public boolean holds(UUID member) {
-			return held.contains(member);
+			return held.contains(member) && !players.contains(member);
+		}
+
+		@Override
+		public boolean holdsPlayer(UUID member) {
+			return players.contains(member);
 		}
 
 		@Override
@@ -354,6 +434,7 @@ class SubServerAgentTest {
 
 		@Override
 		public void remove(UUID member) {
+			removed.add(member);
 			held.remove(member);
 		}
 
@@ -376,13 +457,23 @@ class SubServerAgentTest {
 		}
 
 		@Override
-		public void install(List<GroupPackets.Member> members) {
+		public List<CompoundTag> admit(List<GroupPackets.Member> members) {
+			return members.stream().map(member -> new CompoundTag()).toList();
+		}
+
+		@Override
+		public void install(List<GroupPackets.Member> members, List<CompoundTag> admitted) {
 			throw new IllegalStateException("nothing is installed here");
 		}
 
 		@Override
 		public boolean holds(UUID member) {
 			return held.contains(member);
+		}
+
+		@Override
+		public boolean holdsPlayer(UUID member) {
+			return false;
 		}
 
 		@Override
