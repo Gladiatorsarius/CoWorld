@@ -46,6 +46,22 @@ public final class ExtraCapture {
 	}
 
 	public static void capture(LevelChunk chunk, CanonicalWriter writer) {
+		capture(chunk, writer, true);
+	}
+
+	/**
+	 * The same {@code extra} compound with the published light left empty, for a reader that does not compare light.
+	 *
+	 * <p>The light read takes the engine's publication gate, and the engine's worker holds that gate while it publishes
+	 * any column of the level, so a capture taken then is refused. A comparison that leaves the light to a later tail
+	 * - the install's own comparison at the tail that wrote the chunk - has nothing to learn from that read and must
+	 * not be refused for it: a publication in progress would otherwise decline a read that never looks at the light.
+	 */
+	public static void captureWithoutPublishedLight(LevelChunk chunk, CanonicalWriter writer) {
+		capture(chunk, writer, false);
+	}
+
+	private static void capture(LevelChunk chunk, CanonicalWriter writer, boolean publishedLight) {
 		ensureVerified();
 		requireNoUpgradeData(chunk.getUpgradeData().isEmpty());
 		requireNoBlendingData(chunk.getBlendingData() != null);
@@ -54,7 +70,13 @@ public final class ExtraCapture {
 			chunk.isLightCorrect(), (long) subTickCount.get(chunk.getLevel()));
 		BlockEventCapture.capture(chunk.getLevel(), chunk.getPos(), writer);
 		captureBiomes(chunk, writer);
-		ResidentChunkLightBoundary.capturePublishedLayers(chunk.getLevel().getLightEngine(), chunk.getPos(), writer);
+		if (publishedLight) {
+			ResidentChunkLightBoundary.capturePublishedLayers(chunk.getLevel().getLightEngine(), chunk.getPos(), writer);
+		} else {
+			// The envelope keeps its shape: the light list is present and empty, and the comparison that asked for it
+			// to be left out strips the key before it compares.
+			writer.beginList("light").end();
+		}
 		captureHeightmaps(chunk, writer);
 		writer.end();
 	}

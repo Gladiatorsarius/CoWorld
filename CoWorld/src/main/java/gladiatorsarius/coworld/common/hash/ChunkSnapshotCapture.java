@@ -34,6 +34,23 @@ public final class ChunkSnapshotCapture {
 	 */
 	public static byte[] captureAtTickTail(ServerLevel level, LevelChunk chunk, long completedTick,
 			List<? extends Entity> entities, RngCapture.Partitions partitions) {
+		return captureAtTickTail(level, chunk, completedTick, entities, partitions, true);
+	}
+
+	/**
+	 * The same root with the published light left empty, for a comparison that leaves the light to a later tail.
+	 *
+	 * <p>The light read takes the engine's publication gate, and the engine's worker holds it while it publishes any
+	 * column of the level; a capture taken then is refused. A caller that never compares the light - the install's own
+	 * comparison at the tail that wrote the chunk - must not be refused for a publication it does not read.
+	 */
+	public static byte[] captureAtTickTailWithoutPublishedLight(ServerLevel level, LevelChunk chunk,
+			long completedTick, List<? extends Entity> entities, RngCapture.Partitions partitions) {
+		return captureAtTickTail(level, chunk, completedTick, entities, partitions, false);
+	}
+
+	private static byte[] captureAtTickTail(ServerLevel level, LevelChunk chunk, long completedTick,
+			List<? extends Entity> entities, RngCapture.Partitions partitions, boolean publishedLight) {
 		if (!level.getServer().isSameThread() || level.isHandlingTick()
 			|| completedTick < 0 || level.getGameTime() != completedTick) {
 			throw new IllegalStateException("not the supplied completed level tick");
@@ -54,7 +71,11 @@ public final class ChunkSnapshotCapture {
 			EntityCapture.capture(entities, writer);
 			ScheduledTickCapture.captureBlockTicks(chunk, completedTick, writer);
 			ScheduledTickCapture.captureFluidTicks(chunk, completedTick, writer);
-			ExtraCapture.capture(chunk, writer);
+			if (publishedLight) {
+				ExtraCapture.capture(chunk, writer);
+			} else {
+				ExtraCapture.captureWithoutPublishedLight(chunk, writer);
+			}
 		});
 	}
 

@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
@@ -107,6 +108,85 @@ public final class SnapshotGeneralInstallGameTest {
 			var level = helper.getLevel();
 			helper.assertTrue(capture(level, chunk).length > 0, "the chunk is still capturable after the install");
 		});
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void aLightPublicationInProgressDoesNotRefuseTheInstall(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
+		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
+		var snapshotBytes = new AtomicReference<byte[]>();
+		var heldOutcome = new AtomicReference<SubServerSnapshotInstall.Outcome>();
+		var problem = new AtomicReference<String>();
+		// The engine's worker holds the publication gate while it publishes any column of the level, and every light
+		// read takes it. A loaded server reaches that state on its own; this test holds it deliberately, at the tail
+		// the install runs at, which is the tail where the install compares everything except the light. A comparison
+		// that does not read the light must not be refused for a publication, and a refused install is not a wait: the
+		// caller drops the chunk. So the install has to reach its pending verdict with the gate held.
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null || problem.get() != null) return;
+			var level = helper.getLevel();
+			if (!resident(level, chunk)) {
+				problem.set("the chunk is not resident at the tail: " + chunk);
+				return;
+			}
+			if (snapshotBytes.get() == null) {
+				snapshotBytes.set(capture(level, chunk, entitiesOf(level, chunk)));
+				// More than one slot differs, which is the general install's own case.
+				var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
+				var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
+				level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
+				level.setBlockAndUpdate(second, Blocks.STONE.defaultBlockState());
+				return;
+			}
+			if (heldOutcome.get() != null) {
+				// The gate is free again and the engine publishes on its own schedule, so the verdict is waited for.
+				installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
+				return;
+			}
+			if (!(level.getLightEngine() instanceof PublishedLightGate.Access access)) {
+				problem.set("the level's light engine has no publication gate: "
+					+ level.getLightEngine().getClass().getName());
+				return;
+			}
+			var outcome = whilePublishing(access.coworld$lightPublicationGate(), () -> {
+				var install = SubServerSnapshotInstall.install(level,
+					SubServerSnapshotInstall.ownership(owning(chunk)), snapshot(level, chunk, snapshotBytes.get()),
+					new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, entitiesOf(level, chunk),
+					new SubServerChunkRandoms());
+				if (install.awaitsVerification()) pending.set(install.pending());
+				else result.set(install);
+				return install.outcome();
+			});
+			// Null means the worker held the gate at this tail, so the install did not run and the next tail tries.
+			heldOutcome.set(outcome);
+		});
+
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			helper.assertTrue(heldOutcome.get() != null, "the install never ran with the publication gate held");
+			helper.assertTrue(heldOutcome.get() == SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
+				"an install whose comparison does not read the light was refused by a light publication: "
+					+ heldOutcome.get());
+			var verdict = result.get();
+			helper.assertTrue(verdict != null, "the install never reached a verdict");
+			helper.assertTrue(verdict.installed(),
+				"the install did not finish once the gate was free: " + verdict.outcome());
+		});
+	}
+
+	/**
+	 * Runs the work with the light publication gate held, the way the engine's worker holds it while it publishes.
+	 *
+	 * @return null when the worker has the gate at this tail, so the caller tries the next one
+	 */
+	private static <T> T whilePublishing(PublishedLightGate gate, java.util.function.Supplier<T> work) {
+		try {
+			return gate.read(work);
+		} catch (IllegalStateException busy) {
+			return null;
+		}
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)

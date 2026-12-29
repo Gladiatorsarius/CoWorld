@@ -9,6 +9,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -139,10 +140,12 @@ public final class ResidentChunkGeneralInstall {
 		try {
 			// The entity set is the snapshot's now, and only now: entities mutate every tick (age, motion, counters),
 			// so this is the one tick at which the rows can be compared with the snapshot's byte for byte. The later
-			// verification takes them as proven here and compares everything else.
+			// verification takes them as proven here and compares everything else. The capture leaves the light out:
+			// this comparison reads only the entity rows, and the light's publication gate must not refuse it.
 			var live = level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
 				entity -> entity.chunkPosition().equals(position));
-			settled = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), live, partitions);
+			settled = ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(level, target,
+				level.getGameTime(), live, partitions);
 			var expectedEntities = root.getList("entities").orElseThrow();
 			var capturedEntities = CanonicalReader.decodeRoot(settled, limits).getList("entities").orElseThrow();
 			if (!expectedEntities.equals(capturedEntities)) {
@@ -158,8 +161,13 @@ public final class ResidentChunkGeneralInstall {
 			// Everything the install owns except light is compared here, at the one tail where the chunk is exactly
 			// the snapshot's. A later tail cannot: the chunk ticks in between, a restored scheduled tick or a random
 			// tick may legitimately change a block and its heightmap, and the verdict would then blame the install
-			// for the chunk's own next tick. Light is the exception, because the engine publishes it later.
-			if (!matchesAsInstalled(wanted, settled, ExtraCapture.currentSubTickCount(level), limits)) {
+			// for the chunk's own next tick. Light is the exception, because the engine publishes it later - so the
+			// capture above leaves the light out instead of waiting for the engine's publication gate, which the worker
+			// holds while it publishes any column of the level: a publication in progress would otherwise fail a
+			// comparison that never reads the light, and the caller would drop a chunk the install got right.
+			byte[] expectedSettled = withEntities(
+				withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), settled, limits);
+			if (!Arrays.equals(withoutDeferredLight(settled, limits), withoutDeferredLight(expectedSettled, limits))) {
 				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
 					position.x() + "," + position.z(),
 					differingFields(settled, withEntities(withSubTickCount(wanted,
@@ -168,6 +176,10 @@ public final class ResidentChunkGeneralInstall {
 				return Outcome.REFUSED_VERIFICATION;
 			}
 		} catch (RuntimeException failure) {
+			// The chunk is written, so a caller that hears nothing about this cannot tell it from a chunk the install
+			// refused: name the failure rather than dropping the chunk on an answer nobody can read.
+			CoWorldLog.info("[install] install comparison failed chunk={} reason={}",
+				position.x() + "," + position.z(), failure);
 			return Outcome.FAILED;
 		}
 		// The light the install queued is published by the engine on its own worker thread, so nothing here can
@@ -227,15 +239,25 @@ public final class ResidentChunkGeneralInstall {
 			if (published == ResidentChunkLightBoundary.Publication.PUBLISHED) return Outcome.INSTALLED;
 			if (published == ResidentChunkLightBoundary.Publication.QUEUED) return Outcome.PENDING_VERIFICATION;
 			byte[] expected = withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits);
-			byte[] after = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), entities,
-				partitions);
+			byte[] after = null;
+			try {
+				after = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), entities, partitions);
+			} catch (PublishedLightGate.Busy busy) {
+				// The recapture only names the fields for the log; the verdict is the publication's, which has already
+				// drifted. A publication in progress makes the recapture unreadable, so the refusal goes out without
+				// the field list rather than turning a decided refusal into a wait.
+			}
 			// The bytes differ and the caller has to drop the chunk, so say which part of the snapshot the recapture
 			// disagrees with: without it a refusal is one opaque answer.
 			CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
-				position.x() + "," + position.z(), differingFields(after, expected, limits),
-				subTickCountOf(expected, limits), subTickCountOf(after, limits));
+				position.x() + "," + position.z(),
+				after == null ? "unreadable: native light publication in progress"
+					: differingFields(after, expected, limits),
+				subTickCountOf(expected, limits), after == null ? "unreadable" : subTickCountOf(after, limits));
 			return Outcome.REFUSED_VERIFICATION;
 		} catch (RuntimeException failure) {
+			CoWorldLog.info("[install] verification failed chunk={} reason={}",
+				position.x() + "," + position.z(), failure);
 			return Outcome.FAILED;
 		}
 	}
