@@ -218,6 +218,28 @@ public final class HandshakeServerGameTest {
 	}
 
 	@GameTest
+	public void aHelloAtTheCurrentProtocolReachesTheProbesAndAccepts(GameTestHelper helper) {
+		// The accepted set is a range, so the newest accepted version has to walk the same path the oldest does: a
+		// valid Hello at CURRENT must reach the probes and end in an Accept that carries the version the server writes.
+		Negotiation negotiation = negotiation(helper);
+		Hello hello = decoded(ProtocolVersion.CURRENT, true, ALLOWANCE, SIMULATION_DISTANCE,
+			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION);
+
+		Object first = negotiation.handler().receiveHello(hello);
+		Object second = answer(negotiation, first);
+		Object third = answer(negotiation, second);
+		Object fourth = answer(negotiation, third);
+
+		helper.assertTrue(hello.valid(), "the codec accepts a Hello at the current protocol version");
+		helper.assertTrue(first instanceof ClientboundKeepAlivePacket, "a current-version Hello starts the probes");
+		helper.assertTrue(second instanceof ClientboundKeepAlivePacket, "a second probe follows the first echo");
+		helper.assertTrue(fourth instanceof Accept, "the third echo accepts a current-version Hello");
+		helper.assertTrue(((Accept) fourth).protocolVersion() == ProtocolVersion.V1,
+			"the server answers with the version it announces, V1");
+		helper.succeed();
+	}
+
+	@GameTest
 	public void aZeroDiskAllowanceDeclinesOffloading(GameTestHelper helper) {
 		Negotiation negotiation = negotiation(helper);
 

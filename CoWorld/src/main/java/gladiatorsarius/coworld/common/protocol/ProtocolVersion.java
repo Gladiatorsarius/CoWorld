@@ -5,10 +5,12 @@ public final class ProtocolVersion {
 	/** A transfer unit names the entity groups it carries, and a group's state travels as its own payload. */
 	public static final int V2 = 2;
 	/**
-	 * Reserved for the session's child attestation, which lands with the transport that sends it. Nothing gates a
-	 * payload on the announced version yet, and this constant does not by itself change what a peer sends.
+	 * The version the world transfer and the handover shadow messages already belong to; the session's child
+	 * attestation lands here with the transport that sends it. Nothing gates a payload on the announced version, and
+	 * this constant does not by itself change what a peer sends.
 	 */
 	public static final int V3 = 3;
+	/** The top of the accepted range, which is not what this build announces: the play connection announces V1. */
 	public static final int CURRENT = V3;
 	public static final String V1_SCHEMA_ID = "coworld-v1";
 	/**

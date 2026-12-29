@@ -24,15 +24,10 @@ class ProtocolVersionTest {
 		assertEquals(2, ProtocolVersion.V1_SCHEMA_VERSION);
 	}
 
-	@Test
-	void acceptsV1() {
-		assertTrue(ProtocolVersion.isSupported(ProtocolVersion.V1));
-	}
-
-	@Test
-	void acceptsV2AndV3() {
-		assertTrue(ProtocolVersion.isSupported(ProtocolVersion.V2));
-		assertTrue(ProtocolVersion.isSupported(ProtocolVersion.V3));
+	@ParameterizedTest
+	@ValueSource(ints = {ProtocolVersion.V1, ProtocolVersion.V2, ProtocolVersion.V3})
+	void acceptsEveryVersionInTheRange(int version) {
+		assertTrue(ProtocolVersion.isSupported(version));
 	}
 
 	@ParameterizedTest

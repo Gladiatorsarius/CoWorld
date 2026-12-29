@@ -20,7 +20,7 @@ of a CoWorld payload, so no client-mod probe handler is needed.
 
 ## Compatibility and cache validity
 
-The protocol version is a wire-format compatibility identifier, separate from the CoWorld release version. V1 requires a matching CoWorld release and a protocol version `ProtocolVersion.isSupported` accepts. There is no implicit downgrade or selection based only on the lowest version number. An unsupported live protocol/version declines offloading.
+The protocol version is a wire-format compatibility identifier, separate from the CoWorld release version. A session requires a matching CoWorld release and a protocol version `ProtocolVersion.isSupported` accepts. There is no implicit downgrade or selection based only on the lowest version number. An unsupported live protocol/version declines offloading.
 
 Both endpoints take the live schema identity and version from `ProtocolVersion.V1_SCHEMA_ID` and `ProtocolVersion.V1_SCHEMA_VERSION`; the server entrypoint always configures those constants and requires an exact match before probing, so a Hello with no schema or a mismatch declines with `incompatible versions`. The snapshot adapter schema represented beyond these constants is not defined, and there is no versioned adapter manifest or adapter-readiness gate on this branch.
 

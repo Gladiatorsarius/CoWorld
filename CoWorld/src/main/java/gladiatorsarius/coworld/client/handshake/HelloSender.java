@@ -6,6 +6,9 @@ import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 
 public final class HelloSender {
+	/** The protocol version this build announces in its Hello. The Accept has to carry this one back. */
+	public static final int ANNOUNCED = ProtocolVersion.V1;
+
 	private final String releaseVersion;
 	private final String schemaId;
 	private final int schemaVersion;
@@ -21,7 +24,7 @@ public final class HelloSender {
 	}
 
 	public Hello build(ClientSettings settings, CacheDeclaration cache) {
-		return new Hello(releaseVersion, ProtocolVersion.V1, settings.offloading(),
+		return new Hello(releaseVersion, ANNOUNCED, settings.offloading(),
 			settings.diskAllowance(), settings.simulationDistance(), schemaId, schemaVersion, cache);
 	}
 }

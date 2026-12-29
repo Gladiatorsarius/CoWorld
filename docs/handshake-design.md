@@ -175,7 +175,7 @@ Malformed length prefixes are rejected before allocation.
 | Record | Field | Type and bounds | Required validation |
 |---|---|---|---|
 | Hello | release version | UTF-8 string, 1-32 encoded bytes | Exact CoWorld release match; the protocol version is checked first, then the release version |
-| Hello | protocol version | Signed 32-bit `int` | A version `ProtocolVersion.isSupported` accepts; no downgrade. The play connection announces V1 today |
+| Hello | protocol version | Signed 32-bit `int` | A version `ProtocolVersion.isSupported` accepts; there is no negotiation down to a lower version. The play connection announces V1 today |
 | Hello | offloading preference | Boolean | Required |
 | Hello | disk allowance | Signed 64-bit `long`, bytes | Negative values make Hello invalid; zero or negative declines; values above `Long.MAX_VALUE` are not representable |
 | Hello | client simulation distance | Signed 32-bit `int`, chunks | Negative values make Hello invalid; zero remains valid but yields zero radius |
@@ -208,7 +208,7 @@ with no terminator or end tag.
 |---|---|---|---|
 | Keepalive probe | ID | Signed 64-bit `long` with the sign bit set | Unique per connection, never a vanilla millisecond challenge; only an ID owned by this listener is consumed |
 | Keepalive probe | sequence | Implicit 1-3 | Follow-up probes are sent only after the previous ID is echoed; a reply for another sequence declines |
-| Accept | protocol version | Signed 32-bit `int` | Must be a version `ProtocolVersion.isSupported` accepts, not a specific one |
+| Accept | protocol version | Signed 32-bit `int` | Must be a version `ProtocolVersion.isSupported` accepts, not a specific one. The server always writes V1, whatever the peer announced |
 | Accept | requested ownership radius | Signed 32-bit `int`, chunks | `min(client simulation distance, max_ownership_radius)`, non-negative |
 | Accept | sync speed limit | Signed 64-bit `long`, bytes/second | Must be the configured non-negative server value |
 | Accept | session ID | 16-byte UUID | Freshly generated for this accepted connection |

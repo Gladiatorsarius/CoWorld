@@ -68,8 +68,7 @@ class HelloTest {
 
 	@Test
 	void codecRoundTripsACurrentVersionHello() {
-		// The version the build announces is the one the codec has to carry. Hello is a record, so equality covers
-		// every component rather than the three a hand-written assertion happened to name.
+		// Hello is a record, so equality covers every component.
 		var sent = new Hello("2.1.0", ProtocolVersion.CURRENT, false, 0, 0, "coworld-v1", 1, null);
 
 		assertEquals(sent, Wire.decode(encode(sent)));
