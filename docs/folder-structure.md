@@ -247,7 +247,31 @@ server/
 │   ├── PlayerAuthorityTracker.java     # which simulator owns each player
 │   ├── CrossingPredictor.java          # speed/direction prediction, warm standby trigger
 │   ├── LedgerOwnerLookup.java          # committed chunk owner and generation for player policy
-│   └── TeleportTransferHandler.java    # teleport boundary transfer
+│   ├── PlayerBorderCoordinator.java    # the crossing decision and the standing set it is taken over
+│   ├── PlayerBorderCrossingFeed.java   # the crossings a tick produced, handed on once
+│   ├── PlayerBorderFreezes.java        # freeze on a crossing in, lift on a crossing home
+│   ├── PlayerBorderMoves.java          # a player's movement between ticks, as a crossing sees it
+│   ├── PlayerFreeze.java               # this server's one freeze table, its sessions and its counters
+│   ├── PlayerStateRead.java            # a transfer read back whole, or refused
+│   ├── PlayerStateInstall.java         # the whole-or-refuse apply, with rollback
+│   ├── PlayerStateReturn.java          # the state coming home: ownership, install, unfreeze
+│   ├── ServerPlayerStateTransfer.java  # the real player's state, read and sent down; what was sent
+│   ├── ServerPlayerTarget.java         # a real player as the install sees them
+│   ├── ServerPlayerPositionTarget.java # a real player as the position relay sees them
+│   ├── PlayerPositionRelay.java        # a child's position for a frozen player, session-checked
+│   ├── PlayerPositionApplier.java      # one position applied forward in time
+│   ├── ChildSidePlayer.java            # the player a child simulates, and its simulation step
+│   ├── ChildPlayerInput.java           # one tick's input onto that player
+│   ├── ChildPlayerArrivals.java        # states that arrived, drained on the server thread
+│   ├── ChildPlayerRelease.java         # what a release means for the player being simulated
+│   ├── ChildPositionPublisher.java     # one position frame per tick, no repeats
+│   ├── ChildPositionSender.java        # the child's join to the link: publish, and send the state home
+│   └── SimulatedPlayerConnection.java  # the connection that goes nowhere
+├── mixin/                              # the injections this mod needs, registered in coworld.mixins.json
+│   ├── ServerPlayerFreezeMixin.java    # a frozen player's own tick
+│   ├── ServerLevelFrozenPlayerMixin.java # a frozen player at the level's per-entity tick
+│   ├── ServerPlayerMoveFreezeMixin.java # a frozen player's movement and world-changing packets
+│   └── ServerPlayerInputMixin.java     # the marks the input path treats as external actions
 ├── redstone/                           # redstone.md
 │   ├── BandFacts.java                  # captured native predicate answers, block-entity shapes and proposal facts
 │   ├── BandFactSource.java             # version-specific fact plan, reader and shapes for one band
