@@ -24,8 +24,9 @@ import java.util.Optional;
  * the transfer carries, through the same whole-or-refuse read and the same apply that the real server uses, so a
  * transfer that does not read produces no player at all rather than a half-built one.
  *
- * <p>Nothing calls this yet: a child does not create one until the freeze on the real server exists, because a
- * simulated player with no freeze is a second authority over the same inventory.
+ * <p>A child creates one when the real server freezes a player for it, and the child's tick then simulates it through
+ * {@link #simulate}. The freeze is what makes that safe: a simulated player with no freeze would be a second authority
+ * over the same inventory.
  *
  * <p>Server thread only.
  */

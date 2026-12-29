@@ -33,8 +33,9 @@ import java.util.UUID;
  * cursor stack is one value, and a caller that cannot encode either has nothing to send. Both are bounded, so a
  * message cannot grow past what one payload carries.
  *
- * <p>This is a format and its tests. Nothing registers or sends it, and no path in the mod can install it or move a
- * player with it.
+ * <p>It is registered as a payload, sent down when a player is frozen for a child, sent back up when that child hands
+ * them home, and installed through {@code PlayerStateInstall}. A transfer is only installed if this server sent it,
+ * for the session the player is frozen for.
  */
 public final class PlayerStatePackets {
 	public static final int MAX_IDENTIFIER_CHARS = 256;

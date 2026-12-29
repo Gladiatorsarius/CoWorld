@@ -18,7 +18,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * handover message that arrives damaged must not be repaired into a plausible one, because the next step would
  * act on a transfer nobody agreed to.
  *
- * <p>The eight handover messages cross here, and so do the two rejoin hash messages a client and its child exchange
+ * <p>The handover messages cross here, and so do the two rejoin hash messages a client and its child exchange
  * when the child has to say which cached chunks it still holds. Nothing else rides this link, so a payload of any
  * other type is refused instead of being sent to a child that could not decode it.
  */
