@@ -119,9 +119,6 @@ public final class PlayerBorderRoundTripGameTest {
 		helper.assertTrue(home == PlayerBorderFreezes.Outcome.LIFTED || home == PlayerBorderFreezes.Outcome.UNCHANGED,
 			"coming home did not leave the player published: " + home);
 		helper.assertTrue(!freeze.frozen(real.getUUID()), "the player is still frozen after coming home");
-		// The freeze table is the server's one table and every case shares it: switched off here so a case cannot
-		// inherit another's switch, whatever order the tests run in.
-		PlayerFreeze.server().setEnabled(false);
 		helper.succeed();
 	}
 
