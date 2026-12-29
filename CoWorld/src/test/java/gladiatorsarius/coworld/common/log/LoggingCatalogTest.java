@@ -144,6 +144,36 @@ class LoggingCatalogTest {
 	}
 
 	@Test
+	void theLoggerAModuleUsesIsTheOneItsPackageNames() throws IOException {
+		// A server class that imports the client's logger writes its lines under the client module, which is both a
+		// wrong catalog row and a line that appears in a place the server's own log level does not reach.
+		List<String> wrong = new ArrayList<>();
+		for (Path root : SOURCES) {
+			for (Path file : javaFiles(root)) {
+				String source = Files.readString(file, StandardCharsets.UTF_8);
+				if (!source.contains("CoWorldLog.") || file.getFileName().toString().equals("CoWorldLog.java")) {
+					continue;
+				}
+				String logger = loggerOf(root.relativize(file).toString().replace('\\', '/'));
+				String expected = "import gladiatorsarius.coworld." + module(logger) + ".log.CoWorldLog;";
+				if (!source.contains(expected)) {
+					wrong.add(file + " logs through another module's CoWorldLog, expected " + expected);
+				}
+			}
+		}
+		assertTrue(wrong.isEmpty(), "a class logs through a logger its package does not own:\n" + String.join("\n", wrong));
+	}
+
+	/** The package segment that owns a module's logger: {@code CoWorldServer} is {@code server}. */
+	private static String module(String logger) {
+		return switch (logger) {
+			case "CoWorldServer" -> "server";
+			case "CoWorldClient" -> "client";
+			default -> "common";
+		};
+	}
+
+	@Test
 	void onlyTheModuleLoadingLinesCarryNoComponentTag() throws IOException {
 		// The tag is how an operator filters one component's lines out of a busy log, so every message a component
 		// writes starts with it. The one line that carries none is the loading line, which docs/logging.md says is

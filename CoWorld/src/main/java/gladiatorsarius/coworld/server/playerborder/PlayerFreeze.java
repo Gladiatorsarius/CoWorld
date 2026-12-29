@@ -1,6 +1,6 @@
 package gladiatorsarius.coworld.server.playerborder;
 
-import gladiatorsarius.coworld.client.log.CoWorldLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
