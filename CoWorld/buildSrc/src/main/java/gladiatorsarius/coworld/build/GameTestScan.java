@@ -23,7 +23,9 @@ import java.util.regex.Pattern;
  *
  * <p>The shape it reads is the shape the sources use: {@code @GameTest} at the start of a line, optional arguments on
  * that line, and the method signature on that line or on the next one. The class rules are read at column 0, so a
- * declaration inside a method body or a string is not taken for the class the file declares. Anything else fails
+ * declaration inside a method body or a string is not taken for the class the file declares, at the cost of an
+ * indented nested class, which a game test class never is. The annotation is read unqualified, so
+ * {@code @net.minecraft.gametest.framework.GameTest} is not seen. Anything else fails
  * with the class and the line instead of being read the wrong way, so a source that grows a shape the scan does not know is a build error rather
  * than a test that quietly stops running.
  */
@@ -69,6 +71,7 @@ public final class GameTestScan {
 		Set<String> server = new TreeSet<>();
 		Set<String> client = new TreeSet<>();
 		Set<String> ids = new TreeSet<>();
+		Map<String, String> idOwners = new LinkedHashMap<>();
 		for (Map.Entry<String, String> entry : codes.entrySet()) {
 			String className = entry.getKey();
 			String text = entry.getValue();
@@ -90,7 +93,14 @@ public final class GameTestScan {
 			if (!methods.isEmpty()) server.add(className);
 			if (CLIENT_TEST.matcher(text).find()) client.add(className);
 			for (String method : methods) {
-				ids.add(modId + ":" + camelToSnake(simpleName(className) + "_" + method));
+				String id = modId + ":" + camelToSnake(simpleName(className) + "_" + method);
+				String owner = idOwners.putIfAbsent(id, className);
+				if (owner != null) {
+					throw new IllegalStateException(className + " and " + owner + " both produce the id " + id
+						+ ", and the server runs one test per id, so one of them would never run: give the classes"
+						+ " different simple names");
+				}
+				ids.add(id);
 			}
 		}
 		return new Result(List.copyOf(server), List.copyOf(client), List.copyOf(ids));
@@ -126,6 +136,11 @@ public final class GameTestScan {
 						+ ": drop the argument or teach the scan to skip it");
 				}
 				cursor = close + 1;
+			}
+			int afterArgs = skipSpace(line, cursor);
+			if (afterArgs < line.length() && line.charAt(afterArgs) == '@') {
+				throw new IllegalStateException(className + ": an annotation between @GameTest and its method is not"
+					+ " supported, on line " + lineNumber(code, annotation.start()) + ": " + line.substring(afterArgs).trim());
 			}
 			String method = methodName(line.substring(cursor));
 			if (method == null) {

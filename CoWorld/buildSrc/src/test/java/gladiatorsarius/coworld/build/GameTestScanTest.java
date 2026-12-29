@@ -212,6 +212,63 @@ class GameTestScanTest {
 	}
 
 	@Test
+	void anAnnotationOnTheTestsOwnLineFails() throws IOException {
+		source("demo/SameLineGameTest.java", """
+			package demo;
+
+			public final class SameLineGameTest {
+				@GameTest @SuppressWarnings("unused")
+				public void aTest(GameTestHelper helper) {
+				}
+			}
+			""");
+		IllegalStateException error = assertThrows(IllegalStateException.class, this::scan);
+		assertTrue(error.getMessage().contains("an annotation between @GameTest and its method"), error.getMessage());
+		assertTrue(error.getMessage().contains("on line 4"), error.getMessage());
+	}
+
+	@Test
+	void argumentsThatWrapToTheNextLineFail() throws IOException {
+		source("demo/WrappedArgumentsGameTest.java", """
+			package demo;
+
+			public final class WrappedArgumentsGameTest {
+				@GameTest(batch = "some_batch",
+					timeoutTicks = 100)
+				public void aWrappedTest(GameTestHelper helper) {
+				}
+			}
+			""");
+		IllegalStateException error = assertThrows(IllegalStateException.class, this::scan);
+		assertTrue(error.getMessage().contains("must close on the same line"), error.getMessage());
+		assertTrue(error.getMessage().contains("on line 4"), error.getMessage());
+	}
+
+	@Test
+	void twoClassesWithTheSameSimpleNameCollideOnOneId() throws IOException {
+		source("demo/one/SharedGameTest.java", """
+			package demo.one;
+
+			public final class SharedGameTest {
+				@GameTest
+				public void aTest(GameTestHelper helper) {
+				}
+			}
+			""");
+		source("demo/two/SharedGameTest.java", """
+			package demo.two;
+
+			public final class SharedGameTest {
+				@GameTest
+				public void aTest(GameTestHelper helper) {
+				}
+			}
+			""");
+		IllegalStateException error = assertThrows(IllegalStateException.class, this::scan);
+		assertTrue(error.getMessage().contains("both produce the id"), error.getMessage());
+	}
+
+	@Test
 	void aSignatureThatNeverArrivesFailsWithItsFile() throws IOException {
 		source("demo/BrokenGameTest.java", """
 			package demo;
