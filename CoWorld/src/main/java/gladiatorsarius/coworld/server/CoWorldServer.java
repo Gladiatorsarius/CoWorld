@@ -586,7 +586,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var lanes = cycleLanes;
 			if (lanes != null) lanes.tick(server.getTickCount());
 			resendUnacknowledgedInputs(server.getTickCount());
-			revertGivenUpPredictions();
+			revertGivenUpPredictions(server);
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
 			returnDisconnected(server, server.getTickCount());
@@ -1220,7 +1220,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var owner = committedOwner(chunk);
 		if (owner.isEmpty()) return false;
 		var forwarding = path.action(dimension, position,
-			PlayerInputAction.cause(dimension, position, carried.id()),
+			PlayerInputAction.cause(dimension, position, carried.id()), PlayerInputAction.player(),
 			new InputPackets.BlockUpdate(position.getX(), position.getY(), position.getZ(), carried.id()));
 		if (forwarding.decision() != ServerInputForwarding.Decision.FORWARDED) {
 			CoWorldLog.debug("[deltasync] player action not forwarded chunk={},{} decision={}", chunk.position().x(),
@@ -1285,37 +1285,39 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * Corrects the predictions this server has stopped trying to deliver: every position whose action will never be
 	 * confirmed gets the real server's own state there, as a vanilla block update, because the action was never
 	 * applied here. The queue is drained a few per tick, and what the cap defers stays queued for the next tick
-	 * rather than being dropped, so a large give-up is a slower correction and not a lost one. What a session gave up
-	 * on is taken whether or not its player is still here, so nothing waits for a client that cannot receive it, and
-	 * a correction for a level the player has left or a position whose chunk this server does not hold is dropped
-	 * rather than loading the chunk to answer it.
+	 * rather than being dropped, so a large give-up is a slower correction and not a lost one. The give-up hand-off is
+	 * taken for every player each tick, and a correction whose player is no longer on this server is dropped rather
+	 * than held for a client that never comes back; a correction for a level the player has left or a position whose
+	 * chunk this server does not hold is dropped the same way, rather than loading the chunk to answer it.
 	 */
-	private static void revertGivenUpPredictions() {
+	private static void revertGivenUpPredictions(MinecraftServer server) {
 		var path = inputPath;
-		var view = snapshotSessions;
 		var reverts = predictionReverts;
-		if (path == null || view == null || reverts == null) {
+		if (path == null || reverts == null) {
 			return;
 		}
-		for (var entry : path.takeGivenUp().entrySet()) {
-			var player = view.player(entry.getKey());
-			if (player == null) {
-				continue;
-			}
-			for (var givenUp : entry.getValue()) {
-				if (!reverts.revert(player.getUUID(), givenUp.dimension(), givenUp.position())) {
+		for (var givenUpByPlayer : path.takeGivenUp().values()) {
+			for (var givenUp : givenUpByPlayer) {
+				if (!reverts.revert(givenUp.actor(), givenUp.dimension(), givenUp.position())) {
 					CoWorldLog.warn("[deltasync] prediction correction queued out player={} position={}",
-						player.getUUID(), givenUp.position());
+						givenUp.actor(), givenUp.position());
 				}
 			}
 		}
-		for (var session : path.sessions()) {
-			var player = view.player(session);
+		// The player to correct is the one that made the prediction, which is not the session the action was forwarded
+		// to: the owner session is the child simulating the chunk, and it is the acting player's client that holds the
+		// state the real server never applied. So the drain walks the players that have a correction rather than the
+		// sessions with a route, or a correction for another player's prediction would never be sent.
+		for (var playerId : reverts.players()) {
+			var player = server.getPlayerList().getPlayer(playerId);
 			if (player == null) {
+				// A player who left owes nothing: the correction is dropped rather than held for a client that never
+				// comes back, which is what docs/delta-sync.md says the give-up hand-off does for a session with no
+				// client left.
+				reverts.forgetPlayer(playerId);
 				continue;
 			}
-			for (var revert : reverts.drain(player.getUUID(),
-					PredictionReverts.MAX_PER_TICK)) {
+			for (var revert : reverts.drain(playerId, PredictionReverts.MAX_PER_TICK)) {
 				var level = player.level();
 				if (!level.dimension().identifier().equals(revert.dimension())) {
 					continue;

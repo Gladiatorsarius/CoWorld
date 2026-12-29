@@ -308,6 +308,7 @@ class ServerCycleLanesTest {
 			chunk, SESSION, fixture.generation())), fixture.inputs);
 
 		var forwarding = path.action(WORLD, new net.minecraft.core.BlockPos(2, 70, 3), new UUID(0L, 9L),
+			new UUID(0L, 0xBB),
 			new gladiatorsarius.coworld.common.protocol.InputPackets.BlockUpdate(2, 70, 3, "minecraft:andesite"));
 		var frame = forwarding.frame().orElseThrow();
 		assertEquals(ServerInputForwarding.Decision.FORWARDED, forwarding.decision());

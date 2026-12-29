@@ -43,6 +43,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * the deduplication are the lane's own: the test only watches which states reached the world and in what order.
  */
 public final class DeltaInputGameTest {
+	/** The player whose actions these are; the owner session is the child that receives them. */
+	private static final UUID PLAYER = new UUID(0L, 0xBB);
 	private static final UUID SESSION = new UUID(0L, 0xB1);
 	private static final long GENERATION = 6;
 	private static final String ANDESITE = "minecraft:andesite";
@@ -65,8 +67,8 @@ public final class DeltaInputGameTest {
 				var lanes = new ServerInputLanes();
 				lanes.joined(SESSION);
 				var path = new ServerInputPath(c -> Optional.of(new InputScope<>(c, SESSION, GENERATION)), lanes);
-				var first = path.action(dimension, slot, new UUID(0L, 1L), update(slot, ANDESITE));
-				var second = path.action(dimension, slot, new UUID(0L, 2L), update(slot, STONE));
+				var first = path.action(dimension, slot, new UUID(0L, 1L), PLAYER, update(slot, ANDESITE));
+				var second = path.action(dimension, slot, new UUID(0L, 2L), PLAYER, update(slot, STONE));
 				long firstSequence = InputRelay.delivery(first.frame().orElseThrow()).sequence();
 				long secondSequence = InputRelay.delivery(second.frame().orElseThrow()).sequence();
 				var lane = new SubServerInputLane(key, SESSION, GENERATION, new LevelBlockEdit(d -> level));
@@ -110,8 +112,8 @@ public final class DeltaInputGameTest {
 				var lanes = new ServerInputLanes();
 				lanes.joined(SESSION);
 				var path = new ServerInputPath(c -> Optional.of(new InputScope<>(c, SESSION, GENERATION)), lanes);
-				var first = path.action(dimension, slot, new UUID(0L, 1L), update(slot, ANDESITE)).frame().orElseThrow();
-				var second = path.action(dimension, slot, new UUID(0L, 2L), update(slot, STONE)).frame().orElseThrow();
+				var first = path.action(dimension, slot, new UUID(0L, 1L), PLAYER, update(slot, ANDESITE)).frame().orElseThrow();
+				var second = path.action(dimension, slot, new UUID(0L, 2L), PLAYER, update(slot, STONE)).frame().orElseThrow();
 				var writes = new ArrayList<String>();
 				var edit = new LevelBlockEdit(d -> level);
 				var lane = new SubServerInputLane(key, SESSION, GENERATION, (target, update) -> {
@@ -159,8 +161,8 @@ public final class DeltaInputGameTest {
 				var lanes = new ServerInputLanes();
 				lanes.joined(SESSION);
 				var path = new ServerInputPath(c -> Optional.of(new InputScope<>(c, SESSION, GENERATION)), lanes);
-				var first = path.action(dimension, slot, new UUID(0L, 1L), update(slot, ANDESITE)).frame().orElseThrow();
-				var third = path.action(dimension, slot, new UUID(0L, 3L), update(slot, STONE)).frame().orElseThrow();
+				var first = path.action(dimension, slot, new UUID(0L, 1L), PLAYER, update(slot, ANDESITE)).frame().orElseThrow();
+				var third = path.action(dimension, slot, new UUID(0L, 3L), PLAYER, update(slot, STONE)).frame().orElseThrow();
 				var lane = new SubServerInputLane(key, SESSION, GENERATION, new LevelBlockEdit(d -> level));
 				var child = channelFor(lane);
 				child.receive(first);
