@@ -415,19 +415,25 @@ public final class RedstoneSetGraph {
                     connected = proposed;
                 } else {
                     var edge = edges.get(boundary);
-                    if (edge != null) {
+                    // Tracking decides before any verdict does. A neighbour this server does not track is the edge
+                    // of the tracked region and does not refuse the component, whatever edge an earlier capture
+                    // left behind: retiring a chunk stamps its boundaries MISSING, and reading that stamp as an
+                    // unproven seam kept the whole component out of arbitration for a neighbour this server is not
+                    // simulating. A unit of this server that owns the chunk is the exception - it simulates the
+                    // chunk and this server cannot read its band - so that seam refuses rather than passing as a
+                    // region edge, which would hand one seam to two authorities.
+                    if (!versions.containsKey(neighbor)) {
+                        if (ownedElsewhere.test(neighbor)) {
+                            status = worst(status, Status.MISSING);
+                        }
+                        connected = false;
+                    } else if (edge != null) {
                         status = worst(status, edge.status());
                         connected = edge.connected();
                     } else {
-                        // No verdict yet. Between two tracked chunks that is an unproven seam, and it refuses the
-                        // component: an unproven seam can hide a dependency. Toward a chunk this server does not
-                        // track it is the edge of the tracked region and does not refuse - unless a unit of this
-                        // server simulates that chunk, which is the same unproven seam seen from the other side.
-                        // Counting every region edge as unproven refused every component a loaded region has;
-                        // counting an owned one as an edge would hand the same seam to two authorities.
-                        if (versions.containsKey(neighbor) || ownedElsewhere.test(neighbor)) {
-                            status = worst(status, Status.MISSING);
-                        }
+                        // Two tracked chunks with no verdict: an unproven seam, and an unproven seam can hide a
+                        // dependency, so it refuses the component until a capture settles it.
+                        status = worst(status, Status.MISSING);
                         connected = false;
                     }
                 }
