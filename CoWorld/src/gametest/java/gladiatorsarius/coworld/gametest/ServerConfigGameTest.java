@@ -3,13 +3,18 @@ package gladiatorsarius.coworld.gametest;
 import gladiatorsarius.coworld.client.deltasync.ResendHistory;
 import gladiatorsarius.coworld.common.config.OffloadLevel;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
+import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
+import gladiatorsarius.coworld.common.protocol.CyclePackets.Cycle;
 import gladiatorsarius.coworld.common.sync.TokenBucket;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter;
 import gladiatorsarius.coworld.server.arbitration.TpsGuard;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
+import gladiatorsarius.coworld.server.deltasync.ServerChunkInstall;
+import gladiatorsarius.coworld.server.deltasync.ServerCycleLanes;
 import gladiatorsarius.coworld.server.disconnect.HandBackTracker;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
+import gladiatorsarius.coworld.server.handover.HandoverCoordinator;
 import gladiatorsarius.coworld.server.handshake.PingMonitor;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.handshake.SustainedPingCounter;
@@ -19,6 +24,7 @@ import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
 import gladiatorsarius.coworld.server.ownership.SessionReadiness;
 import gladiatorsarius.coworld.server.playerborder.CrossingPredictor;
+import gladiatorsarius.coworld.server.sync.ServerChunkVersions;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
@@ -28,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * The server settings of {@code docs/configs.md} at the values this server actually loaded.
@@ -45,6 +52,8 @@ import java.util.UUID;
 public final class ServerConfigGameTest {
 	private static final Identifier OVERWORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
 	private static final ChunkPos ORIGIN = new ChunkPos(0, 0);
+	/** The one unit the reclaim test hands to a child and then lets go silent. */
+	private static final TransferUnit COMMITTED_UNIT = new TransferUnit(OVERWORLD, Set.of(ORIGIN));
 
 	/** The block coordinate at the centre of a chunk column, used to stand a player exactly on a chunk. */
 	private static double blockX(int chunkX) {
@@ -156,6 +165,133 @@ public final class ServerConfigGameTest {
 		helper.succeed();
 	}
 
+	/**
+	 * {@code disconnect_timeout_ticks} is the window a vanished owner gets: the chunks are still its one tick before the
+	 * configured count is reached and reclaimed at it. The first lane is the one the server builds, through
+	 * {@link ServerCycleLanes#from}, which is the only way {@code CoWorldServer} builds one; the second is built 50 ticks
+	 * longer through the constructor that factory calls, so a lane that ignored the number it was given fails. The count
+	 * starts at the last valid advancing heartbeat, which is the tick both lanes are given.
+	 */
+	@GameTest
+	public void aVanishedOwnerIsReclaimedAtTheConfiguredTimeout(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		int configured = config.disconnectTimeoutTicks();
+		Reclaim atConfigured = Reclaim.of(config);
+		Reclaim longer = Reclaim.of(configured + 50);
+		atConfigured.heartbeatAt(100);
+		longer.heartbeatAt(100);
+
+		atConfigured.tick(100 + configured - 1);
+		helper.assertTrue(atConfigured.lanes().active(atConfigured.session()),
+			"a lane was reclaimed one tick before disconnect_timeout_ticks=" + configured);
+
+		atConfigured.tick(100 + configured);
+		helper.assertTrue(!atConfigured.lanes().active(atConfigured.session()),
+			"a lane survived disconnect_timeout_ticks=" + configured + " ticks after its last advancing heartbeat");
+		helper.assertTrue(atConfigured.ledger().ownership(OVERWORLD, ORIGIN).owner()
+				== OwnershipLedger.RealServer.INSTANCE,
+			"the reclaimed lane's chunk did not go back to the real server");
+
+		longer.tick(100 + configured + 49);
+		helper.assertTrue(longer.lanes().active(longer.session()),
+			"a lane whose own window is 50 ticks longer was reclaimed before its window closed");
+
+		longer.tick(100 + configured + 50);
+		helper.assertTrue(!longer.lanes().active(longer.session()),
+			"a lane was not reclaimed at the window it was given, so it does not read the timeout it is built with");
+		helper.succeed();
+	}
+
+	/**
+	 * One session's committed unit on its own lane, at a timeout the test names. The commit is the ledger's own five
+	 * steps, so the lane opens on a boundary the destination installed rather than on a hand-built one.
+	 */
+	private static final class Reclaim {
+		private final OwnershipLedger ledger = new OwnershipLedger(10);
+		private final ServerCycleLanes lanes;
+		private final UUID session = new UUID(0L, 0xA1);
+		private final long generation;
+
+		/** How one fixture's lanes are built, so the two ways differ only in the line that names the window. */
+		@FunctionalInterface
+		private interface Build {
+			ServerCycleLanes with(OwnershipLedger ledger, AtomicLong now);
+		}
+
+		/** The lane the server builds: the factory {@code CoWorldServer} calls with the config it loaded. */
+		static Reclaim of(CoWorldConfig config) {
+			return new Reclaim((ledger, now) -> ServerCycleLanes.from(ledger, handovers(ledger), install(), config,
+				now::get));
+		}
+
+		/** A lane on a window this test picks, through the constructor the factory calls. */
+		static Reclaim of(int timeoutTicks) {
+			return new Reclaim((ledger, now) -> new ServerCycleLanes(ledger, handovers(ledger), install(), timeoutTicks,
+				now::get));
+		}
+
+		/** The coordinator the lanes hand a stop through; this fixture never hands one over. */
+		private static HandoverCoordinator handovers(OwnershipLedger ledger) {
+			return new HandoverCoordinator(ledger, offer -> false, owner -> null);
+		}
+
+		/** The slots the lanes write through: every write lands and nothing is restored. */
+		private static ServerChunkInstall install() {
+			return new ServerChunkInstall(new ServerChunkInstall.Slots() {
+				@Override
+				public void write(ServerChunkInstall.Write write) {
+				}
+
+				@Override
+				public void restore(ServerChunkInstall.Write write) {
+				}
+			}, new ServerChunkVersions());
+		}
+
+		private Reclaim(Build build) {
+			AtomicLong now = new AtomicLong();
+			lanes = build.with(ledger, now);
+			OwnershipLedger.SubServer owner = new OwnershipLedger.SubServer(session);
+			var offer = ledger.offer(COMMITTED_UNIT, OwnershipLedger.RealServer.INSTANCE, owner, 0).orElseThrow();
+			var ready = new OwnershipLedger.Boundary(Map.of(ORIGIN, new OwnershipLedger.Frontier(0, 1)));
+			var stoppedAt = new OwnershipLedger.Boundary(Map.of(ORIGIN, new OwnershipLedger.Frontier(1, 2)));
+			var stopped = new OwnershipLedger.FinalState(Map.of(ORIGIN, 0L), stoppedAt, new UUID(0L, 3L));
+			ledger.ready(offer, owner, ready, 0);
+			ledger.requestStop(offer, true, 0);
+			ledger.sourceStopped(offer, OwnershipLedger.RealServer.INSTANCE, stopped, 1);
+			var commit = ledger.destinationInstalled(offer, owner, stopped, 2).orElseThrow();
+			generation = commit.ownership().generation();
+			lanes.committed(commit);
+		}
+
+		OwnershipLedger ledger() {
+			return ledger;
+		}
+
+		ServerCycleLanes lanes() {
+			return lanes;
+		}
+
+		UUID session() {
+			return session;
+		}
+
+		/**
+		 * One no-change cycle at the committed generation, which is the heartbeat the reclaim counter resets on. It
+		 * advances the installed boundary by exactly one tick, which is the step the admission rules ask for: a cycle's
+		 * frontier advances by the distance its sequence does. The arrival tick is the count the timer starts from.
+		 */
+		void heartbeatAt(long now) {
+			var frontier = new CompletedCycles.Frontier(generation, 2,
+				Map.of(new CompletedCycles.Chunk(OVERWORLD.toString(), ORIGIN.x(), ORIGIN.z()),
+					new CompletedCycles.Boundary(2, 0)), Set.of());
+			lanes.receive(session, new Cycle(1, Map.of(UnitHistory.of(COMMITTED_UNIT), frontier), Map.of()), now);
+		}
+
+		void tick(long tick) {
+			lanes.tick(tick);
+		}
+	}
 	@GameTest
 	public void theSessionCapRefusesOneSessionMoreThanTheConfig(GameTestHelper helper) {
 		CoWorldConfig config = CoWorldConfig.load();
