@@ -8,6 +8,7 @@ import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Riding;
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Topology;
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Owner;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Ownership;
 import net.minecraft.resources.Identifier;
@@ -19,6 +20,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -75,6 +77,19 @@ public final class EntityTransferCoordinator {
 	static final long TRANSFER_TIMEOUT_TICKS = 200;
 	/** How long a group waits after a refused or incomplete send, so one boundary cannot retry it every tick. */
 	static final long RETRY_TICKS = 20;
+	/**
+	 * How many times one group may be refused before the server stops trying. A group that cannot travel at all - too
+	 * large for one frame, unreadable, held by another group - would otherwise cost a full state capture once a second
+	 * for as long as it stands, so the attempts are counted and the group is left where it is after the last one.
+	 */
+	static final int MAX_SEND_ATTEMPTS = 5;
+
+	/**
+	 * One group's refused attempts at this destination: when it may try again, how many were refused, and what the
+	 * group and its destination were, so a group that changed is counted from zero again.
+	 */
+	private record Refused(long notBefore, int count, Owner destination, Set<UUID> members) {
+	}
 
 	private final EntityGroupInstalls installs;
 	private final EntityGroupTransfers transfers;
@@ -84,8 +99,8 @@ public final class EntityTransferCoordinator {
 	 * joins another group keeps its own owner, which is what makes that member's crossing visible.
 	 */
 	private final Map<Identifier, Map<UUID, Owner>> authority = new HashMap<>();
-	/** The boundary before which a group is not sent again, after a refused send or a hold that timed out. */
-	private final Map<Identifier, Map<UUID, Long>> retries = new HashMap<>();
+	/** How many times a group has been refused, and when it may try again, per dimension and lead. */
+	private final Map<Identifier, Map<UUID, Refused>> refused = new HashMap<>();
 	/** The attempt id of the payloads this server has sent, which the destination echoes back. */
 	private long attempts;
 
@@ -109,7 +124,7 @@ public final class EntityTransferCoordinator {
 		Topology topology = EntityGroupMath.resolve(roster.nonPlayers(), roster.players(), roster.riding(),
 			roster.leashes());
 		var owners = authority.computeIfAbsent(dimension, unused -> new HashMap<>());
-		var retry = retries.computeIfAbsent(dimension, unused -> new HashMap<>());
+		var refusals = refused.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var byChunk = new HashMap<ChunkPos, Ownership>();
 		var destinations = new HashMap<UUID, Ownership>();
 		for (Group group : topology.groups().values()) {
@@ -129,7 +144,7 @@ public final class EntityTransferCoordinator {
 			if (current != null && current.members().equals(held.members())) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
 			if (current == null) continue;
-			retry.put(held.group().lead(), completedTick + RETRY_TICKS);
+			refusals.put(held.group().lead(), new Refused(completedTick + RETRY_TICKS, 0, null, Set.of()));
 			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=members changed", dimension,
 				held.group().lead());
 		}
@@ -139,7 +154,7 @@ public final class EntityTransferCoordinator {
 			if (!held.group().dimension().equals(dimension)) continue;
 			if (completedTick - held.tick() < TRANSFER_TIMEOUT_TICKS) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
-			retry.put(held.group().lead(), completedTick + RETRY_TICKS);
+			refusals.put(held.group().lead(), new Refused(completedTick + RETRY_TICKS, 0, null, Set.of()));
 			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=no install", dimension,
 				held.group().lead());
 		}
@@ -150,55 +165,75 @@ public final class EntityTransferCoordinator {
 		EntityOwnershipTracker.Plan plan = EntityOwnershipTracker.plan(dimension, completedTick, byChunk, old, topology);
 		int begun = 0;
 		for (var entry : plan.transfers().entrySet()) {
+			UUID lead = entry.getKey();
 			var candidate = entry.getValue();
-			// One payload per crossing: a group already on its way is not sent again, and a group that was refused
-			// waits out its backoff before the next attempt.
-			if (transfers.pending(new EntityGroupInstalls.GroupKey(dimension, entry.getKey())).isPresent()) continue;
-			Long blocked = retry.get(entry.getKey());
-			if (blocked != null && completedTick < blocked) continue;
-			var produced = EntityGroupStateProducer.produce(candidate.group(), topology.riding(), topology.leashes(),
-				states);
+			// One payload per crossing: a group already on its way is not sent again.
+			if (transfers.pending(new EntityGroupInstalls.GroupKey(dimension, lead)).isPresent()) continue;
+			var refusal = refusals.get(lead);
+			if (refusal != null && (!refusal.members().equals(candidate.group().members())
+					|| !refusal.destination().equals(candidate.destination().owner()))) {
+				// The group or where it goes changed, so what was refused before says nothing about this crossing.
+				refusals.remove(lead);
+				refusal = null;
+			}
+			if (refusal != null && (refusal.count() >= MAX_SEND_ATTEMPTS || completedTick < refusal.notBefore())) continue;
+			// The real server is the destination: the group is already in its own level, so there is nothing to install
+			// and nobody to hold. Its authority moves here, and no payload is built for it.
+			if (!(candidate.destination().owner() instanceof OwnershipLedger.SubServer)) {
+				for (UUID member : candidate.group().members()) owners.put(member, candidate.destination().owner());
+				refusals.remove(lead);
+				CoWorldLog.debug("[entity] group kept dimension={} lead={} reason=real server", dimension, lead);
+				continue;
+			}
+			Optional<EntityGroupStateProducer.Produced> produced;
+			try {
+				produced = EntityGroupStateProducer.produce(candidate.group(), topology.riding(), topology.leashes(),
+					states);
+			} catch (RuntimeException unreadable) {
+				// One group the level cannot read must not stop the others in this dimension from being reconciled.
+				refused(dimension, completedTick, lead, candidate, refusal, "incomplete");
+				continue;
+			}
 			if (produced.isEmpty()) {
-				// The source no longer holds a member, so the group cannot travel whole: plan it again next tick.
-				retry.put(entry.getKey(), completedTick + RETRY_TICKS);
-				CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason=incomplete", dimension,
-					entry.getKey());
+				// The source no longer holds a member, so the group cannot travel whole: plan it again next boundary.
+				refused(dimension, completedTick, lead, candidate, refusal, "incomplete");
 				continue;
 			}
 			long attempt = ++attempts;
-			var payload = new GroupPackets.EntityGroupState(attempt, dimension, entry.getKey(),
+			var payload = new GroupPackets.EntityGroupState(attempt, dimension, lead,
 				candidate.group().chunk(), candidate.destination().generation(), completedTick,
 				produced.get().members());
 			// The child frames this group into one link frame, so a group that cannot fit one can never be installed:
 			// refuse it here, before anything is held, rather than let the destination time out on it.
 			if (payload.encodedSize() > GroupPackets.GROUP_PAYLOAD_LIMIT) {
-				retry.put(entry.getKey(), completedTick + RETRY_TICKS);
-				CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason=too large", dimension,
-					entry.getKey());
+				refused(dimension, completedTick, lead, candidate, refusal, "too large");
 				continue;
 			}
 			// The hold is taken before the send, so a member another group is already holding is refused here rather
 			// than after the payload went out; a send that then fails releases the same attempt again.
 			try {
 				transfers.begin(dimension, completedTick, attempt, candidate);
-			} catch (RuntimeException refused) {
-				retry.put(entry.getKey(), completedTick + RETRY_TICKS);
-				CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason=member held", dimension,
-					entry.getKey());
+			} catch (RuntimeException held) {
+				refused(dimension, completedTick, lead, candidate, refusal, "member held");
 				continue;
 			}
-			if (!delivery.send(candidate.destination().owner(), payload)) {
-				transfers.release(new EntityGroupInstalls.GroupKey(dimension, entry.getKey()),
+			boolean delivered;
+			try {
+				delivered = delivery.send(candidate.destination().owner(), payload);
+			} catch (RuntimeException closing) {
+				// A connection closing under the send is a refused send, not a reason to abandon this dimension's tick.
+				delivered = false;
+			}
+			if (!delivered) {
+				transfers.release(new EntityGroupInstalls.GroupKey(dimension, lead),
 					candidate.destination().generation(), completedTick);
-				retry.put(entry.getKey(), completedTick + RETRY_TICKS);
-				CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason=no connection", dimension,
-					entry.getKey());
+				refused(dimension, completedTick, lead, candidate, refusal, "no connection");
 				continue;
 			}
-			retry.remove(entry.getKey());
+			refusals.remove(lead);
 			begun++;
 			CoWorldLog.debug("[entity] group sent dimension={} lead={} members={} tick={} attempt={}",
-				dimension, entry.getKey(), candidate.group().members().size(), completedTick, attempt);
+				dimension, lead, candidate.group().members().size(), completedTick, attempt);
 		}
 		// Everything that is not on its way belongs to the owner of its lead chunk; a group on its way keeps the
 		// authority it is leaving until the destination reports the install.
@@ -210,8 +245,26 @@ public final class EntityTransferCoordinator {
 			for (UUID member : group.members()) owners.put(member, destination);
 		}
 		owners.keySet().retainAll(live);
-		retry.keySet().retainAll(topology.groups().keySet());
+		refusals.keySet().retainAll(topology.groups().keySet());
 		return begun;
+	}
+
+
+	/**
+	 * Record that one group's send was refused at this boundary, and log it: at debug while the group may still
+	 * travel, and once at normal when this was its last attempt.
+	 */
+	private void refused(Identifier dimension, long completedTick, UUID lead,
+			EntityOwnershipTracker.TransferCandidate candidate, Refused previous, String reason) {
+		int count = previous == null ? 1 : previous.count() + 1;
+		refused.computeIfAbsent(dimension, unused -> new HashMap<>())
+			.put(lead, new Refused(completedTick + RETRY_TICKS, count, candidate.destination().owner(),
+				candidate.group().members()));
+		if (count >= MAX_SEND_ATTEMPTS) {
+			CoWorldLog.info("[entity] group abandoned dimension={} lead={} reason={}", dimension, lead, reason);
+			return;
+		}
+		CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason={}", dimension, lead, reason);
 	}
 
 	/**
@@ -232,8 +285,8 @@ public final class EntityTransferCoordinator {
 		transfers.release(key, generation, tick);
 		var owners = authority.computeIfAbsent(dimension, unused -> new HashMap<>());
 		for (UUID member : held.members()) owners.put(member, destination);
-		var retry = retries.get(dimension);
-		if (retry != null) retry.remove(lead);
+		var failures = refused.get(dimension);
+		if (failures != null) failures.remove(lead);
 		return true;
 	}
 
@@ -253,7 +306,8 @@ public final class EntityTransferCoordinator {
 		var held = transfers.pending(key).orElse(null);
 		if (held == null || !held.answers(attemptId, generation, tick, destination)) return false;
 		transfers.release(key, generation, tick);
-		retries.computeIfAbsent(dimension, unused -> new HashMap<>()).put(lead, now + RETRY_TICKS);
+		refused.computeIfAbsent(dimension, unused -> new HashMap<>())
+			.put(lead, new Refused(now + RETRY_TICKS, 0, null, Set.of()));
 		return true;
 	}
 
@@ -270,7 +324,8 @@ public final class EntityTransferCoordinator {
 	/** Forget everything, for a shutdown that ends the server rather than a transfer that ended. */
 	public void clear() {
 		authority.clear();
-		retries.clear();
+		refused.clear();
+		transfers.clear();
 		installs.clear();
 	}
 }

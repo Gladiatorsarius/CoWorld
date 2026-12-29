@@ -1158,7 +1158,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		};
 	}
 
-	/** One tick of the chunk snapshot chain: every tracked version moves, then one snapshot per joined session. */
 	/**
 	 * Reconcile entity authority for every level a session owns chunks in, at this completed tick
 	 * ([entity handover](../../../../../docs/entity-handover.md)).
@@ -1173,11 +1172,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var owned = ownershipSessions;
 		if (coordinator == null || spine == null || owned == null || !offloadEnabled) return;
 		long tick = server.getTickCount();
+		// The dimension names only: the chunk lists a per-session walk would build and sort are never read here.
 		var dimensions = new java.util.HashSet<Identifier>();
 		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 			var session = owned.session(player.getUUID());
 			if (session == null) continue;
-			dimensions.addAll(spine.ledger().ownedChunks(new OwnershipLedger.SubServer(session)).keySet());
+			dimensions.addAll(spine.ledger().dimensionsOf(new OwnershipLedger.SubServer(session)));
 		}
 		for (Identifier dimension : dimensions) {
 			ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
@@ -1192,6 +1192,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		}
 	}
 
+	/** One tick of the chunk snapshot chain: every tracked version moves, then one snapshot per joined session. */
 	private static void tickChunkSnapshots() {
 		var chain = chunkSnapshots;
 		var players = snapshotSessions;

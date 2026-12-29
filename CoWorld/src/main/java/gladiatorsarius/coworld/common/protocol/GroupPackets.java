@@ -177,7 +177,9 @@ public final class GroupPackets {
 			buf.writeVarInt(ordered.size());
 			for (Member member : ordered) {
 				buf.writeUUID(member.uuid());
-				buf.writeByteArray(member.data());
+				// The field, not the accessor: the codec writes the bytes straight out, so a member is copied once
+				// into the buffer instead of once into a clone and again into the buffer.
+				buf.writeByteArray(member.data);
 			}
 		}
 

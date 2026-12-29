@@ -4,11 +4,13 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -214,6 +216,20 @@ public final class OwnershipLedger {
 	public Frontier frontier(Identifier dimension, ChunkPos position) {
 		var current = committed.get(new Chunk(dimension, position));
 		return current == null ? new Frontier(0, 0) : current.frontier();
+	}
+
+	/**
+	 * The dimensions this session owns at least one committed chunk in, without building or ordering the chunk lists: a
+	 * caller that only needs the levels to reconcile pays for the ownership it reads and nothing else. Read-only.
+	 */
+	public Set<Identifier> dimensionsOf(SubServer session) {
+		Objects.requireNonNull(session, "session");
+		var dimensions = new HashSet<Identifier>();
+		for (var entry : committed.entrySet()) {
+			if (!session.equals(entry.getValue().ownership().owner())) continue;
+			dimensions.add(entry.getKey().dimension());
+		}
+		return dimensions;
 	}
 
 	/**

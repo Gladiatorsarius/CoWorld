@@ -29,10 +29,9 @@ import java.util.UUID;
 public final class EntityGroupTransfers {
 	/** One group on its way to a new owner, at the attempt that decided it. */
 	public record Transfer(GroupKey group, long attemptId, long generation, long tick, Set<UUID> members,
-			Map<UUID, Owner> previousOwners, Owner destination) {
+			Owner destination) {
 		public Transfer {
 			members = Set.copyOf(members);
-			previousOwners = Map.copyOf(previousOwners);
 			Objects.requireNonNull(destination, "destination");
 		}
 
@@ -73,7 +72,7 @@ public final class EntityGroupTransfers {
 		var destination = candidate.destination();
 		installs.expect(key, destination.generation(), tick, group.members());
 		var transfer = new Transfer(key, attemptId, destination.generation(), tick, group.members(),
-			candidate.previousOwners(), destination.owner());
+			destination.owner());
 		return Optional.ofNullable(transfers.put(key, transfer));
 	}
 
@@ -103,6 +102,11 @@ public final class EntityGroupTransfers {
 		if (held == null || !held.matches(generation, tick)) return false;
 		transfers.remove(group);
 		return installs.release(group, generation, tick);
+	}
+
+	/** Forget every transfer, for a shutdown that ends the server rather than a transfer that ended. */
+	public void clear() {
+		transfers.clear();
 	}
 
 	/** How many groups are on their way, for a log or a test. */

@@ -50,7 +50,6 @@ class EntityGroupTransfersTest {
 		assertEquals(7L, transfer.generation());
 		assertEquals(100L, transfer.tick());
 		assertEquals(Set.of(LEAD, PASSENGER, TRAILING), transfer.members());
-		assertEquals(RealServer.INSTANCE, transfer.previousOwners().get(TRAILING), "the source owner to stop");
 		assertEquals(1, transfers.count());
 		assertEquals(1, transfers.pending().size());
 	}

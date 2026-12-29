@@ -13,8 +13,9 @@ import java.util.Objects;
  *
  * <p>[Entity handover](../../../../../docs/entity-handover.md) has the destination install the whole group before any
  * member ticks, and the install reads and writes a level that must not be handling a tick. So a group arriving on the
- * link's reader thread is queued here and drained at the end-of-tick event, in arrival order, one group per tail -
- * the same shape {@link SubServerSnapshotInstall.Intake} gives a chunk snapshot.
+ * link's reader thread is queued here and drained at the end-of-tick event, in arrival order: every group that arrived
+ * since the last tail installs at the next one, each as its own attempt - the same shape
+ * {@link SubServerSnapshotInstall.Intake} gives a chunk snapshot.
  *
  * <p>The intake owns only the queue: whether a group may be installed here, and what installing it means, is the
  * caller's seam. A full intake refuses the extra group rather than growing without a bound, because a group that

@@ -406,6 +406,57 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
+	void aGroupWhoseDestinationIsTheRealServerMovesAuthorityWithoutAPayloadOrAHold() {
+		var delivery = new Delivery();
+		var committed = new Committed().owns(new ChunkPos(0, 0), OFFLOADED);
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+
+		int begun = coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), REAL),
+			states(true));
+
+		assertEquals(0, begun);
+		assertTrue(delivery.sent.isEmpty(), "the real server needs no payload");
+		assertTrue(coordinator.mayTick(LEAD), "and nobody is held for it");
+		// The authority moved, so the same ownership is not a crossing at the next boundary either.
+		assertEquals(0, coordinator.tick(OVERWORLD, 42, horseAndRider(), committed, states(true)));
+		assertTrue(delivery.sent.isEmpty());
+	}
+
+	@Test
+	void aGroupThatCannotBeSentIsAbandonedAfterItsLastAttempt() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, member -> Optional.empty());
+
+		long boundary = 41;
+		for (int attempt = 0; attempt < EntityTransferCoordinator.MAX_SEND_ATTEMPTS; attempt++) {
+			assertEquals(0, coordinator.tick(OVERWORLD, boundary, horseAndRider(),
+				committed.owns(new ChunkPos(0, 0), OFFLOADED), member -> Optional.empty()));
+			boundary += EntityTransferCoordinator.RETRY_TICKS;
+		}
+
+		// The attempts are spent, so a capture is no longer run for a group that cannot travel.
+		assertEquals(0, coordinator.tick(OVERWORLD, boundary, horseAndRider(), committed, member -> Optional.empty()));
+		assertTrue(delivery.sent.isEmpty());
+	}
+
+	@Test
+	void aSendThatThrowsIsARefusedSendAndTheBoundaryStillEnds() {
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(),
+			(destination, payload) -> {
+				throw new IllegalStateException("connection closed");
+			});
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+
+		assertEquals(0, coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED),
+			states(true)));
+		assertTrue(coordinator.mayTick(LEAD), "the hold the send left behind is released");
+	}
+
+	@Test
 	void aGroupThatLeavesTheLevelReleasesTheHoldItLeft() {
 		var delivery = new Delivery();
 		var committed = new Committed();
