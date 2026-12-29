@@ -154,6 +154,10 @@ class SubServerStopsTest {
 		assertNotNull(pending.getValue().refusal(), "a boundary that never moved past the anchor refuses the reply");
 		assertTrue(pending.getValue().refusal().contains("no cycle has reported a completed tick"),
 			"and says so by name rather than as a missing boundary, got " + pending.getValue().refusal());
+		assertTrue(pending.getValue().windows().isEmpty(),
+			"and no window is encoded for a reply that cannot be sent - the lane still comes back from frozen()");
+		assertTrue(pending.getValue().frozen().containsKey(CHUNK),
+			"which is what the hand-back restores from");
 	}
 
 	@Test
