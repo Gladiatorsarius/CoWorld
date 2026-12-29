@@ -233,6 +233,18 @@ public final class SubServerSnapshotInstall {
 			var boundary = new ChunkCatchUp.Boundary(snapshot.completedTick(), snapshot.version());
 			var scope = new ChunkCatchUp.Scope(session.attempt(), snapshot.dimension(), position, snapshot.generation());
 			long captureTick = level.getGameTime();
+			// The decode below is a full pass over every block row, and the capture that follows it refuses this tail
+			// when the engine is publishing. Look at the gate first, through the same entry the guarded reads use, so a
+			// busy tail costs one look instead of a decode, a shift and possibly an encode of the whole snapshot.
+			try {
+				if (level.getLightEngine() instanceof PublishedLightGate.Access access) {
+					access.coworld$lightPublicationGate().read(() -> null);
+				}
+			} catch (PublishedLightGate.Busy busy) {
+				CoWorldLog.debug("[subserver] snapshot deferred before reading chunk={} reason={}",
+					position.x() + "," + position.z(), busy.getMessage());
+				return new Result(Outcome.PENDING_VERIFICATION, null, null);
+			}
 			// The snapshot states its scheduled due times on the source's logical clock; this level reads them on its
 			// own, so they move by the offset this install fixes: logical = child tick + offset. The root is decoded once
 			// and moved in place: a shift that re-encoded the whole chunk only to decode it again would pay for two
@@ -282,10 +294,10 @@ public final class SubServerSnapshotInstall {
 				snapshot.generation(), boundary, captureTick, wanted, limits, entities, partitions);
 			// The baseline's streams are the ones this chunk now draws from; a partition from the state it replaced
 			// belongs to that state and is handed back rather than kept beside it.
-			if (randoms.holds(position)) {
-				randoms.release(position);
+			if (randoms.holds(snapshot.dimension(), position)) {
+				randoms.release(snapshot.dimension(), position);
 			}
-			randoms.adopt(position, partition);
+			randoms.adopt(snapshot.dimension(), position, partition);
 			return new Result(Outcome.INSTALLED,
 				new Anchor(position, snapshot.completedTick(), snapshot.version(), snapshot.generation(), slot));
 		} catch (ResidentChunkBlockRestore.UnsupportedBlockPairException unsupported) {
@@ -378,10 +390,10 @@ public final class SubServerSnapshotInstall {
 		if (!pending.session().noteInstalled(pending.scope(), pending.boundary())) {
 			throw new IllegalStateException("resident snapshot session changed during install; keep the destination paused");
 		}
-		if (pending.randoms().holds(position)) {
-			pending.randoms().release(position);
+		if (pending.randoms().holds(pending.snapshot().dimension(), position)) {
+			pending.randoms().release(pending.snapshot().dimension(), position);
 		}
-		pending.randoms().adopt(position, pending.partition());
+		pending.randoms().adopt(pending.snapshot().dimension(), position, pending.partition());
 		var snapshot = pending.snapshot();
 		return new Result(Outcome.INSTALLED, new Anchor(position, snapshot.completedTick(), snapshot.version(),
 			snapshot.generation(), pending.selected()));

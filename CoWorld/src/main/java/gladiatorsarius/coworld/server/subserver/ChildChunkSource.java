@@ -170,7 +170,7 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		if (!level.getServer().isSameThread() || level.isHandlingTick()) return Optional.empty();
 		try {
 			byte[] canonical = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(),
-				entities.entities(level, position), randoms.partitions());
+				entities.entities(level, position), randoms.partitions(dimension));
 			if (canonical.length > limits.bytes()) {
 				CoWorldLog.debug("[rejoin] child hash capture refused chunk={},{} reason=size", position.getMinBlockX()
 					>> 4, position.getMinBlockZ() >> 4);
