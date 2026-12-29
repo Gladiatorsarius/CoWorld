@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.sync;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
+import gladiatorsarius.coworld.common.simulation.NativeSchedulerEligibility;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.resources.Identifier;
@@ -26,9 +27,11 @@ import java.util.Optional;
  * same bytes.
  *
  * <p>Every case it cannot capture is empty rather than a guess: a dimension the server does not have, a chunk that is
- * not loaded, and a level that is handling a tick all produce nothing, and the sender then sends no packet for that
- * chunk. It does not decide whether a chunk may be captured, prove that the bytes are the real server's authoritative
- * state, or send anything.
+ * not loaded, a level that is handling a tick, a capture taken off the server thread, a chunk the level no longer holds
+ * and a level that is not running scheduled ticks all produce nothing, and the sender then sends no packet for that
+ * chunk. A chunk outside scheduled dispatch range still captures, because offload covers chunks the server does not
+ * simulate. It does not decide whether a chunk may be captured, prove that the bytes are the real server's
+ * authoritative state, or send anything.
  *
  * <p>Server thread only.
  */
@@ -77,6 +80,15 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 		if (level.isHandlingTick()) return ChunkSnapshotSender.Captures.Captured.declined(false);
 		LevelChunk loaded = level.getChunkSource().getChunkNow(chunk.position().x(), chunk.position().z());
 		if (loaded == null) return ChunkSnapshotSender.Captures.Captured.declined(false);
+		// A snapshot names a completed tick of a running simulation, so a level that is not running scheduled
+		// ticks, or a chunk the native scheduler no longer holds, has no boundary this capture could name. Nothing
+		// has been read yet, so the caller may give the tick's capture back.
+		var eligibility = NativeSchedulerEligibility.inspect(level, loaded);
+		if (eligibility == NativeSchedulerEligibility.WRONG_THREAD
+			|| eligibility == NativeSchedulerEligibility.NOT_RESIDENT
+			|| eligibility == NativeSchedulerEligibility.LEVEL_NOT_RUNNING_SCHEDULED_TICKS) {
+			return ChunkSnapshotSender.Captures.Captured.declined(false);
+		}
 		randoms.adopt(chunk);
 		try {
 			var captured = ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
