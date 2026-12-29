@@ -11,8 +11,10 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -35,6 +37,8 @@ class SubServerInputChannelTest {
 	private static final UUID OTHER_OWNER = new UUID(0L, 72L);
 	private static final long GENERATION = 5L;
 	private static final UUID CAUSE = new UUID(0L, 81L);
+	/** A second cause: one cause is one action, so reusing it is a conflict rather than the next delivery. */
+	private static final UUID NEXT_CAUSE = new UUID(0L, 82L);
 	private static final InputPackets.BlockUpdate UPDATE =
 		new InputPackets.BlockUpdate(1, 64, 1, "minecraft:stone");
 
@@ -42,7 +46,20 @@ class SubServerInputChannelTest {
 	private static final class Owned implements SubServerInputChannel.Lanes {
 		private final List<InputPackets.BlockUpdate> applied = new ArrayList<>();
 		private final Map<ChunkHashComparer.ChunkKey, SubServerInputLane> lanes = new HashMap<>();
+		private final Set<ChunkHashComparer.ChunkKey> left = new HashSet<>();
 		private final boolean refuseEverything;
+
+		/** The unit this chunk was in leaves, the way a commit to another owner takes it away. */
+		private void disown(ChunkHashComparer.ChunkKey chunk) {
+			left.add(chunk);
+		}
+
+		@Override
+		public boolean owns(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+			if (left.contains(chunk)) return false;
+			if (!OWNER.equals(ownerSession) || generation != GENERATION) return false;
+			return chunk.equals(CHUNK) || chunk.equals(SECOND);
+		}
 
 		private Owned(boolean refuseEverything) {
 			this.refuseEverything = refuseEverything;
@@ -66,9 +83,14 @@ class SubServerInputChannelTest {
 		@Override
 		public Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, UUID ownerSession,
 				long generation) {
-			if (!OWNER.equals(ownerSession) || generation != GENERATION) return Optional.empty();
+			if (!owns(chunk, ownerSession, generation)) return Optional.empty();
 			return Optional.of(lanes.computeIfAbsent(chunk,
 				key -> new SubServerInputLane(key, OWNER, GENERATION, (edited, update) -> { })));
+		}
+
+		@Override
+		public boolean owns(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+			return OWNER.equals(ownerSession) && generation == GENERATION;
 		}
 	}
 
@@ -102,6 +124,90 @@ class SubServerInputChannelTest {
 		var watermark = InputRelay.watermark(frames.get(0));
 		assertEquals(1L, watermark.lastAppliedSequence());
 		assertEquals(scope(CHUNK, OWNER, GENERATION), watermark.scope());
+	}
+
+	@Test
+	void takingTheWindowAlsoStopsHoldingTheLane() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+
+		var taken = channel.takeSnapshot(CHUNK);
+
+		assertTrue(taken.isPresent(), "the lane's own window comes back, not an empty one");
+		assertEquals(1, taken.get().window().pendingInputs().size(), "with the action it was still holding");
+		assertEquals(OWNER, taken.get().ownerSession(), "and the scope it has to be rebuilt at");
+		assertEquals(GENERATION, taken.get().generation());
+		assertEquals(0, channel.laneCount(), "and the lane is gone, so nothing applies behind the reply");
+		assertTrue(channel.takeSnapshot(CHUNK).isEmpty(), "a second take finds nothing to take");
+	}
+
+	@Test
+	void aFrozenChunkRefusesADeliveryInsteadOfStartingASecondHistory() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+		var taken = channel.takeSnapshot(CHUNK).orElseThrow();
+
+		// The lane is out of the map from the capture until the attempt is answered, so a delivery in that window has
+		// to be refused: a lane built now would start at sequence zero, behind the gap, and the frozen window would
+		// have nowhere to go back to.
+		assertEquals(Routed.FROZEN, channel.receive(frame(CHUNK, 2L, NEXT_CAUSE, OWNER, GENERATION)),
+			"a delivery for a frozen chunk waits for the reply");
+		assertEquals(0, channel.laneCount(), "and no lane was built for it");
+		assertTrue(channel.lane(CHUNK).isEmpty(), "so there is none to ask");
+
+		var restored = SubServerInputLane.restore(CHUNK, OWNER, GENERATION, (edited, update) -> { },
+			taken.window());
+		assertTrue(channel.restore(CHUNK, restored), "the frozen mark is what the restore replaces");
+		assertEquals(1, channel.laneCount(), "and the lane is back with the window it held");
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 2L, NEXT_CAUSE, OWNER, GENERATION)),
+			"so the next delivery goes on from where the window left off");
+	}
+
+	@Test
+	void aFrozenChunkStillAnswersTheFloorItHad() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
+		channel.tick(100L);
+		assertEquals(1L, channel.appliedFloor(DIMENSION, CHUNK.position()));
+
+		channel.takeSnapshot(CHUNK).orElseThrow();
+
+		// The driver asks every tail, and "no answer" means a regression there: a chunk that stopped answering would be
+		// dropped as lost, which stops the whole dimension's cycle and leaves a stop reply without its frontier.
+		assertEquals(1L, channel.appliedFloor(DIMENSION, CHUNK.position()),
+			"a frozen chunk answers the floor it had when the stop took its lane");
+		assertEquals(0L, channel.appliedFloor(DIMENSION, SECOND.position()), "and a chunk with no lane still answers zero");
+	}
+
+	@Test
+	void aRestoreNeverReplacesALiveLane() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
+		var other = SubServerInputLane.restore(CHUNK, OWNER, GENERATION, (edited, update) -> { },
+			channel.lane(CHUNK).orElseThrow().snapshot());
+
+		assertFalse(channel.restore(CHUNK, other), "a live lane is never hidden by a restore");
+		assertEquals(1, channel.laneCount());
+	}
+
+	@Test
+	void forgettingAFrozenChunkLeavesNothingBehind() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
+		channel.takeSnapshot(CHUNK).orElseThrow();
+
+		// A sent reply hands the chunk over: the mark goes too, or the chunk would refuse deliveries for an attempt
+		// that is already over.
+		channel.forget(CHUNK);
+
+		assertEquals(0, channel.laneCount());
+		assertEquals(Routed.RETIRED, channel.receive(frame(CHUNK, 2L, CAUSE, OWNER, GENERATION)),
+			"the chunk is answered by the lane it had, which retired with the take");
 	}
 
 	@Test
@@ -176,6 +282,19 @@ class SubServerInputChannelTest {
 	}
 
 	@Test
+	void aLaneWhoseUnitLeftIsRefusedAndDropped() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+
+		owned.disown(CHUNK);
+
+		assertEquals(Routed.UNOWNED, channel.receive(frame(CHUNK, 2L, new UUID(0L, 84L), OWNER, GENERATION)),
+			"a lane left behind by a unit that left does not apply into a chunk another owner writes");
+		assertEquals(0, channel.laneCount(), "and it is gone rather than held for the next delivery");
+	}
+
+	@Test
 	void aChunkWithNoLaneIsRefusedEvenWhenTheChildOwnsOthers() {
 		Owned owned = new Owned(true);
 		var channel = new SubServerInputChannel(owned);
@@ -208,6 +327,46 @@ class SubServerInputChannelTest {
 		channel.receive(frame(CHUNK, 2L, CAUSE, OWNER, GENERATION));
 		assertTrue(channel.tick(100L).isEmpty());
 		assertTrue(owned.applied.isEmpty());
+	}
+
+	/**
+	 * A child whose lane source builds a lane per scope, the way {@code OwnedChunkLanes} does: a chunk that comes back
+	 * at a later generation is a different lane, not the retired one.
+	 */
+	private static final class Reacquired implements SubServerInputChannel.Lanes {
+		private final List<InputPackets.BlockUpdate> applied = new ArrayList<>();
+
+		@Override
+		public Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, UUID ownerSession,
+				long generation) {
+			return owns(chunk, ownerSession, generation)
+				? Optional.of(new SubServerInputLane(chunk, ownerSession, generation,
+					(edited, update) -> applied.add(update)))
+				: Optional.empty();
+		}
+
+		@Override
+		public boolean owns(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+			return chunk.equals(CHUNK) && (generation == GENERATION || generation == GENERATION + 1);
+		}
+	}
+
+	@Test
+	void aChunkThatComesBackAtALaterGenerationGetsAWorkingLane() {
+		var reacquired = new Reacquired();
+		var channel = new SubServerInputChannel(reacquired);
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+
+		// The unit leaves: this is what SubServerAgent.releaseChunk does to the channel for each of its chunks.
+		channel.forget(CHUNK);
+		assertEquals(0, channel.laneCount());
+
+		assertEquals(Routed.ACCEPTED,
+			channel.receive(frame(CHUNK, 1L, NEXT_CAUSE, OTHER_OWNER, GENERATION + 1)),
+			"a chunk that comes back at a later generation is given a fresh lane, not refused as the wrong scope");
+		assertEquals(1, channel.laneCount());
+		channel.tick(100L);
+		assertEquals(List.of(UPDATE), reacquired.applied, "and that lane applies its inputs");
 	}
 
 	@Test
@@ -247,15 +406,16 @@ class SubServerInputChannelTest {
 		var channel = new SubServerInputChannel(owned);
 		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
 
-		assertEquals(0L, channel.appliedFor(DIMENSION, CHUNK.position()).orElseThrow(),
+		assertEquals(0L, channel.appliedFloor(DIMENSION, CHUNK.position()),
 			"a lane that applied nothing reports sequence zero");
 		channel.tick(100L);
-		assertEquals(1L, channel.appliedFor(DIMENSION, CHUNK.position()).orElseThrow());
-		assertTrue(channel.appliedFor(DIMENSION, SECOND.position()).isEmpty(), "no lane, nothing applied");
-		assertTrue(channel.appliedFor(null, CHUNK.position()).isEmpty());
-		assertTrue(channel.appliedFor(DIMENSION, null).isEmpty());
-		assertTrue(channel.appliedFor(Identifier.fromNamespaceAndPath("minecraft", "the_nether"),
-			CHUNK.position()).isEmpty());
+		assertEquals(1L, channel.appliedFloor(DIMENSION, CHUNK.position()));
+		assertEquals(0L, channel.appliedFloor(DIMENSION, SECOND.position()),
+			"a chunk with no lane answers zero, not nothing: the driver reads no answer as a regression");
+		assertEquals(0L, channel.appliedFloor(null, CHUNK.position()));
+		assertEquals(0L, channel.appliedFloor(DIMENSION, null));
+		assertEquals(0L, channel.appliedFloor(Identifier.fromNamespaceAndPath("minecraft", "the_nether"),
+			CHUNK.position()));
 	}
 
 	@Test

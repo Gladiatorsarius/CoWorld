@@ -538,7 +538,12 @@ public final class SubServerSnapshotInstall {
 				return new Attempt(snapshot, null, outcome);
 			}
 			var anchor = result.anchor();
-			versions.anchor(position, anchor.completedTick(), anchor.version());
+			if (!versions.anchor(snapshot.dimension(), position, anchor.completedTick(), anchor.version())) {
+				// An anchor that does not move the chunk forward is refused, and a chunk whose boundary cannot move is a
+				// chunk every stop reply for it will refuse: say so rather than freezing the number in silence.
+				CoWorldLog.warn("[subserver] snapshot anchor refused chunk={} tick={} version={}",
+					snapshot.x() + "," + snapshot.z(), anchor.completedTick(), anchor.version());
+			}
 			CoWorldLog.debug("[subserver] snapshot installed chunk={} tick={} version={} generation={}",
 				snapshot.x() + "," + snapshot.z(), anchor.completedTick(), anchor.version(), anchor.generation());
 			return new Attempt(snapshot, new Installed(snapshot, anchor), null);
@@ -596,7 +601,12 @@ public final class SubServerSnapshotInstall {
 					continue;
 				}
 				var anchor = result.anchor();
-				versions.anchor(entry.getKey().position(), anchor.completedTick(), anchor.version());
+				if (!versions.anchor(snapshot.dimension(), entry.getKey().position(), anchor.completedTick(),
+						anchor.version())) {
+					CoWorldLog.warn("[subserver] snapshot anchor refused chunk={} tick={} version={}",
+						entry.getKey().position().x() + "," + entry.getKey().position().z(), anchor.completedTick(),
+						anchor.version());
+				}
 				CoWorldLog.debug("[subserver] snapshot verified chunk={} tick={} version={}",
 					entry.getKey().position().x() + "," + entry.getKey().position().z(), anchor.completedTick(),
 					anchor.version());
@@ -630,7 +640,7 @@ public final class SubServerSnapshotInstall {
 		/** A snapshot this child already installed: same chunk, generation, boundary and version. */
 		private boolean installed(SnapshotPackets.Snapshot snapshot) {
 			var position = new ChunkPos(snapshot.x(), snapshot.z());
-			var boundary = versions.boundary(position);
+			var boundary = versions.boundary(snapshot.dimension(), position);
 			return boundary.isPresent() && boundary.get().completedTick() == snapshot.completedTick()
 				&& boundary.get().version() == snapshot.version()
 				&& ownership.generationOf(snapshot.dimension(), position).orElse(Long.MIN_VALUE)

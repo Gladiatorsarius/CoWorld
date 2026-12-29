@@ -12,6 +12,7 @@ import gladiatorsarius.coworld.common.hash.ResidentChunkDeltaInstall;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSourceDriver;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSourceTrack;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
@@ -77,6 +78,95 @@ class SubServerCycleDriverTest {
 	private void track(ChunkPos chunk) {
 		assertTrue(driver.track(null, scope(chunk), SELECTED, boundary(TICK, VERSION), HISTORY, List.of()),
 			"the baseline is accepted");
+	}
+
+	/** One delivery frame for {@link #CHUNK}, at the session and generation the tests' scopes name. */
+	private static byte[] deliveryFrame(long sequence) {
+		var action = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+		gladiatorsarius.coworld.common.protocol.InputPackets.BlockUpdate.CODEC.encode(action,
+			new gladiatorsarius.coworld.common.protocol.InputPackets.BlockUpdate(SELECTED.getX(), SELECTED.getY(),
+				SELECTED.getZ(), "minecraft:andesite"));
+		byte[] bytes = new byte[action.readableBytes()];
+		action.readBytes(bytes);
+		action.release();
+		return gladiatorsarius.coworld.common.protocol.InputRelay.deliveryFrame(
+			new gladiatorsarius.coworld.common.protocol.InputPackets.Delivery(
+				new gladiatorsarius.coworld.common.protocol.InputPackets.Scope(DIMENSION, CHUNK.x(), CHUNK.z(),
+					ATTEMPT, GENERATION), sequence, new UUID(0L, 0xACEDL), bytes));
+	}
+
+	/**
+	 * The chain a freeze sits in: the stop takes the lane, the driver asks the channel for the applied floor on every
+	 * tail, and a chunk that stops answering is dropped as lost - which stops the whole dimension's cycle and leaves the
+	 * stop reply without the frontier it names.
+	 */
+	@Test
+	void aChunkWhoseLaneAFreezeTookStillProducesItsNextCycle() {
+		var key = new ChunkHashComparer.ChunkKey(DIMENSION, CHUNK);
+		var channel = new SubServerInputChannel(new SubServerInputChannel.Lanes() {
+			@Override
+			public Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, UUID ownerSession,
+					long generation) {
+				return owns(chunk, ownerSession, generation)
+					? Optional.of(new SubServerInputLane(chunk, ATTEMPT, GENERATION, (edited, update) -> { }))
+					: Optional.empty();
+			}
+
+			@Override
+			public boolean owns(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+				return chunk.equals(key) && ATTEMPT.equals(ownerSession) && generation == GENERATION;
+			}
+		});
+		channel.receive(deliveryFrame(1L));
+		// Applied, so the floor this chunk answers is a number a dropped mark cannot imitate.
+		channel.tick(1L);
+		var frozenDriver = new SubServerCycleDriver(source,
+			new HeartbeatEmitter(new DeltaProducer(new CycleEnvelopeCodec(), new ResendHistory(600, 1_000_000))),
+			chunk -> OptionalLong.of(channel.appliedFloor(DIMENSION, chunk)));
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		assertTrue(frozenDriver.track(null, scope(CHUNK), SELECTED, boundary(TICK, VERSION), HISTORY, List.of()),
+			"the chunk is tracked from its install anchor");
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
+
+		channel.takeSnapshot(key).orElseThrow();
+
+		var produced = frozenDriver.tail(noEntities(), TICK + 1);
+
+		assertTrue(produced.isPresent(), "a chunk whose lane a freeze took still completes its tick");
+		assertEquals(TICK + 1, produced.orElseThrow().frontiers().get(HISTORY).tick(),
+			"so the stop reply has the tick past the stop that it names");
+
+		// The reply goes out at that point, and the chunk has to go on producing afterwards: a mark that was dropped
+		// when the marker was sent would answer a floor of zero one tail later, which reads as a regression and stops
+		// the session's cycle stream.
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 2, VERSION));
+		var afterReply = frozenDriver.tail(noEntities(), TICK + 2);
+
+		assertTrue(afterReply.isPresent(), "the chunk still produces the tail after the reply");
+		assertEquals(TICK + 2, afterReply.orElseThrow().frontiers().get(HISTORY).tick());
+		assertEquals(1L, channel.appliedFloor(DIMENSION, CHUNK),
+			"and it still answers the floor it applied: a mark that was dropped would answer zero, which is what the "
+				+ "driver reads as a regression");
+		assertTrue(channel.lane(key).isEmpty(), "with no live lane, so nothing applies behind the reply");
+	}
+
+	@Test
+	void retiringOneChunkLeavesItsSiblingsProducing() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		source.answer(OTHER_CHUNK, new ResidentChunkSourceDriver.Baseline(scope(OTHER_CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+		assertTrue(driver.track(null, scope(OTHER_CHUNK), SELECTED, boundary(TICK, VERSION), HISTORY, List.of()),
+			"both chunks of the unit ride the same history");
+
+		driver.retire(CHUNK);
+		source.answer(OTHER_CHUNK, unchanged(OTHER_CHUNK, TICK + 1, VERSION));
+
+		var produced = driver.tail(noEntities(), TICK + 1);
+
+		assertTrue(produced.isPresent(), "the sibling keeps the history's frontier and goes on producing");
 	}
 
 	private static java.util.function.Function<ChunkPos, List<? extends Entity>> noEntities() {
