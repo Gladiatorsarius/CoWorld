@@ -11,18 +11,28 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.Queue;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
+import gladiatorsarius.coworld.common.handover.HashRelay;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.InputRelay;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
+import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
+import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import gladiatorsarius.coworld.common.protocol.GroupRelay;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
@@ -51,6 +61,12 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.entity.EntityTypeTest;
+import gladiatorsarius.coworld.common.protocol.PlayerRelease;
+import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
+import gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals;
+import gladiatorsarius.coworld.server.playerborder.ChildPlayerRelease;
+import gladiatorsarius.coworld.server.playerborder.ChildPositionSender;
+import gladiatorsarius.coworld.server.playerborder.ChildSidePlayer;
 
 /**
  * The sub-server role inside the child process ({@code docs/client-server-bootstrap.md}). The same
@@ -71,6 +87,11 @@ public final class SubServerAgent {
 		new CanonicalReader.Limits(SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
 	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
 	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
+	/** Entity groups that may wait for one tail, on the same rule as a snapshot: refused rather than unbounded. */
+	private static final int GROUP_INTAKE_CAPACITY = 64;
+	/** The bounds one member's complete state is decoded under when a relayed group is installed. */
+	private static final CanonicalReader.Limits GROUP_LIMITS =
+		new CanonicalReader.Limits(GroupPackets.MAX_MEMBER_BYTES, 32, 4_000_000);
 
 	/** The one agent of this process, for callers that report a failure from elsewhere. */
 	private static volatile SubServerAgent instance;
@@ -102,6 +123,15 @@ public final class SubServerAgent {
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	/** The random partitions those baselines carry, one per installed chunk. */
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
+	/** Entity groups the client relayed, installed at the paused tail of this child's next tick. */
+	private final SubServerGroupInstall groups = new SubServerGroupInstall(GROUP_INTAKE_CAPACITY);
+	/** This child's own world, answering whether a chunk exists and what the digest of its content is. */
+	private final ChildChunkSource chunkSource = new ChildChunkSource(this::levelFor, this::entitiesOf, randoms,
+		SNAPSHOT_LIMITS);
+	/** What the client asked about its cached chunks, bounded and answered at a tail. */
+	private final ChildChunkHashes hashes = new ChildChunkHashes(chunkSource);
+	/** Questions taken on the link thread, settled on the server thread at the next tail. */
+	private final Queue<HashRelay.Request> hashQuestions = new ConcurrentLinkedQueue<>();
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
@@ -128,6 +158,16 @@ public final class SubServerAgent {
 		agent.install();
 		return agent;
 	}
+
+	/** The player this child simulates, and the position frames it publishes for them. */
+	private final ChildPositionSender positionSender =
+		new ChildPositionSender();
+	/** Releases that arrived for this child, applied at the next tick tail on the server thread. */
+	private final java.util.concurrent.ConcurrentLinkedQueue<PlayerRelease>
+		releaseQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+	/** Player states that arrived for this child and become players at the next tick tail. */
+	private final ChildPlayerArrivals playerArrivals =
+		new ChildPlayerArrivals();
 
 	/** The running sub-server role, or null outside a launched child. */
 	public static SubServerAgent agent() {
@@ -166,7 +206,11 @@ public final class SubServerAgent {
 		OutputStream out = linkOut;
 		if (out != null) {
 			try {
-				SubServerLink.writeFrame(out, SubServerLink.failureFrame(reason));
+				// The tick thread writes cycles and install answers on this stream; one frame is a length and a
+				// body, so two writers must not interleave them.
+				synchronized (out) {
+					SubServerLink.writeFrame(out, SubServerLink.failureFrame(reason));
+				}
 			} catch (IOException exception) {
 				CoWorldLog.warn("[subserver] failure report could not be sent reason={}", exception.getMessage());
 			}
@@ -192,6 +236,7 @@ public final class SubServerAgent {
 		applyOwnedChunks();
 		applySnapshots();
 		applyInputs();
+		publishPlayerPosition();
 		lifeline(System.in, () -> halt("parent closed stdin"));
 	}
 
@@ -327,6 +372,10 @@ public final class SubServerAgent {
 			receiveSnapshot(frame);
 			return;
 		}
+		if (GroupRelay.isGroupFrame(frame)) {
+			receiveGroup(frame);
+			return;
+		}
 		var accepted = SubServerLink.sessionOf(frame);
 		if (accepted != null) {
 			ownership.session(accepted);
@@ -360,6 +409,22 @@ public final class SubServerAgent {
 				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
 					commit.attemptId(), commit.generation(), ownership.units().size());
 			}
+			case PlayerStatePackets.Transfer transfer -> {
+				// A player state arrived: it becomes this child's player at the next tail, never on this thread.
+				playerArrivals.arrived(transfer);
+				CoWorldLog.debug("[subserver] player state arrived player={} tick={}", transfer.playerId(),
+					transfer.completedTick());
+			}
+			case PlayerRelease release -> {
+				// Queued, not acted on here: this runs on the link's reader thread, and taking a player out of a level
+				// is not something that thread may do. The tick tail applies it.
+				releaseQueue.add(release);
+				CoWorldLog.debug("[subserver] release arrived player={}", release.playerId());
+			}
+			case HashRelay.Request request -> {
+				// The level is only touched at a tail, so a question waits for the next one rather than reading here.
+				hashQuestions.add(request);
+			}
 			case HandoverPackets.Abort abort -> {
 				ownership.aborted(abort.attemptId());
 				offers.retire(abort.attemptId());
@@ -388,6 +453,159 @@ public final class SubServerAgent {
 	}
 
 	/**
+	 * One entity group the client relayed. It waits for this child's next paused tail, because the install creates
+	 * entities in a level that must not be handling a tick; an undecodable frame is dropped with a line, like a
+	 * snapshot the child cannot read.
+	 */
+	private void receiveGroup(byte[] frame) {
+		GroupPackets.EntityGroupState group;
+		try {
+			group = GroupRelay.payload(frame);
+		} catch (RuntimeException undecodable) {
+			CoWorldLog.debug("[subserver] entity group dropped reason={}", undecodable.getMessage());
+			return;
+		}
+		if (!acceptGroup(groups, group, this::answer)) {
+			CoWorldLog.debug("[subserver] entity group refused lead={} reason=intake full", group.lead());
+			return;
+		}
+		CoWorldLog.debug("[subserver] entity group received dimension={} lead={} members={} generation={}",
+			group.dimension(), group.lead(), group.members().size(), group.generation());
+	}
+
+	/**
+	 * Install one relayed group at this tail. The child installs only a group whose lead chunk it owns at exactly the
+	 * generation the payload names: a group for another owner's chunk, or for an older generation, is not this
+	 * child's to install. The group replaces only the members it carries: every other entity in the lead's chunk is
+	 * another group of its own, with its own transfer and its own hold, and removing it here would delete an entity
+	 * whose install has already been answered.
+	 */
+	private SubServerGroupInstall.Outcome installGroup(GroupPackets.EntityGroupState group) {
+		var level = levelFor(group.dimension());
+		if (level == null) return SubServerGroupInstall.Outcome.REFUSED_NOT_PAUSED;
+		var refusal = refusal(ownership.generationOf(group.dimension(), group.leadChunk()), group.generation(),
+			level.isHandlingTick());
+		if (refusal.isPresent()) return refusal.get();
+		var outcome = installAt(new ServerEntityGroupSlots(level, GROUP_LIMITS), group.members());
+		return outcome == EntityGroupInstall.Outcome.INSTALLED ? SubServerGroupInstall.Outcome.INSTALLED
+			: SubServerGroupInstall.Outcome.FAILED;
+	}
+
+	/**
+	 * Install one group over whatever the destination already holds. A repeated attempt finds the members it installed
+	 * itself - the child answered and the answer was lost, or the child died after installing - so a group that is all
+	 * here is the answer, and a half-installed one is replaced whole rather than added to. A present member's state is
+	 * kept until the install ends, so an install that fails puts back exactly what it took out: the destination then
+	 * holds neither a hole nor a copy that no longer matches the group.
+	 *
+	 * <p>Its own method over the slots seam, so the mixed case - some members here, some not - is provable without a
+	 * level, which is the case the retry window turns on.
+	 */
+	static EntityGroupInstall.Outcome installAt(EntityGroupInstall.Slots slots,
+			List<GroupPackets.Member> members) {
+		// Presence is asked before any state is read: a group that is all here - the repeated attempt whose answer was
+		// lost - costs one lookup per member and no capture at all.
+		boolean allPresent = true;
+		for (GroupPackets.Member member : members) {
+			if (!slots.holds(member.uuid())) {
+				allPresent = false;
+				break;
+			}
+		}
+		if (allPresent) return EntityGroupInstall.Outcome.INSTALLED;
+		var present = presentMembers(slots, members);
+		for (UUID member : present.keySet()) slots.remove(member);
+		var outcome = EntityGroupInstall.install(slots, members);
+		if (outcome == EntityGroupInstall.Outcome.INSTALLED) return outcome;
+		// One call for the whole set: the seam creates every member before it attaches any link, so a vehicle and its
+		// passenger come back linked whichever order the map hands them over in.
+		slots.restoreAll(present);
+		return outcome;
+	}
+
+	/**
+	 * The members of this group the level already holds, with the state it holds them in, which a repeated install must
+	 * not create again and must put back if the install fails. Presence is asked first, because a capture is the
+	 * expensive half: a group that is nowhere here costs one lookup per member and no capture at all.
+	 */
+	static Map<UUID, byte[]> presentMembers(EntityGroupInstall.Slots slots, List<GroupPackets.Member> members) {
+		var present = new HashMap<UUID, byte[]>();
+		for (GroupPackets.Member member : members) {
+			if (!slots.holds(member.uuid())) continue;
+			slots.resident(member.uuid()).ifPresent(state -> present.put(member.uuid(), state));
+		}
+		return present;
+	}
+
+	/**
+	 * Whether this child must refuse a group before installing it. It installs only a group whose lead chunk it owns at
+	 * exactly the generation the payload names, and only at a paused tail. The decision is its own method so it is
+	 * provable without a level, which the install itself needs.
+	 */
+	static Optional<SubServerGroupInstall.Outcome> refusal(OptionalLong ownedGeneration, long generation,
+			boolean handlingTick) {
+		if (ownedGeneration.isEmpty() || ownedGeneration.getAsLong() != generation) {
+			return Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED);
+		}
+		if (handlingTick) return Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_PAUSED);
+		return Optional.empty();
+	}
+
+
+	/**
+	 * Install one group a tail drained and answer it, including when the install itself throws: an unanswered group
+	 * keeps the server's hold for the whole transfer window, and the drain's catch would record a failure nobody
+	 * on the server side ever hears about. The failure is rethrown after the answer, so the drain still logs it and
+	 * still records the attempt as failed.
+	 */
+	static SubServerGroupInstall.Outcome installAndAnswer(GroupPackets.EntityGroupState group,
+			SubServerGroupInstall.Install install, java.util.function.Consumer<GroupPackets.GroupInstalled> answer) {
+		SubServerGroupInstall.Outcome outcome;
+		try {
+			outcome = install.install(group);
+		} catch (RuntimeException failure) {
+			answer.accept(answerTo(group, false));
+			throw failure;
+		}
+		answer.accept(answerTo(group, outcome == SubServerGroupInstall.Outcome.INSTALLED));
+		return outcome;
+	}
+
+	/**
+	 * Take one relayed group into the intake, and answer it failed when there is no room for it. The server is holding
+	 * the attempt, so an unanswered refusal would cost it the whole transfer window and then a retry that finds the
+	 * intake just as full; the answer ends the hold now and counts the attempt at once.
+	 *
+	 * @return whether the group is waiting for a tail here
+	 */
+	static boolean acceptGroup(SubServerGroupInstall intake, GroupPackets.EntityGroupState group,
+			java.util.function.Consumer<GroupPackets.GroupInstalled> answer) {
+		if (intake.accept(group)) return true;
+		answer.accept(answerTo(group, false));
+		return false;
+	}
+
+	/** Write one install answer to the link, if this child still has one. */
+	private void answer(GroupPackets.GroupInstalled answer) {
+		OutputStream out = linkOut;
+		if (out == null) return;
+		try {
+			synchronized (out) {
+				SubServerLink.writeFrame(out, GroupRelay.installedFrame(answer));
+			}
+		} catch (IOException failed) {
+			CoWorldLog.debug("[subserver] install answer not sent lead={} reason={}", answer.lead(),
+				failed.getMessage());
+		}
+	}
+
+	/** The answer one group's install sends back: it names the attempt, the boundary and the verdict. */
+	static GroupPackets.GroupInstalled answerTo(GroupPackets.EntityGroupState group, boolean installed) {
+		return new GroupPackets.GroupInstalled(group.attemptId(), group.dimension(), group.lead(),
+			group.generation(), group.completedTick(), installed);
+	}
+
+	/**
 	 * The producing side of the child's tail, in the order the two halves depend on each other: every chunk tracked
 	 * before this tick produces its row and the tick's one cycle goes out, and only then are the snapshots that
 	 * arrived since the last tail installed, so a chunk tracked at this tail starts producing on the next one. The
@@ -396,6 +614,7 @@ public final class SubServerAgent {
 	private void applySnapshots() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
+			answerHashQuestions(current);
 			produceCycles(current);
 			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
 			// had a tick to publish the light it queued, so the verdict is the chunk's own state, and a chunk that
@@ -403,13 +622,40 @@ public final class SubServerAgent {
 			for (var attempt : snapshots.verifyAtTickTail(this::verifySnapshot)) {
 				settle(attempt);
 			}
-			if (snapshots.waiting() == 0) {
-				return;
+			if (snapshots.waiting() != 0) {
+				for (var attempt : snapshots.drainAtTickTail(this::installSnapshot)) {
+					settle(attempt);
+				}
 			}
-			for (var attempt : snapshots.drainAtTickTail(this::installSnapshot)) {
-				settle(attempt);
+			// A relayed entity group installs at the same paused tail, and after the chunks it may sit in: a snapshot
+			// installed above must not land on top of a group this tail already answered installed for.
+			for (var outcome : groups.drainAtTickTail(
+				group -> installAndAnswer(group, this::installGroup, this::answer))) {
+				if (outcome != SubServerGroupInstall.Outcome.INSTALLED) {
+					CoWorldLog.debug("[subserver] entity group not installed outcome={}", outcome);
+				}
 			}
 		});
+	}
+
+	/**
+	 * Answers what the client asked about the chunks it still holds. The question was taken on the link thread and is
+	 * settled here, at the tail: nothing reads a level off the server thread, and a capture lands at the completed tick
+	 * it requires. One reply goes out per dimension, once every chunk asked for is answered or given up.
+	 */
+	private void answerHashQuestions(MinecraftServer current) {
+		long tick = current.getTickCount();
+		HashRelay.Request question;
+		while ((question = hashQuestions.poll()) != null) {
+			int held = hashes.accept(question, tick);
+			CoWorldLog.debug("[rejoin] child hash question dimension={} asked={} held={}", question.dimension(),
+				question.chunks().size(), held);
+		}
+		hashes.tick(tick, reply -> {
+			send(HandoverRelay.frame(reply));
+			CoWorldLog.debug("[rejoin] child hash answered dimension={} chunks={}", reply.dimension(),
+				reply.chunks().size());
+		}, ChildChunkHashes.CAPTURE_BUDGET_NANOS, System::nanoTime);
 	}
 
 	/** One cycle per completed tick per level, carrying that tick's changed records or the heartbeat alone. */
@@ -569,6 +815,65 @@ public final class SubServerAgent {
 		});
 	}
 
+	/**
+	 * Where the player this child simulates is, once per tick, on its way to the real server.
+	 *
+	 * <p>One frame per tick and no more: the sender refuses a tick it has already published, and with nobody simulated -
+	 * which is every child that has not been handed a player - a tick costs one null check and writes nothing.
+	 */
+	private void publishPlayerPosition() {
+		ServerTickEvents.END_SERVER_TICK.register(current -> {
+			server = current;
+			// A state that arrived becomes this child's player here, on the server thread, and that player is who the
+			// position frames are about from the next tick on.
+			playerArrivals.take(state -> {
+				ServerLevel level = levelFor(state.dimension());
+				if (level == null) {
+					CoWorldLog.debug("[subserver] player state for an unloaded dimension player={} dimension={}",
+						state.playerId(), state.dimension());
+					return java.util.Optional.empty();
+				}
+				// A new state for the player this child already simulates replaces that player: the old one is taken
+				// out of the level first, because two registered players cannot share a UUID.
+				positionSender.stop(this::send);
+				var made = ChildSidePlayer.spawn(level, state);
+				made.ifPresent(player -> positionSender.simulate(player, state.sessionId(), state.destinationGeneration()));
+				if (made.isEmpty()) {
+					CoWorldLog.debug("[subserver] player state did not read player={}", state.playerId());
+				}
+				return made;
+			});
+			// A release says the real server has this player back: the child stops simulating them, on this thread.
+			for (var release = releaseQueue.poll(); release != null; release = releaseQueue.poll()) {
+				var verdict = ChildPlayerRelease.decide(
+					positionSender.sessionId(),
+					positionSender.simulated().map(net.minecraft.server.level.ServerPlayer::getUUID), release);
+				switch (verdict) {
+					case RELEASE -> {
+						positionSender.stop(this::send);
+						CoWorldLog.debug("[subserver] released player={} session={}", release.playerId(),
+							release.sessionId());
+					}
+					case IGNORE_OTHER_PLAYER -> CoWorldLog.debug(
+						"[subserver] release names another player ignored player={} simulating={}", release.playerId(),
+						positionSender.simulated().map(net.minecraft.server.level.ServerPlayer::getUUID).orElse(null));
+					case IGNORE_OTHER_SESSION -> CoWorldLog.debug(
+						"[subserver] release names another session ignored session={} simulating={}",
+						release.sessionId(), positionSender.sessionId().orElse(null));
+					case NOTHING_SIMULATED -> CoWorldLog.debug(
+						"[subserver] release ignored because nobody is simulated player={}", release.playerId());
+				}
+			}
+			// The level ticks the player's entity, and that is not the whole tick: vanilla drives a server player's
+			// own simulation - its movement, its interaction with the world - from its connection, which calls
+			// ServerPlayer.doTick. A simulated player's connection goes nowhere and nothing ticks it, so without this
+			// call the player is level-ticked, motionless, and the same position is published every tick. Calling
+			// tick() here as well would be the double tick; calling the simulation is the missing half.
+			positionSender.simulated().ifPresent(ChildSidePlayer::simulate);
+			positionSender.tick(current.getTickCount(), this::send);
+		});
+	}
+
 	/** The child's level for a dimension, or null when the server does not have it loaded. */
 	private ServerLevel levelFor(Identifier dimension) {
 		MinecraftServer current = server;
@@ -582,7 +887,9 @@ public final class SubServerAgent {
 			return;
 		}
 		try {
-			SubServerLink.writeFrame(out, frame);
+			synchronized (out) {
+				SubServerLink.writeFrame(out, frame);
+			}
 		} catch (IOException closed) {
 			CoWorldLog.debug("[subserver] link write failed reason={}", closed.getMessage());
 		}
@@ -639,6 +946,12 @@ public final class SubServerAgent {
 	private void halt(String reason) {
 		CoWorldLog.info("[subserver] stopping reason={}", reason);
 		MinecraftServer current = server;
+		// A chunk held for a rejoin answer is given back here: the tickets are this child's, and a stopped child must
+		// not leave them forcing chunks in a world another process is about to take over.
+		if (current != null && current.isSameThread()) {
+			hashes.clear();
+			chunkSource.clear();
+		}
 		if (current == null) {
 			Runtime.getRuntime().halt(0);
 			return;

@@ -21,6 +21,18 @@ public final class CoWorldDefaults {
 
 	/** Whether a player action on a chunk a child owns leaves the real server as that owner's input. Off by default. */
 	public static final boolean FORWARD_PLAYER_INPUT = false;
+	/**
+	 * Whether the real server may stop publishing a player whose chunk a child owns. Off by default: the freeze is only
+	 * safe once the whole round trip exists - input reaches the child, the child's position reaches the real client,
+	 * the state comes back - and switching it on before then would leave players stuck.
+	 */
+	public static final boolean PLAYER_FREEZE_ENABLED = false;
+	/**
+	 * How far a frozen player's client may drift from the child's position before it is corrected, in blocks. Small
+	 * enough that a player does not see themselves somewhere else, large enough not to fight the client's own
+	 * prediction every tick.
+	 */
+	public static final double POSITION_CORRECTION_THRESHOLD = 0.5;
 	public static final int HANDOVER_OFFER_TIMEOUT_TICKS = 100;
 	public static final int DISCONNECT_GRACE_TICKS = 20;
 	public static final int RESEND_HISTORY_TICKS = 200;

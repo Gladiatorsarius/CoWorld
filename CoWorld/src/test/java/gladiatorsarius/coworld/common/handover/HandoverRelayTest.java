@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -40,6 +41,37 @@ class HandoverRelayTest {
 	@Test
 	void framesAStopWithItsOwnTag() {
 		assertRelays(HandoverRelay.STOP, stop());
+	}
+
+	@Test
+	void framesAPlayerStateWithItsOwnTag() {
+		var transfer = new gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer(
+			new UUID(0L, 11L), SESSION, 40L, OVERWORLD, 0.25, -0.5, 0.0, 3L, true, new byte[]{10, 0, 0},
+			new byte[]{10, 0, 0});
+
+		var frame = HandoverRelay.frame(transfer);
+
+		assertArrayEquals(new byte[]{HandoverRelay.PLAYER_STATE}, Arrays.copyOf(frame, 1),
+			"a player state has its own tag, so a child can tell it from a handover step");
+		var decoded = assertInstanceOf(gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.class,
+			HandoverRelay.payload(frame));
+		assertEquals(transfer.playerId(), decoded.playerId());
+		assertEquals(3L, decoded.destinationGeneration());
+		assertArrayEquals(transfer.savedData(), decoded.savedData());
+	}
+
+	@Test
+	void framesAPlayerPositionWithItsOwnTag() {
+		var position = new gladiatorsarius.coworld.common.protocol.PlayerPosition(SESSION, new UUID(0L, 12L), 41L,
+			1.5, 64.0, -3.25, 90.0f, -12.5f);
+
+		var frame = HandoverRelay.frame(position);
+
+		assertArrayEquals(new byte[]{HandoverRelay.PLAYER_POSITION}, Arrays.copyOf(frame, 1),
+			"a player position has its own tag, so a child can tell it from a handover step");
+		var decoded = assertInstanceOf(gladiatorsarius.coworld.common.protocol.PlayerPosition.class,
+			HandoverRelay.payload(frame));
+		assertEquals(position, decoded);
 	}
 
 	@Test

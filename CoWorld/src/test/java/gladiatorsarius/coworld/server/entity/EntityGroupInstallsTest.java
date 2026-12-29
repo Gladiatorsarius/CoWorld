@@ -29,7 +29,7 @@ class EntityGroupInstallsTest {
 		assertFalse(installs.mayTick(LEAD), "the lead waits for the whole group");
 		assertFalse(installs.mayTick(PASSENGER));
 		assertFalse(installs.mayTick(TRAILING), "a trailing member waits even though it is in another chunk");
-		assertEquals(1, installs.count());
+		assertTrue(installs.pending(GROUP).isPresent());
 	}
 
 	@Test
@@ -42,7 +42,6 @@ class EntityGroupInstallsTest {
 		assertTrue(installs.mayTick(LEAD));
 		assertTrue(installs.mayTick(PASSENGER));
 		assertTrue(installs.mayTick(TRAILING));
-		assertEquals(0, installs.count());
 		assertTrue(installs.pending(GROUP).isEmpty());
 	}
 
@@ -54,7 +53,7 @@ class EntityGroupInstallsTest {
 		assertFalse(installs.release(GROUP, 3L, 100L), "another generation cannot release this transfer");
 		assertFalse(installs.release(GROUP, 4L, 99L), "nor another tick");
 		assertFalse(installs.mayTick(PASSENGER), "the group is still mid-transfer");
-		assertEquals(1, installs.count());
+		assertTrue(installs.pending(GROUP).isPresent());
 	}
 
 	@Test
@@ -62,9 +61,9 @@ class EntityGroupInstallsTest {
 		var installs = new EntityGroupInstalls();
 		installs.expect(GROUP, 4L, 100L, Set.of(LEAD, PASSENGER, TRAILING));
 
-		var replaced = installs.expect(GROUP, 5L, 101L, Set.of(LEAD, PASSENGER));
+		installs.expect(GROUP, 5L, 101L, Set.of(LEAD, PASSENGER));
 
-		assertEquals(Set.of(LEAD, PASSENGER, TRAILING), replaced.orElseThrow().members());
+		assertEquals(Set.of(LEAD, PASSENGER), installs.pending(GROUP).orElseThrow().members());
 		assertTrue(installs.mayTick(TRAILING), "a member the newer attempt does not carry is free again");
 		assertFalse(installs.mayTick(LEAD));
 		assertFalse(installs.release(GROUP, 4L, 100L), "the superseded attempt can no longer release the group");
@@ -79,7 +78,7 @@ class EntityGroupInstallsTest {
 
 		assertThrows(IllegalArgumentException.class,
 			() -> installs.expect(other, 4L, 100L, Set.of(new UUID(0L, 0x44), PASSENGER)));
-		assertEquals(1, installs.count());
+		assertTrue(installs.pending(GROUP).isPresent());
 	}
 
 	@Test
@@ -102,9 +101,8 @@ class EntityGroupInstallsTest {
 		var installs = new EntityGroupInstalls();
 		installs.expect(GROUP, 4L, 100L, Set.of(LEAD));
 
-		assertTrue(installs.mayTick(TRAILING));
-		assertTrue(installs.heldBy(TRAILING).isEmpty());
-		assertEquals(GROUP, installs.heldBy(LEAD).orElseThrow());
+		assertTrue(installs.mayTick(TRAILING), "an entity in no group is held by nothing");
+		assertFalse(installs.mayTick(LEAD));
 	}
 
 	@Test
@@ -115,7 +113,6 @@ class EntityGroupInstallsTest {
 		assertThrows(IllegalArgumentException.class, () -> installs.expect(GROUP, 4L, 100L, Set.of(PASSENGER)));
 		assertThrows(IllegalArgumentException.class, () -> installs.expect(GROUP, -1L, 100L, Set.of(LEAD)));
 		assertThrows(IllegalArgumentException.class, () -> installs.expect(GROUP, 4L, -1L, Set.of(LEAD)));
-		assertEquals(0, installs.count());
 	}
 
 	@Test
@@ -124,7 +121,8 @@ class EntityGroupInstallsTest {
 
 		installs.expect(GROUP, 0L, 0L, Set.of(LEAD));
 
-		assertEquals(1, installs.count(), "generation zero and tick zero are a real attempt, not a negative one");
+		assertTrue(installs.pending(GROUP).isPresent(),
+			"generation zero and tick zero are a real attempt, not a negative one");
 		assertTrue(installs.release(GROUP, 0L, 0L));
 	}
 
@@ -135,7 +133,6 @@ class EntityGroupInstallsTest {
 
 		installs.clear();
 
-		assertEquals(0, installs.count());
 		assertTrue(installs.mayTick(PASSENGER));
 	}
 }
