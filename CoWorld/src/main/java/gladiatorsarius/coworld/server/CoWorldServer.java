@@ -481,6 +481,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 								new gladiatorsarius.coworld.common.protocol.PlayerRelease(transfer.sessionId(),
 									transfer.playerId()));
 						}
+						if (result.unfrozen()) {
+							// The freeze is over, so the record of what was sent for it has done its job. Left behind,
+							// it is one entry per player per session for as long as the server runs, and a later
+							// session's return would be checked against a chain nobody is on.
+							var transfers = playerStateTransfers;
+							if (transfers != null) transfers.forget(transfer.playerId());
+						}
 					});
 				});
 			});
