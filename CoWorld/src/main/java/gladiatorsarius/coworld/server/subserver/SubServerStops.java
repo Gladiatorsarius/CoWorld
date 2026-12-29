@@ -9,7 +9,6 @@ import net.minecraft.world.level.ChunkPos;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -165,9 +164,16 @@ public final class SubServerStops {
 	 */
 	public int capture(Boundaries boundaries, Anchors anchors, SubServerInputChannel inputs, long tick) {
 		int captured = 0;
-		for (var entry : stops.entrySet()) {
+		// A stable order, so which attempt is captured first does not depend on the map's layout, and a copy, so the
+		// reader's aborts during this loop cannot change the set being walked.
+		for (var entry : new java.util.TreeMap<>(stops).entrySet()) {
 			var pending = entry.getValue();
 			if (pending.captured()) continue;
+			if (stops.get(entry.getKey()) != pending) {
+				// The reader aborted this attempt after the copy was taken, and an aborted attempt has already been
+				// handed back for its lanes to be restored: capturing it here would freeze lanes nothing puts back.
+				continue;
+			}
 			pending.capturedTick = tick;
 			captureOne(pending, boundaries, anchors, inputs);
 			captured++;

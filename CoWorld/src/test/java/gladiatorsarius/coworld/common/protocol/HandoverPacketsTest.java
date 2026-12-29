@@ -152,6 +152,31 @@ class HandoverPacketsTest {
 	}
 
 	@Test
+	void aTwoMemberMarkerKeepsEachMemberWithItsOwnFrontierAndBookkeeping() {
+		// The wire form is three sections in one order - the stop ticks, the boundary, then the bookkeeping - and a
+		// one-member state cannot tell them apart. Two members with bookkeeping on only one pins the order: a codec that
+		// wrote or read the sections in another order, or paired a member with the wrong frontier, fails here.
+		var boundary = new HandoverPackets.Boundary(Map.of(
+			CHUNK, new HandoverPackets.Frontier(5, 3),
+			OTHER, new HandoverPackets.Frontier(6, 4)));
+		var carried = new HandoverPackets.InputBookkeeping(new byte[] {7, 8, 9});
+		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(
+			Map.of(CHUNK, 4L, OTHER, 5L), boundary, STATE, Map.of(OTHER, carried)));
+
+		var decoded = roundTrip(marker);
+
+		assertEquals(Map.of(CHUNK, 4L, OTHER, 5L), decoded.state().lastCompletedTicksAtStop(),
+			"each member keeps its own stop tick");
+		assertEquals(new HandoverPackets.Frontier(5, 3), decoded.state().boundary().chunks().get(CHUNK));
+		assertEquals(new HandoverPackets.Frontier(6, 4), decoded.state().boundary().chunks().get(OTHER),
+			"and its own frontier, not the other member's");
+		assertEquals(java.util.Set.of(OTHER), decoded.state().inputs().keySet(),
+			"the bookkeeping stays with the member that carried it");
+		assertEquals(java.util.Arrays.toString(new byte[] {7, 8, 9}),
+			java.util.Arrays.toString(decoded.state().inputs().get(OTHER).bytes()));
+	}
+
+	@Test
 	void aFinalMarkerAtTheBookkeepingBoundSurvivesTheCodec() {
 		var carried = new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES];
 		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY,

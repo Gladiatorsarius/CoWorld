@@ -102,6 +102,34 @@ class SubServerStopsTest {
 	}
 
 	@Test
+	void anAttemptTheReaderAbortedDuringTheCaptureIsNotFrozen() {
+		var channel = channel();
+		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(1L, CAUSE)));
+		var versions = new SubServerChunkVersions();
+		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
+		var stops = new SubServerStops();
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(1L, UNIT));
+		var second = new TransferUnit(WORLD, Set.of(new ChunkPos(6, 3)));
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(2L, second));
+
+		// The reader aborts the second attempt while the capture is walking the book: the abort hands its lanes back
+		// to the restoring queue, so a capture that froze it afterwards would take lanes nothing puts back.
+		boolean[] aborted = {false};
+		int captured = stops.capture((dimension, position) -> {
+			if (!aborted[0]) {
+				aborted[0] = true;
+				stops.abort(2L);
+			}
+			return versions.boundary(dimension, position)
+				.map(boundary -> new SubServerChunkVersions.Boundary(boundary.completedTick() + 1, boundary.version()));
+		}, versions::boundary, channel, 40L);
+
+		assertEquals(1, captured, "only the attempt still in the book is frozen");
+		assertNotNull(stops.nextToReport(41L), "and the one still in the book is answered");
+		assertEquals(1L, stops.nextToReport(41L).getKey(), "which is the attempt that was not aborted");
+	}
+
+	@Test
 	void theTailThatFrozeTheStopDoesNotAnswerIt() {
 		var channel = channel();
 		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(1L, CAUSE)));

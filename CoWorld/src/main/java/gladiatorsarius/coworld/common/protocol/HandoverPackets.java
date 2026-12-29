@@ -108,7 +108,6 @@ public final class HandoverPackets {
 		}
 	}
 
-
 	/**
 	 * The source's actual stop: the last completed tick it had when it received the stop, the frontier
 	 * it stopped at, and the state ID that correlates the exact marker with the verified installed state.

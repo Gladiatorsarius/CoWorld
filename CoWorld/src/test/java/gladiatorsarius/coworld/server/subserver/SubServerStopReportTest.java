@@ -17,6 +17,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -109,8 +110,7 @@ class SubServerStopReportTest {
 		assertEquals(SubServerInputChannel.Routed.FROZEN,
 			channel.receive(frame(2L, new UUID(0L, 0xBEEFL))),
 			"and a delivery for a stopping unit is still refused");
-		assertEquals(7L, stops.nextToReport(42L) == null ? 7L : -1L,
-			"and the attempt is not answered twice");
+		assertNull(stops.nextToReport(42L), "and the attempt is not answered twice");
 	}
 
 	@Test
