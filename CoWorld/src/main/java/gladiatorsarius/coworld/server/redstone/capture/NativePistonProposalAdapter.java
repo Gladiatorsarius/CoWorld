@@ -65,6 +65,9 @@ public final class NativePistonProposalAdapter {
 
         var base = position(nativeBase);
         var movement = extending ? facing : facing.getOpposite();
+        // MAX_PUSH_DEPTH bounds how deep vanilla pushes, not how many blocks a move lists: a wide slime push lists
+        // more than that and is refused here. A refused proposal proves no footprint, so its boundary gets no layer
+        // and resolves from its bands alone; a move this wide is therefore not covered by the piston family yet.
         if (!resolved || movement != resolverPushDirection || pushProposalOrder.size() > PistonStructureResolver.MAX_PUSH_DEPTH) {
             return new Refused(Status.UNSUPPORTED, base);
         }

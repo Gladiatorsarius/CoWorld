@@ -90,6 +90,25 @@ class PistonBoundFamilyWiringTest {
     }
 
     @Test
+    void aBoundaryWhoseProposalsOverflowedRefuses() {
+        PistonProposalHold.install(new PistonProposalHold());
+        for (int i = 0; i < PistonProposalHold.MAX_PROPOSALS; i++) {
+            PistonProposalHold.proven(DIMENSION, footprint(EAST), 10);
+        }
+        assertFalse(PistonProposalHold.overflowed(DIMENSION, EAST));
+
+        PistonProposalHold.proven(DIMENSION, footprint(EAST), 10);
+
+        assertTrue(PistonProposalHold.overflowed(DIMENSION, EAST), "the proposal that did not fit is not kept");
+        var result = detectWithBoundRule(EAST, (bands, proposal) -> List.of(), null);
+        assertEquals(Status.UNSUPPORTED, result.status(), "a move the evaluation cannot see refuses the boundary");
+
+        PistonProposalHold.installed().advance(10 + PistonProposalHold.PROPOSAL_TICKS);
+
+        assertFalse(PistonProposalHold.overflowed(DIMENSION, EAST), "the marker expires with the proposals");
+    }
+
+    @Test
     void aProposalExpiresOnItsOwn() {
         PistonProposalHold.install(new PistonProposalHold());
         PistonProposalHold.proven(DIMENSION, footprint(EAST), 10);

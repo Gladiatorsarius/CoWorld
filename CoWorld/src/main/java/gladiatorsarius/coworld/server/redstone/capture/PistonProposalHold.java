@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.redstone.capture;
 
+import gladiatorsarius.coworld.common.redstone.BandSummary;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint;
@@ -39,9 +40,10 @@ public final class PistonProposalHold {
     /**
      * How many proposals one boundary keeps at once. Two pistons on one border are ordinary and both have to reach
      * the evaluation, so they are kept as a list rather than one overwriting the other; the bound is what keeps a
-     * pathological tick from growing it without limit.
+     * pathological tick from growing it without limit. The wire form bounds the same list, so a layer that cannot
+     * travel is never built.
      */
-    public static final int MAX_PROPOSALS = 8;
+    public static final int MAX_PROPOSALS = BandSummary.MAX_PROPOSALS;
 
     private static volatile PistonProposalHold installed;
 
@@ -52,6 +54,11 @@ public final class PistonProposalHold {
      * evaluation binds it, or when it has sat longer than {@link #PROPOSAL_TICKS}.
      */
     private final Map<Held, List<Proven>> proven = new HashMap<>();
+    /**
+     * Boundaries whose proposals did not all fit. A move whose footprint was not kept would be missing from the
+     * evaluation's edges, so the boundary refuses while this marker is live instead of resolving short a move.
+     */
+    private final Map<Held, Long> overflowed = new HashMap<>();
     private long now;
 
     /** Makes the native entry point report to this hold. Call once the border capture exists. */
@@ -90,16 +97,36 @@ public final class PistonProposalHold {
         }
         long until = now + PROPOSAL_TICKS;
         for (var boundary : footprint.bands().keySet()) {
-            var kept = hold.proven.computeIfAbsent(new Held(dimension, boundary), key -> new ArrayList<>());
+            var key = new Held(dimension, boundary);
+            var kept = hold.proven.computeIfAbsent(key, ignored -> new ArrayList<>());
             if (kept.size() >= MAX_PROPOSALS) {
-                // Bounded rather than unbounded: the oldest proposal of this boundary gives way, and the drop is
-                // named so a run that reaches this is visible instead of quietly short a move.
-                kept.removeFirst();
-                CoWorldLog.warn("[redstone] piston proposal dropped boundary={} reason=too many on one boundary",
-                    boundary);
+                // Refused rather than dropped: a move missing from the evaluation's edges would publish a boundary
+                // short a connection, so the boundary refuses while this marker is live and the overflow is named.
+                hold.overflowed.put(key, until);
+                CoWorldLog.warn("[redstone] piston proposal overflow boundary={} kept={} reason=too many on one boundary",
+                    boundary, kept.size());
+                continue;
             }
             kept.add(new Proven(footprint, until));
         }
+    }
+
+    /** Whether a proposal of this boundary could not be kept, which keeps the boundary unresolved while live. */
+    public static boolean overflowed(String dimension, Boundary boundary) {
+        var hold = installed;
+        if (hold == null || dimension == null || boundary == null) {
+            return false;
+        }
+        var key = new Held(dimension, boundary);
+        var until = hold.overflowed.get(key);
+        if (until == null) {
+            return false;
+        }
+        if (until <= hold.now) {
+            hold.overflowed.remove(key);
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -109,7 +136,9 @@ public final class PistonProposalHold {
     public static void consumed(String dimension, Boundary boundary) {
         var hold = installed;
         if (hold != null && dimension != null && boundary != null) {
-            hold.proven.remove(new Held(dimension, boundary));
+            var key = new Held(dimension, boundary);
+            hold.proven.remove(key);
+            hold.overflowed.remove(key);
         }
     }
 
@@ -161,6 +190,7 @@ public final class PistonProposalHold {
             entry.getValue().removeIf(proposal -> proposal.until() <= now);
             return entry.getValue().isEmpty();
         });
+        overflowed.entrySet().removeIf(entry -> entry.getValue() <= now);
         if (held.isEmpty()) {
             return List.of();
         }

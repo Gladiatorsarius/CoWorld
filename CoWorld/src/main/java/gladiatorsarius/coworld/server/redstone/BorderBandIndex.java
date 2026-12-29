@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.redstone;
 
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.redstone.capture.PistonProposalHold;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -335,6 +336,11 @@ public final class BorderBandIndex {
 
     Detection evaluateValidated(Summary first, Summary second) {
         var bands = new Bands(first, second);
+        // A move whose proposal could not be kept is a connection this evaluation cannot see, so the boundary
+        // refuses while that overflow is live rather than resolving short a move.
+        if (PistonProposalHold.overflowed(dimension, bands.boundary())) {
+            return refuse(Status.UNSUPPORTED);
+        }
         var dependencies = new ArrayList<Dependency>();
         boolean connected = false;
         try {
