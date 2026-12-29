@@ -53,7 +53,3 @@ Before calling a change done:
 - Keep docs/loggingmessages.md up to date. Add every new log message in the same change.
 - Never log secrets or tokens.
 
-## Graphify code graph
-- graphify-out/ (graph.json, graph.html, GRAPH_REPORT.md) is generated and committed by CI on every push.
-- Query the graph before exploring code: graphify query "<question>" (also: explain, path, affected, god-nodes).
-- Never edit graphify-out/ by hand; CI is the only publisher.
