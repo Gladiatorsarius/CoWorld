@@ -100,6 +100,11 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 				position.getMinBlockZ() >> 4, refused.getMessage());
 			answers.put(key, ChildChunkHashes.Presence.ABSENT);
 			return ChildChunkHashes.Presence.ABSENT;
+		} finally {
+			// The probe clears the key for both answers it can give, but a scan can end without either: a chunk the
+			// scanner never opens runs no visitor at all. Left in the set, that key would answer UNKNOWN for ever and
+			// the chunk would never be probed again.
+			asking.remove(key);
 		}
 		return ChildChunkHashes.Presence.UNKNOWN;
 	}
