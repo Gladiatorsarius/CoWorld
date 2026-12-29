@@ -169,14 +169,10 @@ class PlayerBorderFreezesTest {
 				}
 			});
 
-		boolean threw = false;
-		try {
-			freezes.accept(moved());
-		} catch (IllegalStateException expected) {
-			threw = true;
-		}
-
-		assertTrue(threw, "a failed send was swallowed");
+		// Logged and continued, not thrown: this runs inside the server tick, where a throw stops the server and
+		// skips every crossing after this one.
+		assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()),
+			"a failed send was reported as a freeze");
 		assertFalse(freeze.frozen(PLAYER), "a player stayed frozen after the state never reached the child");
 	}
 

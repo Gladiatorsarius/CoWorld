@@ -132,11 +132,15 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 				transfers.send(moved.playerId(), state);
 			} catch (RuntimeException unsendable) {
 				// The child never got the state, so it is not simulating this player and this server must keep doing
-				// it: the freeze is lifted before the failure goes on, because a frozen player with no owner is the
-				// one state nothing recovers from. The reason says what happened - the child is gone, not the player
-				// home - so a log of why freezes ended is not a lie.
+				// it: the freeze is lifted, because a frozen player with no owner is the one state nothing recovers
+				// from. The reason says what happened - the child is gone, not the player home.
 				freeze.unfreeze(moved.playerId(), PlayerFreeze.Reason.CHILD_GONE);
-				throw unsendable;
+				// And it is logged rather than thrown: this runs inside the server tick, where a throw is "Exception
+				// in server tick loop" - the server stops, and every crossing after this one in the same tick is
+				// never handled. One player's failed send must not be every player's.
+				CoWorldLog.debug("[playerborder] state did not reach the child player={} session={} why={}",
+					moved.playerId(), session, unsendable.getMessage());
+				return Outcome.UNCHANGED;
 			}
 			return Outcome.FROZE;
 		}
