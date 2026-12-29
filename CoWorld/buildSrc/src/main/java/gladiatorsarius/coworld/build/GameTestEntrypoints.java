@@ -3,7 +3,9 @@ package gladiatorsarius.coworld.build;
 import org.gradle.api.Transformer;
 
 import java.io.File;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Fills the two entrypoint markers in the gametest mod's {@code fabric.mod.json} from the generated lists, and fails
@@ -18,8 +20,7 @@ public final class GameTestEntrypoints implements Transformer<String, String> {
 	private final File directory;
 	private final String serverMarker;
 	private final String clientMarker;
-	private String serverEntries;
-	private String clientEntries;
+	private final Map<String, String> replacements = new HashMap<>();
 
 	public GameTestEntrypoints(File directory, String serverMarker, String clientMarker) {
 		this.directory = directory;
@@ -29,23 +30,24 @@ public final class GameTestEntrypoints implements Transformer<String, String> {
 
 	@Override
 	public String transform(String line) {
-		String replaced = line.replace(serverMarker, entries(true)).replace(clientMarker, entries(false));
+		String replaced = line.replace(serverMarker, entries(GameTestFiles.SERVER))
+			.replace(clientMarker, entries(GameTestFiles.CLIENT));
 		if (replaced.contains(MARKER_PREFIX)) {
 			throw new IllegalStateException("a game test entrypoint marker survived the build: " + replaced.trim());
 		}
 		return replaced;
 	}
 
-	private String entries(boolean server) {
-		if (server) {
-			if (serverEntries == null) serverEntries = entries(GameTestFiles.SERVER);
-			return serverEntries;
+	private String entries(String name) {
+		String cached = replacements.get(name);
+		if (cached == null) {
+			cached = quoted(name);
+			replacements.put(name, cached);
 		}
-		if (clientEntries == null) clientEntries = entries(GameTestFiles.CLIENT);
-		return clientEntries;
+		return cached;
 	}
 
-	private String entries(String name) {
+	private String quoted(String name) {
 		List<String> classes = GameTestFiles.read(directory, name);
 		StringBuilder quoted = new StringBuilder();
 		for (String className : classes) {

@@ -9,15 +9,17 @@ repositories {
 	mavenCentral()
 }
 
-// The build logic is tested with the same JUnit the mod uses, so the version lives in one place.
-def junitVersion = new Properties().with { properties ->
-	file('../gradle.properties').withInputStream { properties.load(it) }
+// The build logic is tested with the same JUnit the mod uses, so the version is read from the mod's properties
+// file, through a provider: a change to it is a configuration input the configuration cache notices.
+def junitVersion = providers.fileContents(layout.projectDirectory.file('../gradle.properties')).asText.map { text ->
+	def properties = new Properties()
+	properties.load(new StringReader(text))
 	properties.getProperty('junit_version')
 }
 
 dependencies {
 	implementation gradleApi()
-	testImplementation "org.junit.jupiter:junit-jupiter:${junitVersion}"
+	testImplementation "org.junit.jupiter:junit-jupiter:${junitVersion.get()}"
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
