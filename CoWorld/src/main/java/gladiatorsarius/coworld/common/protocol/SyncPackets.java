@@ -183,7 +183,7 @@ public final class SyncPackets {
 	 * manifest and this answer together without building a set. An empty answer means the client holds nothing.
 	 *
 	 * <p>Part of the world transfer, which travels at
-	 * {@code ProtocolVersion.V3}: a peer that did not announce V3 is never offered one.
+	 * {@code ProtocolVersion.V3}. Nothing checks a peer's announced version, so acceptance is not a gate here.
 	 */
 	public record SyncWorldHave(UUID sessionId, byte[] revisionId, int[] entryIndexes)
 		implements CustomPacketPayload {
@@ -263,7 +263,7 @@ public final class SyncPackets {
 	 * rather than writing it into the wrong staging directory.
 	 *
 	 * <p>Part of the world transfer, which travels at
-	 * {@code ProtocolVersion.V3}: a peer that did not announce V3 is never offered one.
+	 * {@code ProtocolVersion.V3}. Nothing checks a peer's announced version, so acceptance is not a gate here.
 	 */
 	public record SyncWorldPart(UUID sessionId, byte[] revisionId, int entryIndex,
 								long offset, long totalLength, byte[] data)

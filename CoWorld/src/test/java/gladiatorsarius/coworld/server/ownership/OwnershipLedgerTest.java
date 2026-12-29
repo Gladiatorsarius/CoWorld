@@ -194,6 +194,39 @@ class OwnershipLedgerTest {
 	}
 
 	@Test
+	void aCommitNamesTheUnitForEveryMember() {
+		var offer = offer(INSTANCE, ALICE, 100);
+		stop(offer, 101);
+		assertTrue(ledger.sourceStopped(offer, INSTANCE, FINAL, 102));
+		assertTrue(ledger.destinationInstalled(offer, ALICE, FINAL, 103).isPresent());
+
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST));
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, EAST),
+			"every member of the committed unit is named, not only the one that was asked about");
+		assertTrue(ledger.unitAt(NETHER, WEST).isEmpty(), "the same position in another dimension is another chunk");
+		// The crossing seam reads the same map, so lane D fills in nothing.
+		assertEquals(java.util.Optional.of(UNIT),
+			gladiatorsarius.coworld.server.playerborder.PlayerBorderMoves.unitsOf(ledger).unitAt(OVERWORLD, EAST));
+	}
+
+	@Test
+	void anAbortLeavesTheEntryAnEarlierCommitMade() {
+		var first = offer(INSTANCE, ALICE, 100);
+		stop(first, 101);
+		assertTrue(ledger.sourceStopped(first, INSTANCE, FINAL, 102));
+		assertTrue(ledger.destinationInstalled(first, ALICE, FINAL, 103).isPresent());
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST));
+
+		// The unit the player would leave next: ALICE owns it now, so it may offer it on.
+		var second = ledger.offer(UNIT, ALICE, BOB, 110).orElseThrow();
+		assertTrue(ledger.abort(second).isPresent());
+
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST),
+			"an aborted offer writes no unit, so the one the commit made stands");
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, EAST));
+	}
+
+	@Test
 	void onlyExactFinalInstallCommitsTheWholeUnit() {
 		var offer = offer(INSTANCE, ALICE, 100);
 		stop(offer, 101);
@@ -413,6 +446,36 @@ class OwnershipLedgerTest {
 	}
 
 	@Test
+	void reclaimClearsTheUnitAChunkCameHomeUnder() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST));
+
+		ledger.reclaim(ALICE);
+
+		for (var position : List.of(WEST, EAST)) {
+			assertSame(INSTANCE, ledger.ownership(OVERWORLD, position).owner());
+			assertTrue(ledger.unitAt(OVERWORLD, position).isEmpty(),
+				"a chunk the real server owns again is in no unit, so the crossing seam cannot hand it home twice");
+		}
+	}
+
+	@Test
+	void reclaimKeepsTheUnitOfAMemberItCouldNotTakeBack() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		// A live attempt still fences both members, so the reclaim takes neither back and both keep their unit.
+		ledger.offer(UNIT, ALICE, BOB, 110).orElseThrow();
+
+		var reclaim = ledger.reclaim(ALICE);
+
+		assertEquals(Set.of(WEST, EAST), reclaim.kept().stream().map(ReclaimedMember::position)
+			.collect(Collectors.toSet()));
+		for (var position : List.of(WEST, EAST)) {
+			assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, position),
+				"a member the reclaim kept is still in the unit its session owns");
+		}
+	}
+
+	@Test
 	void reclaimKeepsTheFrontierTheRealServerAlreadyInstalled() {
 		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
 		var installed = ledger.view(UNIT, 101);
@@ -448,6 +511,20 @@ class OwnershipLedgerTest {
 		assertTrue(reclaim.reclaimed().isEmpty(), "a live attempt still fences every member");
 		assertEquals(Set.of(WEST, EAST), reclaim.kept().stream().map(ReclaimedMember::position).collect(Collectors.toSet()));
 		assertEquals(ALICE, ledger.ownership(OVERWORLD, WEST).owner());
+	}
+
+	@Test
+	void aReclaimMovesTheCommitCounterTheReconcileGatesOn() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		long before = ledger.commits();
+
+		var reclaim = ledger.reclaim(ALICE);
+
+		assertFalse(reclaim.reclaimed().isEmpty());
+		assertEquals(before + 1, ledger.commits(),
+			"a reclaim moves committed ownership, and the gate that asks for levels reads this counter");
+		assertTrue(ledger.reclaim(ALICE).reclaimed().isEmpty());
+		assertEquals(before + 1, ledger.commits(), "a reclaim that moved nothing moves no counter");
 	}
 
 	@Test

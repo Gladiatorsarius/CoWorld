@@ -138,6 +138,19 @@ class VanillaBandFactsReadTest {
 	}
 
 	@Test
+	void encodesABlockEntityWhoseCollisionShapeIsEmptyInsteadOfThrowing() {
+		// A standing sign has a block entity and no collision box at all. Asking that empty shape for its bounds
+		// throws, and the live server crashed on exactly this while capturing a band.
+		var getter = ProbeGetter.of(Map.of(CELL_POS, Blocks.OAK_SIGN.defaultBlockState()), Set.of(CELL_POS));
+
+		var shape = VanillaBandFacts.blockEntity(getter, CELL, pos -> "minecraft:sign");
+
+		assertEquals("minecraft:sign", shape.type());
+		assertTrue(BandFacts.BlockEntityShape.EMPTY_TOKEN.equals(shape.shape()),
+			"an empty collision shape is the token empty");
+	}
+
+	@Test
 	void reportsNoBlockEntityForACellWithoutOne() {
 		var getter = ProbeGetter.of(Map.of(CELL_POS, Blocks.STONE.defaultBlockState()), Set.of(CELL_POS));
 

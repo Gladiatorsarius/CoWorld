@@ -118,6 +118,8 @@ class SubServerCycleDriverTest {
 			}
 		});
 		channel.receive(deliveryFrame(1L));
+		// Applied, so the floor this chunk answers is a number a dropped mark cannot imitate.
+		channel.tick(1L);
 		var frozenDriver = new SubServerCycleDriver(source,
 			new HeartbeatEmitter(new DeltaProducer(new CycleEnvelopeCodec(), new ResendHistory(600, 1_000_000))),
 			chunk -> OptionalLong.of(channel.appliedFloor(DIMENSION, chunk)));
@@ -143,7 +145,10 @@ class SubServerCycleDriverTest {
 
 		assertTrue(afterReply.isPresent(), "the chunk still produces the tail after the reply");
 		assertEquals(TICK + 2, afterReply.orElseThrow().frontiers().get(HISTORY).tick());
-		assertTrue(channel.lane(key).isEmpty(), "and the mark is still the only thing the channel holds for it");
+		assertEquals(1L, channel.appliedFloor(DIMENSION, CHUNK),
+			"and it still answers the floor it applied: a mark that was dropped would answer zero, which is what the "
+				+ "driver reads as a regression");
+		assertTrue(channel.lane(key).isEmpty(), "with no live lane, so nothing applies behind the reply");
 	}
 
 	@Test

@@ -18,7 +18,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * handover message that arrives damaged must not be repaired into a plausible one, because the next step would
  * act on a transfer nobody agreed to.
  *
- * <p>The eight handover messages cross here, and so do the two rejoin hash messages a client and its child exchange
+ * <p>The handover messages cross here, and so do the two rejoin hash messages a client and its child exchange
  * when the child has to say which cached chunks it still holds. Nothing else rides this link, so a payload of any
  * other type is refused instead of being sent to a child that could not decode it.
  */
@@ -31,6 +31,12 @@ public final class HandoverRelay {
 	/** The rejoin hash exchange between a client and its child, which rides the same link. */
 	public static final byte HASH_REQUEST = 9;
 	public static final byte HASH_REPLY = 10;
+	/** The player's own state on its way to the side that has to become authoritative for them. */
+	public static final byte PLAYER_STATE = 11;
+	/** Where a frozen player is, from the child simulating them to the real server and on to their client. */
+	public static final byte PLAYER_POSITION = 12;
+	/** The child no longer simulates this player: the real server has their state back. */
+	public static final byte PLAYER_RELEASE = 13;
 	/** The child's messages to the real server. */
 	public static final byte READY = 5;
 	public static final byte FINAL_MARKER = 6;
@@ -93,6 +99,9 @@ public final class HandoverRelay {
 			case HandoverPackets.AbortApplied ignored -> ABORT_APPLIED;
 			case HashRelay.Request ignored -> HASH_REQUEST;
 			case HashRelay.Reply ignored -> HASH_REPLY;
+			case gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer ignored -> PLAYER_STATE;
+			case gladiatorsarius.coworld.common.protocol.PlayerPosition ignored -> PLAYER_POSITION;
+			case gladiatorsarius.coworld.common.protocol.PlayerRelease ignored -> PLAYER_RELEASE;
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		};
 	}
@@ -109,6 +118,12 @@ public final class HandoverRelay {
 			case HandoverPackets.AbortApplied value -> HandoverPackets.AbortApplied.CODEC.encode(body, value);
 			case HashRelay.Request value -> HashRelay.Request.CODEC.encode(body, value);
 			case HashRelay.Reply value -> HashRelay.Reply.CODEC.encode(body, value);
+			case gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer value ->
+				gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC.encode(body, value);
+			case gladiatorsarius.coworld.common.protocol.PlayerPosition value ->
+				gladiatorsarius.coworld.common.protocol.PlayerPosition.CODEC.encode(body, value);
+			case gladiatorsarius.coworld.common.protocol.PlayerRelease value ->
+				gladiatorsarius.coworld.common.protocol.PlayerRelease.CODEC.encode(body, value);
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		}
 	}
@@ -125,6 +140,9 @@ public final class HandoverRelay {
 			case ABORT_APPLIED -> HandoverPackets.AbortApplied.CODEC.decode(body);
 			case HASH_REQUEST -> HashRelay.Request.CODEC.decode(body);
 			case HASH_REPLY -> HashRelay.Reply.CODEC.decode(body);
+			case PLAYER_STATE -> gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC.decode(body);
+			case PLAYER_POSITION -> gladiatorsarius.coworld.common.protocol.PlayerPosition.CODEC.decode(body);
+			case PLAYER_RELEASE -> gladiatorsarius.coworld.common.protocol.PlayerRelease.CODEC.decode(body);
 			default -> throw new IllegalArgumentException("unknown handover frame tag");
 		};
 	}

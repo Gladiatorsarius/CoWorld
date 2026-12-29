@@ -329,6 +329,46 @@ class SubServerInputChannelTest {
 		assertTrue(owned.applied.isEmpty());
 	}
 
+	/**
+	 * A child whose lane source builds a lane per scope, the way {@code OwnedChunkLanes} does: a chunk that comes back
+	 * at a later generation is a different lane, not the retired one.
+	 */
+	private static final class Reacquired implements SubServerInputChannel.Lanes {
+		private final List<InputPackets.BlockUpdate> applied = new ArrayList<>();
+
+		@Override
+		public Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, UUID ownerSession,
+				long generation) {
+			return owns(chunk, ownerSession, generation)
+				? Optional.of(new SubServerInputLane(chunk, ownerSession, generation,
+					(edited, update) -> applied.add(update)))
+				: Optional.empty();
+		}
+
+		@Override
+		public boolean owns(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+			return chunk.equals(CHUNK) && (generation == GENERATION || generation == GENERATION + 1);
+		}
+	}
+
+	@Test
+	void aChunkThatComesBackAtALaterGenerationGetsAWorkingLane() {
+		var reacquired = new Reacquired();
+		var channel = new SubServerInputChannel(reacquired);
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+
+		// The unit leaves: this is what SubServerAgent.releaseChunk does to the channel for each of its chunks.
+		channel.forget(CHUNK);
+		assertEquals(0, channel.laneCount());
+
+		assertEquals(Routed.ACCEPTED,
+			channel.receive(frame(CHUNK, 1L, NEXT_CAUSE, OTHER_OWNER, GENERATION + 1)),
+			"a chunk that comes back at a later generation is given a fresh lane, not refused as the wrong scope");
+		assertEquals(1, channel.laneCount());
+		channel.tick(100L);
+		assertEquals(List.of(UPDATE), reacquired.applied, "and that lane applies its inputs");
+	}
+
 	@Test
 	void aForgottenChunkTakesNothingMoreAndStaysRetired() {
 		Owned owned = new Owned(false);
