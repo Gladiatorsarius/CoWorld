@@ -127,7 +127,8 @@ common/
 │   ├── CycleResendHistory.java         # one producing session's retained complete batches
 │   ├── CycleEnvelopeCodec.java         # detached bounded header/record/marker envelope codec
 │   ├── FixedChunkCycleEnvelope.java    # assemble bounded envelope bytes from fixed chunk facts and opaque records
-│   └── FixedChunkCycleRetention.java   # assemble one fixed chunk cycle and retain its exact bytes for resend
+│   ├── FixedChunkCycleRetention.java   # assemble one fixed chunk cycle and retain its exact bytes for resend
+│   └── BatchCompression.java           # one cycle's batch deflated at the fastest level, decoded only within a bound
 ├── log/
 │   └── CoWorldLog.java                 # CoWorldCommon logger and shared debug switch
 ├── config/
