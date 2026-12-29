@@ -51,7 +51,7 @@ public final class SubServerStopsGameTest {
 		var stops = new SubServerStops();
 		helper.assertTrue(stops.stop(7L, unit), "the first stop is new");
 		helper.assertFalse(stops.stop(7L, unit), "a retransmitted stop is not a second one");
-		helper.assertTrue(stops.capture(versions, channel, 40L).size() == 1, "the stop is frozen once");
+		helper.assertTrue(stops.capture(versions, channel, 40L) == 1, "the stop is frozen once");
 		helper.assertTrue(stops.nextToReport(40L) == null,
 			"the tail that froze it does not answer it: the tick after the stop has not completed yet");
 		var captured = stops.nextToReport(41L);
@@ -68,9 +68,12 @@ public final class SubServerStopsGameTest {
 		helper.assertTrue(dropped != null, "and an abort drops it");
 		helper.assertTrue(stops.nextToReport(42L) == null,
 			"so no reply is built for an attempt the source took back");
-		helper.assertTrue(dropped.frozen().containsKey(chunk),
+		helper.assertTrue(dropped.frozen().isEmpty(),
+			"and it froze nothing, because attempt 7 already took this chunk's lane at its own capture");
+		var answered = stops.abort(7L);
+		helper.assertTrue(answered != null, "an answered attempt leaves the book on abort too");
+		helper.assertTrue(answered.frozen().containsKey(chunk),
 			"and the lane it froze comes back with it, because the unit is still this child's");
-		helper.assertTrue(stops.abort(7L) != null, "an answered attempt leaves the book on abort too");
 
 		helper.succeed();
 	}

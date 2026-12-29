@@ -98,16 +98,16 @@ public final class SubServerStops {
 	 * Freezes every stop that arrived since the last tail: its members' completed ticks and the bookkeeping their lanes
 	 * hold, encoded once, and then the lanes go. A stop already captured is left for {@link #nextToReport()}.
 	 *
-	 * @return the attempts captured by this call, for the caller's own line
+	 * @return how many attempts this call froze
 	 */
-	public List<Long> capture(SubServerChunkVersions versions, SubServerInputChannel inputs, long tick) {
-		var captured = new ArrayList<Long>();
+	public int capture(SubServerChunkVersions versions, SubServerInputChannel inputs, long tick) {
+		int captured = 0;
 		for (var entry : stops.entrySet()) {
 			var pending = entry.getValue();
 			if (pending.captured()) continue;
 			pending.capturedTick = tick;
 			captureOne(pending, versions, inputs);
-			captured.add(entry.getKey());
+			captured++;
 		}
 		return captured;
 	}

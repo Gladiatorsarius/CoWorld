@@ -626,17 +626,20 @@ public final class SubServerAgent {
 	 * the ledger refuses a state whose frontier is not exactly one past the stop tick.
 	 */
 	private void reportStops(long tick) {
+		// The queue is drained before the empty check: an attempt that was aborted is gone from the book, so a tail with
+		// nothing left to report is exactly the tail that has to put its lanes back.
+		SubServerStops.Pending back;
+		while ((back = restoring.poll()) != null) {
+			restoreFrozen(back);
+		}
 		if (stops.isEmpty()) return;
-		for (long attemptId : stops.capture(versions, inputs, tick)) {
-			CoWorldLog.debug("[subserver] stop captured attempt={}", attemptId);
+		int captured = stops.capture(versions, inputs, tick);
+		if (captured > 0) {
+			CoWorldLog.debug("[subserver] stops captured count={}", captured);
 		}
 		Map.Entry<Long, SubServerStops.Pending> next;
 		while ((next = stops.nextToReport(tick)) != null) {
 			reportStop(next.getKey(), next.getValue());
-		}
-		SubServerStops.Pending back;
-		while ((back = restoring.poll()) != null) {
-			restoreFrozen(back);
 		}
 	}
 
