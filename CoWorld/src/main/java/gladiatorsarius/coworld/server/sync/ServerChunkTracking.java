@@ -80,9 +80,22 @@ public final class ServerChunkTracking {
 	/**
 	 * Consume every tracked chunk's marks for this completed tick. This is the tick loop itself, so a per-tick caller
 	 * does not have to copy the tracked set to walk it; a chunk this is not tracking costs nothing either way.
+	 *
+	 * <p>The set's own entries are walked rather than its keys looked up again: every chunk in the loop is tracked by
+	 * construction, so the tracked-set probe {@link #tick} needs is one hash of the chunk's key per tracked chunk per
+	 * tick that this loop does not pay.
 	 */
 	public void tickAll(long completedTick) {
-		for (var chunk : sessions.keySet()) tick(chunk, completedTick);
+		for (var entry : sessions.entrySet()) tickTracked(entry.getKey(), completedTick);
+	}
+
+	/** One tracked chunk's tick, without the probe that asks whether it is tracked at all. */
+	private void tickTracked(ChunkHashComparer.ChunkKey chunk, long completedTick) {
+		if (marks.takeChanged(chunk)) {
+			versions.advance(chunk, completedTick);
+			return;
+		}
+		versions.unchanged(chunk, completedTick);
 	}
 
 	/** Every tracked chunk, for a caller that needs to look at the set itself. */
