@@ -24,6 +24,7 @@ import gladiatorsarius.coworld.client.config.ClientSettings;
 import gladiatorsarius.coworld.client.handshake.HelloSender;
 import gladiatorsarius.coworld.client.handshake.SimulationDistanceSender;
 import gladiatorsarius.coworld.client.sync.ClientSyncBridge;
+import gladiatorsarius.coworld.client.subserver.SnapshotHold;
 import gladiatorsarius.coworld.client.subserver.SubServerHandoverRelay;
 import java.io.IOException;
 import gladiatorsarius.coworld.common.sync.ClientTransferStatus;
@@ -96,6 +97,13 @@ public final class ClientNetworkBridge {
 	/** Names one relayed set, so the child can tell one snapshot's parts from another's. */
 	private final java.util.concurrent.atomic.AtomicLong relaySnapshotIds =
 		new java.util.concurrent.atomic.AtomicLong();
+	/**
+	 * Snapshots held while the child's intake is full: bounded by chunk count, with a newer snapshot replacing an
+	 * older one for its own chunk, so nothing is dropped that was not superseded.
+	 */
+	private final SnapshotHold snapshotHold = new SnapshotHold(SNAPSHOT_HOLD_CAPACITY);
+	/** How many chunks' worth of snapshots this client holds while the child's intake has no room. */
+	private static final int SNAPSHOT_HOLD_CAPACITY = 256;
 
 	/**
 	 * The digests this client may declare on a rejoin, for this connection only. A rejoin starts a new child whose
@@ -255,6 +263,27 @@ public final class ClientNetworkBridge {
 	 * is split into, which the child reassembles before its intake sees a snapshot. Nothing is truncated.
 	 */
 	private void toChildSnapshot(SnapshotPackets.Snapshot snapshot) {
+		var relay = handovers;
+		int room = relay == null ? -1 : relay.intakeRoom();
+		if (room > 0) {
+			// The child said it has room again: what this client held while the intake was full goes first, oldest
+			// snapshot first, up to the room it reported. Nothing is sent twice: a held snapshot leaves the hold
+			// when it is relayed.
+			for (var held : snapshotHold.take(room)) {
+				relaySnapshot(held);
+			}
+		} else if (room == 0) {
+			// A full intake refuses what it is given, so the snapshot waits here instead of being dropped there.
+			if (!snapshotHold.hold(snapshot)) {
+				CoWorldLog.debug("[subserver] snapshot hold full chunk={},{}", snapshot.x(), snapshot.z());
+			}
+			return;
+		}
+		relaySnapshot(snapshot);
+	}
+
+	/** One snapshot down the link, framed in as many parts as its bytes need. */
+	private void relaySnapshot(SnapshotPackets.Snapshot snapshot) {
 		try {
 			for (byte[] frame : SnapshotRelay.frames(snapshot, relaySnapshotIds.incrementAndGet())) {
 				toChild(frame);

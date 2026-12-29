@@ -156,6 +156,8 @@ public final class SubServerAgent {
 	private final ChildChunkHashes hashes = new ChildChunkHashes(chunkSource);
 	/** Questions taken on the link thread, settled on the server thread at the next tail. */
 	private final Queue<HashRelay.Request> hashQuestions = new ConcurrentLinkedQueue<>();
+	/** The intake waiting count this child last told its client, so one frame goes out per change. */
+	private int reportedIntakeWaiting = -1;
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
@@ -771,6 +773,14 @@ public final class SubServerAgent {
 				for (var attempt : snapshots.drainAtTickTail(this::installSnapshot)) {
 					settle(attempt);
 				}
+			}
+			// The client holds its relays while this child's intake has no room, so the room it reports is what keeps
+			// a burst at a join from being refused for arriving before this tail. One frame per change is enough:
+			// the client acts on the number, not on how often it hears it.
+			if (snapshots.waiting() != reportedIntakeWaiting) {
+				reportedIntakeWaiting = snapshots.waiting();
+				send(HandoverRelay.frame(
+					new HandoverPackets.IntakeRoom(SNAPSHOT_INTAKE_CAPACITY, reportedIntakeWaiting)));
 			}
 			// A relayed entity group installs at the same paused tail, and after the chunks it may sit in: a snapshot
 			// installed above must not land on top of a group this tail already answered installed for.

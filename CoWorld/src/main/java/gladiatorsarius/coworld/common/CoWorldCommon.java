@@ -103,6 +103,12 @@ public class CoWorldCommon implements ModInitializer {
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Commit.TYPE, HandoverPackets.Commit.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Abort.TYPE, HandoverPackets.Abort.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.Ready.TYPE, HandoverPackets.Ready.CODEC);
+		// The intake room travels the loopback link only, from the child to its client; registering it in both
+		// directions keeps one codec for the link frame rather than a second format for a status number.
+		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.IntakeRoom.TYPE,
+			HandoverPackets.IntakeRoom.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.IntakeRoom.TYPE,
+			HandoverPackets.IntakeRoom.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.FinalMarker.TYPE,
 			HandoverPackets.FinalMarker.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.Installed.TYPE, HandoverPackets.Installed.CODEC);

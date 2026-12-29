@@ -1,0 +1,59 @@
+package gladiatorsarius.coworld.client.subserver;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import org.junit.jupiter.api.Test;
+
+class SnapshotHoldTest {
+	private static final net.minecraft.resources.Identifier WORLD =
+		net.minecraft.resources.Identifier.withDefaultNamespace("overworld");
+	private static final java.util.UUID SESSION = java.util.UUID.fromString("00000000-0000-0000-0000-0000000000cc");
+
+	@Test
+	void aNewerSnapshotForTheSameChunkReplacesTheOlderOne() {
+		var hold = new SnapshotHold(4);
+
+		assertTrue(hold.hold(snapshot(1, 1, 10)));
+		assertTrue(hold.hold(snapshot(1, 1, 11)));
+
+		assertEquals(1, hold.size(), "one chunk is one entry however many snapshots it was sent");
+		var taken = hold.take(4);
+		assertEquals(1, taken.size());
+		assertEquals(11, taken.getFirst().version(), "the newest snapshot for the chunk is the one held");
+	}
+
+	@Test
+	void theHoldRefusesANewChunkWhenItIsFullAndKeepsWhatItHas() {
+		var hold = new SnapshotHold(2);
+		assertTrue(hold.hold(snapshot(0, 0, 1)));
+		assertTrue(hold.hold(snapshot(1, 0, 1)));
+
+		assertFalse(hold.hold(snapshot(2, 0, 1)), "a third chunk does not fit in a hold of two");
+		assertTrue(hold.hold(snapshot(0, 0, 2)), "a snapshot for a chunk already held always fits");
+
+		assertEquals(2, hold.size());
+	}
+
+	@Test
+	void takeReturnsTheOldestFirstAndForgetsThem() {
+		var hold = new SnapshotHold(4);
+		hold.hold(snapshot(0, 0, 1));
+		hold.hold(snapshot(1, 0, 1));
+		hold.hold(snapshot(2, 0, 1));
+
+		var first = hold.take(2);
+		assertEquals(List.of(0, 1), first.stream().map(SnapshotPackets.Snapshot::x).toList());
+		assertEquals(1, hold.size(), "a taken snapshot is not held any more");
+
+		assertEquals(1, hold.take(0).size() + hold.size(), "a take of zero takes nothing");
+	}
+
+	private static SnapshotPackets.Snapshot snapshot(int x, int z, long version) {
+		return new SnapshotPackets.Snapshot(SESSION, WORLD, x, z, 0L, version, 0L, new byte[] {1});
+	}
+}

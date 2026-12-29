@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.client.subserver;
 
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 import java.io.IOException;
@@ -29,6 +30,9 @@ public final class SubServerHandoverRelay {
         void send(byte[] frame) throws IOException;
     }
 
+    /** The child's own report of its snapshot intake room, or -1 while it has not reported one. */
+    private volatile int intakeRoom = -1;
+
     private final Link link;
     private final Consumer<CustomPacketPayload> toServer;
 
@@ -50,10 +54,25 @@ public final class SubServerHandoverRelay {
         }
     }
 
+    /**
+     * The child's snapshot intake room: how many more snapshots it can take before it refuses one, or -1 when it
+     * has not said. The client's relay holds while this is zero, so a burst at a join is held rather than refused.
+     */
+    public int intakeRoom() {
+        return intakeRoom;
+    }
+
     /** A frame from the child goes to the real server; an undecodable one is dropped, never thrown. */
     public void fromChild(byte[] frame) {
         try {
-            toServer.accept(HandoverRelay.payload(frame));
+            var payload = HandoverRelay.payload(frame);
+            // The intake room is the child's report to this client, not a message for the real server: it is read
+            // here and never relayed, because the server neither asked for it nor could act on it.
+            if (payload instanceof HandoverPackets.IntakeRoom room) {
+                intakeRoom = room.room();
+                return;
+            }
+            toServer.accept(payload);
         } catch (RuntimeException exception) {
             CoWorldLog.debug("[handover] relay from the child failed reason={}", exception.getMessage());
         }

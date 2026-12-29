@@ -42,6 +42,8 @@ public final class HandoverRelay {
 	/** The shadow hash exchange of a committed handover: the real server asks, the destination answers. */
 	public static final byte SHADOW_REQUEST = 14;
 	public static final byte SHADOW_REPORT = 15;
+	/** How much room the child's snapshot intake has left, which the client's relay waits on. */
+	public static final byte INTAKE_ROOM = 16;
 	/** The child's messages to the real server. */
 	public static final byte READY = 5;
 	public static final byte FINAL_MARKER = 6;
@@ -109,6 +111,7 @@ public final class HandoverRelay {
 			case gladiatorsarius.coworld.common.protocol.PlayerRelease ignored -> PLAYER_RELEASE;
 			case HandoverShadowPackets.ShadowHashRequest ignored -> SHADOW_REQUEST;
 			case HandoverShadowPackets.ShadowHashReport ignored -> SHADOW_REPORT;
+			case HandoverPackets.IntakeRoom ignored -> INTAKE_ROOM;
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		};
 	}
@@ -135,6 +138,7 @@ public final class HandoverRelay {
 				HandoverShadowPackets.ShadowHashRequest.CODEC.encode(body, value);
 			case HandoverShadowPackets.ShadowHashReport value ->
 				HandoverShadowPackets.ShadowHashReport.CODEC.encode(body, value);
+			case HandoverPackets.IntakeRoom value -> HandoverPackets.IntakeRoom.CODEC.encode(body, value);
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		}
 	}
@@ -156,6 +160,7 @@ public final class HandoverRelay {
 			case PLAYER_RELEASE -> gladiatorsarius.coworld.common.protocol.PlayerRelease.CODEC.decode(body);
 			case SHADOW_REQUEST -> HandoverShadowPackets.ShadowHashRequest.CODEC.decode(body);
 			case SHADOW_REPORT -> HandoverShadowPackets.ShadowHashReport.CODEC.decode(body);
+			case INTAKE_ROOM -> HandoverPackets.IntakeRoom.CODEC.decode(body);
 			default -> throw new IllegalArgumentException("unknown handover frame tag");
 		};
 	}
