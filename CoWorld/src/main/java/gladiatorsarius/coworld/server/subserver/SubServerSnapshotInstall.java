@@ -72,6 +72,11 @@ public final class SubServerSnapshotInstall {
 		PENDING_VERIFICATION,
 		/** The child is not authorized for this unit at the generation the snapshot names. */
 		REFUSED_NOT_OWNED,
+		/**
+		 * A newer snapshot for this chunk is already installed here, so this one is stale: nothing was written, and
+		 * installing it would move the chunk's boundary backwards.
+		 */
+		REFUSED_SUPERSEDED,
 		/** The level is handling a tick, so there is no paused tail to install at. */
 		REFUSED_NOT_PAUSED,
 		/** The chunk is not a plain level chunk; a mod's chunk subclass is not something this slice installs into. */
@@ -547,6 +552,17 @@ public final class SubServerSnapshotInstall {
 					snapshot.x() + "," + snapshot.z(), "not authorized at this generation");
 				return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
 			}
+			if (superseded(snapshot, position)) {
+				// The queue can hold a snapshot that was already taken by an earlier drain when a newer one arrived, so
+				// accept() cannot always drop it: the check is here, where every install passes, and against the
+				// boundary the chunk already continues from rather than against what the queue happened to hold.
+				synchronized (this) {
+					deferrals.remove(new Key(snapshot.dimension().toString(), position));
+				}
+				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+					snapshot.x() + "," + snapshot.z(), "a newer boundary is installed");
+				return new Attempt(snapshot, null, Outcome.REFUSED_SUPERSEDED);
+			}
 			var catchUp = new ChunkCatchUpSession(UUID.randomUUID());
 			Result result = installer.install(snapshot, catchUp);
 			var key = new Key(snapshot.dimension().toString(), position);
@@ -696,6 +712,24 @@ public final class SubServerSnapshotInstall {
 				&& boundary.get().version() == snapshot.version()
 				&& ownership.generationOf(snapshot.dimension(), position).orElse(Long.MIN_VALUE)
 					== snapshot.generation();
+		}
+
+		/**
+		 * Whether this chunk already continues from a boundary newer than the snapshot's, at the snapshot's own
+		 * generation. A generation change re-anchors the chunk, so a boundary from another generation says nothing
+		 * about this snapshot's place on its timeline.
+		 */
+		private boolean superseded(SnapshotPackets.Snapshot snapshot, ChunkPos position) {
+			var stored = versions.boundary(position);
+			if (stored.isEmpty()) return false;
+			if (ownership.generationOf(snapshot.dimension(), position).orElse(Long.MIN_VALUE) != snapshot.generation()) {
+				return false;
+			}
+			var boundary = stored.get();
+			if (snapshot.completedTick() != boundary.completedTick()) {
+				return snapshot.completedTick() < boundary.completedTick();
+			}
+			return snapshot.version() < boundary.version();
 		}
 
 		/** Whether two snapshots are for the same chunk, whatever their boundary. */
