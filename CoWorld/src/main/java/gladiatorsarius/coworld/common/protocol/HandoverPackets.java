@@ -45,34 +45,6 @@ public final class HandoverPackets {
 	/** The bound one member's input bookkeeping may carry, in bytes. Empty means the source carried none. */
 	public static final int MAX_INPUT_SNAPSHOT_BYTES = 1 << 16;
 
-	/**
-	 * One member's outside-input bookkeeping as it travels: bounded bytes with value equality, so two states carrying
-	 * the same bookkeeping are the same state and a caller cannot change one after it was sent.
-	 */
-	public record InputBookkeeping(byte[] bytes) {
-		public InputBookkeeping {
-			Objects.requireNonNull(bytes, "bookkeeping bytes");
-			if (bytes.length > MAX_INPUT_SNAPSHOT_BYTES) {
-				throw new IllegalArgumentException("input bookkeeping is not a bounded payload");
-			}
-			bytes = bytes.clone();
-		}
-
-		@Override
-		public byte[] bytes() {
-			return bytes.clone();
-		}
-
-		@Override
-		public boolean equals(Object other) {
-			return other instanceof InputBookkeeping book && java.util.Arrays.equals(bytes, book.bytes);
-		}
-
-		@Override
-		public int hashCode() {
-			return java.util.Arrays.hashCode(bytes);
-		}
-	}
 	/** Wire bound on an encoded dimension identifier. */
 	public static final int MAX_DIMENSION_BYTES = 256;
 
@@ -103,6 +75,41 @@ public final class HandoverPackets {
 	}
 
 	/**
+	 * One member's outside-input bookkeeping as it travels: bounded bytes with value equality, so two states carrying
+	 * the same bookkeeping are the same state and a caller cannot change one after it was sent.
+	 */
+	public record InputBookkeeping(byte[] bytes) {
+		public InputBookkeeping {
+			Objects.requireNonNull(bytes, "bookkeeping bytes");
+			if (bytes.length > MAX_INPUT_SNAPSHOT_BYTES) {
+				throw new IllegalArgumentException("input bookkeeping is not a bounded payload");
+			}
+			bytes = bytes.clone();
+		}
+
+		@Override
+		public byte[] bytes() {
+			return bytes.clone();
+		}
+
+		@Override
+		public boolean equals(Object other) {
+			return other instanceof InputBookkeeping book && java.util.Arrays.equals(bytes, book.bytes);
+		}
+
+		@Override
+		public int hashCode() {
+			return java.util.Arrays.hashCode(bytes);
+		}
+
+		@Override
+		public String toString() {
+			return "InputBookkeeping[" + bytes.length + " bytes]";
+		}
+	}
+
+
+	/**
 	 * The source's actual stop: the last completed tick it had when it received the stop, the frontier
 	 * it stopped at, and the state ID that correlates the exact marker with the verified installed state.
 	 */
@@ -119,7 +126,8 @@ public final class HandoverPackets {
 			for (Long tick : lastCompletedTicksAtStop.values()) {
 				if (tick < 0) throw new IllegalArgumentException("negative stop tick");
 			}
-			var carried = inputs == null ? Map.<ChunkPos, InputBookkeeping>of() : inputs;
+			if (inputs == null) throw new IllegalArgumentException("missing input bookkeeping map");
+			var carried = inputs;
 			for (var member : carried.entrySet()) {
 				if (member.getKey() == null || !boundary.chunks().containsKey(member.getKey())) {
 					throw new IllegalArgumentException("input bookkeeping for a member this state does not name");

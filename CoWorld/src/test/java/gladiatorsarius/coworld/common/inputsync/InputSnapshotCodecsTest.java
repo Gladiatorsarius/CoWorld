@@ -1,7 +1,8 @@
 package gladiatorsarius.coworld.common.inputsync;
 
-import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.server.deltasync.InputSnapshotCodecs;
+
+import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;

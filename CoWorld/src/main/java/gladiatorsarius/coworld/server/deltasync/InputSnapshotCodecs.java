@@ -67,7 +67,11 @@ public final class InputSnapshotCodecs {
 			}
 		};
 
-	/** The codec a block-update lane's bookkeeping travels as. */
+	/**
+	 * The codec a block-update lane's bookkeeping travels as. The format carries no action-kind tag because a lane
+	 * carries one kind today; a second kind needs a tag in the value, not a second codec, or a decoder cannot tell the
+	 * two apart.
+	 */
 	public static final InputSnapshotCodec<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate> BLOCK_UPDATES =
 		new InputSnapshotCodec<>(LIMITS, TARGET, PAYLOAD);
 

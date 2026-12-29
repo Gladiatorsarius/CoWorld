@@ -103,16 +103,16 @@ public final class SubServerAgent {
 	/** The boundary every chunk this child installed continues from. */
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	/** The stops waiting for the tail that reports them: captured at one tail, answered at the next. */
-	private final java.util.Map<Long, Stopping> stopping = new java.util.concurrent.ConcurrentHashMap<>();
+	private final Map<Long, Stopping> stopping = new ConcurrentHashMap<>();
 
 	/** One stop in flight: the unit, and the boundary each member had when the stop arrived. */
 	private static final class Stopping {
 		private final TransferUnit unit;
-		private final java.util.Map<ChunkPos, Long> stoppedAt = new java.util.HashMap<>();
-		private final java.util.Map<ChunkPos, SubServerChunkVersions.Boundary> frontier = new java.util.HashMap<>();
+		private final Map<ChunkPos, Long> stoppedAt = new HashMap<>();
+		private final Map<ChunkPos, SubServerChunkVersions.Boundary> frontier = new HashMap<>();
 		/** The bookkeeping each member's lane held when it was frozen at the stop, encoded once, never re-read. */
-		private final java.util.Map<ChunkPos, byte[]> windows = new java.util.HashMap<>();
-		private final java.util.List<ChunkPos> unbound = new java.util.ArrayList<>();
+		private final Map<ChunkPos, byte[]> windows = new HashMap<>();
+		private final List<ChunkPos> unbound = new java.util.ArrayList<>();
 		/** Why this stop cannot be answered, set at the capture and reported loudly at the next tail. */
 		private String refusal;
 		private boolean captured;
@@ -675,7 +675,7 @@ public final class SubServerAgent {
 				pending.refusal);
 			return;
 		}
-		var frontier = new java.util.HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
+		var frontier = new HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
 		for (var chunk : pending.unit.chunks()) {
 			var atStop = pending.stoppedAt.get(chunk);
 			if (atStop == null) continue;

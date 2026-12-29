@@ -58,10 +58,10 @@ class HandoverPacketsTest {
 	}
 
 	@Test
-	void finalStateTreatsMissingBookkeepingAsNone() {
-		Check.accepts(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, null));
-		assertEquals(Map.of(), new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, null).inputs(),
-			"a state that carries nothing says so with an empty map, not a null one");
+	void finalStateSaysItCarriesNothingWithAnEmptyMapNotANull() {
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, null));
+		assertEquals(Map.of(), new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE).inputs(),
+			"the form without a map is how a state says it carries nothing");
 	}
 
 	@Test
