@@ -366,22 +366,27 @@ public final class BorderBandIndex {
                 for (var dependency : rule.dependencies(bands)) {
                     connected |= accumulate(bands, dependency, dependencies);
                 }
+            } catch (UnsupportedDependency e) {
+                reportRefusal(rule.getClass().getSimpleName(), e, first, second);
+                return refuse(Status.UNSUPPORTED);
             }
-            // A family bound to one pending operation publishes its dependencies only when this evaluation was handed
-            // the proposals that produced the capture: the piston move rule needs the resolved proposal beside both
-            // bands, and a boundary a proposal does not name is not its to resolve. Both sides are read because either
-            // capture can be the one that carried a move, and a move carried by both is bound once.
-            var proposals = new LinkedHashSet<VanillaPistonMoveFootprint.Footprint>(first.proposals());
-            proposals.addAll(second.proposals());
-            for (var footprint : proposals) {
-                for (var bound : registry.boundRules()) {
+        }
+        // A family bound to one pending operation publishes its dependencies only when this evaluation was handed
+        // the proposals that produced the capture: the piston move rule needs the resolved proposal beside both
+        // bands, and a boundary a proposal does not name is not its to resolve. Both sides are read because either
+        // capture can be the one that carried a move, and a move carried by both is bound once.
+        var proposals = new LinkedHashSet<VanillaPistonMoveFootprint.Footprint>(first.proposals());
+        proposals.addAll(second.proposals());
+        for (var footprint : proposals) {
+            for (var bound : registry.boundRules()) {
+                try {
                     for (var dependency : bound.dependencies(bands, footprint)) {
                         connected |= accumulate(bands, dependency, dependencies);
                     }
+                } catch (UnsupportedDependency e) {
+                    reportRefusal("bound:" + bound.getClass().getSimpleName(), e, first, second);
+                    return refuse(Status.UNSUPPORTED);
                 }
-            } catch (UnsupportedDependency e) {
-                reportRefusal(rule, e, first, second);
-                return refuse(Status.UNSUPPORTED);
             }
         }
         return new Detection(Status.RESOLVED, dependencies, connected);
@@ -398,25 +403,21 @@ public final class BorderBandIndex {
         }
         into.add(dependency);
         return crosses;
+    }
 
-    /**
-     * The rules a boundary has refused so far, so the first boundary of each kind is named once. A boundary that
-     * refuses writes only its status otherwise, which says that nothing resolves but not which rule decided it, and
-     * a server whose sets never resolve needs the second answer before it can be fixed at all.
-     */
-    private static final java.util.Set<Class<?>> reportedRules = new java.util.HashSet<>();
+    /** The refusals already reported, so one broken seam writes one line, not one per round. */
+    private static final java.util.Set<String> reportedRefusals = new java.util.HashSet<>();
 
-    /** One line per refusing rule for the life of the process, with what the two sides of that boundary held. */
-    private static void reportRefusal(DependencyRuleRegistry.Rule rule, UnsupportedDependency refusal, Summary first,
-                                      Summary second) {
-        if (!reportedRules.add(rule.getClass())) {
+    /** One line per distinct refusal for the life of the process, with what the two sides of that boundary held. */
+    private static void reportRefusal(String rule, UnsupportedDependency refusal, Summary first, Summary second) {
+        if (!reportedRefusals.add(rule + "|" + refusal.reason())) {
             return;
         }
         gladiatorsarius.coworld.server.log.CoWorldLog.info(
             "[redstone] band unsupported rule={} reason={} boundary={} facts={}/{} states={}/{} sample={}/{}",
-            rule.getClass().getSimpleName(), refusal.reason(), first.boundary(),
-            first.facts().answers().size(), second.facts().answers().size(), first.states().size(),
-            second.states().size(), sample(first.states()), sample(second.states()));
+            rule, refusal.reason(), first.boundary(), first.facts().answers().size(),
+            second.facts().answers().size(), first.states().size(), second.states().size(),
+            sample(first.states()), sample(second.states()));
     }
 
     /** Up to four distinct non-air tokens of one side, so a log line names what the seam actually holds. */
