@@ -84,6 +84,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
+import gladiatorsarius.coworld.server.playerborder.PlayerReleaseOnLift;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
@@ -259,20 +260,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// The child is told to stop publishing a player whenever that player's freeze ends, whatever ended it: a
 			// state that came home, a crossing home, a send that failed, a session reclaimed, a shutdown. A child left
 			// simulating a player nobody owns is a second authority over the same inventory.
-			PlayerFreeze.server().onLifted((playerId, sessionId, reason) -> {
+			// The release goes to a child that may already have stopped, and the record says which case this is: a
+			// returned state lifts the freeze too, but a client can replay the transfer it was sent, and that must
+			// still tell the child to stop.
+			PlayerReleaseOnLift releases = new PlayerReleaseOnLift((playerId, sessionId) -> {
 				var released = server.getPlayerList().getPlayer(playerId);
-				if (released != null) {
-					// A write to a connection during a disconnect or a shutdown can throw, and this runs inside the
-					// freeze table's own lift: letting it out would take the caller down with it, on the one path that
-					// has no second chance to tell the other children anything.
-					try {
-						ServerPlayNetworking.send(released, new PlayerRelease(sessionId, playerId));
-					} catch (RuntimeException unsendable) {
-						CoWorldLog.debug("[playerborder] release did not reach the child player={} session={} why={}",
-							playerId, sessionId, unsendable.getMessage());
-					}
-				}
-			});
+				if (released != null) ServerPlayNetworking.send(released, new PlayerRelease(sessionId, playerId));
+			}, (playerId, sessionId) -> playerStateTransfers != null && playerStateTransfers.released(playerId,
+				sessionId));
+			PlayerFreeze.server().onLifted(releases::lifted);
 			playerStateReturns = new PlayerStateReturn(PlayerFreeze.server(),
 				transfer -> playerStateTransfers != null && playerStateTransfers.wasSent(transfer));
 			playerCrossings = ownership == null ? null
@@ -426,6 +422,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (drops != null) drops.forgetPlayer(listener.player.getUUID());
 			var bordersView = playerBorders;
 			if (bordersView != null) bordersView.forget(listener.player.getUUID());
+			// Their crossing history goes with them: the unit they last crossed from and the newest tick a child
+			// published would otherwise decide the first crossing of their next session, which is a different one.
+			var crossingsView = playerCrossings;
+			if (crossingsView != null) crossingsView.forget(listener.player.getUUID());
+			var positionsView = playerPositions;
+			if (positionsView != null) positionsView.forget(listener.player.getUUID());
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
 			if (handler != null) {
 				leaveChunkSnapshots(handler.activeSession());

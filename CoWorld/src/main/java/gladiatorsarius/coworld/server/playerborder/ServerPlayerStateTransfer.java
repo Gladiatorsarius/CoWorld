@@ -47,6 +47,8 @@ public final class ServerPlayerStateTransfer implements PlayerBorderFreezes.Tran
 	 * how many players a server has.
 	 */
 	private final java.util.Map<UUID, Sent> sent = new java.util.HashMap<>();
+	/** The session each player's child was last asked to stop for, so a lift knows whether it still has to ask. */
+	private final java.util.Map<UUID, UUID> released = new java.util.HashMap<>();
 
 	public ServerPlayerStateTransfer(Players players, LongSupplier tick) {
 		this.players = Objects.requireNonNull(players, "players");
@@ -87,8 +89,24 @@ public final class ServerPlayerStateTransfer implements PlayerBorderFreezes.Tran
 	public void release(UUID playerId, UUID sessionId) {
 		Objects.requireNonNull(playerId, "playerId");
 		Objects.requireNonNull(sessionId, "sessionId");
+		// Recorded before it is written: the caller is asking the child to stop, and the lift that follows a returned
+		// state must not ask again. A send that throws still leaves the ask on the record, which is the same decision
+		// the caller made.
+		released.put(playerId, sessionId);
 		players.player(playerId).ifPresent(here -> ServerPlayNetworking.send(here,
 			new gladiatorsarius.coworld.common.protocol.PlayerRelease(sessionId, playerId)));
+	}
+
+	/**
+	 * Whether this server asked this player's child to stop for this session.
+	 *
+	 * <p>The difference between "the child handed the player back" and "a state arrived that looks like the one the
+	 * child would send": both lift the freeze, but only the first is a child that has already stopped.
+	 */
+	public boolean released(UUID playerId, UUID sessionId) {
+		Objects.requireNonNull(playerId, "playerId");
+		Objects.requireNonNull(sessionId, "sessionId");
+		return sessionId.equals(released.get(playerId));
 	}
 
 	/**
@@ -127,6 +145,7 @@ public final class ServerPlayerStateTransfer implements PlayerBorderFreezes.Tran
 	/** Forget what was sent for this player, so a freeze that ends does not leave a record behind. */
 	public void forget(UUID playerId) {
 		sent.remove(Objects.requireNonNull(playerId, "playerId"));
+		released.remove(Objects.requireNonNull(playerId, "playerId"));
 	}
 
 	static byte[] write(CompoundTag tag) {
