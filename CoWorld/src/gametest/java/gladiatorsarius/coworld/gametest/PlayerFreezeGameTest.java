@@ -1,4 +1,5 @@
 package gladiatorsarius.coworld.gametest;
+import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.PlayerPosition;
 
 import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
@@ -61,8 +62,17 @@ public final class PlayerFreezeGameTest {
 		helper.runAfterDelay(FALL_TICKS, () -> {
 			helper.assertTrue(freeze.frozen(frozen.getUUID()), "the freeze was lifted while the child still owns them");
 			// What the guard does, measured where it happens: every tick the level sent this player was stopped.
+			// What the level saw, so a zero count says whether the player was ticked at all, whether the level holds
+			// it, and whether the other player in the same level was ticked.
+			CoWorldLog.info("[gametest] freeze case: levelPlayers={} frozenInLevel={} frozenTicks={} controlTicks={} "
+					+ "cancelled={} controlCancelled={} frozen={} enabled={}", helper.getLevel().players().size(),
+				helper.getLevel().players().contains(frozen), frozen.tickCount, control.tickCount,
+				freeze.cancelledTicks(frozen.getUUID()), freeze.cancelledTicks(control.getUUID()),
+				freeze.frozen(frozen.getUUID()), freeze.enabled());
 			helper.assertTrue(freeze.cancelledTicks(frozen.getUUID()) > 0,
-				"the tick guard stopped nothing, so it is not being applied at all");
+				"the tick guard stopped nothing, so it is not being applied at all: levelPlayers="
+					+ helper.getLevel().players().size() + " frozenTicks=" + frozen.tickCount + " controlTicks="
+					+ control.tickCount);
 			helper.assertTrue(frozen.tickCount == frozenTicks,
 				"the server ticked a frozen player: " + frozen.tickCount + " ticks from " + frozenTicks);
 			helper.assertTrue(control.tickCount > controlTicks,
