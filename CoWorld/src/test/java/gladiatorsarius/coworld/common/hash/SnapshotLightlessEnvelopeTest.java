@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class SnapshotLightlessEnvelopeTest {
 	private static final Identifier DIMENSION = Identifier.parse("minecraft:overworld");
 	private static final ChunkPos CHUNK = new ChunkPos(3, -4);
+	private static final ChunkPos OTHER = new ChunkPos(4, -4);
 	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	private static final TransferUnit UNIT = new TransferUnit(DIMENSION, Set.of(CHUNK));
 
@@ -56,21 +57,26 @@ class SnapshotLightlessEnvelopeTest {
 		assertThrows(IllegalArgumentException.class, () -> SnapshotEnvelopeBatch.stage(UNIT, java.util.List.of(envelope)));
 		assertDoesNotThrow(() -> SnapshotEnvelopeBatch.stageWithoutPublishedLight(UNIT, java.util.List.of(envelope)));
 
-		var other = root(false);
+		// The second member names its own chunk, so the envelope matches and only the counter can refuse the unit.
+		var other = root(false, OTHER);
 		other.getCompound("extra").orElseThrow().putLong("sub_tick_count", 8L);
-		var second = new SnapshotEnvelopeBatch.Envelope(new ChunkPos(4, -4), 7L, 3L, 1L, other);
-		var two = new TransferUnit(DIMENSION, Set.of(CHUNK, new ChunkPos(4, -4)));
+		var second = new SnapshotEnvelopeBatch.Envelope(OTHER, 7L, 3L, 1L, other);
+		var two = new TransferUnit(DIMENSION, Set.of(CHUNK, OTHER));
 		assertThrows(IllegalArgumentException.class,
 			() -> SnapshotEnvelopeBatch.stageWithoutPublishedLight(two, java.util.List.of(envelope, second)),
 			"a unit's chunks share one sub-tick counter");
 	}
 
 	private static CompoundTag root(boolean publishedLight) {
+		return root(publishedLight, CHUNK);
+	}
+
+	private static CompoundTag root(boolean publishedLight, ChunkPos chunk) {
 		var root = new CompoundTag();
 		root.putInt("hash_format", 2);
 		root.putString("dimension", DIMENSION.toString());
-		root.putInt("chunk_x", CHUNK.x());
-		root.putInt("chunk_z", CHUNK.z());
+		root.putInt("chunk_x", chunk.x());
+		root.putInt("chunk_z", chunk.z());
 		root.put("blocks", new ListTag());
 		root.put("block_entities", new ListTag());
 		root.put("entities", new ListTag());
