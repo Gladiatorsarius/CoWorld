@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.redstone.capture;
 
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
+import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import net.minecraft.core.BlockPos;
@@ -34,6 +35,11 @@ public final class PistonProposalHold {
     private static volatile PistonProposalHold installed;
 
     private final Map<Held, Long> held = new HashMap<>();
+    /**
+     * The footprint the adapter proved for each pending proposal, keyed by the boundaries it names, on the same expiry
+     * as the hold itself. Keyed per boundary so two pistons resolving in one tick keep their own footprints.
+     */
+    private final Map<Held, Proven> proven = new HashMap<>();
     private long now;
 
     /** Makes the native entry point report to this hold. Call once the border capture exists. */
@@ -53,6 +59,41 @@ public final class PistonProposalHold {
 
     /** One boundary a proposal holds, in the dimension it was captured in. */
     public record Held(String dimension, Boundary boundary) {
+    }
+
+    /** One proven proposal, kept exactly as long as the boundaries it holds. */
+    private record Proven(VanillaPistonMoveFootprint.Footprint footprint, long until) {
+    }
+
+    /**
+     * Keeps the footprint the adapter proved for the proposal that was just resolved, so the bands the move touches
+     * are evaluated with the family it belongs to instead of refusing them for a proposal they cannot see. A refused
+     * proposal stores nothing, and the boundaries it holds are still held, so the family is not consulted for them.
+     */
+    public static void proven(String dimension, VanillaPistonMoveFootprint.Result result, long now) {
+        var hold = installed;
+        if (hold == null || dimension == null
+                || !(result instanceof VanillaPistonMoveFootprint.Footprint footprint)) {
+            return;
+        }
+        long until = now + HOLD_TICKS;
+        for (var boundary : footprint.bands().keySet()) {
+            hold.proven.put(new Held(dimension, boundary), new Proven(footprint, until));
+        }
+    }
+
+    /** The proven footprint naming this boundary, or null when no pending proposal touches it. */
+    public static VanillaPistonMoveFootprint.Footprint proposalFor(String dimension, Boundary boundary) {
+        var hold = installed;
+        return hold == null ? null : hold.proposal(dimension, boundary);
+    }
+
+    VanillaPistonMoveFootprint.Footprint proposal(String dimension, Boundary boundary) {
+        if (proven.isEmpty() || dimension == null || boundary == null) {
+            return null;
+        }
+        var stored = proven.get(new Held(dimension, boundary));
+        return stored == null || stored.until() <= now ? null : stored.footprint();
     }
 
     /**
@@ -78,6 +119,7 @@ public final class PistonProposalHold {
      */
     public List<Held> advance(long now) {
         this.now = now;
+        proven.entrySet().removeIf(entry -> entry.getValue().until() <= now);
         if (held.isEmpty()) {
             return List.of();
         }

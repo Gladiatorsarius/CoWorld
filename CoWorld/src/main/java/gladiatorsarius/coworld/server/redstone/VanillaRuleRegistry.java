@@ -100,7 +100,7 @@ public final class VanillaRuleRegistry {
             throw new IllegalArgumentException("Rule identity is not this rule source's version");
         }
         return new DependencyRuleRegistry(identity, Reach.BOUNDED, required,
-                Set.of(Family.PISTONS_MOVING_BLOCKS), rules);
+                Set.of(Family.PISTONS_MOVING_BLOCKS), rules, List.of(pistonMoves::dependencies));
     }
 
     public DependencyRuleRegistry registry(String gameVersion, String modSetIdentity) {

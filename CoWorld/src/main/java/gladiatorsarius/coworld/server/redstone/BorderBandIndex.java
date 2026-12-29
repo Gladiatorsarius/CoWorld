@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.redstone;
 
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.redstone.capture.PistonProposalHold;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -326,19 +327,37 @@ public final class BorderBandIndex {
         try {
             for (var rule : registry.rules()) {
                 for (var dependency : rule.dependencies(bands)) {
-                    var previous = bands.sideAt(dependency.path().getFirst().position());
-                    for (int i = 1; i < dependency.path().size(); i++) {
-                        var current = bands.sideAt(dependency.path().get(i).position());
-                        connected |= previous != current;
-                        previous = current;
+                    connected |= accumulate(bands, dependency, dependencies);
+                }
+            }
+            // A family bound to one pending operation publishes its dependencies only while that proposal is in hand:
+            // the piston move rule needs the resolved proposal beside both bands, and a boundary the proposal does not
+            // touch is not its to resolve.
+            var footprint = PistonProposalHold.proposalFor(dimension, bands.boundary());
+            if (footprint != null) {
+                for (var bound : registry.boundRules()) {
+                    for (var dependency : bound.dependencies(bands, footprint)) {
+                        connected |= accumulate(bands, dependency, dependencies);
                     }
-                    dependencies.add(dependency);
                 }
             }
         } catch (UnsupportedDependency e) {
             return refuse(Status.UNSUPPORTED);
         }
         return new Detection(Status.RESOLVED, dependencies, connected);
+    }
+
+    /** Adds one dependency and reports whether its path crosses the boundary. */
+    private static boolean accumulate(Bands bands, Dependency dependency, List<Dependency> into) {
+        var previous = bands.sideAt(dependency.path().getFirst().position());
+        boolean crosses = false;
+        for (int i = 1; i < dependency.path().size(); i++) {
+            var current = bands.sideAt(dependency.path().get(i).position());
+            crosses |= previous != current;
+            previous = current;
+        }
+        into.add(dependency);
+        return crosses;
     }
 
     static Status worst(Status first, Status second) {
