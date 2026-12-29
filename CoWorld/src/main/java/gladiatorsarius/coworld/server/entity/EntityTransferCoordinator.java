@@ -89,6 +89,13 @@ public final class EntityTransferCoordinator {
 	 * group and its destination were, so a group that changed is counted from zero again.
 	 */
 	private record Refused(long notBefore, int count, Owner destination, Set<UUID> members) {
+		/**
+		 * Whether this record refuses exactly this group at this destination. A record with no destination is a plain
+		 * backoff - a group whose membership changed - and describes no group, so it always waits out.
+		 */
+		boolean describes(Owner destination, Set<UUID> members) {
+			return this.destination != null && this.destination.equals(destination) && this.members.equals(members);
+		}
 	}
 
 	private final EntityGroupInstalls installs;
@@ -154,7 +161,8 @@ public final class EntityTransferCoordinator {
 			if (!held.group().dimension().equals(dimension)) continue;
 			if (completedTick - held.tick() < TRANSFER_TIMEOUT_TICKS) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
-			refusals.put(held.group().lead(), new Refused(completedTick + RETRY_TICKS, 0, null, Set.of()));
+			refusals.put(held.group().lead(), new Refused(completedTick + RETRY_TICKS, 0, held.destination(),
+				held.members()));
 			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=no install", dimension,
 				held.group().lead());
 		}
@@ -170,8 +178,8 @@ public final class EntityTransferCoordinator {
 			// One payload per crossing: a group already on its way is not sent again.
 			if (transfers.pending(new EntityGroupInstalls.GroupKey(dimension, lead)).isPresent()) continue;
 			var refusal = refusals.get(lead);
-			if (refusal != null && (!refusal.members().equals(candidate.group().members())
-					|| !refusal.destination().equals(candidate.destination().owner()))) {
+			if (refusal != null && refusal.destination() != null
+					&& !refusal.describes(candidate.destination().owner(), candidate.group().members())) {
 				// The group or where it goes changed, so what was refused before says nothing about this crossing.
 				refusals.remove(lead);
 				refusal = null;
@@ -307,7 +315,7 @@ public final class EntityTransferCoordinator {
 		if (held == null || !held.answers(attemptId, generation, tick, destination)) return false;
 		transfers.release(key, generation, tick);
 		refused.computeIfAbsent(dimension, unused -> new HashMap<>())
-			.put(lead, new Refused(now + RETRY_TICKS, 0, null, Set.of()));
+			.put(lead, new Refused(now + RETRY_TICKS, 0, held.destination(), held.members()));
 		return true;
 	}
 
