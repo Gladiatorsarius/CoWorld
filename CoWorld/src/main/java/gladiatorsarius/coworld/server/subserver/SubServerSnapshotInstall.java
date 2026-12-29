@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore;
 import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
@@ -146,6 +147,14 @@ public final class SubServerSnapshotInstall {
 		public boolean awaitsVerification() {
 			return outcome == Outcome.PENDING_VERIFICATION && pending != null;
 		}
+
+		/**
+		 * Whether the snapshot was not read at all: nothing was written and nothing was compared, so the caller may
+		 * offer the same snapshot again at a later tail. A pending result with no pending state is exactly that.
+		 */
+		public boolean deferredBeforeReading() {
+			return outcome == Outcome.PENDING_VERIFICATION && pending == null;
+		}
 	}
 
 	/**
@@ -232,7 +241,17 @@ public final class SubServerSnapshotInstall {
 				.orElseThrow(() -> new IllegalArgumentException("the snapshot carries no random root")));
 			var partitions = new RngCapture.Partitions();
 			partitions.install(position, partition);
-			var before = ChunkSnapshotCapture.captureAtTickTail(level, chunk, captureTick, entities, partitions);
+			byte[] before;
+			try {
+				before = ChunkSnapshotCapture.captureAtTickTail(level, chunk, captureTick, entities, partitions);
+			} catch (PublishedLightGate.Busy busy) {
+				// The column's light has not settled, so this snapshot cannot be read at this tail. Nothing has been
+				// written and nothing has been compared: the caller offers the snapshot again rather than dropping the
+				// chunk, which is what FAILED from here used to do through untrustworthy().
+				CoWorldLog.debug("[subserver] snapshot capture declined chunk={} reason={}",
+					position.x() + "," + position.z(), busy.getMessage());
+				return new Result(Outcome.PENDING_VERIFICATION, null, null);
+			}
 			BlockPos slot;
 			if (Arrays.equals(before, wanted)) {
 				slot = new BlockPos(position.getMinBlockX(), level.getMinY(), position.getMinBlockZ());

@@ -83,6 +83,9 @@ public final class NativeTailCapture {
 
 	private static synchronized void dropLevel(ServerLevel level) {
 		pending.remove(level);
+		// A level going away is the one moment this record can be dropped wholesale: the columns it names belong to
+		// that world, and a static set otherwise outlives a server restart and stays quiet for columns it never saw.
+		warnedColumns.clear();
 	}
 
 	private static void atLevelTail(ServerLevel level) {
