@@ -32,6 +32,7 @@
       "gladiatorsarius.coworld.gametest.ChangeRecordInstallGameTest",
       "gladiatorsarius.coworld.gametest.BootstrapContractGameTest",
       "gladiatorsarius.coworld.gametest.RejoinGameTest",
+      "gladiatorsarius.coworld.gametest.HandshakeServerGameTest",
       "gladiatorsarius.coworld.gametest.MovementTriggerGameTest",
       "gladiatorsarius.coworld.gametest.ServerConfigGameTest",
       "gladiatorsarius.coworld.gametest.CoWorldLogLevelGameTest"
