@@ -159,10 +159,12 @@ public final class PlayerFreezeGameTest {
 		child.getInventory().setItem(0, new ItemStack(Items.GOLD_INGOT, 6));
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
-		freeze.freeze(home.getUUID(), new UUID(0, 74), 15L);
 
-		// What the child publishes on the way back, applied to the player who stayed here.
+		// What the child publishes on the way back, applied to the player who stayed here. The freeze is taken for the
+		// session that transfer names, which is the only chain a return can be accepted on: freezing for a session of
+		// its own would make this test assert a refusal rather than an install.
 		var transfer = transfer(home.getUUID(), 3L, new ServerPlayerTarget(child).state());
+		freeze.freeze(home.getUUID(), transfer.sessionId(), 15L);
 		var outcome = new PlayerStateReturn(freeze, sent -> true).returned(transfer,
 			playerId -> Optional.of(new ServerPlayerTarget(home)));
 
