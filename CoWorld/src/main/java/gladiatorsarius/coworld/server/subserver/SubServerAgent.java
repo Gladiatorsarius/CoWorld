@@ -178,7 +178,11 @@ public final class SubServerAgent {
 		OutputStream out = linkOut;
 		if (out != null) {
 			try {
-				SubServerLink.writeFrame(out, SubServerLink.failureFrame(reason));
+				// The tick thread writes cycles and install answers on this stream; one frame is a length and a
+				// body, so two writers must not interleave them.
+				synchronized (out) {
+					SubServerLink.writeFrame(out, SubServerLink.failureFrame(reason));
+				}
 			} catch (IOException exception) {
 				CoWorldLog.warn("[subserver] failure report could not be sent reason={}", exception.getMessage());
 			}
@@ -458,7 +462,9 @@ public final class SubServerAgent {
 		var answer = new GroupPackets.GroupInstalled(group.attemptId(), group.dimension(), group.lead(),
 			group.generation(), group.completedTick(), installed);
 		try {
-			SubServerLink.writeFrame(out, GroupRelay.installedFrame(answer));
+			synchronized (out) {
+				SubServerLink.writeFrame(out, GroupRelay.installedFrame(answer));
+			}
 		} catch (IOException failed) {
 			CoWorldLog.debug("[subserver] install answer not sent lead={} reason={}", group.lead(),
 				failed.getMessage());
@@ -670,7 +676,9 @@ public final class SubServerAgent {
 			return;
 		}
 		try {
-			SubServerLink.writeFrame(out, frame);
+			synchronized (out) {
+				SubServerLink.writeFrame(out, frame);
+			}
 		} catch (IOException closed) {
 			CoWorldLog.debug("[subserver] link write failed reason={}", closed.getMessage());
 		}
