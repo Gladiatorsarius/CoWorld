@@ -142,15 +142,21 @@ public final class SnapshotParts {
 				assemblies.remove(part.sessionId());
 				existing = null;
 			}
-			if (existing != null && part.snapshotId() != existing.snapshotId()) {
+			if (existing != null) {
 				// The sender keeps one snapshot per session and a newer one supersedes the one it has not finished
 				// (SessionSnapshotParts.enqueue): the parts that follow a replacement belong to a snapshot this
 				// receiver never saw the start of. Holding the old assembly would refuse every one of them and nothing
-				// would assemble again, so a newer id replaces the assembly and starts its own. An older id is a stale
-				// part of a set that was already superseded, which stays refused.
-				if (part.snapshotId() < existing.snapshotId()) return Result.refused("another snapshot's part");
-				assemblies.remove(part.sessionId());
-				existing = null;
+				// would assemble again, so a later id replaces the assembly and starts its own. An earlier id is a
+				// stale part of a set that was already superseded: it is refused rather than allowed to displace the
+				// newer one. Both comparisons are made for every part an assembly is already held for, including one
+				// that names the same snapshot, so a change to either boundary changes what a plain part does.
+				long incoming = part.snapshotId();
+				long held = existing.snapshotId();
+				if (incoming < held) return Result.refused("another snapshot's part");
+				if (incoming != held) {
+					assemblies.remove(part.sessionId());
+					existing = null;
+				}
 			}
 			if (existing == null) {
 				// Every accept sweeps, so an abandoned assembly cannot occupy a slot until its own session returns.
@@ -219,7 +225,8 @@ public final class SnapshotParts {
 		}
 
 		private Result accept(SnapshotPackets.SnapshotPart part, long now) {
-			if (part.snapshotId() != snapshotId) return Result.refused("another snapshot's part");
+			// The id is the assembler's to compare: it is the only caller, and it never hands a part of another
+			// snapshot to an assembly. Everything below is the boundary of the snapshot this assembly belongs to.
 			if (part.total() != total) return Result.refused("part count disagrees with the assembly");
 			if (!part.dimension().equals(dimension) || part.x() != x || part.z() != z
 				|| part.completedTick() != completedTick || part.version() != version
