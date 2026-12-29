@@ -80,6 +80,10 @@ class SubServerChunkVersionsTest {
 	void theCatchUpBoundaryIsTheSamePair() {
 		versions.anchor(WORLD, CHUNK, 100, 5);
 
+		assertEquals(java.util.Optional.of(new SubServerChunkVersions.Boundary(100, 5)),
+			versions.boundary(WORLD, CHUNK));
+		assertEquals(versions.boundary(WORLD, CHUNK), versions.installedAnchor(WORLD, CHUNK),
+			"an anchor writes the produced boundary and the install anchor from the same pair");
 	}
 
 	@Test

@@ -266,14 +266,12 @@ pitest {
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
 	mutationThreshold = 100
-	// Three PIT mutants were unkillable: empty/truncated strings are rejected by their callers
-	// and duplicate paths by CacheDeclaration, so Hello.decodeLenient returns the same invalid
-	// result either way. Their comparisons live in the excluded helpers, which also drops six
-	// killable helper mutants; every other mutant stays measured.
-	excludedMethods = [
-		'isNonPositiveLength',
-		'exceedsReadableBytes',
-		'isNonNegativeComparison'
-	]
+	// One comparison stays excluded: a repeated manifest path. The decoder's only observable outcome
+	// is a valid Hello or an invalid one, and CacheDeclaration refuses a repeated path itself, so
+	// Hello.decodeLenient returns the same invalid result whether the comparison refuses the duplicate
+	// or lets it through. The two length guards are measured: IntLengthUtfTest reads the length-prefixed
+	// UTF reader directly, where an empty string, a length past the bound and a length past the bytes
+	// that are there are three distinguishable refusals. Every other mutant in the package is measured.
+	excludedMethods = ['isNonNegativeComparison']
 	failWhenNoMutations = true
 }
