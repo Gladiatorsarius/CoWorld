@@ -404,10 +404,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
 				cycleRelays = new ResultBroadcaster();
-				cycleLanes = new ServerCycleLanes(ownership.ledger(), handovers,
+				cycleLanes = ServerCycleLanes.from(ownership.ledger(), handovers,
 					new ServerChunkInstall(new LevelChunkSlots(dimension -> server.getLevel(LevelChunkSlots.key(dimension))),
 						chain.versions()),
-					config.disconnectTimeoutTicks(), server::getTickCount);
+					config, server::getTickCount);
 				ownership.ledger().onCommit(cycleLanes::committed);
 				cycleLanes.relay(CoWorldServer::relayInstalled);
 				inputLanes = new ServerInputLanes();

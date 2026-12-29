@@ -166,15 +166,17 @@ public final class ServerConfigGameTest {
 	}
 
 	 * {@code disconnect_timeout_ticks} is the window a vanished owner gets: the chunks are still its one tick before the
-	 * configured count is reached and reclaimed at it. Two lanes are built, one on the configured value and one 50 ticks
-	 * longer, so a lane that ignored the number it was given fails one of them. The count starts at the last valid
-	 * advancing heartbeat, which is the tick both lanes are given.
+	 * configured count is reached and reclaimed at it. The first lane is the one the server builds, through
+	 * {@link ServerCycleLanes#from}, which is the only way {@code CoWorldServer} builds one; the second is built 50 ticks
+	 * longer through the constructor that factory calls, so a lane that ignored the number it was given fails. The count
+	 * starts at the last valid advancing heartbeat, which is the tick both lanes are given.
 	 */
 	@GameTest
 	public void aVanishedOwnerIsReclaimedAtTheConfiguredTimeout(GameTestHelper helper) {
-		int configured = CoWorldConfig.load().disconnectTimeoutTicks();
-		Reclaim atConfigured = new Reclaim(configured);
-		Reclaim longer = new Reclaim(configured + 50);
+		CoWorldConfig config = CoWorldConfig.load();
+		int configured = config.disconnectTimeoutTicks();
+		Reclaim atConfigured = Reclaim.of(config);
+		Reclaim longer = Reclaim.of(configured + 50);
 		atConfigured.heartbeatAt(100);
 		longer.heartbeatAt(100);
 
@@ -209,18 +211,45 @@ public final class ServerConfigGameTest {
 		private final UUID session = new UUID(0L, 0xA1);
 		private final long generation;
 
-		Reclaim(int timeoutTicks) {
-			AtomicLong now = new AtomicLong();
-			lanes = new ServerCycleLanes(ledger, new HandoverCoordinator(ledger, offer -> false, owner -> null),
-				new ServerChunkInstall(new ServerChunkInstall.Slots() {
-					@Override
-					public void write(ServerChunkInstall.Write write) {
-					}
+		/** How one fixture's lanes are built, so the two ways differ only in the line that names the window. */
+		@FunctionalInterface
+		private interface Build {
+			ServerCycleLanes with(OwnershipLedger ledger, AtomicLong now);
+		}
 
-					@Override
-					public void restore(ServerChunkInstall.Write write) {
-					}
-				}, new ServerChunkVersions()), timeoutTicks, now::get);
+		/** The lane the server builds: the factory {@code CoWorldServer} calls with the config it loaded. */
+		static Reclaim of(CoWorldConfig config) {
+			return new Reclaim((ledger, now) -> ServerCycleLanes.from(ledger, handovers(ledger), install(), config,
+				now::get));
+		}
+
+		/** A lane on a window this test picks, through the constructor the factory calls. */
+		static Reclaim of(int timeoutTicks) {
+			return new Reclaim((ledger, now) -> new ServerCycleLanes(ledger, handovers(ledger), install(), timeoutTicks,
+				now::get));
+		}
+
+		/** The coordinator the lanes hand a stop through; this fixture never hands one over. */
+		private static HandoverCoordinator handovers(OwnershipLedger ledger) {
+			return new HandoverCoordinator(ledger, offer -> false, owner -> null);
+		}
+
+		/** The slots the lanes write through: every write lands and nothing is restored. */
+		private static ServerChunkInstall install() {
+			return new ServerChunkInstall(new ServerChunkInstall.Slots() {
+				@Override
+				public void write(ServerChunkInstall.Write write) {
+				}
+
+				@Override
+				public void restore(ServerChunkInstall.Write write) {
+				}
+			}, new ServerChunkVersions());
+		}
+
+		private Reclaim(Build build) {
+			AtomicLong now = new AtomicLong();
+			lanes = build.with(ledger, now);
 			OwnershipLedger.SubServer owner = new OwnershipLedger.SubServer(session);
 			var offer = ledger.offer(COMMITTED_UNIT, OwnershipLedger.RealServer.INSTANCE, owner, 0).orElseThrow();
 			var ready = new OwnershipLedger.Boundary(Map.of(ORIGIN, new OwnershipLedger.Frontier(0, 1)));
