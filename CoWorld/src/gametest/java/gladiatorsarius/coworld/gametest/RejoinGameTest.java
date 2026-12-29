@@ -60,11 +60,17 @@ public final class RejoinGameTest {
 		return new ServerChunkCaptures(dimension -> level, (at, position) -> List.of(), randoms, LIMITS);
 	}
 
+	/**
+	 * The server's own capture of a loaded chunk, or null while it declines one. A capture is declined while the level
+	 * is between ticks, while the chunk is not resident, and while the column's light publication is busy, and the
+	 * production sender asks again on a later tick rather than failing, so the fixture does the same: the step returns
+	 * false and asks again, and only a real exception fails the test.
+	 */
 	private static byte[] capture(GameTestHelper helper, ServerChunkCaptures captures,
 			ChunkHashComparer.ChunkKey chunk) {
 		var level = helper.getLevel();
 		return captures.capture(chunk, new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L))
-			.bytes().orElseThrow(() -> new IllegalStateException("the server did not capture its own loaded chunk"));
+			.bytes().orElse(null);
 	}
 
 	/**
@@ -81,6 +87,7 @@ public final class RejoinGameTest {
 				var captures = captures(helper, new ServerChunkRandoms(
 					new ServerChunkSeeds(RandomSource.create())));
 				byte[] canonical = capture(helper, captures, chunk);
+				if (canonical == null) return false;
 				byte[] digest = CanonicalChunkHasher.hash(canonical);
 				String hex = CanonicalChunkHasher.hex(digest);
 				var root = SnapshotAdapter.decodeRoot(canonical, LIMITS, chunk.dimension(), chunk.position());
@@ -111,25 +118,34 @@ public final class RejoinGameTest {
 		var randoms = new ServerChunkRandoms(ignored -> seed(9L));
 		var first = new AtomicReference<byte[]>();
 		var ticks = new AtomicInteger();
+		var changedAt = new AtomicInteger();
 		var result = new AtomicReference<String>();
 		var probe = TickProbe.open(server -> {
 			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
 				int tick = ticks.incrementAndGet();
-				if (tick == 1) {
-					first.set(CanonicalChunkHasher.hash(capture(helper, captures(helper, randoms), chunk)));
-				} else if (tick == 2) {
+				if (first.get() == null) {
+					// A declined capture is asked for again on the next tick, and the block is only placed once the first
+					// digest is of the chunk as it was.
+					byte[] before = capture(helper, captures(helper, randoms), chunk);
+					if (before == null) return false;
+					first.set(CanonicalChunkHasher.hash(before));
+					changedAt.set(tick + 1);
+				} else if (tick == changedAt.get()) {
 					helper.getLevel().setBlockAndUpdate(helper.absolutePos(new BlockPos(0, 1, 0)),
 						Blocks.ANDESITE.defaultBlockState());
-				} else if (tick == 8) {
-					byte[] second = CanonicalChunkHasher.hash(capture(helper, captures(helper, randoms), chunk));
+				} else if (tick >= changedAt.get() + 6) {
+					// The placed block's light has to settle before the second capture reads the tail the server would send,
+					// and a capture declined while it does is asked for again.
+					byte[] after = capture(helper, captures(helper, randoms), chunk);
+					if (after == null) return false;
+					byte[] second = CanonicalChunkHasher.hash(after);
 					result.set(java.util.Arrays.equals(first.get(), second) ? "same" : "changed");
 				}
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
-			// The captures are ticks 1 and 8 with the change at tick 2, so the step keeps the tick until it has an answer.
 			return result.get() != null;
 		});
 		helper.succeedWhen(() -> {
@@ -152,7 +168,9 @@ public final class RejoinGameTest {
 				var chunk = structureChunk(helper);
 				var captures = captures(helper, new ServerChunkRandoms(
 					new ServerChunkSeeds(RandomSource.create())));
-				byte[] digest = CanonicalChunkHasher.hash(capture(helper, captures, chunk));
+				byte[] captured = capture(helper, captures, chunk);
+				if (captured == null) return false;
+				byte[] digest = CanonicalChunkHasher.hash(captured);
 				UUID session = UUID.randomUUID();
 				var exchange = new RejoinHashExchange();
 				long tick = helper.getLevel().getGameTime();
@@ -184,7 +202,9 @@ public final class RejoinGameTest {
 				var chunk = structureChunk(helper);
 				var captures = captures(helper, new ServerChunkRandoms(
 					new ServerChunkSeeds(RandomSource.create())));
-				byte[] digest = CanonicalChunkHasher.hash(capture(helper, captures, chunk));
+				byte[] captured = capture(helper, captures, chunk);
+				if (captured == null) return false;
+				byte[] digest = CanonicalChunkHasher.hash(captured);
 				byte[] other = digest.clone();
 				other[0] ^= 0x01;
 				UUID session = UUID.randomUUID();
@@ -221,7 +241,9 @@ public final class RejoinGameTest {
 				var chunk = structureChunk(helper);
 				var captures = captures(helper, new ServerChunkRandoms(
 					new ServerChunkSeeds(RandomSource.create())));
-				byte[] digest = CanonicalChunkHasher.hash(capture(helper, captures, chunk));
+				byte[] captured = capture(helper, captures, chunk);
+				if (captured == null) return false;
+				byte[] digest = CanonicalChunkHasher.hash(captured);
 				UUID session = UUID.randomUUID();
 				var exchange = new RejoinHashExchange();
 				long tick = helper.getLevel().getGameTime();
