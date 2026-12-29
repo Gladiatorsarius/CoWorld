@@ -107,8 +107,12 @@ public final class ClientChain {
 	public static final int JOIN_TIMEOUT_TICKS = 1_200;
 	/** A sync offer is a file transfer; the dedicated server's own limit decides how long it takes. */
 	public static final int SYNC_TIMEOUT_TICKS = 3_600;
-	/** Preparing the plan and starting a forked JVM. */
-	public static final int CHILD_TIMEOUT_TICKS = 2_400;
+	/**
+	 * Preparing the plan and starting a forked JVM that then boots a whole Minecraft server. The launcher's own budget
+	 * is three minutes, so this wait has to outlast it: otherwise the test reports its own step as the failure while the
+	 * launcher's line - which names what actually went wrong - arrives later and is never read.
+	 */
+	public static final int CHILD_TIMEOUT_TICKS = 7_200;
 	/** A claim round, the offer, the stop and the install. */
 	public static final int CLAIM_TIMEOUT_TICKS = 3_600;
 	/** A hand-back is bounded by the server's own grace and transfer budget. */

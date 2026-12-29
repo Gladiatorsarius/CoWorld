@@ -331,7 +331,11 @@ public final class ClientNetworkBridge {
 				var host = new ClientSubServerHost(
 					plan -> new SubServerProcess(plan, SubServerLauncher.INSTANCE,
 						line -> CoWorldLog.debug("[subserver] {}", line),
-						new SubServerProcess.Limits(30_000, 5_000), ClientNetworkBridge::await),
+						// The child is a whole Minecraft server: loading the mod set and reaching its starting hook is
+						// tens of seconds on a cold container, and the parent is booting its own client beside it. A
+						// thirty second budget reported "did not announce its link port" for a child that was simply
+						// still starting, which is a timeout dressed up as a broken link.
+						new SubServerProcess.Limits(180_000, 5_000), ClientNetworkBridge::await),
 					SubServerTransport::connect,
 					line -> CoWorldLog.debug("[subserver] {}", line), 5_000);
 				lane = new ClientSubServerLane(host, this::childLink,
