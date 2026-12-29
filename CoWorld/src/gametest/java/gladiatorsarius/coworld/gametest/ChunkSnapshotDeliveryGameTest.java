@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * own marks out of the way.
  */
 public final class ChunkSnapshotDeliveryGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 
 	/** One fixed seed, so a second capture of the same chunk at the same tick is comparable byte for byte. */
 	private static final long SEED = 4711L;

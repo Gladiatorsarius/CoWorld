@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * so every case runs inside the end-of-tick event.
  */
 public final class ChunkSnapshotCaptureGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 
 	private static RngCapture.PartitionState seed(long value) {
 		var draws = new CompoundTag();

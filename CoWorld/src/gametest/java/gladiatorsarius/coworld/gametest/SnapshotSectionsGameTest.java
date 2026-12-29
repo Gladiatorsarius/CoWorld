@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * instead of on a server. A unit test cannot reach that: the capture refuses while the level is handling a tick.
  */
 public final class SnapshotSectionsGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 
 	/** Returns null when the root is right, or the reason it is not. */
 	private interface Check {

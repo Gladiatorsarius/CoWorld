@@ -34,7 +34,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * the production verdict bound rather than the framework's default of 20 ticks, which a loaded runner can exhaust.
  */
 public final class HandBackInstallGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	/** Twice the production verdict bound, so a slow light publish cannot fail the test on a loaded runner. */
 	private static final int VERDICT_TICKS = 200;
 	/** One fixed seed, so the captured random state is comparable with the one the install writes back. */

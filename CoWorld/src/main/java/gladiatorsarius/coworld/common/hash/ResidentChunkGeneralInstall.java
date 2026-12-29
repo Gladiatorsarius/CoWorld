@@ -21,13 +21,14 @@ import java.util.Set;
  * <p>{@link ResidentChunkSnapshotInstall} proves that a destination continues a source exactly, and can only accept a
  * chunk that already agrees everywhere but one block slot. A destination that was never that source agrees nowhere, so
  * this is the general step: terrain, block entities, heightmaps and chunk metadata, scheduled block and fluid ticks,
- * and light all come from the snapshot, in the order their dependencies run.
+ * the boundary block events, and light all come from the snapshot, in the order their dependencies run.
  *
  * <p>Order matters and is the reason this class exists rather than the caller calling each piece: light is computed
  * from terrain, heightmaps are derived from terrain, and the scheduled queues are indexed against the sections they
- * point into. The steps run terrain, metadata, scheduled queues, light, entities, and only then the verification,
- * which recaptures the chunk and requires it to equal the snapshot byte for byte. The entities go last because
- * replacing them is the only step that reaches outside the chunk's own storage and into the level's entity manager.
+ * point into. The steps run terrain, metadata, scheduled queues, boundary block events, light, entities, and only
+ * then the verification, which recaptures the chunk and requires it to equal the snapshot byte for byte. The entities
+ * go last because replacing them is the only step that reaches outside the chunk's own storage and into the level's
+ * entity manager.
  *
  * <p>Fail closed, and honestly: every step stages and checks what it needs before it writes, so a refusal before the
  * first write leaves the destination exactly as it was. A failure after a write has already changed the chunk, so the
@@ -50,6 +51,8 @@ public final class ResidentChunkGeneralInstall {
 		REFUSED_METADATA,
 		/** The scheduled queues could not be replaced; terrain and metadata were already written. */
 		REFUSED_SCHEDULED,
+		/** The boundary block-event queue could not be replaced; terrain, metadata and schedules were already written. */
+		REFUSED_BLOCK_EVENTS,
 		/** The light layers could not be queued; the chunk's state is already partly the snapshot's. */
 		REFUSED_LIGHT,
 		/** The entity set could not be replaced; the chunk's state is already partly the snapshot's. */
@@ -141,6 +144,25 @@ public final class ResidentChunkGeneralInstall {
 			CoWorldLog.info("[install] section refused chunk={} section=scheduled reason={}",
 				position.x() + "," + position.z(), scheduled);
 			return Outcome.REFUSED_SCHEDULED;
+		}
+		try {
+			// The boundary block events are the snapshot's own next-tick work, so they are replaced with the
+			// scheduled queues and before the recapture that has to equal the snapshot byte for byte.
+			BlockEventCapture.replaceAtPausedTickTail(level, target, batch);
+		} catch (IllegalArgumentException refused) {
+			// The snapshot's own rows were refused before anything was written, so this is a routine section refusal.
+			CoWorldLog.info("[install] section refused chunk={} section=block-events reason={}",
+				position.x() + "," + position.z(), refused);
+			return Outcome.REFUSED_BLOCK_EVENTS;
+		} catch (RuntimeException failure) {
+			// Not the snapshot's own rows being refused, so what is known here is narrower: the replace threw somewhere
+			// between the paused-tail checks and the rollback, and whether the queue ended up the snapshot's, the old
+			// one, or something between the two is not something this catch can tell. Terrain, metadata and schedules
+			// are already the snapshot's, so the chunk is neither its old state nor the snapshot's and has to stay
+			// paused; the caller is told the block events are the part that is uncertain.
+			CoWorldLog.warn("[install] section failed chunk={} section=block-events reason={}",
+				position.x() + "," + position.z(), failure);
+			return Outcome.REFUSED_BLOCK_EVENTS;
 		}
 		try {
 			restoreLight(level, target, root);

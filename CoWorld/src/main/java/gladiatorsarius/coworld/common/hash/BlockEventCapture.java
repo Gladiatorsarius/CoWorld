@@ -30,6 +30,13 @@ import java.util.function.Function;
  */
 public final class BlockEventCapture {
 	public static final int SITE = 3;
+	/**
+	 * The most boundary block events one unit may carry. The queue is level-global and dispatched on the next tick, and
+	 * the install path is fed by relayed sub-server snapshots, so an uncapped list would let a modified client queue an
+	 * unbounded amount of work for the whole level. A chunk that legitimately needs more than this is a bug, not a
+	 * snapshot.
+	 */
+	static final int MAX_EVENTS = 256;
 
 	private static FieldAccessor blockEvents;
 	private static FieldAccessor blockEventsToReschedule;
@@ -82,13 +89,22 @@ public final class BlockEventCapture {
 		var reschedule = (List<BlockEventData>) blockEventsToReschedule.get(level);
 		requireEmptyReschedule(reschedule);
 		var queue = (ObjectLinkedOpenHashSet<BlockEventData>) blockEvents.get(level);
+		// Nothing to do, and nothing to allocate: no rows to add and no queued event in this chunk.
+		if (snapshot.events().isEmpty()
+			&& queue.stream().noneMatch(event -> inChunk(event.pos(), position.x(), position.z()))) {
+			return;
+		}
 		var incoming = decode(snapshot.events(), id -> BuiltInRegistries.BLOCK.getOptional(id).orElse(null));
 		var original = List.copyOf(queue);
 		var expected = replacementOrder(original, position, incoming);
 		if (original.equals(expected)) return;
 		try {
 			queue.removeIf(event -> inChunk(event.pos(), position.x(), position.z()));
-			for (var event : incoming) level.blockEvent(event.pos(), event.block(), event.paramA(), event.paramB());
+			// The queue is written directly rather than through level.blockEvent(). That call does queue a row whose
+			// block state does not match - it is dropped later, at dispatch - so it would not lose the event here, but
+			// it would queue it outside this chunk's own rows: adapter.md requires only that chunk's events to be
+			// replaced, and a level-wide call cannot promise that.
+			queue.addAll(incoming);
 			requireQueue(queue, reschedule, expected);
 		} catch (RuntimeException failure) {
 			try {
@@ -114,6 +130,10 @@ public final class BlockEventCapture {
 	}
 
 	static List<BlockEventData> decode(ListTag snapshot, Function<Identifier, Block> resolve) {
+		if (snapshot.size() > MAX_EVENTS) {
+			throw new IllegalArgumentException(
+				"too many boundary block events: " + snapshot.size() + " over " + MAX_EVENTS);
+		}
 		List<BlockEventData> events = new ArrayList<>(snapshot.size());
 		for (Tag node : snapshot) {
 			if (!(node instanceof CompoundTag tag) || tag.size() != 6

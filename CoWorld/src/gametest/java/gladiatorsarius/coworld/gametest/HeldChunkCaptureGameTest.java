@@ -38,7 +38,7 @@ import java.util.stream.Stream;
  * <p>Both cases therefore do their work inside the end-of-tick event, which is the boundary the capture applies at.
  */
 public final class HeldChunkCaptureGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	/**
 	 * How long each case may take. A held chunk has to generate and load before it can be captured, and the default
 	 * twenty ticks is a limit on the structure's setup, not on a chunk that is being loaded for the first time.

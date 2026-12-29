@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
 import gladiatorsarius.coworld.common.hash.ResidentChunkLightBoundary;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
+import gladiatorsarius.coworld.common.hash.BlockEventCapture;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
@@ -20,6 +21,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
@@ -28,6 +30,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -42,7 +45,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * because that is the only place the install accepts - the level must not be handling a tick.
  */
 public final class SnapshotGeneralInstallGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	private static final long GENERATION = 5;
 	/**
 	 * How long the test may take. The framework's default is 20 ticks, and the install cannot finish inside it: the
@@ -283,12 +286,16 @@ public final class SnapshotGeneralInstallGameTest {
 				var seen = collected;
 				var pending = waiting;
 				if (phase.getAndSet(1) == 1) {
-					// The later tail: every install that queued light has published it, so each pending case gets
-					// its verdict now, and the case keeps its own expectation.
+					// A later tail: settle every case whose install has published its light, and leave the rest pending
+					// for the next tail. Settling on one fixed tail made the test pass or fail on how busy the runner was.
+					var settled = new ArrayList<String>();
 					for (var entry : pending.entrySet()) {
-						seen.put(entry.getKey(), entry.getValue().get());
+						var verdict = entry.getValue().get();
+						if (verdict == null) continue;
+						seen.put(entry.getKey(), verdict);
+						settled.add(entry.getKey());
 					}
-					pending.clear();
+					for (String label : settled) pending.remove(label);
 				} else {
 					// The verification case is handed another chunk's capture, and a capture can meet the publication
 					// gate: that is a tail to try again at, not a failure of this test. Taking it here rather than
@@ -312,6 +319,10 @@ public final class SnapshotGeneralInstallGameTest {
 						new Case("entities", new ChunkPos(base.x() + 5, base.z() + 4), true,
 							root -> root.getList("entities").orElseThrow().getCompound(0).orElseThrow()
 								.getCompound("data").orElseThrow().putString("id", "coworld:missing_type"), null),
+						new Case("block_events", new ChunkPos(base.x() + 7, base.z() + 4), false,
+							root -> root.getCompound("extra").orElseThrow().getList("block_events").orElseThrow()
+								.add(unknownBlockEvent(new BlockPos((base.x() + 7) * 16 + 4, 70, (base.z() + 4) * 16 + 4))),
+							null),
 						new Case("verification", new ChunkPos(base.x() + 6, base.z() + 4), false, root -> { },
 							elsewhere));
 					for (var one : cases) {
@@ -339,10 +350,103 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(seen != null, "the refusals never ran");
 			for (var expected : List.of("terrain=REFUSED_TERRAIN", "metadata=REFUSED_METADATA",
 				"scheduled=REFUSED_SCHEDULED", "light=REFUSED_LIGHT", "entities=REFUSED_ENTITIES",
-				"verification=REFUSED_VERIFICATION")) {
+				"block_events=REFUSED_BLOCK_EVENTS", "verification=REFUSED_VERIFICATION")) {
 				helper.assertTrue(seen.contains(expected), "expected " + expected + " in: " + seen);
 			}
 		});
+	}
+
+	/**
+	 * The boundary block-event section refuses a row that names a block the registry does not hold, and the refusal
+	 * leaves the live queue as it found it: the section stages before it writes, so a rejected row never reaches the
+	 * level's own queue and the event the fixture raised is still pending afterwards, unchanged.
+	 */
+	@GameTest
+	public void aBlockEventRowNamingAnUnknownBlockIsRefused(GameTestHelper helper) {
+		var base = helper.absolutePos(new BlockPos(2, 1, 2));
+		var position = new ChunkPos(base.getX() >> 4, base.getZ() >> 4);
+		var outcome = new AtomicReference<String>("not run");
+		var problem = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (!"not run".equals(outcome.get()) || problem.get() != null) return;
+			var level = helper.getLevel();
+			try {
+				var target = new BlockPos(position.getMinBlockX() + 4, ground(level, position, 4) + 1,
+					position.getMinBlockZ() + 4);
+				// blockEvent returns void on 26.3; the capture below proves the event is queued.
+				level.blockEvent(target, Blocks.STONE, 7, 9);
+				// The reason, not only the outcome: the section's own decoder rejects the row by name, so the test
+				// calls it on the same damaged root the install will read.
+				var chunk = level.getChunk(position.x(), position.z());
+				var partitions = partitions(position);
+				var source = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(),
+					partitions);
+				var damaged = SnapshotAdapter.decodeRoot(source, LIMITS, level.dimension().identifier(), position);
+				damaged.getCompound("extra").orElseThrow().getList("block_events").orElseThrow()
+					.add(unknownBlockEvent(target));
+				var unit = new TransferUnit(level.dimension().identifier(), Set.of(position));
+				var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+					level.getGameTime(), 1, GENERATION, damaged)));
+				try {
+					BlockEventCapture.replaceAtPausedTickTail(level, chunk, batch);
+					problem.set("the block-event section accepted a row naming an unknown block");
+					return;
+				} catch (RuntimeException refused) {
+					if (!String.valueOf(refused.getMessage()).contains("unknown block event")) {
+						problem.set("the block-event section refused for another reason: " + refused);
+						return;
+					}
+				}
+				var refusal = installWith(level, position, false, root -> {
+					var events = root.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
+					events.add(unknownBlockEvent(target));
+				}, null);
+				if (refusal.outcome() != ResidentChunkGeneralInstall.Outcome.REFUSED_BLOCK_EVENTS) {
+					problem.set("the install answered " + refusal.outcome());
+					return;
+				}
+				var after = SnapshotAdapter.decodeRoot(capture(level, position), LIMITS,
+					level.dimension().identifier(), position);
+				var kept = after.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
+				boolean present = false;
+				for (Tag tag : kept) {
+					if (sameEvent((CompoundTag) tag, target)) {
+						present = true;
+						break;
+					}
+				}
+				outcome.set(present ? "ok" : "the fixture's event is not in the queue after the refusal: " + kept);
+			} catch (RuntimeException failure) {
+				problem.set(failure.toString());
+			}
+		});
+
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			helper.assertTrue("ok".equals(outcome.get()), "block event refusal: " + outcome.get());
+		});
+	}
+
+	/** A row the registry cannot resolve, with the six keys a block-event row carries. */
+	private static CompoundTag unknownBlockEvent(BlockPos target) {
+		var row = new CompoundTag();
+		row.putInt("x", target.getX());
+		row.putInt("y", target.getY());
+		row.putInt("z", target.getZ());
+		row.putString("block", "coworld:not_a_block");
+		row.putInt("param_a", 7);
+		row.putInt("param_b", 9);
+		return row;
+	}
+
+	/** The fixture's own event: stone at {@code target}, params 7 and 9. */
+	private static boolean sameEvent(CompoundTag row, BlockPos target) {
+		return row.getInt("x").orElse(Integer.MIN_VALUE) == target.getX()
+			&& row.getInt("y").orElse(Integer.MIN_VALUE) == target.getY()
+			&& row.getInt("z").orElse(Integer.MIN_VALUE) == target.getZ()
+			&& "minecraft:stone".equals(row.getString("block").orElse(""))
+			&& row.getInt("param_a").orElse(Integer.MIN_VALUE) == 7
+			&& row.getInt("param_b").orElse(Integer.MIN_VALUE) == 9;
 	}
 
 	/**
@@ -355,7 +459,6 @@ public final class SnapshotGeneralInstallGameTest {
 
 	private static Refusal installWith(ServerLevel level, ChunkPos position,
 			boolean withEntity, java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
-		level.getChunk(position.x(), position.z());
 		LevelChunk chunk = level.getChunk(position.x(), position.z());
 		var partitions = partitions(position);
 		var carried = withEntity ? stand(level, position, ground(level, position, 6) + 1, 6) : null;

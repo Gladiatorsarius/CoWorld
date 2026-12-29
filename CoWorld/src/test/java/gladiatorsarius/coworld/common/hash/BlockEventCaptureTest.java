@@ -112,6 +112,37 @@ class BlockEventCaptureTest {
 		assertThrows(IllegalArgumentException.class, () -> BlockEventCapture.decode(snapshot, id -> null));
 	}
 
+	@Test
+	void refusesMoreRowsThanOneUnitMayCarry() {
+		ListTag snapshot = new ListTag();
+		for (int i = 0; i <= BlockEventCapture.MAX_EVENTS; i++) snapshot.add(savedEvent("minecraft:chest"));
+
+		var refused = assertThrows(IllegalArgumentException.class,
+			() -> BlockEventCapture.decode(snapshot, id -> {
+				throw new AssertionError("registry must not be queried past the cap");
+			}));
+		assertTrue(refused.getMessage().contains("over " + BlockEventCapture.MAX_EVENTS), refused.getMessage());
+	}
+
+	@Test
+	void allowsExactlyTheCap() {
+		ListTag snapshot = new ListTag();
+		for (int i = 0; i < BlockEventCapture.MAX_EVENTS; i++) snapshot.add(savedEvent("minecraft:chest"));
+
+		// The resolver throws before any row is decoded, so reaching it is the proof that the size check let the
+		// boundary through: a cap of MAX_EVENTS rows is legal, MAX_EVENTS + 1 is not.
+		assertThrows(AssertionError.class, () -> BlockEventCapture.decode(snapshot, id -> {
+			throw new AssertionError("reached the registry, so the cap allowed the rows");
+		}));
+	}
+
+	@Test
+	void decodesAnEmptyListWithoutTouchingTheRegistry() {
+		assertTrue(BlockEventCapture.decode(new ListTag(), id -> {
+			throw new AssertionError("an empty snapshot must not resolve a block");
+		}).isEmpty());
+	}
+
 	private static CompoundTag savedEvent(String block) {
 		CompoundTag event = new CompoundTag();
 		event.putString("block", block);
