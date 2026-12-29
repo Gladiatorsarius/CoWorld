@@ -110,6 +110,9 @@ publishing {
 pitest {
 	pitestVersion = '1.30.2'
 	junit5PluginVersion = '1.2.3'
+	// PIT mutates on a single thread by default, and the mutation job is the longest CI job. The CI
+	// runner has four cores, so four forks cut its wall clock without changing which mutants exist.
+	threads = 4
 	targetClasses = ['gladiatorsarius.coworld.common.protocol.*']
 	targetTests = ['gladiatorsarius.coworld.common.protocol.*']
 	outputFormats = ['HTML', 'XML']
