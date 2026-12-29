@@ -343,8 +343,9 @@ public final class SnapshotRelay {
 		// The probe carries this part's real header, down to the id and the values that are varints: their width grows
 		// with the value, so a probe built from zeros measured a header several bytes shorter than the part it was
 		// sizing, and a real part then overflowed the frame it was supposed to fit. The index and the total are probed
-		// at their largest legal values for the same reason.
-		int probe = partFrame(new Part(snapshot.sessionId(), snapshotId, MAX_PARTS, MAX_PARTS, snapshot.dimension(),
+		// at their largest legal values for the same reason - the last index of the largest count, because a part whose
+		// index equals its count is not a legal part at all and the probe would throw instead of measuring.
+		int probe = partFrame(new Part(snapshot.sessionId(), snapshotId, MAX_PARTS - 1, MAX_PARTS, snapshot.dimension(),
 			snapshot.x(), snapshot.z(), snapshot.completedTick(), snapshot.version(), snapshot.generation(),
 			new byte[]{0})).length;
 		// The probe is the tag, the header, a one-byte length prefix and one payload byte. A full part replaces that
