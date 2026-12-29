@@ -431,7 +431,7 @@ jobs:
         run: ./gradlew pitest
       - name: list the mutants that survived or were never covered
         if: failure()
-        run: python3 scripts/pitest-survivors.py build/reports/pitest/mutations.xml
+        run: python3 "${{ github.workspace }}/scripts/pitest-survivors.py" build/reports/pitest/mutations.xml
       - name: capture mutation report
         if: always()
         uses: actions/upload-artifact@v7
