@@ -166,7 +166,8 @@ public final class ClientNetworkBridge {
 	/** The directory under the cache root the received world parts are staged in. */
 	private static final String WORLD_TRANSFER_STORE = "world-transfer";
 	/** Ticks since the world transfer last made progress; a part that arrives resets it. */
-	private int worldStallTicks;
+	/** Ticks without a written world part. Written on the sync worker when a part lands, read on the client thread. */
+	private volatile int worldStallTicks;
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
@@ -457,6 +458,15 @@ public final class ClientNetworkBridge {
 	private void onWorldPart(SyncPackets.SyncWorldPart part) {
 		ClientWorldTransfer transfer = worldTransfer;
 		if (transfer == null) return;
+		// A part is written at its offset in the staging directory, which on a world of several gigabytes is not work
+		// for the client thread: it runs on the sync worker, which is serial, so the parts keep the order they
+		// arrived in. A worker that is saturated takes this part here rather than leaving the transfer to wait.
+		if (syncBridge.submitOffThread(() -> writeWorldPart(transfer, part))) return;
+		writeWorldPart(transfer, part);
+	}
+
+	/** Write one part, on the sync worker or here, and let the client thread act on what it did. */
+	private void writeWorldPart(ClientWorldTransfer transfer, SyncPackets.SyncWorldPart part) {
 		try {
 			if (!transfer.onPart(part)) {
 				CoWorldLog.debug("[sync] world part ignored entry={} reason=not this revision", part.entryIndex());
@@ -468,8 +478,11 @@ public final class ClientNetworkBridge {
 				CoWorldLog.debug("[sync] world transfer complete revision={}", hex(transfer.manifest().revisionId()));
 			}
 		} catch (IOException | SyncFailure failed) {
-			transfer.refuse(failed.getMessage());
-			CoWorldLog.warn("[sync] world transfer refused reason={}", failed.getMessage());
+			// Refusing a transfer discards its staged bytes and stops the launch, which is the client thread's work.
+			Minecraft.getInstance().execute(() -> {
+				transfer.refuse(failed.getMessage());
+				CoWorldLog.warn("[sync] world transfer refused reason={}", failed.getMessage());
+			});
 		}
 	}
 

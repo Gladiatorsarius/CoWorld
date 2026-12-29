@@ -23,6 +23,11 @@ import gladiatorsarius.coworld.common.sync.WorldTransferClient;
  * <p>{@link #status()} is what the launch asks: a launch may proceed on {@code INSTALLED}, must wait on
  * {@code RECEIVING}, and is refused on {@code REFUSED}. A client that was offered no manifest is {@code NONE} and keeps
  * the behaviour it has today.
+ *
+ * <p>Every method here is synchronized, because the parts are written on the client's sync worker while the launch
+ * gate, the repeated have-list and a refusal run on the client thread: a part that lands while the launch reads the
+ * transfer is ordered against that read instead of writing the state it reads. The install holds the same lock for as
+ * long as it runs, so a part that arrives during an install waits and then finds the transfer installed.
  */
 public final class ClientWorldTransfer {
 	/** Where this transfer is. */
@@ -48,16 +53,16 @@ public final class ClientWorldTransfer {
 	}
 
 	/** The manifest this client was offered, or null when none was. */
-	public SyncPackets.WorldManifest manifest() {
+	public synchronized SyncPackets.WorldManifest manifest() {
 		return wire;
 	}
 
-	public Status status() {
+	public synchronized Status status() {
 		return status;
 	}
 
 	/** The same status as the launch gate reads it. */
-	public gladiatorsarius.coworld.common.sync.ClientTransferStatus gateStatus() {
+	public synchronized gladiatorsarius.coworld.common.sync.ClientTransferStatus gateStatus() {
 		return switch (status) {
 			case NONE -> gladiatorsarius.coworld.common.sync.ClientTransferStatus.NONE;
 			case RECEIVING -> gladiatorsarius.coworld.common.sync.ClientTransferStatus.RECEIVING;
@@ -67,7 +72,7 @@ public final class ClientWorldTransfer {
 	}
 
 	/** Why the transfer was refused, or null. */
-	public String reason() {
+	public synchronized String reason() {
 		return reason;
 	}
 
@@ -77,7 +82,7 @@ public final class ClientWorldTransfer {
 	 * @throws IOException when the staging directory cannot be created
 	 * @throws SyncFailure when the manifest cannot be read as a captured one
 	 */
-	public void onManifest(SyncPackets.WorldManifest manifest) throws IOException, SyncFailure {
+	public synchronized void onManifest(SyncPackets.WorldManifest manifest) throws IOException, SyncFailure {
 		Objects.requireNonNull(manifest, "manifest");
 		if (wire != null && Arrays.equals(wire.revisionId(), manifest.revisionId())
 			&& (status == Status.RECEIVING || status == Status.INSTALLED)) {
@@ -98,13 +103,13 @@ public final class ClientWorldTransfer {
 	}
 
 	/** What this client already holds in {@code levelDirectory}, for its answer to the manifest. */
-	public WorldHave haveList(Path levelDirectory) {
+	public synchronized WorldHave haveList(Path levelDirectory) {
 		if (transfer == null) return WorldHave.none();
 		return transfer.haveList(levelDirectory);
 	}
 
 	/** Record what the answer said this client holds, so those entries are neither asked for nor waited on. */
-	public void reuse(WorldHave held) {
+	public synchronized void reuse(WorldHave held) {
 		if (transfer == null) return;
 		transfer.reuse(held);
 	}
@@ -113,17 +118,17 @@ public final class ClientWorldTransfer {
 	 * What this client holds now: what it already had plus what has arrived since, entry by entry and byte by byte, so
 	 * a repeated answer resumes an entry the answer budget cut instead of restarting it.
 	 */
-	public WorldHave haveNow() {
+	public synchronized WorldHave haveNow() {
 		return transfer == null ? WorldHave.none() : transfer.haveNow();
 	}
 
 	/** Whether the install removed a level directory that held nothing of this revision rather than completing one. */
-	public boolean replacedLevelDirectory() {
+	public synchronized boolean replacedLevelDirectory() {
 		return transfer != null && transfer.replacedLevelDirectory();
 	}
 
 	/** The entry indexes still missing, ascending. */
-	public int[] missing() {
+	public synchronized int[] missing() {
 		return transfer == null ? new int[0] : transfer.missing();
 	}
 
@@ -134,7 +139,7 @@ public final class ClientWorldTransfer {
 	 * @throws IOException when the part cannot be written
 	 * @throws SyncFailure when the part does not belong where it says it does
 	 */
-	public boolean onPart(SyncPackets.SyncWorldPart part) throws IOException, SyncFailure {
+	public synchronized boolean onPart(SyncPackets.SyncWorldPart part) throws IOException, SyncFailure {
 		Objects.requireNonNull(part, "part");
 		if (wire == null || status != Status.RECEIVING) return false;
 		if (!Arrays.equals(wire.revisionId(), part.revisionId())) return false;
@@ -143,7 +148,7 @@ public final class ClientWorldTransfer {
 	}
 
 	/** Whether every entry's bytes are here. Being complete is not the same as verified. */
-	public boolean complete() {
+	public synchronized boolean complete() {
 		return transfer != null && transfer.complete();
 	}
 
@@ -152,7 +157,7 @@ public final class ClientWorldTransfer {
 	 *
 	 * @return whether the world is now installed
 	 */
-	public boolean installInto(Path levelDirectory) {
+	public synchronized boolean installInto(Path levelDirectory) {
 		Objects.requireNonNull(levelDirectory, "level directory");
 		if (transfer == null) return false;
 		try {
@@ -167,7 +172,7 @@ public final class ClientWorldTransfer {
 	}
 
 	/** Refuse this transfer for a reason the install did not produce, such as a launch that ran out of time. */
-	public void refuse(String why) {
+	public synchronized void refuse(String why) {
 		status = Status.REFUSED;
 		reason = why;
 		// A refused transfer will not be installed, so its staged bytes are not kept on disk for nothing.
@@ -175,7 +180,7 @@ public final class ClientWorldTransfer {
 	}
 
 	/** Forget everything, which is what a disconnect does. */
-	public void clear() {
+	public synchronized void clear() {
 		if (transfer != null) transfer.discard();
 		wire = null;
 		transfer = null;
