@@ -44,7 +44,7 @@ public final class SubServerProduceLightGateGameTest {
 		LevelChunk chunk = level.getChunk(position.x(), position.z());
 
 		var randoms = new SubServerChunkRandoms();
-		randoms.adopt(dimension, position,
+		randoms.adopt(position,
 			new RngCapture.PartitionState(RngCapture.capture(new LegacyRandomSource(42L)).orElseThrow(), 0));
 		var driver = SubServerCycleDriver.forLevel(level, CanonicalReader.SNAPSHOT_LIMITS, randoms,
 			new HeartbeatEmitter(new DeltaProducer(new CycleEnvelopeCodec(), new ResendHistory(200L, 1L << 20))),
