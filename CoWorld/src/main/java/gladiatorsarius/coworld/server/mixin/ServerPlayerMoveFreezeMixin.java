@@ -85,6 +85,53 @@ public final class ServerPlayerMoveFreezeMixin {
 		if (frozen()) ci.cancel();
 	}
 
+	/*
+	 * The rest of what a client can ask this server to write on its behalf. Sign text is the one that matters most:
+	 * the sign is a block entity in a chunk the child owns, so the child's copy is authoritative and a write here is a
+	 * second authority over it - the same duplication the move guard exists to prevent, one block at a time.
+	 */
+	@Inject(method = "handleSignUpdate", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignoreSignUpdateWhileFrozen(
+			net.minecraft.network.protocol.game.ServerboundSignUpdatePacket packet, CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handleEditBook", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignoreEditBookWhileFrozen(
+			net.minecraft.network.protocol.game.ServerboundEditBookPacket packet, CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handleRenameItem", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignoreRenameItemWhileFrozen(
+			net.minecraft.network.protocol.game.ServerboundRenameItemPacket packet, CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handlePlaceRecipe", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignorePlaceRecipeWhileFrozen(
+			net.minecraft.network.protocol.game.ServerboundPlaceRecipePacket packet, CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handlePickItemFromBlock", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignorePickItemFromBlockWhileFrozen(
+			net.minecraft.network.protocol.game.ServerboundPickItemFromBlockPacket packet, CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handlePickItemFromEntity", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignorePickItemFromEntityWhileFrozen(
+			net.minecraft.network.protocol.game.ServerboundPickItemFromEntityPacket packet, CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handleClientCommand", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignoreClientCommandWhileFrozen(
+			net.minecraft.network.protocol.game.ServerboundClientCommandPacket packet, CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
 	private boolean frozen() {
 		PlayerFreeze freeze = PlayerFreeze.server();
 		if (!freeze.enabled()) return false;

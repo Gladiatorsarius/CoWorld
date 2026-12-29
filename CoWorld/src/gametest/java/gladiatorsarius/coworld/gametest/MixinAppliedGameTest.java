@@ -81,7 +81,10 @@ public final class MixinAppliedGameTest {
 		// covers movement and leaves block placement and container clicks open is a second authority with a hole.
 		for (String handler : java.util.List.of("ignoreUseItemOnWhileFrozen", "ignoreUseItemWhileFrozen",
 				"ignorePlayerActionWhileFrozen", "ignoreInteractWhileFrozen", "ignoreContainerClickWhileFrozen",
-				"ignoreContainerButtonWhileFrozen", "ignoreCreativeSlotWhileFrozen")) {
+				"ignoreContainerButtonWhileFrozen", "ignoreCreativeSlotWhileFrozen", "ignoreSignUpdateWhileFrozen",
+				"ignoreEditBookWhileFrozen", "ignoreRenameItemWhileFrozen", "ignorePlaceRecipeWhileFrozen",
+				"ignorePickItemFromBlockWhileFrozen", "ignorePickItemFromEntityWhileFrozen",
+				"ignoreClientCommandWhileFrozen")) {
 			helper.assertTrue(onListener.stream().anyMatch(name -> name.endsWith(handler)),
 				"the frozen player's " + handler + " is not guarded here: handlers=" + onListener);
 		}
