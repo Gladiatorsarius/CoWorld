@@ -48,7 +48,8 @@ public final class ServerInputPath {
 	 * it carries. The position travels with the action rather than with the prediction the client drew from it, so the
 	 * correction a give-up owes outlives {@link #PREDICTED_TTL_TICKS} however long the retry window is.
 	 */
-	private record Retry(long dueAt, int attempts, long firstSentAt, Identifier dimension, BlockPos position) {
+	private record Retry(long dueAt, int attempts, long firstSentAt, UUID actor, Identifier dimension,
+			BlockPos position) {
 		/** Whether every send this action is allowed has already gone out. */
 		private boolean lastAttemptSent() {
 			return attempts >= MAX_RESEND_ATTEMPTS;
@@ -56,7 +57,7 @@ public final class ServerInputPath {
 
 		private Retry resent(long now) {
 			return new Retry(now + Math.min(RESEND_TIMEOUT_TICKS << attempts, RESEND_BACKOFF_CAP_TICKS),
-				attempts + 1, firstSentAt, dimension, position);
+				attempts + 1, firstSentAt, actor, dimension, position);
 		}
 
 		/** Whether this action has had its last send and waited long enough to be given up. */
@@ -65,9 +66,17 @@ public final class ServerInputPath {
 		}
 	}
 
-	/** One write a client predicted and this server will never confirm: the position it has to give back. */
-	public record GivenUp(Identifier dimension, BlockPos position) {
+	/**
+	 * One write a client predicted and this server will never confirm: the player who made the prediction and the
+	 * position it has to give back.
+	 *
+	 * <p>The actor is the player whose action the write came from, not the session the action was forwarded to. A
+	 * chunk's owner is the child that simulates it, and the client that drew the prediction is the player standing
+	 * here, so only that player's copy is wrong.
+	 */
+	public record GivenUp(UUID actor, Identifier dimension, BlockPos position) {
 		public GivenUp {
+			Objects.requireNonNull(actor, "actor");
 			Objects.requireNonNull(dimension, "dimension");
 			Objects.requireNonNull(position, "position");
 		}
@@ -103,7 +112,7 @@ public final class ServerInputPath {
 	 * Decide one action at one position: left alone when no child owns the chunk, forwarded as this owner's next
 	 * sequenced delivery when one does, and refused when the chunk has an owner this server has no route for.
 	 */
-	public ServerInputForwarding.Forwarding action(Identifier dimension, BlockPos position, UUID cause,
+	public ServerInputForwarding.Forwarding action(Identifier dimension, BlockPos position, UUID cause, UUID actor,
 			InputPackets.BlockUpdate update) {
 		var chunk = ServerInputForwarding.target(dimension, position);
 		var owner = owners.ownerOf(chunk);
@@ -116,7 +125,7 @@ public final class ServerInputPath {
 			var sent = new Sent(chunk, delivery.sequence());
 			var immutable = position.immutable();
 			retries.computeIfAbsent(owner.get().ownerSession(), ignored -> new java.util.HashMap<>())
-				.put(sent, new Retry(now + RESEND_TIMEOUT_TICKS, 1, now, dimension, immutable));
+				.put(sent, new Retry(now + RESEND_TIMEOUT_TICKS, 1, now, actor, dimension, immutable));
 			var writes = predicted.computeIfAbsent(owner.get().ownerSession(), ignored -> new java.util.ArrayDeque<>());
 			if (writes.size() >= MAX_PREDICTED) writes.removeFirst();
 			writes.addLast(new Predicted(dimension, immutable, now));
@@ -196,8 +205,9 @@ public final class ServerInputPath {
 				continue;
 			}
 			iterator.remove();
-			givenUp.computeIfAbsent(session, ignored -> new java.util.ArrayList<>())
-				.add(new GivenUp(entry.getValue().dimension(), entry.getValue().position()));
+			givenUp.computeIfAbsent(entry.getValue().actor(), ignored -> new java.util.ArrayList<>())
+				.add(new GivenUp(entry.getValue().actor(), entry.getValue().dimension(),
+					entry.getValue().position()));
 		}
 		if (pending.isEmpty()) {
 			retries.remove(session);
@@ -205,10 +215,11 @@ public final class ServerInputPath {
 	}
 
 	/**
-	 * Everything this server has given up on since the last call, per session: every position whose action will never
-	 * be confirmed, which the caller corrects with the real server's own state. Taking it clears it for every session,
-	 * so a correction whose session has no client left is dropped here rather than held for a session that never comes
-	 * back.
+	 * Everything this server has given up on since the last call, per acting player: every position whose action will
+	 * never be confirmed, which the caller corrects with the real server's own state. The key is the player who made
+	 * the prediction, because that is the client holding a state the real server never applied - not the owner
+	 * session the action was forwarded to. Taking it clears it for every player, so a correction whose player has left
+	 * is dropped here rather than held for a client that never comes back.
 	 */
 	public Map<UUID, java.util.List<GivenUp>> takeGivenUp() {
 		if (givenUp.isEmpty()) return Map.of();

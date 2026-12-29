@@ -37,6 +37,7 @@ class InputDeliveryTransportTest {
 	private static final long GENERATION = 4;
 	private static final BlockPos PLACE = new BlockPos(17, 70, 34);
 	private static final UUID CAUSE = new UUID(0L, 1L);
+	private static final UUID ACTOR = new UUID(0L, 0xBB);
 
 	private static ServerInputPath path(ServerInputLanes lanes) {
 		return new ServerInputPath(chunk -> Optional.of(new InputScope<>(KEY, SESSION, GENERATION)), lanes);
@@ -51,7 +52,7 @@ class InputDeliveryTransportTest {
 	void theFrameTheRealServerSendsIsOneTheChildRoutes() {
 		var lanes = new ServerInputLanes();
 		lanes.joined(SESSION);
-		var frame = path(lanes).action(WORLD, PLACE, CAUSE,
+		var frame = path(lanes).action(WORLD, PLACE, CAUSE, ACTOR,
 			new InputPackets.BlockUpdate(17, 70, 34, "minecraft:andesite")).frame().orElseThrow();
 		var child = new SubServerInputChannel(new SubServerInputChannel.Lanes() {
 			@Override
@@ -80,7 +81,7 @@ class InputDeliveryTransportTest {
 		var lanes = new ServerInputLanes();
 		lanes.joined(SESSION);
 		var path = path(lanes);
-		var frame = path.action(WORLD, PLACE, CAUSE,
+		var frame = path.action(WORLD, PLACE, CAUSE, ACTOR,
 			new InputPackets.BlockUpdate(17, 70, 34, "minecraft:andesite")).frame().orElseThrow();
 		var sent = InputRelay.delivery(frame);
 

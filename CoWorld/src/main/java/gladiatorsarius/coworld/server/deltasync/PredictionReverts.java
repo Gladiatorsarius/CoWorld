@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -75,6 +76,11 @@ public final class PredictionReverts {
 			queued.remove(player);
 		}
 		return taken;
+	}
+
+	/** The players that still have a correction queued, so the caller can send each one its own. */
+	public Set<UUID> players() {
+		return Set.copyOf(queued.keySet());
 	}
 
 	/** How many corrections this player still has queued. */

@@ -586,7 +586,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var lanes = cycleLanes;
 			if (lanes != null) lanes.tick(server.getTickCount());
 			resendUnacknowledgedInputs(server.getTickCount());
-			revertGivenUpPredictions();
+			revertGivenUpPredictions(server);
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
 			returnDisconnected(server, server.getTickCount());
@@ -1220,7 +1220,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var owner = committedOwner(chunk);
 		if (owner.isEmpty()) return false;
 		var forwarding = path.action(dimension, position,
-			PlayerInputAction.cause(dimension, position, carried.id()),
+			PlayerInputAction.cause(dimension, position, carried.id()), PlayerInputAction.player(),
 			new InputPackets.BlockUpdate(position.getX(), position.getY(), position.getZ(), carried.id()));
 		if (forwarding.decision() != ServerInputForwarding.Decision.FORWARDED) {
 			CoWorldLog.debug("[deltasync] player action not forwarded chunk={},{} decision={}", chunk.position().x(),
@@ -1290,7 +1290,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * a correction for a level the player has left or a position whose chunk this server does not hold is dropped
 	 * rather than loading the chunk to answer it.
 	 */
-	private static void revertGivenUpPredictions() {
+	private static void revertGivenUpPredictions(MinecraftServer server) {
 		var path = inputPath;
 		var view = snapshotSessions;
 		var reverts = predictionReverts;
@@ -1298,24 +1298,23 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			return;
 		}
 		for (var entry : path.takeGivenUp().entrySet()) {
-			var player = view.player(entry.getKey());
-			if (player == null) {
-				continue;
-			}
 			for (var givenUp : entry.getValue()) {
-				if (!reverts.revert(player.getUUID(), givenUp.dimension(), givenUp.position())) {
+				if (!reverts.revert(givenUp.actor(), givenUp.dimension(), givenUp.position())) {
 					CoWorldLog.warn("[deltasync] prediction correction queued out player={} position={}",
-						player.getUUID(), givenUp.position());
+						givenUp.actor(), givenUp.position());
 				}
 			}
 		}
-		for (var session : path.sessions()) {
-			var player = view.player(session);
+		// The player to correct is the one that made the prediction, which is not the session the action was forwarded
+		// to: the owner session is the child simulating the chunk, and it is the acting player's client that holds the
+		// state the real server never applied. So the drain walks the players that have a correction rather than the
+		// sessions with a route, or a correction for another player's prediction would never be sent.
+		for (var playerId : reverts.players()) {
+			var player = server.getPlayerList().getPlayer(playerId);
 			if (player == null) {
 				continue;
 			}
-			for (var revert : reverts.drain(player.getUUID(),
-					PredictionReverts.MAX_PER_TICK)) {
+			for (var revert : reverts.drain(playerId, PredictionReverts.MAX_PER_TICK)) {
 				var level = player.level();
 				if (!level.dimension().identifier().equals(revert.dimension())) {
 					continue;
