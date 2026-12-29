@@ -8,7 +8,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
@@ -32,8 +31,7 @@ import java.util.UUID;
  */
 public final class SubServerOffers {
 	/** One offer this child is still preparing. */
-	public record Active(long attemptId, TransferUnit unit, UUID destinationSession,
-			Map<ChunkPos, Long> sourceGenerations) {
+	public record Active(TransferUnit unit, UUID destinationSession, Map<ChunkPos, Long> sourceGenerations) {
 		public Active {
 			Objects.requireNonNull(unit, "unit");
 			Objects.requireNonNull(destinationSession, "destination session");
@@ -73,7 +71,7 @@ public final class SubServerOffers {
 		if (!session.equals(offer.destination().sessionId())) return false;
 		if (retired.contains(offer.attemptId())) return false;
 		if (active.containsKey(offer.attemptId())) return false;
-		active.put(offer.attemptId(), new Active(offer.attemptId(), offer.unit(), offer.destination().sessionId(),
+		active.put(offer.attemptId(), new Active(offer.unit(), offer.destination().sessionId(),
 			offer.sourceGenerations()));
 		return true;
 	}
@@ -99,11 +97,6 @@ public final class SubServerOffers {
 		return Verdict.AUTHORIZED;
 	}
 
-	/** The offer this attempt id names, if it is still active. */
-	public Optional<Active> active(long attemptId) {
-		return Optional.ofNullable(active.get(attemptId));
-	}
-
 	/**
 	 * The one active offer that authorizes preparing this chunk at this source generation, or empty when none does or
 	 * more than one does.
@@ -116,18 +109,14 @@ public final class SubServerOffers {
 	public OptionalLong authorizedAttempt(UUID session, ChunkPos chunk, long generation) {
 		if (session == null || chunk == null) return OptionalLong.empty();
 		long found = Long.MIN_VALUE;
-		for (Active offer : active.values()) {
+		for (var entry : active.entrySet()) {
+			Active offer = entry.getValue();
 			if (!offer.destinationSession().equals(session) || !offer.unit().chunks().contains(chunk)) continue;
 			// An offer covers every chunk of its unit, so a chunk it names always carries a generation.
 			if (!Long.valueOf(generation).equals(offer.sourceGenerations().get(chunk))) continue;
 			if (found != Long.MIN_VALUE) return OptionalLong.empty();
-			found = offer.attemptId();
+			found = entry.getKey();
 		}
 		return found == Long.MIN_VALUE ? OptionalLong.empty() : OptionalLong.of(found);
-	}
-
-	/** How many offers this child is preparing. */
-	public int activeCount() {
-		return active.size();
 	}
 }

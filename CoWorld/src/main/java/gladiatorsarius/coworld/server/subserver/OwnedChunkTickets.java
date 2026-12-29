@@ -25,14 +25,6 @@ public final class OwnedChunkTickets {
 		return owned.remove(packedChunk);
 	}
 
-	public synchronized int ownedCount() {
-		return owned.size();
-	}
-
-	public synchronized boolean isOwned(long packedChunk) {
-		return owned.contains(packedChunk);
-	}
-
 	/** Chunks that must be forced now; they count as forced until {@link #takeToRelease()}. */
 	public synchronized long[] takeToForce() {
 		long[] force = new long[owned.size()];
