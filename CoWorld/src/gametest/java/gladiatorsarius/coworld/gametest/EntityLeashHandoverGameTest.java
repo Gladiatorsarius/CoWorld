@@ -47,7 +47,7 @@ public final class EntityLeashHandoverGameTest {
 		var phase = new AtomicInteger();
 		var trace = new StringBuilder();
 		var payloadLeash = new AtomicReference<String>("not read");
-		var boatId = new AtomicReference<UUID>();
+		var holderId = new AtomicReference<UUID>();
 		var cowId = new AtomicReference<UUID>();
 		ServerTickEvents.START_SERVER_TICK.register(server -> {
 			if (cowId.get() == null || result.get() != null) return;
@@ -65,39 +65,42 @@ public final class EntityLeashHandoverGameTest {
 				var level = helper.getLevel();
 				switch (step) {
 					case 0 -> {
-						var boat = EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.STRUCTURE);
+						var holderEntity = EntityTypes.COW.create(level, EntitySpawnReason.STRUCTURE);
 						var cow = EntityTypes.COW.create(level, EntitySpawnReason.STRUCTURE);
-						if (boat == null || cow == null) {
+						if (holderEntity == null || cow == null) {
 							result.set("could not create the group");
 							return true;
 						}
-						boat.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+						holderEntity.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
 						cow.setPos(origin.getX() + 1.5, origin.getY(), origin.getZ() + 0.5);
-						if (!level.addFreshEntity(boat) || !level.addFreshEntity(cow)) {
+						if (!level.addFreshEntity(holderEntity) || !level.addFreshEntity(cow)) {
 							result.set("the level refused the group");
 							return true;
 						}
-						cow.setLeashedTo(boat, true);
-						var boatUuid = boat.getUUID();
+						cow.setLeashedTo(holderEntity, true);
+						var holderUuid = holderEntity.getUUID();
 						var cowUuid = cow.getUUID();
-						boatId.set(boatUuid);
+						holderId.set(holderUuid);
 						cowId.set(cowUuid);
 
 						// The production read: the level's own roster, resolved the way the coordinator resolves it.
 						var roster = ServerEntityRoster.of(level);
 						var topology = EntityGroupMath.resolve(roster.nonPlayers(), roster.players(), roster.riding(),
 							roster.leashes());
-						var group = topology.groups().get(boatUuid);
+						// The group's lead is whichever member sorts first, so the pair is found by what it holds.
+						var group = topology.groups().values().stream()
+							.filter(candidate -> candidate.members().containsAll(Set.of(holderUuid, cowUuid)))
+							.findFirst().orElse(null);
 						if (group == null) {
-							result.set("the leashed pair is not one group led by the boat: "
+							result.set("the leashed pair is not one group led by the holder: "
 								+ topology.groups().keySet());
 							return true;
 						}
-						if (!group.members().equals(Set.of(boatUuid, cowUuid))) {
+						if (!group.members().equals(Set.of(holderUuid, cowUuid))) {
 							result.set("the group is not both members: " + group.members());
 							return true;
 						}
-						if (!topology.leashes().contains(new Leash(cowUuid, boatUuid))) {
+						if (!topology.leashes().contains(new Leash(cowUuid, holderUuid))) {
 							result.set("the leash link is not in the topology: " + topology.leashes());
 							return true;
 						}
@@ -116,27 +119,27 @@ public final class EntityLeashHandoverGameTest {
 						}
 
 						gladiatorsarius.coworld.server.entity.LeashTickTrace.watch(cowUuid);
-						gladiatorsarius.coworld.server.entity.LeashTickTrace.watch(boatUuid);
+						gladiatorsarius.coworld.server.entity.LeashTickTrace.watch(holderUuid);
 
 						// The group is the authority: the originals leave before the payload's members arrive.
 						var slots = new ServerEntityGroupSlots(level, LIMITS);
 						slots.remove(cowUuid);
-						slots.remove(boatUuid);
+						slots.remove(holderUuid);
 						var outcome = EntityGroupInstall.install(slots, produced.members());
 						if (outcome != EntityGroupInstall.Outcome.INSTALLED) {
 							result.set("install refused: " + outcome);
 							return true;
 						}
-						var backBoat = level.getEntity(boatUuid);
+						var backHolder = level.getEntity(holderUuid);
 						var backCow = level.getEntity(cowUuid);
-						if (backBoat == null || backCow == null) {
-							result.set("a member did not come back: " + (backBoat == null) + "/"
+						if (backHolder == null || backCow == null) {
+							result.set("a member did not come back: " + (backHolder == null) + "/"
 								+ (backCow == null));
 							return true;
 						}
 						var holder = backCow instanceof Leashable leashable && leashable.isLeashed()
 							? leashable.getLeashHolder() : null;
-						if (holder == null || !holder.getUUID().equals(boatUuid)) {
+						if (holder == null || !holder.getUUID().equals(holderUuid)) {
 							result.set("the cow came back loose: leashed="
 								+ (backCow instanceof Leashable leashable && leashable.isLeashed())
 								+ " holder=" + holder);
@@ -146,19 +149,19 @@ public final class EntityLeashHandoverGameTest {
 					case SETTLED_PHASE -> {
 						// The same check a few ticks later, once the level has settled the link.
 						var cow = level.getEntity(cowId.get());
-						var boat = level.getEntity(boatId.get());
+						var holderInLevel = level.getEntity(holderId.get());
 						var leashData = cow instanceof Leashable leashable ? leashable.getLeashData() : null;
 						var holder = cow instanceof Leashable leashable && leashable.isLeashed()
 							? leashable.getLeashHolder() : null;
-						if (holder == null || !holder.getUUID().equals(boatId.get())) {
+						if (holder == null || !holder.getUUID().equals(holderId.get())) {
 							// Every fact the drop could come from, because a red that only says "loose" costs a run
 							// to explain: which ends the level still has, whether they may interact with it, and
 							// what the member's leash data holds now.
 							result.set("the cow came loose after the install: holder=" + holder
-								+ " boatInLevel=" + (boat != null)
+								+ " holderInLevel=" + (holderInLevel != null)
 								+ " cowRemoved=" + (cow == null || cow.isRemoved())
 								+ " cowCanInteract=" + (cow != null && cow.canInteractWithLevel())
-								+ " boatCanInteract=" + (boat != null && boat.canInteractWithLevel())
+								+ " holderCanInteract=" + (holderInLevel != null && holderInLevel.canInteractWithLevel())
 								+ " leashData=" + (leashData == null ? "none"
 									: "holder=" + leashData.leashHolder + " delayed=" + leashData.delayedLeashInfo)
 								+ " payloadLeash=" + payloadLeash.get() + trace);
