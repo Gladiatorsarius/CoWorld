@@ -197,6 +197,18 @@ class SessionSnapshotPartsTest {
 	}
 
 	@Test
+	void aDrainHandsOverAtMostOneTicksWorth() {
+		var parts = new SessionSnapshotParts();
+		parts.enqueue(SESSION, snapshot(400_000), UNLIMITED);
+		List<SnapshotPackets.SnapshotPart> sent = new ArrayList<>();
+
+		int drained = parts.drain(SESSION, new TokenBucket(UNLIMITED, () -> 0L), sent::add);
+
+		assertEquals(7, drained, "the drain stops at the per-tick bound, not at the bucket");
+		assertEquals(6, parts.queued(SESSION), "the rest waits for the next tick");
+	}
+
+	@Test
 	void drainingASessionWithNothingQueuedSendsNothing() {
 		var parts = new SessionSnapshotParts();
 

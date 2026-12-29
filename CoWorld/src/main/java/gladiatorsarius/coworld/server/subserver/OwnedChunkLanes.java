@@ -30,16 +30,25 @@ public final class OwnedChunkLanes implements SubServerInputChannel.Lanes {
 
 	@Override
 	public Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+		return owns(chunk, ownerSession, generation)
+			? Optional.of(new SubServerInputLane(chunk, ownerSession, generation, edit))
+			: Optional.empty();
+	}
+
+	/**
+	 * Whether this child holds the chunk at that session and generation. The same question {@link #laneFor} answers, for
+	 * a caller that wants the answer without a lane - a hand-back asks it before rebuilding one.
+	 */
+	public boolean owns(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
 		Objects.requireNonNull(chunk, "chunk");
 		Objects.requireNonNull(ownerSession, "ownerSession");
 		Optional<UUID> session = ownership.session();
-		if (session.isEmpty() || !session.get().equals(ownerSession)) return Optional.empty();
+		if (session.isEmpty() || !session.get().equals(ownerSession)) return false;
 		for (TransferUnit unit : ownership.units()) {
 			if (!unit.dimension().equals(chunk.dimension()) || !unit.chunks().contains(chunk.position())) continue;
 			var ownedGeneration = ownership.generation(unit);
-			if (ownedGeneration.isEmpty() || ownedGeneration.getAsLong() != generation) return Optional.empty();
-			return Optional.of(new SubServerInputLane(chunk, ownerSession, generation, edit));
+			return ownedGeneration.isPresent() && ownedGeneration.getAsLong() == generation;
 		}
-		return Optional.empty();
+		return false;
 	}
 }

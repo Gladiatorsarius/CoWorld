@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.subserver;
 
+import gladiatorsarius.coworld.common.inputsync.InputReplayWindow;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.common.protocol.InputRelay;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
@@ -31,7 +32,13 @@ import java.util.Optional;
  * retired: a later delivery for the same chunk reports that rather than starting a fresh history the real server does
  * not know about.
  *
- * <p>Server thread only. No production caller constructs one yet.
+ * <p>A stop takes a chunk's lane and leaves the chunk marked instead of leaving it empty: the lane is out of the map
+ * from the capture until the attempt commits or is aborted, and a delivery in that window is refused rather than given
+ * a lane at sequence zero, which would sit behind a gap and lose the frozen window the reply has to put back. The mark
+ * answers the applied floor the lane had, so the chunk goes on producing while its reply is built.
+ *
+ * <p>Its methods are synchronized because the link reader offers deliveries while the server thread applies a tick. The
+ * child's own channel is constructed by {@code SubServerAgent}; the ownership it asks belongs to that child.
  */
 public final class SubServerInputChannel {
 	/** How the child answers one delivery frame. */
@@ -48,6 +55,8 @@ public final class SubServerInputChannel {
 		MALFORMED,
 		/** The lane for this chunk is retired. */
 		RETIRED,
+		/** A stop froze this chunk's lane, so the delivery waits for the attempt to be answered. */
+		FROZEN,
 		/** No lane exists for this chunk at that owner session and generation. */
 		UNOWNED,
 		/** The frame is not an input delivery. */
@@ -62,10 +71,36 @@ public final class SubServerInputChannel {
 		 */
 		Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, java.util.UUID ownerSession,
 			long generation);
+
+		/**
+		 * Whether this child still owns the chunk at that session and generation, asked before a held lane is used
+		 * again: a lane left behind by a unit that left would otherwise keep applying inputs into a chunk another owner
+		 * now writes. It answers from the ownership itself rather than by asking {@link #laneFor}, which builds a lane
+		 * as a side effect of being asked.
+		 */
+		boolean owns(ChunkHashComparer.ChunkKey chunk, java.util.UUID ownerSession, long generation);
+	}
+
+	/** What this channel holds for one chunk: its lane, or the mark a stop left while that lane is out. */
+	private sealed interface Slot permits Live, Frozen {
+	}
+
+	private record Live(SubServerInputLane lane) implements Slot {
+	}
+
+	/**
+	 * A stop took this chunk's lane and the attempt it belongs to has not been answered yet. It keeps the applied floor
+	 * the lane had, because the driver asks for it on every tail: a chunk that stopped answering would be dropped from
+	 * the driver's track as a lost chunk, which stops the whole dimension's cycle and leaves the reply without the
+	 * frontier it needs.
+	 */
+	private record Frozen(long appliedFloor) implements Slot {
 	}
 
 	private final Lanes lanes;
-	private final Map<ChunkHashComparer.ChunkKey, SubServerInputLane> open = new HashMap<>();
+	private final Map<ChunkHashComparer.ChunkKey, Slot> open = new HashMap<>();
+	/** How many of those slots are live lanes, kept as it changes: a tail asks every tick, a count is not a scan. */
+	private int lanesHeld;
 
 	public SubServerInputChannel(Lanes lanes) {
 		this.lanes = Objects.requireNonNull(lanes, "lanes");
@@ -90,12 +125,26 @@ public final class SubServerInputChannel {
 		var scope = delivery.scope();
 		var chunk = new ChunkHashComparer.ChunkKey(scope.dimension(),
 			new net.minecraft.world.level.ChunkPos(scope.x(), scope.z()));
-		SubServerInputLane lane = open.get(chunk);
+		Slot slot = open.get(chunk);
+		if (slot instanceof Frozen frozen) {
+			// A stop took this chunk's lane and the reply has not gone out or been refused yet. A lane built now would
+			// start a history at sequence zero, behind a gap, and the frozen window would have nowhere to go back to.
+			return Routed.FROZEN;
+		}
+		SubServerInputLane lane = slot == null ? null : ((Live) slot).lane();
+		if (lane != null && !lanes.owns(chunk, lane.ownerSession(), lane.generation())) {
+			// The unit this lane belonged to is gone, so the lane goes with it rather than applying into a chunk another
+			// owner writes. The question is about the lane's own scope, not the delivery's: a delivery naming another
+			// session is still the lane's to refuse as the wrong scope, not a reason to drop a lane this child holds.
+			forget(chunk);
+			return Routed.UNOWNED;
+		}
 		if (lane == null) {
 			var found = lanes.laneFor(chunk, scope.ownerSession(), scope.generation());
 			if (found.isEmpty()) return Routed.UNOWNED;
 			lane = found.get();
-			open.put(chunk, lane);
+			open.put(chunk, new Live(lane));
+			lanesHeld++;
 		}
 		return switch (lane.accept(delivery)) {
 			case ACCEPTED -> Routed.ACCEPTED;
@@ -113,13 +162,16 @@ public final class SubServerInputChannel {
 	 * that applied nothing, or one whose next input is still behind a gap, says nothing new to the real server.
 	 */
 	public synchronized List<byte[]> tick(long completedTick) {
-		var chunks = new ArrayList<>(open.keySet());
+		var chunks = new ArrayList<ChunkHashComparer.ChunkKey>();
+		for (var entry : open.entrySet()) {
+			if (entry.getValue() instanceof Live) chunks.add(entry.getKey());
+		}
 		chunks.sort(Comparator.comparing((ChunkHashComparer.ChunkKey chunk) -> chunk.dimension().toString())
 			.thenComparingInt(chunk -> chunk.position().x())
 			.thenComparingInt(chunk -> chunk.position().z()));
 		var frames = new ArrayList<byte[]>();
 		for (ChunkHashComparer.ChunkKey chunk : chunks) {
-			SubServerInputLane lane = open.get(chunk);
+			SubServerInputLane lane = ((Live) open.get(chunk)).lane();
 			long before = lane.appliedSequence();
 			lane.applyAtTick(completedTick)
 				.filter(watermark -> watermark.lastAppliedSequence() > before)
@@ -129,24 +181,97 @@ public final class SubServerInputChannel {
 	}
 
 	/**
-	 * The last sequence this chunk's lane applied, which is the watermark the cycle for that chunk carries. A chunk
-	 * with no lane has applied nothing, and sequence zero is what "no sequenced outside input has been applied" means.
+	 * The last sequence this chunk applied, which is the watermark the cycle for that chunk carries and the floor the
+	 * real server checks it against. A chunk with no lane has applied nothing, so it answers zero rather than nothing:
+	 * a driver reading "no answer" as a regression drops the chunk as lost, and a chunk that never received a delivery
+	 * would then never produce a cycle at all. A frozen chunk answers the floor it had when the stop took it, for the
+	 * same reason - the freeze must not stop the chunk producing while its reply is being built.
 	 */
-	public synchronized java.util.OptionalLong appliedFor(net.minecraft.resources.Identifier dimension,
+	public synchronized long appliedFloor(net.minecraft.resources.Identifier dimension,
 			net.minecraft.world.level.ChunkPos chunk) {
-		if (dimension == null || chunk == null) return java.util.OptionalLong.empty();
-		var lane = open.get(new ChunkHashComparer.ChunkKey(dimension, chunk));
-		return lane == null ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(lane.appliedSequence());
+		if (dimension == null || chunk == null) return 0L;
+		Slot slot = open.get(new ChunkHashComparer.ChunkKey(dimension, chunk));
+		if (slot instanceof Live live) return live.lane().appliedSequence();
+		if (slot instanceof Frozen frozen) return frozen.appliedFloor();
+		return 0L;
 	}
 
-	/** Stop keeping this chunk's lane; the caller has already decided it no longer owns the chunk. */
+	/**
+	 * Put back a lane a stop froze, so a unit that stays this child's - an aborted attempt, or a reply this child could
+	 * not send - goes on applying its outside inputs from where it was rather than starting again at zero. The caller
+	 * builds the lane, because only it has the child's own world edit; this only refuses to hide one already held.
+	 *
+	 * <p>Restoring over the mark a stop left is the normal case. A live lane is never replaced: that would drop a
+	 * window this child is still applying from.
+	 *
+	 * @return whether the lane was restored
+	 */
+	public synchronized boolean restore(ChunkHashComparer.ChunkKey chunk, SubServerInputLane lane) {
+		Objects.requireNonNull(chunk, "chunk");
+		Objects.requireNonNull(lane, "lane");
+		if (!chunk.equals(lane.chunk())) throw new IllegalArgumentException("a lane for another chunk");
+		if (open.get(chunk) instanceof Live) return false;
+		open.put(chunk, new Live(lane));
+		lanesHeld++;
+		return true;
+	}
+
+	/** What a lane held when it was taken: the scope it was at and the window itself, both needed to rebuild it. */
+	public record Taken(java.util.UUID ownerSession, long generation,
+			gladiatorsarius.coworld.common.inputsync.InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey,
+				InputPackets.BlockUpdate> window) {
+	}
+
+	/**
+	 * Take this chunk's window and stop holding its lane in one step, leaving the chunk marked as frozen. Two calls
+	 * would leave a delivery accepted between them holding a lane that is no longer in the map, so its action would
+	 * vanish from the bookkeeping; and an empty slot would let the next delivery build a lane at sequence zero, which
+	 * the frozen window could then never be put back over.
+	 *
+	 * @return the window the lane held, or empty when this child had no lane for the chunk
+	 */
+	public synchronized Optional<Taken> takeSnapshot(ChunkHashComparer.ChunkKey chunk) {
+		Objects.requireNonNull(chunk, "chunk");
+		Slot slot = open.get(chunk);
+		if (!(slot instanceof Live live)) return Optional.empty();
+		var lane = live.lane();
+		// The mark goes in before the lane is retired, so a delivery that arrives while the window is being read is
+		// refused rather than reaching a lane that is already on its way out.
+		open.put(chunk, new Frozen(lane.appliedSequence()));
+		lanesHeld--;
+		try {
+			return Optional.of(new Taken(lane.ownerSession(), lane.generation(), lane.snapshot()));
+		} catch (IllegalStateException retired) {
+			// A lane already retired has no window to hand out, and the mark it just got would refuse every delivery for
+			// a chunk nothing can restore: the mark goes with the answer.
+			open.remove(chunk);
+			return Optional.empty();
+		} finally {
+			lane.retire();
+		}
+	}
+
+	/** The lane this channel holds for one chunk, or empty when it holds none - a frozen chunk holds none. */
+	public synchronized Optional<SubServerInputLane> lane(ChunkHashComparer.ChunkKey chunk) {
+		Objects.requireNonNull(chunk, "chunk");
+		return open.get(chunk) instanceof Live live ? Optional.of(live.lane()) : Optional.empty();
+	}
+
+	/**
+	 * Stop keeping anything for this chunk. The caller has already decided it no longer owns the chunk - a commit that
+	 * moved it away, which is what releases a mark a stop left behind. A frozen mark goes with the lane, so the chunk is
+	 * not left refusing deliveries for an attempt that is over.
+	 */
 	public synchronized void forget(ChunkHashComparer.ChunkKey chunk) {
-		var lane = open.remove(Objects.requireNonNull(chunk, "chunk"));
-		if (lane != null) lane.retire();
+		Slot slot = open.remove(Objects.requireNonNull(chunk, "chunk"));
+		if (slot instanceof Live live) {
+			live.lane().retire();
+			lanesHeld--;
+		}
 	}
 
-	/** How many chunks this channel holds a lane for. */
+	/** How many chunks this child currently holds a lane for, so a caller can skip the work of a child with none. */
 	public synchronized int laneCount() {
-		return open.size();
+		return lanesHeld;
 	}
 }

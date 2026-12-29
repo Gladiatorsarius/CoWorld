@@ -97,6 +97,25 @@ class SessionTpsWindowsTest {
 	}
 
 	@Test
+	void aSessionThatLeftAlsoLosesItsReduction() {
+		windows.tick(100, 0, Set.of(ALICE), session -> 500);
+		windows.tick(200, FIVE_SECONDS, Set.of(ALICE), session -> 550);
+		assertEquals(1, windows.reduction(ALICE));
+
+		windows.tick(300, 2 * FIVE_SECONDS, Set.of(), session -> 550);
+
+		assertEquals(0, windows.reduction(ALICE), "a session that left is forgotten, reduction included");
+	}
+
+	@Test
+	void aWindowThatMeasuredNoElapsedTimeIsNotSampled() {
+		windows.tick(100, 0, Set.of(ALICE), session -> 500);
+
+		assertTrue(windows.tick(200, 0, Set.of(ALICE), session -> 550).isEmpty());
+		assertEquals(0, windows.reduction(ALICE));
+	}
+
+	@Test
 	void clearingForgetsEveryWindowAndReduction() {
 		windows.tick(100, 0, Set.of(ALICE), session -> 500);
 		windows.tick(200, FIVE_SECONDS, Set.of(ALICE), session -> 550);

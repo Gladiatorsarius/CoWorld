@@ -119,6 +119,25 @@ class EntityGroupMathTest {
 		assertEquals(new ChunkPos(-1, 0), new Position(-Double.MIN_VALUE, -0.0).chunk());
 	}
 
+
+	@Test
+	void coversTheEdgesOfTheChunkCoordinateRangeAndRefusesPastThem() {
+		assertEquals(new ChunkPos(Integer.MAX_VALUE, Integer.MIN_VALUE),
+			new Position(16.0 * Integer.MAX_VALUE, 16.0 * Integer.MIN_VALUE).chunk());
+
+		assertThrows(IllegalArgumentException.class,
+			() -> new Position(16.0 * (Integer.MAX_VALUE + 1L), 0).chunk());
+		assertThrows(IllegalArgumentException.class,
+			() -> new Position(16.0 * Integer.MIN_VALUE - 1, 0).chunk());
+	}
+
+	@Test
+	void refusesANonFiniteCoordinateInsteadOfCastingItToAChunk() {
+		assertThrows(IllegalArgumentException.class, () -> new Position(Double.NaN, 0).chunk());
+		assertThrows(IllegalArgumentException.class, () -> new Position(0, Double.POSITIVE_INFINITY).chunk());
+		assertThrows(IllegalArgumentException.class, () -> new Position(Double.NEGATIVE_INFINITY, 0).chunk());
+	}
+
 	@Test
 	void nonLeadCrossingDoesNotChangeAuthority() {
 		var topology = EntityGroupMath.resolve(Map.of(A, WEST_POSITION, B, EAST_POSITION), Set.of(),
