@@ -127,6 +127,13 @@ public final class SubServerAgent {
 	private final SubServerInputChannel inputs = new SubServerInputChannel(lanes);
 	/** The offers this child is preparing a unit under, which authorize an install before the commit. */
 	private final SubServerOffers offers = new SubServerOffers();
+	/**
+	 * The destination half of those offers: the boundary each member of a unit was installed at, and the readiness
+	 * that goes out once every member has one. The offer is held twice on purpose - this answers "is the state here",
+	 * which {@link SubServerOffers} cannot, and it outlives the offer, because a stop retires the authorization while
+	 * the installation the attempt still has to attest is the one the final marker asks for.
+	 */
+	private final SubServerDestination destination = new SubServerDestination();
 	/** The boundary every chunk this child installed continues from. */
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	/** The stops waiting for the tail that reports them: captured at one tail, answered at the next. */
@@ -442,6 +449,9 @@ public final class SubServerAgent {
 		switch (payload) {
 			case HandoverPackets.Offer offer -> {
 				boolean held = offers.offer(offer, ownership.session().orElse(null));
+				// The destination half holds the same offer: one decides whether a member may be installed, the other
+				// whether the unit is here and can be attested.
+				destination.offer(offer, ownership.session().orElse(null));
 				CoWorldLog.debug("[subserver] offer attempt={} held={}", offer.attemptId(), held);
 			}
 			case HandoverPackets.Stop stop -> {
@@ -484,6 +494,7 @@ public final class SubServerAgent {
 			case HandoverPackets.Commit commit -> {
 				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
 				offers.retire(commit.attemptId());
+				destination.forget(commit.attemptId());
 				stops.commit(commit.attemptId());
 				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
 					commit.attemptId(), commit.generation(), ownership.units().size());
@@ -511,6 +522,9 @@ public final class SubServerAgent {
 			case HandoverPackets.Abort abort -> {
 				ownership.aborted(abort.attemptId());
 				offers.retire(abort.attemptId());
+				// An aborted attempt is what an offer timeout produces, so this is the release: nothing it prepared can
+				// be attested afterwards, and a member that arrives late cannot revive it.
+				destination.forget(abort.attemptId());
 				// An aborted attempt has no reply to give: its lanes went with the capture, and a marker after the
 				// abort would report a handover the source already took back.
 				var dropped = stops.abort(abort.attemptId());
@@ -850,9 +864,36 @@ public final class SubServerAgent {
 	private void settle(SubServerSnapshotInstall.Intake.Attempt attempt) {
 		if (attempt.installed() != null) {
 			trackInstalled(attempt.installed());
+			attestReady(attempt.installed());
 		} else if (attempt.untrustworthy()) {
 			abandon(attempt.snapshot());
 		}
+	}
+
+	/**
+	 * One member of an offered unit is installed, so the destination role records the boundary it landed at: readiness
+	 * goes out once every member of that attempt has one. A chunk no active offer authorizes is a catch-up snapshot
+	 * rather than a unit being prepared and attests nothing, and two offers for the same chunk at the same generation
+	 * make the attempt a guess, which attests nothing either.
+	 */
+	private void attestReady(SubServerSnapshotInstall.Intake.Installed installed) {
+		var snapshot = installed.snapshot();
+		var anchor = installed.anchor();
+		var session = ownership.session();
+		if (session.isEmpty()) {
+			return;
+		}
+		var attempt = offers.authorizedAttempt(session.get(), anchor.position(), snapshot.generation());
+		if (attempt.isEmpty()) {
+			return;
+		}
+		destination.memberInstalled(attempt.getAsLong(), snapshot.dimension(), anchor.position(),
+			snapshot.generation(), anchor.completedTick(), anchor.version()).ifPresent(ready -> {
+				if (send(HandoverRelay.frame(ready))) {
+					CoWorldLog.debug("[subserver] ready attempt={} members={}", ready.attemptId(),
+						ready.installed().chunks().size());
+				}
+			});
 	}
 
 	/** Finishes one deferred install at this tail, in the level the snapshot names. */
