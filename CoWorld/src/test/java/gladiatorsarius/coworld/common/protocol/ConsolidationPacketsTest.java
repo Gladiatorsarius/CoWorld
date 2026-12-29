@@ -50,11 +50,13 @@ class ConsolidationPacketsTest {
 
     @Test
     void anEmptyObservationIsRefused() {
-        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.Prepared(List.of()));
-        assertThrows(IllegalArgumentException.class,
-                () -> new ConsolidationPackets.History(WORLD, HISTORY, 0, Map.of()));
-        assertThrows(IllegalArgumentException.class,
-                () -> new ConsolidationPackets.Applied(WORLD, Set.of(), true));
+        // Each refusal names its own cause, so a check that stops refusing is caught where it stopped.
+        assertEquals("invalid prepared observation", assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.Prepared(List.of())).getMessage());
+        assertEquals("invalid history member count", assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.History(WORLD, HISTORY, 0, Map.of())).getMessage());
+        assertEquals("invalid consolidation receipt", assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.Applied(WORLD, Set.of(), true)).getMessage());
     }
 
     @Test
@@ -118,7 +120,8 @@ class ConsolidationPacketsTest {
             versions.put(new ChunkPos(index, 0), 1L);
         }
 
-        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.History(WORLD, HISTORY, 1, versions));
+        assertEquals("invalid history member count", assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.History(WORLD, HISTORY, 1, versions)).getMessage());
     }
 
     @Test
@@ -128,7 +131,8 @@ class ConsolidationPacketsTest {
             histories.add(new ConsolidationPackets.History(WORLD, HISTORY, 1, Map.of(new ChunkPos(index, 0), 1L)));
         }
 
-        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.Prepared(histories));
+        assertEquals("invalid prepared observation", assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.Prepared(histories)).getMessage());
     }
 
     @Test
@@ -139,7 +143,8 @@ class ConsolidationPacketsTest {
             chunks.add(new ChunkPos(index, 0));
         }
 
-        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.Applied(WORLD, chunks, true));
+        assertEquals("invalid consolidation receipt", assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.Applied(WORLD, chunks, true)).getMessage());
     }
 
     @Test
@@ -264,8 +269,8 @@ class ConsolidationPacketsTest {
 
     @Test
     void aPrepareRequestWithoutChunksIsRefused() {
-        assertThrows(IllegalArgumentException.class,
-                () -> new ConsolidationPackets.PrepareRequest(WORLD, Set.of()));
+        assertEquals("invalid consolidation prepare request", assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.PrepareRequest(WORLD, Set.of())).getMessage());
     }
 
     @Test
@@ -287,7 +292,8 @@ class ConsolidationPacketsTest {
             chunks.add(new ChunkPos(index, 0));
         }
 
-        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.PrepareRequest(WORLD, chunks));
+        assertEquals("invalid consolidation prepare request", assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.PrepareRequest(WORLD, chunks)).getMessage());
     }
 
     @Test
