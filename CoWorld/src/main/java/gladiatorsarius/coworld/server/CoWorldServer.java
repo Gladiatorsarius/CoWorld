@@ -1292,13 +1292,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 */
 	private static void revertGivenUpPredictions(MinecraftServer server) {
 		var path = inputPath;
-		var view = snapshotSessions;
 		var reverts = predictionReverts;
-		if (path == null || view == null || reverts == null) {
+		if (path == null || reverts == null) {
 			return;
 		}
-		for (var entry : path.takeGivenUp().entrySet()) {
-			for (var givenUp : entry.getValue()) {
+		for (var givenUpByPlayer : path.takeGivenUp().values()) {
+			for (var givenUp : givenUpByPlayer) {
 				if (!reverts.revert(givenUp.actor(), givenUp.dimension(), givenUp.position())) {
 					CoWorldLog.warn("[deltasync] prediction correction queued out player={} position={}",
 						givenUp.actor(), givenUp.position());
@@ -1312,6 +1311,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		for (var playerId : reverts.players()) {
 			var player = server.getPlayerList().getPlayer(playerId);
 			if (player == null) {
+				// A player who left owes nothing: the correction is dropped rather than held for a client that never
+				// comes back, which is what docs/delta-sync.md says the give-up hand-off does for a session with no
+				// client left.
+				reverts.forgetPlayer(playerId);
 				continue;
 			}
 			for (var revert : reverts.drain(playerId, PredictionReverts.MAX_PER_TICK)) {

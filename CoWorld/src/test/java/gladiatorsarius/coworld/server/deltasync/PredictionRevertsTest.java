@@ -42,6 +42,23 @@ class PredictionRevertsTest {
 	}
 
 	@Test
+	void namesOnlyThePlayersThatStillHaveACorrection() {
+		var reverts = new PredictionReverts();
+		UUID other = new UUID(0L, 0xDD);
+
+		assertTrue(reverts.players().isEmpty(), "nothing queued is nobody to send to");
+
+		reverts.revert(PLAYER, WORLD, new BlockPos(0, 70, 0));
+		reverts.revert(other, WORLD, new BlockPos(1, 70, 0));
+
+		assertEquals(java.util.Set.of(PLAYER, other), reverts.players(), "every player with a correction is named");
+
+		reverts.drain(PLAYER, 1);
+
+		assertEquals(java.util.Set.of(other), reverts.players(), "a player whose queue is empty is not named");
+	}
+
+	@Test
 	void forgetsAPlayerWhoLeft() {
 		var reverts = new PredictionReverts();
 		reverts.revert(PLAYER, WORLD, new BlockPos(0, 70, 0));

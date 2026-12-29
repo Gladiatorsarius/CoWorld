@@ -80,7 +80,7 @@ public final class PredictionReverts {
 
 	/** The players that still have a correction queued, so the caller can send each one its own. */
 	public Set<UUID> players() {
-		return Set.copyOf(queued.keySet());
+		return queued.isEmpty() ? Set.of() : Set.copyOf(queued.keySet());
 	}
 
 	/** How many corrections this player still has queued. */
