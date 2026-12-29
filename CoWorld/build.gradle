@@ -130,7 +130,7 @@ tasks.register('checkGameTestFilter') {
 			logger.warn("-PgameTestFilter=${selector} reaches the server as ${pattern}: it stops at the first character "
 				+ "outside lowercase identifiers, ':', '/', '.', '-', '*' and '?'")
 		}
-		def chosen = GameTestSelector.select(ids, selector)
+		def chosen = GameTestSelector.matching(ids, pattern)
 		if (chosen.isEmpty()) {
 			throw new GradleException("-PgameTestFilter=${selector} selects no game test: the server reads the "
 				+ "selector as ${pattern} (a selector without a namespace is read as minecraft:<selector>), and ids "
@@ -152,7 +152,7 @@ tasks.register('verifyGameTestFilter') {
 		def selector = gameTestFilter.getOrNull()
 		if (selector == null) return
 		def selected = GameTestFiles.read(gameTestSelected.get().asFile)
-		def report = GameTestServerLog.reported(gameTestLogFile.get().asFile)
+		def report = GameTestServerLog.reported(gameTestLogFile.get().asFile, selector)
 		if (!report.selector().equals(selector)) {
 			throw new GradleException("-PgameTestFilter=${selector} reached the server as ${report.selector()}: " + report.line())
 		}

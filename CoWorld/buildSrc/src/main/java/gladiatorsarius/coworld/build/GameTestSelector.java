@@ -43,7 +43,12 @@ public final class GameTestSelector {
 
 	/** The ids a selector matches, in the order they were given. */
 	public static List<String> select(List<String> ids, String selector) {
-		Pattern match = Pattern.compile(glob(pattern(selector)));
+		return matching(ids, pattern(selector));
+	}
+
+	/** The ids a pattern the server already read matches, for a caller that had to read it anyway. */
+	public static List<String> matching(List<String> ids, String pattern) {
+		Pattern match = Pattern.compile(glob(pattern));
 		List<String> chosen = new ArrayList<>();
 		for (String id : ids) {
 			if (match.matcher(id).matches()) chosen.add(id);

@@ -4,6 +4,7 @@ import org.gradle.api.DefaultTask;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.provider.Property;
+import org.gradle.api.tasks.CacheableTask;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.Internal;
@@ -25,6 +26,7 @@ import java.util.List;
  * Writes the game test entrypoint lists and the test ids from the sources. A typed task, so the configuration cache
  * has typed inputs and outputs to work with instead of a closure held in the build script.
  */
+@CacheableTask
 public abstract class GameTestFilesTask extends DefaultTask {
 	/** Only shapes the class names; the sources below are what the task reads and what it is up to date against. */
 	@Internal

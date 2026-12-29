@@ -24,22 +24,23 @@ public final class GameTestServerLog {
 	public record Report(String selector, int count, String line) {
 	}
 
-	public static Report reported(File log) {
+	public static Report reported(File log, String selector) {
 		if (!log.isFile()) {
-			throw new IllegalStateException("the game test server wrote no log at " + log + ", so the filter is unverified");
+			throw new IllegalStateException("the game test server wrote no log at " + log + ", so -PgameTestFilter="
+				+ selector + " is unverified");
 		}
 		try {
-			return reported(Files.readAllLines(log.toPath(), StandardCharsets.UTF_8));
+			return reported(Files.readAllLines(log.toPath(), StandardCharsets.UTF_8), selector);
 		} catch (IOException error) {
 			throw new UncheckedIOException("cannot read " + log, error);
 		}
 	}
 
-	public static Report reported(List<String> lines) {
+	public static Report reported(List<String> lines, String selector) {
 		Optional<String> line = lines.stream().filter(candidate -> candidate.contains("Will run tests matching")).findFirst();
 		if (line.isEmpty()) {
-			throw new IllegalStateException("the game test server never reported which tests it would run, so the filter is"
-				+ " unverified");
+			throw new IllegalStateException("the game test server never reported which tests it would run, so"
+				+ " -PgameTestFilter=" + selector + " is unverified");
 		}
 		Matcher reported = REPORTED.matcher(line.get());
 		if (!reported.find()) {

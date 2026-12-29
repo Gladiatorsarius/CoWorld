@@ -22,6 +22,8 @@ dependencies {
 }
 
 tasks.withType(JavaCompile).configureEach {
+	// The build logic loads inside Gradle's own JVM, not the mod's Java 25 toolchain, so it is compiled to a
+	// release that JVM can run; 21 is the LTS this Gradle recommends.
 	options.release = 21
 }
 
