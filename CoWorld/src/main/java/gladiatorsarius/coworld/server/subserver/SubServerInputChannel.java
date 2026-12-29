@@ -156,7 +156,7 @@ public final class SubServerInputChannel {
 		if (lane == null) return Optional.empty();
 		try {
 			return Optional.of(lane.snapshot());
-		} catch (RuntimeException retired) {
+		} catch (IllegalStateException retired) {
 			// A retired history is not a starting point for anyone else, so it is refused here rather than thrown at
 			// the caller that is building a handover reply.
 			return Optional.empty();

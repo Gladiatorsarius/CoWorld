@@ -21,9 +21,16 @@ import java.util.Objects;
  * to the one that was encoded.
  */
 public final class InputSnapshotCodecs {
+	/**
+	 * The largest value this codec can carry: three coordinates, the string's length prefix and its worst-case modified
+	 * UTF-8 encoding. A smaller bound would refuse a legal {@link InputPackets.BlockUpdate}, and a stop reply built
+	 * from a lane that applied one could never be encoded.
+	 */
+	public static final int MAX_PAYLOAD_BYTES = 12 + 2 + 3 * InputPackets.BlockUpdate.MAX_STATE_CHARS;
+
 	/** The byte and count bounds one member's bookkeeping may reach, matching the wire field's own cap. */
 	public static final InputSnapshotCodec.Limits LIMITS = new InputSnapshotCodec.Limits(
-		HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES, 4096, 256, 256);
+		HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES, 4096, 256, MAX_PAYLOAD_BYTES);
 
 	private static final InputSnapshotCodec.ValueCodec<ChunkHashComparer.ChunkKey> TARGET =
 		new InputSnapshotCodec.ValueCodec<>() {

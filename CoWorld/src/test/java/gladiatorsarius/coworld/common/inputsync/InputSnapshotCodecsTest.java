@@ -43,6 +43,20 @@ class InputSnapshotCodecsTest {
 	}
 
 	@Test
+	void theLargestLegalActionTravels() throws IOException {
+		var window = new InputReplayWindow<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate>(SCOPE);
+		var longest = new InputPackets.BlockUpdate(1, 2, 3, "a".repeat(InputPackets.BlockUpdate.MAX_STATE_CHARS));
+		window.offer(new InputDelivery<>(SCOPE, 1L, CAUSE, longest));
+
+		byte[] bytes = InputSnapshotCodecs.BLOCK_UPDATES.encode(window.snapshot());
+		var decoded = InputSnapshotCodecs.BLOCK_UPDATES.decodeExact(bytes,
+			new InputWatermark<>(SCOPE, window.snapshot().watermark().lastAppliedSequence()));
+
+		assertEquals(longest, decoded.pendingInputs().getFirst().payload(),
+			"an action at the state bound is a legal action, so its bookkeeping has to encode and come back equal");
+	}
+
+	@Test
 	void bookkeepingOverTheWireBoundIsRefusedRatherThanTruncated() {
 		var window = new InputReplayWindow<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate>(SCOPE);
 		for (int i = 0; i < InputSnapshotCodecs.LIMITS.pendingCount() + 1; i++) {

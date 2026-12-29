@@ -679,11 +679,11 @@ public final class SubServerAgent {
 		for (var chunk : pending.unit.chunks()) {
 			var atStop = pending.stoppedAt.get(chunk);
 			if (atStop == null) continue;
-			// The tick this tail completed for the member, at the version it now holds.
-			long completed = atStop + 1;
-			long version = versions.boundary(chunk).map(SubServerChunkVersions.Boundary::version)
-				.orElse(pending.frontier.get(chunk).version());
-			frontier.put(chunk, new SubServerChunkVersions.Boundary(completed, version));
+			// The tick this tail completed for the member, at the version it held when the stop froze it. The version
+			// comes from that capture and not from versions: the link reader's commit drops chunks from versions, and
+			// this is the tick thread.
+			frontier.put(chunk, new SubServerChunkVersions.Boundary(atStop + 1,
+				pending.frontier.get(chunk).version()));
 		}
 		try {
 			var reply = SubServerStopReply.stateFor(pending.unit, pending.stoppedAt, frontier, pending.windows,

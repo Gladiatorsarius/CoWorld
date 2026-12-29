@@ -26,11 +26,17 @@ import java.util.UUID;
  */
 public final class SubServerStopReply {
 	/**
-	 * The most bookkeeping one reply may carry, which is the link's frame bound less the room the rest of the state
-	 * needs. A state that does not fit refuses the whole reply rather than being cut down.
+	 * The most a reply may encode, which is the link's frame bound. What the rest of the state needs is taken off it
+	 * per member rather than as a flat slack: a unit of thirty members costs a thousand bytes before any bookkeeping,
+	 * so a fixed reserve would let a reply pass here and be refused by the link.
 	 */
-	public static final int MAX_ENCODED_BYTES = gladiatorsarius.coworld.common.protocol.SubServerLink.MAX_FRAME_BYTES
-		- 1024;
+	public static final int MAX_ENCODED_BYTES = gladiatorsarius.coworld.common.protocol.SubServerLink.MAX_FRAME_BYTES;
+
+	/** What the rest of a stop state costs per member: its stop tick, its frontier and their length prefixes. */
+	public static final int PER_MEMBER_BYTES = 35;
+
+	/** What the rest of a stop state costs once, whatever the member count: the state id, the counts and the tags. */
+	public static final int STATE_OVERHEAD_BYTES = 32;
 
 	private SubServerStopReply() {
 	}
@@ -71,6 +77,11 @@ public final class SubServerStopReply {
 		var ticks = new HashMap<ChunkPos, Long>();
 		var boundary = new HashMap<ChunkPos, HandoverPackets.Frontier>();
 		var carried = new HashMap<ChunkPos, HandoverPackets.InputBookkeeping>();
+		long room = (long) MAX_ENCODED_BYTES
+			- ((long) PER_MEMBER_BYTES * unit.chunks().size() + STATE_OVERHEAD_BYTES);
+		if (room <= 0) {
+			return new Reply.Refused("a unit of " + unit.chunks().size() + " members leaves no room for bookkeeping");
+		}
 		long encoded = 0L;
 		for (ChunkPos chunk : unit.chunks()) {
 			var atStop = stoppedAt.get(chunk);
@@ -89,7 +100,7 @@ public final class SubServerStopReply {
 			} catch (ArithmeticException tooLarge) {
 				return new Reply.Refused("bookkeeping does not fit the frame");
 			}
-			if (encoded > MAX_ENCODED_BYTES) {
+			if (encoded > room) {
 				return new Reply.Refused("bookkeeping does not fit the frame: " + encoded + " bytes");
 			}
 			carried.put(chunk, new HandoverPackets.InputBookkeeping(bytes));
