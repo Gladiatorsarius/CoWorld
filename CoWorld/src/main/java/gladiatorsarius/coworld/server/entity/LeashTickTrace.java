@@ -35,6 +35,18 @@ public final class LeashTickTrace {
 			holder != null && holder.isRemoved());
 	}
 
+	/** Says who cleared the link, with the frames above the call, when a watched member loses it. */
+	public static void cleared(Entity entity, Leashable.LeashData data) {
+		if (data != null || !WATCHED.contains(entity.getUUID())) return;
+		var trace = new Throwable().getStackTrace();
+		var frames = new StringBuilder();
+		for (int index = 0; index < Math.min(trace.length, 9); index++) {
+			frames.append(" <- ").append(trace[index].getClassName()).append('.').append(trace[index].getMethodName())
+				.append(':').append(trace[index].getLineNumber());
+		}
+		CoWorldLog.info("[leash] cleared entity={} by{}", entity.getUUID(), frames);
+	}
+
 	public static void after(Entity entity) {
 		if (!WATCHED.contains(entity.getUUID())) return;
 		var leashable = (Leashable) entity;
