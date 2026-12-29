@@ -4,12 +4,10 @@ import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.EntityRestoreCore;
 import gladiatorsarius.coworld.common.hash.EntityStateBytes;
 import gladiatorsarius.coworld.common.protocol.GroupPackets.Member;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -44,7 +42,7 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 		Objects.requireNonNull(members, "members");
 		var created = new ArrayList<Entity>();
 		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
-		var decoded = new java.util.LinkedHashMap<UUID, CompoundTag>();
+		var decoded = new ArrayList<CompoundTag>(members.size());
 		// Every member is read and checked before anything is created, because one member that must not be here has to
 		// leave the level exactly as it was: a player is never a group member (docs/entity-handover.md), and a payload
 		// that names one is refused here rather than created and then undone.
@@ -52,15 +50,15 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 			var data = EntityStateBytes.decode(member.data(), limits);
 			var type = Identifier.tryParse(data.getStringOr("id", ""));
 			if (type == null) throw new IllegalStateException("member has no entity type: " + member.uuid());
-			var entityType = BuiltInRegistries.ENTITY_TYPE.getOptional(type).orElse(null);
-			if (entityType != null && Player.class.isAssignableFrom(entityType.getBaseClass())) {
+			if (EntityRestoreCore.isPlayerType(type)) {
 				throw new IllegalStateException("a player is not a group member: " + member.uuid());
 			}
-			decoded.put(member.uuid(), data);
+			decoded.add(data);
 		}
 		try {
-			for (Member member : members) {
-				var data = decoded.get(member.uuid());
+			for (int index = 0; index < members.size(); index++) {
+				var member = members.get(index);
+				var data = decoded.get(index);
 				var type = Identifier.tryParse(data.getStringOr("id", ""));
 				var entity = EntityRestoreCore.create(level, member.uuid(), type,
 					EntityRestoreCore.withoutPassengers(data))

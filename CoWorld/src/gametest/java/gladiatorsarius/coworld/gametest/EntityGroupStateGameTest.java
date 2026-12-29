@@ -124,6 +124,11 @@ public final class EntityGroupStateGameTest {
 					slots.install(List.of(new GroupPackets.Member(member, forged)));
 					result.set("a player was installed as a group member");
 				} catch (RuntimeException refused) {
+					var said = String.valueOf(refused.getMessage());
+					if (!said.contains("a player is not a group member")) {
+						result.set("refused for another reason: " + said);
+						return;
+					}
 					result.set(level.getEntity(member) == null ? "refused"
 						: "refused but something was created");
 				}
