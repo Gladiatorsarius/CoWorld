@@ -23,6 +23,7 @@
 <!-- Hint for the bump; the PR title type is what CI reads. -->
 - [ ] feat (minor)
 - [ ] fix (patch)
+- [ ] perf (patch)
 - [ ] breaking (major)
 - [ ] other (no bump)
 

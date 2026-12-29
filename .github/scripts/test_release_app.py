@@ -59,6 +59,33 @@ class ReleaseAppTests(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseError, 'exact version-only change'):
             release.validate_candidate(self.root, REPO, self.base, self.git('rev-parse', 'HEAD'), self.version)
 
+    def test_the_commit_type_decides_the_bump(self):
+        for index, (subject, expected) in enumerate([
+                ('feat: a feature', '0.5.0-alpha'),
+                ('feat(adapter): a feature', '0.5.0-alpha'),
+                ('fix: a fix', '0.4.1-alpha'),
+                ('perf: a speedup', '0.4.1-alpha'),
+                ('perf(adapter): a speedup', '0.4.1-alpha'),
+                ('perf!: an incompatible speedup', '1.0.0-alpha'),
+                ('docs: a document', None),
+                ('chore: housekeeping', None),
+                ('ci: a workflow', None),
+                ('test(protocol): a test', None),
+                ('refactor: a refactor', None)]):
+            with self.subTest(subject=subject):
+                self.git('switch', '-qc', f'kind-{index}', self.anchor)
+                self.git('commit', '-qm', subject, '--allow-empty')
+                self.assertEqual(expected, release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_merge_commit_is_read_by_its_pull_request_title_and_a_breaking_line_on_its_own(self):
+        self.git('switch', '-qc', 'merge-perf', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'Merge pull request #7 from Gladiatorsarius/perf-adapter',
+                 '-m', 'perf(adapter): a speedup')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+        self.git('switch', '-qc', 'breaking-body', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix', '-m', 'BREAKING CHANGE: the wire format changed')
+        self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
     def test_requires_same_stage_run_attempt_exact_sha_and_app_actor(self):
         run = {'id': 19, 'run_attempt': 2, 'conclusion': 'success', 'status': 'completed', 'head_sha': self.sha,
                'head_branch': release.stage_ref(self.base), 'head_repository': {'full_name': REPO, 'id': release.REPO_ID}, 'event': 'push',

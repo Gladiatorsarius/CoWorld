@@ -1,3 +1,6 @@
 
 # A running server writes its own logs; they are never source.
 CoWorld/logs/
+
+# Python bytecode from running the release app tests locally.
+__pycache__/

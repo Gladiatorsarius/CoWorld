@@ -150,7 +150,7 @@ def next_version(repository, anchor, base):
         header, sep, _ = subject.partition(':')
         if sep:
             kind = header.split('(', 1)[0].lower()
-            bump = max(bump, 3 if '!' in header else {'feat': 2, 'fix': 1}.get(kind, 0))
+            bump = max(bump, 3 if '!' in header else {'feat': 2, 'fix': 1, 'perf': 1}.get(kind, 0))
     return (None, f'{major}.{minor}.{patch + 1}-alpha', f'{major}.{minor + 1}.0-alpha', f'{major + 1}.0.0-alpha')[bump]
 
 
