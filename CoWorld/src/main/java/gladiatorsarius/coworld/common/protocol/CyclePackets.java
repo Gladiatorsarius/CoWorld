@@ -13,10 +13,12 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.UUID;
@@ -55,12 +57,22 @@ public final class CyclePackets {
 		return high != 0 ? high
 			: Long.compareUnsigned(first.getLeastSignificantBits(), second.getLeastSignificantBits());
 	};
-	private static final Comparator<History> HISTORY_ORDER =
-		Comparator.comparing(History::dimension).thenComparing(History::id, UUID_ORDER);
-	private static final Comparator<Chunk> CHUNK_ORDER = Comparator.comparing(Chunk::dimension)
-		.thenComparingInt(Chunk::x).thenComparingInt(Chunk::z);
-	private static final Comparator<Group> GROUP_ORDER =
-		Comparator.comparing(Group::dimension).thenComparing(Group::id, UUID_ORDER);
+	// Written out rather than composed with thenComparing: one call per comparison instead of a chain of
+	// captured lambdas, on a comparator the encoder runs once per frontier entry per cycle.
+	private static final Comparator<History> HISTORY_ORDER = (first, second) -> {
+		int dimension = first.dimension().compareTo(second.dimension());
+		return dimension != 0 ? dimension : UUID_ORDER.compare(first.id(), second.id());
+	};
+	private static final Comparator<Chunk> CHUNK_ORDER = (first, second) -> {
+		int dimension = first.dimension().compareTo(second.dimension());
+		if (dimension != 0) return dimension;
+		int x = Integer.compare(first.x(), second.x());
+		return x != 0 ? x : Integer.compare(first.z(), second.z());
+	};
+	private static final Comparator<Group> GROUP_ORDER = (first, second) -> {
+		int dimension = first.dimension().compareTo(second.dimension());
+		return dimension != 0 ? dimension : UUID_ORDER.compare(first.id(), second.id());
+	};
 	private static final Comparator<Target> TARGET_ORDER = (first, second) -> {
 		if (first instanceof Chunk left && second instanceof Chunk right) return CHUNK_ORDER.compare(left, right);
 		if (first instanceof Group left && second instanceof Group right) return GROUP_ORDER.compare(left, right);
@@ -154,15 +166,17 @@ public final class CyclePackets {
 	private static void encode(FriendlyByteBuf buf, Cycle value) {
 		buf.writeVarLong(value.sequence);
 		buf.writeVarInt(value.frontiers.size());
-		for (var history : value.frontiers.keySet().stream().sorted(HISTORY_ORDER).toList()) {
-			var frontier = value.frontiers.get(history);
+		for (var entry : sortedEntries(value.frontiers, HISTORY_ORDER)) {
+			var history = entry.getKey();
+			var frontier = entry.getValue();
 			buf.writeUtf(history.dimension(), MAX_DIMENSION_CHARS);
 			buf.writeUUID(history.id());
 			buf.writeVarLong(frontier.generation());
 			buf.writeVarLong(frontier.tick());
 			buf.writeVarInt(frontier.chunks().size());
-			for (var chunk : frontier.chunks().keySet().stream().sorted(CHUNK_ORDER).toList()) {
-				var boundary = frontier.chunks().get(chunk);
+			for (var chunkEntry : sortedEntries(frontier.chunks(), CHUNK_ORDER)) {
+				var chunk = chunkEntry.getKey();
+				var boundary = chunkEntry.getValue();
 				buf.writeUtf(chunk.dimension(), MAX_DIMENSION_CHARS);
 				buf.writeInt(chunk.x());
 				buf.writeInt(chunk.z());
@@ -170,13 +184,14 @@ public final class CyclePackets {
 				buf.writeVarLong(boundary.lastAppliedInput());
 			}
 			buf.writeVarInt(frontier.entityGroups().size());
-			for (var group : frontier.entityGroups().stream().sorted(UUID_ORDER).toList()) {
+			for (var group : sortedGroups(frontier.entityGroups())) {
 				buf.writeUUID(group);
 			}
 		}
 		buf.writeVarInt(value.records.size());
-		for (var target : value.records.keySet().stream().sorted(TARGET_ORDER).toList()) {
-			var change = value.records.get(target);
+		for (var entry : sortedEntries(value.records, TARGET_ORDER)) {
+			var target = entry.getKey();
+			var change = entry.getValue();
 			writeTarget(buf, target);
 			buf.writeVarLong(change.generation());
 			buf.writeVarLong(change.tick());
@@ -186,6 +201,19 @@ public final class CyclePackets {
 			}
 			buf.writeByteArray(change.encoded());
 		}
+	}
+
+	/** One map's entries in the order the wire requires, without a stream pipeline per frontier per cycle. */
+	private static <K, V> List<Map.Entry<K, V>> sortedEntries(Map<K, V> map, Comparator<K> order) {
+		var entries = new ArrayList<Map.Entry<K, V>>(map.entrySet());
+		entries.sort((left, right) -> order.compare(left.getKey(), right.getKey()));
+		return entries;
+	}
+
+	private static UUID[] sortedGroups(java.util.Set<UUID> groups) {
+		UUID[] sorted = groups.toArray(new UUID[0]);
+		java.util.Arrays.sort(sorted, UUID_ORDER);
+		return sorted;
 	}
 
 	private static Cycle decode(FriendlyByteBuf buf) {

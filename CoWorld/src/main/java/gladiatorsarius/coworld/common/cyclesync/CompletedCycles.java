@@ -90,6 +90,14 @@ public final class CompletedCycles {
 			return encoded.clone();
 		}
 
+		/**
+		 * The payload itself, for this package's own writer: it only reads it, and a copy per record is the
+		 * largest allocation an envelope makes. Never hand this out of the package.
+		 */
+		byte[] encodedPayload() {
+			return encoded;
+		}
+
 		/** Encoded payload size without copying the payload. */
 		public int length() {
 			return encoded.length;
