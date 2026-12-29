@@ -139,7 +139,6 @@ public final class SubServerAgent {
 		return agent;
 	}
 
-	/** The running sub-server role, or null outside a launched child. */
 	/** The player this child simulates, and the position frames it publishes for them. */
 	private final gladiatorsarius.coworld.server.playerborder.ChildPositionSender positionSender =
 		new gladiatorsarius.coworld.server.playerborder.ChildPositionSender();
@@ -150,6 +149,7 @@ public final class SubServerAgent {
 	private final gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals playerArrivals =
 		new gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals();
 
+	/** The running sub-server role, or null outside a launched child. */
 	public static SubServerAgent agent() {
 		return instance;
 	}

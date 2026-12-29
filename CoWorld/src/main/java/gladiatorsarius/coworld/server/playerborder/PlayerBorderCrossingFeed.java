@@ -55,7 +55,9 @@ public final class PlayerBorderCrossingFeed {
 		Objects.requireNonNull(units, "units");
 		Objects.requireNonNull(sends, "sends");
 		int handedOn = 0;
-		for (UUID playerId : new ArrayList<>(players)) {
+		// The caller built this list for this call - the standing set of one tick - so it is walked as it is rather
+		// than copied. A copy per tick is a per-tick allocation on the server thread for a list nobody else holds.
+		for (UUID playerId : players) {
 			Objects.requireNonNull(playerId, "playerId");
 			PlayerBorderCoordinator.Crossing crossing = crossings.crossing(playerId);
 			if (crossing == null) continue;
