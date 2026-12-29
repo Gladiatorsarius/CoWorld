@@ -318,11 +318,16 @@ public final class ClientSyncBridge {
 		// The handler the payload is written through is named here, with the connection this client is on now: a
 		// payload that leaves through a handler from an earlier connection looks exactly like one never sent at all.
 		Object handler = expected.sender();
-		Object live = Minecraft.getInstance().getConnection();
+		// Null-safe: the unit tests drive this path with no client at all, so the singleton can be absent and the
+		// sender can be a plain stand-in. Naming both is what makes a dead handler visible; a null one is still named.
+		Minecraft client = Minecraft.getInstance();
+		Object live = client == null ? null : client.getConnection();
 		expected.send().accept(payload);
 		CoWorldLog.info("[sync] payload sent id={} handler={}#{} live={}#{}",
-			payload.type().id(), handler.getClass().getSimpleName(), System.identityHashCode(handler),
-			live == null ? "none" : live.getClass().getSimpleName(), System.identityHashCode(live));
+			payload.type().id(), handler == null ? "none" : handler.getClass().getSimpleName(),
+			handler == null ? 0 : System.identityHashCode(handler),
+			live == null ? "none" : live.getClass().getSimpleName(),
+			live == null ? 0 : System.identityHashCode(live));
 	}
 
 	/**
