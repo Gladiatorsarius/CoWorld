@@ -4,7 +4,9 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResidentChunkGeneralInstallTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(1 << 20, 32, 10_000);
@@ -47,5 +49,98 @@ class ResidentChunkGeneralInstallTest {
 		byte[] snapshot = root(4L);
 
 		assertArrayEquals(ResidentChunkGeneralInstall.withSubTickCount(snapshot, 4L, LIMITS), snapshot);
+	}
+
+	/**
+	 * A canonical root carrying one row in every section the verification compares, plus the three sections it defers.
+	 * The markers make one section differ at a time.
+	 */
+	private static byte[] installRoot(long subTickCount, String block, String light, String entity) {
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginList("blocks");
+		writer.addCompound().putString("block", block).putInt("x", 0).putInt("y", 64).putInt("z", 0).end();
+		writer.end();
+		writer.beginList("entities");
+		writer.addCompound().putString("id", entity).end();
+		writer.end();
+		writer.beginCompound("extra").putLong("sub_tick_count", subTickCount).putByte("light_correct", (byte) 1);
+		writer.beginList("light");
+		writer.addString(light);
+		writer.end();
+		writer.end();
+		return writer.end().toByteArray();
+	}
+
+	@Test
+	void aRecaptureOfTheSnapshotAsTheInstallLeavesItIsAccepted() {
+		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
+
+		assertTrue(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot, installRoot(4L, "minecraft:stone",
+			"layer-0", "minecraft:pig"), 4L, LIMITS));
+	}
+
+	@Test
+	void oneDifferingBlockRowRefusesTheInstall() {
+		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
+
+		assertFalse(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot, installRoot(4L, "minecraft:dirt",
+			"layer-0", "minecraft:pig"), 4L, LIMITS), "the blocks the install owns have to arrive as the snapshot has them");
+	}
+
+	@Test
+	void aSubTickCounterTheLevelDoesNotHoldRefusesTheInstall() {
+		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
+
+		assertFalse(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot, installRoot(7L, "minecraft:stone",
+			"layer-0", "minecraft:pig"), 5L, LIMITS), "the counter belongs to the destination and is compared with it");
+	}
+
+	@Test
+	void aRootTheSnapshotDoesNotCarryRefusesTheInstall() {
+		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginList("block_entities").addCompound().putString("id", "minecraft:chest").end().end();
+		byte[] withAnExtraRoot = writer.end().toByteArray();
+
+		assertFalse(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot, withAnExtraRoot, 4L, LIMITS),
+			"a root the snapshot does not carry is a field the install owns and did not restore");
+	}
+
+	@Test
+	void anExtraMemberInsideTheExtrasRefusesTheInstall() {
+		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginList("blocks");
+		writer.addCompound().putString("block", "minecraft:stone").putInt("x", 0).putInt("y", 64).putInt("z", 0).end();
+		writer.end();
+		writer.beginList("entities");
+		writer.addCompound().putString("id", "minecraft:pig").end();
+		writer.end();
+		writer.beginCompound("extra").putLong("sub_tick_count", 4L).putByte("light_correct", (byte) 1)
+			.putInt("inhabited_time", 12);
+		writer.beginList("light");
+		writer.addString("layer-0");
+		writer.end();
+		writer.end();
+		byte[] withAnExtraMember = writer.end().toByteArray();
+
+		assertFalse(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot, withAnExtraMember, 4L, LIMITS),
+			"an extra member the snapshot does not state is a difference the install owns");
+	}
+
+	@Test
+	void differingLightRowsStillAcceptTheInstall() {
+		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
+
+		assertTrue(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot, installRoot(4L, "minecraft:stone",
+			"layer-1", "minecraft:pig"), 4L, LIMITS), "the engine publishes the queued light at a later tail");
+	}
+
+	@Test
+	void differingEntityRowsStillAcceptTheInstall() {
+		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
+
+		assertTrue(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot, installRoot(4L, "minecraft:stone",
+			"layer-0", "minecraft:cow"), 4L, LIMITS), "entities are compared at the install tail, not here");
 	}
 }
