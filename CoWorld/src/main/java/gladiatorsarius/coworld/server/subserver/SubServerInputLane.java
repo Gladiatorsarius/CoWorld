@@ -32,7 +32,8 @@ import java.util.UUID;
  * whole routing identity. Nothing here owns the tick loop, sends the watermark, installs a snapshot or proves the
  * applied inputs match the world: the caller publishes the returned watermark with the cycle whose tick produced it.
  *
- * <p>Server thread only, like the chunk it belongs to. No production caller constructs one yet.
+ * <p>Server thread only, like the chunk it belongs to. The production caller is {@link OwnedChunkLanes}, which builds
+ * one only where this child holds a committed unit containing the chunk.
  */
 public final class SubServerInputLane {
 	/** Where an applied block update goes. The implementation parses the state and owns the pause and the write. */

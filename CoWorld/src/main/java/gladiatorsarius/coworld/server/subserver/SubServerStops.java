@@ -147,7 +147,7 @@ public final class SubServerStops {
 
 	/**
 	 * Freezes every stop that arrived since the last tail: its members' completed ticks and the bookkeeping their lanes
-	 * hold, encoded once, and then the lanes go. A stop already captured is left for {@link #nextToReport()}.
+	 * hold, encoded once, and then the lanes go. A stop already captured is left for {@link #nextToReport(long)}.
 	 *
 	 * @return how many attempts this call froze
 	 */
@@ -236,6 +236,11 @@ public final class SubServerStops {
 	/** What answering one attempt did: the reply went out, or it was refused and the unit stays this child's. */
 	public interface Answer {
 		/**
+		 * <p>Returning true obliges the caller to call {@link SubServerStops#reported} with the state id it sent. An answer
+		 * that claims the reply went out and never records it leaves the attempt selected forever - {@link
+		 * SubServerStops#drain} picks whatever is not answered yet - so the tick tail spins inside one tick instead of
+		 * refusing and moving on.
+		 *
 		 * @return true when the reply went out, false when it was refused
 		 */
 		boolean answer(long attemptId, Pending pending);
