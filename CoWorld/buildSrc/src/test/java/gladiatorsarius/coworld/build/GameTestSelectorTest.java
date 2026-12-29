@@ -35,26 +35,31 @@ class GameTestSelectorTest {
 		assertEquals("coworld-gametest:a\\.b", GameTestSelector.glob("coworld-gametest:a.b"));
 	}
 
+	/** What the build does: read the selector once, then match the ids against the pattern it read. */
+	private static List<String> select(List<String> ids, String selector) {
+		return GameTestSelector.matching(ids, GameTestSelector.pattern(selector));
+	}
+
 	@Test
 	void everyIdMatchesTheAllPattern() {
-		assertEquals(IDS, GameTestSelector.select(IDS, "coworld-gametest:*"));
+		assertEquals(IDS, select(IDS, "coworld-gametest:*"));
 	}
 
 	@Test
 	void aPrefixSelectsEveryTestOfTheClassesItNames() {
-		assertEquals(3, GameTestSelector.select(IDS, "coworld-gametest:chunk_*").size());
-		assertEquals(2, GameTestSelector.select(IDS, "coworld-gametest:chunk_snapshot_capture_game_test_*").size());
+		assertEquals(3, select(IDS, "coworld-gametest:chunk_*").size());
+		assertEquals(2, select(IDS, "coworld-gametest:chunk_snapshot_capture_game_test_*").size());
 	}
 
 	@Test
 	void aSelectorWithoutTheNamespaceSelectsNothingHere() {
-		assertTrue(GameTestSelector.select(IDS, "*").isEmpty());
-		assertTrue(GameTestSelector.select(IDS, "chunk_*").isEmpty());
+		assertTrue(select(IDS, "*").isEmpty());
+		assertTrue(select(IDS, "chunk_*").isEmpty());
 	}
 
 	@Test
 	void aTruncatedSelectorSelectsWhatItsPrefixMatches() {
-		assertTrue(GameTestSelector.select(IDS, "coworld-gametest:Chunk*").isEmpty());
-		assertEquals(3, GameTestSelector.select(IDS, "coworld-gametest:chunk_*,coworld-gametest:tick_*").size());
+		assertTrue(select(IDS, "coworld-gametest:Chunk*").isEmpty());
+		assertEquals(3, select(IDS, "coworld-gametest:chunk_*,coworld-gametest:tick_*").size());
 	}
 }

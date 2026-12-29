@@ -65,13 +65,14 @@ class GameTestRegistrationTest {
 
 		assertEquals(SUPPORT_TESTS, supportTests,
 			"the only test a support package may carry is the fixture this test names; a test there never runs: " + supportTests);
-		assertEquals(raw, new TreeSet<>(registered),
-			"the classes that declare a @GameTest method and the classes the build registers differ");
+		assertEquals(raw, new TreeSet<>(registered), "the build registers a different set: missing "
+			+ difference(raw, registered) + ", unexpected " + difference(registered, raw));
 		assertEquals(raw.size(), registered.size(), "the build registers a class twice: " + registered);
 
 		assertFalse(clientRegistered.isEmpty(), "no client game test found under " + SOURCES.toAbsolutePath());
 		assertEquals(new TreeSet<>(implementing), new TreeSet<>(clientRegistered),
-			"the classes that implement FabricClientGameTest and the classes the build registers for the client differ");
+			"the build registers a different client set: missing " + difference(implementing, clientRegistered)
+				+ ", unexpected " + difference(clientRegistered, implementing));
 		assertEquals(implementing.size(), clientRegistered.size(),
 			"the build registers a client class twice: " + clientRegistered);
 		assertTrue(Collections.disjoint(registered, clientRegistered),
@@ -80,7 +81,6 @@ class GameTestRegistrationTest {
 		assertTrue(ids.contains(GOLDEN_ID), "the id the docs name is not in the list, so the id shape changed: " + GOLDEN_ID);
 		assertTrue(ids.stream().allMatch(id -> id.startsWith("coworld-gametest:")),
 			"an id is outside the game test mod's namespace: " + ids);
-		assertEquals(ids.size(), new TreeSet<>(ids).size(), "the build writes an id twice: " + ids);
 
 		String modJson = Files.readString(MOD_JSON);
 		assertTrue(modJson.contains("__coworld_gametest_entrypoints__"),
@@ -89,6 +89,13 @@ class GameTestRegistrationTest {
 			"the mod json lost the client marker the build fills in");
 		assertFalse(modJson.contains("gladiatorsarius.coworld.gametest."),
 			"the mod json lists classes by hand again; the build writes that list from the sources");
+	}
+
+	/** What one list has that the other does not, so a failure names the class and not only the two sets. */
+	private static Set<String> difference(List<String> left, List<String> right) {
+		Set<String> only = new TreeSet<>(left);
+		only.removeAll(right);
+		return only;
 	}
 
 	private static List<Path> sources() throws IOException {

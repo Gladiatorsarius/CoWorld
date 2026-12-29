@@ -41,12 +41,7 @@ public final class GameTestSelector {
 		return regex.toString();
 	}
 
-	/** The ids a selector matches, in the order they were given. */
-	public static List<String> select(List<String> ids, String selector) {
-		return matching(ids, pattern(selector));
-	}
-
-	/** The ids a pattern the server already read matches, for a caller that had to read it anyway. */
+	/** The ids a selector pattern matches, in the order they were given. */
 	public static List<String> matching(List<String> ids, String pattern) {
 		Pattern match = Pattern.compile(glob(pattern));
 		List<String> chosen = new ArrayList<>();
