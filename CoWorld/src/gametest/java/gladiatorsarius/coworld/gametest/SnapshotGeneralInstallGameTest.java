@@ -178,7 +178,8 @@ public final class SnapshotGeneralInstallGameTest {
 						+ " pending=" + (pending.get() != null));
 				} else if (!install.installed()) {
 					problem.set("the entity install refused: " + install.outcome() + " fields="
-						+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()));
+						+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()) + " "
+						+ entityRows(helper.getLevel(), held.position(), snapshotBytes.get()));
 				} else {
 					problem.set("the verdict never recorded the entity");
 				}
@@ -239,7 +240,8 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(install != null, "the install never reached a verdict");
 			if (!install.installed()) {
 				helper.fail("the entity install refused: " + install.outcome() + " fields="
-					+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()));
+					+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()) + " "
+					+ entityRows(helper.getLevel(), held.position(), snapshotBytes.get()));
 			}
 			// Checked at the verdict tail, where the install was true: the chunk query the install verifies with, and
 			// the UUID lookup a caller would use. A later re-read would only say what the level did next.
@@ -465,6 +467,19 @@ public final class SnapshotGeneralInstallGameTest {
 			entitiesOf(level, position));
 		if (recaptured == null) return List.of("<a publication was in progress>");
 		return ResidentChunkGeneralInstall.differingFieldsAsInstalled(level, recaptured, wanted, LIMITS);
+	}
+
+	/**
+	 * The entity rows, in the words a failure message needs: the field list cannot carry them, because the comparison
+	 * behind it substitutes the capture's own entity rows into the snapshot, so an entity-only difference reports no
+	 * field at all. A refusal that says {@code fields=[]} has to say this instead.
+	 */
+	private static String entityRows(ServerLevel level, ChunkPos position, byte[] wanted) {
+		var captured = entitiesOf(level, position).stream().map(entity -> entity.getUUID().toString()).sorted()
+			.toList();
+		var expected = wanted == null ? -1
+			: CanonicalReader.decodeRoot(wanted, LIMITS).getList("entities").map(rows -> rows.size()).orElse(-1);
+		return "entities expected=" + expected + " captured=" + captured.size() + " " + captured;
 	}
 
 	/** The capture a fixture takes, on the chunk its hold already handed it. */

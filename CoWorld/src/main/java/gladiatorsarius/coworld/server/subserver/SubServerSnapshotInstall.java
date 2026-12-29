@@ -300,9 +300,13 @@ public final class SubServerSnapshotInstall {
 			CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 				position.x() + "," + position.z(), outcome);
 			// Terrain is staged before the first write, so only a refusal there leaves the chunk untouched. Every
-			// later one has already changed it, and a chunk that is neither state must not be ticked.
-			return new Result(outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_TERRAIN
-				? Outcome.REFUSED_NOT_ONE_SLOT : Outcome.REFUSED_UNVERIFIED, null);
+			// later one has already changed it, and a chunk that is neither state must not be ticked. A step that threw
+			// is not a refusal that names a section: it is reported as itself, because nothing was compared.
+			var refused = outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_TERRAIN
+				? Outcome.REFUSED_NOT_ONE_SLOT
+				: outcome == ResidentChunkGeneralInstall.Outcome.FAILED
+					? Outcome.FAILED : Outcome.REFUSED_UNVERIFIED;
+			return new Result(refused, null);
 		}
 		return verified(pending);
 	}
@@ -333,7 +337,8 @@ public final class SubServerSnapshotInstall {
 		if (outcome != ResidentChunkGeneralInstall.Outcome.INSTALLED) {
 			CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 				position.x() + "," + position.z(), outcome);
-			return new Result(Outcome.REFUSED_UNVERIFIED, null);
+			return new Result(outcome == ResidentChunkGeneralInstall.Outcome.FAILED
+				? Outcome.FAILED : Outcome.REFUSED_UNVERIFIED, null);
 		}
 		return verified(pending);
 	}

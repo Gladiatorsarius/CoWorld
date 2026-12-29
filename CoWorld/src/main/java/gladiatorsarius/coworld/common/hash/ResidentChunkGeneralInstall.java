@@ -173,6 +173,10 @@ public final class ResidentChunkGeneralInstall {
 				return Outcome.REFUSED_VERIFICATION;
 			}
 		} catch (RuntimeException failure) {
+			// The comparison threw rather than answering: a failure with no field to name, and no log of it either
+			// would leave the caller with an outcome and nothing to look at.
+			CoWorldLog.warn("[install] comparison failed chunk={} reason={} at={}",
+				position.x() + "," + position.z(), failure, frame(failure));
 			return Outcome.FAILED;
 		}
 		// The light the install queued is published by the engine on its own worker thread, so nothing here can
@@ -240,9 +244,27 @@ public final class ResidentChunkGeneralInstall {
 				position.x() + "," + position.z(), differingFields(after, expected, limits),
 				subTickCountOf(expected, limits), subTickCountOf(after, limits));
 			return Outcome.REFUSED_VERIFICATION;
+		} catch (PublishedLightGate.Busy busy) {
+			// A read this tail could not take is not a verdict. The engine's worker holds the publication gate, or a
+			// section this column queued is not published yet: the chunk stays pending and a later tail reads it. The
+			// recapture below is the only read here that can meet the gate, and calling that a failure dropped a
+			// correct install on a busy engine.
+			CoWorldLog.debug("[install] verification deferred chunk={} reason={}",
+				position.x() + "," + position.z(), busy.getMessage());
+			return Outcome.PENDING_VERIFICATION;
 		} catch (RuntimeException failure) {
+			// Nothing was compared, so this is not a refusal that can name a field: name the frame that threw, or the
+			// only record of it is a chunk that stopped being verified.
+			CoWorldLog.warn("[install] verification failed chunk={} reason={} at={}",
+				position.x() + "," + position.z(), failure, frame(failure));
 			return Outcome.FAILED;
 		}
+	}
+
+	/** The frame that threw, for a failure whose message alone does not say which call it came from. */
+	private static String frame(Throwable failure) {
+		var frames = failure.getStackTrace();
+		return frames.length == 0 ? "?" : frames[0].toString();
 	}
 
 	/**
