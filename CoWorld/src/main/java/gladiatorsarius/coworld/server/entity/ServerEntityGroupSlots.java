@@ -120,6 +120,17 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 		Objects.requireNonNull(states, "states");
 		var restored = new ArrayList<Entity>();
 		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
+		try {
+			restoreEvery(states, restored, vehicles);
+		} catch (RuntimeException failure) {
+			// A restore that fails half way must not leave half a group in the level: what came back leaves again, so
+			// the destination is exactly as it was before the rollback rather than a group with a hole in it.
+			discard(restored);
+			throw failure;
+		}
+	}
+
+	private void restoreEvery(Map<UUID, byte[]> states, List<Entity> restored, Map<UUID, UUID> vehicles) {
 		for (var entry : states.entrySet()) {
 			var data = EntityStateBytes.decode(entry.getValue(), limits);
 			var type = Identifier.tryParse(data.getStringOr("id", ""));
