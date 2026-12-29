@@ -194,8 +194,10 @@ public final class ChildSidePlayerGameTest {
 				+ "onGround={} ai={} input={} speed={}", child.getZ(), startedAt, child.tickCount, ticksBefore,
 			child.zza, child.xxa, child.getDeltaMovement(), child.onGround(), child.isEffectiveAi(),
 			child.getLastClientInput(), child.getSpeed());
-		// tickCount is not the oracle here: neither half of this pair advances it for a ServerPlayer in this version
-		// (the log below shows 0 from 0 while the player moves), so the movement itself is what is asserted.
+		// tickCount is not the oracle here: Entity.commonTick advances it and the level calls commonTick before tick,
+		// and this test drives the two halves by hand without the level. A 0 here says the harness bypassed the level,
+		// not that the player was never ticked - theLevelTicksTheChildsPlayer covers the counter through the level.
+		// The movement below is what this test asserts.
 		helper.assertTrue(child.getZ() != startedAt,
 			"forward input did not move the child's player: " + child.getZ() + " from " + startedAt
 				+ " (zza=" + child.zza + ", delta=" + child.getDeltaMovement() + ", ai=" + child.isEffectiveAi()
