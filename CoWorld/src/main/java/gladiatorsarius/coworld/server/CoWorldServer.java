@@ -49,6 +49,7 @@ import gladiatorsarius.coworld.server.sync.WorldManifestSource;
 import gladiatorsarius.coworld.server.sync.TableModStateEvidence;
 import gladiatorsarius.coworld.server.sync.ModStateTable;
 import gladiatorsarius.coworld.server.handshake.Rejection;
+import gladiatorsarius.coworld.server.handshake.PingMonitor;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.handover.HandoverCoordinator;
 import gladiatorsarius.coworld.server.handover.HandoverPeers;
@@ -156,6 +157,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ConsolidationDriver consolidation;
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
+	/** Hand-back requests raised off the server thread by the ping monitor and the TPS guard, drained by the tick. */
+	private static gladiatorsarius.coworld.server.handover.HandBackRequests handBackRequests;
+	/** How many units one trigger may reserve in a single tick, so a burst cannot take a whole radius at once. */
+	static final int HAND_BACK_ATTEMPTS_PER_TICK = 8;
 	private static HandoverCoordinator handovers;
 	/** The grace, then the return, of every session whose connection ended. */
 	private static OwnershipReclaimer handBacks;
@@ -363,6 +368,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					(dimension, members) -> dropSourceCopies(server, dimension, members));
 			// A group in flight holds its members out of the entity tick from this point on.
 			if (entityInstalls != null) EntityTickHold.arm(entityInstalls);
+			var requests = ownership == null ? null : new gladiatorsarius.coworld.server.handover.HandBackRequests();
+			handBackRequests = requests;
+			// The ping monitor samples on the network thread and can only record the session there; the tick drains it.
+			PingMonitor.setHandBackRequest(requests == null ? null : requests::sustainedHighPing);
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
 				cycleRelays = new ResultBroadcaster();
@@ -404,6 +413,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownership = null;
 			ownershipSessions = null;
 			handovers = null;
+			PingMonitor.setHandBackRequest(null);
+			if (handBackRequests != null) handBackRequests.clear();
+			handBackRequests = null;
 			if (handBacks != null) handBacks.clear();
 			leaving.clear();
 			handBacks = null;
@@ -562,6 +574,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
 			returnDisconnected(server, server.getTickCount());
+			startRequestedHandBacks(server.getTickCount());
 			guardSubServerTps(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 			tickPlayerBorders(server, server.getTickCount());
@@ -742,22 +755,62 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * Start the hand-backs the ping monitor and the TPS guard asked for. Both raise their request off the tick path and
+	 * only record a session there; every reservation, offer and ownership change happens here, on the serialized thread.
+	 */
+	private static void startRequestedHandBacks(long tick) {
+		var requests = handBackRequests;
+		var spine = ownership;
+		var coordinator = handovers;
+		if (requests == null || spine == null || coordinator == null) return;
+		gladiatorsarius.coworld.server.handover.RequestedHandBacks.start(spine.ledger(), coordinator,
+			CoWorldServer::unitOf, requests, tick, HAND_BACK_ATTEMPTS_PER_TICK);
+	}
+
+	/**
+	 * The whole unit a chunk was committed under, which is the unit a hand-back has to return: null when the ledger
+	 * has never committed that chunk under one.
+	 *
+	 * <p>The committed unit, not the live topology: a component the topology cannot resolve would otherwise count as a
+	 * unit of its own and hand a partial redstone set back, a dimension the topology does not track would never hand
+	 * anything back at all, and a set that merged or split since the commit would hand back members the session does
+	 * not own.
+	 */
+	private static gladiatorsarius.coworld.common.types.TransferUnit unitOf(Identifier dimension, ChunkPos chunk) {
+		var spine = ownership;
+		if (spine == null) return null;
+		return spine.ledger().unitAt(dimension, chunk).orElse(null);
+	}
+
+	/**
 	 * Measure every owning session's sub-server TPS over its own window and apply the reduction a failed window
 	 * earns. A reduction lowers the radius the session may claim next, so a child that cannot keep up offloads
-	 * less without any transfer: nothing moves here, and the chunks it already owns keep their owner.
+	 * less without any transfer: the chunks it already owns keep their owner. A session the window left with no
+	 * reach at all cannot claim anything next, so it is recorded on the hand-back queue, which the tick drains.
 	 */
 	private static void guardSubServerTps(long tick) {
 		var windows = tpsWindows;
 		var lanes = cycleLanes;
 		var live = sessions;
-		if (windows == null || lanes == null || live == null) return;
-		for (var window : windows.tick(tick, System.nanoTime(), lanes.sessions(), lanes::installedTick)) {
+		var spine = ownership;
+		if (windows == null || lanes == null || live == null || spine == null) return;
+		var closed = windows.tick(tick, System.nanoTime(), lanes.sessions(), lanes::installedTick);
+		for (var window : closed) {
 			var session = live.session(window.sessionId());
 			if (session == null) continue;
 			session.applyReduction(window.reduction());
 			CoWorldLog.debug("[tps] window session={} completed_ticks={} elapsed_ms={} reduction={} radius={} failed={}",
 				window.sessionId(), window.completedTicks(), window.elapsedNanos() / 1_000_000L, window.reduction(),
 				session.requestedRadius(), window.failed());
+		}
+		var requests = handBackRequests;
+		if (requests == null) return;
+		// A session the guard has taken all reach from cannot claim, so the units it owns go back: recorded on the same
+		// queue the ping trigger uses, and started by the same drain with the same per-tick bound.
+		int exhausted = gladiatorsarius.coworld.server.handover.ZeroReachHandBacks.record(spine.ledger(), live, closed,
+			requests);
+		if (exhausted > 0) {
+			CoWorldLog.debug("[tps] reach exhausted sessions={} queued for the next hand-back drain", exhausted);
 		}
 	}
 

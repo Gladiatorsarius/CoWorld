@@ -241,6 +241,10 @@ server/
 │   ├── HandoverCoordinator.java        # offer and adopt driver: readiness, stop, marker, install, commit, abort and its retry
 │   ├── LocalDestination.java           # the real server's own destination role: holds the offer, attests readiness and installation
 │   ├── HandBackMemberInstall.java      # writes one hand-back member into the real server's chunk and verifies it
+│   ├── HandBackRequests.java           # the hand-backs a trigger asked for, recorded off the tick thread and drained on it
+│   ├── RequestedHandBacks.java         # the tick that drains them: one session once, bounded attempts per tick
+│   ├── SessionHandBack.java            # begins the attempts that return everything one session owns, whole units only
+│   ├── ZeroReachHandBacks.java         # a TPS window that closed with no reach left records a hand-back
 │   ├── HandoverPeers.java              # the connection each simulation role is reached through, in process for the real server
 │   ├── HandoverRelay.java              # the loopback frame format for one handover message between a client and its child
 │   ├── TransferReservation.java        # reserves a unit during an attempt
