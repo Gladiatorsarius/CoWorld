@@ -79,7 +79,13 @@ public final class PlayerFreezeGameTest {
 				"the control player was not ticked either, so the ticks never reached the players and this proves "
 					+ "nothing: " + control.tickCount + " ticks from " + controlTicks);
 			freeze.unfreeze(frozen.getUUID(), PlayerFreeze.Reason.RETURNED);
-			helper.succeed();
+			// The freeze table is the server's one table and every case shares it: switched off here so a case
+			// cannot inherit another's switch, whatever order the tests run in.
+			PlayerFreeze.server().setEnabled(false);
+			// The freeze table is the server's one table and every case shares it: switched off here so a case cannot
+		// inherit another's switch, whatever order the tests run in.
+		PlayerFreeze.server().setEnabled(false);
+		helper.succeed();
 		});
 	}
 
@@ -109,6 +115,9 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(freeze.unfreeze(source.getUUID(), PlayerFreeze.Reason.RECLAIMED),
 			"a shutdown left the player frozen");
 		helper.assertTrue(!freeze.frozen(source.getUUID()), "the player is still frozen after the shutdown lifted it");
+		// The freeze table is the server's one table and every case shares it: switched off here so a case cannot
+		// inherit another's switch, whatever order the tests run in.
+		PlayerFreeze.server().setEnabled(false);
 		helper.succeed();
 	}
 
@@ -149,6 +158,9 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(read.getList("Inventory").isPresent() || read.contains("Inventory"),
 			"the file holds no inventory: the server's own last state was lost across the freeze");
 		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RETURNED);
+		// The freeze table is the server's one table and every case shares it: switched off here so a case cannot
+		// inherit another's switch, whatever order the tests run in.
+		PlayerFreeze.server().setEnabled(false);
 		helper.succeed();
 	}
 
@@ -180,6 +192,9 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(home.getInventory().getItem(0).is(Items.GOLD_INGOT), "the returned state was not applied");
 		helper.assertTrue(home.getInventory().getItem(0).getCount() == 6,
 			"the returned stack size was not applied: " + home.getInventory().getItem(0).getCount());
+		// The freeze table is the server's one table and every case shares it: switched off here so a case cannot
+		// inherit another's switch, whatever order the tests run in.
+		PlayerFreeze.server().setEnabled(false);
 		helper.succeed();
 	}
 
@@ -207,6 +222,9 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(Math.abs(player.getX() - (startX + 3.0)) < 1.0e-6,
 			"the player is not where the child has them: " + player.getX() + " instead of " + (startX + 3.0));
 		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RETURNED);
+		// The freeze table is the server's one table and every case shares it: switched off here so a case cannot
+		// inherit another's switch, whatever order the tests run in.
+		PlayerFreeze.server().setEnabled(false);
 		helper.succeed();
 	}
 
@@ -229,6 +247,9 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(far == PlayerPositionApplier.Result.MOVED_AND_CORRECTED,
 			"a client five blocks out was not corrected: " + far);
 		helper.assertTrue(corrections.size() == 1, "the client was corrected " + corrections.size() + " times");
+		// The freeze table is the server's one table and every case shares it: switched off here so a case cannot
+		// inherit another's switch, whatever order the tests run in.
+		PlayerFreeze.server().setEnabled(false);
 		helper.succeed();
 	}
 
@@ -283,6 +304,9 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(frozenOnEntry, "the real server still publishes a player a child now simulates");
 		helper.assertTrue(returned == PlayerBorderFreezes.Outcome.LIFTED, "coming home did not lift: " + returned);
 		helper.assertTrue(!freeze.frozen(player.getUUID()), "the player is still frozen after coming home");
+		// The freeze table is the server's one table and every case shares it: switched off here so a case cannot
+		// inherit another's switch, whatever order the tests run in.
+		PlayerFreeze.server().setEnabled(false);
 		helper.succeed();
 	}
 
@@ -322,6 +346,9 @@ public final class PlayerFreezeGameTest {
 			"the stack size did not survive the transfer");
 		helper.assertTrue(transfer.sessionId().equals(session), "the transfer names another session");
 		helper.assertTrue(transfer.destinationGeneration() == 3L, "the transfer names another generation");
+		// The freeze table is the server's one table and every case shares it: switched off here so a case cannot
+		// inherit another's switch, whatever order the tests run in.
+		PlayerFreeze.server().setEnabled(false);
 		helper.succeed();
 	}
 
