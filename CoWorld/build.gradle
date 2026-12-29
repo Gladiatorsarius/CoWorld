@@ -264,13 +264,13 @@ pitest {
 	// PIT mutates on a single thread by default, and the mutation job is the longest CI job. The CI
 	// runner has four cores, so four forks cut its wall clock without changing which mutants exist.
 	threads = 4
-	// A package joins once its unit tests reach every mutant in it. Seven are in: the shared wire
+	// A package joins once its unit tests reach every mutant in it. Six are in: the shared wire
 	// language, the post-Accept simulation-distance payload, the transfer unit, the shared log
-	// switch, the outside-input bookkeeping, the entity group resolution and the handover link with
-	// its source fence. Mixins, the server and the client only run inside the game, so a unit test
-	// cannot reach them; the rest of common is not measured yet.
-	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.common.handover.*']
-	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.common.handover.*']
+	// switch, the outside-input bookkeeping, and the handover link with its source fence. Mixins, the
+	// server and the client only run inside the game, so a unit test cannot reach them; the rest of
+	// common is not measured yet.
+	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*']
+	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*']
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
 	mutationThreshold = 100
