@@ -54,6 +54,12 @@ public final class ChildPositionSender {
 		return player != null;
 	}
 
+	/** The session this child simulates for, or empty when it simulates nobody. */
+	public Optional<UUID> sessionId() {
+		ChildPositionPublisher current = publisher;
+		return current == null ? Optional.empty() : Optional.of(current.sessionId());
+	}
+
 	/** The player this child simulates, for a caller that has to read or move them. */
 	public Optional<ServerPlayer> simulated() {
 		return Optional.ofNullable(player);

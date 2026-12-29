@@ -64,6 +64,11 @@ public final class ChildPositionPublisher {
 		return true;
 	}
 
+	/** The session this publisher speaks for. */
+	public UUID sessionId() {
+		return sessionId;
+	}
+
 	/** The player this publisher speaks for. */
 	public UUID playerId() {
 		return playerId;

@@ -657,12 +657,23 @@ public final class SubServerAgent {
 			});
 			// A release says the real server has this player back: the child stops simulating them, on this thread.
 			for (var release = releaseQueue.poll(); release != null; release = releaseQueue.poll()) {
-				var player = positionSender.simulated().orElse(null);
-				if (player != null && release.forPlayer(ownership.session().orElse(null), player.getUUID())) {
-					positionSender.stop();
-					CoWorldLog.debug("[subserver] released player={}", release.playerId());
-				} else {
-					CoWorldLog.debug("[subserver] release for another player ignored player={}", release.playerId());
+				var verdict = gladiatorsarius.coworld.server.playerborder.ChildPlayerRelease.decide(
+					positionSender.sessionId(),
+					positionSender.simulated().map(net.minecraft.server.level.ServerPlayer::getUUID), release);
+				switch (verdict) {
+					case RELEASE -> {
+						positionSender.stop();
+						CoWorldLog.debug("[subserver] released player={} session={}", release.playerId(),
+							release.sessionId());
+					}
+					case IGNORE_OTHER_PLAYER -> CoWorldLog.debug(
+						"[subserver] release names another player ignored player={} simulating={}", release.playerId(),
+						positionSender.simulated().map(net.minecraft.server.level.ServerPlayer::getUUID).orElse(null));
+					case IGNORE_OTHER_SESSION -> CoWorldLog.debug(
+						"[subserver] release names another session ignored session={} simulating={}",
+						release.sessionId(), positionSender.sessionId().orElse(null));
+					case NOTHING_SIMULATED -> CoWorldLog.debug(
+						"[subserver] release ignored because nobody is simulated player={}", release.playerId());
 				}
 			}
 			// No manual tick: the player is registered with this child's level when it is made, and the level ticks
