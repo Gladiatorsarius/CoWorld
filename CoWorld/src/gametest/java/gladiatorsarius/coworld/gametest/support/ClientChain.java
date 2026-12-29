@@ -80,6 +80,15 @@ public final class ClientChain {
 	 */
 	public static final String CHILD_GENERATES_ITS_WORLD = "[subserver] no integrated save to stage";
 	/**
+	 * The world the real server sent is in the level directory the child will run, so the launch goes ahead on it.
+	 * This is the third way the staging decision is made, beside an installed bootstrap and a generated world: a join
+	 * the real server offered its world to installs that world instead of copying a save or generating one. Which of
+	 * the three happens depends on whether the offer arrived before the launch was decided, so a wait that named only
+	 * the other two timed out on every run that installed a transfer.
+	 */
+	public static final String WORLD_TRANSFER_INSTALLED =
+		"[subserver] world transfer installed into the child level directory";
+	/**
 	 * The client could not frame a snapshot for its child's link. The relay retries, so this is a line that repeats
 	 * every couple of seconds rather than a single failure - and a test that only waits for its own link line reports
 	 * the wait expiring instead of this, which is the actual reason nothing arrived.
