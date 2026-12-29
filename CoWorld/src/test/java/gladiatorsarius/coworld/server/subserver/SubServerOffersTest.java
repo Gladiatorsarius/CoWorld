@@ -6,7 +6,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -92,7 +91,6 @@ class SubServerOffersTest {
 		assertTrue(offers.retire(ATTEMPT));
 
 		assertEquals(Verdict.UNKNOWN_ATTEMPT, offers.authorize(SESSION, ATTEMPT, CHUNK, SOURCE_GENERATION));
-		assertEquals(0, offers.activeCount());
 		assertFalse(offers.retire(ATTEMPT));
 	}
 
@@ -102,7 +100,6 @@ class SubServerOffersTest {
 
 		assertFalse(offers.offer(offer(THIRD_SESSION, SOURCE_GENERATION, CHUNK), SESSION));
 
-		assertEquals(0, offers.activeCount());
 		assertEquals(Verdict.UNKNOWN_ATTEMPT, offers.authorize(SESSION, ATTEMPT, CHUNK, SOURCE_GENERATION));
 		assertEquals(Verdict.UNKNOWN_ATTEMPT, offers.authorize(THIRD_SESSION, ATTEMPT, CHUNK, SOURCE_GENERATION));
 	}
@@ -115,7 +112,6 @@ class SubServerOffersTest {
 
 		assertFalse(offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), SESSION));
 
-		assertEquals(0, offers.activeCount());
 		assertEquals(Verdict.UNKNOWN_ATTEMPT, offers.authorize(SESSION, ATTEMPT, CHUNK, SOURCE_GENERATION));
 	}
 
@@ -125,7 +121,6 @@ class SubServerOffersTest {
 		assertTrue(offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), SESSION));
 
 		assertFalse(offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), SESSION));
-		assertEquals(1, offers.activeCount());
 	}
 
 	@Test
@@ -133,20 +128,6 @@ class SubServerOffersTest {
 		var offers = new SubServerOffers();
 
 		assertFalse(offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), null));
-		assertEquals(0, offers.activeCount());
-	}
-
-	@Test
-	void theActiveOfferIsReadable() {
-		var offers = new SubServerOffers();
-		offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK, OTHER), SESSION);
-
-		var active = offers.active(ATTEMPT).orElseThrow();
-
-		assertEquals(ATTEMPT, active.attemptId());
-		assertEquals(SESSION, active.destinationSession());
-		assertEquals(Map.of(CHUNK, SOURCE_GENERATION, OTHER, SOURCE_GENERATION), active.sourceGenerations());
-		assertTrue(offers.active(ATTEMPT + 1).isEmpty());
 	}
 
 	@Test

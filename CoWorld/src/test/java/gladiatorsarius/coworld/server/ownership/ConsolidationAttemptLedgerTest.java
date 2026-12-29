@@ -199,6 +199,12 @@ class ConsolidationAttemptLedgerTest {
                 new NativeCommit(new CommitPlan(group, 27, plan.installed())), 27));
 
         assertTrue(ledger.commitConsolidation(group, new NativeCommit(plan), 27));
+        // The consolidation names the merged unit for every member it covers, not only the chunks it installed.
+        var merged = ledger.unitAt(WORLD, A).orElseThrow();
+        assertEquals(merged, ledger.unitAt(WORLD, B).orElseThrow());
+        assertEquals(merged, ledger.unitAt(WORLD, C).orElseThrow());
+        assertEquals(merged, ledger.unitAt(WORLD, LOCAL).orElseThrow());
+        assertEquals(java.util.Set.of(A, B, C, LOCAL), merged.chunks());
         assertEquals(new Ownership(INSTANCE, 3), ledger.ownership(WORLD, A));
         assertEquals(new Ownership(INSTANCE, 3), ledger.ownership(WORLD, B));
         assertEquals(new Ownership(INSTANCE, 3), ledger.ownership(WORLD, C));

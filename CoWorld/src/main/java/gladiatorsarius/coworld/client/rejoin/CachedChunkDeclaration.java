@@ -66,8 +66,11 @@ public final class CachedChunkDeclaration {
 		return entries.size();
 	}
 
-	/** Every chunk position of the area's square, in a fixed order so two runs declare the same thing. */
-	private static List<ChunkPos> area(ActiveCacheArea area) {
+	/**
+	 * Every chunk position of the area's square, in a fixed order so two runs declare the same thing.
+	 * {@link ChildHashQuestions} asks the child about exactly these positions, so the walk lives here once.
+	 */
+	static List<ChunkPos> area(ActiveCacheArea area) {
 		int radius = Math.max(area.baseOwnershipRadius(), area.viewRadius());
 		var positions = new ArrayList<ChunkPos>((2 * radius + 1) * (2 * radius + 1));
 		for (int dx = -radius; dx <= radius; dx++) {

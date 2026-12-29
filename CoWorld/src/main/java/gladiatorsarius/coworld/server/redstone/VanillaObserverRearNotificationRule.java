@@ -20,8 +20,6 @@ public final class VanillaObserverRearNotificationRule implements Rule {
         return Family.UPDATES_OBSERVERS;
     }
 
-    private static final Direction[] FACES = Direction.values();
-
     private final VanillaObserverRule.StateResolver resolver;
 
     public VanillaObserverRearNotificationRule(VanillaObserverRule.StateResolver resolver) {
@@ -51,7 +49,7 @@ public final class VanillaObserverRearNotificationRule implements Rule {
             }
             // Vanilla notifies the rear block, then its neighbors except back toward the observer.
             // This is a projected notification path, not evidence that the rear block emits or conducts.
-            for (var face : FACES) {
+            for (var face : BandSteps.FACES) {
                 if (face == watchedFace) continue;
                 var target = BandSteps.covered(bands, rear, face);
                 if (rearCrosses || rear.crossesChunk(target)) {

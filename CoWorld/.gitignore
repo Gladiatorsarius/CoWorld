@@ -1,9 +1,10 @@
 # gradle
+# Anchored: buildSrc/src/main/java/.../build/ is a package directory, not output.
 
-.gradle/
-build/
-out/
-classes/
+/.gradle/
+/build/
+/out/
+/classes/
 
 # eclipse
 
@@ -20,7 +21,7 @@ classes/
 
 .settings/
 .vscode/
-bin/
+/bin/
 .classpath
 .project
 

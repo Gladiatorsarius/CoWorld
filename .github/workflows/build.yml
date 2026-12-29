@@ -47,10 +47,10 @@ jobs:
         run: ./gradlew clientClasses
       - name: build
         # The game tests run in their own job; build runs them too, so exclude them here instead of
-        # running the same suite twice. A game test failure reds the gametest job only.
-        # The gametest scan keeps a closure in its task configuration, which the configuration cache cannot
-        # serialize yet, so this job opts out until that is rewritten.
-        run: ./gradlew build -x runGameTest --no-configuration-cache
+        # running the same suite twice. A game test failure reds the gametest job only. buildSrc:build
+        # rides in the same invocation: Gradle builds only the buildSrc jar the main build needs, so its
+        # own tests need that task, and a second invocation would pay for a second configuration.
+        run: ./gradlew build buildSrc:build -x runGameTest
       - name: capture build artifacts
         if: ${{ !startsWith(github.ref, 'refs/heads/release-stage/') }}
         uses: actions/upload-artifact@v7
@@ -90,9 +90,7 @@ jobs:
       - name: run server game tests through the selector
         # Every run goes through -PgameTestFilter, so the selector path and its count check are exercised
         # here instead of only on the machine of whoever uses it.
-        # The selector scan keeps a closure in the task configuration, which the configuration cache cannot
-        # serialize yet; this job runs the suite, not the cache, so it opts out explicitly.
-        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' --no-configuration-cache
+        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*'
       - name: capture game test server log
         if: failure()
         uses: actions/upload-artifact@v7
@@ -238,6 +236,19 @@ jobs:
         run: |
           set -o pipefail
           xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace --no-configuration-cache 2>&1 | tee client-gametest.log
+      - name: stop the dedicated server after the accepting run
+        run: |
+          if [ -f server.pid ]; then kill "$(cat server.pid)" 2>/dev/null || true; fi
+          pkill -f '[n]et.minecraft.server.MinecraftServer' || true
+          for i in $(seq 1 120); do
+            if ! pgrep -f '[n]et.minecraft.server.MinecraftServer' > /dev/null; then
+              echo 'the dedicated server stopped'
+              exit 0
+            fi
+            sleep 1
+          done
+          echo 'the dedicated server did not stop, so the next run cannot bind its port'
+          exit 1
       - name: show what the sync stage said
         # The sync stage's own lines are the only record of why a client never published its revision, and they are in
         # the server's log, which needs an artifact to read. Notices are public on the commit, so a run names the
@@ -311,6 +322,44 @@ jobs:
           tail -9 server.log 2>/dev/null \
             | sed -e 's/%/%25/g' -e 's/\r//g' \
             | while IFS= read -r line; do echo "::notice::${line}"; done
+      - name: prepare a dedicated server that turns offloading off
+        run: |
+          mkdir -p run/config
+          # offload_enabled=false makes the server decline every Hello, and require_coworld is on in the same
+          # file, so the rejection rule is live too. A CoWorld client still sends its Hello, so it gets the
+          # Decline and plays normally, which is exactly what the second client run asserts.
+          printf 'offload_enabled=false\nrequire_coworld=true\n' > run/config/coworld-server.properties
+      - name: start the declining dedicated server with CoWorld
+        run: |
+          timeout --kill-after=5s 900 ./gradlew runServer > server-declining.log 2>&1 &
+          echo $! > server.pid
+          for i in $(seq 1 240); do
+            if grep -Fq '(CoWorldServer) Server loading' server-declining.log && grep -Fq 'Done (' server-declining.log; then
+              echo 'the declining dedicated server is up with CoWorld loaded'
+              exit 0
+            fi
+            if ! kill -0 "$(cat server.pid)" 2>/dev/null; then
+              echo 'the declining dedicated server exited before startup completed'
+              cat server-declining.log
+              exit 1
+            fi
+            sleep 1
+          done
+          echo 'timed out waiting for the declining dedicated server'
+          cat server-declining.log
+          exit 1
+      - name: run the client game test against the declining server
+        env:
+          COWORLD_GAMETEST_EXPECT: decline
+          COWORLD_GAMETEST_DECLINE_REASON: offloading disabled
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+      - name: check the client recorded the decline
+        run: |
+          if ! grep -rFq 'declined reason=offloading disabled' build/run/clientGameTest/logs/; then
+            echo 'the second client run recorded no decline, so it proved nothing'
+            tail -200 build/run/clientGameTest/logs/latest.log 2>/dev/null || true
+            exit 1
+          fi
       - name: stop the dedicated server
         if: always()
         run: |

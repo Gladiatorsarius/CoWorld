@@ -151,6 +151,8 @@ class BorderBandCaptureDriverTest {
 
     @Test
     void retiringAChunkClearsTheRecordsOfItsBoundaries() {
+        // retire() is public surface the server keeps, so its live behaviour keeps its test: a retired boundary must
+        // not leave throw records behind for a chunk nobody tracks.
         var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
         driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
         driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
