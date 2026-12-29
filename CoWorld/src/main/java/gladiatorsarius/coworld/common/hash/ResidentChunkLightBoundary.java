@@ -18,6 +18,7 @@ import net.minecraft.world.level.lighting.LightEngine;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /** Restores only the resident light-correct flag when the complete native light is already published. */
@@ -112,6 +113,36 @@ public final class ResidentChunkLightBoundary {
 		}
 		requireCurrentPublication(views);
 		writer.end();
+	}
+
+	/**
+	 * Drops the engine's queued rows for the sections an install is about to write, so nothing the destination queued
+	 * earlier can be published over the snapshot's rows.
+	 *
+	 * <p>A block written before the install dirties the sections it touches and queues them for the engine's worker.
+	 * That work is not the install's: when it lands after the install has queued the snapshot's rows, the engine
+	 * publishes the destination's own computation of those sections instead, and the verification then refuses a
+	 * correct install with {@link Publication#BYTES_DIFFER}. The rows are dropped under the storage's own monitor,
+	 * which is the lock vanilla takes for these maps, and only for the sections the snapshot carries, so work for the
+	 * rest of the chunk is left alone. The caller queues the snapshot's rows straight after this call, so for those
+	 * sections the engine has nothing of its own left to publish.
+	 *
+	 * @return how many queued rows were dropped
+	 */
+	public static int discardQueued(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers) {
+		Objects.requireNonNull(engine, "engine");
+		Objects.requireNonNull(pos, "pos");
+		Objects.requireNonNull(layers, "layers");
+		int dropped = 0;
+		for (var view : publication(engine)) {
+			synchronized (view.storage()) {
+				for (var layer : layers) {
+					if (layer.light() != view.light()) continue;
+					if (view.queued().remove(SectionPos.of(pos, layer.sectionY()).asLong()) != null) dropped++;
+				}
+			}
+		}
+		return dropped;
 	}
 
 	/** What the engine's published light says about one snapshot's rows at one paused tail. */

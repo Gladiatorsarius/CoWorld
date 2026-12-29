@@ -370,6 +370,15 @@ public final class ResidentChunkGeneralInstall {
 		var layers = ChunkLightRestore.stage(root.getCompound("extra").orElseThrow()
 			.getList("light").orElseThrow(), engine);
 		if (layers.isEmpty()) throw new IllegalArgumentException("snapshot carries no light layers");
+		// The destination's own queued work for these sections is dropped first. A recompute of them that landed after
+		// the snapshot's rows would publish the destination's light over the snapshot's, which is the BYTES_DIFFER
+		// refusal a busy engine produces; the install owns the sections it writes, so its rows are the only ones the
+		// engine can publish for them.
+		int dropped = ResidentChunkLightBoundary.discardQueued(engine, position, layers);
+		if (dropped > 0) {
+			CoWorldLog.debug("[install] destination light work dropped chunk={} rows={}",
+				position.x() + "," + position.z(), dropped);
+		}
 		for (var layer : layers) {
 			if (layer.data() == null) throw new IllegalArgumentException("snapshot light layer has no data");
 			engine.queueSectionData(layer.light(), SectionPos.of(position, layer.sectionY()), layer.data());
