@@ -117,7 +117,7 @@ public final class SnapshotGeneralInstallGameTest {
 					// This is the verdict tail, which owns the light: the snapshot's own rows, which the engine has
 					// published, and the light-correct flag the verdict set. The rest of the chunk is not compared here,
 					// because a tail after the install it is the level's, not the install's.
-					var recaptured = captureOrNull(level, chunk, entitiesOf(level, chunk));
+					var recaptured = captureOrNull(level, level.getChunk(chunk.x(), chunk.z()), entitiesOf(level, chunk));
 					if (recaptured == null) return;
 					atVerdict.set(ResidentChunkGeneralInstall.differingVerdictFields(recaptured, snapshotBytes.get(),
 						LIMITS));
@@ -145,7 +145,8 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(fields != null, "the verdict never carried a comparison");
 			helper.assertTrue(fields.isEmpty(),
 				"the light at the verdict tail is not the snapshot's: " + fields);
-			var recaptured = captureOrNull(helper.getLevel(), held.position(), List.of());
+			var recaptured = captureOrNull(helper.getLevel(),
+				helper.getLevel().getChunk(held.position().x(), held.position().z()), List.of());
 			helper.assertTrue(recaptured != null, "the engine was still publishing light after the install");
 			helper.assertTrue(recaptured.length > 0, "the chunk is still capturable after the install");
 		});
