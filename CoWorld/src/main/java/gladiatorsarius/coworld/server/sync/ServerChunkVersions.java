@@ -37,7 +37,20 @@ public final class ServerChunkVersions {
 		}
 	}
 
-	private final Map<ChunkHashComparer.ChunkKey, Boundary> boundaries = new HashMap<>();
+	private final Map<ChunkHashComparer.ChunkKey, Stamps> boundaries = new HashMap<>();
+
+	/**
+	 * One chunk's boundary, kept as two numbers that move in place.
+	 *
+	 * <p>A tracked chunk is looked at on every server tick, and a tick that changed nothing still moves the completed
+	 * tick. Recording that with a fresh immutable boundary allocated a record per tracked chunk per tick, so the quiet
+	 * case - which is almost every case - allocated for saying that nothing happened. The record {@link Boundary} is
+	 * built when a caller reads the boundary, which is once per snapshot rather than once per chunk per tick.
+	 */
+	private static final class Stamps {
+		private long completedTick;
+		private long version;
+	}
 
 	/**
 	 * Records the boundary a chunk enters at: the tick and version its state is being taken from.
@@ -46,13 +59,20 @@ public final class ServerChunkVersions {
 	 */
 	public boolean anchor(ChunkHashComparer.ChunkKey chunk, long completedTick, long version) {
 		Objects.requireNonNull(chunk, "chunk");
-		var incoming = new Boundary(completedTick, version);
-		var current = boundaries.get(chunk);
-		if (current != null && (incoming.completedTick() < current.completedTick()
-				|| incoming.version() < current.version())) {
+		if (completedTick < 0L || version < 0L) throw new IllegalArgumentException("negative chunk boundary");
+		Stamps stamps = boundaries.get(chunk);
+		if (stamps == null) {
+			Stamps anchored = new Stamps();
+			anchored.completedTick = completedTick;
+			anchored.version = version;
+			boundaries.put(chunk, anchored);
+			return true;
+		}
+		if (completedTick < stamps.completedTick || version < stamps.version) {
 			return false;
 		}
-		boundaries.put(chunk, incoming);
+		stamps.completedTick = completedTick;
+		stamps.version = version;
 		return true;
 	}
 
@@ -64,9 +84,10 @@ public final class ServerChunkVersions {
 	 */
 	public boolean advance(ChunkHashComparer.ChunkKey chunk, long completedTick) {
 		if (chunk == null) return false;
-		var current = boundaries.get(chunk);
-		if (current == null || completedTick <= current.completedTick()) return false;
-		boundaries.put(chunk, new Boundary(completedTick, current.version() + 1));
+		Stamps stamps = boundaries.get(chunk);
+		if (stamps == null || completedTick <= stamps.completedTick) return false;
+		stamps.completedTick = completedTick;
+		stamps.version++;
 		return true;
 	}
 
@@ -76,15 +97,16 @@ public final class ServerChunkVersions {
 	 */
 	public boolean unchanged(ChunkHashComparer.ChunkKey chunk, long completedTick) {
 		if (chunk == null) return false;
-		var current = boundaries.get(chunk);
-		if (current == null || completedTick <= current.completedTick()) return false;
-		boundaries.put(chunk, new Boundary(completedTick, current.version()));
+		Stamps stamps = boundaries.get(chunk);
+		if (stamps == null || completedTick <= stamps.completedTick) return false;
+		stamps.completedTick = completedTick;
 		return true;
 	}
 
 	/** The boundary this chunk is at, or empty when nothing was anchored for it. */
 	public Optional<Boundary> boundary(ChunkHashComparer.ChunkKey chunk) {
-		return Optional.ofNullable(chunk == null ? null : boundaries.get(chunk));
+		Stamps stamps = chunk == null ? null : boundaries.get(chunk);
+		return stamps == null ? Optional.empty() : Optional.of(new Boundary(stamps.completedTick, stamps.version));
 	}
 
 	/** Drops a chunk that is no longer being snapshot, so a later anchor starts clean. */
