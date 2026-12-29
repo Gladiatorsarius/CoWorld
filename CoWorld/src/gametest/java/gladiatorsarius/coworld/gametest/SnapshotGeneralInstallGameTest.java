@@ -159,6 +159,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var problem = new AtomicReference<String>();
 		var tick = new AtomicInteger();
 		var carried = new AtomicReference<UUID>();
+		var inSnapshot = new AtomicReference<net.minecraft.world.entity.Entity>();
 		// Both lookups, taken at the tail that produced the verdict: the entity manager's UUID lookup and the chunk
 		// query the install itself verifies with. Taken here because the level keeps ticking afterwards, and an entity
 		// that is present at the verdict can be gone from the world by a later check for reasons the install did not
@@ -191,24 +192,23 @@ public final class SnapshotGeneralInstallGameTest {
 				var chunk = ready.chunk().getPos();
 				if (snapshotBytes.get() == null) {
 					// The snapshot carries this armor stand: it exists before the capture and is gone by the install. It
-					// stands on the surface, like the refusal helper's stand, so it is not falling while the install runs.
-					var inSnapshot = stand(level, chunk, held.ground(6, 6) + 1, 6);
-					carried.set(inSnapshot.getUUID());
-					var staged = captureOrNull(level, ready.chunk(), List.of(inSnapshot));
-					if (staged == null) {
-						// Nothing was staged, so the stand this tick made goes with it and the next tick makes another.
-						inSnapshot.discard();
-						return;
-					}
+					// stands on the surface, like the refusal helper's stand, so it is not falling while the install
+					// runs. One stand for the whole prologue, not one per tail: a chunk at this level never ticks its
+					// entities, so a discarded stand can still be in the chunk when the install captures it, and how
+					// many are left over would be a matter of how many tails the prologue took.
+					var standing = inSnapshot.updateAndGet(existing -> existing != null && !existing.isRemoved()
+						? existing : stand(level, chunk, held.ground(6, 6) + 1, 6));
+					carried.set(standing.getUUID());
+					var staged = captureOrNull(level, ready.chunk(), List.of(standing));
+					if (staged == null) return;
 					var settle = held.settle(staged, LIMITS);
 					if (settle != HeldChunk.Settle.READY) {
-						// The stand goes with the attempt, and the next tail makes another.
-						inSnapshot.discard();
 						if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
 						return;
 					}
 					snapshotBytes.set(staged);
-					inSnapshot.discard();
+					standing.discard();
+					inSnapshot.set(null);
 					// The destination carries one the snapshot does not, so the install has to remove it.
 					stand(level, chunk, held.ground(10, 10) + 1, 10);
 					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, held.ground(4, 4) + 1,
