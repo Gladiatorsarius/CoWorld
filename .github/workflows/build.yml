@@ -180,7 +180,7 @@ jobs:
           cat server.log
           exit 1
       - name: run client game tests against it
-        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --no-configuration-cache
       - name: stop the dedicated server after the accepting run
         run: |
           if [ -f server.pid ]; then kill "$(cat server.pid)" 2>/dev/null || true; fi
@@ -224,7 +224,7 @@ jobs:
         env:
           COWORLD_GAMETEST_EXPECT: decline
           COWORLD_GAMETEST_DECLINE_REASON: offloading disabled
-        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --no-configuration-cache
       - name: check the client recorded the decline
         run: |
           if ! grep -rFq 'declined reason=offloading disabled' build/run/clientGameTest/logs/; then
