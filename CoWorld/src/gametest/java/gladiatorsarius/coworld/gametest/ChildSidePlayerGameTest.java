@@ -143,7 +143,7 @@ public final class ChildSidePlayerGameTest {
 	public void theLevelTicksTheChildsPlayer(GameTestHelper helper) {
 		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
-		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
+		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 92))).orElseThrow();
 		// Somewhere with air above it, so nothing but gravity decides where the player goes.
 		var start = helper.absolutePos(new net.minecraft.core.BlockPos(4, 3, 4));
 		child.setPos(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
@@ -164,7 +164,7 @@ public final class ChildSidePlayerGameTest {
 	public void forwardedInputMovesTheChildsPlayer(GameTestHelper helper) {
 		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
-		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
+		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 93))).orElseThrow();
 		var start = helper.absolutePos(new net.minecraft.core.BlockPos(4, 3, 4));
 		child.setPos(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
 		child.setDeltaMovement(0.0, 0.0, 0.0);
@@ -207,7 +207,15 @@ public final class ChildSidePlayerGameTest {
 	}
 
 	private static PlayerStatePackets.Transfer transfer(PlayerStateRead.State state) {
-		return new PlayerStatePackets.Transfer(new UUID(0, 90), new UUID(0, 91), 40L,
+		return transfer(state, new UUID(0, 90));
+	}
+
+	/**
+	 * The same transfer for a player with this id. A case that puts its player into the level needs its own id: two
+	 * cases adding a player with one id is "UUID of added entity already exists", not a statement about the code.
+	 */
+	private static PlayerStatePackets.Transfer transfer(PlayerStateRead.State state, UUID playerId) {
+		return new PlayerStatePackets.Transfer(playerId, new UUID(0, 91), 40L,
 			net.minecraft.resources.Identifier.withDefaultNamespace("overworld"), state.velocityX(), state.velocityY(),
 			state.velocityZ(), 1L, false, write(state.savedData()), write(state.cursorStack()));
 	}
