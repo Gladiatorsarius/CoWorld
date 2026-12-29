@@ -41,6 +41,8 @@ public final class HandoverPackets {
 	 * own eligibility cap is far smaller; this only stops an unbounded decode.
 	 */
 	public static final int MAX_UNIT_CHUNKS = 1024;
+	/** The bound one member's input bookkeeping may carry, in bytes. Empty means the source carried none. */
+	public static final int MAX_INPUT_SNAPSHOT_BYTES = 1 << 16;
 	/** Wire bound on an encoded dimension identifier. */
 	public static final int MAX_DIMENSION_BYTES = 256;
 
@@ -74,7 +76,8 @@ public final class HandoverPackets {
 	 * The source's actual stop: the last completed tick it had when it received the stop, the frontier
 	 * it stopped at, and the state ID that correlates the exact marker with the verified installed state.
 	 */
-	public record FinalState(Map<ChunkPos, Long> lastCompletedTicksAtStop, Boundary boundary, UUID stateId) {
+	public record FinalState(Map<ChunkPos, Long> lastCompletedTicksAtStop, Boundary boundary, UUID stateId,
+							  Map<ChunkPos, byte[]> inputs) {
 		public FinalState {
 			if (lastCompletedTicksAtStop == null || boundary == null || stateId == null) {
 				throw new IllegalArgumentException("incomplete final state");
@@ -86,6 +89,20 @@ public final class HandoverPackets {
 			for (Long tick : lastCompletedTicksAtStop.values()) {
 				if (tick < 0) throw new IllegalArgumentException("negative stop tick");
 			}
+			inputs = inputs == null ? Map.of() : Map.copyOf(inputs);
+			for (var member : inputs.entrySet()) {
+				if (!boundary.chunks().containsKey(member.getKey())) {
+					throw new IllegalArgumentException("input bookkeeping for a member this state does not name");
+				}
+				if (member.getValue() == null || member.getValue().length > MAX_INPUT_SNAPSHOT_BYTES) {
+					throw new IllegalArgumentException("input bookkeeping is not a bounded payload");
+				}
+			}
+		}
+
+		/** A state whose members carry no input bookkeeping, which is every source that has none to carry. */
+		public FinalState(Map<ChunkPos, Long> lastCompletedTicksAtStop, Boundary boundary, UUID stateId) {
+			this(lastCompletedTicksAtStop, boundary, stateId, Map.of());
 		}
 	}
 
@@ -491,6 +508,13 @@ public final class HandoverPackets {
 			buf.writeLong(state.lastCompletedTicksAtStop().get(chunk));
 		}
 		buf.writeUUID(state.stateId());
+		// The members' input bookkeeping, in the boundary's own order, each one length-prefixed and zero when the
+		// source carried none for that member.
+		for (ChunkPos chunk : ordered(state.boundary().chunks().keySet())) {
+			byte[] inputs = state.inputs().getOrDefault(chunk, new byte[0]);
+			buf.writeVarInt(inputs.length);
+			buf.writeBytes(inputs);
+		}
 	}
 
 	private static FinalState readFinalState(FriendlyByteBuf buf) throws CharacterCodingException {
@@ -499,7 +523,19 @@ public final class HandoverPackets {
 		for (ChunkPos chunk : ordered(boundary.chunks().keySet())) {
 			lastCompletedTicksAtStop.put(chunk, buf.readLong());
 		}
-		return new FinalState(lastCompletedTicksAtStop, boundary, buf.readUUID());
+		UUID stateId = buf.readUUID();
+		Map<ChunkPos, byte[]> inputs = new LinkedHashMap<>();
+		for (ChunkPos chunk : ordered(boundary.chunks().keySet())) {
+			int length = buf.readVarInt();
+			if (length < 0 || length > MAX_INPUT_SNAPSHOT_BYTES) {
+				throw new IllegalArgumentException("invalid input bookkeeping size");
+			}
+			if (length == 0) continue;
+			byte[] bytes = new byte[length];
+			buf.readBytes(bytes);
+			inputs.put(chunk, bytes);
+		}
+		return new FinalState(lastCompletedTicksAtStop, boundary, stateId, inputs);
 	}
 
 	private static void writeCount(FriendlyByteBuf buf, int count, String part) {

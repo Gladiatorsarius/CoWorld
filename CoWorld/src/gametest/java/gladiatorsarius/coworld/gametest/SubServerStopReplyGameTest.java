@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkVersions;
+import gladiatorsarius.coworld.server.subserver.SubServerInputChannel;
 import gladiatorsarius.coworld.server.subserver.SubServerStopReply;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -31,15 +32,18 @@ public final class SubServerStopReplyGameTest {
 		var east = new ChunkPos(west.x() + 1, west.z());
 		var unit = new TransferUnit(dimension, Set.of(west, east));
 		var versions = new SubServerChunkVersions();
+		var noLanes = new SubServerInputChannel((chunk, session, generation) -> java.util.Optional.empty());
 
 		helper.assertTrue(versions.anchor(west, 40L, 3L), "the child anchored one member");
-		helper.assertTrue(SubServerStopReply.stateFor(unit, versions, STATE_ID).isEmpty(),
+		helper.assertTrue(SubServerStopReply.stateFor(unit, versions, noLanes, STATE_ID).isEmpty(),
 			"a member nothing was anchored for is refused rather than given a tick the child never reached");
 
 		helper.assertTrue(versions.anchor(east, 41L, 7L), "the child anchored the other member");
-		var state = SubServerStopReply.stateFor(unit, versions, STATE_ID).orElse(null);
+		var state = SubServerStopReply.stateFor(unit, versions, noLanes, STATE_ID).orElse(null);
 		helper.assertTrue(state != null, "a fully anchored unit reports its final state");
 		helper.assertTrue(state.stateId().equals(STATE_ID), "the state id travels with the marker");
+		helper.assertTrue(state.inputs().isEmpty(),
+			"a member this child holds no lane for carries no bookkeeping");
 		helper.assertTrue(state.lastCompletedTicksAtStop().get(west) == 40L
 			&& state.lastCompletedTicksAtStop().get(east) == 41L,
 			"each member's stop tick is the completed tick it anchored, got " + state.lastCompletedTicksAtStop());

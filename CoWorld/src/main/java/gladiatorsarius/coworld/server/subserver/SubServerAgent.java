@@ -355,7 +355,7 @@ public final class SubServerAgent {
 				// The real server installs the final state from the state that stopped, and this child is the only
 				// place that knows the boundaries it reached: report them, or say that a member has none rather than
 				// naming a tick nothing produced.
-				var stopped = SubServerStopReply.stateFor(stop.unit(), versions, UUID.randomUUID());
+				var stopped = SubServerStopReply.stateFor(stop.unit(), versions, inputs, UUID.randomUUID());
 				if (stopped.isEmpty()) {
 					CoWorldLog.warn("[subserver] stop has no boundary to report attempt={} unit={}",
 						stop.attemptId(), stop.unit());

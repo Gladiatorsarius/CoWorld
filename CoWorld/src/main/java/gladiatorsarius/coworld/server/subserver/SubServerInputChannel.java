@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.subserver;
 
+import gladiatorsarius.coworld.common.inputsync.InputReplayWindow;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.common.protocol.InputRelay;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
@@ -146,6 +147,16 @@ public final class SubServerInputChannel {
 	}
 
 	/** How many chunks this channel holds a lane for. */
+	/**
+	 * The window this child's lane for one chunk holds, which is the bookkeeping a stop hands over. Empty when this
+	 * child has no lane for the chunk: a member it never received an action for carries none.
+	 */
+	public synchronized Optional<InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate>> snapshot(
+			ChunkHashComparer.ChunkKey chunk) {
+		var lane = open.get(Objects.requireNonNull(chunk, "chunk"));
+		return lane == null ? Optional.empty() : Optional.of(lane.snapshot());
+	}
+
 	public synchronized int laneCount() {
 		return open.size();
 	}
