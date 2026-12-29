@@ -116,10 +116,13 @@ class SubServerStopReplyTest {
 		assertTrue(ledger.requestStop(offer, true, 0), "the source is asked to stop");
 
 		var state = sent(SubServerStopReply.stateFor(UNIT, stoppedAt(1L), frontier(2L, 5L), noWindows(), STATE_ID));
+		// The ledger gets exactly the boundary the reply built, not a fixture that happens to look like it: a fixture
+		// is how this test passed while the reply's own version was never the one the ledger checked.
+		var fromReply = new java.util.HashMap<ChunkPos, OwnershipLedger.Frontier>();
+		state.boundary().chunks().forEach((chunk, frontier) ->
+			fromReply.put(chunk, new OwnershipLedger.Frontier(frontier.completedTick(), frontier.version())));
 		var accepted = new OwnershipLedger.FinalState(state.lastCompletedTicksAtStop(),
-			new OwnershipLedger.Boundary(Map.of(
-				WEST, new OwnershipLedger.Frontier(2L, 2L), EAST, new OwnershipLedger.Frontier(2L, 2L))),
-			state.stateId());
+			new OwnershipLedger.Boundary(fromReply), state.stateId());
 
 		assertTrue(ledger.sourceStopped(offer, from, accepted, 1),
 			"a state whose frontier is one tick past its stop tick is what the ledger accepts");

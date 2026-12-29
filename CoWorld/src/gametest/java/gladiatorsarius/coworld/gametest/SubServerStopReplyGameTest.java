@@ -24,9 +24,10 @@ import java.util.UUID;
 /**
  * In-game check that a stopped child's reply carries the actions its own lane is still holding.
  *
- * <p>What only a live server can show: a real lane, built over a real chunk with a real world edit, accepting a real
- * delivery frame and holding it unapplied, and then the stop reply carrying that window out as bytes that decode back
- * to the same action. The unit tests cover the shape of the state; this covers the lane the state is built from.
+ * <p>What only a live server can show: a real lane, built over a real chunk, accepting a real delivery frame and holding
+ * it unapplied, and then the stop reply carrying that window out as bytes that decode back to the same action. The lane's
+ * world edit is a no-op here on purpose: this proves what travels, not what the write does, which LevelBlockEditGameTest
+ * covers against a live chunk. The unit tests cover the shape of the state; this covers the lane the state is built from.
  */
 public final class SubServerStopReplyGameTest {
 	private static final UUID STATE_ID = new UUID(0L, 0x5EEDL);
