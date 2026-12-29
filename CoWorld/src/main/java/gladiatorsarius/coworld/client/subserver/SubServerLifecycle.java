@@ -9,6 +9,7 @@ import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicReference;
 
 import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
+import gladiatorsarius.coworld.common.protocol.GroupRelay;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.protocol.SubServerLink.LinkException;
 
@@ -51,6 +52,8 @@ public final class SubServerLifecycle implements AutoCloseable {
 	private final AtomicReference<Stage> stage = new AtomicReference<>(Stage.NEGOTIATION);
 	private volatile SubServerTransport link;
 	private volatile Consumer<byte[]> frameHandler;
+	private volatile Consumer<byte[]> groupHandler = frame -> {
+	};
 	private volatile Consumer<byte[]> cycleHandler = frame -> {
 	};
 	private volatile IntConsumer failureHandler = reason -> {
@@ -193,6 +196,11 @@ public final class SubServerLifecycle implements AutoCloseable {
 		this.failureHandler = Objects.requireNonNull(handler, "failure handler");
 	}
 
+	/** Receives a group's install answer on the reader thread, so the client can relay it to the real server. */
+	public void onGroupInstalled(Consumer<byte[]> handler) {
+		this.groupHandler = Objects.requireNonNull(handler, "group handler");
+	}
+
 	/** Receives a completed-cycle frame on the reader thread, so the client can relay it to the real server. */
 	public void onCycle(Consumer<byte[]> handler) {
 		this.cycleHandler = Objects.requireNonNull(handler, "cycle handler");
@@ -223,6 +231,10 @@ public final class SubServerLifecycle implements AutoCloseable {
 				}
 				if (CycleRelay.isCycleFrame(frame)) {
 					cycleHandler.accept(frame);
+					continue;
+				}
+				if (GroupRelay.isInstalledFrame(frame)) {
+					groupHandler.accept(frame);
 					continue;
 				}
 				var handler = frameHandler;

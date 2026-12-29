@@ -68,8 +68,15 @@ public final class SubServerTransport implements AutoCloseable {
 		return new SubServerTransport(socket, in, out);
 	}
 
+	/**
+	 * Write one frame to the child. Three threads write this link - the launch on the main thread, the client tick's
+	 * relay on the netty thread, and the hand-over relay - and a frame is several writes, so an unsynchronized send
+	 * lets a group frame larger than one write interleave with another and arrive as garbage the child drops.
+	 */
 	public void send(byte[] frame) throws IOException {
-		SubServerLink.writeFrame(out, frame);
+		synchronized (out) {
+			SubServerLink.writeFrame(out, frame);
+		}
 	}
 
 	/** One frame, or null once the child closed the link. */
