@@ -151,15 +151,15 @@ There is no supported exclusive scoped pause for this path. In 26.3, `ChunkTaskD
 
 Vanilla scheduled dispatch runs against the level's game time. Making the target ineligible for dispatch would still allow new rows to be scheduled and would leave due rows behind as shared game time advanced. It would not stop block events, neighbor updates, entity work, block-entity ticks or per-chunk random, weather and spawning paths, each of which has its own entry point. Until the runtime closes these paths and proves the exact logical continuation, treat native singleton pause eligibility as unsupported: no live hold, no final-stop acknowledgement and no tick grant. Do not drop work to force a quiet tail or use a whole-level freeze to claim a scoped pause.
 
-Manual runtime checks for `inspect` (all are point-in-time observations, not hold tests):
+Manual runtime checks for `inspect` (all are point-in-time observations, not hold tests). Two rows are asserted by a game test, `NativeSchedulerEligibilityGameTest`: an inspection from another thread, and an eligible resident chunk inspected on the server thread. They stay in the table because they are the same observation, and they are no longer manual:
 
 | Fixture condition at inspection | Expected result |
 |---|---|
-| Exact resident chunk on its server thread, normal non-debug level, block-ticking holder and loaded entities | `ELIGIBLE_FOR_SCHEDULED_DISPATCH`, whether or not a row is pending. |
+| Exact resident chunk on its server thread, normal non-debug level, block-ticking holder and loaded entities | `ELIGIBLE_FOR_SCHEDULED_DISPATCH`, whether or not a row is pending. Asserted by a game test. |
 | Detached, replaced, or wrong-level chunk object on the server thread | `NOT_RESIDENT`, without loading a chunk. |
 | Exact resident chunk on its server thread, but outside native block-ticking range or with entities not yet loaded | `CHUNK_NOT_TICKING_WITH_ENTITIES_LOADED`. |
 | Exact resident chunk on its server thread, debug world or frozen with no step running | `LEVEL_NOT_RUNNING_SCHEDULED_TICKS`. |
-| Inspection from another thread | `WRONG_THREAD`, before looking up the resident chunk. |
+| Inspection from another thread | `WRONG_THREAD`, before looking up the resident chunk. Asserted by a game test. |
 
 ## `random` compound
 
@@ -305,7 +305,9 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 
 **Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. A game test asserts this; capture itself does not.
 
-If testing proves the invariant can fail, enable accessor category 8 and capture `stack`, `addedThisLayer` and `count` in order, including each inner update type's fields. The exact per-type member encoding is **Unresolved** until that test exists. Until then, a non-empty updater at capture fails closed; it is never silently dropped.
+If testing proves the invariant can fail, enable accessor category 8 for capture and capture `stack`, `addedThisLayer` and `count` in order, including each inner update type's fields. The exact per-type member encoding is **Unresolved** until that test exists. Until then, a non-empty updater at capture fails closed; it is never silently dropped.
+
+Category 8 has exactly one use today, and it is not capture: the invariant test reads the three fields itself, to say what the queue held when it was not empty. That read is a diagnostic inside a game test, it never runs on a capture path, and it encodes nothing. Enabling site 8 for capture still means defining the per-type member encoding first.
 
 ## Entities and AI
 
@@ -474,7 +476,7 @@ Any of these declines offloading for the affected world or chunk and makes the a
 | `keepPacked` or coordinate keys survive into canonical `block_entities.data` | Decline. |
 | Coordinate validation fails under the validating variant | Decline. |
 | Non-empty `blockEventsToReschedule` at capture | Decline. |
-| Non-empty `CollectingNeighborUpdater` at capture (until site 8 exists) | Decline. |
+| Non-empty `CollectingNeighborUpdater` at capture (site 8 is a diagnostic read, not an encoding) | Decline. |
 | Non-`FULL` `chunk_status` at capture | Decline. |
 | Non-empty `UpgradeData` or non-null `BlendingData` | Decline. |
 | Non-empty `redstone` compound in V1 | Decline. |
@@ -547,7 +549,7 @@ Every message is listed in [loggingmessages](loggingmessages.md).
 
 ## Unresolved and open questions
 
-1. **Neighbor-update encoding (test-gated).** Keep site 8 off unless the empty-at-boundary invariant fails. If it fails, define the per-type member encoding before enabling.
+1. **Neighbor-update encoding (test-gated).** Keep site 8 off for capture unless the empty-at-boundary invariant fails. Its one use today is the invariant test's own diagnostic read, which encodes nothing. If the invariant fails, define the per-type member encoding before enabling it for capture.
 2. **Cross-chunk block-event ordering.** The field preserves within-unit order only. Confirm that [sync](sync.md) ordering is sufficient, or pin order-sensitive units.
 3. **Entity overlay completeness.** The overlay table is a starting point; the per-class save/load round-trip test is the authority. A class that fails the round trip is pinned until its overlay is declared.
 4. **`rejoin.md` wording change.** Replacing the "not yet specified" paragraph with a pointer to this document is a doc edit that should land with approval, not before.

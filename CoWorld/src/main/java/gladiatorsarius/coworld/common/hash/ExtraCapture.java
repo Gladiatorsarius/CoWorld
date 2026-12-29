@@ -90,12 +90,17 @@ public final class ExtraCapture {
 		if (restored != current) subTickCount.set(level, restored);
 	}
 
-	static long currentSubTickCount(Level level) {
+	/** The level's shared sub-tick counter, as the capture reads it. */
+	public static long currentSubTickCount(Level level) {
 		ensureVerified();
 		return (long) subTickCount.get(level);
 	}
 
-	static void setSubTickCount(Level level, long value) {
+	/**
+	 * Sets the level's shared sub-tick counter. Restore only raises it, so a caller that raises it and has to leave the
+	 * level as it found it, a game test above all, needs the direct setter.
+	 */
+	public static void setSubTickCount(Level level, long value) {
 		ensureVerified();
 		subTickCount.set(level, value);
 	}

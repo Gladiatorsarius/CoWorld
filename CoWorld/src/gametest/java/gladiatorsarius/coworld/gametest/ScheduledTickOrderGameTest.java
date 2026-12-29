@@ -1,13 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.common.hash.CanonicalReader;
-import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
-import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.hash.ScheduledTickCapture;
-import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
-import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
-import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import gladiatorsarius.coworld.gametest.support.GameTestCapture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -17,26 +11,21 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.ticks.TickPriority;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Scheduled ticks captured from the runtime queue and restored from that capture, with their execution order.
  *
  * <p>adapter.md reads the runtime {@code LevelChunkTicks} rather than saved NBT because the saved form drops
  * {@code subTickOrder} and reassigns it from list position. Only a live level has a runtime queue, and the capture
- * refuses while the level is handling a tick, so every case runs inside the end-of-tick event.
+ * refuses while the level is handling a tick, so every case runs at the end-of-tick tail.
  */
 public final class ScheduledTickOrderGameTest {
-	private static final CanonicalReader.Limits LIMITS =
-		new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 	private static final int DELAY = 20;
 
 	/** One captured scheduled tick: position, due tick, priority and the runtime sub-tick order. */
@@ -45,60 +34,29 @@ public final class ScheduledTickOrderGameTest {
 	@GameTest
 	public void scheduledTicksCaptureTheirExecutionOrder(GameTestHelper helper) {
 		var fixtures = fixtures(helper);
-		var result = new AtomicReference<String>("not run");
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (!"not run".equals(result.get())) return;
-			try {
-				var level = helper.getLevel();
-				var rows = rowsAt(capturedRows(level, fixtures.position()), fixtures.positions());
-				result.set(orderProblem(rows, fixtures.ordered()));
-			} catch (RuntimeException failed) {
-				result.set("failed: " + failed);
-			}
-		});
-
-		helper.runAfterDelay(4, () -> {
-			helper.assertTrue("ok".equals(result.get()), "scheduled tick capture: " + result.get());
-			helper.succeed();
-		});
+		GameTestCapture.onceAtServerTail(helper, "scheduled tick capture", level ->
+			orderProblem(rowsAt(capturedRows(level, fixtures.position()), fixtures.positions()), fixtures.ordered()));
 	}
 
 	@GameTest
 	public void restoredScheduledTicksKeepTheirOrderKeys(GameTestHelper helper) {
 		var fixtures = fixtures(helper);
-		var result = new AtomicReference<String>("not run");
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (!"not run".equals(result.get())) return;
-			try {
-				var level = helper.getLevel();
-				var position = fixtures.position();
-				ListTag captured = capturedRows(level, position);
-				List<Row> expected = rowsAt(captured, fixtures.positions());
-				if (expected.size() != fixtures.ordered().size()) {
-					result.set("the capture carries " + expected.size() + " of the " + fixtures.ordered().size()
-						+ " scheduled ticks");
-					return;
-				}
-				var restored = ScheduledTickCapture.restoreBlockTicks(position, captured);
-				var actual = new ArrayList<Row>();
-				for (var tick : restored.getAll().toList()) {
-					if (!fixtures.positions().contains(tick.pos())) continue;
-					actual.add(new Row(tick.pos(), tick.triggerTick(), tick.priority().getValue(),
-						tick.subTickOrder()));
-				}
-				if (!new HashSet<>(actual).equals(new HashSet<>(expected))) {
-					result.set("the restored queue carries " + actual + " instead of " + expected);
-					return;
-				}
-				result.set("ok");
-			} catch (RuntimeException failed) {
-				result.set("failed: " + failed);
+		GameTestCapture.onceAtServerTail(helper, "scheduled tick restore", level -> {
+			var position = fixtures.position();
+			ListTag captured = capturedRows(level, position);
+			List<Row> expected = rowsAt(captured, fixtures.positions());
+			if (expected.size() != fixtures.ordered().size()) {
+				return "the capture carries " + expected.size() + " of the " + fixtures.ordered().size()
+					+ " scheduled ticks";
 			}
-		});
-
-		helper.runAfterDelay(4, () -> {
-			helper.assertTrue("ok".equals(result.get()), "scheduled tick restore: " + result.get());
-			helper.succeed();
+			var restored = ScheduledTickCapture.restoreBlockTicks(position, captured);
+			var actual = new ArrayList<Row>();
+			for (var tick : restored.getAll().toList()) {
+				if (!fixtures.positions().contains(tick.pos())) continue;
+				actual.add(new Row(tick.pos(), tick.triggerTick(), tick.priority().getValue(), tick.subTickOrder()));
+			}
+			return new HashSet<>(actual).equals(new HashSet<>(expected)) ? "ok"
+				: "the restored queue carries " + actual + " instead of " + expected;
 		});
 	}
 
@@ -114,8 +72,10 @@ public final class ScheduledTickOrderGameTest {
 	}
 
 	/**
-	 * Three ticks at one due tick with three priorities. The drain comparator sorts by due tick, then priority, then
-	 * sub-tick order, so the captured order is fixed by the fixture rather than by the order the test scheduled them.
+	 * Three ticks at one due tick with three priorities, scheduled low first so insertion order and drain order
+	 * disagree. The drain comparator sorts by due tick, then priority, then sub-tick order, so the captured rows come
+	 * out high, normal, low while the sub-tick orders run the other way: a capture that renumbered the order by list
+	 * position, or a restore that dropped it, cannot produce that.
 	 */
 	private static Fixtures fixtures(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
@@ -126,15 +86,14 @@ public final class ScheduledTickOrderGameTest {
 		level.setBlockAndUpdate(high, Blocks.STONE.defaultBlockState());
 		level.setBlockAndUpdate(normal, Blocks.STONE.defaultBlockState());
 		level.setBlockAndUpdate(low, Blocks.STONE.defaultBlockState());
-		level.scheduleTick(high, Blocks.STONE, DELAY, TickPriority.HIGH);
-		level.scheduleTick(normal, Blocks.STONE, DELAY, TickPriority.NORMAL);
 		level.scheduleTick(low, Blocks.STONE, DELAY, TickPriority.LOW);
+		level.scheduleTick(normal, Blocks.STONE, DELAY, TickPriority.NORMAL);
+		level.scheduleTick(high, Blocks.STONE, DELAY, TickPriority.HIGH);
 		return new Fixtures(new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4), high, normal, low);
 	}
 
 	private static ListTag capturedRows(ServerLevel level, ChunkPos position) {
-		byte[] bytes = capture(level, position);
-		CompoundTag root = SnapshotAdapter.decodeRoot(bytes, LIMITS, level.dimension().identifier(), position);
+		CompoundTag root = GameTestCapture.rootAt(level, position);
 		return root.getList("block_ticks").orElseThrow();
 	}
 
@@ -162,14 +121,13 @@ public final class ScheduledTickOrderGameTest {
 			}
 			if (rows.get(index).order() < 0) return "row " + index + " carries no sub-tick order";
 		}
+		// The fixture scheduled low first, so the runtime orders run against the drained order: high holds the largest
+		// sub-tick order and low the smallest. A priority-only sort, or an order reassigned from list position, gives
+		// the opposite and fails here.
+		if (rows.get(0).order() <= rows.get(2).order()) {
+			return "the drained order carries sub-tick orders " + rows.get(0).order() + " then " + rows.get(2).order()
+				+ ", which is insertion order rather than the runtime one";
+		}
 		return "ok";
-	}
-
-	private static byte[] capture(ServerLevel level, ChunkPos position) {
-		var partitions = new RngCapture.Partitions();
-		partitions.install(position, new ServerChunkSeeds(new LegacyRandomSource(0x5EEDL))
-			.seedFor(new ChunkHashComparer.ChunkKey(level.dimension().identifier(), position)));
-		LevelChunk chunk = level.getChunk(position.x(), position.z());
-		return ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(), partitions);
 	}
 }

@@ -1,14 +1,8 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkHeightmapRestore;
 import gladiatorsarius.coworld.common.hash.ChunkLightRestore;
-import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
-import gladiatorsarius.coworld.common.hash.RngCapture;
-import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
-import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
-import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import gladiatorsarius.coworld.gametest.support.GameTestCapture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -22,11 +16,10 @@ import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The {@code extra} metadata a live chunk carries: status, inhabited time, light flag, biomes, light and heightmaps.
@@ -37,58 +30,63 @@ import java.util.concurrent.atomic.AtomicReference;
  * tick.
  */
 public final class ExtraMetadataGameTest {
-	private static final CanonicalReader.Limits LIMITS =
-		new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
-
 	@GameTest
 	public void extraCarriesTheLiveChunkMetadata(GameTestHelper helper) {
 		var target = helper.absolutePos(new BlockPos(0, 1, 0));
-		var result = new AtomicReference<String>("not run");
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (!"not run".equals(result.get())) return;
-			try {
-				result.set(problem(extraOf(helper.getLevel(),
-					new ChunkPos(target.getX() >> 4, target.getZ() >> 4))));
-			} catch (RuntimeException failed) {
-				result.set("failed: " + failed);
-			}
-		});
-
-		helper.runAfterDelay(4, () -> {
-			helper.assertTrue("ok".equals(result.get()), "extra metadata: " + result.get());
-			helper.succeed();
-		});
+		GameTestCapture.onceAtServerTail(helper, "extra metadata", level ->
+			problem(extraOf(level, GameTestCapture.chunkOf(target))));
 	}
 
 	@GameTest
 	public void stagedMetadataComesFromTheCapturedRoot(GameTestHelper helper) {
 		var target = helper.absolutePos(new BlockPos(0, 1, 0));
-		var result = new AtomicReference<String>("not run");
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (!"not run".equals(result.get())) return;
-			try {
-				var level = helper.getLevel();
-				var extra = extraOf(level, new ChunkPos(target.getX() >> 4, target.getZ() >> 4));
-				ListTag heightmaps = extra.getList("heightmaps").orElseThrow();
-				List<ChunkHeightmapRestore.Layer> stagedMaps = ChunkHeightmapRestore.stage(heightmaps, level);
-				if (stagedMaps.size() != heightmaps.size()) {
-					result.set("the heightmap stage kept " + stagedMaps.size() + " of " + heightmaps.size()
-						+ " maps");
-					return;
-				}
-				ListTag light = extra.getList("light").orElseThrow();
-				List<ChunkLightRestore.Layer> stagedLight = ChunkLightRestore.stage(light, level.getLightEngine());
-				result.set(stagedLight.size() == light.size() ? "ok" : "the light stage kept " + stagedLight.size()
-					+ " of " + light.size() + " layers");
-			} catch (RuntimeException failed) {
-				result.set("failed: " + failed);
+		GameTestCapture.onceAtServerTail(helper, "extra staging", level -> {
+			var extra = extraOf(level, GameTestCapture.chunkOf(target));
+			ListTag heightmaps = extra.getList("heightmaps").orElseThrow();
+			List<ChunkHeightmapRestore.Layer> stagedMaps = ChunkHeightmapRestore.stage(heightmaps, level);
+			if (stagedMaps.size() != heightmaps.size()) {
+				return "the heightmap stage kept " + stagedMaps.size() + " of " + heightmaps.size() + " maps";
 			}
+			var capturedCells = new ArrayList<long[]>();
+			for (Tag tag : heightmaps) {
+				capturedCells.add(((LongArrayTag) ((CompoundTag) tag).get("data")).getAsLongArray());
+			}
+			for (ChunkHeightmapRestore.Layer layer : stagedMaps) {
+				if (!holds(capturedCells, layer.cells().getRaw())) {
+					return "the staged " + layer.type() + " heightmap carries cells the root does not";
+				}
+			}
+			ListTag light = extra.getList("light").orElseThrow();
+			List<ChunkLightRestore.Layer> stagedLight = ChunkLightRestore.stage(light, level.getLightEngine());
+			if (stagedLight.size() != light.size()) {
+				return "the light stage kept " + stagedLight.size() + " of " + light.size() + " layers";
+			}
+			var capturedLayers = new ArrayList<byte[]>();
+			for (Tag tag : light) {
+				capturedLayers.add(((ByteArrayTag) ((CompoundTag) tag).get("data")).getAsByteArray());
+			}
+			for (ChunkLightRestore.Layer layer : stagedLight) {
+				if (!holdsBytes(capturedLayers, layer.data().getData())) {
+					return "the staged " + layer.light() + " layer at " + layer.sectionY()
+						+ " carries bytes the root does not";
+				}
+			}
+			return "ok";
 		});
+	}
 
-		helper.runAfterDelay(4, () -> {
-			helper.assertTrue("ok".equals(result.get()), "extra staging: " + result.get());
-			helper.succeed();
-		});
+	private static boolean holds(List<long[]> captured, long[] staged) {
+		for (long[] row : captured) {
+			if (Arrays.equals(row, staged)) return true;
+		}
+		return false;
+	}
+
+	private static boolean holdsBytes(List<byte[]> captured, byte[] staged) {
+		for (byte[] row : captured) {
+			if (Arrays.equals(row, staged)) return true;
+		}
+		return false;
 	}
 
 	private static String problem(CompoundTag extra) {
@@ -157,16 +155,6 @@ public final class ExtraMetadataGameTest {
 	}
 
 	private static CompoundTag extraOf(ServerLevel level, ChunkPos position) {
-		byte[] bytes = capture(level, position);
-		var root = SnapshotAdapter.decodeRoot(bytes, LIMITS, level.dimension().identifier(), position);
-		return root.getCompound("extra").orElseThrow();
-	}
-
-	private static byte[] capture(ServerLevel level, ChunkPos position) {
-		var partitions = new RngCapture.Partitions();
-		partitions.install(position, new ServerChunkSeeds(new LegacyRandomSource(0x5EEDL))
-			.seedFor(new ChunkHashComparer.ChunkKey(level.dimension().identifier(), position)));
-		LevelChunk chunk = level.getChunk(position.x(), position.z());
-		return ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(), partitions);
+		return GameTestCapture.rootAt(level, position).getCompound("extra").orElseThrow();
 	}
 }
