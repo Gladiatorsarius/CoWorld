@@ -240,7 +240,8 @@ public final class EntityTransferCoordinator {
 				refused(dimension, completedTick, lead, candidate, refusal, "no connection");
 				continue;
 			}
-			refusals.remove(lead);
+			// The record is not cleared here: a group sent again after a refusal keeps its count, and only an install
+			// (or a group that changed) resets it, which is what makes the cap reach a destination that keeps refusing.
 			begun++;
 			CoWorldLog.debug("[entity] group sent dimension={} lead={} members={} tick={} attempt={}",
 				dimension, lead, candidate.group().members().size(), completedTick, attempt);
@@ -345,6 +346,13 @@ public final class EntityTransferCoordinator {
 	 */
 	public boolean mayTick(UUID member) {
 		return installs.mayTick(member);
+	}
+
+	/** How many failed attempts one group has been counted for, for a test that has to see the count itself. */
+	int failures(Identifier dimension, UUID lead) {
+		var byLead = refused.get(dimension);
+		var record = byLead == null ? null : byLead.get(lead);
+		return record == null ? 0 : record.count();
 	}
 
 	/** Forget everything, for a shutdown that ends the server rather than a transfer that ended. */

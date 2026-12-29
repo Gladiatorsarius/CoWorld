@@ -457,6 +457,56 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
+	void theCountOfFailedAttemptsGrowsWithEveryRefusal() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		committed.owns(new ChunkPos(0, 0), OFFLOADED);
+		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed, states(true));
+		coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 7, 41, 41, new SubServer(SESSION));
+
+		assertEquals(1, coordinator.failures(OVERWORLD, LEAD));
+
+		coordinator.tick(OVERWORLD, 61, horseAndRider(), committed, states(true));
+
+		assertEquals(1, coordinator.failures(OVERWORLD, LEAD), "a send does not clear the count it was refused for");
+		coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 7, 61, 61, new SubServer(SESSION));
+
+		assertEquals(2, coordinator.failures(OVERWORLD, LEAD));
+	}
+
+	@Test
+	void aDestinationThatKeepsRefusingIsAbandonedAfterItsLastAttempt() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var captures = new int[] {0};
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		EntityGroupStateProducer.States states = member -> {
+			captures[0]++;
+			return Optional.of(new byte[] {1});
+		};
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states);
+		committed.owns(new ChunkPos(0, 0), OFFLOADED);
+		long boundary = 41;
+		for (int attempt = 0; attempt < EntityTransferCoordinator.MAX_SEND_ATTEMPTS; attempt++) {
+			coordinator.tick(OVERWORLD, boundary, horseAndRider(), committed, states);
+			coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 7, boundary, boundary,
+				new SubServer(SESSION));
+			boundary += EntityTransferCoordinator.RETRY_TICKS;
+		}
+		int capturesWhenAbandoned = captures[0];
+		int sendsWhenAbandoned = delivery.sent.size();
+
+		// The attempts are spent, so the next boundary runs no capture and sends nothing for this group.
+		coordinator.tick(OVERWORLD, boundary, horseAndRider(), committed, states);
+
+		assertEquals(EntityTransferCoordinator.MAX_SEND_ATTEMPTS, sendsWhenAbandoned);
+		assertEquals(sendsWhenAbandoned, delivery.sent.size());
+		assertEquals(capturesWhenAbandoned, captures[0]);
+	}
+
+	@Test
 	void aGroupThatLeavesTheLevelReleasesTheHoldItLeft() {
 		var delivery = new Delivery();
 		var committed = new Committed();
