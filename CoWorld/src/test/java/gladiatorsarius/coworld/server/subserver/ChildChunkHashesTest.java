@@ -238,4 +238,24 @@ class ChildChunkHashesTest {
 		for (int index = 0; index < digest.length; index++) digest[index] = (byte) (seed * 7 + index);
 		return digest;
 	}
+	@Test
+	void twoDimensionsInFlightFinishInTheSameTick() {
+		// A child can be asked about two dimensions at once, and both can finish inside one tick. That is the case that
+		// removes two entries from the map the tick is walking, which is where the concurrent modification came from.
+		var other = Identifier.fromNamespaceAndPath("coworld", "other_dimension");
+		var first = new ChunkPos(7, 8);
+		var second = new ChunkPos(9, 10);
+		onDisk.put(first, ChildChunkHashes.Presence.PRESENT);
+		onDisk.put(second, ChildChunkHashes.Presence.PRESENT);
+		producible.put(first, digest(3));
+		producible.put(second, digest(4));
+		hashes.accept(request(first), 0);
+		hashes.accept(new HashRelay.Request(other,
+			List.of(new HashRelay.Ask(second.x(), second.z()))), 0);
+
+		assertEquals(2, hashes.tick(1, replies::add), "both dimensions were not captured in one tick");
+		assertEquals(2, replies.size(), "one dimension finished and the other did not");
+		assertEquals(0, hashes.held());
+	}
+
 }

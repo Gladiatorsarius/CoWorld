@@ -172,9 +172,12 @@ public final class ChildChunkHashes {
 		long start = clock.getAsLong();
 		int budget = LOADS_PER_TICK;
 		int captured = 0;
-		for (var entry : answers.entrySet()) {
-			Identifier dimension = entry.getKey();
-			Answer answer = entry.getValue();
+		// A copy of the key set, because a dimension that finishes inside this loop is removed from the map: iterating
+		// the live entry set and removing from it throws, and with two dimensions in flight that is the child's tick
+		// down rather than one dimension finishing.
+		for (Identifier dimension : new java.util.ArrayList<>(answers.keySet())) {
+			Answer answer = answers.get(dimension);
+			if (answer == null) continue;
 			Map<ChunkPos, Held> holding = held.get(dimension);
 			if (holding == null) continue;
 			// A chunk the child was asked about but does not know yet is resolved first: it is never loaded until the
