@@ -91,6 +91,9 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: '1'
       MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
       COWORLD_GAMETEST_SERVER: 127.0.0.1:25565
+      # One line per chain step on the client's stdout, so a run that dies without an assertion still names the step
+      # it died in. Harmless when everything passes.
+      COWORLD_GAMETEST_TRACE: '1'
     steps:
       - name: checkout repository
         uses: actions/checkout@v6

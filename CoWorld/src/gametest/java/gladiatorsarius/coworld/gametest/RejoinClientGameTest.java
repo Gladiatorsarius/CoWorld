@@ -23,7 +23,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 public final class RejoinClientGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext context) {
-		ClientChain.enableClientDebugLog();
+		ClientChain.begin("RejoinClientGameTest");
 		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
 			int askedBefore = capture.count(ClientChain.REJOIN_ASKED);
 			int declaredBefore = capture.count(ClientChain.REJOIN_DECLARED);

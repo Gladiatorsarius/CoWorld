@@ -24,7 +24,7 @@ public final class ChildBootClientGameTest implements FabricClientGameTest {
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
-		ClientChain.enableClientDebugLog();
+		ClientChain.begin("ChildBootClientGameTest");
 		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
 			ClientChain.join(context, capture);
 			ClientChain.await(context, capture,

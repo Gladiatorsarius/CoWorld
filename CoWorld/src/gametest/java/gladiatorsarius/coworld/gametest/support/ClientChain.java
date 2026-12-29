@@ -83,6 +83,11 @@ public final class ClientChain {
 	public static final String CHILD_COMMIT = "[subserver] commit attempt=";
 
 	private static final int POLL_TICKS = 10;
+	/**
+	 * Whether the job asked for a step trace on stdout. A harness that swallows an assertion, or a client that dies
+	 * before one is thrown, still leaves the last step it reached in the job log this way.
+	 */
+	private static final boolean TRACE = System.getenv("COWORLD_GAMETEST_TRACE") != null;
 	/** A join plus the handshake, which is a real login to a real server. */
 	public static final int JOIN_TIMEOUT_TICKS = 1_200;
 	/** A sync offer is a file transfer; the dedicated server's own limit decides how long it takes. */
@@ -100,6 +105,19 @@ public final class ClientChain {
 	/** The dedicated server the job started, out of process, with the mod loaded on its own side. */
 	public static String address() {
 		return System.getenv().getOrDefault("COWORLD_GAMETEST_SERVER", "127.0.0.1:25565");
+	}
+
+	/** Starts one test: names it in the trace and turns the client's debug log on for it. */
+	public static void begin(String test) {
+		trace("test", test);
+		enableClientDebugLog();
+	}
+
+	/** One line per chain step, so a run that dies without an assertion still says where it was. */
+	public static void trace(String step, String detail) {
+		if (TRACE) {
+			System.out.println("[coworld-chain] " + step + (detail == null ? "" : " " + detail));
+		}
 	}
 
 	/**
@@ -136,6 +154,7 @@ public final class ClientChain {
 	/** Joins the real dedicated server and waits for the handshake to be accepted. */
 	public static void join(ClientGameTestContext context, Capture capture) {
 		String address = address();
+		trace("join", address);
 		context.runOnClient(client -> ConnectScreen.startConnecting(client.gui.screen(), client,
 			ServerAddress.parseString(address), new ServerData("coworld-gametest", address, ServerData.Type.OTHER),
 			false, null));
@@ -152,6 +171,7 @@ public final class ClientChain {
 
 	/** Ends the connection without waiting for the client to leave the world. */
 	public static void disconnect(ClientGameTestContext context) {
+		trace("disconnect", null);
 		context.runOnClient(client -> {
 			if (client.getConnection() != null) {
 				client.getConnection().getConnection().disconnect(Component.literal("coworld gametest done"));
@@ -164,6 +184,7 @@ public final class ClientChain {
 	 * connected, and the client lands on the disconnected screen, which it does not accept as a finished test.
 	 */
 	public static void backToTitle(ClientGameTestContext context) {
+		trace("back to the title screen", null);
 		context.waitFor(client -> client.player == null, JOIN_TIMEOUT_TICKS);
 		context.runOnClient(client -> client.clearClientLevel(new TitleScreen()));
 		context.waitForScreen(TitleScreen.class);
@@ -186,16 +207,19 @@ public final class ClientChain {
 			for (String prefix : broken) {
 				String line = capture.first(prefix);
 				if (line != null) {
+					trace("stopped", failure + " :: " + line);
 					throw new AssertionError(failure + ". The client reported: " + line);
 				}
 			}
 			for (String prefix : wanted) {
 				String line = capture.first(prefix);
 				if (line != null) {
+					trace("ok", line);
 					return line;
 				}
 			}
 			if (waited >= ticks) {
+				trace("timeout", failure);
 				throw new AssertionError(failure + " within " + ticks + " ticks; CoWorld lines seen: "
 					+ capture.summary());
 			}

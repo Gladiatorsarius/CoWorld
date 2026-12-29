@@ -20,7 +20,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 public final class HandBackClientGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext context) {
-		ClientChain.enableClientDebugLog();
+		ClientChain.begin("HandBackClientGameTest");
 		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
 			ClientChain.join(context, capture);
 			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
