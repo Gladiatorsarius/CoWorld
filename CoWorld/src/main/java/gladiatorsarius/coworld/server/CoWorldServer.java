@@ -1711,13 +1711,18 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		}
 		MinecraftServer server = player.level().getServer();
 		if (server == null) return;
+		// What this answer actually put on the wire, so an answer that stops part way gives back what it never spent.
+		int[] carried = {0};
 		try {
 			// A save root is only meaningful absolute: a dedicated server started with a relative level name hands
 			// back a relative path, and the root selection refuses one instead of resolving it against the process.
 			var roots = WorldRoots.forSave(server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize());
 			var sent = WorldPartSender.send(held.get().manifest(), held.get().revisionId(), session,
 				have.have(), WorldPartSource.of(roots),
-				part -> sendPayload(player, sender, part), SyncPackets.MAX_PART_BYTES, allowance);
+				part -> {
+					sendPayload(player, sender, part);
+					carried[0] += part.length();
+				}, SyncPackets.MAX_PART_BYTES, allowance);
 			CoWorldLog.debug("[sync] world parts sent session={} held={} parts={} bytes={} allowance={} remaining={}",
 				session, have.have().count(), sent.parts(), sent.bytes(), allowance, sent.remaining());
 			// Whatever the answer did not carry stays available: the bytes an answer left are not spent by asking.
@@ -1725,6 +1730,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		} catch (IOException | SyncFailure | RuntimeException stopped) {
 			// The client keeps what arrived and asks again for the rest; nothing is declared from a partial staging.
 			// A runtime failure is caught too: this runs on the server thread, and a have-list is a client's claim.
+			// What the answer carried is spent, and the rest of its allowance goes back to the bucket rather than
+			// waiting for the next second, which is what a transfer stopped by one unreadable file would otherwise do.
+			worldTransfers.returnUnspent(session, (int) (allowance - carried[0]));
 			CoWorldLog.warn("[sync] world transfer stopped session={} reason={}", session, stopped.getMessage());
 		}
 	}

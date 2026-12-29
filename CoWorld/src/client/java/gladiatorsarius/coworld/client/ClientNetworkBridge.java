@@ -165,9 +165,13 @@ public final class ClientNetworkBridge {
 	private static final int WORLD_TRANSFER_RETRY_TICKS = 20;
 	/** The directory under the cache root the received world parts are staged in. */
 	private static final String WORLD_TRANSFER_STORE = "world-transfer";
-	/** Ticks since the world transfer last made progress; a part that arrives resets it. */
-	/** Ticks without a written world part. Written on the sync worker when a part lands, read on the client thread. */
+	/** Ticks without a written world part. Written by the part writer, read on the client thread. */
 	private volatile int worldStallTicks;
+	/**
+	 * Writes the received world parts in the order they arrived, on a worker of its own: the client thread cannot wait
+	 * for a part's disk write, and the shared sync worker is busy with the have-list's hashing.
+	 */
+	private final WorldPartWriter worldParts = new WorldPartWriter(partWorker(), () -> worldStallTicks = 0);
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
@@ -459,31 +463,18 @@ public final class ClientNetworkBridge {
 		ClientWorldTransfer transfer = worldTransfer;
 		if (transfer == null) return;
 		// A part is written at its offset in the staging directory, which on a world of several gigabytes is not work
-		// for the client thread: it runs on the sync worker, which is serial, so the parts keep the order they
-		// arrived in. A worker that is saturated takes this part here rather than leaving the transfer to wait.
-		if (syncBridge.submitOffThread(() -> writeWorldPart(transfer, part))) return;
-		writeWorldPart(transfer, part);
+		// for the client thread, and the parts have to keep the order they arrived in. The writer does both: it
+		// applies them in that order on a worker of its own, never on the thread that received them.
+		worldParts.submit(transfer, part);
 	}
 
-	/** Write one part, on the sync worker or here, and let the client thread act on what it did. */
-	private void writeWorldPart(ClientWorldTransfer transfer, SyncPackets.SyncWorldPart part) {
-		try {
-			if (!transfer.onPart(part)) {
-				CoWorldLog.debug("[sync] world part ignored entry={} reason=not this revision", part.entryIndex());
-				return;
-			}
-			// A part that was written is progress: the launch deadline runs on progress, not on the clock.
-			worldStallTicks = 0;
-			if (transfer.complete()) {
-				CoWorldLog.debug("[sync] world transfer complete revision={}", hex(transfer.manifest().revisionId()));
-			}
-		} catch (IOException | SyncFailure failed) {
-			// Refusing a transfer discards its staged bytes and stops the launch, which is the client thread's work.
-			Minecraft.getInstance().execute(() -> {
-				transfer.refuse(failed.getMessage());
-				CoWorldLog.warn("[sync] world transfer refused reason={}", failed.getMessage());
-			});
-		}
+	/** The worker the received world parts are written on, one part at a time and in the order they arrived. */
+	private static java.util.concurrent.Executor partWorker() {
+		return java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+			Thread thread = new Thread(task, "coworld-world-parts");
+			thread.setDaemon(true);
+			return thread;
+		});
 	}
 
 	/**
@@ -503,7 +494,10 @@ public final class ClientNetworkBridge {
 		var decision = WorldLaunchGate.decide(status, complete, worldStallTicks, WORLD_TRANSFER_DEADLINE_TICKS);
 		if (decision == WorldLaunchGate.Decision.WAIT) {
 			worldStallTicks++;
-			if (WorldLaunchGate.shouldAskAgain(complete, worldStallTicks, WORLD_TRANSFER_RETRY_TICKS)) {
+			// Asking for more while the writer still holds parts would only queue them behind each other: the writer
+			// says when it holds as much as it should before the transfer asks the server for another answer.
+			if (!worldParts.saturated()
+				&& WorldLaunchGate.shouldAskAgain(complete, worldStallTicks, WORLD_TRANSFER_RETRY_TICKS)) {
 				askForTheRest(transfer);
 			}
 			return;
@@ -512,8 +506,11 @@ public final class ClientNetworkBridge {
 		int waited = worldStallTicks;
 		worldStallTicks = 0;
 		if (decision == WorldLaunchGate.Decision.REFUSE) {
-			CoWorldLog.warn("[subserver] child launch refused reason={} waited_ticks={}",
-				WorldLaunchGate.reason(status, transfer == null ? null : transfer.reason()), waited);
+			String reason = WorldLaunchGate.reason(status, transfer == null ? null : transfer.reason());
+			// A launch that ran out of time will not install this transfer, so its staged bytes are not left on disk:
+			// refusing it discards them, and a part still queued for it is then ignored instead of written.
+			if (transfer != null) transfer.refuse(reason);
+			CoWorldLog.warn("[subserver] child launch refused reason={} waited_ticks={}", reason, waited);
 			return;
 		}
 		startChild(pending);
