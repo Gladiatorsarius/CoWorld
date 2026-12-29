@@ -106,7 +106,7 @@ class BorderBandCaptureDriverTest {
         assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
         assertFalse(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
 
-        driver.forgetThrows(tracked);
+        driver.forgetBoundaryThrows(tracked);
 
         assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)),
             "a boundary that recovered reports the same failure again");
@@ -122,9 +122,10 @@ class BorderBandCaptureDriverTest {
 
     @Test
     void aReadableSideDoesNotClearTheOtherSidesFailureRecord() {
-        // Side A throws on every read while side B reads fine and keeps changing. If a success on B cleared the whole
-        // boundary, A would warn on every tick, which is the log stream the dedupe exists to prevent. This depends on
-        // the visit order: A is boundary.first(), so it throws before B's successful read in the same visit.
+        // Side A throws on every read while side B reads fine. If a success on B cleared the whole boundary, A's
+        // record would be gone after the first visit and the count would be 0, which is the log stream the dedupe
+        // exists to prevent. This depends on the visit order: A is boundary.first(), so it throws before B's
+        // successful read in the same visit.
         driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(), (server, request, tokens) -> {
             if (request.chunk().equals(A)) {
                 throw new IllegalStateException("No bounds for empty shape");
@@ -136,13 +137,20 @@ class BorderBandCaptureDriverTest {
         driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
         driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
 
-        for (int tick = 0; tick < 3; tick++) {
+        driver.tick(null);
+
+        // Checked after one tick, because B is captured on the first visit and skipped afterwards: a later count would
+        // be 1 under a whole-boundary clear too, and the test could not fail.
+        assertEquals(1, driver.distinctThrows(tracked),
+            "B's successful read must not clear A's record on the same visit");
+
+        for (int tick = 0; tick < 2; tick++) {
             driver.markDirty(DIMENSION, EAST);
             driver.tick(null);
         }
 
         assertEquals(1, driver.distinctThrows(tracked),
-            "one permanent failure on one side stays one record however often the other side reads");
+            "and A's one failure stays one record however often the boundary is visited");
     }
 
     @Test
@@ -150,7 +158,7 @@ class BorderBandCaptureDriverTest {
         var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
         assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
 
-        driver.forgetThrows(tracked, A);
+        driver.forgetSideThrows(tracked, A);
 
         assertEquals(0, driver.distinctThrows(tracked), "the side's record is gone");
         assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)),

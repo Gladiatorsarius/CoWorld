@@ -10,7 +10,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
@@ -150,7 +149,7 @@ public final class BorderBandCaptureDriver {
             var tracked = new Tracked(dimension, boundary);
             queue.remove(tracked);
             logged.remove(tracked);
-            forgetThrows(tracked);
+            forgetBoundaryThrows(tracked);
         }
     }
 
@@ -345,7 +344,7 @@ public final class BorderBandCaptureDriver {
             }
             waiting.remove(tracked);
             // This side reads again, so its next throw has to report; the other side keeps its own record.
-            forgetThrows(tracked, chunk);
+            forgetSideThrows(tracked, chunk);
             topology.accept(summary.get());
         }
         var status = topology.status(dimension, boundary);
@@ -396,7 +395,7 @@ public final class BorderBandCaptureDriver {
      * the same boundary can still be failing, and clearing it too would let a readable neighbour turn a permanent
      * failure into a warn line on every tick.
      */
-    void forgetThrows(Tracked tracked, Chunk chunk) {
+    void forgetSideThrows(Tracked tracked, Chunk chunk) {
         var keys = warnedThrows.get(tracked);
         if (keys == null) {
             return;
@@ -408,7 +407,7 @@ public final class BorderBandCaptureDriver {
     }
 
     /** Drops a retired boundary's throw bookkeeping, so nothing is left behind for a chunk nobody tracks. */
-    void forgetThrows(Tracked tracked) {
+    void forgetBoundaryThrows(Tracked tracked) {
         warnedThrows.remove(tracked);
     }
 
@@ -421,7 +420,8 @@ public final class BorderBandCaptureDriver {
         var top = frames.length == 0 ? "" : frame(frames[0]);
         for (var frame : frames) {
             if (frame.getClassName().startsWith("gladiatorsarius.coworld")) {
-                return top + "|" + frame(frame);
+                var mod = frame(frame);
+                return mod.equals(top) ? mod : top + "|" + mod;
             }
         }
         return top;
