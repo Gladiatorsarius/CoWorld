@@ -21,6 +21,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClaimArbiterTest {
@@ -229,10 +230,25 @@ class ClaimArbiterTest {
 	}
 
 	@Test
+	void theWinnerIsTheFirstOfTheRankingWhateverTheDistanceSpread() {
+		var view = view(SINGLE, Map.of(), null);
+		var near = claimant(FIRST, FIRST, 0, 0);
+		var middle = claimant(SECOND, SECOND, 6, 0);
+		var far = claimant(OLD, OLD, 0, 9);
+
+		var ranked = POLICY.rank(WORLD, CENTER, view, List.of(far, near, middle));
+		var winner = POLICY.winner(WORLD, CENTER, view, List.of(far, near, middle));
+
+		assertEquals(3, ranked.size(), "every eligible candidate is ranked");
+		assertEquals(ranked.getFirst(), winner, "the winner is the ranking's first element");
+		assertEquals(near.sessionId(), winner.destinationSessionId());
+	}
+
+	@Test
 	void aRoundWithNoEligibleCandidateHasNoWinner() {
 		var occupied = view(SINGLE, Map.of(CENTER, OCCUPIED), null);
 
-		assertEquals(null, POLICY.winner(WORLD, CENTER, occupied, List.of(claimant(FIRST, FIRST, 8, 8))));
+		assertNull(POLICY.winner(WORLD, CENTER, occupied, List.of(claimant(FIRST, FIRST, 8, 8))));
 	}
 
 	private static Claimant claimant(UUID session, UUID player, double x, double z) {

@@ -24,6 +24,10 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 	 * How many files are copied at once. A revision is hundreds of megabytes and every entry is written at its own
 	 * offset, so the copies do not depend on each other; the freeze sits on the join path, ahead of the manifest the
 	 * session waits for.
+	 *
+	 * <p>The pool below is process-wide, one for every freeze this server ever runs, not one per session: the threads
+	 * are daemons and idle threads cost nothing, so a session that ends never leaves a pool behind and a second join
+	 * does not start a second set of them.
 	 */
 	private static final int COPY_THREADS = Math.clamp(Runtime.getRuntime().availableProcessors(), 1, 4);
 	private static final ExecutorService COPY_POOL = Executors.newFixedThreadPool(COPY_THREADS, task -> {

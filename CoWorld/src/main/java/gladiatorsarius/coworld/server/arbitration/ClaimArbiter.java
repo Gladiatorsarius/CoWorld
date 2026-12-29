@@ -67,10 +67,10 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 	 * same live attempt and exact unit before the view ignores that attempt's own reservation.
 	 */
 	public List<Proposal> rank(Identifier dimension, ChunkPos member, View view, List<Claimant> candidates) {
-		TransferUnit unit = resolveUnit(dimension, member, view);
-		if (unit == null || unit.chunks().size() > maxSetChunks) return List.of();
-		Owner source = transferableSource(unit, view, HandBackReason.ROUTINE, true);
-		if (source == null) return List.of();
+		Claimable claimable = claimable(dimension, member, view);
+		if (claimable == null) return List.of();
+		TransferUnit unit = claimable.unit();
+		Owner source = claimable.source();
 
 		var ranked = new ArrayList<Ranked>();
 		for (Claimant candidate : candidates) {
@@ -87,10 +87,10 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 	 * for a comparison sort and one proposal per candidate to read the first element.
 	 */
 	public Proposal winner(Identifier dimension, ChunkPos member, View view, List<Claimant> candidates) {
-		TransferUnit unit = resolveUnit(dimension, member, view);
-		if (unit == null || unit.chunks().size() > maxSetChunks) return null;
-		Owner source = transferableSource(unit, view, HandBackReason.ROUTINE, true);
-		if (source == null) return null;
+		Claimable claimable = claimable(dimension, member, view);
+		if (claimable == null) return null;
+		TransferUnit unit = claimable.unit();
+		Owner source = claimable.source();
 		Ranked best = null;
 		for (Claimant candidate : candidates) {
 			if (!eligible(unit, source, view, candidate)) continue;
@@ -98,6 +98,21 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 			if (best == null || compare(unit, ranked, best) < 0) best = ranked;
 		}
 		return best == null ? null : new Proposal(unit, source, best.claimant.sessionId);
+	}
+
+	/** A unit both entry points agree is claimable, with the source it would be taken from. */
+	private record Claimable(TransferUnit unit, Owner source) {
+	}
+
+	/**
+	 * The unit and its source, or null when the unit cannot be claimed at all. Both entry points start here, so the
+	 * rules for resolving a unit and for finding a source that may give it up are written once.
+	 */
+	private Claimable claimable(Identifier dimension, ChunkPos member, View view) {
+		TransferUnit unit = resolveUnit(dimension, member, view);
+		if (unit == null || unit.chunks().size() > maxSetChunks) return null;
+		Owner source = transferableSource(unit, view, HandBackReason.ROUTINE, true);
+		return source == null ? null : new Claimable(unit, source);
 	}
 
 	/** Whether this candidate may take this unit from this source, as both entry points decide it. */
