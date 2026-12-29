@@ -1105,16 +1105,33 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * coordinator's, exactly as a remote role's message is.
 	 */
 	private static void receiveLocal(CustomPacketPayload payload, MinecraftServer server) {
-		// The attempt's own ending is acted on whether or not the destination still holds it. A commit or an abort
-		// always ends the attempt for the seam and the buffer: the installation confirmation drops the attempt from the
-		// destination before the commit reaches it, so a handler that only ran when the destination consumed the payload
-		// would leave the seam's installed members and the buffer's bytes behind for good.
-		if (payload instanceof HandoverPackets.Commit commit) forgetHandBack(commit.attemptId());
-		else if (payload instanceof HandoverPackets.Abort abort) forgetHandBack(abort.attemptId());
-		else if (payload instanceof HandoverPackets.FinalMarker marker) stoppedHandBack(marker.attemptId());
-		var destination = localDestination;
-		if (destination != null && destination.accept(payload)) return;
-		receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server);
+		routeLocal(payload, localDestination, CoWorldServer::forgetHandBack, CoWorldServer::stoppedHandBack,
+			handOver -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, handOver, server));
+	}
+
+	/**
+	 * The order one locally received payload is handled in, with every effect passed in so it can be driven without a
+	 * server.
+	 *
+	 * <p>The destination is asked first, because what a payload means depends on what it just did: a final marker is
+	 * only held once the destination has taken it, so the seam can only be told of the stop tick after that. The
+	 * attempt's own ending is then acted on whether or not the destination still held the attempt - the installation
+	 * attestation drops it before the commit reaches the real server, so a forget gated on the destination's answer
+	 * would leave the seam's installed members and the buffer's bytes behind for good - and everything the destination
+	 * did not consume is the coordinator's, exactly as a remote role's message is.
+	 *
+	 * @return whether the destination consumed the payload, so the coordinator must not see it
+	 */
+	static boolean routeLocal(CustomPacketPayload payload, LocalDestination destination,
+			java.util.function.LongConsumer forget, java.util.function.LongConsumer stopped,
+			java.util.function.Consumer<CustomPacketPayload> coordinator) {
+		boolean consumed = destination != null && destination.accept(payload);
+		if (payload instanceof HandoverPackets.Commit commit) forget.accept(commit.attemptId());
+		else if (payload instanceof HandoverPackets.Abort abort) forget.accept(abort.attemptId());
+		else if (payload instanceof HandoverPackets.FinalMarker marker) stopped.accept(marker.attemptId());
+		if (consumed) return true;
+		coordinator.accept(payload);
+		return false;
 	}
 
 	/**
