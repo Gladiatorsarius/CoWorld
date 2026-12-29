@@ -98,6 +98,11 @@ public final class ResidentBorderBandCapture {
 		return LAST_REFUSAL.get();
 	}
 
+	/** Records why a capture outside this class refused, so the driver's line names one reason for every path. */
+	static void noteRefusal(String reason) {
+		LAST_REFUSAL.set(reason);
+	}
+
 	private static Optional<Summary> refuse(String reason) {
 		LAST_REFUSAL.set(reason);
 		return Optional.empty();

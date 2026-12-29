@@ -582,6 +582,7 @@ public final class BorderBandCaptureDriver {
     static Optional<Summary> captureResident(MinecraftServer server, Request request, BandTokens tokens) {
         var level = level(server, request.dimension());
         if (level == null) {
+            ResidentBorderBandCapture.noteRefusal("level: the server has no level for this dimension");
             return Optional.empty();
         }
         if (!bandMatchesLevel(request.minY(), request.height(), level.getMinY(), level.getHeight())) {
@@ -593,6 +594,7 @@ public final class BorderBandCaptureDriver {
         }
         var target = level.getChunkSource().getChunkNow(request.chunk().x(), request.chunk().z());
         if (target == null) {
+            ResidentBorderBandCapture.noteRefusal("resident: the chunk is not loaded on this server");
             return Optional.empty();
         }
         var residentRequest = new ResidentBorderBandCapture.Request(request.dimension(), request.boundary(),
