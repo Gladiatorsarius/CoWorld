@@ -52,7 +52,7 @@ public final class SubServerStopsGameTest {
 		helper.assertTrue(stops.stop(7L, unit) == SubServerStops.Admission.NEW, "the first stop is new");
 		helper.assertTrue(stops.stop(7L, unit) == SubServerStops.Admission.DUPLICATE,
 			"a retransmitted stop is not a second one");
-		helper.assertTrue(stops.capture(versions, channel, 40L) == 1, "the stop is frozen once");
+		helper.assertTrue(stops.capture(versions::boundary, channel, 40L) == 1, "the stop is frozen once");
 		helper.assertTrue(stops.nextToReport(40L) == null,
 			"the tail that froze it does not answer it: the tick after the stop has not completed yet");
 		var captured = stops.nextToReport(41L);
@@ -102,7 +102,7 @@ public final class SubServerStopsGameTest {
 
 		var stops = new SubServerStops();
 		helper.assertTrue(stops.stop(9L, unit) == SubServerStops.Admission.NEW, "the stop is new");
-		stops.capture(versions, channel, 40L);
+		stops.capture(versions::boundary, channel, 40L);
 		var captured = stops.nextToReport(41L);
 
 		helper.assertTrue(captured != null && captured.getValue().refusal() != null,

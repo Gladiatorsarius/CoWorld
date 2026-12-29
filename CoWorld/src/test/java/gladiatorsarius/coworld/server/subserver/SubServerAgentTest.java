@@ -39,29 +39,6 @@ class SubServerAgentTest {
 	}
 
 	@Test
-	void aCompletedTickMovesTheBoundaryAStopReports() {
-		var versions = new SubServerChunkVersions();
-		assertTrue(versions.anchor(WORLD_ID, new net.minecraft.world.level.ChunkPos(2, 3), 40L, 3L),
-			"the install anchored the chunk at tick 40");
-		var chunk = new CompletedCycles.Chunk(WORLD, 2, 3);
-
-		SubServerAgent.recordCompletedTick(versions, new SubServerCycleDriver.Produced(1L,
-			Map.of(new CompletedCycles.History(WORLD, new UUID(0L, 1L)), frontier(chunk, 41L, 3L)),
-			Map.of(chunk, change(chunk, 41L, 3L))));
-
-		var changed = versions.boundary(WORLD_ID, new net.minecraft.world.level.ChunkPos(2, 3)).orElseThrow();
-		assertEquals(41L, changed.completedTick(), "a cycle that carried the chunk's change completes its next tick");
-		assertEquals(4L, changed.version(), "and the version advances by exactly one for that tick");
-
-		SubServerAgent.recordCompletedTick(versions, new SubServerCycleDriver.Produced(2L,
-			Map.of(new CompletedCycles.History(WORLD, new UUID(0L, 1L)), frontier(chunk, 42L, 4L)), Map.of()));
-
-		var unchanged = versions.boundary(WORLD_ID, new net.minecraft.world.level.ChunkPos(2, 3)).orElseThrow();
-		assertEquals(42L, unchanged.completedTick(), "a heartbeat still completes the tick");
-		assertEquals(4L, unchanged.version(), "but a tick that changed nothing keeps the version");
-	}
-
-	@Test
 	void stopsWhenItsParentClosesStdin() throws Exception {
 		AtomicInteger stops = new AtomicInteger();
 

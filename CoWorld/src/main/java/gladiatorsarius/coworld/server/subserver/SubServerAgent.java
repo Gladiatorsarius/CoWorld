@@ -471,32 +471,9 @@ public final class SubServerAgent {
 			entry.getValue().tail(chunk -> entitiesOf(level, chunk), realTick).ifPresent(cycle -> {
 				send(CycleRelay.frame(new CyclePackets.Cycle(cycle.sequence(), cycle.frontiers(),
 					cycle.records())));
-				recordCompletedTick(versions, cycle);
 				CoWorldLog.debug("[subserver] cycle sent sequence={} histories={} records={}",
 					cycle.sequence(), cycle.frontiers().size(), cycle.records().size());
 			});
-		}
-	}
-
-	/**
-	 * Records the boundary a cycle just advertised for every chunk it names: the version advances for a chunk that
-	 * changed and stays for one that did not. Without this the only boundary a stop could report is the tick an
-	 * install anchored the chunk to, which is never the tick the child actually reached, and the ledger refuses a
-	 * final marker whose stop tick is behind the ready boundary the same child advertised.
-	 */
-	static void recordCompletedTick(SubServerChunkVersions versions, SubServerCycleDriver.Produced cycle) {
-		for (var entry : cycle.frontiers().entrySet()) {
-			// One history is one dimension, so it is parsed once for the whole frontier rather than once per member.
-			var dimension = Identifier.parse(entry.getKey().dimension());
-			var frontier = entry.getValue();
-			for (var member : frontier.chunks().keySet()) {
-				var position = new ChunkPos(member.x(), member.z());
-				if (cycle.records().containsKey(member)) {
-					versions.advance(dimension, position, frontier.tick());
-				} else {
-					versions.unchanged(dimension, position, frontier.tick());
-				}
-			}
 		}
 	}
 
@@ -651,7 +628,7 @@ public final class SubServerAgent {
 			restoreFrozen(back);
 		}
 		if (stops.isEmpty()) return;
-		int captured = stops.capture(versions, inputs, tick);
+		int captured = stops.capture(this::completedBoundary, inputs, tick);
 		if (captured > 0) {
 			CoWorldLog.debug("[subserver] stops captured count={}", captured);
 		}
@@ -659,6 +636,17 @@ public final class SubServerAgent {
 		if (answered > 0) {
 			CoWorldLog.debug("[subserver] stops answered count={}", answered);
 		}
+	}
+
+	/**
+	 * The boundary the driver for one dimension last advertised for a chunk, which is the tick the child actually
+	 * reached. It comes from the driver rather than a per-tick mirror of it: the driver already holds this, and a
+	 * boundary read here is read once, when a stop needs it, instead of written for every chunk on every tick.
+	 */
+	private java.util.Optional<SubServerChunkVersions.Boundary> completedBoundary(Identifier dimension,
+			ChunkPos position) {
+		var driver = drivers.get(dimension);
+		return driver == null ? java.util.Optional.empty() : driver.completed(dimension, position);
 	}
 
 	/** Puts a frozen unit's lanes back: the unit stayed this child's, so it goes on applying its outside inputs. */
@@ -697,7 +685,7 @@ public final class SubServerAgent {
 			// The tick this tail completed for the member, with the version that tick produced. There is no substitute
 			// for it: a version the child did not produce would claim a tick nothing reported, and the ledger would
 			// accept it only because it takes anything at or after the ready boundary.
-			var completed = versions.boundary(pending.unit().dimension(), chunk)
+			var completed = completedBoundary(pending.unit().dimension(), chunk)
 				.filter(member -> member.completedTick() == atStop + 1);
 			if (completed.isEmpty()) {
 				CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId,

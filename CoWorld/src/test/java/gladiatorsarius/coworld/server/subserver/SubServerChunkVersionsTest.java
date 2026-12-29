@@ -29,41 +29,7 @@ class SubServerChunkVersionsTest {
 	}
 
 	@Test
-	void aChangedTickAdvancesTheVersionByExactlyOne() {
-		versions.anchor(WORLD, CHUNK, 100, 5);
-
-		assertTrue(versions.advance(WORLD, CHUNK, 101));
-
-		var boundary = versions.boundary(WORLD, CHUNK).orElseThrow();
-		assertEquals(101, boundary.completedTick());
-		assertEquals(6, boundary.version());
-	}
-
-	@Test
-	void anUnchangedTickMovesTheBoundaryAndKeepsTheVersion() {
-		versions.anchor(WORLD, CHUNK, 100, 5);
-
-		assertTrue(versions.unchanged(WORLD, CHUNK, 101));
-
-		var boundary = versions.boundary(WORLD, CHUNK).orElseThrow();
-		assertEquals(101, boundary.completedTick());
-		assertEquals(5, boundary.version());
-	}
-
-	@Test
-	void aTickThatDoesNotMoveForwardIsRefused() {
-		versions.anchor(WORLD, CHUNK, 100, 5);
-
-		assertFalse(versions.advance(WORLD, CHUNK, 100), "the same tick cannot count twice");
-		assertFalse(versions.advance(WORLD, CHUNK, 99), "a stale tick cannot move the boundary back");
-		assertFalse(versions.unchanged(WORLD, CHUNK, 100));
-		assertEquals(5, versions.boundary(WORLD, CHUNK).orElseThrow().version());
-	}
-
-	@Test
-	void aChunkThatWasNeverAnchoredCannotAdvance() {
-		assertFalse(versions.advance(WORLD, CHUNK, 101));
-		assertFalse(versions.unchanged(WORLD, CHUNK, 101));
+	void aChunkThatWasNeverAnchoredIsNotHeld() {
 		assertTrue(versions.boundary(WORLD, CHUNK).isEmpty());
 		assertTrue(versions.chunks().isEmpty());
 	}
@@ -99,22 +65,6 @@ class SubServerChunkVersionsTest {
 	}
 
 	@Test
-	void theSamePositionInTwoDimensionsKeepsTwoBoundaries() {
-		assertTrue(versions.anchor(WORLD, CHUNK, 100, 5));
-		assertTrue(versions.anchor(NETHER, CHUNK, 20, 2));
-
-		assertTrue(versions.advance(WORLD, CHUNK, 101), "a completed tick in one dimension moves its own boundary");
-
-		assertEquals(101, versions.boundary(WORLD, CHUNK).orElseThrow().completedTick(),
-			"the overworld chunk reached the tick it completed");
-		assertEquals(20, versions.boundary(NETHER, CHUNK).orElseThrow().completedTick(),
-			"while the nether chunk at the same coordinates did not move");
-		assertEquals(2, versions.boundary(NETHER, CHUNK).orElseThrow().version());
-		assertTrue(versions.drop(WORLD, CHUNK), "and dropping one dimension's chunk leaves the other alone");
-		assertTrue(versions.boundary(NETHER, CHUNK).isPresent());
-	}
-
-	@Test
 	void aNegativeBoundaryIsRefused() {
 		assertThrows(IllegalArgumentException.class, () -> new SubServerChunkVersions.Boundary(-1, 0));
 		assertThrows(IllegalArgumentException.class, () -> new SubServerChunkVersions.Boundary(0, -1));
@@ -128,6 +78,5 @@ class SubServerChunkVersionsTest {
 		assertTrue(versions.catchUpBoundary(WORLD, null).isEmpty());
 		assertFalse(versions.drop(WORLD, null));
 		assertFalse(versions.drop(null, CHUNK));
-		assertFalse(versions.advance(WORLD, null, 1));
 	}
 }

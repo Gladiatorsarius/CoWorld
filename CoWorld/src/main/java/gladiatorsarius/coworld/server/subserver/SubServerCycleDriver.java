@@ -16,6 +16,7 @@ import gladiatorsarius.coworld.common.hash.ResidentOutputCycleFacts;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
@@ -196,6 +197,23 @@ public final class SubServerCycleDriver {
 	/** How many chunks this driver is producing. */
 	public int trackedCount() {
 		return tracked.size();
+	}
+
+	/**
+	 * The boundary this driver last advertised for one chunk: the completed tick it reported and the version that tick
+	 * carried. Empty when this driver does not track the chunk, which is a chunk this child does not produce.
+	 */
+	public Optional<SubServerChunkVersions.Boundary> completed(Identifier dimension, ChunkPos position) {
+		if (dimension == null || position == null) return Optional.empty();
+		for (var entry : frontiers.entrySet()) {
+			if (!entry.getKey().dimension().equals(dimension.toString())) continue;
+			var boundary = entry.getValue().chunks().get(new CompletedCycles.Chunk(dimension.toString(),
+				position.x(), position.z()));
+			if (boundary != null) {
+				return Optional.of(new SubServerChunkVersions.Boundary(entry.getValue().tick(), boundary.version()));
+			}
+		}
+		return Optional.empty();
 	}
 
 	/** The frontiers this driver last emitted, which the next tick's projection is checked against. */

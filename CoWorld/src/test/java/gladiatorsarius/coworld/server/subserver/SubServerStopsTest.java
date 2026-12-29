@@ -69,7 +69,7 @@ class SubServerStopsTest {
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
 
-		assertEquals(1, stops.capture(versions, channel, 40L), "the stop is frozen once");
+		assertEquals(1, stops.capture(versions::boundary, channel, 40L), "the stop is frozen once");
 		var pending = stops.nextToReport(41L);
 
 		assertNotNull(pending, "the tail after the capture answers it");
@@ -87,7 +87,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
-		stops.capture(versions, channel, 40L);
+		stops.capture(versions::boundary, channel, 40L);
 
 		assertNull(stops.nextToReport(40L), "the tick after the stop has not completed at the tail that froze it");
 		assertNotNull(stops.nextToReport(41L), "it is answered one tail later");
@@ -103,7 +103,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(9L, UNIT));
-		stops.capture(versions, channel, 40L);
+		stops.capture(versions::boundary, channel, 40L);
 
 		var pending = stops.nextToReport(41L);
 
@@ -135,7 +135,7 @@ class SubServerStopsTest {
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(11L, unit));
 
-		stops.capture(versions, channel, 40L);
+		stops.capture(versions::boundary, channel, 40L);
 		var pending = stops.nextToReport(41L);
 
 		assertNotNull(pending);
@@ -160,7 +160,7 @@ class SubServerStopsTest {
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(12L, unit));
 
-		stops.capture(versions, channel, 40L);
+		stops.capture(versions::boundary, channel, 40L);
 		var pending = stops.nextToReport(41L);
 
 		assertNotNull(pending);
@@ -177,7 +177,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
-		stops.capture(versions, channel, 40L);
+		stops.capture(versions::boundary, channel, 40L);
 
 		var dropped = stops.abort(7L);
 
@@ -209,7 +209,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
-		stops.capture(versions, channel, 40L);
+		stops.capture(versions::boundary, channel, 40L);
 		var refused = new java.util.ArrayList<Long>();
 
 		// The selection is "not answered yet", so a refusal that left its attempt in place would be selected again on

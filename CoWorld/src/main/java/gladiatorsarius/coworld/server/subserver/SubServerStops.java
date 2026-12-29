@@ -5,12 +5,14 @@ import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.deltasync.InputSnapshotCodecs;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -31,6 +33,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * entry is only ever touched by the tick thread after it was put.
  */
 public final class SubServerStops {
+	/** Where one member's completed boundary comes from: the driver that produced it, asked at the moment it is used. */
+	public interface Boundaries {
+		Optional<SubServerChunkVersions.Boundary> completed(Identifier dimension,
+			ChunkPos position);
+	}
+
 	/** One member's frozen lane: the scope it was at and the window it held. */
 	public record Frozen(java.util.UUID ownerSession, long generation,
 			InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate> window) {
@@ -139,19 +147,19 @@ public final class SubServerStops {
 	 *
 	 * @return how many attempts this call froze
 	 */
-	public int capture(SubServerChunkVersions versions, SubServerInputChannel inputs, long tick) {
+	public int capture(Boundaries boundaries, SubServerInputChannel inputs, long tick) {
 		int captured = 0;
 		for (var entry : stops.entrySet()) {
 			var pending = entry.getValue();
 			if (pending.captured()) continue;
 			pending.capturedTick = tick;
-			captureOne(pending, versions, inputs);
+			captureOne(pending, boundaries, inputs);
 			captured++;
 		}
 		return captured;
 	}
 
-	private void captureOne(Pending pending, SubServerChunkVersions versions, SubServerInputChannel inputs) {
+	private void captureOne(Pending pending, Boundaries boundaries, SubServerInputChannel inputs) {
 		// The frame bound is spent per member as the windows are encoded, so a unit too large to travel stops encoding
 		// at the bound instead of encoding every member and refusing afterwards.
 		long budget = SubServerStopReply.MAX_ENCODED_BYTES
@@ -159,7 +167,7 @@ public final class SubServerStops {
 				+ SubServerStopReply.STATE_OVERHEAD_BYTES);
 		long encoded = 0L;
 		for (var chunk : pending.unit.chunks()) {
-			var boundary = versions.boundary(pending.unit.dimension(), chunk);
+			var boundary = boundaries.completed(pending.unit.dimension(), chunk);
 			var taken = inputs.takeSnapshotAndForget(new ChunkHashComparer.ChunkKey(pending.unit.dimension(), chunk));
 			byte[] window = null;
 			Frozen lane = null;

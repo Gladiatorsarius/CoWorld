@@ -13,9 +13,9 @@ import java.util.Set;
 /**
  * The version every chunk this child owns is at, and the completed tick it reached.
  *
- * <p>A version advances once per completed tick that changed the chunk, not once per block: docs/delta-sync.md fixes that
- * rule, and a heartbeat's frontier is only true if the numbers in it are. A chunk enters this map at the boundary an
- * install anchored it to, and leaves it when the child stops owning it.
+ * <p>A chunk enters this map at the boundary an install anchored it to, and leaves it when the child stops owning it.
+ * The per-tick boundary a stop reports is not mirrored here: the cycle driver already holds the frontier it advertised,
+ * and a stop asks the driver when it needs the number rather than this class writing it for every chunk every tick.
  *
  * <p>Fail closed: an advance for a chunk that was never anchored is refused rather than invented, a tick that does not
  * move forward is refused rather than counted twice, and the version never regresses. The caller decides whether a
@@ -62,34 +62,6 @@ public final class SubServerChunkVersions {
 			return false;
 		}
 		boundaries.put(key, incoming);
-		return true;
-	}
-
-	/**
-	 * Records one completed tick that changed this chunk: the version advances by exactly one and the boundary moves to
-	 * that tick.
-	 *
-	 * @return false when the chunk was never anchored, or the tick does not move forward
-	 */
-	public boolean advance(Identifier dimension, ChunkPos position, long completedTick) {
-		if (dimension == null || position == null) return false;
-		var key = new Key(dimension, position);
-		var current = boundaries.get(key);
-		if (current == null || completedTick <= current.completedTick()) return false;
-		boundaries.put(key, new Boundary(completedTick, current.version() + 1));
-		return true;
-	}
-
-	/**
-	 * Records one completed tick that changed nothing in this chunk: the completed tick moves forward and the version
-	 * stays where it is, which is the rule for a checked-unchanged tick.
-	 */
-	public boolean unchanged(Identifier dimension, ChunkPos position, long completedTick) {
-		if (dimension == null || position == null) return false;
-		var key = new Key(dimension, position);
-		var current = boundaries.get(key);
-		if (current == null || completedTick <= current.completedTick()) return false;
-		boundaries.put(key, new Boundary(completedTick, current.version()));
 		return true;
 	}
 
