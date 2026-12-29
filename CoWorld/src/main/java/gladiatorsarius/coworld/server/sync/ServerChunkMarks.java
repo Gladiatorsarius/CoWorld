@@ -256,8 +256,12 @@ public final class ServerChunkMarks {
 		return watched == null ? null : watched.get(pack(chunk.position().x(), chunk.position().z()));
 	}
 
-	/** How many chunks are watched. */
+	/** How many chunks are watched, across every dimension. */
 	public int watchedCount() {
-		return marks.size();
+		int watched = 0;
+		for (Long2ObjectOpenHashMap<EnumSet<Family>> dimension : marks.values()) {
+			watched += dimension.size();
+		}
+		return watched;
 	}
 }
