@@ -174,8 +174,8 @@ Malformed length prefixes are rejected before allocation.
 
 | Record | Field | Type and bounds | Required validation |
 |---|---|---|---|
-| Hello | release version | UTF-8 string, 1-32 encoded bytes | Exact CoWorld release match for V1 |
-| Hello | protocol version | Signed 32-bit `int` | Exact V1 value; no downgrade |
+| Hello | release version | UTF-8 string, 1-32 encoded bytes | Exact CoWorld release match; the release check runs before the protocol version |
+| Hello | protocol version | Signed 32-bit `int` | A version `ProtocolVersion.isSupported` accepts; no downgrade. The play connection announces V1 today |
 | Hello | offloading preference | Boolean | Required |
 | Hello | disk allowance | Signed 64-bit `long`, bytes | Negative values make Hello invalid; zero or negative declines; values above `Long.MAX_VALUE` are not representable |
 | Hello | client simulation distance | Signed 32-bit `int`, chunks | Negative values make Hello invalid; zero remains valid but yields zero radius |

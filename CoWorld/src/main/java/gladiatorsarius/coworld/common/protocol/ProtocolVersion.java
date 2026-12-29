@@ -4,7 +4,12 @@ public final class ProtocolVersion {
 	public static final int V1 = 1;
 	/** A transfer unit names the entity groups it carries, and a group's state travels as its own payload. */
 	public static final int V2 = 2;
-	public static final int CURRENT = V2;
+	/**
+	 * Reserved for the session's child attestation, which lands with the transport that sends it. Nothing gates a
+	 * payload on the announced version yet, and this constant does not by itself change what a peer sends.
+	 */
+	public static final int V3 = 3;
+	public static final int CURRENT = V3;
 	public static final String V1_SCHEMA_ID = "coworld-v1";
 	/**
 	 * The version of the {@code coworld-v1} schema this build writes. It moves when a chunk's canonical bytes or their
@@ -16,10 +21,13 @@ public final class ProtocolVersion {
 	}
 
 	/**
-	 * Whether this build speaks a peer's protocol. V1 peers are still accepted because a chunk-only session is
-	 * unchanged by V2; a group transfer is only ever offered to a peer that announced V2.
+	 * Whether this build speaks a peer's protocol. The versions are contiguous, so this is a range: V1 peers are
+	 * still accepted because a chunk-only session is unchanged by V2, and V3 is accepted because the release-version
+	 * check already decides which builds may talk at all. Acceptance is not a capability: nothing here promises a
+	 * payload the peer announced a version for, and the attestation is gated on the attestation arriving, never on
+	 * the announced number.
 	 */
 	public static boolean isSupported(int protocolVersion) {
-		return protocolVersion == V1 || protocolVersion == V2;
+		return protocolVersion >= V1 && protocolVersion <= CURRENT;
 	}
 }

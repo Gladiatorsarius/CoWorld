@@ -10,8 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProtocolVersionTest {
 	@Test
-	void currentIsV2() {
-		assertEquals(ProtocolVersion.V2, ProtocolVersion.CURRENT);
+	void currentIsV3() {
+		assertEquals(3, ProtocolVersion.CURRENT, "the wire number is part of the contract, not just the constant");
+		assertEquals(ProtocolVersion.V3, ProtocolVersion.CURRENT);
 	}
 
 	@Test
@@ -29,8 +30,14 @@ class ProtocolVersionTest {
 		assertTrue(ProtocolVersion.isSupported(ProtocolVersion.V1));
 	}
 
+	@Test
+	void acceptsV2AndV3() {
+		assertTrue(ProtocolVersion.isSupported(ProtocolVersion.V2));
+		assertTrue(ProtocolVersion.isSupported(ProtocolVersion.V3));
+	}
+
 	@ParameterizedTest
-	@ValueSource(ints = {-1, 0, 3})
+	@ValueSource(ints = {-1, 0, ProtocolVersion.CURRENT + 1})
 	void rejectsUnsupportedVersion(int version) {
 		assertFalse(ProtocolVersion.isSupported(version));
 	}
