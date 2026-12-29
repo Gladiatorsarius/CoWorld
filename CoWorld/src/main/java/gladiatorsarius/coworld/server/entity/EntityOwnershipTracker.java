@@ -102,7 +102,6 @@ public final class EntityOwnershipTracker {
 				}
 				if (!destination.owner().equals(previousOwner)) crossing = true;
 			}
-			CompletedGroup previous = oldByMember.get(lead);
 			if (crossing) {
 				var previousOwners = new HashMap<UUID, Owner>();
 				var previousLeads = new HashSet<UUID>();

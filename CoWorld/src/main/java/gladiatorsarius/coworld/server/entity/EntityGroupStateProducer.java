@@ -29,7 +29,6 @@ public final class EntityGroupStateProducer {
 		Optional<byte[]> state(UUID member);
 	}
 
-	/** One group, ready to send: its members in the order the destination must write them. */
 	/** A member whose captured state is larger than one link frame carries, which no retry can change. */
 	public static final class MemberTooLarge extends RuntimeException {
 		private MemberTooLarge(java.util.UUID member, RuntimeException cause) {
@@ -37,6 +36,7 @@ public final class EntityGroupStateProducer {
 		}
 	}
 
+	/** One group, ready to send: its members in the order the destination must write them. */
 	public record Produced(Group group, List<Member> members) {
 		public Produced {
 			Objects.requireNonNull(group, "group");

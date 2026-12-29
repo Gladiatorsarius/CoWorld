@@ -117,7 +117,13 @@ public final class EntityTransferCoordinator {
 	}
 
 	/** One group's refused attempts at this destination: when it may try again, how many, why, and for which group. */
-	private record Refused(long notBefore, int count, String reason, Owner destination, Set<UUID> members) {
+	private record Refused(long notBefore, int count, String reason, Owner destination, Set<UUID> members,
+			long lastSeen) {
+
+		/** The same refusal, seen again at this boundary: a group the level misses for a moment keeps its budget. */
+		Refused seen(long boundary) {
+			return new Refused(notBefore, count, reason, destination, members, boundary);
+		}
 		/**
 		 * Whether this record refuses exactly this group at this destination. A record with no destination is a plain
 		 * backoff - a group whose membership changed - and describes no group, so it always waits out.
@@ -137,8 +143,6 @@ public final class EntityTransferCoordinator {
 	private final Map<Identifier, Map<UUID, Owner>> authority = new HashMap<>();
 	/** When each member was last in its level's roster, per dimension, so a member that left is forgotten. */
 	private final Map<Identifier, Map<UUID, Long>> lastSeen = new HashMap<>();
-	/** When each refused lead was last in its level's roster, so a flicker does not hand it a fresh budget. */
-	private final Map<Identifier, Map<UUID, Long>> refusalSeen = new HashMap<>();
 	/** How many times a group has been refused, and when it may try again, per dimension and lead. */
 	private final Map<Identifier, Map<UUID, Refused>> refused = new HashMap<>();
 	/** The attempt id of the payloads this server has sent, which the destination echoes back. */
@@ -166,14 +170,14 @@ public final class EntityTransferCoordinator {
 		var owners = authority.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var seen = lastSeen.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var refusals = refused.computeIfAbsent(dimension, unused -> new HashMap<>());
-		var refusedSeen = refusalSeen.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var byChunk = new HashMap<ChunkPos, Ownership>();
 		var destinations = new HashMap<UUID, Ownership>();
 		for (Group group : topology.groups().values()) {
 			Ownership destination = committed.ownership(group.chunk());
 			byChunk.put(group.chunk(), destination);
 			destinations.put(group.lead(), destination);
-			refusedSeen.put(group.lead(), completedTick);
+			var seenRefusal = refusals.get(group.lead());
+			if (seenRefusal != null) refusals.put(group.lead(), seenRefusal.seen(completedTick));
 			// A member nobody has seen yet is where its group is: spawning or joining is not a crossing.
 			for (UUID member : group.members()) {
 				owners.putIfAbsent(member, destination.owner());
@@ -196,7 +200,8 @@ public final class EntityTransferCoordinator {
 			if (gone) continue;
 			if (regrouped) {
 				// A changed group is not a failed attempt: it waits one window and is planned again from the topology.
-				refusals.put(lead, new Refused(completedTick + RETRY_TICKS, 0, "members changed", null, Set.of()));
+				refusals.put(lead,
+					new Refused(completedTick + RETRY_TICKS, 0, "members changed", null, Set.of(), completedTick));
 				CoWorldLog.debug("[entity] group released dimension={} lead={} reason=members changed", dimension,
 					lead);
 				continue;
@@ -323,12 +328,9 @@ public final class EntityTransferCoordinator {
 		// come back with a fresh budget and five more captures.
 		for (var lead = refusals.keySet().iterator(); lead.hasNext();) {
 			UUID id = lead.next();
-			long seenAt = refusedSeen.getOrDefault(id, completedTick);
-			if (completedTick - seenAt <= AUTHORITY_WINDOW_TICKS) continue;
+			if (completedTick - refusals.get(id).lastSeen() <= AUTHORITY_WINDOW_TICKS) continue;
 			lead.remove();
-			refusedSeen.remove(id);
 		}
-		refusedSeen.keySet().retainAll(refusals.keySet());
 		return begun;
 	}
 
@@ -357,7 +359,7 @@ public final class EntityTransferCoordinator {
 		var failures = refused.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var previous = failures.get(lead);
 		int count = previous == null || !previous.describes(destination, members) ? 1 : previous.count() + 1;
-		var next = new Refused(boundary + waitFor(reason, count), count, reason, destination, members);
+		var next = new Refused(boundary + waitFor(reason, count), count, reason, destination, members, boundary);
 		failures.put(lead, next);
 		if (count >= attemptsFor(reason)) {
 			CoWorldLog.info("[entity] group abandoned dimension={} lead={} reason={}", dimension, lead, reason);
@@ -440,7 +442,6 @@ public final class EntityTransferCoordinator {
 	public void clear() {
 		authority.clear();
 		lastSeen.clear();
-		refusalSeen.clear();
 		refused.clear();
 		transfers.clear();
 		installs.clear();
