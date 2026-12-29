@@ -77,8 +77,18 @@ public final class PendingDrops {
 
 	/** Forget everything older than the timeout, which is a break the owner never confirmed. */
 	public void expire(long now) {
-		waiting.values().forEach(queue -> queue.removeIf(broken -> now - broken.recordedAt() > TTL_TICKS));
-		waiting.values().removeIf(Deque::isEmpty);
+		if (waiting.isEmpty()) return;
+		// A chunk's queue is appended in the order the breaks were recorded, so the oldest break of a chunk is its head:
+		// a break that is still inside the timeout means every break behind it is too, and the sweep stops at that chunk
+		// instead of walking its entries. What a tick pays is one comparison per chunk holding a break, not one per break.
+		var iterator = waiting.values().iterator();
+		while (iterator.hasNext()) {
+			var queue = iterator.next();
+			while (!queue.isEmpty() && now - queue.peekFirst().recordedAt() > TTL_TICKS) {
+				queue.removeFirst();
+			}
+			if (queue.isEmpty()) iterator.remove();
+		}
 	}
 
 	/** Forget this player's breaks: a player who left is owed nothing here. */
@@ -89,6 +99,8 @@ public final class PendingDrops {
 
 	/** How many breaks are waiting, which is what makes the bound observable. */
 	public int size() {
-		return waiting.values().stream().mapToInt(Deque::size).sum();
+		int total = 0;
+		for (var queue : waiting.values()) total += queue.size();
+		return total;
 	}
 }
