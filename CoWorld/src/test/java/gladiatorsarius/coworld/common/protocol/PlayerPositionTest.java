@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -75,5 +76,24 @@ class PlayerPositionTest {
 
 	private static PlayerPosition position() {
 		return new PlayerPosition(SESSION, PLAYER, 1L, 0.0, 64.0, 0.0, 0.0, 0.0, 0.0, 0.0f, 0.0f, true);
+	}
+
+	@Test
+	void everyBoundIsInclusiveAtItsEdge() {
+		assertDoesNotThrow(() -> new PlayerPosition(SESSION, PLAYER, 0L, PlayerPosition.MAX_COORDINATE,
+			PlayerPosition.MAX_COORDINATE, -PlayerPosition.MAX_COORDINATE, PlayerPosition.MAX_SPEED,
+			-PlayerPosition.MAX_SPEED, PlayerPosition.MAX_SPEED, PlayerPosition.MAX_YAW, -PlayerPosition.MAX_PITCH,
+			false), "a tick of zero and every coordinate, speed, yaw and pitch exactly at its bound are legal");
+		assertThrows(IllegalArgumentException.class, () -> new PlayerPosition(SESSION, PLAYER, -1L, 0.0, 0.0, 0.0,
+			0.0, 0.0, 0.0, 0.0f, 0.0f, false), "a negative tick is not");
+		assertThrows(IllegalArgumentException.class, () -> new PlayerPosition(SESSION, PLAYER, 0L,
+			PlayerPosition.MAX_COORDINATE * 2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0f, 0.0f, false),
+			"a coordinate past its bound is not");
+		assertThrows(IllegalArgumentException.class, () -> new PlayerPosition(SESSION, PLAYER, 0L, 0.0, 0.0, 0.0,
+			PlayerPosition.MAX_SPEED * 2, 0.0, 0.0, 0.0f, 0.0f, false), "a speed past its bound is not");
+		assertThrows(IllegalArgumentException.class, () -> new PlayerPosition(SESSION, PLAYER, 0L, 0.0, 0.0, 0.0,
+			0.0, 0.0, 0.0, PlayerPosition.MAX_YAW + 1.0f, 0.0f, false), "a yaw past a full turn is not");
+		assertThrows(IllegalArgumentException.class, () -> new PlayerPosition(SESSION, PLAYER, 0L, 0.0, 0.0, 0.0,
+			0.0, 0.0, 0.0, 0.0f, PlayerPosition.MAX_PITCH + 1.0f, false), "a pitch past the vertical is not");
 	}
 }

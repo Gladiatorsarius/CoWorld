@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -76,5 +77,19 @@ class PlayerInputTest {
 		assertTrue(input.forPlayer(SESSION, PLAYER));
 		assertFalse(input.forPlayer(new UUID(0, 83), PLAYER), "another session may not apply it");
 		assertFalse(input.forPlayer(SESSION, new UUID(0, 84)), "another player may not have it");
+	}
+
+	@Test
+	void everyBoundIsInclusiveAtItsEdge() {
+		assertDoesNotThrow(() -> new PlayerInput(SESSION, PLAYER, 0L, KEYS, PlayerInput.MAX_YAW,
+			-PlayerInput.MAX_PITCH), "a tick of zero and a yaw and pitch exactly at their bounds are legal");
+		assertThrows(IllegalArgumentException.class,
+			() -> new PlayerInput(SESSION, PLAYER, -1L, KEYS, 0.0f, 0.0f), "a negative tick is not");
+		assertThrows(IllegalArgumentException.class,
+			() -> new PlayerInput(SESSION, PLAYER, 0L, KEYS, PlayerInput.MAX_YAW + 1.0f, 0.0f),
+			"a yaw past a full turn is not");
+		assertThrows(IllegalArgumentException.class,
+			() -> new PlayerInput(SESSION, PLAYER, 0L, KEYS, 0.0f, PlayerInput.MAX_PITCH + 1.0f),
+			"a pitch past the vertical is not");
 	}
 }
