@@ -121,6 +121,22 @@ class BorderBandCaptureDriverTest {
     }
 
     @Test
+    void retiringAChunkClearsTheRecordsOfItsBoundaries() {
+        // retire() is public surface the server keeps, so its live behaviour keeps its test: a retired boundary must
+        // not leave throw records behind for a chunk nobody tracks.
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
+        assertEquals(1, driver.distinctThrows(tracked));
+
+        driver.retire(DIMENSION, A);
+
+        assertEquals(0, driver.distinctThrows(tracked),
+            "a retired boundary must not leave throw records behind");
+    }
+
+    @Test
     void aReadableSideDoesNotClearTheOtherSidesFailureRecord() {
         // Side A throws on every read while side B reads fine. If a success on B cleared the whole boundary, A's
         // record would be gone after the first visit and the count would be 0, which is the log stream the dedupe
