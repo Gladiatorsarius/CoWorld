@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.sync;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -54,6 +55,40 @@ class ServerSyncCoordinatorTest {
 
 		assertEquals(CacheCompatibilityValidator.Reason.OTHER_WORLD,
 			ServerSyncCoordinator.reuseDecision(other, IDENTITY, "0.106.0-alpha", "26.3", manifest).reason());
+	}
+
+	@Test
+	void findsASessionByIdWithoutWalkingEveryLiveSession() {
+		var index = new ServerSyncCoordinator.SessionIndex<String>();
+		UUID sessionId = UUID.fromString("00000000-0000-4000-8000-0000000000a1");
+		index.bind(sessionId, "live");
+
+		assertEquals("live", index.get(sessionId));
+		assertNull(index.get(UUID.fromString("00000000-0000-4000-8000-0000000000a2")));
+		assertNull(index.get(null));
+	}
+
+	@Test
+	void aClosingSessionDoesNotDropTheSessionThatTookItsId() {
+		var index = new ServerSyncCoordinator.SessionIndex<String>();
+		UUID sessionId = UUID.fromString("00000000-0000-4000-8000-0000000000b1");
+		index.bind(sessionId, "replaced");
+		index.bind(sessionId, "current");
+
+		index.unbind(sessionId, "replaced");
+
+		assertEquals("current", index.get(sessionId));
+	}
+
+	@Test
+	void forgetsASessionWhenItIsTheOneBound() {
+		var index = new ServerSyncCoordinator.SessionIndex<String>();
+		UUID sessionId = UUID.fromString("00000000-0000-4000-8000-0000000000c1");
+		index.bind(sessionId, "only");
+
+		index.unbind(sessionId, "only");
+
+		assertNull(index.get(sessionId));
 	}
 
 	@Test

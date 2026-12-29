@@ -64,6 +64,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	private static final int OUTBOUND_HIGH_WATER = 64;
 
 	private final Map<ServerPlayer, Session> sessions = new ConcurrentHashMap<>();
+	private final SessionIndex<Session> sessionsById = new SessionIndex<>();
 	/** The players a chunk snapshot may be queued for, kept past file admission: snapshots outlive it. */
 	private final Map<ServerPlayer, SnapshotSession> snapshotSessions = new ConcurrentHashMap<>();
 	private final ExecutorService manifestExecutor = boundedExecutor("coworld-sync-manifest", 16);
@@ -76,6 +77,33 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				thread.setDaemon(true);
 				return thread;
 			}, new ThreadPoolExecutor.AbortPolicy());
+	}
+
+	/**
+	 * The session-id lookup a claim makes, without walking every live session.
+	 *
+	 * <p>A claim asks this once per candidate per unit, so the answer has to be a map get rather than a scan of every
+	 * player's session. Removal names the instance it removes: a session that is closing must never drop the session
+	 * that took over its id, which is exactly what a plain {@code remove(id)} would do on a rejoin that reuses one.
+	 */
+	static final class SessionIndex<T> {
+		private final Map<UUID, T> byId = new ConcurrentHashMap<>();
+
+		void bind(UUID sessionId, T session) {
+			byId.put(sessionId, session);
+		}
+
+		void unbind(UUID sessionId, T session) {
+			byId.remove(sessionId, session);
+		}
+
+		T get(UUID sessionId) {
+			return sessionId == null ? null : byId.get(sessionId);
+		}
+
+		void clear() {
+			byId.clear();
+		}
 	}
 
 	private static final class Session {
@@ -135,21 +163,13 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	 */
 	@Override
 	public boolean caughtUp(UUID sessionId, TransferUnit unit) {
-		if (sessionId == null) {
+		Session session = sessionsById.get(sessionId);
+		if (session == null || session.closed) {
 			return false;
 		}
-		for (var session : sessions.values()) {
-			if (!sessionId.equals(session.sessionId)) {
-				continue;
-			}
-			if (session.closed) {
-				return false;
-			}
-			var admission = session.admission;
-			return admission != null && admission.phase() == SyncAdmission.Phase.ADMITTED
-				&& session.producerDone && !session.reading.get() && session.outbound.isEmpty();
-		}
-		return false;
+		var admission = session.admission;
+		return admission != null && admission.phase() == SyncAdmission.Phase.ADMITTED
+			&& session.producerDone && !session.reading.get() && session.outbound.isEmpty();
 	}
 
 	/**
@@ -171,6 +191,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		session.declared = declared;
 		session.sessionId = sessionId;
 		close(sessions.put(player, session));
+		sessionsById.bind(sessionId, session);
 		snapshotSessions.put(player, new SnapshotSession(sessionId,
 			new TokenBucket(syncSpeedLimit, System::nanoTime), syncSpeedLimit));
 		try {
@@ -509,19 +530,21 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	public void stop() {
-		sessions.values().forEach(ServerSyncCoordinator::close);
+		sessions.values().forEach(this::close);
 		sessions.clear();
+		sessionsById.clear();
 		snapshotSessions.clear();
 		manifestExecutor.shutdownNow();
 		readExecutor.shutdownNow();
 	}
 
-	private static void close(Session session) {
+	private void close(Session session) {
 		if (session == null) {
 			return;
 		}
 		session.closed = true;
 		if (session.sessionId != null) {
+			sessionsById.unbind(session.sessionId, session);
 		}
 		if (session.readTask != null) {
 			session.readTask.cancel(true);
