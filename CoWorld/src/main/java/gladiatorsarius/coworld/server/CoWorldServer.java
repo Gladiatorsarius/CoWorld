@@ -665,8 +665,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 		}
 		if (seeds > 0) {
-			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={}",
-				tick, seeds, offers, complete);
+			// The candidate count is what a round with seeds and no offers turns on: a round with nobody to offer to
+			// ranks its samples and wins nothing, which reads exactly like a round that found nothing to rank.
+			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={} candidates={}",
+				tick, seeds, offers, complete, facts.candidates().size());
 		}
 	}
 
