@@ -878,6 +878,10 @@ public final class ClientNetworkBridge {
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Stop.TYPE,
 			(payload, context) -> handovers.toChild(payload));
+		// The destination's own step: the coordinator sends the marker to the destination, and a child destination
+		// reaches it only through this client.
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.FinalMarker.TYPE,
+			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Commit.TYPE,
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE,

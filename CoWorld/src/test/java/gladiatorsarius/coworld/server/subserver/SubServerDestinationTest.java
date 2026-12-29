@@ -7,6 +7,7 @@ import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -24,6 +25,7 @@ class SubServerDestinationTest {
 	private static final UUID OTHER_SESSION = new UUID(0L, 142L);
 	private static final UUID SOURCE_SESSION = new UUID(0L, 143L);
 	private static final long ATTEMPT = 7L;
+	private static final UUID STATE = new UUID(0L, 144L);
 	private static final long SOURCE_GENERATION = 3L;
 
 	private static HandoverPackets.Offer offer(long attempt, UUID destination, long generation, ChunkPos... chunks) {
@@ -129,6 +131,73 @@ class SubServerDestinationTest {
 		assertFalse(destination.holding(ATTEMPT));
 		assertTrue(destination.memberInstalled(ATTEMPT, DIMENSION, SECOND, SOURCE_GENERATION, 4L, 2L).isEmpty());
 		assertFalse(destination.forget(ATTEMPT));
+	}
+
+	private static HandoverPackets.FinalState stoppedAt(long tick, long version) {
+		return new HandoverPackets.FinalState(Map.of(FIRST, tick, SECOND, tick),
+			new HandoverPackets.Boundary(Map.of(FIRST, new HandoverPackets.Frontier(tick + 1, version),
+				SECOND, new HandoverPackets.Frontier(tick + 1, version))), STATE);
+	}
+
+	private static SubServerDestination.Reached reached(Map<ChunkPos, HandoverPackets.Frontier> held) {
+		return (dimension, member) -> DIMENSION.equals(dimension) ? held.get(member) : null;
+	}
+
+	@Test
+	void theInstallationIsAttestedOnceEveryMemberReachesTheFinalFrontier() {
+		var destination = new SubServerDestination();
+		destination.offer(offer(ATTEMPT, SESSION, SOURCE_GENERATION, FIRST, SECOND), SESSION);
+		assertTrue(destination.finalState(ATTEMPT, stoppedAt(6L, 2L)));
+		var atFrontier = Map.of(FIRST, new HandoverPackets.Frontier(7L, 2L),
+			SECOND, new HandoverPackets.Frontier(7L, 2L));
+
+		var installed = destination.finalInstalled(ATTEMPT, reached(atFrontier));
+
+		assertTrue(installed.isPresent());
+		assertEquals(ATTEMPT, installed.get().attemptId());
+		assertEquals(STATE, installed.get().state().stateId());
+		assertEquals(Map.of(FIRST, 6L, SECOND, 6L), installed.get().state().lastCompletedTicksAtStop());
+		assertTrue(destination.finalInstalled(ATTEMPT, reached(atFrontier)).isEmpty(), "attested once");
+	}
+
+	@Test
+	void aMemberShortOfItsFinalFrontierAttestsNothing() {
+		var destination = new SubServerDestination();
+		destination.offer(offer(ATTEMPT, SESSION, SOURCE_GENERATION, FIRST, SECOND), SESSION);
+		destination.finalState(ATTEMPT, stoppedAt(6L, 2L));
+
+		var oneBehind = Map.of(FIRST, new HandoverPackets.Frontier(7L, 2L),
+			SECOND, new HandoverPackets.Frontier(6L, 2L));
+		var missing = Map.of(FIRST, new HandoverPackets.Frontier(7L, 2L));
+
+		assertTrue(destination.finalInstalled(ATTEMPT, reached(oneBehind)).isEmpty());
+		assertTrue(destination.finalInstalled(ATTEMPT, reached(missing)).isEmpty());
+	}
+
+	@Test
+	void aMarkerForAnAttemptThisDestinationDoesNotHoldIsRefused() {
+		var destination = new SubServerDestination();
+
+		assertFalse(destination.finalState(ATTEMPT, stoppedAt(6L, 2L)));
+		assertFalse(destination.finalState(ATTEMPT, null));
+		assertTrue(destination.finalInstalled(ATTEMPT, reached(Map.of())).isEmpty());
+	}
+
+	@Test
+	void theInstallationEchoesTheMarkersNumbersWithoutItsBookkeeping() {
+		var destination = new SubServerDestination();
+		destination.offer(offer(ATTEMPT, SESSION, SOURCE_GENERATION, FIRST, SECOND), SESSION);
+		var carried = new HandoverPackets.FinalState(Map.of(FIRST, 6L, SECOND, 6L),
+			new HandoverPackets.Boundary(Map.of(FIRST, new HandoverPackets.Frontier(7L, 2L),
+				SECOND, new HandoverPackets.Frontier(7L, 2L))), STATE,
+			Map.of(FIRST, new HandoverPackets.InputBookkeeping(new byte[] {1, 2})));
+		destination.finalState(ATTEMPT, carried);
+
+		var installed = destination.finalInstalled(ATTEMPT, reached(Map.of(
+			FIRST, new HandoverPackets.Frontier(7L, 2L), SECOND, new HandoverPackets.Frontier(7L, 2L))));
+
+		assertTrue(installed.isPresent());
+		assertTrue(installed.get().state().inputs().isEmpty(), "the bookkeeping is the source's to send");
 	}
 
 	@Test

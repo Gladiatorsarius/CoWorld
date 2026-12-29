@@ -143,6 +143,8 @@ public final class SubServerAgent {
 	private final SubServerCatchUp catchUp = new SubServerCatchUp();
 	/** Cycles the client relayed, applied at the next paused tail: a level is written on the server thread. */
 	private final Queue<CyclePackets.Cycle> catchUpQueue = new ConcurrentLinkedQueue<>();
+	/** Final markers the client relayed, compared with what this child holds at the next tail. */
+	private final Queue<HandoverPackets.FinalMarker> finalMarkers = new ConcurrentLinkedQueue<>();
 	/** The boundary every chunk this child installed continues from. */
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	/** The stops waiting for the tail that reports them: captured at one tail, answered at the next. */
@@ -506,6 +508,12 @@ public final class SubServerAgent {
 				}
 				CoWorldLog.debug("[subserver] stop attempt={} unit={}", stop.attemptId(), stop.unit());
 			}
+			case HandoverPackets.FinalMarker marker -> {
+				// Queued, not acted on here: the comparison reads what this child has applied, which only the tail
+				// writes, and the answer is built from that same state.
+				finalMarkers.add(marker);
+				CoWorldLog.debug("[subserver] final marker attempt={}", marker.attemptId());
+			}
 			case HandoverPackets.Commit commit -> {
 				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
 				offers.retire(commit.attemptId());
@@ -806,6 +814,8 @@ public final class SubServerAgent {
 			// The source's relayed results land after this tail's installs and before the next tail produces, so a chunk
 			// installed here takes its first catch-up record on the tick after its install.
 			applyCatchUps();
+			// A marker is answered from what this tail has just applied, so it runs after the catch-up and not before.
+			applyFinalMarkers();
 			// The client holds its relays while this child's intake has no room, so the room it reports is what keeps
 			// a burst at a join from being refused for arriving before this tail. One frame per change is enough:
 			// the client acts on the number, not on how often it hears it.
@@ -938,6 +948,35 @@ public final class SubServerAgent {
 			CoWorldLog.debug("[subserver] catch-up sequence={} applied={} dropped={} advanced={} followed={}",
 				cycle.sequence(), applied.records(), applied.dropped(), applied.advanced(), catchUp.followedChunks());
 		}
+	}
+
+	/**
+	 * Every final marker this child has taken: the state the source stopped at, and the installation answer when this
+	 * child holds every member of the unit at or after the frontier that marker names. A marker for an attempt this
+	 * child never prepared attests nothing.
+	 */
+	private void applyFinalMarkers() {
+		HandoverPackets.FinalMarker marker;
+		while ((marker = finalMarkers.poll()) != null) {
+			if (!destination.finalState(marker.attemptId(), marker.state())) {
+				CoWorldLog.debug("[subserver] final marker for an attempt this child does not hold attempt={}",
+					marker.attemptId());
+				continue;
+			}
+			destination.finalInstalled(marker.attemptId(), this::reachedFrontier).ifPresent(installed -> {
+				if (send(HandoverRelay.frame(installed))) {
+					CoWorldLog.debug("[subserver] installed attempt={} members={}", installed.attemptId(),
+						installed.state().boundary().chunks().size());
+				}
+			});
+		}
+	}
+
+	/** Where this child's copy of one member stands, or null when it holds none: only what it has applied counts. */
+	private HandoverPackets.Frontier reachedFrontier(Identifier dimension, ChunkPos member) {
+		return catchUp.reached(dimension, member)
+			.map(reached -> new HandoverPackets.Frontier(reached.completedTick(), reached.version()))
+			.orElse(null);
 	}
 
 	/**
