@@ -56,6 +56,17 @@ public final class ChunkSnapshotOrderGameTest {
 	/** The hold: load the chunk and keep it resident without simulating it, so its content cannot change. */
 	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
 
+
+	/**
+	 * One snapshot as these assertions need it. The packet's canonical bytes are deliberately not kept: a case runs
+	 * hundreds of ticks, and holding every capture of the plan would spend the run's heap on data nothing reads.
+	 */
+	private record Sent(UUID sessionId, int x, int z, long completedTick) {
+		private static Sent of(SnapshotPackets.Snapshot snapshot) {
+			return new Sent(snapshot.sessionId(), snapshot.x(), snapshot.z(), snapshot.completedTick());
+		}
+	}
+
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void ownershipChunksAreSentBeforeViewChunks(GameTestHelper helper) {
 		var level = helper.getLevel();
@@ -69,7 +80,7 @@ public final class ChunkSnapshotOrderGameTest {
 		var chain = chain(level, owning(dimension, session, List.of(center)), still(dimension, 1, 2, origin), marks);
 		chain.join(session);
 		var held = square(center, 1);
-		var sent = new ArrayList<SnapshotPackets.Snapshot>();
+		var sent = new ArrayList<Sent>();
 		var ready = new AtomicBoolean();
 		var requested = new AtomicBoolean();
 		var finished = new AtomicBoolean();
@@ -82,7 +93,7 @@ public final class ChunkSnapshotOrderGameTest {
 					ready.set(allLoaded(level, held));
 					return;
 				}
-				chain.tick((id, snapshot) -> sent.add(snapshot));
+				if (sent.size() < 2) chain.tick((id, snapshot) -> sent.add(Sent.of(snapshot)));
 			} catch (Throwable thrown) {
 				failed.set(thrown);
 			}
@@ -128,7 +139,7 @@ public final class ChunkSnapshotOrderGameTest {
 			still(dimension, 2, 0, origin), marks);
 		chain.join(session);
 		var held = List.of(center, ringOne, ringTwoLowX, ringTwoHighX);
-		var sent = new ArrayList<SnapshotPackets.Snapshot>();
+		var sent = new ArrayList<Sent>();
 		var ready = new AtomicBoolean();
 		var requested = new AtomicBoolean();
 		var finished = new AtomicBoolean();
@@ -141,7 +152,7 @@ public final class ChunkSnapshotOrderGameTest {
 					ready.set(allLoaded(level, held));
 					return;
 				}
-				chain.tick((id, snapshot) -> sent.add(snapshot));
+				if (sent.size() < 4) chain.tick((id, snapshot) -> sent.add(Sent.of(snapshot)));
 			} catch (Throwable thrown) {
 				failed.set(thrown);
 			}
@@ -177,7 +188,8 @@ public final class ChunkSnapshotOrderGameTest {
 		var chain = chain(level, owning(dimension, session, List.of(center)), still(dimension, 1, 0, origin), marks);
 		chain.join(session);
 		var held = List.of(center);
-		var sent = new ArrayList<SnapshotPackets.Snapshot>();
+		var sent = new ArrayList<Sent>();
+		var received = new AtomicInteger();
 		var ready = new AtomicBoolean();
 		var requested = new AtomicBoolean();
 		var left = new AtomicBoolean();
@@ -194,11 +206,11 @@ public final class ChunkSnapshotOrderGameTest {
 				}
 				if (left.get()) {
 					ticksAfterSend.incrementAndGet();
-					chain.tick((id, snapshot) -> sent.add(snapshot));
+					chain.tick((id, snapshot) -> record(received, sent, snapshot));
 					return;
 				}
-				chain.tick((id, snapshot) -> sent.add(snapshot));
-				if (!sent.isEmpty()) {
+				chain.tick((id, snapshot) -> record(received, sent, snapshot));
+				if (received.get() > 0) {
 					left.set(true);
 					chain.leave(session);
 				}
@@ -213,8 +225,8 @@ public final class ChunkSnapshotOrderGameTest {
 				helper.assertTrue(failed.get() == null, "the chain failed: " + failed.get());
 				helper.assertTrue(ticksAfterSend.get() > 4, "the session was not given ticks to stay quiet: "
 					+ ticksAfterSend.get());
-				helper.assertTrue(sent.size() == 1,
-					"a session that left still received snapshots: " + sent.size());
+				helper.assertTrue(received.get() == 1,
+					"a session that left still received snapshots: " + received.get());
 			} finally {
 				chain.stop();
 				ServerChunkMarks.clear();
@@ -223,8 +235,12 @@ public final class ChunkSnapshotOrderGameTest {
 		});
 	}
 
-	private static void assertAt(GameTestHelper helper, SnapshotPackets.Snapshot snapshot, ChunkPos expected,
-			String which) {
+	private static void record(AtomicInteger received, List<Sent> kept, SnapshotPackets.Snapshot snapshot) {
+		received.incrementAndGet();
+		if (kept.isEmpty()) kept.add(Sent.of(snapshot));
+	}
+
+	private static void assertAt(GameTestHelper helper, Sent snapshot, ChunkPos expected, String which) {
 		helper.assertTrue(snapshot.x() == expected.x() && snapshot.z() == expected.z(),
 			"the snapshot for " + which + " was " + snapshot.x() + "," + snapshot.z());
 	}

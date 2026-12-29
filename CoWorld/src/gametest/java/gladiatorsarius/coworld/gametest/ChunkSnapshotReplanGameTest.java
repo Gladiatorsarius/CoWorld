@@ -54,6 +54,17 @@ public final class ChunkSnapshotReplanGameTest {
 	private static final int STATIONARY_TICKS = 2;
 	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
 
+
+	/**
+	 * One snapshot as these assertions need it. The packet's canonical bytes are deliberately not kept: a case runs
+	 * hundreds of ticks, and holding every capture of the plan would spend the run's heap on data nothing reads.
+	 */
+	private record Sent(UUID sessionId, int x, int z, long completedTick) {
+		private static Sent of(SnapshotPackets.Snapshot snapshot) {
+			return new Sent(snapshot.sessionId(), snapshot.x(), snapshot.z(), snapshot.completedTick());
+		}
+	}
+
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChangeOfMovementDirectionReordersTheNextSnapshot(GameTestHelper helper) {
 		var level = helper.getLevel();
@@ -73,7 +84,7 @@ public final class ChunkSnapshotReplanGameTest {
 			owning(dimension, session, ring(center, 1)), turning(dimension, origin, walkingFrom), marks);
 		chain.join(session);
 		var held = square(center, 1);
-		var sent = new ArrayList<SnapshotPackets.Snapshot>();
+		var sent = new ArrayList<Sent>();
 		var ready = new AtomicBoolean();
 		var requested = new AtomicBoolean();
 		var finished = new AtomicBoolean();
@@ -87,7 +98,7 @@ public final class ChunkSnapshotReplanGameTest {
 					return;
 				}
 				walkingFrom.compareAndSet(Long.MAX_VALUE, server.getTickCount() + STATIONARY_TICKS);
-				chain.tick((id, snapshot) -> sent.add(snapshot));
+				if (sent.size() < 3) chain.tick((id, snapshot) -> sent.add(Sent.of(snapshot)));
 			} catch (Throwable thrown) {
 				failed.set(thrown);
 			}
@@ -109,8 +120,7 @@ public final class ChunkSnapshotReplanGameTest {
 		});
 	}
 
-	private static void assertAt(GameTestHelper helper, SnapshotPackets.Snapshot snapshot, ChunkPos expected,
-			String which) {
+	private static void assertAt(GameTestHelper helper, Sent snapshot, ChunkPos expected, String which) {
 		helper.assertTrue(snapshot.x() == expected.x() && snapshot.z() == expected.z(),
 			"the snapshot for " + which + " was " + snapshot.x() + "," + snapshot.z());
 	}
