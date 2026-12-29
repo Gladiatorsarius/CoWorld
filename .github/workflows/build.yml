@@ -195,6 +195,13 @@ jobs:
           annotate_server_log 'the startup markers never appeared within the wait'
           cat server.log
           exit 1
+      - name: show the mod-state verdict the server decided
+        # A vetoed launch is decided at server start and only the server knows why. Notices are public on the commit, so
+        # the reason is readable without the job log, on every run, before any client test has to fail for it.
+        run: |
+          grep -hE '\[handshake\] mod-state' server.log 2>/dev/null | tail -3 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
       - name: run client game tests against it
         # The client's own output is the only place a client game test reports itself, and the game writes no log file
         # in a run directory this job can find, so the whole output is kept here and printed by the next step.
