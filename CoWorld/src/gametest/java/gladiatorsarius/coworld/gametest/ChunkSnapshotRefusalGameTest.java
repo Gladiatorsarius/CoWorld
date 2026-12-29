@@ -70,7 +70,7 @@ public final class ChunkSnapshotRefusalGameTest {
 				new ServerChunkEntities(), new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), LIMITS),
 			owning(dimension, session, List.of(center, far)), still(dimension, FAR, origin), marks);
 		chain.join(session);
-		var sent = new ArrayList<SnapshotPackets.Snapshot>();
+		var sentAnything = new AtomicBoolean();
 		var sentWhileUnloaded = new AtomicBoolean();
 		var sentAfterHolding = new AtomicBoolean();
 		var holding = new AtomicBoolean();
@@ -81,7 +81,7 @@ public final class ChunkSnapshotRefusalGameTest {
 			if (finished.get() || failed.get() != null) return;
 			try {
 				chain.tick((id, snapshot) -> {
-					sent.add(snapshot);
+					sentAnything.set(true);
 					if (snapshot.x() != far.x() || snapshot.z() != far.z()) return;
 					if (holding.get()) sentAfterHolding.set(true);
 					else sentWhileUnloaded.set(true);
@@ -98,7 +98,7 @@ public final class ChunkSnapshotRefusalGameTest {
 			finished.set(true);
 			try {
 				helper.assertTrue(failed.get() == null, "the chain failed: " + failed.get());
-				helper.assertTrue(!sent.isEmpty(), "the plan sent nothing at all");
+				helper.assertTrue(sentAnything.get(), "the plan sent nothing at all");
 				helper.assertFalse(sentWhileUnloaded.get(), "a chunk that was not resident was captured and sent");
 				helper.assertTrue(sentAfterHolding.get(),
 					"the chunk that could not be captured never came back once it was held");
