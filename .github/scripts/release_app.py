@@ -15,6 +15,9 @@ from pathlib import Path
 PROPERTIES = 'CoWorld/gradle.properties'
 LEGACY = ('v0.4.0-alpha', '13ade707a6274d43f832a664e27484c090a5a99a')
 REQUIRED_JOBS = {'build', 'client-start', 'gametest', 'mutation', 'server-smoke'}
+# The commit type decides the bump: a feature is a minor, a fix or a performance change a patch. A `!`
+# in the type, or a breaking footer, makes it a major whatever the type says.
+BUMPS = {'feat': 2, 'fix': 1, 'perf': 1}
 BOT_ID = 373504462
 BOT_LOGIN = 'coworld-release[bot]'
 REPO_ID = 1466975169
@@ -136,16 +139,32 @@ def release_anchor(repository, base, repo):
     return tag_commit
 
 
+BREAKING_FOOTER = re.compile(r'^BREAKING[ -]CHANGE: \S')
+
+
+def breaking_trailer(body):
+    """Whether the last paragraph of a body carries a breaking footer, which is where git puts trailers.
+
+    Reading the whole body would take prose that mentions the footer, or a message that quotes one, as a
+    breaking change and plan a major for it.
+    """
+    for line in reversed(body.rstrip().splitlines()):
+        if not line.strip():
+            break
+        if BREAKING_FOOTER.match(line):
+            return True
+    return False
+
+
 def next_version(repository, anchor, base):
     version = version_at(repository, base)
     major, minor, patch = map(int, version.removesuffix('-alpha').split('.'))
     bump = 0
     for commit in git(repository, 'rev-list', '--first-parent', f'{anchor}..{base}').splitlines():
         subject, _, body = git(repository, 'show', '-s', '--format=%s%n%b', commit).partition('\n')
-        # A footer in the body counts whatever the commit is, a merge included: a merge commit's body is
-        # the only place its pull request's breaking note survives, and reading it only when the subject
-        # was not a merge skipped exactly those.
-        if re.search(r'^BREAKING[ -]CHANGE:', body, re.MULTILINE):
+        # A footer counts whatever the commit is, a merge included: a merge commit's body carries its pull
+        # request's trailers, and otherwise only contributes the title on its first line.
+        if breaking_trailer(body):
             bump = 3
         if subject.startswith('Merge pull request #'):
             # GitHub's default merge message records the PR title on its first body line.
@@ -153,7 +172,7 @@ def next_version(repository, anchor, base):
         header, sep, _ = subject.partition(':')
         if sep:
             kind = header.split('(', 1)[0].lower()
-            bump = max(bump, 3 if '!' in header else {'feat': 2, 'fix': 1, 'perf': 1}.get(kind, 0))
+            bump = max(bump, 3 if '!' in header else BUMPS.get(kind, 0))
     return (None, f'{major}.{minor}.{patch + 1}-alpha', f'{major}.{minor + 1}.0-alpha', f'{major + 1}.0.0-alpha')[bump]
 
 
