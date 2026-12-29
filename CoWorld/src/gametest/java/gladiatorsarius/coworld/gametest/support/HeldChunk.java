@@ -12,7 +12,9 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A chunk no plot shares, held for one test.
@@ -29,6 +31,11 @@ import java.util.List;
  * it in the simulation graph, which is what an install needs: an inert chunk is generated and lit, but the light engine
  * runs no update for a chunk nothing simulates, so the light an install queues there is never published and the install
  * can only wait for it.
+ *
+ * <p>Everything a chunk can be refused for lives here, and so does the answer: a candidate that was loaded before the
+ * hold took it, that is not block ticking, whose columns are not dry, or whose own scheduled work does not run in time is
+ * left for the next candidate, and the last reason is the problem once they run out. A fixture only asks for a chunk and
+ * then for a capture to be accepted or waited for.
  */
 public final class HeldChunk {
 	/** The first chunk the hold tries, this many chunks from the test's plot. */
@@ -45,11 +52,6 @@ public final class HeldChunk {
 	/** The hold a capture-only fixture takes: loaded and never simulated, so what it hashes cannot change. */
 	public static final TicketType INERT = new TicketType(400, TicketType.FLAG_LOADING);
 	/**
-	 * How many captures the settle may take before a fixture reports the work it is still waiting for. It is a budget,
-	 * not a wait: the settle ends the first time a capture carries no scheduled rows.
-	 */
-	public static final int SETTLE_TICKS = 60;
-	/**
 	 * The radius the install hold is taken at: one puts the chunk at level 32, which is block ticking. The simulation
 	 * graph covers the chunk's blocks there and not its entities, whose loop asks for the entity-ticking range one
 	 * level closer, and random ticks are not in play either: they need natural spawning, which a ticket without that
@@ -57,18 +59,23 @@ public final class HeldChunk {
 	 */
 	private static final int HOLD_RADIUS = 1;
 	/**
-	 * How many tails the hold may spend waiting for a chunk to generate and load, across every candidate: the budget
-	 * is one, so a chunk that never arrives ends the prologue with its reason rather than eating the test's ticks.
+	 * How many tails the hold may spend waiting for a chunk to generate and load, across every candidate: the budget is
+	 * one, so a chunk that never arrives ends the prologue with its reason rather than eating the test's ticks.
 	 */
-	private static final int LOAD_TICKS = 150;
+	private static final int LOAD_TICKS = 120;
+	/**
+	 * How many captures the settle may take before the hold leaves the candidate: it is a budget, not a wait, and the
+	 * settle ends the first time a capture carries no scheduled rows.
+	 */
+	private static final int SETTLE_TICKS = 60;
 	/** How many chunks out from {@link #OFFSET} the hold tries before it reports the last reason it had. */
 	private static final int CANDIDATES = 4;
 	/** How far apart the candidates are, in chunks: the hold's own radius, so one candidate's ring cannot load the next. */
 	private static final int CANDIDATE_STEP = 3;
 	/**
-	 * The columns an install fixture writes at, as offsets inside the chunk. The chunk the hold settles on has dry,
-	 * solid ground at every one of them with air above: a water column would leave a fluid chain in the chunk and put
-	 * the armour stand the entity fixture places in the water.
+	 * The columns an install fixture writes at, as offsets inside the chunk. The chunk the hold settles on has ground
+	 * that is not a fluid at every one of them with no fluid above: a water column would leave a fluid chain in the
+	 * chunk and put the armour stand the entity fixture places in the water.
 	 */
 	private static final List<int[]> COLUMNS = List.of(new int[] {3, 3}, new int[] {4, 4}, new int[] {6, 6},
 		new int[] {9, 9}, new int[] {10, 10}, new int[] {11, 11});
@@ -77,12 +84,25 @@ public final class HeldChunk {
 	public record Ready(LevelChunk chunk, String problem) {
 	}
 
+	/** What a capture is worth to the fixture. */
+	public enum Settle {
+		/** The capture carries no scheduled work, so it can be the snapshot. */
+		READY,
+		/** The chunk's own scheduled work has not run yet: ask again at the next tail. */
+		WAITING,
+		/** The budget is spent and the hold has left the candidate: ask {@link #at} again for the next one. */
+		MOVED
+	}
+
 	private final ChunkPos plot;
+	private final Map<Long, Integer> grounds = new HashMap<>();
 	private int candidate;
 	private boolean holding;
 	private int waited;
-	/** The chunk this hold handed over, kept so a later tail answers it without checking the chunk again. */
+	private int settled;
 	private LevelChunk ready;
+	private boolean exhausted;
+	private String lastProblem = "no candidate was tried";
 
 	private HeldChunk(ChunkPos plot) {
 		this.plot = plot;
@@ -103,10 +123,9 @@ public final class HeldChunk {
 	/**
 	 * One tail of the prologue. Call it exactly once per tail, in the tick callback, before anything else that tail
 	 * does: it takes the hold on the first call, then answers the chunk once the ticket has loaded it, it is block
-	 * ticking and its columns are dry ground with air above. A candidate that fails one of those is left for the next
-	 * one, and the last reason is the problem once they run out. The tail asks rather than blocking the server thread on
-	 * a generation it does not have to wait for, so a null chunk with no problem means this tail has nothing to hand
-	 * over yet.
+	 * ticking and its columns are dry. A candidate that fails one of those is left for the next one, and the last
+	 * reason is the problem once they run out. The tail asks rather than blocking the server thread on a generation it
+	 * does not have to wait for, so a null chunk with no problem means this tail has nothing to hand over yet.
 	 */
 	public Ready at(ServerLevel level) {
 		// Once the chunk is handed over it stays this fixture's: the fixture writes in the columns this hold checked,
@@ -114,7 +133,9 @@ public final class HeldChunk {
 		if (ready != null) return new Ready(ready, null);
 		if (!holding) {
 			if (level.getChunkSource().getChunkNow(position().x(), position().z()) != null) {
-				return new Ready(null, "the held chunk was loaded before the hold took it: " + position());
+				// A second run of the same fixture in one server session finds its own chunk still held, and the next
+				// candidate is what it should take instead.
+				return next("the held chunk was loaded before the hold took it: " + position());
 			}
 			level.getChunkSource().addTicketWithRadius(HOLD, position(), HOLD_RADIUS);
 			holding = true;
@@ -141,20 +162,57 @@ public final class HeldChunk {
 	}
 
 	/**
+	 * What a capture is worth: {@link Settle#READY} when it carries no scheduled work, {@link Settle#WAITING} while the
+	 * chunk's own work has not run, and {@link Settle#MOVED} once the budget for it is spent, which leaves the candidate
+	 * for the next one. A tick pending at the capture is restored by the install and fires after it, so the verdict would
+	 * otherwise blame a correct install for the change it made.
+	 */
+	public Settle settle(byte[] snapshot, CanonicalReader.Limits limits) {
+		var pending = scheduledWork(snapshot, limits);
+		if (pending == null) return Settle.READY;
+		if (++settled <= SETTLE_TICKS) return Settle.WAITING;
+		next("the held chunk still carried " + pending + " after " + SETTLE_TICKS + " captures");
+		return Settle.MOVED;
+	}
+
+	/** Whether the hold has tried every candidate: a fixture reports {@link #lastProblem} instead of asking again. */
+	public boolean exhausted() {
+		return exhausted;
+	}
+
+	/** The last reason the hold left a candidate, which is the problem once {@link #exhausted} is true. */
+	public String lastProblem() {
+		return lastProblem;
+	}
+
+	/**
+	 * The ground y this hold validated at an offset inside the chunk, which a fixture writes one block above. An offset
+	 * the hold did not check is a programming error, not a condition to work around.
+	 */
+	public int ground(int offsetX, int offsetZ) {
+		var ground = grounds.get(key(offsetX, offsetZ));
+		if (ground == null) {
+			throw new IllegalArgumentException("the hold did not check column " + offsetX + "," + offsetZ);
+		}
+		return ground;
+	}
+
+	/**
 	 * The chunk's own scheduled work as a capture carries it, or null when it carries none. The install restores those
 	 * rows, so a tick pending at the capture fires after the install, and the verdict would then blame a correct install
 	 * for the change it made. The depth is the answer rather than a yes, so a fixture can say what it waited for.
 	 */
-	public static String scheduledWork(byte[] snapshot, CanonicalReader.Limits limits) {
+	private static String scheduledWork(byte[] snapshot, CanonicalReader.Limits limits) {
 		var root = CanonicalReader.decodeRoot(snapshot, limits);
 		int blocks = root.getList("block_ticks").map(ListTag::size).orElse(0);
 		int fluids = root.getList("fluid_ticks").map(ListTag::size).orElse(0);
 		return blocks == 0 && fluids == 0 ? null : "block_ticks=" + blocks + " fluid_ticks=" + fluids;
 	}
 
-	/** Why this candidate's columns cannot hold the fixture, or null when they can. */
+	/** Why this candidate's columns cannot hold the fixture, or null when they can, recording the ground it found. */
 	private String columnProblem(ServerLevel level) {
 		var position = position();
+		grounds.clear();
 		for (var column : COLUMNS) {
 			int x = position.getMinBlockX() + column[0];
 			int z = position.getMinBlockZ() + column[1];
@@ -163,22 +221,37 @@ public final class HeldChunk {
 			if (surface.isAir() || !surface.getFluidState().isEmpty()) {
 				return "the held chunk's column " + column[0] + "," + column[1] + " has no dry ground: " + surface;
 			}
+			// A plant or a torch at or above the ground is simply replaced by the fixture's own block, so only a fluid
+			// there is a reason to leave: it is what a water column leaves behind, and it flows on its own schedule.
 			for (int y = ground; y <= ground + 1; y++) {
 				var above = level.getBlockState(new BlockPos(x, y, z));
-				if (!above.isAir()) {
-					return "the held chunk's column " + column[0] + "," + column[1] + " is blocked at " + y + ": "
+				if (!above.getFluidState().isEmpty()) {
+					return "the held chunk's column " + column[0] + "," + column[1] + " is a fluid at " + y + ": "
 						+ above;
 				}
 			}
+			grounds.put(key(column[0], column[1]), ground);
 		}
 		return null;
 	}
 
 	/** Leaves this candidate for the next one, and answers the reason once there is none left. */
 	private Ready next(String reason) {
+		lastProblem = reason;
 		candidate++;
 		holding = false;
-		if (candidate >= CANDIDATES) return new Ready(null, reason + " (" + CANDIDATES + " chunks tried)");
+		ready = null;
+		settled = 0;
+		grounds.clear();
+		if (candidate >= CANDIDATES) {
+			exhausted = true;
+			return new Ready(null, reason + " (" + CANDIDATES + " chunks tried)");
+		}
 		return new Ready(null, null);
+	}
+
+	/** One column offset as a map key, which is only ever built from the six offsets in {@link #COLUMNS}. */
+	private static long key(int offsetX, int offsetZ) {
+		return ((long) offsetX << 32) | (offsetZ & 0xffffffffL);
 	}
 }

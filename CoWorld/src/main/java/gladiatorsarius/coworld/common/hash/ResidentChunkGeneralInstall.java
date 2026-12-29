@@ -13,7 +13,6 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -303,11 +302,13 @@ public final class ResidentChunkGeneralInstall {
 	 * can never meet. Comparing the whole light list instead would refuse a correct install for a row the snapshot
 	 * never had. Every other field belongs to the install tail, where the chunk is still the snapshot's.
 	 *
-	 * <p>This is the rule the verdict's own publication check applies to the engine, applied to two captures instead,
-	 * plus the light-correct flag, which the verdict restores rather than compares. A row is compared by its layer data
-	 * alone, keyed by the section and layer it names, and a row that appears twice for one section and layer is a
-	 * difference rather than one row overwriting the other. Public because the gametest that asks it is in another
-	 * package; it is that rule, not a second one beside it.
+	 * <p>It answers the question the verdict's publication check answers, from two captures instead of from the engine,
+	 * and adds the light-correct flag, which the verdict restores rather than compares. Its parse is looser than the
+	 * engine's staging: there is no light engine here to stage against, so a row of a shape the engine would refuse is
+	 * compared as it stands, and a snapshot with no rows at all is a difference rather than the vacuous pass an empty
+	 * comparison would give. A row is compared by its layer data alone, keyed by the section and layer it names, and a
+	 * row that appears twice in the capture is a difference rather than one row overwriting the other. Public for the
+	 * gametest in another package, and only for bytes a capture produced: the install has already staged the snapshot.
 	 */
 	public static List<String> differingVerdictFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
 		var recaptured = CanonicalReader.decodeRoot(after, limits);
@@ -327,9 +328,9 @@ public final class ResidentChunkGeneralInstall {
 			return List.copyOf(differing);
 		}
 		var recapturedRows = lightRows(recapturedExtra);
-		var repeated = new LinkedHashSet<String>(expectedRows.repeated());
-		repeated.addAll(recapturedRows.repeated());
-		for (var name : repeated) differing.add("extra.light[" + name + "]");
+		// Only the capture's repeats are read: the snapshot's rows were staged by the install, which refuses a row set
+		// the engine would not accept.
+		for (var name : recapturedRows.repeated()) differing.add("extra.light[" + name + "]");
 		for (var row : expectedRows.data().entrySet()) {
 			var published = recapturedRows.data().get(row.getKey());
 			if (published == null || !Arrays.equals(published, row.getValue())) {

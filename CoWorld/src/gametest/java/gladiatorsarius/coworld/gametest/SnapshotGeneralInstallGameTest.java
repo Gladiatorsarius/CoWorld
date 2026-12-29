@@ -47,10 +47,11 @@ public final class SnapshotGeneralInstallGameTest {
 	 * How long the test may take. The framework's default is 20 ticks, and the install cannot finish inside it: the
 	 * first tail only writes the chunk and queues its light, the engine publishes that light on its own worker, and
 	 * a later tail verifies it. A loaded runner can take many tails to publish, and the destination has to generate
-	 * and load before the first of them, so the bound is the hold's load wait plus twice the production verdict bound
-	 * ({@code SubServerSnapshotInstall.MAX_VERIFY_ATTEMPTS}, 100 tails) rather than a number that happens to pass on
-	 * an idle machine: with the load wait and the settle budget spent, the verdict still has 320 - 120 - 60 = 140
-	 * tails, above the production bound. It stays inside the hold's own timeout, which is what releases the chunk.
+	 * and load before the first of them, so the bound is what the prologue and the verdict need together: the hold's
+	 * load budget (120) and settle budget (60), then the production verdict bound
+	 * ({@code SubServerSnapshotInstall.MAX_VERIFY_ATTEMPTS}, 100 tails), which is 280. The deadline that reports a
+	 * fixture which never got there is at 310, so the verdict keeps 30 tails of margin, and 320 stays inside the
+	 * hold's own timeout of 400, which is what releases the chunk.
 	 */
 	private static final int VERDICT_TICKS = 320;
 
@@ -61,7 +62,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
-		var settling = new AtomicInteger();
+		var tick = new AtomicInteger();
 		// What the install wrote is proved by the install's own verdict, which the assertion below asks for. What the
 		// engine published is proved here, at the tail that owns it: the snapshot's own light rows and the flag.
 		var atVerdict = new AtomicReference<List<String>>();
@@ -69,6 +70,20 @@ public final class SnapshotGeneralInstallGameTest {
 			// A result without its comparison is not the end: the verdict tail's capture can meet a publication in
 			// progress, and that is a tail to ask again at rather than a comparison that never happened.
 			if (problem.get() != null || (result.get() != null && atVerdict.get() != null)) return;
+			if (tick.incrementAndGet() > VERDICT_TICKS - 10) {
+				// The deadline, which the framework would otherwise report as the test running out of ticks.
+				var install = result.get();
+				if (install == null) {
+					problem.set("the install never reached a verdict: snapshot=" + (snapshotBytes.get() != null)
+						+ " pending=" + (pending.get() != null));
+				} else if (!install.installed()) {
+					problem.set("the general install refused: " + install.outcome() + " fields="
+						+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()));
+				} else {
+					problem.set("the verdict never carried a comparison");
+				}
+				return;
+			}
 			try {
 				var level = helper.getLevel();
 				var ready = held.at(level);
@@ -81,24 +96,17 @@ public final class SnapshotGeneralInstallGameTest {
 					// meets a publication in progress stages nothing, and the next tick takes it.
 					var staged = captureOrNull(level, ready.chunk(), entitiesOf(level, chunk));
 					if (staged == null) return;
-					var pendingWork = HeldChunk.scheduledWork(staged, LIMITS);
-					if (pendingWork != null) {
-						// The chunk's own scheduled work has not run yet. The install restores those rows, so a tick pending
-						// at the capture fires after it and the verdict would blame the install for the change.
-						if (settling.incrementAndGet() > HeldChunk.SETTLE_TICKS) {
-							problem.set("the held chunk still carried " + pendingWork + " after "
-								+ HeldChunk.SETTLE_TICKS + " captures");
-						}
+					var settle = held.settle(staged, LIMITS);
+					if (settle != HeldChunk.Settle.READY) {
+						if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
 						return;
 					}
 					snapshotBytes.set(staged);
 					// Now make the destination differ in more than one slot, which is what the one-slot path refuses,
 					// and add the state a general restore has to replace rather than merge. Stone, not gravel: a falling
 					// block is a scheduled tick that keeps changing the chunk after a correct install.
-					var first = new BlockPos(chunk.getMinBlockX() + 3, ground(level, chunk, 3) + 1,
-						chunk.getMinBlockZ() + 3);
-					var second = new BlockPos(chunk.getMinBlockX() + 9, ground(level, chunk, 9) + 1,
-						chunk.getMinBlockZ() + 9);
+					var first = new BlockPos(chunk.getMinBlockX() + 3, held.ground(3, 3) + 1, chunk.getMinBlockZ() + 3);
+					var second = new BlockPos(chunk.getMinBlockX() + 9, held.ground(9, 9) + 1, chunk.getMinBlockZ() + 9);
 					level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
 					level.setBlockAndUpdate(second, Blocks.STONE.defaultBlockState());
 					level.setBlockAndUpdate(new BlockPos(first.getX(), first.getY() + 1, first.getZ()),
@@ -114,20 +122,19 @@ public final class SnapshotGeneralInstallGameTest {
 					atVerdict.set(ResidentChunkGeneralInstall.differingVerdictFields(recaptured, snapshotBytes.get(),
 						LIMITS));
 				}
-			} catch (Throwable failure) {
-				// This runs inside the server's tick loop: a refusal the capture or the install raises - a queued light
-				// layer, a publication that moved under it - is this test's failure, and must not escape into the tick.
-				problem.set(failure.getClass().getName() + ": " + failure.getMessage());
+			} catch (RuntimeException failure) {
+				// This runs inside the server's tick loop: a refusal the capture or the install raises is this test's
+				// failure, and must not escape into the tick. An Error is not caught here: it is the framework's to report.
+				problem.set(describe(failure));
 			}
 		});
 
-		// The light worker's publish time is not fixed, so the verdict is read at a fixed tail near the end: a fixture
-		// that never got there reports why, instead of the framework reporting that it ran out of ticks.
-		helper.runAfterDelay(VERDICT_TICKS - 10, () -> {
+		// The light worker's publish time is not fixed, so the test waits for the verdict rather than counting ticks,
+		// and the deadline in the callback is what reports a fixture that never got there.
+		helper.succeedWhen(() -> {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
-			helper.assertTrue(install != null, "the install never reached a verdict: snapshot="
-				+ (snapshotBytes.get() != null) + " pending=" + (pending.get() != null));
+			helper.assertTrue(install != null, "the install never reached a verdict");
 			if (!install.installed()) {
 				helper.fail("the general install refused: " + install.outcome() + " fields="
 					+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()));
@@ -141,7 +148,6 @@ public final class SnapshotGeneralInstallGameTest {
 			var recaptured = captureOrNull(helper.getLevel(), held.position(), List.of());
 			helper.assertTrue(recaptured != null, "the engine was still publishing light after the install");
 			helper.assertTrue(recaptured.length > 0, "the chunk is still capturable after the install");
-			helper.succeed();
 		});
 	}
 
@@ -152,7 +158,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
-		var settling = new AtomicInteger();
+		var tick = new AtomicInteger();
 		var carried = new AtomicReference<UUID>();
 		// Both lookups, taken at the tail that produced the verdict: the entity manager's UUID lookup and the chunk
 		// query the install itself verifies with. Taken here because the level keeps ticking afterwards, and an entity
@@ -163,6 +169,20 @@ public final class SnapshotGeneralInstallGameTest {
 		var byChunkQuery = new AtomicReference<Boolean>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (result.get() != null || problem.get() != null) return;
+			if (tick.incrementAndGet() > VERDICT_TICKS - 10) {
+				// The deadline, which the framework would otherwise report as the test running out of ticks.
+				var install = result.get();
+				if (install == null) {
+					problem.set("the install never reached a verdict: snapshot=" + (snapshotBytes.get() != null)
+						+ " pending=" + (pending.get() != null));
+				} else if (!install.installed()) {
+					problem.set("the entity install refused: " + install.outcome() + " fields="
+						+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()));
+				} else {
+					problem.set("the verdict never recorded the entity");
+				}
+				return;
+			}
 			try {
 				var level = helper.getLevel();
 				var ready = held.at(level);
@@ -172,7 +192,7 @@ public final class SnapshotGeneralInstallGameTest {
 				if (snapshotBytes.get() == null) {
 					// The snapshot carries this armor stand: it exists before the capture and is gone by the install. It
 					// stands on the surface, like the refusal helper's stand, so it is not falling while the install runs.
-					var inSnapshot = stand(level, chunk, ground(level, chunk, 6) + 1, 6);
+					var inSnapshot = stand(level, chunk, held.ground(6, 6) + 1, 6);
 					carried.set(inSnapshot.getUUID());
 					var staged = captureOrNull(level, ready.chunk(), List.of(inSnapshot));
 					if (staged == null) {
@@ -180,23 +200,20 @@ public final class SnapshotGeneralInstallGameTest {
 						inSnapshot.discard();
 						return;
 					}
-					var pendingWork = HeldChunk.scheduledWork(staged, LIMITS);
-					if (pendingWork != null) {
-						// The stand goes with the attempt, and the next tail makes another once the chunk has settled.
+					var settle = held.settle(staged, LIMITS);
+					if (settle != HeldChunk.Settle.READY) {
+						// The stand goes with the attempt, and the next tail makes another.
 						inSnapshot.discard();
-						if (settling.incrementAndGet() > HeldChunk.SETTLE_TICKS) {
-							problem.set("the held chunk still carried " + pendingWork + " after "
-								+ HeldChunk.SETTLE_TICKS + " captures");
-						}
+						if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
 						return;
 					}
 					snapshotBytes.set(staged);
 					inSnapshot.discard();
 					// The destination carries one the snapshot does not, so the install has to remove it.
-					stand(level, chunk, ground(level, chunk, 10) + 1, 10);
-					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, ground(level, chunk, 4) + 1,
+					stand(level, chunk, held.ground(10, 10) + 1, 10);
+					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, held.ground(4, 4) + 1,
 						chunk.getMinBlockZ() + 4), Blocks.DIRT.defaultBlockState());
-					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, ground(level, chunk, 11) + 1,
+					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, held.ground(11, 11) + 1,
 						chunk.getMinBlockZ() + 11), Blocks.STONE.defaultBlockState());
 				}
 				installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
@@ -208,18 +225,17 @@ public final class SnapshotGeneralInstallGameTest {
 					byChunkQuery.set(seen);
 					atVerdict.set("byId=" + (found == null ? "null" : found.position().toString()) + " inChunk=" + seen);
 				}
-			} catch (Throwable failure) {
-				problem.set(failure.getClass().getName() + ": " + failure.getMessage());
+			} catch (RuntimeException failure) {
+				problem.set(describe(failure));
 			}
 		});
 
-		// The verdict arrives when the light worker publishes, so it is read at a fixed tail near the end: a fixture
-		// that never got there reports why, instead of the framework reporting that it ran out of ticks.
-		helper.runAfterDelay(VERDICT_TICKS - 10, () -> {
+		// The verdict arrives when the light worker publishes, so the test waits for it rather than counting ticks,
+		// and the deadline in the callback is what reports a fixture that never got there.
+		helper.succeedWhen(() -> {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
-			helper.assertTrue(install != null, "the install never reached a verdict: snapshot="
-				+ (snapshotBytes.get() != null) + " pending=" + (pending.get() != null));
+			helper.assertTrue(install != null, "the install never reached a verdict");
 			if (!install.installed()) {
 				helper.fail("the entity install refused: " + install.outcome() + " fields="
 					+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()));
@@ -231,7 +247,6 @@ public final class SnapshotGeneralInstallGameTest {
 				+ atVerdict.get());
 			helper.assertTrue(byId.get(), "the snapshot's entity was in the chunk but not resolvable by its UUID at the"
 				+ " verdict tail: " + atVerdict.get());
-			helper.succeed();
 		});
 	}
 
@@ -300,8 +315,8 @@ public final class SnapshotGeneralInstallGameTest {
 					line.append(entry.getKey()).append('=').append(entry.getValue()).append(' ');
 				}
 				if (pending.isEmpty()) outcomes.set(line.toString());
-			} catch (Throwable failure) {
-				problem.set(failure.toString());
+			} catch (RuntimeException failure) {
+				problem.set(describe(failure));
 			}
 		});
 
@@ -357,6 +372,17 @@ public final class SnapshotGeneralInstallGameTest {
 		return new Refusal(outcome, () -> ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, chunk, root,
 			wanted, SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
 				level.getGameTime(), 1, GENERATION, root))), LIMITS, List.of(), partitions));
+	}
+
+	/**
+	 * The failure and the frames it came from, which is what a tick callback can say about it: the callback's own
+	 * stack is the tick loop's and names nothing useful.
+	 */
+	private static String describe(RuntimeException failure) {
+		var where = new StringBuilder();
+		var frames = failure.getStackTrace();
+		for (int index = 0; index < Math.min(3, frames.length); index++) where.append(" at ").append(frames[index]);
+		return failure.getClass().getName() + ": " + failure.getMessage() + where;
 	}
 
 	/** The first y above the terrain at this column, so a test block lands on the surface rather than in the void. */

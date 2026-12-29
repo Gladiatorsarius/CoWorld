@@ -20,6 +20,11 @@ public final class PublishedLightGate {
 		Busy() {
 			super("native light reconciliation is in progress");
 		}
+
+		/** The same one-shot refusal from a read that found the light mid-publication, with what it saw. */
+		Busy(String reason) {
+			super(reason);
+		}
 	}
 
 	private final ReentrantLock lock = new ReentrantLock();

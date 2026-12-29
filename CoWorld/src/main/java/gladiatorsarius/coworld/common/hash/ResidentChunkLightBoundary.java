@@ -218,13 +218,20 @@ public final class ResidentChunkLightBoundary {
 	}
 
 	private static DataLayer publishedLayer(View view, long key) {
-		if (view.queued().containsKey(key)) throw new IllegalStateException("native target light still has queued layers");
+		if (view.queued().containsKey(key)) {
+			// A section this column queued has not been published yet: the read is worth another tail, not a failure.
+			throw new PublishedLightGate.Busy("native target light still has queued layers");
+		}
 		return view.published().getLayer(key);
 	}
 
 	private static void requireCurrentPublication(List<View> views) {
 		for (var view : views) {
-			if (access.visible().get(view.storage()) != view.published()) throw new IllegalStateException("native light publication changed during verification");
+			if (access.visible().get(view.storage()) != view.published()) {
+				// The engine swapped its publication while this was read; the next tail reads a settled one. compare()
+				// already reads this as a queue, and a capture now reads it as a tail that cannot be read.
+				throw new PublishedLightGate.Busy("native light publication changed during verification");
+			}
 		}
 	}
 
