@@ -174,23 +174,49 @@ public final class SubServerSnapshotInstall {
 	@FunctionalInterface
 	public interface Authority {
 		boolean authorizes(Identifier dimension, ChunkPos chunk, long generation);
+
+		/**
+		 * The generation this child holds for the chunk, or {@link Long#MIN_VALUE} when it holds none. Only for the
+		 * refusal line: an authority that says no has to say what it holds instead, or a generation mismatch and a
+		 * unit this child was never offered look the same in the log.
+		 */
+		default long held(Identifier dimension, ChunkPos chunk) {
+			return Long.MIN_VALUE;
+		}
 	}
 
 	/** Authority from this child's own committed ownership only. */
 	public static Authority ownership(SubServerOwnership ownership) {
 		Objects.requireNonNull(ownership, "ownership");
-		return (dimension, chunk, generation) ->
-			ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE) == generation;
+		return new Authority() {
+			@Override
+			public boolean authorizes(Identifier dimension, ChunkPos chunk, long generation) {
+				return ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE) == generation;
+			}
+
+			@Override
+			public long held(Identifier dimension, ChunkPos chunk) {
+				return ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE);
+			}
+		};
 	}
 
 	/** Authority from a commit, or from the offer this child is preparing a unit under before its commit. */
 	public static Authority ownedOrOffered(SubServerOwnership ownership, SubServerOffers offers) {
 		Objects.requireNonNull(ownership, "ownership");
 		Objects.requireNonNull(offers, "offers");
-		return (dimension, chunk, generation) -> {
-			if (ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE) == generation) return true;
-			var session = ownership.session();
-			return session.isPresent() && offers.authorizedAttempt(session.get(), chunk, generation).isPresent();
+		return new Authority() {
+			@Override
+			public boolean authorizes(Identifier dimension, ChunkPos chunk, long generation) {
+				if (ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE) == generation) return true;
+				var session = ownership.session();
+				return session.isPresent() && offers.authorizedAttempt(session.get(), chunk, generation).isPresent();
+			}
+
+			@Override
+			public long held(Identifier dimension, ChunkPos chunk) {
+				return ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE);
+			}
 		};
 	}
 
@@ -215,7 +241,10 @@ public final class SubServerSnapshotInstall {
 			return refuse(Outcome.REFUSED_MALFORMED, snapshot, "another dimension");
 		}
 		if (!authority.authorizes(snapshot.dimension(), position, snapshot.generation())) {
-			return refuse(Outcome.REFUSED_NOT_OWNED, snapshot, "not authorized at this generation");
+			// Both numbers, because a child that owns the chunk at another generation and a child that was never
+			// offered the unit are the same refusal and completely different faults.
+			return refuse(Outcome.REFUSED_NOT_OWNED, snapshot, "not authorized at this generation snapshot_generation="
+				+ snapshot.generation() + " held_generation=" + authority.held(snapshot.dimension(), position));
 		}
 		if (level.isHandlingTick()) {
 			return refuse(Outcome.REFUSED_NOT_PAUSED, snapshot, "the level is handling a tick");
