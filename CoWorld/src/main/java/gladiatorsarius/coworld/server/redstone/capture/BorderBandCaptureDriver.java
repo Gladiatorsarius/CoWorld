@@ -403,7 +403,18 @@ public final class BorderBandCaptureDriver {
             waiting.remove(tracked);
             // This side reads again, so its next throw has to report; the other side keeps its own record.
             forgetSideThrows(tracked, chunk);
-            topology.accept(summary.get());
+            var accepted = topology.accept(summary.get());
+            if (accepted == Status.STALE || accepted == Status.MISSING) {
+                // The band was read at a revision that moved, or for a chunk that stopped being tracked, before
+                // the accept. The side is dropped rather than stored, so this seam has no verdict and nothing
+                // else marks it again: the component it cuts stays unresolved for the life of the server. Put
+                // the entry back so the side is read again at the revision the topology now holds.
+                var current = topology.revision(dimension, chunk);
+                if (current != null && !current.equals(revision)) {
+                    queue.add(tracked);
+                    complete = false;
+                }
+            }
         }
         var status = topology.status(dimension, boundary);
         if (status != Status.RESOLVED) {

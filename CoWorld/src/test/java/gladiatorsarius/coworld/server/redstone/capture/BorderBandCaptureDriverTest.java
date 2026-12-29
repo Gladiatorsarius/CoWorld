@@ -78,6 +78,31 @@ class BorderBandCaptureDriverTest {
     }
 
     @Test
+    void reReadsASideWhoseRevisionMovedBeforeTheAccept() {
+        var moved = new java.util.concurrent.atomic.AtomicBoolean();
+        driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(), (server, request, tokens) -> {
+            requests.add(request);
+            var summary = new Summary(request.dimension(), request.boundary(), request.chunk(), request.revision(),
+                request.rules(), MIN_Y, MIN_Y + HEIGHT, Map.of());
+            if (moved.compareAndSet(false, true)) {
+                // The chunk's revision moves while its band is being read, so this side is stale on accept.
+                topology.retire(DIMENSION, request.chunk());
+                topology.observe(DIMENSION, MIN_Y, HEIGHT, request.chunk());
+            }
+            return Optional.of(summary);
+        });
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+
+        driver.tick(null);
+        driver.tick(null);
+
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, EAST),
+            "a side whose revision moved before the accept is read again instead of leaving the seam without a "
+                + "verdict for the life of the server");
+    }
+
+    @Test
     void reportsAThrowOncePerBoundarySideAndModFrame() {
         var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
 
