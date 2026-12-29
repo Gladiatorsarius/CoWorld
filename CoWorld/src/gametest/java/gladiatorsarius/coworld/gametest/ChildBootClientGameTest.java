@@ -41,6 +41,14 @@ public final class ChildBootClientGameTest implements FabricClientGameTest {
 				// quoted after it says which happened.
 				"child boot: the child's loopback link never came up, or the child refused the snapshots it received"
 					+ " over it, so this client has no child to relay a handover to");
+			// A child that reached its starting hook is not a child that runs: it is a whole server of its own, and
+			// one that dies there leaves the link up for a moment and then takes it down. The line waited for here is
+			// the one this job's own server start waits for, so a child that never finishes starting fails this test
+			// instead of leaving it to the next link to notice.
+			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_FINISHED_STARTING),
+				ClientChain.CHILD_TIMEOUT_TICKS,
+				"child boot: the child never finished starting, so it died in its starting hook instead of running"
+					+ " the world this client staged for it");
 			String properties = ClientChain.stagedServerProperties();
 			if (properties == null) {
 				throw new AssertionError("child boot: the child's working directory under " + ClientChain.cacheRoot()

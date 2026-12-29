@@ -93,6 +93,12 @@ public final class ClientChain {
 	public static final String SNAPSHOT_REFUSED = "[subserver] snapshot refused chunk=";
 	/** The child's loopback link is up, so this client has a child it can relay to. */
 	public static final String LINK_ESTABLISHED = "[subserver] link established port=";
+	/**
+	 * The child finished starting its own server and is running. The line is the one this job's dedicated server
+	 * start waits for too, and it is the only statement that the child got past its starting hook: the link comes up
+	 * before the child's server is initialized, so a child that dies there still shows a link for a moment.
+	 */
+	public static final String CHILD_FINISHED_STARTING = "Done (";
 	public static final String CHILD_EXITED = "[subserver] child exited";
 	public static final String HANDING_BACK = "[subserver] handing back and shutting down";
 	public static final String HANDING_BACK_AFTER_FAILURE = "[subserver] handing back after a failure";
