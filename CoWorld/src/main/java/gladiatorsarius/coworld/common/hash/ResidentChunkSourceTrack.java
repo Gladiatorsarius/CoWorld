@@ -225,7 +225,10 @@ public final class ResidentChunkSourceTrack {
 		Objects.requireNonNull(current, "current");
 		if (target.getClass() != LevelChunk.class) throw new IllegalArgumentException("not a plain native level chunk");
 		if (!current.getAsBoolean()) throw new IllegalStateException("native source authority or eligibility expired");
-		byte[] bytes = ChunkSnapshotCapture.captureAtTickTail(level, target, completed, List.copyOf(entities), partitions);
+		// The produce tail's capture leaves the published light out: the light is the destination's to publish, and
+		// reading it here would take the publication gate, which a produce tail may not wait on or fail for.
+		byte[] bytes = ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(level, target, completed,
+			List.copyOf(entities), partitions);
 		if (!current.getAsBoolean()) throw new IllegalStateException("native source authority or eligibility expired");
 		return bytes;
 	}

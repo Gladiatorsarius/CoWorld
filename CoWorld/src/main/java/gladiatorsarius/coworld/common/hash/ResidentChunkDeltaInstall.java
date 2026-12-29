@@ -106,7 +106,10 @@ public final class ResidentChunkDeltaInstall {
 		if (!binding.apply(() -> {
 			var before = change.from().nativeState();
 			if (target.getBlockState(slot) != before) throw new IllegalArgumentException("resident delta old state mismatch");
-			var captured = ChunkSnapshotCapture.captureAtTickTail(level, target, tick, nativeEntities, partitions);
+			// Light-less on both captures: the document this builds is compared with the source's, and the
+				// source captures without the light too.
+				var captured = ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(level, target, tick,
+					nativeEntities, partitions);
 			var desired = SnapshotAdapter.decodeRoot(captured, limits, dimension, pos);
 			int index = (slot.getY() - target.getMinY()) * 256 + (slot.getZ() & 15) * 16 + (slot.getX() & 15);
 			desired.getList("blocks").orElseThrow().getCompound(index).orElseThrow().putString("state", change.to().id);
@@ -120,7 +123,8 @@ public final class ResidentChunkDeltaInstall {
 			var envelope = new SnapshotEnvelopeBatch.Envelope(pos, tick, delta.result().version(), delta.scope().generation(), desired);
 			var batch = SnapshotEnvelopeBatch.stage(unit, List.of(envelope));
 			ResidentChunkBlockRestore.replaceAtPausedTickTail(level, target, slot, before, batch, () -> {
-				var installed = ChunkSnapshotCapture.captureAtTickTail(level, target, tick, nativeEntities, partitions);
+				var installed = ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(level, target, tick,
+					nativeEntities, partitions);
 				if (!Arrays.equals(installed, proposed)) {
 					throw new IllegalStateException("resident delta complete result differs after write");
 				}
