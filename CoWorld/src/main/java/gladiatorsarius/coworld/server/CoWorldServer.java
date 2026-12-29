@@ -755,11 +755,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
-	 * Measure every owning session's sub-server TPS over its own window and apply the reduction a failed window
-	 * earns. A reduction lowers the radius the session may claim next, so a child that cannot keep up offloads
-	 * less without any transfer: nothing moves here, and the chunks it already owns keep their owner.
-	 */
-	/**
 	 * Start the hand-backs the ping monitor and the TPS guard asked for. Both raise their request off the tick path and
 	 * only record a session there; every reservation, offer and ownership change happens here, on the serialized thread.
 	 */
