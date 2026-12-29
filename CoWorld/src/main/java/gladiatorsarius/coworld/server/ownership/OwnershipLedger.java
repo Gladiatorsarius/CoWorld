@@ -4,11 +4,13 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -186,6 +188,12 @@ public final class OwnershipLedger {
 	// Production reclamation must rehydrate the committed generation and frontier before reuse;
 	// forgetting an entry here would revive generation zero and admit stale state.
 	private final Map<Chunk, Committed> committed = new HashMap<>();
+	/**
+	 * How many times committed ownership has moved. A caller that has to look at the ownership every tick compares this
+	 * instead of reading the map: the number only changes when a commit does, and the map itself keeps every chunk it
+	 * has ever handed over.
+	 */
+	private long commits;
 	// The unit each chunk was last committed under, so a caller can ask which unit a chunk belongs to without
 	// scanning every unit. Written only on commit: an abort leaves the previous entry, because the chunk is still in
 	// the unit it was committed under last. A reclaim clears it: the chunk is the real server's again and no unit
@@ -219,6 +227,30 @@ public final class OwnershipLedger {
 	public Frontier frontier(Identifier dimension, ChunkPos position) {
 		var current = committed.get(new Chunk(dimension, position));
 		return current == null ? new Frontier(0, 0) : current.frontier();
+	}
+
+	/**
+	 * How many times committed ownership has moved, which is the only thing that can make a chunk's owner change. A
+	 * caller that reconciles every tick compares this rather than walking the map, which keeps every chunk it has ever
+	 * handed over.
+	 */
+	public long commits() {
+		return commits;
+	}
+
+	/**
+	 * The dimensions any session owns at least one committed chunk in: one pass over the committed map, no chunk lists
+	 * and no sort, so a caller that only needs the levels to reconcile pays for the ownership it reads and nothing
+	 * else. Read-only. Its cost grows with the committed map, so a caller that runs every tick reads it only when
+	 * {@link #commits()} moved.
+	 */
+	public Set<Identifier> offloadedDimensions() {
+		var dimensions = new HashSet<Identifier>();
+		for (var entry : committed.entrySet()) {
+			if (!(entry.getValue().ownership().owner() instanceof SubServer)) continue;
+			dimensions.add(entry.getKey().dimension());
+		}
+		return dimensions;
 	}
 
 	/**
@@ -622,6 +654,7 @@ public final class OwnershipLedger {
 		}
 		boundary.chunks().forEach((pos, frontier) -> committed.put(new Chunk(hold.unit.dimension(), pos),
 				new Committed(ownership, frontier)));
+		commits++;
 	}
 
 	private ConsolidationAttempts findConsolidation(Group group) {
@@ -711,6 +744,7 @@ public final class OwnershipLedger {
 			committed.put(chunk, new Committed(ownership, entry.getValue()));
 			units.put(chunk, offer.unit());
 		}
+		commits++;
 		attempts.remove(offer.id());
 		release(offer);
 		var commit = new Commit(offer, ownership, installed);
@@ -791,6 +825,9 @@ public final class OwnershipLedger {
 			units.remove(chunk);
 			reclaimed.add(new ReclaimedMember(chunk.dimension(), chunk.position(), next));
 		}
+		// A reclaim moves committed ownership, so the counter a caller gates on has to move with it: the disconnect
+		// path is the one that hands a session's whole level back without any other commit behind it.
+		if (!reclaimed.isEmpty()) commits++;
 		return new Reclaimed(gone, reclaimed, kept);
 	}
 

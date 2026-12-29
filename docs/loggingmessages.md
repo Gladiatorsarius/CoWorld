@@ -46,6 +46,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `input delivery result={}` | One outside input arrived on the link and what the owning lane did with it: accepted, duplicate, conflict, wrong scope, malformed, retired, unowned or not a delivery. |
 | `CoWorldServer` | `[subserver]` | `link write failed reason={}` | A watermark frame could not be written to the real server; the reader reports the link ending. |
 | `CoWorldServer` | `[subserver]` | `stopping reason={}` | The child is exiting and why. |
+| `CoWorldServer` | `[entity]` | `group abandoned dimension={} lead={} reason={}` | A group was refused on its last allowed attempt and is left where it is; the reason names why it could not travel, and no more state is captured for it until the group or its destination changes. |
+| `CoWorldServer` | `[entity]` | `reconcile failed dimension={} reason={}` | One tick's entity reconcile threw for a level, so that level was not reconciled this tick; the next tick retries it. Said at normal level at most once every 30 seconds per level, because one entity that cannot be described stops the whole level and would otherwise be invisible. |
 | `CoWorldCommon` | `[adapter]` | `manifest invalid reason={}` | Manifest failed validation; the adapter declines every unit. |
 | `CoWorldCommon` | `[adapter]` | `accessor mismatch site={} target={} member={}` | A required accessor target or member is missing or incompatible. |
 | `CoWorldCommon` | `[adapter]` | `declined unit={} reason={}` | Terminal adapter decline for a unit, with the fail-closed reason. |
@@ -188,8 +190,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `link listening port={}` | The loopback link socket is bound and announced. |
 | `CoWorldServer` | `[subserver]` | `snapshot received chunk={} version={} bytes={}` | One chunk snapshot arrived for this child: its coordinates, the version the boundary carries and the canonical byte count. It waits for the next paused tail. |
 | `CoWorldServer` | `[subserver]` | `snapshot dropped reason={}` | A snapshot frame did not decode; it is dropped and the child keeps running. |
-| `CoWorldClient` | `[subserver]` | `no child to send a snapshot to` | A snapshot arrived from the real server while this client runs no child; it is dropped rather than queued. |
-| `CoWorldClient` | `[subserver]` | `snapshot to the child failed reason={}` | The loopback link refused a snapshot frame; the child will ask for it again with a fresh attempt. |
+| `CoWorldClient` | `[subserver]` | `no child to send a frame to` | A frame arrived from the real server while this client runs no child; it is dropped rather than queued. |
+| `CoWorldClient` | `[subserver]` | `frame to the child failed reason={}` | The loopback link refused a frame; the child asks for it again with a fresh attempt. |
 | `CoWorldServer` | `[subserver]` | `session accepted session={}` | The client told the child which session the real server accepted, so a commit can be attributed to this child rather than to the other sub-server of a sub-to-sub handover. |
 | `CoWorldServer` | `[subserver]` | `frame dropped bytes={} reason={}` | A frame the client relayed did not decode as a handover message; it is dropped and the link stays up. |
 | `CoWorldServer` | `[subserver]` | `stop attempt={} unit={}` | The real server asked this child to stop this unit for an attempt; the unit is remembered for its commit and nothing is loaded yet. |
@@ -210,6 +212,24 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[rejoin]` | `declared cached chunks count={} radius={} view={}` | The client declared its cached chunks for this join: how many it sent, the radius it covered and its view radius. |
 | `CoWorldClient` | `[subserver]` | `snapshot part for another session refused` | A snapshot part named a session this client does not serve, so it was dropped instead of relayed. |
 | `CoWorldClient` | `[subserver]` | `snapshot part refused reason={}` | The snapshot reassembler refused a part and names why. |
+| `CoWorldServer` | `[entity]` | `group sent dimension={} lead={} members={} tick={} attempt={}` | A group's lead crossed to another owner: the whole group's complete state was handed to that owner's connection, and every member is held until the install is reported. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=incomplete` | The source no longer holds every member, so the group cannot travel whole; it is planned again at the next completed tick. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=no connection` | The destination owner has no live connection, or the send itself threw because the connection was closing, so nothing was sent and the group stays where it is. |
+| `CoWorldServer` | `[entity]` | `group released dimension={} lead={} reason=no install` | A group stayed held past the transfer timeout without the destination reporting the install, so the hold ended and the group stays with the owner it has; the next attempt waits the backoff. |
+| `CoWorldServer` | `[entity]` | `install report refused lead={} attempt={} installed={}` | A destination's answer named an attempt the server is not holding, or came from a player with no accepted session, so no hold ended and no authority moved. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=too large` | The group's encoded payload is larger than one loopback link frame carries, so it could never be installed; nothing was held and the next attempt waits the backoff. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=member held` | Another group already holds one of this group's members, so nothing was sent and nothing was held; the next attempt waits the backoff. |
+| `CoWorldServer` | `[entity]` | `group released dimension={} lead={} reason=members changed` | The group's membership changed while its payload was in flight, so the payload can no longer describe the group; the hold ended and the group is planned again after the backoff. |
+| `CoWorldServer` | `[entity]` | `group released dimension={} lead={} reason=destination moved` | The lead chunk's committed ownership moved while the group's payload was in flight, so the destination it was sent to no longer owns that chunk; the hold ended here instead of waiting out the transfer window, and the group is planned again at the next boundary. |
+| `CoWorldServer` | `[entity]` | `group released dimension={} lead={} reason=no longer offloaded` | The level stopped being offloaded, so the reconcile no longer runs for it and the hold it carried ended here; the group stays with the owner it has and nothing is retried. |
+| `CoWorldServer` | `[entity]` | `group kept dimension={} lead={} reason=real server` | The group's destination is the real server, which already holds it: its authority moved and no payload was built and nobody was held. |
+| `CoWorldServer` | `[subserver]` | `entity group dropped reason={}` | A relayed entity group frame did not decode; it is dropped and the child keeps running. |
+| `CoWorldServer` | `[subserver]` | `entity group refused lead={} reason=intake full` | The group intake has no room for another group waiting for a tail, so this one is refused and answered failed at once: the real server ends its hold now and counts the attempt, instead of waiting out the transfer window for an answer that was never sent. |
+| `CoWorldServer` | `[subserver]` | `entity group received dimension={} lead={} members={} generation={}` | One entity group arrived on the link and waits for this child's next paused tail: its dimension, lead, member count and the generation its lead chunk must be owned at. |
+| `CoWorldServer` | `[subserver]` | `entity group install failed lead={} reason={}` | The install threw at the tail; the child answers the group failed before the failure is recorded, so the real server ends its hold at once instead of timing it out, and the group behind it still installs. |
+| `CoWorldServer` | `[subserver]` | `entity group not installed outcome={}` | A relayed group was not installed and the outcome names why: this child does not own the lead chunk at that generation, there was no paused tail, or the install itself failed. |
+| `CoWorldServer` | `[subserver]` | `install answer not sent lead={} reason={}` | The child's answer to a group install could not be written to the link; the real server times the hold out instead. |
+| `CoWorldClient` | `[entity]` | `child install answer dropped reason={}` | The child's answer to a group install did not decode, so it is not relayed to the real server. |
 
 ## Warnings and errors (always shown)
 
