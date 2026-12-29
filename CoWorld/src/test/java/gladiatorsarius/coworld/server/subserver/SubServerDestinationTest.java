@@ -22,6 +22,7 @@ class SubServerDestinationTest {
 	private static final ChunkPos OUTSIDE = new ChunkPos(9, 9);
 	private static final UUID SESSION = new UUID(0L, 141L);
 	private static final UUID OTHER_SESSION = new UUID(0L, 142L);
+	private static final UUID SOURCE_SESSION = new UUID(0L, 143L);
 	private static final long ATTEMPT = 7L;
 	private static final long SOURCE_GENERATION = 3L;
 
@@ -31,7 +32,7 @@ class SubServerDestinationTest {
 			generations.put(chunk, generation);
 		}
 		return new HandoverPackets.Offer(attempt, new TransferUnit(DIMENSION, Set.of(chunks)),
-			new HandoverPackets.OwnerRef(OTHER_SESSION), new HandoverPackets.OwnerRef(destination), generations);
+			new HandoverPackets.OwnerRef(SOURCE_SESSION), new HandoverPackets.OwnerRef(destination), generations);
 	}
 
 	@Test
