@@ -69,8 +69,12 @@ class ChunkLightRestoreTest {
 		assertSame(queued, block.getDataLayerData(section));
 		assertEquals(0, block.getLightValue(point));
 		var staged = ChunkLightRestore.stage(rows(row(y * 16, "block", queued.getData())), engine);
-		assertEquals("published native light is not the snapshot's: QUEUED", assertThrows(IllegalStateException.class,
-			() -> ResidentChunkLightBoundary.requirePublishedLayers(engine, chunk, staged)).getMessage());
+		// A queued layer is not a verdict for this caller: the flag restore runs at a paused tail, and a later tail reads
+		// the publication the engine has not written yet. The capture below still refuses the same state, because a
+		// capture has no later tail of its own.
+		var moved = assertThrows(ResidentChunkLightBoundary.PublicationMoved.class,
+			() -> ResidentChunkLightBoundary.requirePublishedLayers(engine, chunk, staged));
+		assertEquals("published native light is not the snapshot's yet: QUEUED", moved.getMessage());
 		var writer = new CanonicalWriter().rootCompound();
 		assertEquals("native target light still has queued layers", assertThrows(IllegalStateException.class,
 			() -> ResidentChunkLightBoundary.capturePublishedLayers(engine, chunk, writer)).getMessage());
@@ -80,8 +84,11 @@ class ChunkLightRestoreTest {
 		assertTrue(foreign.getList("light").orElseThrow().isEmpty());
 		ResidentChunkLightBoundary.requirePublishedLayers(engine, new ChunkPos(-1, 3), List.of());
 		engine.queueSectionData(LightLayer.BLOCK, section, null);
-		assertEquals("published native light is not the snapshot's: MISSING", assertThrows(IllegalStateException.class,
-			() -> ResidentChunkLightBoundary.requirePublishedLayers(engine, chunk, staged)).getMessage());
+		var missing = assertThrows(IllegalStateException.class,
+			() -> ResidentChunkLightBoundary.requirePublishedLayers(engine, chunk, staged));
+		assertEquals("published native light is not the snapshot's: MISSING", missing.getMessage());
+		assertFalse(missing instanceof ResidentChunkLightBoundary.PublicationMoved,
+			"a layer the engine never queued is no later tail's to fix");
 	}
 
 	@Test

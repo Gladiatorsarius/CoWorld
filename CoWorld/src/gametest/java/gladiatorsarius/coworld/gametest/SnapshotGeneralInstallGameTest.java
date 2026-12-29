@@ -58,11 +58,6 @@ public final class SnapshotGeneralInstallGameTest {
 	 * hold's own timeout of 400, which is what releases the chunk.
 	 */
 	private static final int VERDICT_TICKS = 320;
-	/**
-	 * How many tails the entity check waits after the install's verdict. An entity created at a paused tail reaches the
-	 * level's own lookup only when the entity manager registers it, which is a later tick.
-	 */
-	private static final int ENTITY_SETTLE_TICKS = 5;
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aHeldChunkThatDiffersFromTheSnapshotIsReplacedByIt(GameTestHelper helper) {
@@ -125,8 +120,10 @@ public final class SnapshotGeneralInstallGameTest {
 				if (result.get() != null && atVerdict.get() == null) {
 					// This is the verdict tail, which owns the light: the snapshot's own rows, which the engine has
 					// published, and the light-correct flag the verdict set. The rest of the chunk is not compared here,
-					// because a tail after the install it is the level's, not the install's.
-					atVerdict.set(verdictTail(level, chunk, snapshotBytes.get()));
+					// because a tail after the install it is the level's, not the install's. A null answer means the
+					// engine has not published yet, and the next tail asks again.
+					var verdict = verdictTail(level, chunk, snapshotBytes.get());
+					if (verdict != null) atVerdict.set(verdict);
 				}
 			} catch (RuntimeException failure) {
 				// This runs inside the server's tick loop: a refusal the capture or the install raises is this test's
@@ -171,10 +168,11 @@ public final class SnapshotGeneralInstallGameTest {
 		var settled = new AtomicInteger();
 		var destination = new AtomicReference<UUID>();
 		var inSnapshot = new AtomicReference<net.minecraft.world.entity.Entity>();
-		// Both lookups, taken at the tail that produced the verdict: the entity manager's UUID lookup and the chunk
-		// query the install itself verifies with. Taken here because the level keeps ticking afterwards, and an entity
-		// that is present at the verdict can be gone from the world by a later check for reasons the install did not
-		// cause. A real install bug still fails: the UUID lookup must resolve at the verdict tail.
+		// Both lookups, taken at the first tail after the verdict that finds them: the entity manager's UUID lookup and
+		// the chunk query the install itself verifies with. They are asked on every tail until the deadline rather
+		// than once, because the level keeps ticking and an entity that is present at the verdict can be gone from the
+		// world by a later check for reasons the install did not cause. A real install bug still fails: the UUID
+		// lookup must resolve before the deadline.
 		var atVerdict = new AtomicReference<String>();
 		var byId = new AtomicReference<Boolean>();
 		var byChunkQuery = new AtomicReference<Boolean>();
@@ -234,17 +232,18 @@ public final class SnapshotGeneralInstallGameTest {
 				if (result.get() != null && atVerdict.get() == null) {
 					// The verdict tail is not evidence about the entity yet. The install creates it at a paused tail,
 					// which hands it to the entity manager; the manager registers it on a later tick, and until then
-					// neither the identity lookup nor the chunk query finds it. The check runs a few tails later, and it
-					// still fails if the entity never appears - a wrong entity, a wrong chunk or an install that never
-					// created it all stay failures.
-					if (settled.incrementAndGet() < ENTITY_SETTLE_TICKS) return;
+					// neither the identity lookup nor the chunk query finds it. So the check is asked again every tail
+					// until both answer, and the deadline in this callback is what reports an entity that never
+					// appears, resolves somewhere else or lands in another chunk.
 					var found = level.getEntity(carried.get());
 					var seen = entitiesOf(level, chunk).stream()
 						.anyMatch(entity -> entity.getUUID().equals(carried.get()));
 					byId.set(found != null);
 					byChunkQuery.set(seen);
-					atVerdict.set("after " + settled + " tails byId=" + (found == null ? "null"
-						: found.position().toString()) + " inChunk=" + seen);
+					int tails = settled.incrementAndGet();
+					if (found == null || !seen) return;
+					atVerdict.set("after " + tails + (tails == 1 ? " tail" : " tails") + " byId=" + found.position()
+						+ " inChunk=" + seen);
 				}
 			} catch (RuntimeException failure) {
 				problem.set(describe(failure));
@@ -262,13 +261,12 @@ public final class SnapshotGeneralInstallGameTest {
 					+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()) + " "
 					+ entityRows(helper.getLevel(), held.position(), snapshotBytes.get(), carried.get(), destination.get()));
 			}
-			// Checked at the verdict tail, where the install was true: the chunk query the install verifies with, and
-			// the UUID lookup a caller would use. A later re-read would only say what the level did next.
-			helper.assertTrue(atVerdict.get() != null, "the verdict never recorded the entity");
-			helper.assertTrue(byChunkQuery.get(), "the snapshot's entity was not in the chunk at the verdict tail: "
-				+ atVerdict.get());
-			helper.assertTrue(byId.get(), "the snapshot's entity was in the chunk but not resolvable by its UUID at the"
-				+ " verdict tail: " + atVerdict.get());
+			// Both questions - the chunk query the install verifies with, and the UUID lookup a caller would use - are
+			// asked on every tail after the verdict until they both answer, so this is the one assertion that can fail:
+			// it is set only when the identity resolves and the entity is in the chunk. The message carries what the
+			// last read saw, and the deadline reports an entity that never arrives.
+			helper.assertTrue(atVerdict.get() != null, "the snapshot's entity never appeared: byId=" + byId.get()
+				+ " inChunk=" + byChunkQuery.get() + " after " + settled.get() + " tails");
 		});
 	}
 
@@ -624,6 +622,11 @@ public final class SnapshotGeneralInstallGameTest {
 		var differing = new java.util.ArrayList<String>();
 		var publication = ResidentChunkLightBoundary.publication(level, position,
 			extra.getList("light").orElseThrow());
+		if (publication == ResidentChunkLightBoundary.Publication.QUEUED) {
+			// The engine has not published the snapshot's light yet: a later tail owns this question, and the deadline
+			// is what reports a light that never arrives.
+			return null;
+		}
 		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
 			differing.add("the engine's light is " + publication);
 		}

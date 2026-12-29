@@ -248,6 +248,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[sync]` | `snapshot capture declined: light publication busy` | The engine's worker held the publication gate, so this column's capture was declined for this tick. The gate's normal one-shot refusal, which the sender retries on a later tick. |
 | `CoWorldServer` | `[subserver]` | `snapshot deferred before reading chunk={} reason={}` | The snapshot's first capture met a column the engine has not published, so nothing was written and the snapshot goes back to the front of the intake for a later tail. |
 | `CoWorldServer` | `[subserver]` | `snapshot deferred chunk={} tick={}` | The same snapshot was offered again at this tail; the count behind it is bounded like the verification wait. |
+| `CoWorldCommon` | `[install]` | `flag restore deferred chunk={} reason={}` | The engine published between this verification's own read and the flag restore's, so a layer the snapshot carries is queued again. A later tail reads it. |
 
 ## Warnings and errors (always shown)
 
