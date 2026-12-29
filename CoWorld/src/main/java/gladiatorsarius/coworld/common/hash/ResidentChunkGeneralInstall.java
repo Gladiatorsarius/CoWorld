@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.log.CoWorldLog;
-import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
@@ -218,10 +217,21 @@ public final class ResidentChunkGeneralInstall {
 			return Outcome.PENDING_VERIFICATION;
 		}
 		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
-			// The published light is not the snapshot's and no later tail will change that by waiting.
-			CoWorldLog.info("[install] light refused chunk={} reason={}", position.x() + "," + position.z(),
+			// The engine holds other light for sections the install wrote: a recompute the destination scheduled
+			// before the install queued the snapshot's rows can be computed after them and publish the destination's
+			// own light over them, and a dropped row is dropped. The install owns those sections, so it queues its
+			// rows again and the next tail reads them. The verdict is still the published bytes, never a mismatch
+			// accepted: nothing here compares the snapshot with anything but itself.
+			CoWorldLog.info("[install] light requeued chunk={} reason={}", position.x() + "," + position.z(),
 				publication);
-			return Outcome.REFUSED_LIGHT;
+			try {
+				ResidentChunkLightBoundary.requeueAtPausedTickTail(level, target, lightRows);
+			} catch (RuntimeException failure) {
+				CoWorldLog.info("[install] light refused chunk={} reason={} requeue={}", position.x() + "," + position.z(),
+					publication, failure);
+				return Outcome.REFUSED_LIGHT;
+			}
+			return Outcome.PENDING_VERIFICATION;
 		}
 		try {
 			ResidentChunkLightBoundary.restoreFlagAtPausedTickTail(level, target, batch);
@@ -405,29 +415,12 @@ public final class ResidentChunkGeneralInstall {
 	 * only writer of stored light, so this goes through its own queue rather than into the storage.
 	 */
 	private static void restoreLight(ServerLevel level, LevelChunk target, CompoundTag root) {
-		ChunkPos position = target.getPos();
-		var engine = level.getChunkSource().getLightEngine();
-		var layers = ChunkLightRestore.stage(root.getCompound("extra").orElseThrow()
-			.getList("light").orElseThrow(), engine);
-		if (layers.isEmpty()) throw new IllegalArgumentException("snapshot carries no light layers");
-		// The destination's own queued work for these sections is dropped first. A recompute of them that landed after
-		// the snapshot's rows would publish the destination's light over the snapshot's, which is the BYTES_DIFFER
-		// refusal a busy engine produces; the install owns the sections it writes, so its rows are the only ones the
-		// engine can publish for them.
-		int dropped = ResidentChunkLightBoundary.discardQueued(engine, position, layers);
-		if (dropped > 0) {
-			CoWorldLog.debug("[install] destination light work dropped chunk={} rows={}",
-				position.x() + "," + position.z(), dropped);
-		}
-		for (var layer : layers) {
-			if (layer.data() == null) throw new IllegalArgumentException("snapshot light layer has no data");
-			engine.queueSectionData(layer.light(), SectionPos.of(position, layer.sectionY()), layer.data());
-		}
-		// The engine owns the publication: a direct runLightUpdates is refused off the light thread, so the queue is
-		// handed to the engine's own executor and the data is published on its schedule, not inside this install.
-		engine.tryScheduleUpdate();
-		// The engine is the only writer of stored light: the queue holds the snapshot's layers, and running the
-		// updates publishes them into the storage the verification recaptures. A section with queued data is swapped
-		// in rather than recomputed, so what is published is the snapshot's own light.
+		// The destination's own queued work for these sections is dropped first, and the snapshot's rows are queued
+		// straight after: the install owns the sections it writes, so its rows are the ones the engine publishes for
+		// them. The queue is handed to the engine's own executor, because a direct runLightUpdates is refused off the
+		// light thread. The same rows are queued again at the verification tail if the engine published something else
+		// for those sections in the meantime.
+		ResidentChunkLightBoundary.requeueAtPausedTickTail(level, target,
+			root.getCompound("extra").orElseThrow().getList("light").orElseThrow());
 	}
 }

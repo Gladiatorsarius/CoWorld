@@ -116,6 +116,33 @@ public final class ResidentChunkLightBoundary {
 	}
 
 	/**
+	 * Queues the snapshot's own light rows again for a chunk the install already wrote.
+	 *
+	 * <p>The install queues these rows once, at the tail that wrote the chunk, and that queue is not the last word:
+	 * a block written before the install dirties the sections it touches and schedules a recompute on the engine's
+	 * worker, and that recompute can be computed after {@link #discardQueued} dropped the destination's queued rows
+	 * and then publish the destination's own light for those sections over the snapshot's. The install owns the
+	 * sections it wrote, so the rows are dropped and queued again here rather than the install being refused for the
+	 * engine's own work.
+	 */
+	public static void requeueAtPausedTickTail(ServerLevel level, LevelChunk target, ListTag rows) {
+		var pos = target.getPos();
+		if (!level.getServer().isSameThread() || level.isHandlingTick() || target.getLevel() != level
+			|| level.getChunkSource().getChunkNow(pos.x(), pos.z()) != target) {
+			throw new IllegalStateException("not the resident destination chunk at its paused light boundary");
+		}
+		var engine = level.getChunkSource().getLightEngine();
+		var layers = ChunkLightRestore.stage(rows, engine);
+		if (layers.isEmpty()) throw new IllegalArgumentException("snapshot carries no light layers");
+		discardQueued(engine, pos, layers);
+		for (var layer : layers) {
+			if (layer.data() == null) throw new IllegalArgumentException("snapshot light layer has no data");
+			engine.queueSectionData(layer.light(), SectionPos.of(pos, layer.sectionY()), layer.data());
+		}
+		engine.tryScheduleUpdate();
+	}
+
+	/**
 	 * Drops the engine's queued rows for the sections an install is about to write, so nothing the destination queued
 	 * earlier can be published over the snapshot's rows.
 	 *
@@ -151,7 +178,10 @@ public final class ResidentChunkLightBoundary {
 		PUBLISHED,
 		/** A layer the snapshot carries is still queued for this chunk, so the engine has not published it yet. */
 		QUEUED,
-		/** A layer the snapshot carries is published with other bytes, which no later tail will change by waiting. */
+		/**
+		 * A layer the snapshot carries is published with other bytes. A caller that wrote those sections owns them
+		 * and can put its rows back with {@link #requeueAtPausedTickTail}; one that did not refuses.
+		 */
 		BYTES_DIFFER,
 		/** A layer the snapshot carries is neither queued nor published, so it was dropped rather than published. */
 		MISSING
@@ -160,7 +190,8 @@ public final class ResidentChunkLightBoundary {
 	/**
 	 * What the snapshot's own light layers are doing in the engine. The engine publishes on its own worker after
 	 * {@code queueSectionData}, so a caller that has just queued them reads {@link Publication#QUEUED} until it has
-	 * run; a mismatch is not a wait, and the caller refuses at once instead of spending its attempt bound on it.
+	 * run. A mismatch on sections the caller wrote is not a verdict on the snapshot: it is the engine holding other
+	 * light for them, and the caller that owns them queues its rows again.
 	 *
 	 * <p>Only the sections the snapshot carries are compared. A layer the destination publishes for a section the
 	 * snapshot has no row for is the destination's own computation of light the source never published, not a stale
