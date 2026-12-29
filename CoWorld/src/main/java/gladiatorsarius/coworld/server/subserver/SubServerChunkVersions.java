@@ -21,13 +21,11 @@ import java.util.Set;
  * move forward is refused rather than counted twice, and the version never regresses. The caller decides whether a
  * chunk changed; this class only records the result.
  *
- * <p>Two threads touch this: the server thread advances a boundary every completed tick and captures one at a stop, and
- * the link reader drops a chunk when a commit moves ownership away from it. The map is concurrent for that reason, and
- * every method here works on one key, so neither call can corrupt the other's entry. Ordering is still the caller's: an
- * advance that lands after a drop puts the boundary back for a chunk this child no longer owns, which is why a drop
- * follows ownership moving away and no cycle advances a chunk it has retired. The compound decisions - an anchor that
- * moves a boundary forward, an advance that has to be the next tick - are the server thread's alone, because only it
- * decides what a completed tick was.
+ * <p>The server thread is the only one that touches this: an install anchors a boundary at a tail, a stop reads one at
+ * a tail, and a commit that takes a unit away drops its chunks at the next tail through {@code SubServerReleases},
+ * because the reader that receives the commit must not touch state a running tail is reading. The map is concurrent
+ * anyway, so a caller that later has a reason to read it from another thread does not corrupt an entry, and every
+ * method here works on one key.
  */
 public final class SubServerChunkVersions {
 	/** One chunk's boundary: the completed tick it reached and the version that tick produced. */

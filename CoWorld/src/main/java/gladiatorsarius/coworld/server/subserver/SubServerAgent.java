@@ -90,9 +90,10 @@ public final class SubServerAgent {
 
 		@Override
 		public void release(TransferUnit unit) {
-			for (ChunkPos chunk : unit.chunks()) {
-				releaseChunk(unit.dimension().toString(), chunk.x(), chunk.z());
-			}
+			// This runs on the link reader, and what a release drops belongs to the server thread: the lane, the
+			// boundary, the random partition and the driver's own track, which a tail iterates while it produces. The
+			// unit is queued here and dropped at the next tail, before that tail produces.
+			releases.release(unit);
 		}
 	});
 	private final Map<String, OwnedChunkTickets> owned = new ConcurrentHashMap<>();
@@ -112,6 +113,8 @@ public final class SubServerAgent {
 	 * not send - waiting for the tail that puts them back, because a lane is built on the server thread.
 	 */
 	private final Queue<SubServerStops.Pending> restoring = new ConcurrentLinkedQueue<>();
+	/** Units a commit took away, waiting for the tail that drops what this child held for them. */
+	private final SubServerReleases releases = new SubServerReleases();
 
 	/** The random partitions those baselines carry, one per installed chunk. */
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
@@ -152,6 +155,11 @@ public final class SubServerAgent {
 		owned.computeIfAbsent(dimension, key -> new OwnedChunkTickets()).retain(ChunkPos.pack(chunkX, chunkZ));
 	}
 
+	/**
+	 * Drops everything this child held for one chunk of a unit that is no longer its own. Server thread only, which is
+	 * why the commit that takes a unit away queues it through {@link SubServerReleases} rather than calling this from
+	 * the link reader.
+	 */
 	public void releaseChunk(String dimension, int chunkX, int chunkZ) {
 		OwnedChunkTickets tickets = owned.get(dimension);
 		if (tickets != null) {
@@ -160,17 +168,26 @@ public final class SubServerAgent {
 		// A chunk this child no longer owns stops being produced and stops carrying a baseline, and an install of it
 		// that was still waiting for its light is no longer this child's to verify or to publish.
 		var position = new ChunkPos(chunkX, chunkZ);
+		// Parsed once: a unit can name a thousand chunks, and the identifier is the same for all of them.
+		Identifier parsed = Identifier.parse(dimension);
 		snapshots.dropPending(dimension, position);
 		// The lane goes with the ownership: a lane left behind would keep applying outside inputs into a chunk another
 		// owner now writes.
-		inputs.forget(new ChunkHashComparer.ChunkKey(Identifier.parse(dimension), position));
-		versions.drop(Identifier.parse(dimension), position);
+		inputs.forget(new ChunkHashComparer.ChunkKey(parsed, position));
+		versions.drop(parsed, position);
 		if (randoms.holds(position)) {
 			randoms.release(position);
 		}
-		SubServerCycleDriver driver = drivers.get(Identifier.parse(dimension));
+		SubServerCycleDriver driver = drivers.get(parsed);
 		if (driver != null) {
 			driver.retire(position);
+		}
+	}
+
+	/** Drops every chunk of a unit a commit took away, at the tail that takes it out of {@link SubServerReleases}. */
+	private void releaseUnit(TransferUnit unit) {
+		for (ChunkPos chunk : unit.chunks()) {
+			releaseChunk(unit.dimension().toString(), chunk.x(), chunk.z());
 		}
 	}
 
@@ -441,6 +458,12 @@ public final class SubServerAgent {
 	private void applySnapshots() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
+			// A unit a commit took away is dropped before this tail produces, so a chunk this child no longer owns is
+			// not advertised in another cycle and its lane cannot apply an input into a chunk another owner writes.
+			int released = releases.drain(this::releaseUnit);
+			if (released > 0) {
+				CoWorldLog.debug("[subserver] units released count={}", released);
+			}
 			produceCycles(current);
 			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
 			// had a tick to publish the light it queued, so the verdict is the chunk's own state, and a chunk that

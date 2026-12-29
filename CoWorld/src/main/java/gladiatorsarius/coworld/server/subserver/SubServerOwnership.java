@@ -43,7 +43,11 @@ public final class SubServerOwnership {
 	private final Tickets tickets;
 	private final Map<Long, TransferUnit> pending = new ConcurrentHashMap<>();
 	private final Map<TransferUnit, Long> owned = new ConcurrentHashMap<>();
-	private UUID session;
+	/**
+	 * Written on the link reader when the client names the session and read from the server thread when a delivery or a
+	 * hand-back asks who owns a chunk, so it is volatile rather than a plain field.
+	 */
+	private volatile UUID session;
 
 	public SubServerOwnership(Tickets tickets) {
 		this.tickets = Objects.requireNonNull(tickets, "tickets");
