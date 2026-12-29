@@ -114,6 +114,37 @@ public final class HandoverEligibilityGameTest {
 		helper.succeed();
 	}
 
+	@GameTest
+	public void everyOccupiedMemberOfASetMustBeFarEnoughToReleaseIt(GameTestHelper helper) {
+		var level = helper.getLevel();
+		Identifier dimension = level.dimension().identifier();
+		var position = helper.absolutePos(new BlockPos(16, 100, 16));
+		var member = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
+		var neighbour = new ChunkPos(member.x() + 1, member.z());
+		var unit = new TransferUnit(dimension, Set.of(member, neighbour));
+		var ledger = new OwnershipLedger(TIMEOUT_TICKS);
+		long now = level.getServer().getTickCount();
+		handover(ledger, unit, SERVER, CHILD, now, 4L);
+
+		var back = ledger.offer(unit, CHILD, SERVER, now + 10);
+		helper.assertTrue(back.isPresent(), "the hand-back must reserve the set");
+		var facts = new SetFacts(dimension, Set.of(member, neighbour),
+			new ChunkPos(member.x() + 13, member.z()));
+		var routine = new HandBackEligibility(ledger, facts, HandBackEligibility.Reason.ROUTINE,
+			(int) RELEASE_DISTANCE);
+		helper.assertFalse(routine.stillEligible(back.get()),
+			"one occupied member inside the release distance must pin the whole set");
+
+		facts.owner = new ChunkPos(member.x() + (int) RELEASE_DISTANCE, member.z());
+		helper.assertFalse(routine.stillEligible(back.get()),
+			"a set whose nearest occupied member is exactly " + RELEASE_DISTANCE + " chunks away must stay protected");
+
+		facts.owner = new ChunkPos(member.x() + 40, member.z());
+		helper.assertTrue(routine.stillEligible(back.get()),
+			"a set whose every occupied member is farther than the release distance must be released");
+		helper.succeed();
+	}
+
 	/** One complete transfer through the real coordinator, returning the offer it committed. */
 	private static OwnershipLedger.Offer handover(OwnershipLedger ledger, TransferUnit unit,
 			OwnershipLedger.Owner source, OwnershipLedger.Owner destination, long now, long completedTick) {
@@ -127,12 +158,17 @@ public final class HandoverEligibilityGameTest {
 		var started = coordinator.begin(unit, source, destination, now);
 		if (started.isEmpty()) throw new IllegalStateException("the transfer was refused");
 		var offer = started.get();
-		var member = unit.chunks().iterator().next();
-		var boundary = new HandoverPackets.Boundary(Map.of(member,
-			new HandoverPackets.Frontier(completedTick, 2)));
-		coordinator.receive(destination, new HandoverPackets.Ready(offer.id(), boundary), now + 1);
-		var stopped = new HandoverPackets.FinalState(Map.of(member, completedTick),
-			new HandoverPackets.Boundary(Map.of(member, new HandoverPackets.Frontier(completedTick + 1, 2))),
+		var frontiers = new HashMap<ChunkPos, HandoverPackets.Frontier>();
+		var stoppedTicks = new HashMap<ChunkPos, Long>();
+		var stoppedFrontiers = new HashMap<ChunkPos, HandoverPackets.Frontier>();
+		for (var member : unit.chunks()) {
+			frontiers.put(member, new HandoverPackets.Frontier(completedTick, 2));
+			stoppedTicks.put(member, completedTick);
+			stoppedFrontiers.put(member, new HandoverPackets.Frontier(completedTick + 1, 2));
+		}
+		coordinator.receive(destination, new HandoverPackets.Ready(offer.id(),
+			new HandoverPackets.Boundary(frontiers)), now + 1);
+		var stopped = new HandoverPackets.FinalState(stoppedTicks, new HandoverPackets.Boundary(stoppedFrontiers),
 			STATE);
 		coordinator.receive(source, new HandoverPackets.FinalMarker(offer.id(), stopped), now + 2);
 		coordinator.receive(destination, new HandoverPackets.Installed(offer.id(), stopped), now + 3);
@@ -140,6 +176,29 @@ public final class HandoverEligibilityGameTest {
 			throw new IllegalStateException("the transfer did not commit");
 		}
 		return offer;
+	}
+
+	/** The facts for a set: which of its members an unmodded player occupies, and where the old owner's player is. */
+	private static final class SetFacts implements HandBackEligibility.Facts {
+		private final Identifier dimension;
+		private final Set<ChunkPos> occupied;
+		private ChunkPos owner;
+
+		private SetFacts(Identifier dimension, Set<ChunkPos> occupied, ChunkPos owner) {
+			this.dimension = dimension;
+			this.occupied = occupied;
+			this.owner = owner;
+		}
+
+		@Override
+		public ChunkPos ownerChunk(UUID sessionId, Identifier asked) {
+			return dimension.equals(asked) ? owner : null;
+		}
+
+		@Override
+		public boolean unmoddedPlayerAt(Identifier asked, ChunkPos chunk) {
+			return dimension.equals(asked) && occupied.contains(chunk);
+		}
 	}
 
 	/** The facts the stop samples: which chunk the old owner's player stands in, and whether a member is occupied. */
