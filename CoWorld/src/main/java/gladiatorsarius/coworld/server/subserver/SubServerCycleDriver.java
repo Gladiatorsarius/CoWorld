@@ -245,16 +245,18 @@ public final class SubServerCycleDriver {
 	private static final class StagingSource implements Source {
 		private final ResidentChunkSourceOutputStaging staging;
 		private final SubServerChunkRandoms randoms;
+		private final Identifier dimension;
 
 		StagingSource(ServerLevel level, CanonicalReader.Limits limits, SubServerChunkRandoms randoms) {
 			this.staging = new ResidentChunkSourceOutputStaging(level, limits);
 			this.randoms = randoms;
+			this.dimension = level.dimension().identifier();
 		}
 
 		@Override
 		public Object begin(LevelChunk chunk, ChunkCatchUp.Scope scope, BlockPos selected, ChunkCatchUp.Boundary first,
 				BooleanSupplier current) {
-			return staging.begin(chunk, scope, selected, first, randoms.partitions(), current);
+			return staging.begin(chunk, scope, selected, first, randoms.partitions(dimension), current);
 		}
 
 		@Override
