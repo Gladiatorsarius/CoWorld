@@ -39,6 +39,9 @@ MAIN_PR = {'pull_request': {
 
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
+NOTES_LIMIT = 60000
+VERSION_SECTION = re.compile(r'^#{1,6}[ \t]*Version description[ \t]*$', re.IGNORECASE | re.MULTILINE)
+VERSION_HEADING = re.compile(r'^#{1,6}[ \t]+\S')
 VERSION = re.compile(rb'^version=((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-alpha)$', re.MULTILINE)
 
 
@@ -474,6 +477,65 @@ def publish(plan, repo, source, receipt):
         raise ReleaseError('release has no verified asset; retry the exact same checked commit')
 
 
+def version_description(message):
+    """Only the "Version description" section of a commit message, with template comments removed."""
+    match = VERSION_SECTION.search(message)
+    if not match:
+        return None
+    lines = []
+    for line in message[match.end():].splitlines():
+        if VERSION_HEADING.match(line):
+            break
+        lines.append(line)
+    return re.sub(r'<!--.*?-->', '', '\n'.join(lines), flags=re.DOTALL).strip()
+
+
+def release_notes(repository, previous, base):
+    """The release body: the "Version description" section of every commit main received for this version."""
+    blocks = []
+    for commit in git(repository, 'rev-list', '--first-parent', '--reverse', f'{previous}..{base}').splitlines():
+        message = git(repository, 'show', '-s', '--format=%B', commit)
+        description = version_description(message)
+        if not description:
+            subject = git(repository, 'show', '-s', '--format=%s', commit)
+            raise ReleaseError(f'{commit[:8]} "{subject}" carries no "Version description" section; '
+                               'the release body is only that section and is never filled in from the rest')
+        blocks.append(description)
+    notes = '\n\n'.join(blocks)
+    if len(notes) > NOTES_LIMIT:
+        notes = notes[:NOTES_LIMIT].rstrip() + '\n\n[truncated]'
+    return notes
+
+
+def publish_release(plan, repo, source, base):
+    release = existing_release(repo, plan.tag)
+    if not release_identity(release, plan):
+        raise ReleaseError(f'{plan.tag} has no release to publish')
+    assets = release.get('assets', [])
+    if len(assets) != 1 or not uploaded_asset(plan, assets[0]):
+        raise ReleaseError(f'{plan.tag} has no complete matching release asset; publish nothing')
+    if release.get('draft') is False:
+        return
+    if release.get('draft') is not True:
+        raise ReleaseError('release draft state is unclear; publish nothing')
+    verified = assets[0]
+    notes = release_notes(source, release_anchor(source, base, repo), base)
+    if not notes:
+        raise ReleaseError('the released commits carry no message for the release body')
+    with tempfile.TemporaryDirectory(prefix='coworld-notes-') as temp:
+        file = Path(temp) / 'release-notes.md'
+        file.write_text(notes, encoding='utf-8')
+        command('gh', 'release', 'edit', plan.tag, '--repo', repo, '--draft=false', '--prerelease',
+                '--notes-file', str(file))
+    after = existing_release(repo, plan.tag)
+    published = after.get('assets', []) if release_identity(after, plan) else []
+    if (after is None or after.get('draft') is not False or after.get('prerelease') is not True
+        or len(published) != 1 or not uploaded_asset(plan, published[0])
+        or published[0].get('digest') != verified.get('digest')
+        or published[0].get('size') != verified.get('size')):
+        raise ReleaseError('publishing did not leave the verified asset in a published pre-release')
+
+
 def main(args):
     mode, repo, *values = args
     if repo != 'Gladiatorsarius/CoWorld':
@@ -520,6 +582,13 @@ def main(args):
         if main_tip(root) != plan.commit:
             raise ReleaseError('could not verify the exact landed commit')
         send_output(receipt=json.dumps({'commit': sha, **asdict(receipt)}, separators=(',', ':')))
+    elif mode == 'publish':
+        sha, = values
+        require_landed_first_parent(root, sha)
+        base = git(root, 'show', '-s', '--format=%P', sha)
+        version = version_at(root, sha)
+        plan = validate_candidate(root, repo, base, sha, version)
+        publish_release(plan, repo, root, base)
     elif mode in ('draft', 'resume-draft'):
         sha, = values
         require_landed_first_parent(root, sha)
