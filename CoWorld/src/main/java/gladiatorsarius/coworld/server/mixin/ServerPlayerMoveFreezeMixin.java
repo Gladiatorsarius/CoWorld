@@ -129,7 +129,17 @@ public final class ServerPlayerMoveFreezeMixin {
 	@Inject(method = "handleClientCommand", at = @At("HEAD"), cancellable = true)
 	private void coworld$ignoreClientCommandWhileFrozen(
 			net.minecraft.network.protocol.game.ServerboundClientCommandPacket packet, CallbackInfo ci) {
-		if (frozen()) ci.cancel();
+		if (!frozen()) return;
+		if (packet.getAction() == net.minecraft.network.protocol.game.ServerboundClientCommandPacket.Action
+				.PERFORM_RESPAWN) {
+			// A frozen player still dies, and a death screen the player cannot leave is worse than the freeze: the
+			// respawn goes through, and the freeze ends with it, because the child is simulating a player who is no
+			// longer at the position it holds.
+			ServerPlayer player = ((ServerGamePacketListenerImpl) (Object) this).player;
+			if (player != null) PlayerFreeze.server().unfreeze(player.getUUID(), PlayerFreeze.Reason.DIED);
+			return;
+		}
+		ci.cancel();
 	}
 
 	private boolean frozen() {

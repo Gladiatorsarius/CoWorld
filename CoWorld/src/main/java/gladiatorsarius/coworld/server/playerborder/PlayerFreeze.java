@@ -37,6 +37,8 @@ public final class PlayerFreeze {
 		TIMEOUT,
 		/** The player's connection ended while frozen, which is also how a logout arrives. */
 		DISCONNECTED,
+		/** The player died while frozen and respawned: the child's copy is of a player who no longer exists there. */
+		DIED,
 		/** This server is stopping, or a failure left nobody to lift it. */
 		RECLAIMED
 	}
