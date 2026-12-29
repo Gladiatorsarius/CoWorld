@@ -247,7 +247,7 @@ public final class ChunkSnapshotOrderGameTest {
 
 	private static ServerChunkSnapshotChain chain(ServerLevel level, ServerChunkSnapshotChain.Ownership ownership,
 			ServerChunkSnapshotChain.Sessions sessions, ServerChunkMarks marks) {
-		return new ServerChunkSnapshotChain(level.getServer()::getTickCount,
+		return new ServerChunkSnapshotChain(level::getGameTime,
 			new ServerChunkCaptures(
 				d -> level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
 				new ServerChunkEntities(), new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), LIMITS),

@@ -64,7 +64,7 @@ public final class ChunkSnapshotRefusalGameTest {
 		var session = sessions.acceptSession(2, 1);
 		var marks = new ServerChunkMarks();
 		ServerChunkMarks.install(marks);
-		var chain = new ServerChunkSnapshotChain(level.getServer()::getTickCount,
+		var chain = new ServerChunkSnapshotChain(level::getGameTime,
 			new ServerChunkCaptures(
 				d -> level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
 				new ServerChunkEntities(), new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), LIMITS),
