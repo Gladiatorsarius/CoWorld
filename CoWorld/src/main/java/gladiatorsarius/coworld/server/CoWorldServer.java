@@ -69,6 +69,7 @@ import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
+import gladiatorsarius.coworld.server.sync.SessionSnapshots;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkEntities;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
@@ -1133,20 +1134,32 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var players = snapshotSessions;
 		if (chain == null || players == null) return;
 		try {
-			chain.tick((session, snapshot) -> {
-				ServerPlayer player = players.player(session);
-				if (player == null) {
-					CoWorldLog.debug("[sync] chunk snapshot dropped session={} reason=no connection", session);
-					return;
+			chain.tick(new SessionSnapshots.Sends() {
+				@Override
+				public boolean ready(UUID session) {
+					ServerPlayer player = players.player(session);
+					var coordinator = sync;
+					// A session still sending the parts of its last snapshot keeps its place in the plan: a second
+					// snapshot would replace the unfinished set, and the receiver holds one assembly per session.
+					return player == null || coordinator == null || !coordinator.snapshotBusy(player);
 				}
-				var coordinator = sync;
-				if (coordinator == null || !coordinator.sendSnapshot(player, snapshot)) {
-					CoWorldLog.debug("[sync] chunk snapshot not queued session={}", session);
-					return;
+
+				@Override
+				public void send(UUID session, SnapshotPackets.Snapshot snapshot) {
+					ServerPlayer player = players.player(session);
+					if (player == null) {
+						CoWorldLog.debug("[sync] chunk snapshot dropped session={} reason=no connection", session);
+						return;
+					}
+					var coordinator = sync;
+					if (coordinator == null || !coordinator.sendSnapshot(player, snapshot)) {
+						CoWorldLog.debug("[sync] chunk snapshot not queued session={}", session);
+						return;
+					}
+					CoWorldLog.debug("[sync] chunk snapshot queued session={} dimension={} chunk={},{} tick={} version={}",
+						session, snapshot.dimension(), snapshot.x(), snapshot.z(), snapshot.completedTick(),
+						snapshot.version());
 				}
-				CoWorldLog.debug("[sync] chunk snapshot queued session={} dimension={} chunk={},{} tick={} version={}",
-					session, snapshot.dimension(), snapshot.x(), snapshot.z(), snapshot.completedTick(),
-					snapshot.version());
 			});
 		} catch (RuntimeException failed) {
 			CoWorldLog.debug("[sync] chunk snapshots failed reason={}", failed.getMessage());

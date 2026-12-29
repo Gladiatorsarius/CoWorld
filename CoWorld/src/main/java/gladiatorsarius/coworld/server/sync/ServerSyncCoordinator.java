@@ -397,6 +397,15 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		return session != null && session.bucket.tryTake(bytes);
 	}
 
+	/**
+	 * Whether this player's session still has snapshot parts waiting to be sent, so a snapshot queued now would replace
+	 * a set that has not finished. The receiver holds one assembly per session, so a replaced set is lost in full.
+	 */
+	public boolean snapshotBusy(ServerPlayer player) {
+		SnapshotSession session = snapshotSessions.get(player);
+		return session != null && session.parts.pending(session.sessionId);
+	}
+
 	public boolean sendSnapshot(ServerPlayer player, SnapshotPackets.Snapshot snapshot) {
 		SnapshotSession session = snapshotSessions.get(player);
 		if (session == null) {

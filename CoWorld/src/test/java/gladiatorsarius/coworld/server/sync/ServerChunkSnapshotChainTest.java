@@ -392,6 +392,40 @@ class ServerChunkSnapshotChainTest {
 			}, new ServerChunkMarks()));
 	}
 
+	/**
+	 * The chain plans nothing for a session whose last snapshot is still leaving: the parts path keeps one set per
+	 * session, so a second snapshot would replace the unfinished one and the receiver would refuse its parts.
+	 */
+	@Test
+	void aSessionStillSendingItsSnapshotIsNotGivenTheNextOne() {
+		var fixture = new Fixture();
+		fixture.ownsEveryChunk = true;
+		fixture.viewDistance = 4;
+		fixture.chain.join(SESSION);
+		var stillSending = new boolean[]{true};
+		SessionSnapshots.Sends sends = new SessionSnapshots.Sends() {
+			@Override
+			public boolean ready(UUID session) {
+				return !stillSending[0];
+			}
+
+			@Override
+			public void send(UUID session, SnapshotPackets.Snapshot snapshot) {
+				fixture.sent.add(snapshot);
+			}
+		};
+
+		fixture.chain.tick(sends);
+
+		assertTrue(fixture.sent.isEmpty(), "the parts of the last snapshot are still going out");
+		assertTrue(fixture.captured.isEmpty(), "nothing is captured for a session that cannot take it yet");
+
+		stillSending[0] = false;
+		fixture.chain.tick(sends);
+
+		assertEquals(1, fixture.sent.size());
+	}
+
 	@Test
 	void noOwnershipLeavesEveryChunkToTheRealServer() {
 		assertFalse(ServerChunkSnapshotChain.NO_OWNERSHIP.ownerSessionOf(DIMENSION, CENTER).isPresent());
