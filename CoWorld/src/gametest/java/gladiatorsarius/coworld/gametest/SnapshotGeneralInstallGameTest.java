@@ -237,7 +237,7 @@ public final class SnapshotGeneralInstallGameTest {
 					// neither the identity lookup nor the chunk query finds it. The check runs a few tails later, and it
 					// still fails if the entity never appears - a wrong entity, a wrong chunk or an install that never
 					// created it all stay failures.
-					if (++settled < ENTITY_SETTLE_TICKS) return;
+					if (settled.incrementAndGet() < ENTITY_SETTLE_TICKS) return;
 					var found = level.getEntity(carried.get());
 					var seen = entitiesOf(level, chunk).stream()
 						.anyMatch(entity -> entity.getUUID().equals(carried.get()));
