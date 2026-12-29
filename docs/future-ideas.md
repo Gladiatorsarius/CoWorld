@@ -3,8 +3,7 @@
 Ideas that were understood and deliberately left out. Nothing here is part of the contract: no code
 implements it, no config reads it, and each idea needs its own design and decision before it becomes
 a doc of its own. Parts of the real design that are only deferred keep their status line in their
-own doc instead, such as the [simulation distance update](coremodel.md#simulation-distance-update)
-and `offload_level` in [configs](configs.md#admission-and-ownership).
+own doc instead, such as the [simulation distance update](coremodel.md#simulation-distance-update).
 
 ## Half server
 

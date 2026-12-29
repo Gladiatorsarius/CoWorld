@@ -60,13 +60,21 @@ public final class LedgerBackedArbitration {
      * caught-up session after verifying every member's snapshot and ordered catch-up against the
      * sampled completed revisions. Missing readiness or a required owner position does not grant eligibility. */
     public record Sample(long tick, TransferUnit unit, Map<ChunkPos, MemberSample> members,
-                         Map<UUID, Position> ownerPositions, List<Claimant> candidates, Set<UUID> caughtUpSessions) {
+                         Map<UUID, Position> ownerPositions, List<Claimant> candidates, Set<UUID> caughtUpSessions,
+                         Set<UUID> awaySessions) {
         public Sample {
             Objects.requireNonNull(unit);
             members = Map.copyOf(members);
             ownerPositions = Map.copyOf(ownerPositions);
             candidates = List.copyOf(candidates);
             caughtUpSessions = Set.copyOf(caughtUpSessions);
+            awaySessions = Set.copyOf(awaySessions);
+        }
+
+        /** A sample from a round that ranked no away claim, which is {@code offload_level=default}. */
+        public Sample(long tick, TransferUnit unit, Map<ChunkPos, MemberSample> members,
+                      Map<UUID, Position> ownerPositions, List<Claimant> candidates, Set<UUID> caughtUpSessions) {
+            this(tick, unit, members, ownerPositions, candidates, caughtUpSessions, Set.of());
         }
     }
 
@@ -185,6 +193,11 @@ public final class LedgerBackedArbitration {
         @Override
         public boolean caughtUp(UUID sessionId, TransferUnit unit) {
             return sample.unit.equals(unit) && sample.caughtUpSessions.contains(sessionId);
+        }
+
+        @Override
+        public boolean awayClaimable(UUID sessionId, TransferUnit unit) {
+            return sample.unit.equals(unit) && sample.awaySessions.contains(sessionId);
         }
     }
 }

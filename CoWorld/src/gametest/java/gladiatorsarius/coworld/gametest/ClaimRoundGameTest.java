@@ -102,6 +102,47 @@ public final class ClaimRoundGameTest {
 		helper.succeed();
 	}
 
+	/**
+	 * {@code offload_level=maximum}: a claimant standing far outside the unit wins it only when the round's facts say the
+	 * unit is away from every session and the session may claim away, which is the same sampling the live server does.
+	 */
+	@GameTest
+	public void aFarClaimantWinsTheUnitOnlyWhenTheFactsAllowClaimingAway(GameTestHelper helper) {
+		var fixture = fixture(helper);
+		var component = fixture.topology().graph(fixture.dimension()).component(fixture.west());
+		var centre = centre(component.chunks());
+		// A player a hundred chunks away from the unit it would claim, so no square reaches the unit.
+		var far = new Position(fixture.dimensionId(), (centre.x() + 100) * 16 + 8, centre.z() * 16 + 8);
+		var seed = new Seed(fixture.dimensionId(), new ChunkPos(fixture.west().x(), fixture.west().z()));
+		var claimant = new Claimant(UUID.randomUUID(), UUID.randomUUID(), far, 8, true, true);
+
+		var refused = awayRound(helper, fixture, seed, claimant, far, false, true);
+		var allowed = awayRound(helper, fixture, seed, claimant, far, true, true);
+		var unmeasured = awayRound(helper, fixture, seed, claimant, far, true, false);
+
+		helper.assertTrue(refused.isEmpty(),
+			"at the default level a claimant outside its square must win nothing, got " + refused.size());
+		helper.assertTrue(allowed.size() == 1,
+			"at offload_level=maximum the away unit must go to the session the facts allow, got " + allowed.size());
+		helper.assertTrue(unmeasured.isEmpty(),
+			"an away claim still needs the session's own ping and TPS evidence, got " + unmeasured.size());
+		helper.succeed();
+	}
+
+	/** One round over the fixture with the away answers the test chose, retried while the capture settles. */
+	private static List<ClaimRounds.Won> awayRound(GameTestHelper helper, Fixture fixture, Seed seed,
+			Claimant claimant, Position far, boolean away, boolean mayClaimAway) {
+		var rounds = new ClaimRounds(new OwnershipLedger(10),
+			new ClaimArbiter(CoWorldDefaults.REDSTONE_TAKEOVER_MAX_CHUNKS, 12), fixture.topology());
+		var facts = new FixedFacts(claimant, far, away, mayClaimAway);
+		var won = List.<ClaimRounds.Won>of();
+		for (int attempt = 0; attempt < 3 && won.isEmpty(); attempt++) {
+			won = rounds.round(helper.getLevel().getServer().getTickCount() + attempt, true, List.of(seed), facts)
+				.orElse(List.of());
+		}
+		return won;
+	}
+
 	/** The middle of a unit's chunks, so a claimant stands well inside whatever the component turned out to be. */
 	private static ChunkPos centre(java.util.Set<Chunk> chunks) {
 		int minX = Integer.MAX_VALUE;
@@ -193,7 +234,11 @@ public final class ClaimRoundGameTest {
 	}
 
 	/** A round's facts held fixed, so the game test checks the sampling and the reservation, not the sync lane. */
-	private record FixedFacts(Claimant claimant, Position position) implements Facts {
+	private record FixedFacts(Claimant claimant, Position position, boolean away, boolean mayClaimAway) implements Facts {
+		FixedFacts(Claimant claimant, Position position) {
+			this(claimant, position, false, false);
+		}
+
 		@Override
 		public List<Claimant> candidates() {
 			return List.of(claimant);
@@ -212,6 +257,16 @@ public final class ClaimRoundGameTest {
 		@Override
 		public Position ownerPosition(UUID sessionId) {
 			return position;
+		}
+
+		@Override
+		public boolean awayFromEverySession(TransferUnit unit) {
+			return away;
+		}
+
+		@Override
+		public boolean mayClaimAway(UUID sessionId) {
+			return mayClaimAway && claimant.sessionId().equals(sessionId);
 		}
 	}
 }

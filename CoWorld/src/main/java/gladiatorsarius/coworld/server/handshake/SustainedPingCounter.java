@@ -11,7 +11,8 @@ public final class SustainedPingCounter {
 	private final int maxPing;
 	private final int thresholdTicks;
 	private final int sampleIntervalTicks;
-	private int ticksAbove;
+	private volatile int ticksAbove;
+	private volatile int samples;
 
 	public SustainedPingCounter(int maxPing, int thresholdTicks, int sampleIntervalTicks) {
 		if (maxPing < 0 || thresholdTicks <= 0 || sampleIntervalTicks <= 0) {
@@ -27,6 +28,7 @@ public final class SustainedPingCounter {
 	 * caller requests hand-back once per stretch of high ping rather than on every later sample.
 	 */
 	public boolean record(long rttMillis) {
+		samples++;
 		if (rttMillis <= maxPing) {
 			ticksAbove = 0;
 			return false;
@@ -38,6 +40,11 @@ public final class SustainedPingCounter {
 
 	public int ticksAbove() {
 		return ticksAbove;
+	}
+
+	/** How many completed samples this counter has seen, which is what makes a clear count evidence of a clear ping. */
+	public int samples() {
+		return samples;
 	}
 
 	public int thresholdTicks() {

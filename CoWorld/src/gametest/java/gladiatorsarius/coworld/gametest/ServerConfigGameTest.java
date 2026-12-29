@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.client.deltasync.ResendHistory;
+import gladiatorsarius.coworld.common.config.OffloadLevel;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.sync.TokenBucket;
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -12,14 +13,18 @@ import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.handshake.PingMonitor;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.handshake.SustainedPingCounter;
+import gladiatorsarius.coworld.server.ownership.LiveClaimFacts;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
+import gladiatorsarius.coworld.server.ownership.SessionReadiness;
 import gladiatorsarius.coworld.server.playerborder.CrossingPredictor;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -70,6 +75,29 @@ public final class ServerConfigGameTest {
 		helper.assertTrue(guard.windowTicks() == config.subserverTpsWindowTicks(),
 			"the guard holds window_ticks=" + guard.windowTicks() + " but subserver_tps_window_ticks="
 				+ config.subserverTpsWindowTicks());
+		helper.succeed();
+	}
+
+	@GameTest
+	public void theClaimFactsTakeTheOffloadLevelFromTheConfig(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		var sessions = new OwnershipSessions();
+		var session = UUID.randomUUID();
+		sessions.bind(UUID.randomUUID(), session);
+		var unit = new TransferUnit(OVERWORLD, Set.of(ORIGIN));
+		var configured = new LiveClaimFacts(List.of(), sessions, SessionReadiness.NONE, sessionId -> 8,
+			sessionId -> true, config.offloadLevel(), sessionId -> true);
+		var maximum = new LiveClaimFacts(List.of(), sessions, SessionReadiness.NONE, sessionId -> 8,
+			sessionId -> true, OffloadLevel.MAXIMUM, sessionId -> true);
+
+		helper.assertTrue(configured.awayFromEverySession(unit) == (config.offloadLevel() == OffloadLevel.MAXIMUM),
+			"only offload_level=maximum asks whether a unit is away from every session, and the facts must carry the"
+				+ " configured offload_level=" + config.offloadLevel().configName());
+		helper.assertTrue(maximum.awayFromEverySession(unit), "no player stands near the unit");
+		helper.assertTrue(configured.mayClaimAway(session) == (config.offloadLevel() == OffloadLevel.MAXIMUM),
+			"the claim facts must carry the configured offload_level=" + config.offloadLevel().configName());
+		helper.assertTrue(maximum.mayClaimAway(session),
+			"offload_level=maximum with a clear ping and no failed window must allow an away claim");
 		helper.succeed();
 	}
 

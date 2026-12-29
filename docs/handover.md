@@ -4,7 +4,7 @@
 
 Move chunk simulation between the real server and a sub-server, or between two sub-servers through the real server. Each chunk has one authoritative owner. Optional shadow simulation never publishes a second set of results.
 
-The requested region is an inclusive square of chunk coordinates around the player's current chunk. Its radius is `min(client simulation distance, max_ownership_radius)`. Only synced, eligible chunks can move. Existing claims follow [arbitration](multi-client-arbitration.md); connected [redstone sets](redstone.md) move as whole units.
+The requested region is an inclusive square of chunk coordinates around the player's current chunk. Its radius is `min(client simulation distance, max_ownership_radius)`. Only synced, eligible chunks can move. At `offload_level=maximum` a session at or below `max_ping` may also claim a tracked unit that lies outside its square when no modded session's square reaches it ([configs](configs.md#admission-and-ownership)). Existing claims follow [arbitration](multi-client-arbitration.md); connected [redstone sets](redstone.md) move as whole units.
 
 ## State and readiness
 

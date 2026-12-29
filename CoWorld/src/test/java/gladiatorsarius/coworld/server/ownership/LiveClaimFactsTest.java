@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import gladiatorsarius.coworld.common.config.OffloadLevel;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Claimant;
 import gladiatorsarius.coworld.server.ownership.LiveClaimFacts.Standing;
@@ -158,5 +159,81 @@ class LiveClaimFactsTest {
                 return modded;
             }
         };
+    }
+
+    @Test
+    void aUnitAModdedSessionStandsNearIsNotAwayFromEverySession() {
+        sessions.bind(PLAYER, SESSION);
+
+        assertFalse(maximum(List.of(player(PLAYER, true)), (session, unit) -> true).awayFromEverySession(UNIT),
+            "the chunk the session's own player stands in is near it");
+        assertTrue(maximum(List.of(player(PLAYER, true)), (session, unit) -> true)
+                .awayFromEverySession(new TransferUnit(WORLD, Set.of(new ChunkPos(40, 40)))),
+            "a loaded chunk no session stands near is away from every session");
+    }
+
+    @Test
+    void aUnitOnlyAnUnmoddedPlayerStandsNearIsAwayFromEverySession() {
+        assertTrue(maximum(List.of(player(OTHER, false)), (session, unit) -> true).awayFromEverySession(UNIT),
+            "a player without the mod loads its chunks but cannot claim them");
+    }
+
+    @Test
+    void aUnitInAnotherDimensionIsAwayFromASessionStandingHere() {
+        sessions.bind(PLAYER, SESSION);
+
+        assertTrue(maximum(List.of(player(PLAYER, true)), (session, unit) -> true)
+                .awayFromEverySession(new TransferUnit(NETHER, Set.of(MEMBER))),
+            "a session standing in the overworld does not stand near a nether chunk");
+    }
+
+    @Test
+    void theDefaultLevelAsksNothingAboutAwayAndSoNoUnitIsAway() {
+        sessions.bind(PLAYER, SESSION);
+        var far = new TransferUnit(WORLD, Set.of(new ChunkPos(40, 40)));
+
+        assertFalse(facts(List.of(player(PLAYER, true)), (session, unit) -> true).awayFromEverySession(far),
+            "offload_level=default ranks no away claim, so the answer is no before any player is read");
+        assertTrue(maximum(List.of(player(PLAYER, true)), (session, unit) -> true).awayFromEverySession(far),
+            "at maximum the same unit no session stands near is away from every session");
+    }
+
+    @Test
+    void theDefaultLevelNeverClaimsAway() {
+        sessions.bind(PLAYER, SESSION);
+
+        assertFalse(facts(List.of(player(PLAYER, true)), (session, unit) -> true).mayClaimAway(SESSION),
+            "offload_level=default keeps every claim inside the session's own square");
+    }
+
+    @Test
+    void theMaximumLevelClaimsAwayOnlyWhileThePingIsAtOrBelowTheCap() {
+        sessions.bind(PLAYER, SESSION);
+        var clear = new LiveClaimFacts(List.of(player(PLAYER, true)), sessions, (session, unit) -> true,
+            session -> 8, session -> true, OffloadLevel.MAXIMUM, session -> true);
+        var above = new LiveClaimFacts(List.of(player(PLAYER, true)), sessions, (session, unit) -> true,
+            session -> 8, session -> true, OffloadLevel.MAXIMUM, session -> false);
+
+        assertTrue(clear.mayClaimAway(SESSION));
+        assertFalse(above.mayClaimAway(SESSION),
+            "an unmeasured or high ping carries nothing away from the session's own player");
+    }
+
+    @Test
+    void theMaximumLevelTakesNothingNewAwayOnceTheSubServerFellBelowItsFloor() {
+        var manager = new gladiatorsarius.coworld.server.handshake.SessionManager(2);
+        var sessionId = manager.acceptSession(12, 8);
+        sessions.bind(PLAYER, sessionId);
+        var facts = new LiveClaimFacts(List.of(player(PLAYER, true)), sessions, (session, unit) -> true,
+            LiveClaimFacts.effective(manager, 8), session -> true, OffloadLevel.MAXIMUM, session -> true);
+
+        assertTrue(facts.mayClaimAway(sessionId));
+        manager.session(sessionId).applyReduction(1);
+        assertFalse(facts.mayClaimAway(sessionId), "a failed TPS window takes the session below its own floor");
+    }
+
+    private LiveClaimFacts maximum(List<Standing> standing, SessionReadiness readiness) {
+        return new LiveClaimFacts(standing, sessions, readiness, session -> 8, session -> true,
+            OffloadLevel.MAXIMUM, session -> true);
     }
 }

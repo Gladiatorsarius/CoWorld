@@ -29,6 +29,7 @@ import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.config.OffloadLevel;
 import gladiatorsarius.coworld.server.subserver.SubServerFailureCooldown;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.config.ModStateDomains;
@@ -231,6 +232,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static volatile ClaimRounds.Facts lastClaimFacts;
 	/** Whether a won claim may be handed over, from the server config. */
 	private static boolean offloadEnabled;
+	/** {@code offload_level}: whether a session at or below max_ping may also claim tracked units away from itself. */
+	private static OffloadLevel offloadLevel = OffloadLevel.DEFAULT;
 	/** The launch verdict this server's selected mod files and the curated table support. */
 	private static ModStateEvidence modStateEvidence = ModStateEvidence.NONE;
 	/** The gameplay settings every accept carries, read once from this server's own dedicated properties. */
@@ -339,6 +342,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			offloadEnabled = config.offloadEnabled();
+			offloadLevel = config.offloadLevel();
+			CoWorldLog.debug("[ownership] offload level={} away claims={}", offloadLevel.configName(),
+				offloadLevel == OffloadLevel.MAXIMUM);
 			modStateEvidence = tableEvidence(server);
 			// Only a dedicated server has properties to carry; an integrated one carries nothing.
 			carriedSettings = server instanceof DedicatedServer dedicated
@@ -371,6 +377,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					ServerPlayNetworking::send);
 			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
 					eligibility == null ? offer -> false : eligibility, handoverPeers);
+			if (handovers != null && eligibility != null) {
+				// A round keeps each win's sample until its attempt ends, so a stop-time recheck answers for exactly the
+				// attempts that are still live. The coordinator reports every end, committed or aborted.
+				handovers.onEnd(eligibility::forget);
+			}
 			if (handovers != null && ownership != null) {
 				handovers.handBackEligibility(new HandBackEligibility(ownership.ledger(), handBackFacts(server),
 					HandBackEligibility.Reason.ROUTINE, config.vanillaPlayerHandoverReleaseDistance()));
@@ -969,6 +980,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		return standing;
 	}
 
+	/** Drops the evidence a round kept for wins that were never adopted, so only live attempts stay remembered. */
+	private static void forgetUnadopted(ClaimEligibility eligibility, List<ClaimRounds.Won> wins) {
+		for (var win : wins) eligibility.forget(win.offer().id());
+	}
+
 	/**
 	 * Ranks one claim round over everything this server captured this tick. It reserves only: no offer is sent,
 	 * no phase advances and no chunk changes hands, so a server that never adopts a won offer is unaffected by
@@ -1021,7 +1037,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			});
 		}
 		var facts = new LiveClaimFacts(standing, sessions, sync == null ? SessionReadiness.NONE : sync,
-			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks), CoWorldServer::childRunning);
+			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks), CoWorldServer::childRunning,
+			offloadLevel, PingMonitor::atOrBelowCap);
 		lastClaimFacts = facts;
 		var eligibility = claimEligibility;
 		var coordinator = handovers;
@@ -1053,17 +1070,22 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			eligibility.remember(wins);
 			if (!offloadEnabled) {
+				// Nothing is adopted, so no attempt will ever end and report these wins: drop them here rather than
+				// keeping evidence for attempts that never start.
+				forgetUnadopted(eligibility, wins);
 				continue;
 			}
 			for (var win : wins) {
-				if (!eligibleAfterFailure(win.offer(), tick)) {
+				if (!eligibleAfterFailure(win.offer(), tick) || !eligibility.stillEligible(win.offer())) {
+					eligibility.forget(win.offer().id());
 					continue;
 				}
-				if (eligibility.stillEligible(win.offer())) {
-					coordinator.adopt(win.offer(), tick);
-					CoWorldLog.debug("[ownership] claim adopted offer={} unit={}", win.offer().id(),
-						win.offer().unit());
+				if (coordinator.adopt(win.offer(), tick).isEmpty()) {
+					eligibility.forget(win.offer().id());
+					continue;
 				}
+				CoWorldLog.debug("[ownership] claim adopted offer={} unit={}", win.offer().id(),
+					win.offer().unit());
 			}
 		}
 		if (seeds > 0) {
