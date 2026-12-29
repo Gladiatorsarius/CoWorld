@@ -261,16 +261,31 @@ class SubServerRuntimeTest {
 	}
 
 	@Test
-	void refusesARevisionWithoutVersionsOrLibraries() throws Exception {
+	void plansARevisionWithoutVersionEntriesBecauseADedicatedServerHasNone() throws Exception {
 		SyncManifest noVersions = publish(List.of(
 			entry(ExecutionRoot.MODS, "coworld.jar", "mod"),
 			entry(ExecutionRoot.LIBRARIES, "loader.jar", "loader")), artifact("server.jar", "server"));
+
+		SubServerRuntime.Plan plan = runtime.prepare(temp.resolve("cache"), noVersions, 1024, () -> false);
+
+		List<String> classpath = classpathOf(plan);
+		Path revision = plan.revisionDirectory();
+		assertTrue(classpath.contains(revision.resolve("libraries/loader.jar").toString()));
+		assertTrue(classpath.contains(revision.resolve("runtime/server.jar").toString()));
+		assertFalse(classpath.stream().anyMatch(entry -> entry.contains("/versions/")));
+		plan.retention().close();
+	}
+
+	@Test
+	void refusesARevisionWithoutLibrariesEntries() throws Exception {
 		SyncManifest noLibraries = publish(List.of(
 			entry(ExecutionRoot.MODS, "coworld.jar", "mod"),
 			entry(ExecutionRoot.VERSIONS, "26.3.json", "version")), artifact("server.jar", "server"));
 
-		assertThrows(SyncFailure.class, () -> runtime.prepare(temp.resolve("cache"), noVersions, 1024, () -> false));
-		assertThrows(SyncFailure.class, () -> runtime.prepare(temp.resolve("cache"), noLibraries, 1024, () -> false));
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> runtime.prepare(temp.resolve("cache"), noLibraries, 1024, () -> false));
+
+		assertTrue(failure.getMessage().contains("no libraries entries"), failure.getMessage());
 	}
 
 	@Test

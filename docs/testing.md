@@ -4,7 +4,7 @@ Every feature gets a test, written before the feature.
 
 - Tests are JUnit 5, live in `CoWorld/src/test/`, and cover only shared code that needs no running game.
 - Run them from `CoWorld/` with `./gradlew test`.
-- CI runs them on every pull request (see `.github/workflows/build.yml`).
+- CI runs them on every pull request that is ready for review; a draft pull request runs nothing until it is marked ready (see `.github/workflows/build.yml`).
 - Mutation check: run `./gradlew pitest` from `CoWorld/`; CI fails unless the shared-protocol mutation score reaches 100% and uploads the report from `build/reports/pitest`.
 - Behavior that needs a running game is covered by game tests where the Fabric Game Test API can reach it, and checked manually otherwise, following the matching design doc.
 
@@ -13,7 +13,7 @@ Every feature gets a test, written before the feature.
 Some behavior only exists in a running game: the snapshot adapter resolves native 26.3 accessors at runtime, and block capture reads a loaded chunk. Those checks are game tests, not JUnit tests.
 
 - They live in `CoWorld/src/gametest/`, in their own source set and mod (`coworld-gametest`), and are listed under the `fabric-gametest` entrypoint of `CoWorld/src/gametest/resources/fabric.mod.json`.
-- Server game tests run from `CoWorld/` with `./gradlew runGameTest`; `./gradlew build` runs them too.
+- Server game tests run from `CoWorld/` with `./gradlew runGameTest`; `./gradlew build` runs them too, and CI runs them once, in their own job, with `-x runGameTest` on the build job.
 - The live snapshot install test moves one block between stone and andesite, because the one-slot restore handles exactly
   that pair today; it proves the path, not a general restore.
 - A game test that captures and installs a whole chunk root needs more heap than the default: the snapshot install test decodes a full-height root more than once, so the `gameTest` run carries its own `-Xmx2G` in `build.gradle`. The setting is scoped to that run and changes nothing for a normal client or server.

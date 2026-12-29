@@ -169,3 +169,25 @@ jobs:
           else
             python3 .github/scripts/release_app.py draft "$GITHUB_REPOSITORY" "$SHA"
           fi
+
+  publish:
+    needs: [plan, stage, draft]
+    if: >-
+      always() && github.repository == 'Gladiatorsarius/CoWorld' && github.ref == 'refs/heads/main'
+      && needs.draft.result == 'success'
+      && (github.event_name == 'push' || inputs.dry_run == false)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out immutable workflow code, not the newly published main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish the verified draft as a pre-release with the released commits' description
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.resume_draft || needs.stage.outputs.commit }}
+        run: python3 .github/scripts/release_app.py publish "$GITHUB_REPOSITORY" "$SHA"
