@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.sync;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
@@ -47,6 +48,9 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 	private final ServerChunkRandoms randoms;
 	private final CanonicalReader.Limits limits;
 
+	/** Columns already reported as unreadable, so a column that stays queued is named once rather than every tick. */
+	private final java.util.Set<String> warnedColumns = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
 	public ServerChunkCaptures(Levels levels, Entities entities, ServerChunkRandoms randoms,
 			CanonicalReader.Limits limits) {
 		this.levels = Objects.requireNonNull(levels, "levels");
@@ -73,13 +77,22 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 		if (loaded == null) return Optional.empty();
 		randoms.adopt(chunk);
 		try {
-			return Optional.of(ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
+			var captured = ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
 				withoutEntities(entities.entities(level, chunk.position()), carriedMembers),
-				randoms.partitions(chunk.dimension())));
+				randoms.partitions(chunk.dimension()));
+			warnedColumns.remove(chunk.dimension() + "@" + chunk.position());
+			return Optional.of(captured);
 		} catch (PublishedLightGate.Busy busy) {
 			// A column whose light has not settled is a tail this capture cannot read, and the sender asks again on a
 			// later tick. Letting it out would abort the whole tick's snapshot planning for every session over one
-			// column.
+			// column. The gate's own refusal is the engine's normal one-shot answer and stays at debug; a column that
+			// stays queued is worth one warning, not one per tick for as long as it lasts.
+			if (busy.gate()) {
+				CoWorldLog.debug("[sync] snapshot capture declined: light publication busy");
+			} else if (warnedColumns.add(chunk.dimension() + "@" + chunk.position())) {
+				CoWorldLog.warn("[sync] snapshot capture declined chunk={},{} reason={}", chunk.position().x(),
+					chunk.position().z(), busy.getMessage());
+			}
 			return Optional.empty();
 		}
 	}

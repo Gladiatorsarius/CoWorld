@@ -72,6 +72,16 @@ public final class ServerCaptureBudget {
 	}
 
 	/**
+	 * Give this tick's capture back when the one it paid for was declined. A capture that never happened must not
+	 * spend the tick's budget: otherwise the next session in the queue waits a tick for nothing, and a column the
+	 * engine cannot read declines every session's capture for as long as it lasts.
+	 */
+	public void refund(long serverTick) {
+		rollTo(serverTick);
+		spent = false;
+	}
+
+	/**
 	 * A session that was waiting and stopped asking loses its place, so a session that disconnected - or simply has
 	 * nothing left to send - cannot hold the head of the queue and block every other session.
 	 */

@@ -31,6 +31,9 @@ public final class NativeTailCapture {
 	/** Observed native level time and detached canonical bytes, not a logical tick or ownership receipt. */
 	public record Captured(long gameTime, byte[] canonicalBytes) {}
 
+	/** Columns already reported as unreadable, so a column that stays queued is named once rather than every tail. */
+	private static final java.util.Set<String> warnedColumns = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
 	@FunctionalInterface
 	public interface Cancellation {
 		/** Cancel this exact request on its server thread, if still pending. */
@@ -99,14 +102,17 @@ public final class NativeTailCapture {
 			} catch (PublishedLightGate.Busy busy) {
 				if (busy.gate()) {
 					CoWorldLog.debug("[adapter] native tail capture declined: light publication busy");
-				} else {
-					// A column that has not settled is not the gate's expected one-shot refusal: at debug, a section that
-					// stays queued would decline every tail without ever saying so.
+				} else if (warnedColumns.add(request.chunk.getLevel().dimension().identifier() + "@"
+						+ request.chunk.getPos())) {
+					// A column that has not settled is not the gate's expected one-shot refusal, so it is worth a
+					// warning - once. A caller that re-arms every tick would otherwise say the same thing every tick
+					// for as long as the column stays queued.
 					CoWorldLog.warn("[adapter] native tail capture declined: {}", busy.getMessage());
 				}
 				return;
 			}
 			if (matches(level, request) && request.eligible.getAsBoolean()) {
+				warnedColumns.remove(level.dimension().identifier() + "@" + request.chunk.getPos());
 				request.sink.accept(new Captured(request.expectedGameTime, bytes));
 			}
 		} catch (RuntimeException failure) {

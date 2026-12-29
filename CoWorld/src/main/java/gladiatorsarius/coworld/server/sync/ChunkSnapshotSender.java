@@ -132,7 +132,12 @@ public final class ChunkSnapshotSender {
 				return Optional.empty();
 			}
 			Optional<byte[]> canonical = captures.capture(key, boundary.get());
-			if (canonical.isEmpty()) return Optional.empty();
+			if (canonical.isEmpty()) {
+				// The capture was declined, so the tick's one capture was not spent: give it back rather than making
+				// every other session wait a tick behind a column the engine cannot read.
+				budget.refund(ticks.completedTick());
+				return Optional.empty();
+			}
 			// The session's declared hash confirms this capture or not: either way it is the one and only capture
 			// taken for this chunk, and a confirmed one is not sent.
 			if (hashes.reuse(sessionId, key, canonical.get())) return Optional.empty();
