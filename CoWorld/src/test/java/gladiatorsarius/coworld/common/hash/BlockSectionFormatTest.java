@@ -126,6 +126,34 @@ class BlockSectionFormatTest {
 	}
 
 	@Test
+	void setStateLeavesNoEntryForTheDecodeToRefuse() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), stoneAt(0)));
+
+		BlockSectionFormat.setState(blocks, 0, 0, "minecraft:dirt", new CompoundTag());
+
+		var section = BlockSectionFormat.decodeSection((CompoundTag) blocks.get(0));
+		assertEquals(List.of("minecraft:air", "minecraft:dirt"), states(section));
+		assertEquals("minecraft:dirt", section.entry(0).state());
+	}
+
+	@Test
+	void setStateDropsAnEntryTheSectionNoLongerHolds() {
+		var blocks = new ListTag();
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[0] = 1;
+		cells[1] = 2;
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:dirt", "minecraft:stone"), cells));
+
+		BlockSectionFormat.setState(blocks, 0, 1, "minecraft:dirt", new CompoundTag());
+
+		var section = BlockSectionFormat.decodeSection((CompoundTag) blocks.get(0));
+		assertEquals(List.of("minecraft:air", "minecraft:dirt"), states(section));
+		assertEquals("minecraft:dirt", section.entry(0).state());
+		assertEquals("minecraft:dirt", section.entry(1).state());
+	}
+
+	@Test
 	void setStateKeepsTheRowOrder() {
 		var blocks = new ListTag();
 		blocks.add(BlockSectionFormat.encode(16, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
@@ -148,6 +176,20 @@ class BlockSectionFormatTest {
 		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), new int[BlockSectionFormat.CELLS]);
 
 		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row));
+	}
+
+	@Test
+	void rejectsDataWithANonZeroPaddingBit() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < 5; cell++) cells[cell] = cell;
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:dirt", "minecraft:granite",
+			"minecraft:sand", "minecraft:stone"), cells);
+		long[] data = ((net.minecraft.nbt.LongArrayTag) row.get(BlockSectionFormat.DATA)).getAsLongArray().clone();
+		data[data.length - 1] |= 1L << 3;
+		row.put(BlockSectionFormat.DATA, new net.minecraft.nbt.LongArrayTag(data));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row),
+			"five entries need three bits, so one cell fills the last long and bit 3 is padding");
 	}
 
 	@Test

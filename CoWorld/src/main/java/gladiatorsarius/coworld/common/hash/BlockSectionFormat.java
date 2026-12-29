@@ -35,8 +35,9 @@ import java.util.TreeMap;
  *
  * <p>Every rule is checked on decode, so a section has exactly one accepted encoding: entries strictly ordered by
  * key, every entry used by a cell, every index inside the palette, data of the one length the palette size implies,
- * a row inside the destination's height, rows strictly ascending, and a present row holding at least one non-air
- * cell. A refusal is an {@link IllegalArgumentException}; nothing here coerces, defaults or repairs.
+ * no bit past the last cell set, a row inside the destination's height, rows strictly ascending, and a present row
+ * holding at least one non-air cell. A refusal is an {@link IllegalArgumentException}; nothing here coerces,
+ * defaults or repairs.
  */
 public final class BlockSectionFormat {
 	/** Blocks along one section edge. */
@@ -202,11 +203,14 @@ public final class BlockSectionFormat {
 		if (bits == 0) {
 			cells = new int[CELLS];
 		} else {
-			if (!(row.get(DATA) instanceof LongArrayTag data)
-				|| data.getAsLongArray().length != dataLength(palette.size())) {
+			if (!(row.get(DATA) instanceof LongArrayTag data)) {
 				throw new IllegalArgumentException("invalid snapshot block section data");
 			}
-			cells = unpack(data.getAsLongArray(), palette.size());
+			long[] packed = data.getAsLongArray();
+			if (packed.length != dataLength(palette.size()) || !paddingIsZero(packed, palette.size())) {
+				throw new IllegalArgumentException("invalid snapshot block section data");
+			}
+			cells = unpack(packed, palette.size());
 		}
 		boolean[] used = new boolean[palette.size()];
 		for (int cell = 0; cell < CELLS; cell++) {
@@ -233,8 +237,8 @@ public final class BlockSectionFormat {
 
 	/**
 	 * Writes one cell's state into a chunk's section list and keeps the encoding canonical: the palette stays in key
-	 * order and the indices move with it, a section the list did not name is created, and a section that this leaves
-	 * all air is removed again. The list keeps its ascending row order.
+	 * order and the indices move with it, an entry no cell holds any more is dropped, a section the list did not name
+	 * is created, and a section that this leaves all air is removed again. The list keeps its ascending row order.
 	 */
 	public static void setState(ListTag blocks, int sectionY, int cell, String state, CompoundTag properties) {
 		int at = rowIndex(blocks, sectionY);
@@ -244,16 +248,17 @@ public final class BlockSectionFormat {
 		var palette = new ArrayList<>(section.palette());
 		int[] cells = section.cells().clone();
 		String key = key(state, properties);
-		int index = indexOf(palette, key);
-		if (index < 0) {
-			index = insertionPoint(palette, key);
+		int index = 0;
+		while (index < palette.size() && key(palette.get(index)).compareTo(key) < 0) index++;
+		if (index == palette.size() || !key(palette.get(index)).equals(key)) {
 			palette.add(index, new PaletteEntry(state, properties));
 			for (int other = 0; other < CELLS; other++) {
 				if (cells[other] >= index) cells[other]++;
 			}
 		}
 		cells[cell] = index;
-		if (isAllAir(palette, cells)) {
+		prune(palette, cells);
+		if (palette.size() == 1 && palette.getFirst().state().equals(AIR)) {
 			if (present) blocks.remove(at);
 			return;
 		}
@@ -281,6 +286,19 @@ public final class BlockSectionFormat {
 		return row;
 	}
 
+	/** The canonical key of one palette entry, the order {@link #key(String, CompoundTag)} defines. */
+	private static String key(PaletteEntry entry) {
+		return key(entry.state, entry.properties);
+	}
+
+	/** True when the bits past the last cell of the last long are zero, as the one accepted encoding requires. */
+	private static boolean paddingIsZero(long[] data, int paletteSize) {
+		int perLong = Long.SIZE / bits(paletteSize);
+		int inLast = CELLS % perLong;
+		if (inLast == 0) return true;
+		return (data[data.length - 1] & ~((1L << (inLast * bits(paletteSize))) - 1)) == 0;
+	}
+
 	/** The row index of one section, which is also where a missing section's row belongs. */
 	private static int rowIndex(ListTag blocks, int sectionY) {
 		int at = 0;
@@ -295,26 +313,24 @@ public final class BlockSectionFormat {
 		return y.value();
 	}
 
-	private static int indexOf(List<PaletteEntry> palette, String key) {
-		for (int index = 0; index < palette.size(); index++) {
-			PaletteEntry entry = palette.get(index);
-			if (key(entry.state, entry.properties).equals(key)) return index;
-		}
-		return -1;
-	}
-
-	private static int insertionPoint(List<PaletteEntry> palette, String key) {
-		int at = 0;
-		while (at < palette.size() && key(palette.get(at).state, palette.get(at).properties).compareTo(key) < 0) {
-			at++;
-		}
-		return at;
-	}
-
-	private static boolean isAllAir(List<PaletteEntry> palette, int[] cells) {
+	/** Drops the palette entries no cell holds and moves the indices down with them, so the palette stays canonical. */
+	private static void prune(List<PaletteEntry> palette, int[] cells) {
+		boolean[] used = new boolean[palette.size()];
+		int kept = 0;
 		for (int cell = 0; cell < CELLS; cell++) {
-			if (!palette.get(cells[cell]).state.equals(AIR)) return false;
+			if (used[cells[cell]]) continue;
+			used[cells[cell]] = true;
+			kept++;
 		}
-		return true;
+		if (kept == palette.size()) return;
+		int[] moved = new int[palette.size()];
+		for (int index = 0, next = 0; index < palette.size(); index++) moved[index] = used[index] ? next++ : -1;
+		for (int cell = 0; cell < CELLS; cell++) cells[cell] = moved[cells[cell]];
+		var compacted = new ArrayList<PaletteEntry>(kept);
+		for (int index = 0; index < palette.size(); index++) {
+			if (used[index]) compacted.add(palette.get(index));
+		}
+		palette.clear();
+		palette.addAll(compacted);
 	}
 }

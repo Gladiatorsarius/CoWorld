@@ -20,7 +20,9 @@ import java.util.Map;
  * Snapshot-time only.
  *
  * <p>One section that holds only air writes nothing at all: {@link LevelChunkSection#hasOnlyAir()} answers that in
- * one field read, so a chunk's air sections cost no cells and no bytes. A section that holds anything else is read
+ * one field read, so a chunk's air sections cost no cells and no bytes. That field is the section's own count of
+ * non-air blocks, which {@code setBlockState} maintains and the section constructor recomputes, so it is a fact about
+ * the cells and not about the palette's history. A section that holds anything else is read
  * once per cell, and each distinct state it holds becomes one palette entry carrying the state name and properties
  * once instead of once per block. The cell pass remains - the palette read is the work this path cannot avoid
  * without an accessor into the section's own storage - but the bytes it produces are the palette plus one index per
