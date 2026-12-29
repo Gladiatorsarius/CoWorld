@@ -121,6 +121,12 @@ public final class PlayerStateInstall {
 		return applied.size();
 	}
 
+	/** The session this player's applied transfer belonged to, or empty when none was applied. */
+	public java.util.Optional<UUID> sessionOf(UUID playerId) {
+		Applied last = applied.get(Objects.requireNonNull(playerId, "playerId"));
+		return last == null ? java.util.Optional.empty() : java.util.Optional.of(last.sessionId());
+	}
+
 	/** A player's session ended: their next session's transfer is not held to this one's generation. */
 	public void clear(UUID playerId) {
 		Objects.requireNonNull(playerId, "playerId");

@@ -63,6 +63,13 @@ public final class PlayerStateReturn {
 		Optional<PlayerStateInstall.Target> target = targets.targetFor(transfer.playerId());
 		if (target.isEmpty()) return Optional.empty();
 		if (!isOurs(transfer)) return Optional.of(new Outcome(PlayerStateInstall.Result.REFUSED_NOT_OWNER, false));
+		// A player who went from one child to another comes home on a new session. The record of what was applied is
+		// about the old chain, so it is dropped rather than used to refuse the new one: the freeze is for this session
+		// (checked above), and holding the new session to the old generation would refuse a legitimate hand-back and
+		// leave the player frozen for good.
+		if (install.sessionOf(transfer.playerId()).filter(session -> !session.equals(transfer.sessionId())).isPresent()) {
+			install.clear(transfer.playerId());
+		}
 		PlayerStateInstall.Result result = install.install(transfer, target.get());
 		boolean unfrozen = result == PlayerStateInstall.Result.INSTALLED
 			&& freeze.unfreeze(transfer.playerId(), PlayerFreeze.Reason.RETURNED);

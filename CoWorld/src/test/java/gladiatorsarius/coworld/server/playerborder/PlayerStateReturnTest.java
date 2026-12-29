@@ -151,4 +151,25 @@ class PlayerStateReturnTest {
 		}
 	}
 
+	@Test
+	void aPlayerWhoWentToAnotherChildComesHomeOnTheNewSession() {
+		UUID secondSession = new UUID(0, 298);
+		freeze.freeze(PLAYER, SESSION, 1L);
+		var returned = new PlayerStateReturn(freeze, transfer -> true);
+		var first = new RecordingTarget();
+		returned.returned(transfer(garbage()), playerId -> Optional.of(first));
+
+		// The player left this child for another: the freeze is now for that session, and the state comes home on it.
+		freeze.unfreeze(PLAYER, PlayerFreeze.Reason.RETURNED);
+		freeze.freeze(PLAYER, secondSession, 2L);
+		var second = new RecordingTarget();
+
+		Optional<PlayerStateReturn.Outcome> outcome = returned.returned(
+			transferWithSession(garbage(), secondSession), playerId -> Optional.of(second));
+
+		assertTrue(outcome.isPresent());
+		assertEquals(PlayerStateInstall.Result.REFUSED_UNREADABLE, outcome.get().result(),
+			"the new session's transfer was refused as stale rather than read");
+	}
+
 }
