@@ -62,7 +62,8 @@ public final class SubServerProduceLightGateGameTest {
 				if (ready.chunk() == null) return false;
 				LevelChunk chunk = ready.chunk();
 				var position = chunk.getPos();
-				var slot = new BlockPos(position.getMinBlockX() + 8, held.ground(8, 8) + 1, position.getMinBlockZ() + 8);
+				// Column 9,9 is one the hold checks: it settles on ground that is not a fluid and has no fluid above it.
+				var slot = new BlockPos(position.getMinBlockX() + 9, held.ground(9, 9) + 1, position.getMinBlockZ() + 9);
 				if (phase.get() == 0) {
 					// The track starts only on a supported plain block, and the neighbour updates a write queues drain
 					// inside a tick, so the slot is written one tail before the baseline is taken.
