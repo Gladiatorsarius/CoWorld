@@ -298,6 +298,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			carriedSettings = java.util.Map.of();
 			RedstoneRuleGate.stop();
 		});
+		// The watchdog brackets every tick, so a tick that never returns is reported with its own stack instead of
+		// looking like a quiet server.
+		ServerTickEvents.START_SERVER_TICK.register(server -> ServerTickWatchdog.tickStarted());
+		ServerTickEvents.END_SERVER_TICK.register(server -> ServerTickWatchdog.tickEnded());
 		if (SubServerAgent.isSubServerRole()) {
 			SubServerAgent.start(config);
 			return;
@@ -339,10 +343,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			sync.disconnect(listener.player);
 		});
-		// The watchdog brackets every tick, so a tick that never returns is reported with its own stack instead of
-		// looking like a quiet server.
-		ServerTickEvents.START_SERVER_TICK.register(server -> ServerTickWatchdog.tickStarted());
-		ServerTickEvents.END_SERVER_TICK.register(server -> ServerTickWatchdog.tickEnded());
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			long tick = server.getTickCount();
 			sync.tick();
