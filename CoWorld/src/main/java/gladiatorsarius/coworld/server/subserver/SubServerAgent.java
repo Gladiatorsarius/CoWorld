@@ -947,8 +947,13 @@ public final class SubServerAgent {
 
 	/**
 	 * The boundary the driver for one dimension last advertised for a chunk, which is the tick the child actually
-	 * reached. It comes from the driver rather than a per-tick mirror of it: the driver already holds this, and a
-	 * boundary read here is read once, when a stop needs it, instead of written for every chunk on every tick.
+	 * reached: the produced boundary, which is what a snapshot's stale check is measured against. It comes from the
+	 * driver rather than a per-tick mirror of it: the driver already holds this, and a boundary read here is read once,
+	 * when a stop needs it, instead of written for every chunk on every tick.
+	 *
+	 * <p>The other record is the install anchor, {@link SubServerChunkVersions#installedAnchor}: the boundary the
+	 * install itself put the chunk at, which no produced cycle moves. {@link #reportStops} freezes both for a stop,
+	 * because a reply needs the produced tick and the anchor it is compared against.
 	 */
 	private java.util.Optional<SubServerChunkVersions.Boundary> completedBoundary(Identifier dimension,
 			ChunkPos position) {
