@@ -7,8 +7,6 @@ import java.util.TreeMap;
 
 /** One producing session's whole encoded batches. An absent range means send a complete snapshot. */
 public final class CycleResendHistory {
-	public static final int DEFAULT_HISTORY_TICKS = 200;
-	public static final long DEFAULT_HISTORY_BYTES = 64_000_000;
 
 	public static final class Batch {
 		private final long sequence;

@@ -381,7 +381,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var requests = ownership == null ? null : new gladiatorsarius.coworld.server.handover.HandBackRequests();
 			handBackRequests = requests;
 			// The ping monitor samples on the network thread and can only record the session there; the tick drains it.
-			PingMonitor.setHandBackRequest(requests == null ? null : requests::sustainedHighPing);
+			PingMonitor.setHandBackRequest(requests == null ? null
+				: (sessionId, rttMillis, ticksAbove) -> requests.request(sessionId));
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
 				cycleRelays = new ResultBroadcaster();

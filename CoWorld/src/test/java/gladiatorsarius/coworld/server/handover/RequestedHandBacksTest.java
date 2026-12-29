@@ -53,7 +53,7 @@ class RequestedHandBacksTest {
 	void aBoundedBatchIsContinuedUntilTheSessionHasNothingLeft() {
 		commitUnits();
 		var requests = new HandBackRequests();
-		requests.sustainedHighPing(sessionId, 900L, 120);
+		requests.request(sessionId);
 
 		var first = start(30L, requests);
 		assertEquals(PER_TICK, first.attempts(), "one tick must not reserve the whole radius: " + first);
@@ -79,7 +79,7 @@ class RequestedHandBacksTest {
 	void aUnitAlreadyOnItsWayBackIsNotOfferedTwice() {
 		commitUnits();
 		var requests = new HandBackRequests();
-		requests.sustainedHighPing(sessionId, 900L, 120);
+		requests.request(sessionId);
 
 		start(30L, requests);
 		start(31L, requests);
@@ -91,7 +91,7 @@ class RequestedHandBacksTest {
 	@Test
 	void aSessionWithNoUnitsLeftIsNotContinued() {
 		var requests = new HandBackRequests();
-		requests.sustainedHighPing(sessionId, 900L, 120);
+		requests.request(sessionId);
 
 		var started = start(30L, requests);
 
@@ -105,10 +105,10 @@ class RequestedHandBacksTest {
 	void aSecondTriggerDoesNotLoseTheContinuation() {
 		commitUnits();
 		var requests = new HandBackRequests();
-		requests.sustainedHighPing(sessionId, 900L, 120);
+		requests.request(sessionId);
 		start(30L, requests);
 		// The TPS guard raises the same session again while the first hand-back is still going.
-		requests.noReach(sessionId);
+		requests.request(sessionId);
 
 		var next = start(31L, requests);
 
