@@ -212,8 +212,24 @@ public final class ResidentChunkGeneralInstall {
 			// The engine has not published the light this install queued yet. That is a wait, not a verdict.
 			return Outcome.PENDING_VERIFICATION;
 		}
+		if (publication == ResidentChunkLightBoundary.Publication.BYTES_DIFFER) {
+			// The engine has published light for these sections and it is not the snapshot's. A recompute the worker
+			// was already running when the install queued its rows lands after them and wins, and what is published
+			// is then the destination's own light over the snapshot's. The install owns these sections, so publish
+			// the snapshot's rows again and read a later tail: a busy engine is not a reason to drop a correct
+			// install, and the caller's own attempt bound is what ends the wait.
+			try {
+				restoreLight(level, target, root);
+			} catch (RuntimeException requeue) {
+				CoWorldLog.info("[install] light requeue refused chunk={} reason={}",
+					position.x() + "," + position.z(), requeue);
+				return Outcome.REFUSED_LIGHT;
+			}
+			return Outcome.PENDING_VERIFICATION;
+		}
 		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
-			// The published light is not the snapshot's and no later tail will change that by waiting.
+			// The engine neither queued nor published a layer the snapshot carries: it was dropped rather than
+			// published, and no later tail publishes it.
 			CoWorldLog.info("[install] light refused chunk={} reason={}", position.x() + "," + position.z(),
 				publication);
 			return Outcome.REFUSED_LIGHT;

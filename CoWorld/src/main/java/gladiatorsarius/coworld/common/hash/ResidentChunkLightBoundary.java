@@ -205,7 +205,18 @@ public final class ResidentChunkLightBoundary {
 			var live = view.published().getLayer(key);
 			if (live == null) return Publication.MISSING;
 			var actual = live.isDefinitelyHomogenous() ? live.copy().getData() : live.getData();
-			if (!Arrays.equals(actual, layer.data().getData())) return Publication.BYTES_DIFFER;
+			if (!Arrays.equals(actual, layer.data().getData())) {
+				// A difference counts only if the publication it was read from is still the engine's: the views are a
+				// snapshot of it, and the worker publishes on its own thread. The same check that makes an equal
+				// answer trustworthy makes a differing one trustworthy; a difference read from a publication the
+				// engine has since replaced is a read to take again at a later tail.
+				try {
+					requireCurrentPublication(views);
+				} catch (IllegalStateException changed) {
+					return Publication.QUEUED;
+				}
+				return Publication.BYTES_DIFFER;
+			}
 		}
 		if (queued) return Publication.QUEUED;
 		try {
