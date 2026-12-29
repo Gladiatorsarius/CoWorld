@@ -117,6 +117,8 @@ public final class HandoverRelay {
 			case HashRelay.Reply value -> HashRelay.Reply.CODEC.encode(body, value);
 			case gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer value ->
 				gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC.encode(body, value);
+			case gladiatorsarius.coworld.common.protocol.PlayerPosition value ->
+				gladiatorsarius.coworld.common.protocol.PlayerPosition.CODEC.encode(body, value);
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		}
 	}

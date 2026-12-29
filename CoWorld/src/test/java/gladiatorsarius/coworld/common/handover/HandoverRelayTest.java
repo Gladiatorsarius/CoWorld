@@ -61,6 +61,20 @@ class HandoverRelayTest {
 	}
 
 	@Test
+	void framesAPlayerPositionWithItsOwnTag() {
+		var position = new gladiatorsarius.coworld.common.protocol.PlayerPosition(SESSION, new UUID(0L, 12L), 41L,
+			1.5, 64.0, -3.25, 0.1, -0.2, 0.3, 90.0f, -12.5f, true);
+
+		var frame = HandoverRelay.frame(position);
+
+		assertArrayEquals(new byte[]{HandoverRelay.PLAYER_POSITION}, Arrays.copyOf(frame, 1),
+			"a player position has its own tag, so a child can tell it from a handover step");
+		var decoded = assertInstanceOf(gladiatorsarius.coworld.common.protocol.PlayerPosition.class,
+			HandoverRelay.payload(frame));
+		assertEquals(position, decoded);
+	}
+
+	@Test
 	void framesACommitWithItsOwnTag() {
 		assertRelays(HandoverRelay.COMMIT, commit());
 	}
