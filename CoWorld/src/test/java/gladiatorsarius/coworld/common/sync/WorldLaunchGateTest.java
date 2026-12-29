@@ -13,37 +13,57 @@ class WorldLaunchGateTest {
 	@Test
 	void aClientOfferedNoManifestLaunchesAsBefore() {
 		assertEquals(WorldLaunchGate.Decision.LAUNCH,
-			WorldLaunchGate.decide(ClientTransferStatus.NONE, false, 0, DEADLINE));
+			WorldLaunchGate.decide(ClientTransferStatus.NONE, false, false, 0, DEADLINE));
+	}
+
+	/**
+	 * A session the server offers its world to has no transfer status until the manifest arrives, so the launch
+	 * waits for it instead of starting a child on a world the server is about to replace.
+	 */
+	@Test
+	void aLaunchThatExpectsAWorldWaitsForItsManifest() {
+		assertEquals(WorldLaunchGate.Decision.WAIT,
+			WorldLaunchGate.decide(ClientTransferStatus.NONE, true, false, 0, DEADLINE));
+	}
+
+	/**
+	 * A server that never offers its world, because it could not build one, must not cost this client its child:
+	 * past the deadline the launch goes ahead on what the client has.
+	 */
+	@Test
+	void aLaunchThatWaitedForAWorldItNeverGotStillStartsAtTheDeadline() {
+		assertEquals(WorldLaunchGate.Decision.LAUNCH,
+			WorldLaunchGate.decide(ClientTransferStatus.NONE, true, false, DEADLINE, DEADLINE));
 	}
 
 	@Test
 	void anInstalledWorldLaunches() {
 		assertEquals(WorldLaunchGate.Decision.LAUNCH,
-			WorldLaunchGate.decide(ClientTransferStatus.INSTALLED, true, 0, DEADLINE));
+			WorldLaunchGate.decide(ClientTransferStatus.INSTALLED, true, true, 0, DEADLINE));
 	}
 
 	@Test
 	void aTransferStillReceivingWaits() {
 		assertEquals(WorldLaunchGate.Decision.WAIT,
-			WorldLaunchGate.decide(ClientTransferStatus.RECEIVING, false, 10, DEADLINE));
+			WorldLaunchGate.decide(ClientTransferStatus.RECEIVING, true, false, 10, DEADLINE));
 	}
 
 	@Test
 	void aCompleteTransferLaunchesWithoutWaitingForTheDeadline() {
 		assertEquals(WorldLaunchGate.Decision.LAUNCH,
-			WorldLaunchGate.decide(ClientTransferStatus.RECEIVING, true, 0, DEADLINE));
+			WorldLaunchGate.decide(ClientTransferStatus.RECEIVING, true, true, 0, DEADLINE));
 	}
 
 	@Test
 	void aTransferThatOutlastsTheDeadlineIsRefused() {
 		assertEquals(WorldLaunchGate.Decision.REFUSE,
-			WorldLaunchGate.decide(ClientTransferStatus.RECEIVING, false, DEADLINE, DEADLINE));
+			WorldLaunchGate.decide(ClientTransferStatus.RECEIVING, true, false, DEADLINE, DEADLINE));
 	}
 
 	@Test
 	void aRefusedTransferStopsTheLaunchAtOnce() {
 		assertEquals(WorldLaunchGate.Decision.REFUSE,
-			WorldLaunchGate.decide(ClientTransferStatus.REFUSED, false, 0, DEADLINE));
+			WorldLaunchGate.decide(ClientTransferStatus.REFUSED, true, false, 0, DEADLINE));
 	}
 
 	@Test

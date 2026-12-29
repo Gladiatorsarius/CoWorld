@@ -94,6 +94,12 @@ public final class ClientNetworkBridge {
 	private final SnapshotParts.Assembler snapshotAssemblies =
 		new SnapshotParts.Assembler(SNAPSHOT_ASSEMBLY_IDLE_NANOS, System::nanoTime);
 
+	/**
+	 * The protocol version this session was accepted at. The world transfer is offered from {@link ProtocolVersion#V3}
+	 * on, so this is what tells a launch waiting for a world apart from one no world is coming for.
+	 */
+	private volatile int serverProtocolVersion;
+
 	/** Names one relayed set, so the child can tell one snapshot's parts from another's. */
 	private final java.util.concurrent.atomic.AtomicLong relaySnapshotIds =
 		new java.util.concurrent.atomic.AtomicLong();
@@ -557,12 +563,17 @@ public final class ClientNetworkBridge {
 		ClientWorldTransfer transfer = worldTransfer;
 		var status = transfer == null ? ClientTransferStatus.NONE : transfer.gateStatus();
 		boolean complete = transfer != null && transfer.complete();
-		var decision = WorldLaunchGate.decide(status, complete, worldStallTicks.get(), WORLD_TRANSFER_DEADLINE_TICKS);
+		// A session the server offers its world to is one accepted at the version that carries the world transfer.
+		// Until that manifest arrives this client has no transfer status at all, and launching now would start the
+		// child on a world the server is about to replace.
+		boolean worldExpected = serverProtocolVersion >= ProtocolVersion.V3;
+		var decision = WorldLaunchGate.decide(status, worldExpected, complete, worldStallTicks.get(),
+			WORLD_TRANSFER_DEADLINE_TICKS);
 		if (decision == WorldLaunchGate.Decision.WAIT) {
 			int stalled = worldStallTicks.incrementAndGet();
 			// Asking for more while the writer still holds parts would only queue them behind each other: the writer
 			// says when it holds as much as it should before the transfer asks the server for another answer.
-			if (!worldParts.saturated()
+			if (transfer != null && !worldParts.saturated()
 				&& WorldLaunchGate.shouldAskAgain(complete, stalled, WORLD_TRANSFER_RETRY_TICKS)) {
 				askForTheRest(transfer);
 			}
@@ -788,6 +799,7 @@ public final class ClientNetworkBridge {
 				return;
 			}
 			CoWorldLog.info("[handshake] accepted");
+			serverProtocolVersion = payload.protocolVersion();
 			modState = payload.modState();
 			serverSettings = payload.settings();
 			PacketSender sender = context.responseSender();

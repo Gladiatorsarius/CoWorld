@@ -239,7 +239,7 @@ class ClientWorldTransferTest {
 
 		assertTrue(state.complete(), "a client that holds every entry is owed nothing and must not wait");
 		assertEquals(WorldLaunchGate.Decision.LAUNCH,
-			WorldLaunchGate.decide(state.gateStatus(), state.complete(), 0, 100));
+			WorldLaunchGate.decide(state.gateStatus(), true, state.complete(), 0, 100));
 		assertTrue(state.installInto(level));
 		assertEquals(ClientWorldTransfer.Status.INSTALLED, state.status());
 	}
@@ -256,14 +256,14 @@ class ClientWorldTransferTest {
 		assertFalse(state.complete(), "the entry that changed is still owed");
 		assertArrayEquals(new int[] {1}, state.missing());
 		assertEquals(WorldLaunchGate.Decision.WAIT,
-			WorldLaunchGate.decide(state.gateStatus(), state.complete(), 5, 100));
+			WorldLaunchGate.decide(state.gateStatus(), true, state.complete(), 5, 100));
 
 		// Only the entry the client does not hold travels; the one it holds is never asked for.
 		state.onPart(new SyncPackets.SyncWorldPart(SESSION, manifest.revisionId(), 1, 0L, 4L, content("pack")));
 
 		assertTrue(state.complete());
 		assertEquals(WorldLaunchGate.Decision.LAUNCH,
-			WorldLaunchGate.decide(state.gateStatus(), state.complete(), 0, 100));
+			WorldLaunchGate.decide(state.gateStatus(), true, state.complete(), 0, 100));
 		assertTrue(state.installInto(level));
 		assertEquals(ClientWorldTransfer.Status.INSTALLED, state.status());
 		assertEquals("level", Files.readString(level.resolve("level.dat")),
