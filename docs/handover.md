@@ -63,7 +63,7 @@ ID, whether a stop must be cancelled, the stopped state to resume from when know
 
 The real server sends the offer to both roles, the destination answers with readiness, readiness is
 answered with the stop, the source's final marker is relayed to the destination, the destination
-confirms installation, and the commit goes to both roles. Abort goes to both roles; only the source
+confirms installation, and the commit goes to both roles. When the destination is the real server, the source's state travels as `coworld:chunk_snapshot` payloads up the same link the handover messages use: one per member for the preparation, captured at the tail it is taken at, and one per member at the completed tick the stop named for it, captured at the tail that froze the stop. A state too large for one link frame is refused rather than split, because the part framing the other direction uses does not exist upwards yet. Abort goes to both roles; only the source
 confirms it. `coworld:handover_final` is the only payload that travels in both directions.
 
 Every payload names its attempt, and none asks a receiver to infer M, a generation or a version from
