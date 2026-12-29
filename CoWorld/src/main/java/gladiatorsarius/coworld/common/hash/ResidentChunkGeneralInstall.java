@@ -172,8 +172,8 @@ public final class ResidentChunkGeneralInstall {
 				byte[] expectedSettled = withEntities(withSubTickCount(wanted, subTickCount, limits), settled, limits);
 				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
 					position.x() + "," + position.z(),
-					differingFields(withoutDeferredLight(settled, limits),
-						withoutDeferredLight(expectedSettled, limits), limits),
+					differingFields(withoutPublishedLight(settled, limits),
+						withoutPublishedLight(expectedSettled, limits), limits),
 					subTickCountOf(expectedSettled, limits), subTickCountOf(settled, limits));
 				return Outcome.REFUSED_VERIFICATION;
 			}
@@ -334,7 +334,7 @@ public final class ResidentChunkGeneralInstall {
 	 * is the snapshot, and only a refusal pays for these two copies, because {@code differingFields} names differences
 	 * between encoded documents and the snapshot's light rows are not a difference this install judged.
 	 */
-	static byte[] withoutDeferredLight(byte[] canonical, CanonicalReader.Limits limits) {
+	static byte[] withoutPublishedLight(byte[] canonical, CanonicalReader.Limits limits) {
 		var root = CanonicalReader.decodeRoot(canonical, limits);
 		var extra = root.getCompound("extra").orElseThrow();
 		extra.remove("light");

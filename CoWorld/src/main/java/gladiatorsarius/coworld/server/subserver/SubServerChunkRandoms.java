@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
@@ -31,21 +32,18 @@ import java.util.Set;
  * refused. Server thread only, like the ownership that decides which chunks exist here.
  */
 public final class SubServerChunkRandoms {
-	/** One chunk of one dimension: the same position in two dimensions is two chunks with unrelated streams. */
-	public record Key(String dimension, ChunkPos position) {
-		public Key {
-			Objects.requireNonNull(dimension, "dimension");
-			Objects.requireNonNull(position, "position");
-		}
-	}
-
 	private final Map<String, RngCapture.Partitions> byDimension = new HashMap<>();
-	private final Set<Key> held = new HashSet<>();
+	private final Set<Chunk> held = new HashSet<>();
+
+	/** The identity the ownership and the boundaries beside it use: the same position in two dimensions is two chunks. */
+	private static Chunk chunk(String dimension, ChunkPos position) {
+		return new Chunk(dimension, position.x(), position.z());
+	}
 
 	/** Take ownership of one chunk's partition. A chunk that already has one is refused. */
 	public void adopt(String dimension, ChunkPos position, RngCapture.PartitionState state) {
 		Objects.requireNonNull(state, "state");
-		var key = new Key(dimension, position);
+		var key = chunk(dimension, position);
 		partitions(dimension).install(position, state);
 		held.add(key);
 	}
@@ -65,13 +63,13 @@ public final class SubServerChunkRandoms {
 
 	/** Whether this child holds a partition for this chunk, which a baseline replaces rather than refuses. */
 	public boolean holds(String dimension, ChunkPos position) {
-		return dimension != null && position != null && held.contains(new Key(dimension, position));
+		return dimension != null && position != null && held.contains(chunk(dimension, position));
 	}
 
 	/** Hand one chunk's partition back, so a later baseline installs a fresh stream. */
 	public RngCapture.PartitionState release(String dimension, ChunkPos position) {
 		Objects.requireNonNull(position, "chunk");
-		held.remove(new Key(dimension, position));
+		held.remove(chunk(dimension, position));
 		return partitions(dimension).release(position);
 	}
 }

@@ -66,8 +66,10 @@ public final class ChunkSnapshotCapture {
 	 */
 	public static void requireFreeLightGate(ServerLevel level) {
 		var engine = level.getLightEngine();
-		if (engine instanceof PublishedLightGate.Access access && !access.coworld$lightPublicationGate().free()) {
-			throw new PublishedLightGate.Busy();
+		// The same entry the guarded reads use, with nothing to read: it refuses this tail when the worker is
+		// publishing, and it is the only way to ask the gate, so there is one answer to "can this tail read light".
+		if (engine instanceof PublishedLightGate.Access access) {
+			access.coworld$lightPublicationGate().read(() -> null);
 		}
 	}
 

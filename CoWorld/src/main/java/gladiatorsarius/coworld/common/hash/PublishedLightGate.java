@@ -37,14 +37,6 @@ public final class PublishedLightGate {
 		}
 	}
 
-	/**
-	 * Whether the gate is free right now, for a caller that has work to do and must not wait for it. This is a look,
-	 * not a reservation: the worker can take the gate immediately after it answers.
-	 */
-	public boolean free() {
-		return !lock.isLocked();
-	}
-
 	/** No waiting on the worker, including a same-thread call from inside a publication pass. */
 	public <T> T read(Supplier<T> reader) {
 		if (lock.isHeldByCurrentThread() || !lock.tryLock()) {
