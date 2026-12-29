@@ -493,6 +493,21 @@ public final class SubServerSnapshotInstall {
 			return attempts;
 		}
 
+		/**
+		 * The seam's answer for one attempt, with a throw turned into a failed outcome instead of an exception that
+		 * ends the tail: the chunk is released to the real server with the rest of the cycle, and the snapshots
+		 * behind it still install.
+		 */
+		static Result installWith(Installer installer, SnapshotPackets.Snapshot snapshot, ChunkCatchUpSession catchUp) {
+			try {
+				return installer.install(snapshot, catchUp);
+			} catch (RuntimeException failure) {
+				CoWorldLog.debug("[subserver] snapshot install threw chunk={} reason={}",
+					snapshot.x() + "," + snapshot.z(), failure.getMessage());
+				return new Result(Outcome.FAILED, null);
+			}
+		}
+
 		private Attempt installOne(SnapshotPackets.Snapshot snapshot, Installer installer) {
 			var session = ownership.session();
 			if (session.isEmpty() || !session.get().equals(snapshot.sessionId())) {
@@ -507,16 +522,7 @@ public final class SubServerSnapshotInstall {
 				return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
 			}
 			var catchUp = new ChunkCatchUpSession(UUID.randomUUID());
-			Result result;
-			try {
-				result = installer.install(snapshot, catchUp);
-			} catch (RuntimeException failure) {
-				// One chunk the installer throws on must not end the tail: the attempt is reported failed, the chunk is
-				// released to the real server with the rest of the cycle, and the snapshots behind it still install.
-				CoWorldLog.debug("[subserver] snapshot install threw chunk={} reason={}",
-					snapshot.x() + "," + snapshot.z(), failure.getMessage());
-				return new Attempt(snapshot, null, Outcome.FAILED);
-			}
+			Result result = installWith(installer, snapshot, catchUp);
 			if (result != null && result.awaitsVerification()) {
 				synchronized (this) {
 					pending.put(new Key(snapshot.dimension().toString(), position), new Held(result.pending(), 0));

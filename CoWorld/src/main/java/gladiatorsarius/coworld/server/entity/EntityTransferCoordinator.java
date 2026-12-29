@@ -443,7 +443,6 @@ public final class EntityTransferCoordinator {
 		for (var held : transfers.pending()) {
 			if (offloaded.contains(held.group().dimension())) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
-			refused.remove(held.group().dimension());
 			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=no longer offloaded",
 				held.group().dimension(), held.group().lead());
 		}

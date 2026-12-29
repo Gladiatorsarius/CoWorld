@@ -115,6 +115,10 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 		entity.discard();
 	}
 
+	/**
+	 * All or nothing: every member is created and added before any link is attached, and a restore that fails part way
+	 * takes back out whatever it had already put in, so the destination is left exactly as it was.
+	 */
 	@Override
 	public void restoreAll(Map<UUID, byte[]> states) {
 		Objects.requireNonNull(states, "states");
