@@ -38,8 +38,11 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
   one. A test that idles to the end of its budget pays that on every run, so answer as soon as the condition holds.
 - Never register a server tick listener in a test. Fabric cannot unregister one, so it runs for the rest of the game
   test server's life and keeps that test's helper and buffers alive. Use `TickProbe`, which holds one registration.
-- Derive positions from `absolutePos`. Two tests never work on the same absolute coordinates, and a shared
-  `ChunkPos` constant is a shared coordinate.
+- Derive positions from `absolutePos` for a chunk the test loads. Two tests never work on the same absolute
+  coordinates, and a shared `ChunkPos` constant is a shared coordinate; a chunk that must stay unloaded is the one
+  case that may be a fixed far-away coordinate.
+- Pass the test's `maxTicks` to `TickProbe.open`. The default budget is the framework's 20 ticks, so a step
+  registered without its own budget is closed at 40 and the test fails on a missing state instead of its cause.
 - New log lines go in [loggingmessages.md](loggingmessages.md) in the same change.
 
 ## How a test looks
@@ -50,6 +53,6 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
   that loops by design, and the assertions after it are still the test's.
 - Arrange, act, assert, with no logic (no loops or ifs) in the assertions. A game test whose effect arrives over
   several ticks keeps that state machine in its tick step, not in the assertions.
-- Fast and deterministic: no game runtime, no network, no sleeping, no randomness.
+- A unit test is fast and deterministic: no game runtime, no network, no sleeping, no randomness.
 - Test public behavior, not private details.
 - A bug fix gets a test that fails before the fix.

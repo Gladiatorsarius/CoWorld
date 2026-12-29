@@ -55,7 +55,7 @@ public final class ServerSeedCaptureGameTest {
 		helper.succeedWhen(() -> {
 			probe.assertNoFailure(helper);
 			helper.assertTrue("captured".equals(result.get()),
-			"the server's own seed draw did not produce a readable chunk snapshot: " + result.get());
+				"the server's own seed draw did not produce a readable chunk snapshot: " + result.get());
 		});
 	}
 
@@ -83,7 +83,7 @@ public final class ServerSeedCaptureGameTest {
 		helper.succeedWhen(() -> {
 			probe.assertNoFailure(helper);
 			helper.assertTrue("same".equals(result.get()),
-			"two captures of an unchanged chunk disagreed: " + result.get());
+				"two captures of an unchanged chunk disagreed: " + result.get());
 		});
 	}
 }

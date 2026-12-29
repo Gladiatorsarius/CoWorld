@@ -2,6 +2,8 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.gametest.support.TickProbe;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -23,7 +25,6 @@ public final class ChunkEntityMarksGameTest {
 	@GameTest
 	public void anAddedEntityMarksItsChunk(GameTestHelper helper) {
 		var marks = new ServerChunkMarks();
-		ServerChunkMarks.install(marks);
 		var level = helper.getLevel();
 		var here = helper.absolutePos(new BlockPos(1, 1, 1));
 		var origin = new ChunkHashComparer.ChunkKey(level.dimension().identifier(),
@@ -32,7 +33,7 @@ public final class ChunkEntityMarksGameTest {
 
 		// The spawn and the install happen in the same tick, so the tracking start cannot be recorded against another
 		// test's marks; the check then waits for the mark rather than for a fixed tick.
-		var spawned = new java.util.concurrent.atomic.AtomicBoolean();
+		var spawned = new AtomicBoolean();
 		var probe = TickProbe.open(server -> {
 			if (!spawned.get()) {
 				ServerChunkMarks.install(marks);

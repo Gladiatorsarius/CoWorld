@@ -110,7 +110,7 @@ public final class EntityGroupStateGameTest {
 		helper.succeedWhen(() -> {
 			probe.assertNoFailure(helper);
 			helper.assertTrue("installed".equals(result.get()),
-			"the group did not travel: " + result.get());
+				"the group did not travel: " + result.get());
 		});
 	}
 
@@ -147,7 +147,7 @@ public final class EntityGroupStateGameTest {
 		helper.succeedWhen(() -> {
 			probe.assertNoFailure(helper);
 			helper.assertTrue("refused".equals(result.get()),
-			"a missing member was not refused: " + result.get());
+				"a missing member was not refused: " + result.get());
 		});
 	}
 }

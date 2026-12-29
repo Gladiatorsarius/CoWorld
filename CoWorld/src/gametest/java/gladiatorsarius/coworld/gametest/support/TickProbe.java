@@ -100,6 +100,10 @@ public final class TickProbe {
 	 */
 	public void assertNoFailure(GameTestHelper helper) {
 		var failed = thrown.get();
-		helper.assertTrue(failed == null, "the tick step threw " + failed);
+		if (failed == null) return;
+		// The stack, not just the class: a failure that only shows up on CI has nothing else to go on.
+		var trace = new java.io.StringWriter();
+		failed.printStackTrace(new java.io.PrintWriter(trace));
+		helper.fail("the tick step threw: " + trace);
 	}
 }

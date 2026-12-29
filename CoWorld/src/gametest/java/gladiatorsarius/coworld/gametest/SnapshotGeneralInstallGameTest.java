@@ -22,10 +22,12 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -60,7 +62,11 @@ public final class SnapshotGeneralInstallGameTest {
 		var problem = new AtomicReference<String>();
 		// What the chunk looked like at the tail that wrote it, which is the only tail where every section the install
 		// owns is exactly the snapshot's. The verdict arrives later, and the level keeps ticking until it does.
-		var atInstall = new AtomicReference<List<String>>();
+		var damaged = new AtomicReference<List<BlockPos>>();
+		var carried = new AtomicReference<List<BlockState>>();
+		// The write itself: the states the snapshot carries at the positions the fixture damages, recorded before the
+		// damage. What the install wrote is these, or it did not write the chunk.
+		var written = new AtomicReference<String>();
 		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (result.get() != null || problem.get() != null) return true;
 			var level = helper.getLevel();
@@ -77,21 +83,28 @@ public final class SnapshotGeneralInstallGameTest {
 				// block is a scheduled tick that keeps changing the chunk after a correct install.
 				var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
 				var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
+				var third = new BlockPos(first.getX(), first.getY() + 1, first.getZ());
+				damaged.set(List.of(first, second, third));
+				carried.set(List.of(level.getBlockState(first), level.getBlockState(second), level.getBlockState(third)));
 				level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
 				level.setBlockAndUpdate(second, Blocks.STONE.defaultBlockState());
-				level.setBlockAndUpdate(new BlockPos(first.getX(), first.getY() + 1, first.getZ()),
-					Blocks.DIRT.defaultBlockState());
+				level.setBlockAndUpdate(third, Blocks.DIRT.defaultBlockState());
 			}
 			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
-			if (atInstall.get() == null
+			if (written.get() == null
 				&& (pending.get() != null || (result.get() != null && result.get().installed()))) {
-				// Compared at the tail that wrote the chunk, where blocks, block entities, biomes, heightmaps, the
-				// scheduled queues and the block events are the snapshot's and cannot have moved since. Light is left
-				// out: it is queued, not written, and the verdict that follows is what proves the engine published it.
-				// Comparing everything again at the verdict tail compares a chunk the level has kept ticking, and a
-				// neighbour's light reaching this chunk in between is not the install's failure.
-				atInstall.set(ResidentChunkGeneralInstall.differingFieldsAsInstalledAtInstallTail(level,
-					capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
+				// Read at the tail that wrote the chunk, where the blocks are the snapshot's and cannot have moved
+				// since. The install's own field comparison cannot stand in for this: it returns empty at exactly this
+				// tail by construction, so it is only the message when this check fails.
+				var wrong = new ArrayList<String>();
+				for (int at = 0; at < damaged.get().size(); at++) {
+					var position = damaged.get().get(at);
+					var state = level.getBlockState(position);
+					if (!state.equals(carried.get().get(at))) {
+						wrong.add(position + " holds " + state + ", the snapshot carries " + carried.get().get(at));
+					}
+				}
+				written.set(String.join("; ", wrong));
 			}
 			return false;
 		});
@@ -113,11 +126,16 @@ public final class SnapshotGeneralInstallGameTest {
 			}
 			helper.assertTrue(install.installed(), "the general install is still pending at the verdict tail: "
 				+ install.outcome());
-			// The proof is the comparison taken at the install tail, where the chunk was exactly the snapshot's. The
-			// verdict above is the light's: it is INSTALLED only once the engine has published the snapshot's rows.
-			var fields = atInstall.get();
-			helper.assertTrue(fields != null, "the install tail never carried a comparison");
-			helper.assertTrue(fields.isEmpty(), "the chunk did not match the snapshot at the install tail: " + fields);
+			// The proof is what the install wrote at the tail that wrote it. The verdict above is the light's: it is
+			// INSTALLED only once the engine has published the snapshot's rows.
+			var wrote = written.get();
+			helper.assertTrue(wrote != null, "the install tail never carried the comparison");
+			if (!wrote.isEmpty()) {
+				helper.fail("the install did not write the snapshot's blocks: " + wrote + " fields="
+					+ ResidentChunkGeneralInstall.differingFieldsAsInstalledAtInstallTail(helper.getLevel(),
+						capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
+						LIMITS));
+			}
 			var level = helper.getLevel();
 			helper.assertTrue(capture(level, chunk).length > 0, "the chunk is still capturable after the install");
 		});

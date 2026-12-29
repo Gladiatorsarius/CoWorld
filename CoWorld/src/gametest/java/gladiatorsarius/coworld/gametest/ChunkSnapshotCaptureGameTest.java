@@ -60,7 +60,7 @@ public final class ChunkSnapshotCaptureGameTest {
 		helper.succeedWhen(() -> {
 			probe.assertNoFailure(helper);
 			helper.assertTrue("same".equals(result.get()),
-			"capture was not repeatable: " + result.get());
+				"capture was not repeatable: " + result.get());
 		});
 	}
 
@@ -84,7 +84,7 @@ public final class ChunkSnapshotCaptureGameTest {
 		helper.succeedWhen(() -> {
 			probe.assertNoFailure(helper);
 			helper.assertTrue("empty".equals(result.get()),
-			"an unloaded chunk was captured: " + result.get());
+				"an unloaded chunk was captured: " + result.get());
 		});
 	}
 }
