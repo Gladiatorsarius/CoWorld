@@ -334,6 +334,89 @@ class ReleaseAppTests(unittest.TestCase):
         with self.assertRaises(release.ReleaseError):
             release.publish_action(plan, self.sha, {'tag_name': plan.tag, 'assets': [stored]}, 'different')
 
+    def test_release_notes_take_only_the_version_description_section(self):
+        self.git('commit', '-qm', 'feat: one\n\n## Version description\n\nA first line.\n\n## Testing\n\nran it', '--allow-empty')
+        self.git('commit', '-qm', 'Merge pull request #2 from x/y\n\nfix: two\n\n## Version description\n<!-- required -->\n\nSecond thing.\n\n## Changes\n- a', '--allow-empty')
+        two = self.git('rev-parse', 'HEAD')
+        self.assertEqual('A first line.\n\nSecond thing.', release.release_notes(self.root, self.sha, two))
+        self.assertEqual('', release.release_notes(self.root, two, two))
+        self.git('commit', '-qm', 'docs: no section at all', '--allow-empty')
+        bare = self.git('rev-parse', 'HEAD')
+        with self.assertRaisesRegex(release.ReleaseError, 'Version description'):
+            release.release_notes(self.root, two, bare)
+        self.git('commit', '-qm', 'docs: only a comment\n\n## Version description\n<!-- nothing here -->\n\n## Type\n- [ ] fix', '--allow-empty')
+        empty = self.git('rev-parse', 'HEAD')
+        with self.assertRaisesRegex(release.ReleaseError, 'Version description'):
+            release.release_notes(self.root, bare, empty)
+
+    def test_publish_un_drafts_as_a_pre_release_with_the_released_description(self):
+        plan = release.Plan(self.sha, self.version)
+        asset = {'name': plan.asset, 'state': 'uploaded', 'size': 42, 'digest': 'sha256:' + 'a'*64}
+        draft = {'tag_name': plan.tag, 'draft': True, 'prerelease': False, 'assets': [asset]}
+        published = {'tag_name': plan.tag, 'draft': False, 'prerelease': True, 'assets': [asset]}
+        notes = 'Merge pull request #2 from x/y\n\nfix: two'
+        # Already published with the same verified asset: nothing to do.
+        with patch.object(release, 'existing_release', return_value=published), \
+             patch.object(release, 'command') as call, patch.object(release, 'release_notes') as body:
+            release.publish_release(plan, REPO, self.root, self.base)
+            call.assert_not_called()
+            body.assert_not_called()
+        # No release, a missing asset, a starter or a second asset: refuse before any write.
+        for wrong in (None, {'tag_name': plan.tag, 'draft': True, 'assets': []},
+                      {'tag_name': plan.tag, 'draft': True, 'assets': [dict(asset, state='starter', size=0, digest=None)]},
+                      {'tag_name': plan.tag, 'draft': True, 'assets': [asset, dict(asset, name='extra.jar')]},
+                      {'tag_name': 'v9.9.9-alpha', 'draft': True, 'assets': [asset]}):
+            with self.subTest(wrong=wrong):
+                with patch.object(release, 'existing_release', return_value=wrong), patch.object(release, 'command') as call:
+                    with self.assertRaises(release.ReleaseError):
+                        release.publish_release(plan, REPO, self.root, self.base)
+                    call.assert_not_called()
+        # A draft is published as a pre-release carrying the released commits' own messages, then re-read.
+        written = {}
+
+        def edit(*args, **kwargs):
+            written['args'] = args
+            written['notes'] = Path(args[-1]).read_text()
+
+        with patch.object(release, 'existing_release', side_effect=[draft, published]), \
+             patch.object(release, 'release_anchor', return_value=self.base), \
+             patch.object(release, 'release_notes', return_value=notes) as body, \
+             patch.object(release, 'command', side_effect=edit):
+            release.publish_release(plan, REPO, self.root, self.base)
+            body.assert_called_once_with(self.root, self.base, self.base)
+            self.assertEqual(('gh', 'release', 'edit', plan.tag, '--repo', REPO, '--draft=false', '--prerelease',
+                              '--notes-file'), written['args'][:-1])
+            self.assertEqual(notes, written['notes'])
+        # An empty description writes nothing.
+        with patch.object(release, 'existing_release', return_value=draft), \
+             patch.object(release, 'release_anchor', return_value=self.base), \
+             patch.object(release, 'release_notes', return_value=''), patch.object(release, 'command') as call:
+            with self.assertRaises(release.ReleaseError):
+                release.publish_release(plan, REPO, self.root, self.base)
+            call.assert_not_called()
+        # The post-write read must show a published pre-release with the same asset.
+        for wrong in (draft, dict(published, prerelease=False), dict(published, assets=[]),
+                      dict(published, assets=[dict(asset, digest='sha256:' + 'c'*64)]),
+                      dict(published, assets=[dict(asset, size=7)]), None):
+            with self.subTest(after=wrong):
+                with patch.object(release, 'existing_release', side_effect=[draft, wrong]), \
+                     patch.object(release, 'release_anchor', return_value=self.base), \
+                     patch.object(release, 'release_notes', return_value=notes), \
+                     patch.object(release, 'command'):
+                    with self.assertRaises(release.ReleaseError):
+                        release.publish_release(plan, REPO, self.root, self.base)
+
+    def test_publish_mode_uses_the_landed_sha_and_never_moves_main(self):
+        self.local_origin(self.sha)
+        self.git('checkout', '-q', '--detach', self.base)
+        self.git('update-ref', 'refs/remotes/origin/main', self.base)
+        with patch.object(release.Path, 'cwd', return_value=self.root), \
+             patch.object(release, 'publish_release') as publish:
+            release.main(['publish', REPO, self.sha])
+            publish.assert_called_once_with(release.Plan(self.sha, self.version), REPO, self.root, self.base)
+            self.assertEqual(self.base, self.git('rev-parse', 'HEAD'))
+            self.assertEqual(self.base, self.git('rev-parse', 'refs/remotes/origin/main'))
+
 
 if __name__ == '__main__':
     unittest.main()
