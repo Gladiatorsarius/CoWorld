@@ -1,29 +1,28 @@
 package gladiatorsarius.coworld.server.subserver;
 
-import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * The version every chunk this child owns is at, and the completed tick it reached.
  *
- * <p>A version advances once per completed tick that changed the chunk, not once per block: docs/delta-sync.md fixes that
- * rule, and a heartbeat's frontier is only true if the numbers in it are. A chunk enters this map at the boundary an
- * install anchored it to, and leaves it when the child stops owning it.
+ * <p>A chunk enters this map at the boundary an install anchored it to, moves with the cycles this child produces
+ * ({@code SubServerCycleDriver.noteProduced} records the boundary a produced frontier reached) and leaves it when the
+ * child stops owning it. docs/delta-sync.md fixes the version rule; this class only records the result the caller
+ * states, because the production rule is the produced frontier, not a per-tick advance the child guesses.
  *
  * <p>Keyed by dimension and position, like the real server's {@code ServerChunkVersions}: a child holds chunks in several
  * dimensions at once, and the same position in two of them is two chunks with unrelated versions. A map keyed by
  * position alone makes the overworld's version refuse the nether's - a chunk whose own version can never overtake the
  * other dimension's is stale forever, so it never installs.
  *
- * <p>Fail closed: an advance for a chunk that was never anchored is refused rather than invented, a tick that does not
- * move forward is refused rather than counted twice, and the version never regresses. The caller decides whether a
- * chunk changed; this class only records the result.
+ * <p>Fail closed: an anchor older than what the chunk already has in the same generation is refused rather than
+ * recorded, and a boundary from another generation replaces the old one instead of being compared with it, because
+ * numbers from two ownerships are not comparable.
  *
  * <p>Server thread only, like the ownership it mirrors.
  */
@@ -73,52 +72,13 @@ public final class SubServerChunkVersions {
 		return true;
 	}
 
-	/**
-	 * Records one completed tick that changed this chunk: the version advances by exactly one and the boundary moves to
-	 * that tick.
-	 *
-	 * @return false when the chunk was never anchored, or the tick does not move forward
-	 */
-	public boolean advance(String dimension, ChunkPos position, long completedTick) {
-		if (position == null) return false;
-		var key = new Key(dimension, position);
-		var current = boundaries.get(key);
-		if (current == null || completedTick <= current.completedTick()) return false;
-		boundaries.put(key, new Boundary(completedTick, current.version() + 1, current.generation()));
-		return true;
-	}
-
-	/**
-	 * Records one completed tick that changed nothing in this chunk: the completed tick moves forward and the version
-	 * stays where it is, which is the rule for a checked-unchanged tick.
-	 */
-	public boolean unchanged(String dimension, ChunkPos position, long completedTick) {
-		if (position == null) return false;
-		var key = new Key(dimension, position);
-		var current = boundaries.get(key);
-		if (current == null || completedTick <= current.completedTick()) return false;
-		boundaries.put(key, new Boundary(completedTick, current.version(), current.generation()));
-		return true;
-	}
-
 	/** The boundary this chunk is at, or empty when the child owns nothing there. */
 	public Optional<Boundary> boundary(String dimension, ChunkPos position) {
 		return Optional.ofNullable(position == null ? null : boundaries.get(new Key(dimension, position)));
 	}
 
-	/** The catch-up boundary of a chunk, in the form the sync lane uses. */
-	public Optional<ChunkCatchUp.Boundary> catchUpBoundary(String dimension, ChunkPos position) {
-		return boundary(dimension, position).map(boundary -> new ChunkCatchUp.Boundary(boundary.completedTick(),
-			boundary.version()));
-	}
-
 	/** Drops a chunk this child no longer owns, so a later anchor starts clean rather than reviving the old version. */
 	public boolean drop(String dimension, ChunkPos position) {
 		return position != null && boundaries.remove(new Key(dimension, position)) != null;
-	}
-
-	/** Every chunk this child holds a boundary for. */
-	public Set<Key> chunks() {
-		return Set.copyOf(boundaries.keySet());
 	}
 }

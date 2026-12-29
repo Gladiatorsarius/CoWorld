@@ -4,7 +4,6 @@ import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -25,47 +24,6 @@ class SubServerChunkVersionsTest {
 		var boundary = versions.boundary(DIMENSION, CHUNK).orElseThrow();
 		assertEquals(100, boundary.completedTick());
 		assertEquals(5, boundary.version());
-		assertEquals(Set.of(new SubServerChunkVersions.Key(DIMENSION, CHUNK)), versions.chunks());
-	}
-
-	@Test
-	void aChangedTickAdvancesTheVersionByExactlyOne() {
-		versions.anchor(DIMENSION, CHUNK, 100, 5, GENERATION);
-
-		assertTrue(versions.advance(DIMENSION, CHUNK, 101));
-
-		var boundary = versions.boundary(DIMENSION, CHUNK).orElseThrow();
-		assertEquals(101, boundary.completedTick());
-		assertEquals(6, boundary.version());
-	}
-
-	@Test
-	void anUnchangedTickMovesTheBoundaryAndKeepsTheVersion() {
-		versions.anchor(DIMENSION, CHUNK, 100, 5, GENERATION);
-
-		assertTrue(versions.unchanged(DIMENSION, CHUNK, 101));
-
-		var boundary = versions.boundary(DIMENSION, CHUNK).orElseThrow();
-		assertEquals(101, boundary.completedTick());
-		assertEquals(5, boundary.version());
-	}
-
-	@Test
-	void aTickThatDoesNotMoveForwardIsRefused() {
-		versions.anchor(DIMENSION, CHUNK, 100, 5, GENERATION);
-
-		assertFalse(versions.advance(DIMENSION, CHUNK, 100), "the same tick cannot count twice");
-		assertFalse(versions.advance(DIMENSION, CHUNK, 99), "a stale tick cannot move the boundary back");
-		assertFalse(versions.unchanged(DIMENSION, CHUNK, 100));
-		assertEquals(5, versions.boundary(DIMENSION, CHUNK).orElseThrow().version());
-	}
-
-	@Test
-	void aChunkThatWasNeverAnchoredCannotAdvance() {
-		assertFalse(versions.advance(DIMENSION, CHUNK, 101));
-		assertFalse(versions.unchanged(DIMENSION, CHUNK, 101));
-		assertTrue(versions.boundary(DIMENSION, CHUNK).isEmpty());
-		assertTrue(versions.chunks().isEmpty());
 	}
 
 	@Test
@@ -108,7 +66,6 @@ class SubServerChunkVersionsTest {
 
 		assertEquals(30, versions.boundary(DIMENSION, CHUNK).orElseThrow().version());
 		assertEquals(0, versions.boundary(NETHER, CHUNK).orElseThrow().version());
-		assertEquals(2, versions.chunks().size());
 
 		assertTrue(versions.drop(NETHER, CHUNK));
 		assertEquals(30, versions.boundary(DIMENSION, CHUNK).orElseThrow().version(),
@@ -128,14 +85,6 @@ class SubServerChunkVersionsTest {
 	}
 
 	@Test
-	void theCatchUpBoundaryIsTheSamePair() {
-		versions.anchor(DIMENSION, CHUNK, 100, 5, GENERATION);
-
-		assertEquals(new ChunkCatchUp.Boundary(100, 5), versions.catchUpBoundary(DIMENSION, CHUNK).orElseThrow());
-		assertTrue(versions.catchUpBoundary(DIMENSION, new ChunkPos(9, 9)).isEmpty());
-	}
-
-	@Test
 	void aNegativeBoundaryIsRefused() {
 		assertThrows(IllegalArgumentException.class, () -> new SubServerChunkVersions.Boundary(-1, 0, 0));
 		assertThrows(IllegalArgumentException.class, () -> new SubServerChunkVersions.Boundary(0, -1, 0));
@@ -146,8 +95,6 @@ class SubServerChunkVersionsTest {
 	@Test
 	void aNullChunkIsNeverHeld() {
 		assertTrue(versions.boundary(DIMENSION, null).isEmpty());
-		assertTrue(versions.catchUpBoundary(DIMENSION, null).isEmpty());
 		assertFalse(versions.drop(DIMENSION, null));
-		assertFalse(versions.advance(DIMENSION, null, 1));
 	}
 }
