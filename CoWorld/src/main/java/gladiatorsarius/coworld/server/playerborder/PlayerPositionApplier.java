@@ -20,7 +20,8 @@ import java.util.Objects;
  */
 public final class PlayerPositionApplier implements PlayerPositionRelay.Apply {
 	/** How far the client may drift from the child's position before it is corrected, in blocks. */
-	public static final double DEFAULT_THRESHOLD = 0.5;
+	public static final double DEFAULT_THRESHOLD = gladiatorsarius.coworld.common.config.CoWorldDefaults
+		.POSITION_CORRECTION_THRESHOLD;
 
 	/** What a position is applied to: the player's own entity and their client. */
 	public interface Target {

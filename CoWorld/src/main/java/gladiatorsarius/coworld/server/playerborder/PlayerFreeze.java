@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.playerborder;
 
+import gladiatorsarius.coworld.client.log.CoWorldLog;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -111,11 +112,16 @@ public final class PlayerFreeze {
 	public boolean unfreeze(UUID playerId, Reason reason) {
 		Objects.requireNonNull(playerId, "playerId");
 		Objects.requireNonNull(reason, "reason");
-		boolean was = frozen.remove(playerId) != null;
+		Frozen lifted = frozen.remove(playerId);
+		if (lifted == null) return false;
 		// The count belongs to the freeze that produced it: a player who comes home and crosses again is a new
 		// freeze, and a counter left behind would make the next freeze's measurement start from someone else's ticks.
-		if (was) cancelled.remove(playerId);
-		return was;
+		cancelled.remove(playerId);
+		// Why a freeze ended is the one thing a freeze table cannot be asked afterwards, and the difference between a
+		// player coming home and a session being reclaimed is the difference between a clean hand-back and a loss.
+		CoWorldLog.debug("[playerborder] freeze lifted player={} session={} reason={}", playerId, lifted.sessionId(),
+			reason.name().toLowerCase(java.util.Locale.ROOT));
+		return true;
 	}
 
 	/**
