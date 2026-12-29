@@ -549,8 +549,8 @@ class SubServerSnapshotIntakeTest {
 		intake.drainAtTickTail(installer());
 
 		deferringChunks.remove(CHUNK);
-		outcomes.put(CHUNK, SubServerSnapshotInstall.Outcome.REFUSED_TERRAIN);
-		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_TERRAIN,
+		outcomes.put(CHUNK, SubServerSnapshotInstall.Outcome.REFUSED_NOT_ONE_SLOT);
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_NOT_ONE_SLOT,
 			intake.drainAtTickTail(installer()).getFirst().refusal());
 
 		deferringChunks.add(CHUNK);
