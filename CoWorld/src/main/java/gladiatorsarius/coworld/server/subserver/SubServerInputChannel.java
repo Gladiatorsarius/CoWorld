@@ -146,7 +146,6 @@ public final class SubServerInputChannel {
 		if (lane != null) lane.retire();
 	}
 
-	/** How many chunks this channel holds a lane for. */
 	/**
 	 * The window this child's lane for one chunk holds, which is the bookkeeping a stop hands over. Empty when this
 	 * child has no lane for the chunk: a member it never received an action for carries none.
@@ -164,6 +163,7 @@ public final class SubServerInputChannel {
 		}
 	}
 
+	/** How many chunks this child currently holds a lane for, so a caller can skip the work of a child with none. */
 	public synchronized int laneCount() {
 		return open.size();
 	}
