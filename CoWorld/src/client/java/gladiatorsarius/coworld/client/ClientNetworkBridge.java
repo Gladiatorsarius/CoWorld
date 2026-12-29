@@ -612,9 +612,9 @@ public final class ClientNetworkBridge {
 						return;
 					}
 					if (!HandoverRelay.isHandoverFrame(frame)) {
-						// The link carries input and cycle frames too, and those have their own readers: a frame that is
-						// neither a state nor a handover step is not this relay's to decode.
-						CoWorldLog.debug("[handover] child frame dropped reason={}", "not a handover message");
+						// The link carries other traffic too - an input watermark or a player position every tick - and
+						// it has its own readers. It is dropped silently rather than logged: a line here would be one
+						// per tick, and it would say nothing a reader could act on.
 						return;
 					}
 					handovers.fromChild(frame);

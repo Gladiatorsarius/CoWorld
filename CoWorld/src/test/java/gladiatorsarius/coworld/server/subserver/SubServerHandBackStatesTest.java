@@ -80,6 +80,28 @@ class SubServerHandBackStatesTest {
 	}
 
 	@Test
+	void aStopAfterAPreparationStillHasItsGenerations() {
+		assertTrue(states.offered(offer(HandoverPackets.OwnerRef.REAL_SERVER)));
+		assertEquals(1, states.prepare(55L), "the preparation goes out while the child ticks");
+		assertEquals(1, frames.size());
+
+		// The ordinary path: the stop only comes after readiness, so the unit's preparation is already complete.
+		var versions = new SubServerChunkVersions();
+		assertTrue(versions.anchor(WORLD, CHUNK, 58L, 20L));
+		var stops = new SubServerStops();
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(ATTEMPT, UNIT));
+		assertEquals(1, stops.capture((dimension, position) -> Optional.of(
+			new SubServerChunkVersions.Boundary(59L, VERSION)), versions::installedAnchor, channel(), 59L));
+
+		assertEquals(1, states.stopped(stops.frozenAt(59L)), "the state at the stop tick still goes out");
+		assertEquals(2, frames.size());
+		var stop = SnapshotRelay.payload(frames.get(1));
+		assertEquals(59L, stop.completedTick(), "captured at the stop tick");
+		assertEquals(GENERATION, stop.generation(), "at the generation the offer recorded");
+		assertEquals(0, states.prepare(60L), "and nothing is prepared for the unit again");
+	}
+
+	@Test
 	void aPreparationStateIsCapturedAtTheTailItRunsAt() {
 		assertTrue(states.offered(offer(HandoverPackets.OwnerRef.REAL_SERVER)));
 

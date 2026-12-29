@@ -35,6 +35,10 @@ import net.minecraft.world.level.ChunkPos;
  * member already sent is not sent again: the receiving side would count a second state of the same boundary as a
  * duplicate and spend the attempt's byte allowance on it. The attempt's own offer timeout is what ends the wait.
  *
+ * <p>The unit stays held until the attempt commits or aborts, because a stop always follows a readiness and the state at
+ * the stop tick needs the generations the offer recorded. The preparation ends at the stop: nothing is prepared for the
+ * unit again.
+ *
  * <p>A member's generation is the one the offer recorded for it, because that is what the receiving gate checks. A
  * state too large for one link frame is refused with its reason rather than truncated: the part framing the other
  * direction uses does not exist upwards yet, and a truncated state would install as corruption.
@@ -104,7 +108,11 @@ public final class SubServerHandBackStates {
 	public synchronized boolean offered(HandoverPackets.Offer offer) {
 		if (offer == null || offer.unit() == null || offer.sourceGenerations() == null) return false;
 		if (!HandoverPackets.OwnerRef.REAL_SERVER.equals(offer.destination())) return false;
-		if (prepared.size() >= MAX_PREPARED && !prepared.containsKey(offer.attemptId())) return false;
+		if (prepared.size() >= MAX_PREPARED && !prepared.containsKey(offer.attemptId())) {
+			CoWorldLog.debug("[subserver] hand-back state not prepared attempt={} reason={}", offer.attemptId(),
+				"the book is full");
+			return false;
+		}
 		if (prepared.containsKey(offer.attemptId())) return true;
 		prepared.put(offer.attemptId(), new Prepared(offer.unit(), Map.copyOf(offer.sourceGenerations())));
 		order.addLast(offer.attemptId());
@@ -114,7 +122,7 @@ public final class SubServerHandBackStates {
 	/**
 	 * Capture and send the members of every unit still waiting for a preparation state, at this completed tick. A
 	 * member that cannot be captured stays queued for the next tail; a unit whose members all went out leaves the
-	 * queue.
+	 * queue but stays held, because the stop's own state still needs its generations.
 	 *
 	 * @return how many members were sent
 	 */
@@ -136,13 +144,10 @@ public final class SubServerHandBackStates {
 				"preparation");
 			synchronized (this) {
 				if (prepared.get(attemptId) != entry) continue;
-				if (entry.complete()) {
-					prepared.remove(attemptId);
-				} else {
-					// A capture that refused is asked again at the next tail: the reason it refused is one that passes,
-					// and the attempt's own offer timeout is what ends the wait.
-					order.addLast(attemptId);
-				}
+				// A capture that refused is asked again at the next tail: the reason it refused is one that passes, and
+				// the attempt's own offer timeout is what ends the wait. A complete unit leaves the queue and stays
+				// held: a stop always follows a readiness, and the state at the stop tick still needs its generations.
+				if (!entry.complete()) order.addLast(attemptId);
 			}
 		}
 		return sent;
@@ -162,7 +167,10 @@ public final class SubServerHandBackStates {
 			TransferUnit unit = pending.unit();
 			Prepared held;
 			synchronized (this) {
+				// The unit is still held after its preparation completed, which is the ordinary path: the stop only
+				// comes after readiness. The stop ends the preparation, so nothing is prepared for it again.
 				held = prepared.get(entry.getKey());
+				order.remove(entry.getKey());
 			}
 			if (unit == null || held == null) continue;
 			// The tick the stop named for the member itself, never the tail this runs at and never the boundary one
@@ -201,8 +209,14 @@ public final class SubServerHandBackStates {
 					unit.dimension(), chunk.x(), chunk.z(), "the member reached no completed tick");
 				continue;
 			}
-			// The offer's own contract makes the generations cover the unit, so every member has one here.
-			long generation = gens.get(chunk);
+			// The offer's own contract makes the generations cover the unit; the guard is here because a stop names a
+			// unit of its own and a member without a generation must not take the tail down.
+			Long generation = gens.get(chunk);
+			if (generation == null) {
+				CoWorldLog.debug("[subserver] hand-back state not sent attempt={} chunk={},{},{} reason={}", attemptId,
+					unit.dimension(), chunk.x(), chunk.z(), "no generation is held for the member");
+				continue;
+			}
 			var state = capture.capture(unit.dimension(), chunk, completedTick);
 			if (state == null) {
 				CoWorldLog.debug("[subserver] hand-back state not sent attempt={} chunk={},{},{} reason={}", attemptId,
