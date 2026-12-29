@@ -43,7 +43,7 @@ public final class ServerSeedCaptureGameTest {
 				var randoms = new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create()));
 				var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
 				var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L);
-				byte[] payload = captures.capture(chunk, boundary).orElseThrow();
+				byte[] payload = captures.capture(chunk, boundary).bytes().orElseThrow();
 				CanonicalReader.decodeRoot(payload, LIMITS);
 				result.set(payload.length > 0 ? "captured" : "empty payload");
 			} catch (RuntimeException failed) {
@@ -71,8 +71,8 @@ public final class ServerSeedCaptureGameTest {
 				var randoms = new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create()));
 				var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
 				var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L);
-				byte[] first = captures.capture(chunk, boundary).orElseThrow();
-				byte[] second = captures.capture(chunk, boundary).orElseThrow();
+				byte[] first = captures.capture(chunk, boundary).bytes().orElseThrow();
+				byte[] second = captures.capture(chunk, boundary).bytes().orElseThrow();
 				result.set(java.util.Arrays.equals(first, second) ? "same" : "different");
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
