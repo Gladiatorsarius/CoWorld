@@ -288,6 +288,19 @@ class ServerChunkMarksTest {
 	}
 
 	@Test
+	void watchedCountCountsChunksNotDimensions() {
+		var marks = new ServerChunkMarks();
+		marks.watch(CHUNK);
+		marks.watch(new ChunkHashComparer.ChunkKey(DIMENSION, new ChunkPos(2, 1)));
+
+		assertEquals(2, marks.watchedCount(), "two chunks in one dimension are two watched chunks");
+
+		marks.unwatch(new ChunkHashComparer.ChunkKey(DIMENSION, new ChunkPos(2, 1)));
+
+		assertEquals(1, marks.watchedCount(), "unwatching one chunk leaves the other counted");
+	}
+
+	@Test
 	void aNativeEntryPointDoesNothingWhenNothingIsInstalled() {
 		ServerChunkMarks.clear();
 
