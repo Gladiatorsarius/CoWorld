@@ -77,8 +77,11 @@ class EntityRestoreCoreTest {
 
 	@Test
 	void theEntityAMemberIsLeashedToIsRead() {
+		// The form Leashable writes: "leash" is a compound that names the holder's identity under the same key again.
+		var holder = new CompoundTag();
+		holder.put("leash", vanillaUuid(SECOND));
 		var data = new CompoundTag();
-		data.put("leash", vanillaUuid(SECOND));
+		data.put("leash", holder);
 
 		assertEquals(java.util.Optional.of(SECOND), EntityRestoreCore.leashHolderOf(data));
 		assertTrue(EntityRestoreCore.leashHolderOf(new CompoundTag()).isEmpty(), "no leash, no holder");
