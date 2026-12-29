@@ -27,7 +27,12 @@ public final class GroupPackets {
 	public static final int MAX_MEMBERS = 512;
 	/** One member's complete state; a member larger than this is refused rather than truncated. */
 	public static final int MAX_MEMBER_BYTES = 1024 * 1024;
-	public static final int GROUP_PAYLOAD_LIMIT = 8 * 1024 * 1024;
+	/**
+	 * A group's ceiling, which is the sub-server link's frame ceiling: a group state always crosses that link on its
+	 * way to the child, so a group bigger than one frame could never arrive and must be refused where it is produced
+	 * rather than dropped on the way.
+	 */
+	public static final int GROUP_PAYLOAD_LIMIT = SubServerLink.MAX_FRAME_BYTES;
 
 	/** The canonical order of a group's members and of a unit's groups: unsigned 128-bit, as the rest of the wire uses. */
 	public static final Comparator<UUID> ORDER = (left, right) -> {
@@ -124,15 +129,20 @@ public final class GroupPackets {
 	}
 
 	/**
-	 * The destination owner's confirmation that one group is installed.
+	 * The answer to one group transfer: the destination holds the whole group, or the group was not taken.
 	 *
 	 * <p>[Entity handover](../../../../../docs/entity-handover.md) has the source keep its authoritative instances until
 	 * the destination holds the whole group, and only then remove them. This is that answer. It names the exact
 	 * attempt, lead, generation and completed tick the source sent, so a confirmation for an older transfer cannot
 	 * release the instances a newer one is still sending.
+	 *
+	 * <p>{@code accepted} says which answer it is. Accepted means the group is installed at the destination, so the
+	 * sender may drop its copy. Not accepted means the group was refused - the destination could not install it, or an
+	 * owner offered it back and the real server would not take it - so the sender keeps its copy and offers it again
+	 * later. Every transfer gets one answer, which is what stops a group waiting on an answer nobody sends.
 	 */
 	public record EntityGroupInstalled(long attemptId, Identifier dimension, UUID lead, long generation,
-			long completedTick) implements CustomPacketPayload {
+			long completedTick, boolean accepted) implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "entity_group_installed");
 		public static final Type<EntityGroupInstalled> TYPE = new Type<>(ID);
 		public static final StreamCodec<FriendlyByteBuf, EntityGroupInstalled> CODEC =
@@ -157,6 +167,7 @@ public final class GroupPackets {
 			buf.writeUUID(value.lead);
 			buf.writeVarLong(value.generation);
 			buf.writeVarLong(value.completedTick);
+			buf.writeBoolean(value.accepted());
 		}
 
 		private static EntityGroupInstalled decode(FriendlyByteBuf buf) {
@@ -165,7 +176,8 @@ public final class GroupPackets {
 			UUID lead = buf.readUUID();
 			long generation = buf.readVarLong();
 			long completedTick = buf.readVarLong();
-			return new EntityGroupInstalled(attemptId, dimension, lead, generation, completedTick);
+			boolean accepted = buf.readBoolean();
+			return new EntityGroupInstalled(attemptId, dimension, lead, generation, completedTick, accepted);
 		}
 	}
 }

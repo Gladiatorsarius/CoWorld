@@ -131,7 +131,7 @@ class HandoverRelayTest {
 	}
 
 	private static GroupPackets.EntityGroupInstalled groupInstalled() {
-		return new GroupPackets.EntityGroupInstalled(7L, OVERWORLD, LEAD, 2L, 100L);
+		return new GroupPackets.EntityGroupInstalled(7L, OVERWORLD, LEAD, 2L, 100L, true);
 	}
 
 	private static void assertRelays(byte tag, net.minecraft.network.protocol.common.custom.CustomPacketPayload target) {

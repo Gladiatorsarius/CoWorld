@@ -77,8 +77,6 @@ public final class SubServerAgent {
 		new CanonicalReader.Limits(GroupPackets.GROUP_PAYLOAD_LIMIT, 32, 4_000_000);
 	/** Groups that may wait for one tail, bounded for the same reason the snapshot intake is. */
 	private static final int GROUP_INTAKE_CAPACITY = 64;
-	/** How often a held group is checked for a lead that left this child's chunks. */
-	private static final int GROUP_RETURN_INTERVAL_TICKS = 20;
 
 	/** The one agent of this process, for callers that report a failure from elsewhere. */
 	private static volatile SubServerAgent instance;
@@ -118,6 +116,9 @@ public final class SubServerAgent {
 	/** Entity groups the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerGroupInstall groups = new SubServerGroupInstall(this::levelFor,
 		payload -> send(HandoverRelay.frame(payload)), GROUP_LIMITS, GROUP_INTAKE_CAPACITY);
+	/** This child's end-of-tick work: verify, then the groups, then the snapshots that arrived. */
+	private final SubServerTail tail = new SubServerTail(snapshots, groups, this::installSnapshot,
+		this::verifySnapshot, this::settle);
 	/** One producing driver per level, built the first time a chunk of that level is installed. */
 	private final Map<Identifier, SubServerCycleDriver> drivers = new HashMap<>();
 	private volatile MinecraftServer server;
@@ -418,21 +419,8 @@ public final class SubServerAgent {
 			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
 			// had a tick to publish the light it queued, so the verdict is the chunk's own state, and a chunk that
 			// fails is dropped rather than advertised as caught up.
-			for (var attempt : snapshots.verifyAtTickTail(this::verifySnapshot)) {
-				settle(attempt);
-			}
-			if (snapshots.waiting() == 0) {
-				return;
-			}
-			for (var attempt : snapshots.drainAtTickTail(this::installSnapshot)) {
-				settle(attempt);
-			}
-			groups.drain();
-			// A group whose lead left the chunks this child owns goes back to the real server on a cadence: the check
-			// reads one entity and its chunk per held group.
-			if (current.getTickCount() % GROUP_RETURN_INTERVAL_TICKS == 0) {
-				groups.returning((dimension, chunk) -> ownership.generationOf(dimension, chunk).isPresent());
-			}
+			tail.tail(current.getTickCount(),
+				(dimension, chunk) -> ownership.generationOf(dimension, chunk).isPresent());
 		});
 	}
 

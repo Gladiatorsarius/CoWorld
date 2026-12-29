@@ -1,9 +1,11 @@
 package gladiatorsarius.coworld.server.entity;
 
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Topology;
+import gladiatorsarius.coworld.common.handover.HandoverRelay;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.EntityStateBytes;
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Owner;
@@ -23,6 +25,7 @@ import net.minecraft.world.level.ChunkPos;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -132,6 +135,15 @@ public final class ServerEntityHandover {
 		if (!flight.dimension().equals(installed.dimension()) || !flight.lead().equals(installed.lead())) return;
 		if (flight.generation() != installed.generation() || flight.tick() != installed.completedTick()) return;
 		flights.remove(installed.attemptId());
+		if (!installed.accepted()) {
+			// The destination could not install the group: the source keeps it and every member ticks again.
+			transfers.release(flight.group(), flight.generation(), flight.tick());
+			recovery.forget(flight.group());
+			if (flights.isEmpty()) EntityTickGate.release(holds);
+			CoWorldLog.debug("[entity] group refused by its destination lead={} dimension={} session={} attempt={}",
+				flight.lead(), flight.dimension(), reporter.sessionId(), installed.attemptId());
+			return;
+		}
 		var level = levels.apply(flight.dimension());
 		if (level != null) {
 			var slots = new ServerEntityGroupSlots(level, LIMITS);
@@ -213,7 +225,14 @@ public final class ServerEntityHandover {
 			// The real server moves a group out of its own chunks into a session. A group that already belongs to a
 			// session is moved by that session: it sends the group back, and receiveGroupState passes it on.
 			if (!(candidate.destination().owner() instanceof SubServer destination)) continue;
-			send(server, level, dimension, topology, candidate, destination, tick);
+			try {
+				send(server, level, dimension, topology, candidate, destination, tick);
+			} catch (RuntimeException unsendable) {
+				// One group the hold map refuses must not take the server's tick with it: the next boundary tries it
+				// again, and every other group on this boundary still moves.
+				CoWorldLog.debug("[entity] group not sent lead={} dimension={} reason={}", candidate.group().lead(),
+					dimension, unsendable.getMessage());
+			}
 		}
 	}
 
@@ -228,6 +247,16 @@ public final class ServerEntityHandover {
 				candidate.group().lead(), dimension);
 			return;
 		}
+		var payload = new GroupPackets.EntityGroupState(nextAttempt, dimension, candidate.group().lead(),
+			candidate.destination().generation(), tick, produced.members());
+		int bytes = HandoverRelay.frame(payload).length;
+		if (bytes > SubServerLink.MAX_FRAME_BYTES) {
+			// The group state crosses the sub-server link, so a group bigger than one frame could never arrive. It is
+			// refused here, where the source still holds it, instead of being dropped in the relay.
+			CoWorldLog.debug("[entity] group refused lead={} dimension={} reason=too-large bytes={} limit={}",
+				candidate.group().lead(), dimension, bytes, SubServerLink.MAX_FRAME_BYTES);
+			return;
+		}
 		var attempt = nextAttempt++;
 		transfers.begin(dimension, tick, candidate);
 		var flight = new Flight(new EntityGroupInstalls.GroupKey(dimension, candidate.group().lead()), dimension,
@@ -238,8 +267,7 @@ public final class ServerEntityHandover {
 			new ServerEntityGroupRecovery.Baseline(attempt, dimension, candidate.group().lead(),
 				candidate.destination().generation(), tick, produced.members(), destination));
 		EntityTickGate.install(holds);
-		ServerPlayNetworking.send(player, new GroupPackets.EntityGroupState(attempt, dimension,
-			candidate.group().lead(), candidate.destination().generation(), tick, produced.members()));
+		ServerPlayNetworking.send(player, payload);
 		CoWorldLog.debug("[entity] group sent lead={} dimension={} session={} generation={} tick={} members={}",
 			candidate.group().lead(), dimension, destination.sessionId(), candidate.destination().generation(), tick,
 			produced.members().size());
@@ -253,32 +281,86 @@ public final class ServerEntityHandover {
 	public void receiveGroupState(SubServer sender, GroupPackets.EntityGroupState state) {
 		var key = new EntityGroupInstalls.GroupKey(state.dimension(), state.lead());
 		var owner = owners.get(key);
+		if (owner == null) {
+			refuse(sender, state, "unknown-group");
+			return;
+		}
 		if (!sender.equals(owner)) {
-			// The group is not this session's any more. Whoever holds it is the authority, so the sender is told its
-			// copy may leave; an unknown owner is left alone rather than answered with a copy nobody has.
-			if (owner != null) {
-				confirm(sender, new GroupPackets.EntityGroupInstalled(state.attemptId(), state.dimension(),
-					state.lead(), state.generation(), state.completedTick()));
-			}
+			// The group is not this session's any more. Whoever holds it now is the authority, so the sender is told
+			// its copy may leave.
+			confirm(sender, accepted(state));
 			CoWorldLog.debug("[entity] group returned by a session that does not own it lead={} session={}",
 				state.lead(), sender.sessionId());
 			return;
 		}
+		var baseline = recovery.baseline(key);
+		if (baseline != null) {
+			var known = new HashSet<UUID>();
+			for (var member : baseline.members()) known.add(member.uuid());
+			for (var member : state.members()) {
+				if (!known.contains(member.uuid())) {
+					// A session may hand back the group the real server sent it, never a member it named itself:
+					// otherwise a session that owns one group could name any entity and have it replaced.
+					refuse(sender, state, "unknown-member");
+					return;
+				}
+			}
+		}
 		var chunk = leadChunk(state);
-		if (chunk == null) return;
+		if (chunk == null) {
+			refuse(sender, state, "no-position");
+			return;
+		}
 		var destination = ledger.ownership(state.dimension(), chunk).owner();
-		if (destination instanceof SubServer next && !next.equals(sender)) {
+		if (destination instanceof SubServer next) {
+			if (next.equals(sender)) {
+				// The committed ledger still gives this session the lead's chunk, so the group has nowhere to go yet.
+				// The sender keeps it and offers it again once the ledger catches up.
+				refuse(sender, state, "still-owned");
+				return;
+			}
 			var player = player(next);
-			if (player == null) return;
+			if (player == null) {
+				refuse(sender, state, "destination-offline");
+				return;
+			}
 			forwards.put(state.attemptId(), new Forward(sender, next, key));
 			ServerPlayNetworking.send(player, state);
 			CoWorldLog.debug("[entity] group forwarded lead={} from={} to={}", state.lead(), sender.sessionId(),
 				next.sessionId());
 			return;
 		}
-		if (!(destination instanceof RealServer)) return;
+		if (!(destination instanceof RealServer)) {
+			refuse(sender, state, "no-destination");
+			return;
+		}
 		returning.add(new Returning(new ServerEntityGroupRecovery.Baseline(state.attemptId(), state.dimension(),
 			state.lead(), state.generation(), state.completedTick(), state.members(), sender), sender));
+	}
+
+	/** The accepted answer to one transfer: the destination holds the group, so the sender may drop its copy. */
+	private static GroupPackets.EntityGroupInstalled accepted(GroupPackets.EntityGroupState state) {
+		return new GroupPackets.EntityGroupInstalled(state.attemptId(), state.dimension(), state.lead(),
+			state.generation(), state.completedTick(), true);
+	}
+
+	/** The refused answer to a return: the group was not taken, so the sender keeps it and offers it again later. */
+	private void refuse(SubServer sender, GroupPackets.EntityGroupState state, String reason) {
+		refuse(sender, state.attemptId(), state.dimension(), state.lead(), state.generation(), state.completedTick(),
+			reason);
+	}
+
+	/** The refused answer to a return the real server could not install. */
+	private void refuse(SubServer sender, ServerEntityGroupRecovery.Baseline baseline, String reason) {
+		refuse(sender, baseline.attemptId(), baseline.dimension(), baseline.lead(), baseline.generation(),
+			baseline.completedTick(), reason);
+	}
+
+	private void refuse(SubServer sender, long attempt, Identifier dimension, UUID lead, long generation, long tick,
+			String reason) {
+		confirm(sender, new GroupPackets.EntityGroupInstalled(attempt, dimension, lead, generation, tick, false));
+		CoWorldLog.debug("[entity] group return refused lead={} session={} reason={}", lead, sender.sessionId(),
+			reason);
 	}
 
 	/** One session's connection ended: every group it held comes back from the state the real server kept. */
@@ -306,8 +388,8 @@ public final class ServerEntityHandover {
 			var level = levels.apply(back.baseline().dimension());
 			if (level == null) continue;
 			if (!recovery.install(level, back.baseline())) {
-				CoWorldLog.debug("[entity] group return refused lead={} dimension={}", back.baseline().lead(),
-					back.baseline().dimension());
+				// The group cannot come back here either: the sender keeps it rather than waiting on no answer.
+				refuse(back.sender(), back.baseline(), "install-failed");
 				continue;
 			}
 			var key = new EntityGroupInstalls.GroupKey(back.baseline().dimension(), back.baseline().lead());
@@ -315,7 +397,7 @@ public final class ServerEntityHandover {
 			recovery.forget(key);
 			confirm(back.sender(), new GroupPackets.EntityGroupInstalled(back.baseline().attemptId(),
 				back.baseline().dimension(), back.baseline().lead(), back.baseline().generation(),
-				back.baseline().completedTick()));
+				back.baseline().completedTick(), true));
 			CoWorldLog.debug("[entity] group back on the real server lead={} dimension={}",
 				back.baseline().lead(), back.baseline().dimension());
 		}

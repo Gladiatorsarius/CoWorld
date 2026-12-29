@@ -43,7 +43,12 @@ public final class EntityGroupInstalls {
 	}
 
 	private final Map<GroupKey, Pending> pending = new HashMap<>();
-	private final Map<UUID, GroupKey> byMember = new HashMap<>();
+	/**
+	 * The group holding each member, replaced whole on every write and read without a lock: the entity tick asks this
+	 * for every entity on the server, and a transfer that is in flight must not put a monitor in that path. Writes are
+	 * server-thread only and stay under this object's own lock.
+	 */
+	private volatile Map<UUID, GroupKey> byMember = Map.of();
 
 	/**
 	 * Record that this group is being installed at this attempt, and hold every member of it until it is released.
@@ -66,13 +71,18 @@ public final class EntityGroupInstalls {
 		}
 		var next = new Pending(group, generation, tick, members);
 		var replaced = Optional.ofNullable(pending.put(group, next));
-		replaced.ifPresent(old -> old.members().forEach(byMember::remove));
-		for (UUID member : next.members()) byMember.put(member, group);
+		var held = new HashMap<>(byMember);
+		replaced.ifPresent(old -> old.members().forEach(held::remove));
+		for (UUID member : next.members()) held.put(member, group);
+		byMember = Map.copyOf(held);
 		return replaced;
 	}
 
-	/** Whether this entity may tick: false while a group holding it waits for its install. */
-	public synchronized boolean mayTick(UUID member) {
+	/**
+	 * Whether this entity may tick: false while a group holding it waits for its install. This is the one read the
+	 * entity tick makes, so it takes no lock: the member map is an immutable snapshot replaced on write.
+	 */
+	public boolean mayTick(UUID member) {
 		Objects.requireNonNull(member, "member");
 		return !byMember.containsKey(member);
 	}
@@ -93,7 +103,9 @@ public final class EntityGroupInstalls {
 		var current = pending.get(group);
 		if (current == null || !current.matches(generation, tick)) return false;
 		pending.remove(group);
-		for (UUID member : current.members()) byMember.remove(member);
+		var held = new HashMap<>(byMember);
+		for (UUID member : current.members()) held.remove(member);
+		byMember = Map.copyOf(held);
 		return true;
 	}
 
@@ -111,6 +123,6 @@ public final class EntityGroupInstalls {
 	/** Forget every transfer, for a shutdown that ends the server rather than a transfer that ended. */
 	public synchronized void clear() {
 		pending.clear();
-		byMember.clear();
+		byMember = Map.of();
 	}
 }

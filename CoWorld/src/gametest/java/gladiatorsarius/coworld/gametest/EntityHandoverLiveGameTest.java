@@ -10,11 +10,18 @@ import gladiatorsarius.coworld.server.entity.ServerEntityGroupRecovery;
 import gladiatorsarius.coworld.server.entity.ServerEntityStates;
 import gladiatorsarius.coworld.server.entity.ServerEntityTopology;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
+import gladiatorsarius.coworld.server.subserver.SubServerChunkVersions;
 import gladiatorsarius.coworld.server.subserver.SubServerGroupInstall;
+import gladiatorsarius.coworld.server.subserver.SubServerOffers;
+import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
+import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
+import gladiatorsarius.coworld.server.subserver.SubServerTail;
+import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EntitySpawnReason;
 
@@ -177,7 +184,7 @@ public final class EntityHandoverLiveGameTest {
 					return;
 				}
 				// No chunk of this child holds the lead, so the group belongs somewhere else now.
-				child.returning((key, chunk) -> false);
+				child.returning((key, chunk) -> false, 100L);
 				GroupPackets.EntityGroupState back = null;
 				for (var payload : sent) {
 					if (payload instanceof GroupPackets.EntityGroupState state) back = state;
@@ -186,7 +193,7 @@ public final class EntityHandoverLiveGameTest {
 					result.set("the group was not sent back");
 					return;
 				}
-				child.confirmed(new GroupPackets.EntityGroupInstalled(back.attemptId(), dimension, lead, 2L, 100L));
+				child.confirmed(new GroupPackets.EntityGroupInstalled(back.attemptId(), dimension, lead, 2L, 100L, true));
 				result.set(child.held() == 0 && level.getEntity(lead) == null ? "ok"
 					: "the answer did not drop the instances: held=" + child.held());
 			} catch (RuntimeException failed) {
@@ -196,6 +203,78 @@ public final class EntityHandoverLiveGameTest {
 
 		helper.succeedWhen(() -> helper.assertTrue("ok".equals(result.get()),
 			"a group whose lead left must go back once and drop its instances on the answer: " + result.get()));
+	}
+
+	/**
+	 * The child's own tail installs a group with no snapshot waiting, which is what a settled child looks like: the
+	 * group work is not behind the snapshot guard, so a group that arrives on an idle child is still installed before
+	 * its members would tick.
+	 */
+	@GameTest(maxTicks = 200)
+	public void aGroupInstallsWithNoSnapshotPending(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(2, 2, 2));
+		var result = new AtomicReference<String>();
+		var sent = Collections.synchronizedList(new ArrayList<CustomPacketPayload>());
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var dimension = level.dimension().identifier();
+				var boat = EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.STRUCTURE);
+				if (boat == null) {
+					result.set("could not create the member");
+					return;
+				}
+				boat.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(boat)) {
+					result.set("the level refused the member");
+					return;
+				}
+				var lead = boat.getUUID();
+				var group = ServerEntityTopology.of(level, List.of(boat)).groups().get(lead);
+				var produced = EntityGroupStateProducer.produce(group, List.of(), List.of(),
+					new ServerEntityStates(level)).orElseThrow(() -> new IllegalStateException("refused"));
+				var groups = new SubServerGroupInstall(key -> key.equals(dimension) ? level : null, sent::add, LIMITS, 8);
+				var snapshots = new SubServerSnapshotInstall.Intake(
+					new SubServerOwnership(new SubServerOwnership.Tickets() {
+						@Override
+						public void retain(TransferUnit unit) {
+						}
+
+						@Override
+						public void release(TransferUnit unit) {
+						}
+					}), new SubServerOffers(), new SubServerChunkVersions(), 8);
+				var tail = new SubServerTail(snapshots, groups, (snapshot, session) -> null, state -> null,
+					attempt -> {
+					});
+				if (snapshots.waiting() != 0) {
+					result.set("the fixture has a snapshot pending");
+					return;
+				}
+				groups.accept(new GroupPackets.EntityGroupState(1L, dimension, lead, 2L, 100L, produced.members()));
+				// 101 is not a return boundary, so this case is only about the install.
+				tail.tail(101L, (key, chunk) -> false);
+				if (groups.held() != 1) {
+					result.set("the group was not installed with no snapshot pending: held=" + groups.held());
+					return;
+				}
+				if (level.getEntity(lead) == null) {
+					result.set("the member is not in the level");
+					return;
+				}
+				var answers = 0;
+				for (var payload : sent) {
+					if (payload instanceof GroupPackets.EntityGroupInstalled installed && installed.accepted()) answers++;
+				}
+				result.set(answers == 1 ? "ok" : "the install was answered " + answers + " times");
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("ok".equals(result.get()),
+			"a group must install on a settled child, with no snapshot pending: " + result.get()));
 	}
 
 	@GameTest(maxTicks = 400)

@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -143,7 +144,7 @@ class GroupPacketsTest {
 
 	@Test
 	void anInstallConfirmationSurvivesTheWire() {
-		var sent = new GroupPackets.EntityGroupInstalled(7L, OVERWORLD, LEAD, 4L, 100L);
+		var sent = new GroupPackets.EntityGroupInstalled(7L, OVERWORLD, LEAD, 4L, 100L, true);
 		var buf = buffer();
 
 		GroupPackets.EntityGroupInstalled.CODEC.encode(buf, sent);
@@ -154,16 +155,30 @@ class GroupPacketsTest {
 		assertEquals(LEAD, received.lead());
 		assertEquals(4L, received.generation());
 		assertEquals(100L, received.completedTick());
+		assertTrue(received.accepted(), "an install confirmation says the destination holds the group");
 		assertEquals(GroupPackets.EntityGroupInstalled.TYPE, received.type());
 	}
 
 	@Test
+	void aRefusedAnswerSurvivesTheWire() {
+		var buf = buffer();
+
+		GroupPackets.EntityGroupInstalled.CODEC.encode(buf,
+			new GroupPackets.EntityGroupInstalled(9L, OVERWORLD, LEAD, 3L, 77L, false));
+		var received = GroupPackets.EntityGroupInstalled.CODEC.decode(buf);
+
+		assertFalse(received.accepted(), "a refusal says the group was not taken");
+		assertEquals(9L, received.attemptId());
+		assertEquals(77L, received.completedTick());
+	}
+
+	@Test
 	void anInstallConfirmationNeedsAPositiveAttemptAndNonNegativeBounds() {
-		Check.accepts(() -> new GroupPackets.EntityGroupInstalled(1L, OVERWORLD, LEAD, 0L, 0L));
-		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(0L, OVERWORLD, LEAD, 0L, 0L));
-		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(-1L, OVERWORLD, LEAD, 0L, 0L));
-		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(1L, OVERWORLD, LEAD, -1L, 0L));
-		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(1L, OVERWORLD, LEAD, 0L, -1L));
+		Check.accepts(() -> new GroupPackets.EntityGroupInstalled(1L, OVERWORLD, LEAD, 0L, 0L, true));
+		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(0L, OVERWORLD, LEAD, 0L, 0L, true));
+		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(-1L, OVERWORLD, LEAD, 0L, 0L, true));
+		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(1L, OVERWORLD, LEAD, -1L, 0L, true));
+		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(1L, OVERWORLD, LEAD, 0L, -1L, true));
 	}
 
 	private static List<GroupPackets.Member> members(int count) {
