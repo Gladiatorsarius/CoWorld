@@ -146,6 +146,13 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		private Future<?> manifestTask;
 		private volatile boolean producerDone;
 		private Future<?> readTask;
+		/**
+		 * Whether this admission ended with the session's execution files in place: a transfer this server sent, or a
+		 * cache the client declared and this server verified. An ended admission keeps its binding, because a claim
+		 * asks this session whether it is caught up long after the last part went out. Closing it here instead would
+		 * answer every claim with "not ready", and no unit would ever be offered to the session it admitted.
+		 */
+		private volatile boolean admissionEnded;
 
 		private final long limit;
 
@@ -177,10 +184,10 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/**
-	 * Whether this session has everything a claim needs: the admission is past sending, the manifest producer
-	 * is done, no read is in flight and nothing is left in the outbound queue. The unit is accepted because a
-	 * caught-up session is caught up for every unit it holds; a per-unit answer would need a delta floor per
-	 * unit, which this lane does not keep.
+	 * Whether this session has everything a claim needs: the admission ended - from a transfer this server sent, or
+	 * from a cache it verified - the manifest producer is done, no read is in flight and nothing is left in the
+	 * outbound queue. The unit is accepted because a caught-up session is caught up for every unit it holds; a
+	 * per-unit answer would need a delta floor per unit, which this lane does not keep.
 	 */
 	@Override
 	public boolean caughtUp(UUID sessionId, TransferUnit unit) {
@@ -189,7 +196,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			return false;
 		}
 		var admission = session.admission;
-		return admission != null && admission.phase() == SyncAdmission.Phase.ADMITTED
+		return (session.admissionEnded || (admission != null && admission.phase() == SyncAdmission.Phase.ADMITTED))
 			&& session.producerDone && !session.reading.get() && session.outbound.isEmpty();
 	}
 
@@ -323,9 +330,10 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/**
-	 * Accepts a declared revision this server would otherwise send, and ends the session without a
-	 * manifest. The client wrote that record only after verifying its files, re-checks each declared
-	 * file at the join, and the launch path hashes the revision again before any byte runs.
+	 * Accepts a declared revision this server would otherwise send, and ends the admission without a manifest. The
+	 * session stays bound: it is the player's session, and a claim asks it whether it is caught up. The client wrote
+	 * that record only after verifying its files, re-checks each declared file at the join, and the launch path hashes
+	 * the revision again before any byte runs.
 	 */
 	private boolean reused(Session session, ServerPlayer player, SyncIdentity identity, String release,
 						   String minecraft, SyncManifest manifest) {
@@ -337,9 +345,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				player.getGameProfile().name(), decision.reason());
 			return false;
 		}
-		session.closed = true;
-		sessions.remove(player, session);
-		unbindSession(session);
+		admit(session);
 		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
 		return true;
 	}
@@ -363,6 +369,11 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 
 	public void tick() {
 		sessions.forEach((player, session) -> {
+			// An ended admission has nothing left to send, age or retry. Its readiness is the claim's question, so the
+			// idle check below must not abort a session that is kept only for that answer.
+			if (session.admissionEnded) {
+				return;
+			}
 			if (session.manifest == null && !session.closed
 				&& System.nanoTime() - session.lastProgress >= MANIFEST_DEADLINE_NANOS) {
 				CoWorldLog.warn("[sync] manifest deadline passed player={} session={}",
@@ -469,7 +480,12 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	 * waiting for could drain, which is what grew the heap until the server died.
 	 */
 	public boolean admissionPending(ServerPlayer player) {
-		return sessions.containsKey(player);
+		return admissionPending(sessions.get(player));
+	}
+
+	/** Whether this session's execution files are still being admitted, which is what a capture waits for. */
+	boolean admissionPending(Session session) {
+		return session != null && !session.admissionEnded;
 	}
 
 	public boolean sendSnapshot(ServerPlayer player, SnapshotPackets.Snapshot snapshot) {
@@ -554,8 +570,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			session.lastProgress = System.nanoTime();
 			return;
 		}
-		close(session);
-		sessions.remove(player, session);
+		admit(session);
 		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
 	}
 
@@ -599,13 +614,14 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			return;
 		}
 		if (result.accepted()) {
+			admit(session);
 			CoWorldLog.info("[sync] execution files admitted player={}", player.getGameProfile().name());
 		} else {
 			CoWorldLog.warn("[sync] admission declined player={} reason={}",
 				player.getGameProfile().name(), result.reasonName());
 			close(session);
+			sessions.remove(player, session);
 		}
-		sessions.remove(player);
 	}
 
 	public void disconnect(ServerPlayer player) {
@@ -621,6 +637,18 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		snapshotSessions.clear();
 		manifestExecutor.shutdownNow();
 		readExecutor.shutdownNow();
+	}
+
+	/**
+	 * Ends one admission with the session's execution files in place. Both ways an admission can end - a transfer
+	 * this server sent, and a cache the client declared and this server verified - land here, so they cannot answer a
+	 * claim's readiness question differently. The session keeps its binding and its place in the player's map: a claim
+	 * reads readiness from it for as long as the session lives, and a relay is still charged to its budget.
+	 */
+	void admit(Session session) {
+		session.admissionEnded = true;
+		session.producerDone = true;
+		session.lastProgress = System.nanoTime();
 	}
 
 	void close(Session session) {
