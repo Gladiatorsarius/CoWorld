@@ -73,7 +73,8 @@ public final class HandshakeServerGameTest {
 			defaults.resendHistoryTicks(), defaults.resendHistoryBytes(), defaults.disconnectTimeoutTicks(),
 			defaults.minSubserverTps(), defaults.subserverTpsWindowTicks(), defaults.playerHandoverPredictionTicks(),
 			defaults.handoverVerificationTicks(), defaults.redstoneClaimRadiusChunks(), defaults.forwardPlayerInput(),
-			defaults.subserverPropertyCarry());
+			defaults.subserverPropertyCarry(), defaults.playerFreezeEnabled(),
+			defaults.playerPositionCorrectionThreshold());
 	}
 
 	private static CoWorldConfig config() {
