@@ -7,8 +7,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -25,10 +25,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * support package never. A class that stops being registered never runs, and the {@code gametest} gate stays green
  * without it. That silence is what this test is for, now that no one edits the list by hand.
  *
- * <p>It does not repeat the build's rules. The set of classes that declare a test is read with a predicate of its own,
- * a source that mentions {@code @GameTest} at all, and the one support class that is allowed to be left out is named
- * here, so a class the build drops fails this test instead of agreeing with it. The id text is pinned by the example
- * the docs give, and how many ids there are is checked against the server on every run that uses a selector.
+ * <p>It repeats two of the build's rules and no more, because this test cannot import {@code buildSrc}: the support
+ * package is a helper package, and the client marker is {@code implements FabricClientGameTest}. Restating them is
+ * what lets the test disagree with the build instead of agreeing with it by construction. Everything else comes from
+ * a predicate of its own, a source that mentions {@code @GameTest} at all, and the one support class that is allowed
+ * to be left out is named here, so a class the build drops fails this test. The id text is pinned by the example the
+ * docs give, and how many ids there are is checked against the server on every run that uses a selector.
  */
 class GameTestRegistrationTest {
 	private static final Path SOURCES = Path.of("src", "gametest", "java");
