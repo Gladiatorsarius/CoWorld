@@ -103,24 +103,8 @@ public final class SubServerAgent {
 	/** The boundary every chunk this child installed continues from. */
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	/** The stops waiting for the tail that reports them: captured at one tail, answered at the next. */
-	private final Map<Long, Stopping> stopping = new ConcurrentHashMap<>();
+	private final SubServerStops stops = new SubServerStops();
 
-	/** One stop in flight: the unit, and the boundary each member had when the stop arrived. */
-	private static final class Stopping {
-		private final TransferUnit unit;
-		private final Map<ChunkPos, Long> stoppedAt = new HashMap<>();
-		private final Map<ChunkPos, SubServerChunkVersions.Boundary> frontier = new HashMap<>();
-		/** The bookkeeping each member's lane held when it was frozen at the stop, encoded once, never re-read. */
-		private final Map<ChunkPos, byte[]> windows = new HashMap<>();
-		private final List<ChunkPos> unbound = new java.util.ArrayList<>();
-		/** Why this stop cannot be answered, set at the capture and reported loudly at the next tail. */
-		private String refusal;
-		private boolean captured;
-
-		private Stopping(TransferUnit unit) {
-			this.unit = unit;
-		}
-	}
 	/** The random partitions those baselines carry, one per installed chunk. */
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
@@ -375,7 +359,7 @@ public final class SubServerAgent {
 				}
 				// The reply is built and sent at a tick tail, never here: this is the link reader's thread, and the
 				// boundaries belong to the server thread.
-				if (stopping.putIfAbsent(stop.attemptId(), new Stopping(stop.unit())) != null) {
+				if (!stops.stop(stop.attemptId(), stop.unit())) {
 					// A retransmitted stop names the same attempt and the same unit: the capture already in hand is
 					// the one to answer, because a second capture would select a second stop tick.
 					CoWorldLog.debug("[subserver] stop repeated attempt={}", stop.attemptId());
@@ -393,7 +377,7 @@ public final class SubServerAgent {
 				offers.retire(abort.attemptId());
 				// An aborted attempt has no reply to give: its lanes went with the capture, and a marker after the
 				// abort would report a handover the source already took back.
-				stopping.remove(abort.attemptId());
+				stops.abort(abort.attemptId());
 				CoWorldLog.debug("[subserver] abort attempt={}", abort.attemptId());
 			}
 			default -> CoWorldLog.debug("[subserver] handover step ignored kind={}", payload.type().id());
@@ -622,79 +606,47 @@ public final class SubServerAgent {
 	}
 
 	/**
-	 * Report the stops that arrived since the last tail. A stop is captured at the first tail after it arrives - the
-	 * completed tick each member had at that moment, and the bookkeeping its lane held, encoded once - and its lanes
-	 * are frozen there, because a unit that is stopping must not apply another action: a window that kept moving would
-	 * report actions as pending that this child goes on to apply, and a restored history would apply them twice. The
-	 * reply goes out at the next tail, which completes the tick the frontier names: the ledger refuses a state whose
-	 * frontier is not exactly one past the stop tick.
+	 * Report the stops that arrived since the last tail. A stop is captured at the first tail after it arrives and its
+	 * lanes are frozen there; the reply goes out at the next tail, which completes the tick the frontier names, because
+	 * the ledger refuses a state whose frontier is not exactly one past the stop tick.
 	 */
 	private void reportStops() {
-		if (stopping.isEmpty()) return;
-		for (var entry : stopping.entrySet()) {
-			var pending = entry.getValue();
-			if (!pending.captured) {
-				captureStop(entry.getKey(), pending);
-				continue;
-			}
-			stopping.remove(entry.getKey());
-			reportStop(entry.getKey(), pending);
+		if (stops.isEmpty()) return;
+		for (long attemptId : stops.capture(versions, inputs)) {
+			CoWorldLog.debug("[subserver] stop captured attempt={}", attemptId);
 		}
-	}
-
-	/** Freezes one stopping unit: its members' completed ticks, their lanes' bookkeeping, and then the lanes go. */
-	private void captureStop(long attemptId, Stopping pending) {
-		pending.captured = true;
-		for (var chunk : pending.unit.chunks()) {
-			versions.boundary(chunk).ifPresentOrElse(member -> {
-				pending.stoppedAt.put(chunk, member.completedTick());
-				pending.frontier.put(chunk, member);
-			}, () -> pending.unbound.add(chunk));
-			var key = new ChunkHashComparer.ChunkKey(pending.unit.dimension(), chunk);
-			var window = inputs.snapshot(key);
-			if (window.isPresent()) {
-				try {
-					pending.windows.put(chunk, InputSnapshotCodecs.BLOCK_UPDATES.encode(window.get()));
-				} catch (java.io.IOException | RuntimeException notEncodable) {
-					pending.refusal = "bookkeeping for " + chunk + " does not encode: " + notEncodable.getMessage();
-				}
-			}
-			inputs.forget(key);
+		Map.Entry<Long, SubServerStops.Pending> next;
+		while ((next = stops.nextToReport()) != null) {
+			reportStop(next.getKey(), next.getValue());
 		}
-		if (!pending.unbound.isEmpty()) {
-			pending.refusal = "no completed boundary for " + pending.unbound;
-		}
-		CoWorldLog.debug("[subserver] stop captured attempt={} unit={} members={} windows={}",
-			attemptId, pending.unit, pending.stoppedAt.size(), pending.windows.size());
 	}
 
 	/** Builds and sends the reply for one frozen unit, or says loudly why this child cannot. */
-	private void reportStop(long attemptId, Stopping pending) {
-		if (pending.refusal != null) {
-			CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId, pending.unit,
-				pending.refusal);
+	private void reportStop(long attemptId, SubServerStops.Pending pending) {
+		if (pending.refusal() != null) {
+			CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId,
+				pending.unit(), pending.refusal());
 			return;
 		}
 		var frontier = new HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
-		for (var chunk : pending.unit.chunks()) {
-			var atStop = pending.stoppedAt.get(chunk);
+		for (var chunk : pending.unit().chunks()) {
+			var atStop = pending.stoppedAt().get(chunk);
 			if (atStop == null) continue;
 			// The tick this tail completed for the member, at the version it held when the stop froze it. The version
 			// comes from that capture and not from versions: the link reader's commit drops chunks from versions, and
 			// this is the tick thread.
-			frontier.put(chunk, new SubServerChunkVersions.Boundary(atStop + 1,
-				pending.frontier.get(chunk).version()));
+			frontier.put(chunk, new SubServerChunkVersions.Boundary(atStop + 1, pending.frontier().get(chunk).version()));
 		}
 		try {
-			var reply = SubServerStopReply.stateFor(pending.unit, pending.stoppedAt, frontier, pending.windows,
+			var reply = SubServerStopReply.stateFor(pending.unit(), pending.stoppedAt(), frontier, pending.windows(),
 				UUID.randomUUID());
 			switch (reply) {
 				case SubServerStopReply.Reply.Sent sent -> {
 					send(HandoverRelay.frame(new HandoverPackets.FinalMarker(attemptId, sent.state())));
-					CoWorldLog.debug("[subserver] stop reported attempt={} unit={}", attemptId, pending.unit);
+					CoWorldLog.debug("[subserver] stop reported attempt={} unit={}", attemptId, pending.unit());
 				}
 				case SubServerStopReply.Reply.Refused refused -> CoWorldLog.warn(
-					"[subserver] stop reply refused attempt={} unit={} reason={}", attemptId, pending.unit,
+					"[subserver] stop reply refused attempt={} unit={} reason={}", attemptId, pending.unit(),
 					refused.reason());
 			}
 		} catch (RuntimeException refused) {

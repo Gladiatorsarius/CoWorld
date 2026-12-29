@@ -40,7 +40,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `handing back after a failure` | Hand-back started after a sub-server failure, so the log keeps the failure and the shutdown apart. |
 | `CoWorldServer` | `[subserver]` | `link accepted` | The child accepted the link from the client that launched it. |
 | `CoWorldServer` | `[subserver]` | `rejected player={}` | A player login was refused; a sub-server accepts none. |
-| `CoWorldServer` | `[subserver]` | `stop captured attempt={} unit={} members={} windows={}` | A stop was frozen at this tail: how many members reported a completed tick and how many carried bookkeeping. The unit's lanes are dropped here, so the reply cannot report an action this child goes on to apply. |
+| `CoWorldServer` | `[subserver]` | `stop captured attempt={}` | A stop was frozen at this tail: its members' completed ticks and the bookkeeping their lanes held are taken once, and the lanes are dropped here, so the reply cannot report an action this child goes on to apply. |
 | `CoWorldServer` | `[subserver]` | `stop repeated attempt={}` | A retransmitted stop named an attempt already captured, so the capture in hand is the one that will be answered and no second stop tick is selected. |
 | `CoWorldServer` | `[subserver]` | `stop reply refused attempt={} unit={} reason={}` | No final state was sent for a frozen stop, and why: a member with no completed boundary, a frontier that is not one tick past the stop, or bookkeeping that does not fit the frame. Nothing retries the reply, so this is a warning rather than a debug line. |
 | `CoWorldServer` | `[subserver]` | `stop reported attempt={} unit={}` | The final marker for one stopped unit went to the real server. |
