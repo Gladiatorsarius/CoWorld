@@ -67,11 +67,21 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
         };
     }
 
+    /**
+     * The chunks of one dimension whose boundary capture is still queued, packed as {@link ChunkPos#pack}. The round
+     * skips a component that touches one, because the capture that lands may still join it.
+     */
+    @FunctionalInterface
+    public interface PendingJoins {
+        Set<Long> of(Identifier dimension);
+    }
+
     private final List<Standing> standing;
     private final OwnershipSessions sessions;
     private final SessionReadiness readiness;
     private final ClaimRadius radius;
     private final ChildLiveness liveness;
+    private final PendingJoins pendingJoins;
 
     /**
      * Whether a session's client has attested a running child. The real server cannot see the child, which links to the
@@ -92,11 +102,22 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
 
     public LiveClaimFacts(List<Standing> standing, OwnershipSessions sessions, SessionReadiness readiness,
                           ClaimRadius radius, ChildLiveness liveness) {
+        this(standing, sessions, readiness, radius, liveness, dimension -> Set.of());
+    }
+
+    public LiveClaimFacts(List<Standing> standing, OwnershipSessions sessions, SessionReadiness readiness,
+                          ClaimRadius radius, ChildLiveness liveness, PendingJoins pendingJoins) {
         this.standing = List.copyOf(standing);
         this.sessions = Objects.requireNonNull(sessions);
         this.readiness = Objects.requireNonNull(readiness);
         this.radius = Objects.requireNonNull(radius, "radius");
         this.liveness = Objects.requireNonNull(liveness, "liveness");
+        this.pendingJoins = Objects.requireNonNull(pendingJoins);
+    }
+
+    @Override
+    public Set<Long> pendingJoins(Identifier dimension) {
+        return pendingJoins.of(dimension);
     }
 
     @Override

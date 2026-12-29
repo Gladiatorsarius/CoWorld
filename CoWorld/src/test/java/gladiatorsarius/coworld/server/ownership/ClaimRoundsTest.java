@@ -71,6 +71,18 @@ class ClaimRoundsTest {
     }
 
     @Test
+    void skipsAComponentAQueuedCaptureMayStillJoin() {
+        resolveBothSides();
+        var facts = new FakeFacts(Set.of(SESSION), Map.of(), Set.of(),
+            Set.of(ChunkPos.pack(B.x(), B.z())));
+
+        assertTrue(rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts).isEmpty(),
+            "a component a queued capture may still join is not ranked");
+        assertEquals(1, rounds.measure().pending(), "the round says how many components it skipped for a pending join");
+        assertEquals(0, rounds.measure().units(), "a skipped component is not sampled as a unit");
+    }
+
+    @Test
     void ranksNothingUntilBothSidesOfTheBoundaryAreAccepted() {
         topology.observe(DIMENSION, -64, 384, A);
         // B is tracked, so the seam between them is unproven rather than the edge of the tracked region.
@@ -274,6 +286,7 @@ class ClaimRoundsTest {
         private final Set<UUID> caughtUp;
         private final Map<ChunkPos, Boolean> occupied;
         private final Set<UUID> admitted;
+        private final Set<Long> pending;
         private boolean asked;
 
         FakeFacts(Set<UUID> caughtUp, Map<ChunkPos, Boolean> occupied) {
@@ -281,9 +294,19 @@ class ClaimRoundsTest {
         }
 
         FakeFacts(Set<UUID> caughtUp, Map<ChunkPos, Boolean> occupied, Set<UUID> admitted) {
+            this(caughtUp, occupied, admitted, Set.of());
+        }
+
+        FakeFacts(Set<UUID> caughtUp, Map<ChunkPos, Boolean> occupied, Set<UUID> admitted, Set<Long> pending) {
             this.caughtUp = caughtUp;
             this.occupied = occupied;
             this.admitted = admitted;
+            this.pending = pending;
+        }
+
+        @Override
+        public Set<Long> pendingJoins(Identifier dimension) {
+            return dimension.equals(WORLD) ? pending : Set.of();
         }
 
         @Override

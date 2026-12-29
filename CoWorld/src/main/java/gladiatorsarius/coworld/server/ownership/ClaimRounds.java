@@ -70,6 +70,15 @@ public final class ClaimRounds {
 
         /** The authoritative position of a session's player, or null when it is unavailable. */
         Position ownerPosition(UUID sessionId);
+
+        /**
+         * The chunks of this dimension whose boundary capture is still queued, packed as {@link ChunkPos#pack}. A
+         * boundary still queued has no edge yet, so a component that touches one may still be joined by the capture
+         * that lands: the round skips that component rather than ranking a unit a later join can grow.
+         */
+        default Set<Long> pendingJoins(Identifier dimension) {
+            return Set.of();
+        }
     }
 
     /**
@@ -100,7 +109,8 @@ public final class ClaimRounds {
      * admitted session before its catch-up finishes is "ready or admitted", not "ready" alone.
      */
     public record Measure(int components, int units, int noGraph, int unresolved, int emptyComponent, int noRevision,
-                          int readyCandidates, int largest, boolean refused, int offers, int unresolvedOwned) {
+                          int readyCandidates, int largest, boolean refused, int offers, int unresolvedOwned,
+                          int pending) {
     }
 
     private final OwnershipLedger ledger;
@@ -126,6 +136,8 @@ public final class ClaimRounds {
     private int measureOffers;
     /** The chunk count of the largest unit the round sampled, against the arbiter's set cap. */
     private int measureLargest;
+    /** Components this round skipped because a capture still queued may join them. */
+    private int measurePending;
     private final Set<UUID> measureReady = new HashSet<>();
 
     /** One dimension's seeds, with the tracked boundary list they were built from. */
@@ -234,7 +246,8 @@ public final class ClaimRounds {
      */
     public Measure measure() {
         return new Measure(measureComponents, measureUnits, measureNoGraph, measureUnresolved, measureEmptyComponent,
-            measureNoRevision, measureReady.size(), measureLargest, measureRefused, measureOffers, measureUnresolvedOwned);
+            measureNoRevision, measureReady.size(), measureLargest, measureRefused, measureOffers,
+            measureUnresolvedOwned, measurePending);
     }
 
     private void resetMeasure() {
@@ -248,6 +261,7 @@ public final class ClaimRounds {
         measureRefused = false;
         measureOffers = 0;
         measureLargest = 0;
+        measurePending = 0;
         measureReady.clear();
     }
 
@@ -262,6 +276,7 @@ public final class ClaimRounds {
         private final List<Claimant> candidates;
         private final Map<UUID, Position> positions;
         private final Map<Identifier, String> dimensionKeys = new HashMap<>();
+        private final Map<Identifier, Set<Long>> pending = new HashMap<>();
 
         private RoundFacts(Facts facts) {
             this.facts = facts;
@@ -278,6 +293,10 @@ public final class ClaimRounds {
 
         private String dimensionKey(Identifier dimension) {
             return dimensionKeys.computeIfAbsent(dimension, Identifier::toString);
+        }
+
+        private Set<Long> pendingJoins(Identifier dimension) {
+            return pending.computeIfAbsent(dimension, facts::pendingJoins);
         }
     }
 
@@ -383,6 +402,20 @@ public final class ClaimRounds {
             }
             reportUnresolvedComponent(key, dimension, component);
             return null;
+        }
+        // A capture still queued has no edge yet, so this component may still be joined by it. Ranking the unit now
+        // would hand out a set the topology is about to grow, so the round skips it instead and says how many it
+        // skipped. This is what keeps the round runnable while the capture queue is busy: refusing the whole round on
+        // a non-empty queue refused every round of a six-minute session once the queue had filled (run 52639202676,
+        // no round after tick 1845).
+        var pending = round.pendingJoins(dimension);
+        if (!pending.isEmpty()) {
+            for (var chunk : component.chunks()) {
+                if (pending.contains(ChunkPos.pack(chunk.x(), chunk.z()))) {
+                    measurePending++;
+                    return null;
+                }
+            }
         }
         var chunks = new HashSet<ChunkPos>(component.chunks().size() * 2);
         for (var chunk : component.chunks()) {

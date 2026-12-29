@@ -855,11 +855,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
-	 * Whether this tick ranks a round. On the cadence and with no band still queued: a queued boundary is a join
-	 * the round has not seen, and the sample could not be attested complete.
+	 * Whether this tick ranks a round: the cadence only. A band still queued is a join the round has not seen, but it
+	 * is answered per component ({@link ClaimRounds.Facts#pendingJoins}) instead of by refusing the whole round: the
+	 * capture queue is paced at four captures a tick and stays busy while a player stands in a loaded world, so a
+	 * round that waited for it to empty never ran again after the first seconds of a session.
 	 */
-	static boolean claimRoundDue(long tick, int queued) {
-		return queued == 0 && tick % CLAIM_ROUND_INTERVAL_TICKS == 0;
+	static boolean claimRoundDue(long tick) {
+		return tick % CLAIM_ROUND_INTERVAL_TICKS == 0;
 	}
 
 	/**
@@ -994,7 +996,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		// The movement trigger of handover.md: a crossing is ranked on the tick it happens, not on the next cadence
 		// tick, and the direction of travel is ranked before the chunks behind the player. Sampling is one small
 		// record per standing player; everything below stays behind the gate.
-		boolean due = claimRoundDue(tick, driver.queued());
+		boolean due = claimRoundDue(tick);
 		var moved = movementClaims.entered(movementStanding(server));
 		if (!due && moved.isEmpty()) {
 			return;
@@ -1030,11 +1032,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			});
 		}
 		var facts = new LiveClaimFacts(standing, sessions, sync == null ? SessionReadiness.NONE : sync,
-			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks), CoWorldServer::childRunning);
+			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks), CoWorldServer::childRunning,
+			dimension -> {
+				var pending = new java.util.HashSet<Long>();
+				driver.pendingChunks(dimension.toString(), pending);
+				return pending;
+			});
 		lastClaimFacts = facts;
 		var eligibility = claimEligibility;
 		var coordinator = handovers;
-		boolean complete = driver.queued() == 0;
+		// The join-free half of the completeness attestation is enforced per component now: a component a queued capture
+		// may still join is skipped by the round itself. What the caller attests here is the other half - that these
+		// seeds and these candidates are the entire authoritative sample for the tick.
+		boolean complete = true;
 		var topology = driver.topology();
 		int seeds = 0;
 		int offers = 0;
@@ -1082,13 +1092,21 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var measured = rounds.measure();
 			var candidates = facts.candidates();
 			var phase = sync == null || candidates.isEmpty() ? "none" : sync.phaseOf(candidates.getFirst().sessionId());
+			// How many of the standing players are modded at all, beside how many passed the child-attestation gate. An
+			// empty candidate list and a candidate whose reach is zero both printed radius=0, so a round that offered
+			// nothing could not say which of the two it was.
+			int modded = 0;
+			for (var player : standing) {
+				if (player.modded()) modded++;
+			}
 			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={} units={} no_graph={}"
 					+ " unresolved={} empty={} no_revision={} ready={} largest={} radius={} refused={} phase={}"
-					+ " components={} unresolved_owned={}",
+					+ " components={} unresolved_owned={} pending={} players={} modded={} candidates={}",
 				tick, seeds, offers, complete, measured.units(), measured.noGraph(), measured.unresolved(),
 				measured.emptyComponent(), measured.noRevision(), measured.readyCandidates(), measured.largest(),
 				candidates.isEmpty() ? 0 : candidates.getFirst().radius(), measured.refused(), phase,
-				measured.components(), measured.unresolvedOwned());
+				measured.components(), measured.unresolvedOwned(), measured.pending(), standing.size(), modded,
+				candidates.size());
 		}
 	}
 

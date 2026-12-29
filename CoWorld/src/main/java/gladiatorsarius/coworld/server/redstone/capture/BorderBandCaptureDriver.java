@@ -258,6 +258,28 @@ public final class BorderBandCaptureDriver {
         return queue.size();
     }
 
+    /**
+     * Adds both chunks of every queued or waiting boundary of one dimension to {@code out}. A boundary still in the
+     * queue has no edge yet, so a component that touches one may still be joined by the capture that lands, and a
+     * claim round skips that component instead of refusing the whole round: the queue is paced at
+     * {@link #CAPTURES_PER_TICK} captures a tick and stays busy for as long as a player stands in a loaded world, so
+     * a round that waited for it to empty would never run.
+     */
+    public void pendingChunks(String dimension, java.util.Set<Long> out) {
+        Objects.requireNonNull(out);
+        addChunks(queue, dimension, out);
+        addChunks(waiting, dimension, out);
+    }
+
+    private static void addChunks(java.util.Collection<Tracked> tracked, String dimension, java.util.Set<Long> out) {
+        for (var entry : tracked) {
+            if (!entry.dimension().equals(dimension)) continue;
+            var boundary = entry.boundary();
+            out.add(ChunkPos.pack(boundary.first().x(), boundary.first().z()));
+            out.add(ChunkPos.pack(boundary.second().x(), boundary.second().z()));
+        }
+    }
+
     /** What this driver has seen since the server started, for a caller that has to say why nothing was captured. */
     public record Stats(int observed, int queued, int waiting, int captured, int refused, int notResolved,
                         long ticks) {
