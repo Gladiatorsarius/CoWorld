@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GroupPacketsTest {
+	private static final ChunkPos CHUNK = new ChunkPos(4, 4);
 	private static final Identifier OVERWORLD = Identifier.parse("minecraft:overworld");
 	private static final UUID LEAD = new UUID(0L, 0x11);
 	private static final UUID PASSENGER = new UUID(0L, 0x22);
@@ -30,7 +31,7 @@ class GroupPacketsTest {
 	}
 
 	private static GroupPackets.EntityGroupState group() {
-		return new GroupPackets.EntityGroupState(9L, OVERWORLD, LEAD, 4L, 100L, List.of(
+		return new GroupPackets.EntityGroupState(9L, OVERWORLD, LEAD, CHUNK, 4L, 100L, List.of(
 			new GroupPackets.Member(LEAD, new byte[]{1, 2, 3}),
 			new GroupPackets.Member(PASSENGER, new byte[]{4, 5})));
 	}
@@ -57,14 +58,16 @@ class GroupPacketsTest {
 
 	@Test
 	void aGroupIsAWholeGroupWithItsLead() {
-		assertThrows(IllegalArgumentException.class, () -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD,
+		assertThrows(IllegalArgumentException.class, () -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD, CHUNK,
 			0L, 0L, List.of()));
-		assertThrows(IllegalArgumentException.class, () -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD,
+		assertThrows(IllegalArgumentException.class, () -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD, CHUNK,
 			0L, 0L, List.of(new GroupPackets.Member(PASSENGER, new byte[]{1}))));
-		assertThrows(IllegalArgumentException.class, () -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD,
+		assertThrows(IllegalArgumentException.class, () -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD, CHUNK,
 			0L, 0L, List.of(new GroupPackets.Member(LEAD, new byte[]{1}),
 				new GroupPackets.Member(LEAD, new byte[]{2}))));
-		assertThrows(IllegalArgumentException.class, () -> new GroupPackets.EntityGroupState(-1L, OVERWORLD, LEAD,
+		assertThrows(IllegalArgumentException.class, () -> new GroupPackets.EntityGroupState(-1L, OVERWORLD, LEAD, CHUNK,
+			0L, 0L, List.of(new GroupPackets.Member(LEAD, new byte[]{1}))));
+		assertThrows(NullPointerException.class, () -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD, null,
 			0L, 0L, List.of(new GroupPackets.Member(LEAD, new byte[]{1}))));
 		assertThrows(IllegalArgumentException.class, () -> new GroupPackets.Member(LEAD, new byte[0]));
 	}
@@ -73,18 +76,18 @@ class GroupPacketsTest {
 	void aGroupsBoundsAcceptZeroAndRefuseNegative() {
 		var members = List.of(new GroupPackets.Member(LEAD, new byte[]{1}));
 
-		Check.accepts(() -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD, 0L, 0L, members));
-		Check.rejects(() -> new GroupPackets.EntityGroupState(-1L, OVERWORLD, LEAD, 0L, 0L, members));
-		Check.rejects(() -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD, -1L, 0L, members));
-		Check.rejects(() -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD, 0L, -1L, members));
+		Check.accepts(() -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD, CHUNK, 0L, 0L, members));
+		Check.rejects(() -> new GroupPackets.EntityGroupState(-1L, OVERWORLD, LEAD, CHUNK, 0L, 0L, members));
+		Check.rejects(() -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD, CHUNK, -1L, 0L, members));
+		Check.rejects(() -> new GroupPackets.EntityGroupState(0L, OVERWORLD, LEAD, CHUNK, 0L, -1L, members));
 	}
 
 	@Test
 	void aGroupHoldsTheLargestGroupAndRefusesOneMemberMore() {
 		var largest = members(GroupPackets.MAX_MEMBERS);
 
-		Check.accepts(() -> new GroupPackets.EntityGroupState(1L, OVERWORLD, LEAD, 1L, 1L, largest));
-		Check.rejects(() -> new GroupPackets.EntityGroupState(1L, OVERWORLD, LEAD, 1L, 1L,
+		Check.accepts(() -> new GroupPackets.EntityGroupState(1L, OVERWORLD, LEAD, CHUNK, 1L, 1L, largest));
+		Check.rejects(() -> new GroupPackets.EntityGroupState(1L, OVERWORLD, LEAD, CHUNK, 1L, 1L,
 			members(GroupPackets.MAX_MEMBERS + 1)));
 	}
 
@@ -96,7 +99,7 @@ class GroupPacketsTest {
 
 	@Test
 	void membersAreOrderedByUnsignedIdentityWhateverOrderTheyArriveIn() {
-		var sent = new GroupPackets.EntityGroupState(1L, OVERWORLD, SMALLEST, 1L, 1L, List.of(
+		var sent = new GroupPackets.EntityGroupState(1L, OVERWORLD, SMALLEST, CHUNK, 1L, 1L, List.of(
 			new GroupPackets.Member(UNSIGNED_LARGEST, new byte[]{1}),
 			new GroupPackets.Member(MIDDLE, new byte[]{2}),
 			new GroupPackets.Member(SMALLEST, new byte[]{3})));
@@ -141,6 +144,17 @@ class GroupPacketsTest {
 		assertThrows(IllegalArgumentException.class, () -> new TransferUnit(OVERWORLD, Set.of(), Set.of()));
 	}
 
+
+	private static int encodedLength(GroupPackets.EntityGroupState group) {
+		var buffer = buffer();
+		try {
+			GroupPackets.EntityGroupState.CODEC.encode(buffer, group);
+			return buffer.readableBytes();
+		} finally {
+			buffer.release();
+		}
+	}
+
 	private static List<GroupPackets.Member> members(int count) {
 		List<GroupPackets.Member> members = new ArrayList<>(count);
 		members.add(new GroupPackets.Member(LEAD, new byte[]{1}));
@@ -148,5 +162,87 @@ class GroupPacketsTest {
 			members.add(new GroupPackets.Member(new UUID(0L, 0x100L + index), new byte[]{1}));
 		}
 		return members;
+	}
+
+
+	@Test
+	void theEncodedSizeIsTheBytesTheCodecWrites() {
+		assertEquals(encodedLength(group()), group().encodedSize());
+	}
+
+	@Test
+	void theEncodedSizeCountsAOneByteStateAndZeroBoundaries() {
+		var smallest = new GroupPackets.EntityGroupState(0L, Identifier.parse("a:b"), LEAD, new ChunkPos(0, 0), 0L, 0L,
+			List.of(new GroupPackets.Member(LEAD, new byte[]{1})));
+
+		assertEquals(encodedLength(smallest), smallest.encodedSize());
+	}
+
+	@Test
+	void theEncodedSizeCountsTheTwoByteBoundaryOfEveryBoundary() {
+		var at127 = new GroupPackets.EntityGroupState(127L, OVERWORLD, LEAD, CHUNK, 127L, 127L,
+			List.of(new GroupPackets.Member(LEAD, new byte[]{1})));
+		var at128 = new GroupPackets.EntityGroupState(128L, OVERWORLD, LEAD, CHUNK, 128L, 128L,
+			List.of(new GroupPackets.Member(LEAD, new byte[]{1})));
+
+		assertEquals(encodedLength(at127), at127.encodedSize());
+		assertEquals(encodedLength(at128), at128.encodedSize());
+	}
+
+	@Test
+	void theEncodedSizeCountsEveryFieldAtItsWidest() {
+		var widest = new GroupPackets.EntityGroupState(16384L, Identifier.parse("coworld:a_dimension_name_that_is_long"),
+			LEAD, new ChunkPos(-1, 1 << 20), 2097152L, 268435456L, List.of(
+				new GroupPackets.Member(LEAD, new byte[128]),
+				new GroupPackets.Member(PASSENGER, new byte[16384])));
+
+		assertEquals(encodedLength(widest), widest.encodedSize());
+	}
+
+	@Test
+	void theLargestMemberStillFitsOneGroupsFrame() {
+		var longestDimension = Identifier.parse("coworld:" + "a".repeat(248));
+		var largest = new GroupPackets.EntityGroupState(1L, longestDimension, LEAD, new ChunkPos(0, 0), 1L, 1L,
+			List.of(new GroupPackets.Member(LEAD, new byte[GroupPackets.MAX_MEMBER_BYTES])));
+
+		assertTrue(largest.encodedSize() <= GroupPackets.GROUP_PAYLOAD_LIMIT);
+	}
+
+	@Test
+	void anInstallReportNamesTheAttemptItAnswers() {
+		var sent = new GroupPackets.GroupInstalled(5L, OVERWORLD, LEAD, 7L, 41L, true);
+		var buffer = buffer();
+		GroupPackets.GroupInstalled.CODEC.encode(buffer, sent);
+		var read = GroupPackets.GroupInstalled.CODEC.decode(buffer);
+		assertEquals(5L, read.attemptId());
+		assertEquals(OVERWORLD, read.dimension());
+		assertEquals(LEAD, read.lead());
+		assertEquals(7L, read.generation());
+		assertEquals(41L, read.completedTick());
+		assertTrue(read.installed());
+		assertThrows(IllegalArgumentException.class,
+			() -> new GroupPackets.GroupInstalled(-1L, OVERWORLD, LEAD, 7L, 41L, true));
+	}
+	@Test
+	void anInstallReportAtZeroIsAcceptedAndANegativeOneIsNot() {
+		// Zero is a valid boundary for every counter, so the guard refuses negatives and not zero.
+		var atZero = new GroupPackets.GroupInstalled(0L, OVERWORLD, LEAD, 0L, 0L, true);
+		assertEquals(0L, atZero.attemptId());
+		assertEquals(0L, atZero.generation());
+		assertEquals(0L, atZero.completedTick());
+		assertThrows(IllegalArgumentException.class,
+			() -> new GroupPackets.GroupInstalled(0L, OVERWORLD, LEAD, -1L, 0L, true));
+		assertThrows(IllegalArgumentException.class,
+			() -> new GroupPackets.GroupInstalled(-1L, OVERWORLD, LEAD, 0L, 0L, true));
+		assertThrows(IllegalArgumentException.class,
+			() -> new GroupPackets.GroupInstalled(0L, OVERWORLD, LEAD, 0L, -1L, true));
+	}
+
+	@Test
+	void anInstallReportNamesItselfOnTheWire() {
+		var report = new GroupPackets.GroupInstalled(0L, OVERWORLD, LEAD, 0L, 0L, false);
+
+		assertEquals(GroupPackets.GroupInstalled.TYPE, report.type());
+		assertEquals(GroupPackets.GroupInstalled.ID, report.type().id());
 	}
 }
