@@ -309,7 +309,14 @@ public final class ClientSyncBridge {
 	}
 
 	private void sendCurrent(Play expected, long value, CustomPacketPayload payload) {
-		if (isCurrent(expected, value)) expected.send().accept(payload);
+		if (!isCurrent(expected, value)) {
+			// The attempt this payload belongs to is no longer the live one: the packet is dropped, and until now it
+			// was dropped without a word, which looks exactly like a packet the server never answered.
+			CoWorldLog.warn("[sync] payload dropped reason=not current id={}", payload.type().id());
+			return;
+		}
+		expected.send().accept(payload);
+		CoWorldLog.info("[sync] payload sent id={}", payload.type().id());
 	}
 
 	/**

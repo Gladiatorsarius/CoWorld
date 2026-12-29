@@ -348,6 +348,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (expired != null) sendHandshakeResult(player, null, expired);
 			});
 		});
+		CoWorldLog.info("[sync] cache status receiver registered id={}", SyncPackets.SyncCacheStatus.ID);
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncCacheStatus.TYPE,
 			(payload, context) -> sync.onCacheStatus(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncAdmissionResult.TYPE,

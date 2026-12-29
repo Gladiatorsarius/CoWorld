@@ -518,11 +518,13 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 
 	public void onCacheStatus(ServerPlayer player, SyncCacheStatus status) {
 		Session session = sessions.get(player);
+		// Logged before the session lookup, so a status that arrives for a player this coordinator holds no session for
+		// is visible: that is exactly what a session keyed by a replaced player looks like from here.
+		CoWorldLog.info("[sync] cache status received player={} cached={} session={}",
+			player.getGameProfile().name(), status.cached(), session != null);
 		if (session == null) {
 			return;
 		}
-		CoWorldLog.info("[sync] cache status received player={} cached={}",
-			player.getGameProfile().name(), status.cached());
 		if (!matchesOffer(session, status.sessionId(), status.revisionId()) || session.needsTransfer) {
 			abort(player, session, SyncPackets.REJECT_PROTOCOL_VIOLATION);
 			return;
