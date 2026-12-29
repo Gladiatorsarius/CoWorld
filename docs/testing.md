@@ -35,11 +35,13 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 - A claim round ranks nothing for a unit larger than the arbiter's set cap, so a game test that expects an offer uses the server's own cap rather than a small one.
 - A band next to the test structure refuses: the framework's own blocks are states the vanilla rules cannot interpret. Place a fixture clear of the structure and load the chunks whose bands you track, since a band is only captured from a resident chunk.
 - A fixture that installs into a chunk takes `support/HeldChunk`: it holds a chunk 48 chunks from the test's plot, so no other plot's writes can land in the chunk under test, and it waits for the hold to load, to block tick, and to have run the scheduled work it queued before the fixture captures it.
-- Never assert at a fixed tick. Wait for the effect with `succeedWhen`, bounded by the test's `maxTicks`: a batch
+- A new or converted test does not assert at a fixed tick. Wait for the effect with `succeedWhen`, bounded by the
+  test's `maxTicks`: a batch
   runs many tests at once, and a loaded runner misses a fixed tick while the same assertion passes on an idle
   one. A test that idles to the end of its budget pays that on every run, so answer as soon as the condition holds.
-- Never register a server tick listener in a test. Fabric cannot unregister one, so it runs for the rest of the game
-  test server's life and keeps that test's helper and buffers alive. Use `TickProbe`, which holds one registration.
+- A new or converted test does not register its own server tick listener. Fabric cannot unregister one, so it runs for
+  the rest of the game test server's life and keeps that test's helper and buffers alive. Use `TickProbe`, which holds
+  one registration.
 - Derive positions from `absolutePos` for a chunk the test loads. Two tests never work on the same absolute
   coordinates, and a shared `ChunkPos` constant is a shared coordinate; a chunk that must stay unloaded is the one
   case that may be a fixed far-away coordinate.

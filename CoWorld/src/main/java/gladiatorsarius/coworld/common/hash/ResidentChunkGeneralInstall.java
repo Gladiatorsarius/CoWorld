@@ -414,19 +414,10 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	/**
-	 * The fields that differ at the install tail, where the chunk is exactly the snapshot's except for the light the
-	 * engine has not published yet. Light is the one section the install cannot have proved there: it queues those rows
-	 * and the engine publishes them on its own worker, which is what the later verification waits for. Every other
-	 * section is the install's own and is compared here, at the tail that wrote it, where nothing has had a chance to
-	 * tick between the write and the read.
+	 * The fields the install tail cannot have proved yet: the light rows and the flag restored with them. The install
+	 * queues those rows and the engine publishes them on its own worker, so a light-only difference at the tail that
+	 * wrote the chunk is not a difference, and naming one would report a field the install never looked at.
 	 */
-	public static List<String> differingFieldsAsInstalledAtInstallTail(ServerLevel level, byte[] after, byte[] wanted,
-			CanonicalReader.Limits limits) {
-		var expected = expectedAsInstalled(level, after, wanted, limits);
-		return differingFields(after, expected, DEFERRED_LIGHT, limits);
-	}
-
-	/** The fields the install tail cannot have proved yet: the light rows and the flag restored with them. */
 	private static final Set<String> DEFERRED_LIGHT = Set.of("light", "light_correct");
 
 	/** The snapshot's bytes as the install leaves them: the level's sub-tick counter, and the capture's entity rows. */

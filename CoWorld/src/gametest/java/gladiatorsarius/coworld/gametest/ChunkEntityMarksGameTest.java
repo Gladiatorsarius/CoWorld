@@ -42,12 +42,16 @@ public final class ChunkEntityMarksGameTest {
 			}
 			return marks.marked(origin).contains(ServerChunkMarks.Family.ENTITY);
 		});
-		helper.succeedWhen(() -> {
-			probe.assertNoFailure(helper);
-			var marked = marks.marked(origin);
-			helper.assertTrue(marked.contains(ServerChunkMarks.Family.ENTITY),
-				"an added entity marked nothing, marks were " + marked);
+		try {
+			helper.succeedWhen(() -> {
+				probe.assertNoFailure(helper);
+				var marked = marks.marked(origin);
+				helper.assertTrue(marked.contains(ServerChunkMarks.Family.ENTITY),
+					"an added entity marked nothing, marks were " + marked);
+			});
+		} finally {
+			// Cleared on the failing path too: marks this test leaves behind are marks the next test reads.
 			ServerChunkMarks.clear();
-		});
+		}
 	}
 }
