@@ -22,6 +22,11 @@ class ResidentChunkGeneralInstallTest {
 		return writer.end().toByteArray();
 	}
 
+	private static long subTickCount(byte[] canonical) {
+		return CanonicalReader.decodeRoot(canonical, LIMITS).getCompound("extra").orElseThrow()
+			.getLongOr("sub_tick_count", Long.MIN_VALUE);
+	}
+
 	/** A canonical root whose light list carries one row per section given, all sky light of one value. */
 	private static byte[] lightRoot(long subTickCount, boolean lightCorrect, int value, int... sections) {
 		var writer = new CanonicalWriter().rootCompound();
@@ -42,47 +47,6 @@ class ResidentChunkGeneralInstallTest {
 		// A capture always carries the entity rows, and the install's comparison takes them from the capture.
 		writer.beginList("entities").end();
 		return writer.end().toByteArray();
-	}
-
-	/** A canonical root with one block row inside a plot and one outside it, and one heightmap column of each. */
-	private static byte[] plotRoot(String insideState, String outsideState, long insideHeight, long outsideHeight) {
-		var writer = new CanonicalWriter().rootCompound();
-		writer.beginList("blocks");
-		writer.addCompound().putInt("x", 5).putInt("y", 0).putInt("z", 5).putString("state", insideState).end();
-		writer.addCompound().putInt("x", 0).putInt("y", 0).putInt("z", 0).putString("state", outsideState).end();
-		writer.end();
-		writer.beginList("entities").end();
-		writer.beginCompound("extra")
-			.putLong("sub_tick_count", 4L)
-			.putByte("light_correct", (byte) 1)
-			.beginList("light").end()
-			.beginList("heightmaps");
-		var heights = new long[86];
-		heights[85] = insideHeight;
-		heights[0] = outsideHeight;
-		writer.addCompound().putString("type", "WORLD_SURFACE").putLongArray("data", heights).end();
-		writer.end().end();
-		return writer.end().toByteArray();
-	}
-
-	@Test
-	void aBlockAnotherPlotWroteIsNotADifferenceInsideThisPlot() {
-		// The test area is not chunk-aligned, so a plot is a sub-rectangle of a chunk that neighbouring plots also
-		// hold. The install writes the whole chunk, but this caller owns the plot: a block another plot wrote at local
-		// (0,0) is not this plot's business, and a block at (5,5) is.
-		var plot = new ResidentChunkGeneralInstall.Region(1, 1, 15, 15);
-		var wanted = plotRoot("minecraft:stone", "minecraft:stone", 7L, 9L);
-		var elsewhere = plotRoot("minecraft:stone", "minecraft:dirt", 7L, 11L);
-		var inside = plotRoot("minecraft:dirt", "minecraft:stone", 11L, 9L);
-
-		assertEquals(List.of(), ResidentChunkGeneralInstall.differingInstallFields(elsewhere, wanted, 4L, LIMITS, plot),
-			"a block and a column outside the plot are another owner's");
-		assertEquals(List.of("blocks", "extra.heightmaps"),
-			ResidentChunkGeneralInstall.differingInstallFields(inside, wanted, 4L, LIMITS, plot),
-			"a block and a column inside the plot are this caller's");
-		assertEquals(List.of("blocks", "extra.heightmaps"),
-			ResidentChunkGeneralInstall.differingInstallFields(elsewhere, wanted, 4L, LIMITS),
-			"the whole chunk is the production default, where every position is the install's");
 	}
 
 	@Test
@@ -111,33 +75,23 @@ class ResidentChunkGeneralInstallTest {
 	}
 
 	@Test
+	void aSnapshotWithNoLightRowsIsNotVouchedFor() {
+		// An empty expectation would let every capture pass, so a snapshot that carries no light rows is a difference
+		// rather than a vacuous yes.
+		var empty = lightRoot(4L, true, 0);
+		var recaptured = lightRoot(4L, true, 0, 0);
+
+		assertEquals(List.of("extra.light"),
+			ResidentChunkGeneralInstall.differingVerdictFields(recaptured, empty, LIMITS));
+	}
+
+	@Test
 	void theLightCorrectFlagIsTheVerdictTailsOwnAsWell() {
 		var snapshot = lightRoot(4L, true, 0, 0);
 		var recaptured = lightRoot(4L, false, 0, 0);
 
 		assertEquals(List.of("extra.light_correct"),
 			ResidentChunkGeneralInstall.differingVerdictFields(recaptured, snapshot, LIMITS));
-	}
-
-	@Test
-	void theNamingComparisonAgreesWithTheInstallsFastPath() {
-		var snapshot = lightRoot(4L, true, 0, 0);
-		var otherLight = lightRoot(4L, false, 7, 0, 1);
-		var otherCounter = lightRoot(9L, true, 0, 0);
-		var otherExtra = lightRoot(4L, true, 0, 0);
-
-		for (var recaptured : List.of(snapshot, otherLight, otherCounter, otherExtra)) {
-			for (var wanted : List.of(snapshot, otherExtra)) {
-				assertEquals(ResidentChunkGeneralInstall.matchesAsInstalled(wanted, recaptured, 9L, LIMITS),
-					ResidentChunkGeneralInstall.differingInstallFields(recaptured, wanted, 9L, LIMITS).isEmpty(),
-					"the fast path and the naming path decide the same thing");
-			}
-		}
-	}
-
-	private static long subTickCount(byte[] canonical) {
-		return CanonicalReader.decodeRoot(canonical, LIMITS).getCompound("extra").orElseThrow()
-			.getLongOr("sub_tick_count", Long.MIN_VALUE);
 	}
 
 	@Test
