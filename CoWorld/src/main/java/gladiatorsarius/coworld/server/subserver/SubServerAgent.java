@@ -124,7 +124,7 @@ public final class SubServerAgent {
 	private final SubServerGroupInstall groups = new SubServerGroupInstall(GROUP_INTAKE_CAPACITY);
 	/** This child's own world, answering whether a chunk exists and what the digest of its content is. */
 	private final ChildChunkSource chunkSource = new ChildChunkSource(this::levelFor, this::entitiesOf, randoms,
-		SNAPSHOT_LIMITS);
+		CanonicalReader.SNAPSHOT_LIMITS);
 	/** What the client asked about its cached chunks, bounded and answered at a tail. */
 	private final ChildChunkHashes hashes = new ChildChunkHashes(chunkSource);
 	/** Questions taken on the link thread, settled on the server thread at the next tail. */
