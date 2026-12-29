@@ -3,7 +3,7 @@ package gladiatorsarius.coworld.server.subserver;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
 import net.minecraft.world.level.ChunkPos;
 
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -25,7 +25,10 @@ import java.util.Optional;
  * recorded, and a boundary from another generation replaces the old one instead of being compared with it, because
  * numbers from two ownerships are not comparable.
  *
- * <p>Server thread only, like the ownership it mirrors.
+ * <p>Written on the server thread, like the ownership it mirrors, and read from both: the link reader asks
+ * {@link #boundary} from the intake's accept path to decide whether a snapshot is a repeat, while production records a
+ * boundary for every produced chunk on every tick. The map is a {@link ConcurrentHashMap} for that reason - the reads
+ * and the per-tick writes are concurrent, and a plain map would let a reader see a torn table.
  */
 public final class SubServerChunkVersions {
 	/**
@@ -44,7 +47,7 @@ public final class SubServerChunkVersions {
 		}
 	}
 
-	private final Map<Chunk, Boundary> boundaries = new HashMap<>();
+	private final Map<Chunk, Boundary> boundaries = new ConcurrentHashMap<>();
 
 	/**
 	 * Records the boundary an install anchored this chunk to. Within one generation a chunk already at a boundary keeps
