@@ -36,15 +36,19 @@ public final class EntityGroupInstall {
 		 */
 		void install(List<Member> members);
 
-		/** Whether the destination holds this member at all, which is cheaper than reading its state. */
+		/**
+		 * Whether the destination holds this member at all, which is cheaper than reading its state. A player is not a
+		 * member: it answers false here, so a group that would replace one is never reported as already installed.
+		 */
 		boolean holds(UUID member);
 
 		/**
-		 * Whether this member's saved state names something that must never be installed here and never removed here -
-		 * a player, which has its own authority path and cannot be restored from a group's bytes. It is asked before
-		 * any member is removed, so a group that carries one changes nothing at the destination.
+		 * Whether the destination holds a player under this member's identity. A player is never a group's to remove and
+		 * cannot be restored from a group's bytes, so a group that names one is refused before anything is removed. The
+		 * question is about what the destination holds, not what the payload claims: a forged payload naming another
+		 * type would otherwise take the player out.
 		 */
-		boolean forbidden(byte[] state);
+		boolean holdsPlayer(UUID member);
 
 		/** The complete state this member has here now, or empty when the destination does not hold it. */
 		Optional<byte[]> resident(UUID member);

@@ -106,14 +106,15 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	public boolean holds(UUID member) {
 		Objects.requireNonNull(member, "member");
 		var entity = level.getEntity(member);
-		return entity != null && !entity.isRemoved();
+		// A player is not a member: answering true would let a repeated attempt for a group whose identity a player holds
+		// answer installed, when nothing of that group is here.
+		return entity != null && !entity.isRemoved() && !(entity instanceof Player);
 	}
 
 	@Override
-	public boolean forbidden(byte[] state) {
-		Objects.requireNonNull(state, "state");
-		return EntityRestoreCore.isPlayerType(Identifier.tryParse(
-			EntityStateBytes.decode(state, limits).getStringOr("id", "")));
+	public boolean holdsPlayer(UUID member) {
+		Objects.requireNonNull(member, "member");
+		return level.getEntity(member) instanceof Player;
 	}
 
 	@Override

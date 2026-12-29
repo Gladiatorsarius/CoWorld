@@ -498,14 +498,8 @@ public final class SubServerAgent {
 	 * <p>Its own method over the slots seam, so the mixed case - some members here, some not - is provable without a
 	 * level, which is the case the retry window turns on.
 	 */
-	static EntityGroupInstall.Outcome installAt(EntityGroupInstall.Slots slots,
+	public static EntityGroupInstall.Outcome installAt(EntityGroupInstall.Slots slots,
 			List<GroupPackets.Member> members) {
-		// A member that must never be here is refused before anything is touched: the members this destination already
-		// holds are removed before an install, and removing them for a group that will be refused would leave the
-		// destination short of entities nothing here can put back - a player among them, which cannot be restored at all.
-		for (GroupPackets.Member member : members) {
-			if (slots.forbidden(member.data())) return EntityGroupInstall.Outcome.FAILED;
-		}
 		// Presence is asked before any state is read: a group that is all here - the repeated attempt whose answer was
 		// lost - costs one lookup per member and no capture at all.
 		boolean allPresent = true;
@@ -516,6 +510,15 @@ public final class SubServerAgent {
 			}
 		}
 		if (allPresent) return EntityGroupInstall.Outcome.INSTALLED;
+		// A player is not something this destination can put back: its state is not a group's to recreate, so a group
+		// that would take one out is refused before the first removal and answers the same verdict a refused install
+		// gives. Asked of the destination and not of the payload: a payload claiming another type would otherwise take
+		// the player out, and the restore would find nothing to put back. It sits here, after the all-present answer,
+		// because a group that is entirely here removes nothing - and a member the destination holds as a player is not
+		// "here" at all (Slots#holds), which is what sends that case down this path.
+		for (GroupPackets.Member member : members) {
+			if (slots.holdsPlayer(member.uuid())) return EntityGroupInstall.Outcome.FAILED;
+		}
 		var present = presentMembers(slots, members);
 		for (UUID member : present.keySet()) slots.remove(member);
 		var outcome = EntityGroupInstall.install(slots, members);

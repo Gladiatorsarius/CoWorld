@@ -8,6 +8,7 @@ import gladiatorsarius.coworld.common.hash.CanonicalNbt;
 import gladiatorsarius.coworld.common.hash.EntityRestoreCore;
 import gladiatorsarius.coworld.common.hash.EntityStateBytes;
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.subserver.SubServerGroupInstall;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
 import gladiatorsarius.coworld.server.entity.EntityGroupStateProducer;
@@ -145,6 +146,55 @@ public final class EntityGroupStateGameTest {
 
 		helper.succeedWhen(() -> helper.assertTrue("refused".equals(result.get()),
 			"a group naming a player was not refused cleanly: " + result.get()));
+	}
+
+	/**
+	 * The destination's own member survives a payload that names a player, through the same installAt the intake calls.
+	 * The install refuses the player member, and the member this destination already held comes back from the restore a
+	 * failed install already uses. The hole this covers is the removal happening before the refusal: a payload carrying
+	 * a real player's identity took the player out of the level with nothing that could put it back.
+	 */
+	@GameTest(maxTicks = 200)
+	public void aHeldMemberSurvivesAPayloadThatNamesAPlayer(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
+				if (stand == null) {
+					result.set("could not create the member");
+					return;
+				}
+				stand.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(stand)) {
+					result.set("level refused the member");
+					return;
+				}
+				var member = stand.getUUID();
+				var data = EntityStateBytes.decode(EntityStateBytes.capture(stand), LIMITS);
+				data.putString("id", "minecraft:player");
+				var writer = new CanonicalWriter().rootCompound();
+				CanonicalNbt.putAll(data, writer);
+				var forged = writer.end().toByteArray();
+
+				var slots = new ServerEntityGroupSlots(level, LIMITS);
+				var outcome = SubServerAgent.installAt(slots, List.of(new GroupPackets.Member(member, forged)));
+				if (outcome == EntityGroupInstall.Outcome.INSTALLED) {
+					result.set("a group naming a player was installed");
+					return;
+				}
+				var after = level.getEntity(member);
+				result.set(after != null && !after.isRemoved() ? "survived"
+					: "the member the level held was taken out and not put back");
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("survived".equals(result.get()),
+			"a payload naming a player took the level's own member with it: " + result.get()));
 	}
 
 	@GameTest(maxTicks = 200)

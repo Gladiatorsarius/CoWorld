@@ -47,7 +47,7 @@ class EntityGroupInstallTest {
 		}
 
 		@Override
-		public boolean forbidden(byte[] state) {
+		public boolean holdsPlayer(UUID member) {
 			return false;
 		}
 

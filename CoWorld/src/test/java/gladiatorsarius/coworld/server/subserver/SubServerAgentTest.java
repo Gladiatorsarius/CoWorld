@@ -335,29 +335,49 @@ class SubServerAgentTest {
 	}
 
 	@Test
-	void aGroupCarryingAPlayerIsRefusedBeforeAnyMemberIsRemoved() {
-		// The destination already holds what the group would replace, and the group also carries a player: the refusal
-		// has to come before the removal, or the destination is left short of entities nothing here can put back.
-		var slots = new InstallingSlots();
-		SubServerAgent.installAt(slots, List.of(new GroupPackets.Member(LEAD, new byte[] {1}),
-			new GroupPackets.Member(new UUID(0L, 0x22), new byte[] {2})));
+	void aGroupThatWouldRemoveAPlayerIsRefusedBeforeAnyMemberIsRemoved() {
+		// The destination holds a player under one member's identity. A player cannot be recreated from group bytes, so
+		// the refusal has to come before the first removal: otherwise the player is gone and nothing puts it back.
+		var player = new UUID(0L, 0x22);
+		var slots = new InstallingSlots(Set.of(player));
+		SubServerAgent.installAt(slots, List.of(new GroupPackets.Member(LEAD, new byte[] {1})));
 		slots.removed.clear();
 
-		var withPlayer = List.of(new GroupPackets.Member(LEAD, new byte[] {1}),
-			new GroupPackets.Member(new UUID(0L, 0x22), new byte[] {2}),
-			new GroupPackets.Member(new UUID(0L, 0x33), new byte[] {FORBIDDEN}));
-		var outcome = SubServerAgent.installAt(slots, withPlayer);
+		var outcome = SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(LEAD, new byte[] {1}), new GroupPackets.Member(player, new byte[] {2})));
 
 		assertEquals(EntityGroupInstall.Outcome.FAILED, outcome);
 		assertTrue(slots.removed.isEmpty(), "nothing was taken out for a group that cannot be installed");
 		assertTrue(slots.holds(LEAD), "the destination still holds what it held");
-		assertTrue(slots.holds(new UUID(0L, 0x22)));
+	}
+
+	@Test
+	void aGroupThatWouldRemoveAPlayerIsRefusedEvenWhenThePayloadClaimsAnotherType() {
+		// The forged payload says nothing about a player: the question is what the destination holds under that
+		// identity, so a payload claiming an armour stand cannot take the player out.
+		var player = new UUID(0L, 0x22);
+		var slots = new InstallingSlots(Set.of(player));
+		var outcome = SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(LEAD, new byte[] {1}), new GroupPackets.Member(player, new byte[] {9})));
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED, outcome);
+		assertTrue(slots.removed.isEmpty());
+		assertTrue(slots.holdsPlayer(player), "the player is still there");
 	}
 
 	/** Slots that keep what they install, so two installs into one chunk can be observed side by side. */
 	private static final class InstallingSlots implements EntityGroupInstall.Slots {
 		private final Set<UUID> held = new HashSet<>();
+		private final Set<UUID> players;
 		private final List<UUID> removed = new ArrayList<>();
+
+		private InstallingSlots() {
+			this(Set.of());
+		}
+
+		private InstallingSlots(Set<UUID> players) {
+			this.players = Set.copyOf(players);
+		}
 
 		@Override
 		public void install(List<GroupPackets.Member> members) {
@@ -366,12 +386,12 @@ class SubServerAgentTest {
 
 		@Override
 		public boolean holds(UUID member) {
-			return held.contains(member);
+			return held.contains(member) && !players.contains(member);
 		}
 
 		@Override
-		public boolean forbidden(byte[] state) {
-			return state.length > 0 && state[0] == FORBIDDEN;
+		public boolean holdsPlayer(UUID member) {
+			return players.contains(member);
 		}
 
 		@Override
@@ -414,8 +434,8 @@ class SubServerAgentTest {
 		}
 
 		@Override
-		public boolean forbidden(byte[] state) {
-			return state.length > 0 && state[0] == FORBIDDEN;
+		public boolean holdsPlayer(UUID member) {
+			return false;
 		}
 
 		@Override
