@@ -112,7 +112,7 @@ public final class ChildSidePlayerGameTest {
 			"the frame does not decode as a player position");
 		var position = (gladiatorsarius.coworld.common.protocol.PlayerPosition) decoded;
 		helper.assertTrue(Math.abs(position.x() - 8.5) < 1.0e-9, "the frame does not carry where the child has them");
-		sender.stop();
+		sender.stop(frame -> { });
 		helper.assertTrue(!sender.simulating(), "the sender still simulates a player who went home");
 		helper.succeed();
 	}

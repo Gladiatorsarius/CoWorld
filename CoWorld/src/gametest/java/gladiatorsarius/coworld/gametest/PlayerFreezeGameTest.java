@@ -163,7 +163,7 @@ public final class PlayerFreezeGameTest {
 
 		// What the child publishes on the way back, applied to the player who stayed here.
 		var transfer = transfer(home.getUUID(), 3L, new ServerPlayerTarget(child).state());
-		var outcome = new PlayerStateReturn(freeze).returned(transfer,
+		var outcome = new PlayerStateReturn(freeze, sent -> true).returned(transfer,
 			playerId -> Optional.of(new ServerPlayerTarget(home)));
 
 		helper.assertTrue(outcome.isPresent(), "the transfer was not handled at all");

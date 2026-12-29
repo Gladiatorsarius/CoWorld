@@ -37,6 +37,54 @@ public final class ServerPlayerMoveFreezeMixin {
 		if (frozen()) ci.cancel();
 	}
 
+	/*
+	 * Everything else a frozen player's client can ask this server to do to the world. A frozen player is a viewer:
+	 * their client may still send these packets, and without the guard each one is a second authority acting on the
+	 * world while the child is the authority over the player - the duplication the move guard exists to prevent, one
+	 * step further out. Container clicks are the worst of them, because a click is how a stack moves.
+	 */
+	@Inject(method = "handleUseItemOn", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignoreUseItemOnWhileFrozen(net.minecraft.network.protocol.game.ServerboundUseItemOnPacket packet,
+			CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handleUseItem", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignoreUseItemWhileFrozen(net.minecraft.network.protocol.game.ServerboundUseItemPacket packet,
+			CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handlePlayerAction", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignorePlayerActionWhileFrozen(
+			net.minecraft.network.protocol.game.ServerboundPlayerActionPacket packet, CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handleInteract", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignoreInteractWhileFrozen(net.minecraft.network.protocol.game.ServerboundInteractPacket packet,
+			CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handleContainerClick", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignoreContainerClickWhileFrozen(
+			net.minecraft.network.protocol.game.ServerboundContainerClickPacket packet, CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handleContainerButtonClick", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignoreContainerButtonWhileFrozen(
+			net.minecraft.network.protocol.game.ServerboundContainerButtonClickPacket packet, CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
+	@Inject(method = "handleSetCreativeModeSlot", at = @At("HEAD"), cancellable = true)
+	private void coworld$ignoreCreativeSlotWhileFrozen(
+			net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket packet, CallbackInfo ci) {
+		if (frozen()) ci.cancel();
+	}
+
 	private boolean frozen() {
 		PlayerFreeze freeze = PlayerFreeze.server();
 		if (!freeze.enabled()) return false;

@@ -77,6 +77,14 @@ public final class MixinAppliedGameTest {
 			"the frozen player's move packet is not guarded here: handlers=" + onListener);
 		helper.assertTrue(onListener.stream().anyMatch(name -> name.endsWith("ignoreVehicleMoveWhileFrozen")),
 			"the frozen player's vehicle packet is not guarded here: handlers=" + onListener);
+		// Every packet a frozen client can use to change the world, not only the two that move them: a guard that
+		// covers movement and leaves block placement and container clicks open is a second authority with a hole.
+		for (String handler : java.util.List.of("ignoreUseItemOnWhileFrozen", "ignoreUseItemWhileFrozen",
+				"ignorePlayerActionWhileFrozen", "ignoreInteractWhileFrozen", "ignoreContainerClickWhileFrozen",
+				"ignoreContainerButtonWhileFrozen", "ignoreCreativeSlotWhileFrozen")) {
+			helper.assertTrue(onListener.stream().anyMatch(name -> name.endsWith(handler)),
+				"the frozen player's " + handler + " is not guarded here: handlers=" + onListener);
+		}
 		helper.succeed();
 	}
 
