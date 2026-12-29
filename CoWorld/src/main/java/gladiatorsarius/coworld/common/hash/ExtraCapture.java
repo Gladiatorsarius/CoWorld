@@ -53,6 +53,9 @@ public final class ExtraCapture {
 	 * The same capture without the light section. The published-light read is the one part of a capture that can meet
 	 * the engine's publication gate, and a caller that compares everything but the light - the install tail, which
 	 * owns the light through a later tail - does not need it and must not turn a queued section into a refusal.
+	 *
+	 * <p>What this writes is not a snapshot: it has no light rows, so it cannot be hashed, sent or installed, and a
+	 * comparison against a snapshot has to leave the light out to match it.
 	 */
 	public static void captureWithoutPublishedLight(LevelChunk chunk, CanonicalWriter writer) {
 		capture(chunk, writer, false);

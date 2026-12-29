@@ -73,7 +73,11 @@ public final class HeldChunkCaptureGameTest {
 					result.set("the held chunk is ticking, so the hold is wrong");
 					return;
 				}
-				result.set(captures(level, ready.chunk().getPos()));
+				// A capture can be declined for a column the engine has not published yet. This fixture holds an
+				// INERT chunk, so it is the one most exposed to that: it asks again at the next tail rather than
+				// failing on the first refusal.
+				var outcome = captures(level, ready.chunk().getPos());
+				if (outcome != null) result.set(outcome);
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
@@ -87,6 +91,7 @@ public final class HeldChunkCaptureGameTest {
 		});
 	}
 
+	/** The verdict, or null when a capture was declined and the tail should be tried again. */
 	private static String captures(net.minecraft.server.level.ServerLevel level, ChunkPos position) {
 		var key = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), position);
 		var randoms = new ServerChunkRandoms(ignored -> seed(9L));
@@ -94,8 +99,7 @@ public final class HeldChunkCaptureGameTest {
 		var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L);
 		var first = captures.capture(key, boundary).bytes();
 		var second = captures.capture(key, boundary).bytes();
-		if (first.isEmpty() || second.isEmpty()) return "one capture came back empty: " + first.isPresent() + "/"
-			+ second.isPresent();
+		if (first.isEmpty() || second.isEmpty()) return null;
 		return Arrays.equals(first.get(), second.get()) ? "same:" + first.get().length : "different";
 	}
 
