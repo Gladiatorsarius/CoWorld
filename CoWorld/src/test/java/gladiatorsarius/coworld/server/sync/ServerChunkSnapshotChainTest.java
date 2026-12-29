@@ -61,7 +61,7 @@ class ServerChunkSnapshotChainTest {
 			chain = new ServerChunkSnapshotChain(() -> tick,
 				(chunk, boundary) -> {
 					captured.add(chunk);
-					return Optional.of(CANONICAL.clone());
+					return ChunkSnapshotSender.Captures.Captured.of(CANONICAL.clone());
 				},
 				new ServerChunkSnapshotChain.Ownership() {
 					@Override
