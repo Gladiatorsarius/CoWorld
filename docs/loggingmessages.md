@@ -55,6 +55,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[install]` | `section refused chunk={} section=terrain reason={}` | A snapshot's terrain rows were refused at the paused install tail; the chunk keeps what it had and the install reports `REFUSED_TERRAIN`. |
 | `CoWorldCommon` | `[install]` | `section refused chunk={} section=metadata reason={}` | The metadata section was refused at the paused install tail, so the install stops before entities and reports `REFUSED_METADATA`. |
 | `CoWorldCommon` | `[install]` | `section refused chunk={} section=scheduled reason={}` | The scheduled-tick queues were refused at the paused install tail, so the install reports `REFUSED_SCHEDULED`. |
+| `CoWorldCommon` | `[install]` | `section refused chunk={} section=block-events reason={}` | The boundary block-event queue was refused at the paused install tail, so the install reports `REFUSED_BLOCK_EVENTS`: terrain, metadata and schedules are already the snapshot's, the block events are not, and the chunk is left neither its old state nor the snapshot's. |
+| `CoWorldCommon` | `[install]` | `section failed chunk={} section=block-events reason={}` | Replacing the boundary block-event queue threw for a reason other than the snapshot's own rows being refused, so the install reports `REFUSED_BLOCK_EVENTS`: terrain, metadata and schedules are the snapshot's, and whether the queue ended up the snapshot's, the old one or between them is not known here - which is why the caller keeps the chunk paused. |
 | `CoWorldCommon` | `[install]` | `section refused chunk={} section=light reason={}` | Restoring the light threw at the paused install tail, so the install reports `REFUSED_LIGHT`. |
 | `CoWorldCommon` | `[install]` | `section refused chunk={} section=entities reason={}` | The entity restore threw at the paused install tail, so the install reports `REFUSED_ENTITIES`. |
 | `CoWorldCommon` | `[install]` | `entities refused chunk={} reason={} detail={}` | The entity restore reported a refusal outcome, with the outcome and the detail it carried. |
@@ -153,7 +155,6 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[adapter]` | `capture end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}` | Capture finished with field counts and elapsed time. |
 | `CoWorldCommon` | `[adapter]` | `restore start unit={} tick={}` | Restore began for a unit. |
 | `CoWorldCommon` | `[adapter]` | `restore end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}` | Restore finished with field counts and elapsed time. |
-| `CoWorldCommon` | `[adapter]` | `boundary block_events={} reschedule={} neighbor_updater_empty={} ticks_consistent={}` | Empty-at-boundary invariants checked for a captured unit. |
 | `CoWorldCommon` | `[adapter]` | `manifest entry used kind={} target={}` | A manifest entry was exercised. |
 | `CoWorldCommon` | `[adapter]` | `goal coverage miss goal_class={} entity_type={}` | A goal class had neither certified nor shared coverage. |
 | `CoWorldCommon` | `[adapter]` | `rng routing tick={} routed={} unscoped={}` | Per-tick RNG partition routing counts. |
@@ -209,6 +210,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[disconnect]` | `session timed out session={} reclaimed={} kept={}` | A session's completed-cycle liveness timer expired: how many chunks went back to the real server and how many a live attempt still fenced. |
 | `CoWorldServer` | `[subserver]` | `snapshot pending verification chunk={} tick={}` | The install is correct so far but the engine has not published the light it queued yet, so the chunk waits at the given snapshot tick. |
 | `CoWorldServer` | `[subserver]` | `snapshot verified chunk={} tick={} version={}` | The install verified at the given tail, and the chunk's version anchor was published with the completed tick and version. |
+| `CoWorldServer` | `[subserver]` | `snapshot install threw chunk={} reason={}` | The install seam threw instead of returning an outcome, so the attempt is reported failed and the chunk is released to the real server with the rest of the cycle; the snapshots behind it still install. Distinct from `snapshot install failed`, which is the one-slot installer's own catch at warn level. |
 | `CoWorldClient` | `[rejoin]` | `declared cached chunks count={} radius={} view={}` | The client declared its cached chunks for this join: how many it sent, the radius it covered and its view radius. |
 | `CoWorldClient` | `[subserver]` | `snapshot part for another session refused` | A snapshot part named a session this client does not serve, so it was dropped instead of relayed. |
 | `CoWorldClient` | `[subserver]` | `snapshot part refused reason={}` | The snapshot reassembler refused a part and names why. |
