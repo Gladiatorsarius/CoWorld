@@ -21,6 +21,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
 
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.storage.LevelResource;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
@@ -36,7 +37,13 @@ import java.io.IOException;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
 import gladiatorsarius.coworld.common.sync.ManifestBuilder;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
+import gladiatorsarius.coworld.common.sync.WorldRoots;
 import gladiatorsarius.coworld.server.sync.ModStateEvidence;
+import gladiatorsarius.coworld.server.sync.WorldManifestSend;
+import gladiatorsarius.coworld.server.sync.WorldPartSender;
+import gladiatorsarius.coworld.server.sync.WorldPartSource;
+import gladiatorsarius.coworld.server.sync.WorldTransferHandoff;
+import gladiatorsarius.coworld.server.sync.WorldManifestSource;
 import gladiatorsarius.coworld.server.sync.TableModStateEvidence;
 import gladiatorsarius.coworld.server.sync.ModStateTable;
 import gladiatorsarius.coworld.server.handshake.Rejection;
@@ -454,6 +461,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (session != null && coordinator != null) coordinator.abandon(session);
 				var lanes = cycleLanes;
 				if (session != null && lanes != null) lanes.disconnect(session.sessionId());
+				if (session != null) worldTransfers.forget(session.sessionId());
 				// A session id is never reused, so its failure history ends with the connection.
 				if (session != null) childFailures.forget(session.sessionId());
 				// Its chunks are not the real server's again yet: the grace runs first, and the return happens on a
@@ -476,6 +484,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		});
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncCacheStatus.TYPE,
 			(payload, context) -> sync.onCacheStatus(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncWorldHave.TYPE,
+			(payload, context) -> receiveWorldHave(context.player(), context.responseSender(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncAdmissionResult.TYPE,
 			(payload, context) -> sync.onResult(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.Hello.TYPE, (payload, context) -> {
@@ -1585,9 +1595,72 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var server = player.level().getServer();
 		if (exchange != null && server != null) exchange.join(accept.sessionId(), server.getTickCount());
 		sendPayload(player, sender, accept);
+		// The world this session will stage before its child ticks, sent right after the accept so the client has it
+		// while the execution files are still arriving. The world transfer is a V3 payload, so a peer that agreed an
+		// older version is offered no manifest at all rather than a manifest whose parts it could not read.
+		if (accept.protocolVersion() >= ProtocolVersion.V3) {
+			sendWorldManifest(player, sender, accept.sessionId());
+		} else {
+			CoWorldLog.debug("[sync] no world manifest offered player={} protocol={}",
+				player.getGameProfile().name(), accept.protocolVersion());
+		}
 		if (player.level().getServer() != null) {
 			sync.start(player.level().getServer(), player, accept.sessionId(), accept.syncSpeedLimit(),
 				declared);
+		}
+	}
+
+	/** What each live session was sent, so its have-list can be answered against that revision. */
+	private static final WorldTransferHandoff worldTransfers = new WorldTransferHandoff();
+
+	/**
+	 * One session's world manifest. A server that cannot build it sends nothing: the client then stages nothing, its
+	 * child runs the world it generates, and nothing of that world is ever declared or published.
+	 *
+	 * <p>The captured manifest is kept for the session, because the transfer that follows is planned from it rather
+	 * than from a second build, and a have-list naming another revision is answered with nothing.
+	 */
+	private static void sendWorldManifest(ServerPlayer player, PacketSender sender, java.util.UUID sessionId) {
+		MinecraftServer server = player.level().getServer();
+		if (server == null) return;
+		String name = player.getGameProfile().name();
+		WorldManifestSend.send(() -> WorldManifestSource.capture(server, sessionId),
+			captured -> {
+				worldTransfers.remember(sessionId, captured.manifest(), captured.wire().revisionId());
+				sendPayload(player, sender, captured.wire());
+			},
+			reason -> CoWorldLog.warn("[sync] world manifest unavailable player={} reason={}", name, reason));
+	}
+
+	/**
+	 * A client's answer to its world manifest: the entries it already holds, verified by hash. Only the rest travels,
+	 * and the parts are read from the live save off the tick path.
+	 *
+	 * <p>The answer has to name the session's own revision. One that names another revision is a client that moved or
+	 * an old message, and it is ignored rather than answered from a world the server has left behind.
+	 */
+	private static void receiveWorldHave(ServerPlayer player, PacketSender sender, SyncPackets.SyncWorldHave have) {
+		var owned = ownershipSessions;
+		if (owned == null) return;
+		java.util.UUID session = owned.session(player.getUUID());
+		if (session == null || !session.equals(have.sessionId())) return;
+		var held = worldTransfers.answer(session, have.revisionId());
+		if (held.isEmpty()) {
+			CoWorldLog.debug("[sync] world have-list ignored session={} reason=unknown revision", session);
+			return;
+		}
+		MinecraftServer server = player.level().getServer();
+		if (server == null) return;
+		try {
+			var roots = WorldRoots.forSave(server.getWorldPath(LevelResource.ROOT));
+			var sent = WorldPartSender.send(held.get().manifest(), held.get().revisionId(), session,
+				have.entryIndexes(), WorldPartSource.of(roots),
+				part -> sendPayload(player, sender, part), SyncPackets.MAX_PART_BYTES);
+			CoWorldLog.debug("[sync] world parts sent session={} held={} parts={} bytes={}", session,
+				have.entryIndexes().length, sent.parts(), sent.bytes());
+		} catch (IOException | SyncFailure stopped) {
+			// The client keeps what arrived and asks for the rest again; nothing is declared from a partial staging.
+			CoWorldLog.warn("[sync] world transfer stopped session={} reason={}", session, stopped.getMessage());
 		}
 	}
 

@@ -26,6 +26,8 @@ public class CoWorldCommon implements ModInitializer {
 			CoWorldPackets.HELLO_PAYLOAD_LIMIT);
 		PayloadTypeRegistry.clientboundPlay().register(CoWorldPackets.Accept.TYPE, CoWorldPackets.Accept.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(CoWorldPackets.Decline.TYPE, CoWorldPackets.Decline.CODEC);
+		PayloadTypeRegistry.clientboundPlay().registerLarge(SyncPackets.WorldManifest.TYPE,
+			SyncPackets.WorldManifest.CODEC, SyncPackets.SYNC_MANIFEST_LIMIT);
 		PayloadTypeRegistry.clientboundPlay().registerLarge(SyncPackets.SyncManifest.TYPE,
 			SyncPackets.SyncManifest.CODEC, SyncPackets.SYNC_MANIFEST_LIMIT);
 		PayloadTypeRegistry.clientboundPlay().register(SyncPackets.SyncFilePart.TYPE,
