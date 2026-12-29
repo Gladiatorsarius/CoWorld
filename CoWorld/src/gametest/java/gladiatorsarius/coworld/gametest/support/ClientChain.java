@@ -122,6 +122,12 @@ public final class ClientChain {
 	 * child side too, so a child running at the normal log level proves nothing either way; the failure message says so.
 	 */
 	public static final String CHILD_SNAPSHOT_INSTALLED = "[subserver] snapshot installed chunk=";
+	/**
+	 * One snapshot reached the child over the link. It is the line the child writes when the snapshot arrives, before its
+	 * intake sees it, so it holds for a child that owns nothing: an install needs ownership, a receipt needs only the
+	 * relay. That makes this the row a client test without a claim can prove, and the install the row a claim adds.
+	 */
+	public static final String CHILD_SNAPSHOT_RECEIVED = "[subserver] snapshot received chunk=";
 	public static final String CHILD_COMMIT = "[subserver] commit attempt=";
 	/**
 	 * The post-offer links, one child line each, in the order the transfer walks them: readiness for the unit it
@@ -155,6 +161,12 @@ public final class ClientChain {
 	 * launcher's line - which names what actually went wrong - arrives later and is never read.
 	 */
 	public static final int CHILD_TIMEOUT_TICKS = 7_200;
+	/**
+	 * The snapshots the client relays once its child runs. The server sends this session a snapshot as soon as the
+	 * revision is published, so a child that is up has the whole wait to take one; the wait is this long because the
+	 * client holds every snapshot until the child reports its intake room at a tick tail.
+	 */
+	public static final int SNAPSHOT_TIMEOUT_TICKS = 1_200;
 	/** A claim round, the offer, the stop and the install. */
 	public static final int CLAIM_TIMEOUT_TICKS = 3_600;
 	/** A hand-back is bounded by the server's own grace and transfer budget. */

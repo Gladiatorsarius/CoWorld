@@ -271,6 +271,10 @@ public final class ClientNetworkBridge {
 	private void toChildSnapshot(SnapshotPackets.Snapshot snapshot) {
 		var relay = handovers;
 		int room = relay == null ? -1 : relay.intakeRoom();
+		// A snapshot this client holds because its child has not reported room looks exactly like one the server never
+		// sent, and the row that proves the child takes the world it is offered cannot tell them apart from the child's
+		// side alone. The room is -1 until the child reports one at its first tick tail, so the number says which.
+		CoWorldLog.debug("[subserver] snapshot received chunk={},{} room={}", snapshot.x(), snapshot.z(), room);
 		// Every snapshot goes into the hold first, so a relay never overtakes one already waiting and a snapshot
 		// that cannot be held is reported instead of being sent into a refusal. A child that has not reported a
 		// room yet is not assumed to have one: it reports its room at its first tick tail, before it can install

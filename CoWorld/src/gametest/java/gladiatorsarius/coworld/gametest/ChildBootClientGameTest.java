@@ -64,6 +64,16 @@ public final class ChildBootClientGameTest implements FabricClientGameTest {
 					+ " gameplay keys (" + CARRIED_KEYS + "), so the child would simulate the world on its own defaults."
 					+ " The scaffold is: " + properties.replace("\n", " | "));
 			}
+			// A child that runs and takes nothing is a child the client has nothing to relay to. The server sends this
+			// session chunk snapshots from the moment its revision is published, so the client is already holding them
+			// when the child starts; the child reports its intake room at its first tick tail and the hold drains into it.
+			// The row here is the receipt, not the install: a chunk installs only where this child is authorized for it,
+			// and a child boot test claims nothing, so an install belongs to the claim test. Nothing of this is visible
+			// on the child's side alone, which is why the client reports every snapshot it receives with the room it saw.
+			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_SNAPSHOT_RECEIVED),
+				ClientChain.SNAPSHOT_TIMEOUT_TICKS,
+				"child boot: the child took no snapshot over the link, so this client has a child that runs but has been"
+					+ " handed none of the world it was offered");
 			ClientChain.leave(context);
 		}
 	}
