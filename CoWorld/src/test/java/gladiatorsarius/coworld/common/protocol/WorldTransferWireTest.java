@@ -6,6 +6,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncWorldPart;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -16,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class WorldTransferWireTest {
 	private static final UUID SESSION = new UUID(0L, 7L);
+	private static final UUID SERVER = new UUID(0L, 8L);
+	private static final UUID WORLD = new UUID(0L, 9L);
 	private static final byte[] REVISION = filled((byte) 9);
 
 	private static byte[] filled(byte value) {
@@ -237,6 +240,98 @@ class WorldTransferWireTest {
 
 		assertEquals(limit, decoded.entryIndexes().length);
 		assertEquals(limit - 1, decoded.entryIndexes()[limit - 1]);
+	}
+
+	@Test
+	void aWorldManifestAtTheFirstSaveGenerationIsAccepted() {
+		// Zero is a real save state, not a missing one: the boundary must accept it.
+		var entry = new SyncPackets.WorldManifestEntry(5, "level.dat", 5L, REVISION);
+		byte[] revision = SyncPackets.revisionIdOf(SERVER, WORLD, 0L, List.of(entry));
+
+		var manifest = new SyncPackets.WorldManifest(SESSION, SERVER, WORLD, 0L, revision, List.of(entry));
+
+		assertEquals(0L, manifest.generation());
+	}
+
+	@Test
+	void aWorldManifestBeyondTheEntryBoundIsRefused() {
+		var entries = new java.util.ArrayList<SyncPackets.WorldManifestEntry>();
+		for (int index = 0; index <= CoWorldPackets.MAX_MANIFEST_ENTRIES; index++) {
+			entries.add(new SyncPackets.WorldManifestEntry(5, String.format("data/file-%06d.dat", index), 1L, REVISION));
+		}
+		byte[] revision = SyncPackets.revisionIdOf(SERVER, WORLD, 1L, entries);
+
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncPackets.WorldManifest(SESSION, SERVER, WORLD, 1L, revision, entries));
+	}
+
+	@Test
+	void aWorldManifestWithTwoEntriesForTheSamePathIsRefused() {
+		// Two spellings of one file inside a root would be installed twice; the manifest refuses the collision.
+		var first = new SyncPackets.WorldManifestEntry(5, "data/raids.dat", 5L, REVISION);
+		var second = new SyncPackets.WorldManifestEntry(5, "data/Raids.dat", 5L, REVISION);
+		var entries = List.of(first, second);
+		byte[] revision = SyncPackets.revisionIdOf(SERVER, WORLD, 1L, entries);
+
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncPackets.WorldManifest(SESSION, SERVER, WORLD, 1L, revision, entries));
+	}
+
+	@Test
+	void aWorldManifestKeepsItsOwnCopyOfTheEntries() {
+		// The caller's list must not be able to change a manifest after it was accepted.
+		var entry = new SyncPackets.WorldManifestEntry(5, "level.dat", 5L, REVISION);
+		var entries = new java.util.ArrayList<SyncPackets.WorldManifestEntry>();
+		entries.add(entry);
+		byte[] revision = SyncPackets.revisionIdOf(SERVER, WORLD, 1L, List.copyOf(entries));
+
+		var manifest = new SyncPackets.WorldManifest(SESSION, SERVER, WORLD, 1L, revision, entries);
+		entries.clear();
+
+		assertEquals(1, manifest.manifest().size());
+	}
+
+	@Test
+	void aWorldManifestEntryAtTheLastRootKindIsAccepted() {
+		var entry = new SyncPackets.WorldManifestEntry(SyncPackets.WorldManifest.WORLD_ROOT_STATISTICS,
+			"player.json", 3L, REVISION);
+
+		assertEquals(SyncPackets.WorldManifest.WORLD_ROOT_STATISTICS, entry.rootKind());
+		assertThrows(IllegalArgumentException.class, () -> new SyncPackets.WorldManifestEntry(
+			SyncPackets.WorldManifest.WORLD_ROOT_STATISTICS + 1, "player.json", 3L, REVISION));
+	}
+
+	@Test
+	void aWorldManifestOutOfCanonicalOrderIsRefused() {
+		var first = new SyncPackets.WorldManifestEntry(5, "level.dat", 5L, REVISION);
+		var second = new SyncPackets.WorldManifestEntry(6, "pack.zip", 4L, REVISION);
+		var reversed = List.of(second, first);
+		byte[] revision = SyncPackets.revisionIdOf(SERVER, WORLD, 1L, reversed);
+
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncPackets.WorldManifest(SESSION, SERVER, WORLD, 1L, revision, reversed));
+	}
+
+	@Test
+	void aWorldManifestEntryAtTheFirstRootKindIsAccepted() {
+		var entry = new SyncPackets.WorldManifestEntry(SyncPackets.WorldManifest.WORLD_ROOT_WORLD, "level.dat",
+			0L, REVISION);
+
+		assertEquals(SyncPackets.WorldManifest.WORLD_ROOT_WORLD, entry.rootKind());
+	}
+
+	@Test
+	void aZeroLengthWorldManifestEntryIsAccepted() {
+		// An empty file in the save is an ordinary entry, not a missing one.
+		var entry = new SyncPackets.WorldManifestEntry(5, "empty.dat", 0L, REVISION);
+
+		assertEquals(0L, entry.storedLength());
+	}
+
+	@Test
+	void aWorldManifestEntryWithAnInvalidPathIsRefused() {
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncPackets.WorldManifestEntry(5, "../escape.dat", 5L, REVISION));
 	}
 
 	@Test
