@@ -112,6 +112,16 @@ jobs:
       # The runner has no GPU: force Mesa's software rasterizer for both backends.
       LIBGL_ALWAYS_SOFTWARE: '1'
       MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
+      # 26.3 opens its window through SDL3 and asks it for an sRGB-capable OpenGL framebuffer, and
+      # Xvfb's GLX has no visual that matches, so the client failed to create the OpenGL backend and
+      # ran the whole suite on the Vulkan fallback. Through Mesa's EGL the same llvmpipe gives OpenGL
+      # 4.5, so SDL is told to use EGL instead of GLX and the tests run on the backend players run.
+      SDL_VIDEO_FORCE_EGL: '1'
+      # SDL prefers a Wayland desktop over the Xvfb display when the image offers one.
+      SDL_VIDEO_DRIVER: x11
+      # The runner has no sound card either: on ALSA, OpenAL cannot open a device and the client
+      # turns sound off with an error. OpenAL Soft's null backend is a device it can open.
+      ALSOFT_DRIVERS: 'null'
       COWORLD_GAMETEST_SERVER: 127.0.0.1:25565
     steps:
       - name: checkout repository
@@ -180,6 +190,17 @@ jobs:
           exit 1
       - name: run client game tests against it
         run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+      - name: check the accepting run opened an OpenGL window with a sound device
+        run: |
+          if ! grep -Fq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/latest.log; then
+            echo 'the client did not open an OpenGL window, so this run tested the fallback backend instead'
+            grep -F 'Using graphics backend' build/run/clientGameTest/logs/latest.log || true
+            exit 1
+          fi
+          if grep -Fq 'Failed to open OpenAL device' build/run/clientGameTest/logs/latest.log; then
+            echo 'the client could not open its audio device, so it ran with sound off'
+            exit 1
+          fi
       - name: stop the dedicated server after the accepting run
         run: |
           if [ -f server.pid ]; then kill "$(cat server.pid)" 2>/dev/null || true; fi
@@ -224,6 +245,17 @@ jobs:
           COWORLD_GAMETEST_EXPECT: decline
           COWORLD_GAMETEST_DECLINE_REASON: offloading disabled
         run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+      - name: check the declining run opened an OpenGL window with a sound device
+        run: |
+          if ! grep -Fq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/latest.log; then
+            echo 'the client did not open an OpenGL window, so this run tested the fallback backend instead'
+            grep -F 'Using graphics backend' build/run/clientGameTest/logs/latest.log || true
+            exit 1
+          fi
+          if grep -Fq 'Failed to open OpenAL device' build/run/clientGameTest/logs/latest.log; then
+            echo 'the client could not open its audio device, so it ran with sound off'
+            exit 1
+          fi
       - name: check the client recorded the decline
         run: |
           if ! grep -rFq 'declined reason=offloading disabled' build/run/clientGameTest/logs/; then
@@ -323,6 +355,13 @@ jobs:
     defaults:
       run:
         working-directory: CoWorld
+    env:
+      # The same headless display and sound device the client game test job uses; see the comments there.
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
+      SDL_VIDEO_FORCE_EGL: '1'
+      SDL_VIDEO_DRIVER: x11
+      ALSOFT_DRIVERS: 'null'
     steps:
       - name: checkout repository
         uses: actions/checkout@v6
@@ -344,7 +383,7 @@ jobs:
           key: coworld-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/build.yml') }}
       - name: install headless display libraries
         env:
-          PACKAGES: xvfb libgl1 libgl1-mesa-dri libopenal1
+          PACKAGES: xvfb libgl1 libgl1-mesa-dri libegl1 libegl-mesa0 libopenal1
         run: |
           set -euo pipefail
           missing=''
@@ -393,6 +432,17 @@ jobs:
             sleep 1
           done
           echo 'client started with CoWorld loaded and stayed alive'
+      - name: check the client opened an OpenGL window with a sound device
+        run: |
+          if ! grep -Fq 'Using graphics backend OpenGL' client.log; then
+            echo 'the client did not open an OpenGL window, so it started on the fallback backend instead'
+            grep -F 'Using graphics backend' client.log || true
+            exit 1
+          fi
+          if grep -Fq 'Failed to open OpenAL device' client.log; then
+            echo 'the client could not open its audio device, so it ran with sound off'
+            exit 1
+          fi
       - name: stop dev client
         if: always()
         run: |
