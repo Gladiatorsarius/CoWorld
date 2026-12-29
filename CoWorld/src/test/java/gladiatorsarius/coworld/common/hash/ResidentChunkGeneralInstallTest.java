@@ -74,6 +74,29 @@ class ResidentChunkGeneralInstallTest {
 		return writer.end().toByteArray();
 	}
 
+	/** The same root, without the light section: what the install tail's own capture carries. */
+	private static byte[] installRootWithoutLight(long subTickCount, String block, String entity) {
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginList("blocks");
+		writer.addCompound().putString("block", block).putInt("x", 0).putInt("y", 64).putInt("z", 0).end();
+		writer.end();
+		writer.beginList("entities");
+		writer.addCompound().putString("id", entity).end();
+		writer.end();
+		writer.beginCompound("extra").putLong("sub_tick_count", subTickCount).putByte("light_correct", (byte) 1);
+		writer.end();
+		return writer.end().toByteArray();
+	}
+
+	@Test
+	void aCaptureWithNoLightSectionStillMatchesAsInstalled() {
+		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
+
+		assertTrue(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot,
+			installRootWithoutLight(4L, "minecraft:stone", "minecraft:pig"), 4L, LIMITS),
+			"the light-less capture the install tail takes is compared without its light section");
+	}
+
 	@Test
 	void aRecaptureOfTheSnapshotAsTheInstallLeavesItIsAccepted() {
 		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");

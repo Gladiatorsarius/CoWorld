@@ -10,11 +10,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -68,13 +65,11 @@ public final class ResidentChunkGeneralInstall {
 	 * first differing publication to the verdict that ends it; the intake forgets it when the install it belongs to
 	 * ends without one, so an abandoned chunk does not leave a count behind for a later install to inherit.
 	 */
-	private static final Map<Column, Integer> lightRequeues = new ConcurrentHashMap<>();
-	/** One column, by dimension and position. */
-	private record Column(String dimension, int x, int z) {
-	}
-	/** The key one column's re-queue count lives under. */
-	private static Column columnKey(ServerLevel level, ChunkPos position) {
-		return new Column(level.dimension().identifier().toString(), position.x(), position.z());
+	private static final LightRequeueBudget lightRequeues = new LightRequeueBudget();
+
+	/** Forgets this column's re-queue count: the install it belonged to ended. */
+	private static void forgetColumn(ServerLevel level, ChunkPos position) {
+		lightRequeues.forget(level.dimension().identifier().toString(), position.x(), position.z());
 	}
 
 	/**
@@ -82,16 +77,13 @@ public final class ResidentChunkGeneralInstall {
 	 * install into the same column starts from zero rather than inheriting this one's re-queues.
 	 */
 	public static void forgetLightRequeues(String dimension, ChunkPos position) {
-		lightRequeues.remove(new Column(dimension, position.x(), position.z()));
+		lightRequeues.forget(dimension, position.x(), position.z());
 	}
 
 	/** Forget every re-queue count, for a session that stopped or a commit that supersedes its installs. */
 	public static void forgetAllLightRequeues() {
-		lightRequeues.clear();
+		lightRequeues.forgetAll();
 	}
-
-	/** A difference that survives this many re-queues is the destination's light, not a busy engine. */
-	private static final int MAX_LIGHT_REQUEUES = 3;
 
 	private ResidentChunkGeneralInstall() {
 	}
@@ -128,7 +120,7 @@ public final class ResidentChunkGeneralInstall {
 		}
 		// A new install into this column starts the deferred verification's re-queue count from zero: an earlier
 		// attempt that ended without a verdict (a failure, or an abandoned pending chunk) must not spend this one's.
-		lightRequeues.remove(columnKey(level, position));
+		forgetColumn(level, position);
 		try {
 			ResidentChunkTerrainInstall.replaceAtPausedTickTail(level, target, root, batch);
 		} catch (RuntimeException terrain) {
@@ -265,19 +257,13 @@ public final class ResidentChunkGeneralInstall {
 		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
 			// The engine neither queued nor published a layer the snapshot carries: it was dropped rather than
 			// published, and no later tail publishes it.
-			lightRequeues.remove(columnKey(level, position));
+			forgetColumn(level, position);
 			CoWorldLog.info("[install] light refused chunk={} reason={}", position.x() + "," + position.z(),
 				publication);
 			return Outcome.REFUSED_LIGHT;
 		}
 		try {
 			ResidentChunkLightBoundary.restoreFlagAtPausedTickTail(level, target, batch);
-		} catch (PublishedLightGate.Busy busy) {
-			// The flag restore reads the publication and is idempotent, so a publication that moved under it is a tail
-			// to try again rather than light that is not the snapshot's.
-			CoWorldLog.debug("[install] flag restore deferred chunk={} reason={}", position.x() + "," + position.z(),
-				busy.getMessage());
-			return Outcome.PENDING_VERIFICATION;
 		} catch (RuntimeException light) {
 			CoWorldLog.info("[install] section refused chunk={} section=light reason={}",
 				position.x() + "," + position.z(), light);
@@ -293,7 +279,7 @@ public final class ResidentChunkGeneralInstall {
 			var published = ResidentChunkLightBoundary.publication(level, position, lightRows);
 			if (published == ResidentChunkLightBoundary.Publication.PUBLISHED) {
 				// The snapshot's light is published and the flag is the snapshot's: nothing is left to re-queue here.
-				lightRequeues.remove(columnKey(level, position));
+				forgetColumn(level, position);
 				return Outcome.INSTALLED;
 			}
 			if (published == ResidentChunkLightBoundary.Publication.QUEUED) {
@@ -504,10 +490,10 @@ public final class ResidentChunkGeneralInstall {
 	 */
 	private static Outcome requeueLight(ServerLevel level, LevelChunk target, CompoundTag root) {
 		ChunkPos position = target.getPos();
-		var column = columnKey(level, position);
-		int requeued = lightRequeues.merge(column, 1, Integer::sum);
-		if (requeued > MAX_LIGHT_REQUEUES) {
-			lightRequeues.remove(column);
+		var dimension = level.dimension().identifier().toString();
+		int requeued = lightRequeues.spend(dimension, position.x(), position.z());
+		if (requeued > LightRequeueBudget.MAX) {
+			lightRequeues.forget(dimension, position.x(), position.z());
 			CoWorldLog.info("[install] light refused chunk={} reason={} requeues={}",
 				position.x() + "," + position.z(), ResidentChunkLightBoundary.Publication.BYTES_DIFFER,
 				requeued - 1);
@@ -516,7 +502,7 @@ public final class ResidentChunkGeneralInstall {
 		try {
 			restoreLight(level, target, root);
 		} catch (RuntimeException requeue) {
-			lightRequeues.remove(column);
+			lightRequeues.forget(dimension, position.x(), position.z());
 			CoWorldLog.info("[install] light requeue refused chunk={} reason={}",
 				position.x() + "," + position.z(), requeue);
 			return Outcome.REFUSED_LIGHT;

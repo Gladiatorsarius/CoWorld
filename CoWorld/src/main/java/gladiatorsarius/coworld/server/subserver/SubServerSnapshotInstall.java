@@ -496,18 +496,14 @@ public final class SubServerSnapshotInstall {
 				if (sameBoundary(queued, snapshot)) return false;
 			}
 			if (installed(snapshot)) return false;
-			// A snapshot for a chunk this child is still verifying, or still holding deferred, supersedes that
-			// attempt: the chunk is written again from the newer snapshot, the older one's verification would judge
-			// state it no longer holds, and a deferred older one sits at the front of the queue where it would be
-			// installed over the newer terrain.
+			// A newer snapshot supersedes what this chunk already holds: a queued older one leaves the queue, and a
+			// pending install is dropped only for a snapshot that is strictly newer, because the older one's
+			// verification would judge state it no longer holds. A snapshot that arrives after a newer one leaves both
+			// alone and is refused where every install passes, so a late snapshot cannot undo a newer write.
 			var key = new Key(snapshot.dimension().toString(), new ChunkPos(snapshot.x(), snapshot.z()));
 			synchronized (this) {
 				var held = pending.get(key);
 				var heldSnapshot = held == null ? null : snapshotOf(held.state());
-				// Only a strictly newer snapshot supersedes a pending install: the chunk is written again from it, and
-				// the older one's verification would judge state it no longer holds. An older snapshot leaves the
-				// pending install alone and is refused where every install passes, so a snapshot that arrives late
-				// cannot undo a newer write.
 				if (heldSnapshot == null || newerThan(heldSnapshot, snapshot)) pending.remove(key);
 				if (waiting.removeIf(queued -> sameChunk(queued, snapshot) && olderThan(queued, snapshot))) {
 					deferrals.remove(key);
