@@ -297,6 +297,39 @@ class ConsolidationPacketsTest {
     }
 
     @Test
+    void aReceiptNamingTheSameChunkTwiceIsRefusedOnRead() {
+        // The canonical order is strict, so a repeated member is refused instead of quietly deduplicated.
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        CoWorldPackets.writeIntLengthUtf(buf, WORLD.toString(), ConsolidationPackets.MAX_DIMENSION_BYTES);
+        buf.writeVarInt(2);
+        buf.writeInt(0);
+        buf.writeInt(0);
+        buf.writeInt(0);
+        buf.writeInt(0);
+        buf.writeBoolean(true);
+
+        assertThrows(IllegalArgumentException.class, () -> ConsolidationPackets.Applied.CODEC.decode(buf));
+    }
+
+    @Test
+    void aHistoryNamingTheSameChunkTwiceIsRefusedOnRead() {
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        buf.writeVarInt(1);
+        CoWorldPackets.writeIntLengthUtf(buf, WORLD.toString(), ConsolidationPackets.MAX_DIMENSION_BYTES);
+        buf.writeUUID(HISTORY);
+        buf.writeLong(1);
+        buf.writeVarInt(2);
+        buf.writeInt(0);
+        buf.writeInt(0);
+        buf.writeLong(1);
+        buf.writeInt(0);
+        buf.writeInt(0);
+        buf.writeLong(1);
+
+        assertThrows(IllegalArgumentException.class, () -> ConsolidationPackets.Prepared.CODEC.decode(buf));
+    }
+
+    @Test
     void aPrepareRequestNamingNoChunkIsRefused() {
         var chunks = new java.util.HashSet<ChunkPos>();
         chunks.add(null);
