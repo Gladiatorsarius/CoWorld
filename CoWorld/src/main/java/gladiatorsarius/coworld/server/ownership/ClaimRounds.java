@@ -312,6 +312,16 @@ public final class ClaimRounds {
             for (var boundary : Boundary.around(chunk)) {
                 var status = topology.status(key, boundary);
                 if (status == Status.RESOLVED) continue;
+                // Only a seam that can refuse is worth naming. A boundary toward a chunk this server does not
+                // track is the region edge and refuses nothing, so reporting it points at the wrong border while
+                // the real refusal sits somewhere else in the component. A region edge a unit owns is named.
+                var firstTracked = topology.revision(key, boundary.first()) != null;
+                var secondTracked = topology.revision(key, boundary.second()) != null;
+                if (!(firstTracked && secondTracked)
+                        && !((!firstTracked && topology.ownedElsewhere(key, boundary.first()))
+                            || (!secondTracked && topology.ownedElsewhere(key, boundary.second())))) {
+                    continue;
+                }
                 if (reportedUnresolved.add(dimension + ":" + boundary)) {
                     // Which side the verdict is missing for decides where to look: a tracked side with no summary
                     // never had its band accepted, an untracked side was retired before its band was read.
