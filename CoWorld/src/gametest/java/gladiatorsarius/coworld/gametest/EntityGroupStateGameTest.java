@@ -4,6 +4,9 @@ import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath;
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Group;
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Riding;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.CanonicalWriter;
+import gladiatorsarius.coworld.common.hash.CanonicalNbt;
+import gladiatorsarius.coworld.common.hash.EntityRestoreCore;
 import gladiatorsarius.coworld.common.hash.EntityStateBytes;
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.server.subserver.SubServerGroupInstall;
@@ -18,6 +21,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.List;
@@ -35,6 +39,102 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class EntityGroupStateGameTest {
 
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+
+	/**
+	 * #102's other half in a live level: an AI reference to a block is a dimension and a block position in the mob's own
+	 * state, so it survives the capture and the restore unchanged - the block itself does not travel with the entity.
+	 */
+	@GameTest(maxTicks = 200)
+	public void aMobKeepsItsBlockReferenceAcrossACaptureAndRestore(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(4, 1, 4));
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var villager = EntityTypes.VILLAGER.create(level, EntitySpawnReason.STRUCTURE);
+				if (villager == null) {
+					result.set("could not create the mob");
+					return;
+				}
+				villager.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(villager)) {
+					result.set("level refused the mob");
+					return;
+				}
+				var remembered = net.minecraft.core.GlobalPos.of(level.dimension(),
+					new BlockPos(origin.getX() + 6, origin.getY(), origin.getZ() + 6));
+				villager.getBrain().setMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.HOME, remembered);
+				var member = villager.getUUID();
+				var state = EntityStateBytes.capture(villager);
+				villager.discard();
+				var data = EntityRestoreCore.withoutPassengers(EntityStateBytes.decode(state, LIMITS));
+				var restored = EntityRestoreCore.create(level, member, Identifier.parse("minecraft:villager"), data)
+					.orElse(null);
+				if (restored == null) {
+					result.set("the mob could not be restored");
+					return;
+				}
+				var memory = ((net.minecraft.world.entity.npc.villager.Villager) restored).getBrain()
+					.getMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.HOME);
+				result.set(memory.isPresent() && memory.get().equals(remembered) ? "block reference"
+					: "the block reference was lost: " + memory);
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("block reference".equals(result.get()),
+			"a mob lost its block reference across a capture and a restore: " + result.get()));
+	}
+
+	/**
+	 * #102 in a live level: a payload that names a player is refused before anything is created, so a player never
+	 * becomes a member of a group and never rides a member's vehicle. The state is a real one with its type rewritten,
+	 * which is the only way a payload can name a player at all: the source roster keeps players out of every group.
+	 */
+	@GameTest(maxTicks = 200)
+	public void aPayloadThatNamesAPlayerIsRefusedBeforeAnythingIsCreated(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
+				if (stand == null) {
+					result.set("could not create the member");
+					return;
+				}
+				stand.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(stand)) {
+					result.set("level refused the member");
+					return;
+				}
+				var member = stand.getUUID();
+				var state = EntityStateBytes.capture(stand);
+				var data = EntityStateBytes.decode(state, LIMITS);
+				data.putString("id", "minecraft:player");
+				var writer = new CanonicalWriter().rootCompound();
+				CanonicalNbt.putAll(data, writer);
+				var forged = writer.end().toByteArray();
+				stand.discard();
+				var slots = new ServerEntityGroupSlots(level, LIMITS);
+				try {
+					slots.install(List.of(new GroupPackets.Member(member, forged)));
+					result.set("a player was installed as a group member");
+				} catch (RuntimeException refused) {
+					result.set(level.getEntity(member) == null ? "refused"
+						: "refused but something was created");
+				}
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("refused".equals(result.get()),
+			"a payload naming a player was not refused cleanly: " + result.get()));
+	}
 
 	/**
 	 * #99 in a live level: the group's authority is the chunk of its lead's position, and a member that lies in another
