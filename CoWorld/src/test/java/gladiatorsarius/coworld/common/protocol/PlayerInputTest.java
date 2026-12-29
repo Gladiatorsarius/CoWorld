@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.common.protocol;
 
-import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.entity.player.Input;
 import org.junit.jupiter.api.Test;
 
@@ -17,28 +16,7 @@ class PlayerInputTest {
 	private static final UUID PLAYER = new UUID(0, 82);
 	private static final Input KEYS = new Input(true, false, false, false, true, false, true);
 
-	@Test
-	void thePayloadTypeIsTheRegisteredOne() {
-		var input = new PlayerInput(SESSION, PLAYER, 1L, KEYS, 0.0f, 0.0f);
 
-		assertEquals(PlayerInput.TYPE, input.type(), "the payload registers itself under its own type");
-	}
-
-	@Test
-	void aPlayerInputRoundTrips() {
-		var input = new PlayerInput(SESSION, PLAYER, 40L, KEYS, 12.5f, -30.0f);
-		FriendlyByteBuf buf = Wire.buffer();
-
-		PlayerInput.CODEC.encode(buf, input);
-		var decoded = PlayerInput.CODEC.decode(buf);
-
-		assertEquals(SESSION, decoded.sessionId());
-		assertEquals(PLAYER, decoded.playerId());
-		assertEquals(40L, decoded.tick());
-		assertEquals(KEYS, decoded.keys(), "the game's own input survives the hop");
-		assertEquals(12.5f, decoded.yaw());
-		assertEquals(-30.0f, decoded.pitch());
-	}
 
 	@Test
 	void aRotationThatIsNotANumberIsRefused() {
@@ -61,14 +39,6 @@ class PlayerInputTest {
 		assertThrows(NullPointerException.class, () -> new PlayerInput(SESSION, PLAYER, 1L, null, 0.0f, 0.0f));
 	}
 
-	@Test
-	void trailingBytesAreRefused() {
-		FriendlyByteBuf buf = Wire.buffer();
-		PlayerInput.CODEC.encode(buf, new PlayerInput(SESSION, PLAYER, 1L, KEYS, 0.0f, 0.0f));
-		buf.writeByte(0);
-
-		Check.rejects(() -> PlayerInput.CODEC.decode(buf));
-	}
 
 	@Test
 	void aMessageIsOnlyForItsOwnSessionsPlayer() {

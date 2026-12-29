@@ -1,9 +1,5 @@
 package gladiatorsarius.coworld.common.protocol;
 
-import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Input;
 
 import java.util.Objects;
@@ -21,16 +17,12 @@ import java.util.UUID;
  * link is exactly what the client reported and exactly what a server applies. Yaw and pitch travel with it because a
  * movement direction is meaningless without the facing it was taken in.
  *
- * <p>Everything is bounded and a message that is not is refused rather than clamped: a non-finite or out-of-range
+ * <p>This is the record the input path passes around, not a payload: nothing registers it and no relay tag carries it.
+ * It is bounded, and a value that is not is refused rather than clamped: a non-finite or out-of-range
  * rotation is not a rotation a player had, and a negative tick is not a tick. A message names the session and the
  * player it belongs to, so the receiving side can refuse one that is not for its own player.
  */
-public record PlayerInput(UUID sessionId, UUID playerId, long tick, Input keys, float yaw, float pitch)
-	implements CustomPacketPayload {
-	public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "player_input");
-	public static final Type<PlayerInput> TYPE = new Type<>(ID);
-	public static final StreamCodec<FriendlyByteBuf, PlayerInput> CODEC = StreamCodec.of(PlayerInput::encode,
-		PlayerInput::decode);
+public record PlayerInput(UUID sessionId, UUID playerId, long tick, Input keys, float yaw, float pitch) {
 	/** A rotation beyond this is not a rotation: yaw wraps within a turn and pitch cannot leave the vertical. */
 	public static final float MAX_YAW = 360.0f;
 	public static final float MAX_PITCH = 90.0f;
@@ -53,28 +45,4 @@ public record PlayerInput(UUID sessionId, UUID playerId, long tick, Input keys, 
 		return sessionId.equals(session) && playerId.equals(player);
 	}
 
-	@Override
-	public Type<? extends CustomPacketPayload> type() {
-		return TYPE;
-	}
-
-	private static void encode(FriendlyByteBuf buf, PlayerInput value) {
-		buf.writeUUID(value.sessionId);
-		buf.writeUUID(value.playerId);
-		buf.writeVarLong(value.tick);
-		Input.STREAM_CODEC.encode(buf, value.keys);
-		buf.writeFloat(value.yaw);
-		buf.writeFloat(value.pitch);
-	}
-
-	private static PlayerInput decode(FriendlyByteBuf buf) {
-		UUID session = buf.readUUID();
-		UUID player = buf.readUUID();
-		long tick = buf.readVarLong();
-		Input keys = Input.STREAM_CODEC.decode(buf);
-		float yaw = buf.readFloat();
-		float pitch = buf.readFloat();
-		if (buf.isReadable()) throw new IllegalArgumentException("trailing player input bytes");
-		return new PlayerInput(session, player, tick, keys, yaw, pitch);
-	}
 }
