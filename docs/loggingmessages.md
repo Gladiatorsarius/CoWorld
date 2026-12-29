@@ -22,6 +22,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[sync]` | `execution files admitted from cache player={}` | The client verified the existing revision without requesting transfers. |
 | `CoWorldServer` | `[sync]` | `admission declined player={} reason={}` | The client refused the revision; no bytes were published there. |
 | `CoWorldServer` | `[sync]` | `admission unavailable player={} reason={}` | No manifest could be offered: identity, root or artifact problem. |
+| `CoWorldServer` | `[sync]` | `selected roots the installation does not have {}` | The installation has no `config/`, `versions/` or `libraries/` folder; those roots are skipped, not fatal. |
+| `CoWorldServer` | `[ownership]` | `no client can be admitted reason=missing mods root {}; offloading stays off until it exists` | The installation has no `mods/` folder, so no mod set can be described and every session is declined. |
 | `CoWorldServer` | `[sync]` | `admission aborted player={} reason={}` | The transfer stopped fail-closed; nothing is admitted. |
 | `CoWorldServer` | `[sync]` | `manifest queue is full player={}` | The manifest worker could not take the new session. |
 | `CoWorldServer` | `[sync]` | `read queue saturated; declining the session` | The read worker could not queue another batch, so admission stops. |

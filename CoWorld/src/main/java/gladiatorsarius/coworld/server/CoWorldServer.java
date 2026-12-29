@@ -181,15 +181,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (borders != null) BandChangeTrigger.install(borders);
 			var missingRoots = gladiatorsarius.coworld.server.sync.ServerSyncCoordinator.missingRoots(
 				server.getServerDirectory());
-			if (!missingRoots.isEmpty()) {
-				// The manifest is built from these four roots and a missing one fails it closed, so no client is
-				// admitted and nothing is ever offloaded. Name every missing root once, at start. A server that has
-				// been started once has mods/, libraries/ and versions/ already, because the server jar unpacks the
-				// last two before it stops at the EULA, and config/ is written by this mod own config load above;
-				// a directory with none of them has never run a server yet.
-				CoWorldLog.warn("[ownership] no client can be admitted reason=missing selected roots {}; offloading stays"
-					+ " off until they exist. A directory that has never run this server has none of them yet: start it"
-					+ " once so the server jar unpacks libraries/ and versions/", missingRoots);
+			if (missingRoots.contains("mods")) {
+				// The mod set is the one root a session cannot be described without: the mod-state rule already treats
+				// a server whose mods root cannot be read as having no evidence, and no evidence vetoes the child
+				// launch. Say it once, at start, instead of declining every join that follows.
+				CoWorldLog.warn("[ownership] no client can be admitted reason=missing mods root {}; offloading stays off"
+					+ " until it exists", missingRoots);
+			} else if (!missingRoots.isEmpty()) {
+				// versions/ and libraries/ belong to the layout an installation happens to have: a bundler server jar
+				// unpacks both on its first start, a development run has neither, and a launcher-managed directory
+				// carries versions/ only. A missing one is skipped rather than fatal, so it is named at debug.
+				CoWorldLog.debug("[sync] selected roots the installation does not have {}", missingRoots);
 			}
 			ownership = SubServerAgent.isSubServerRole() ? null : OwnershipSpine.from(config);
 			handBacks = ownership == null ? null : new OwnershipReclaimer(config.disconnectGraceTicks());

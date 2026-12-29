@@ -593,19 +593,29 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		return new ExecutionRoot(kind, base);
 	}
 
+	/**
+	 * The execution roots this installation actually has, in manifest order.
+	 *
+	 * <p>{@code docs/sync.md} scopes the transfer to the roots the installation has, not to four names it must carry:
+	 * a dedicated server has no launcher-side {@code versions} directory, and an installation that vendors its
+	 * libraries has no {@code libraries} directory either, so a root that is not there contributes no entries instead
+	 * of refusing every session. {@code mods} is the one root whose absence is fatal - the mod-state rule already
+	 * treats a server whose mods root cannot be read as having no evidence, and no evidence vetoes the child launch.
+	 */
 	static List<ExecutionRoot> executionRoots(Path serverDirectory) throws SyncFailure {
 		Path install = serverDirectory.toAbsolutePath().normalize();
-		List<ExecutionRoot> roots = List.of(
-			new ExecutionRoot(ExecutionRoot.MODS, install.resolve("mods")),
-			new ExecutionRoot(ExecutionRoot.CONFIG, install.resolve("config")),
-			new ExecutionRoot(ExecutionRoot.VERSIONS, install.resolve("versions")),
-			new ExecutionRoot(ExecutionRoot.LIBRARIES, install.resolve("libraries")));
-		for (ExecutionRoot root : roots) {
-			if (!Files.isDirectory(root.base())) {
-				throw SyncFailure.unsupported("selected root is missing: " + root.base());
+		List<ExecutionRoot> roots = new java.util.ArrayList<>(4);
+		for (int kind : new int[]{ExecutionRoot.MODS, ExecutionRoot.CONFIG, ExecutionRoot.VERSIONS,
+				ExecutionRoot.LIBRARIES}) {
+			Path base = install.resolve(ExecutionRoot.name(kind));
+			if (Files.isDirectory(base)) {
+				roots.add(new ExecutionRoot(kind, base));
 			}
 		}
-		return roots;
+		if (roots.isEmpty() || roots.getFirst().rootKind() != ExecutionRoot.MODS) {
+			throw SyncFailure.unsupported("the installation has no mods root: " + install.resolve("mods"));
+		}
+		return List.copyOf(roots);
 	}
 
 	/**
