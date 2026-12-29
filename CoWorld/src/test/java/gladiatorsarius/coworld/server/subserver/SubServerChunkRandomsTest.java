@@ -36,7 +36,7 @@ class SubServerChunkRandomsTest {
 
 		randoms.adopt(DIMENSION, CHUNK, state);
 
-		assertEquals(state, randoms.capture(DIMENSION, List.of(CHUNK)).get(CHUNK));
+		assertEquals(state, randoms.partitions(DIMENSION).captureAll(List.of(CHUNK)).get(CHUNK));
 	}
 
 	@Test
@@ -45,7 +45,7 @@ class SubServerChunkRandomsTest {
 		randoms.adopt(DIMENSION, CHUNK, state(41L, 7));
 		randoms.adopt(DIMENSION, OTHER, state(42L, 9));
 
-		var captured = randoms.capture(DIMENSION, List.of(CHUNK, OTHER));
+		var captured = randoms.partitions(DIMENSION).captureAll(List.of(CHUNK, OTHER));
 
 		assertEquals(state(41L, 7), captured.get(CHUNK));
 		assertEquals(state(42L, 9), captured.get(OTHER));
@@ -63,7 +63,7 @@ class SubServerChunkRandomsTest {
 	void capturingAChunkThatWasNeverAdoptedIsRefused() {
 		var randoms = new SubServerChunkRandoms();
 
-		assertThrows(IllegalStateException.class, () -> randoms.capture(DIMENSION, List.of(CHUNK)));
+		assertThrows(IllegalStateException.class, () -> randoms.partitions(DIMENSION).captureAll(List.of(CHUNK)));
 	}
 
 	@Test
@@ -72,7 +72,7 @@ class SubServerChunkRandomsTest {
 		randoms.adopt(DIMENSION, CHUNK, state(41L, 7));
 
 		assertEquals(state(41L, 7), randoms.release(DIMENSION, CHUNK));
-		assertThrows(IllegalStateException.class, () -> randoms.capture(DIMENSION, List.of(CHUNK)));
+		assertThrows(IllegalStateException.class, () -> randoms.partitions(DIMENSION).captureAll(List.of(CHUNK)));
 		assertThrows(IllegalStateException.class, () -> randoms.release(DIMENSION, CHUNK));
 	}
 
@@ -81,7 +81,7 @@ class SubServerChunkRandomsTest {
 		var randoms = new SubServerChunkRandoms();
 		assertThrows(NullPointerException.class, () -> randoms.adopt(null, CHUNK, state(41L, 7)));
 		assertThrows(NullPointerException.class, () -> randoms.adopt(DIMENSION, CHUNK, null));
-		assertThrows(NullPointerException.class, () -> randoms.capture(DIMENSION, null));
+		assertThrows(NullPointerException.class, () -> randoms.partitions(DIMENSION).captureAll(null));
 		assertThrows(NullPointerException.class, () -> randoms.release(DIMENSION, null));
 		assertNotNull(randoms.partitions(DIMENSION));
 	}
@@ -92,10 +92,10 @@ class SubServerChunkRandomsTest {
 		randoms.adopt(DIMENSION, CHUNK, state(41L, 7));
 		randoms.adopt(NETHER, CHUNK, state(42L, 9));
 
-		assertEquals(state(41L, 7), randoms.capture(DIMENSION, List.of(CHUNK)).get(CHUNK));
-		assertEquals(state(42L, 9), randoms.capture(NETHER, List.of(CHUNK)).get(CHUNK));
+		assertEquals(state(41L, 7), randoms.partitions(DIMENSION).captureAll(List.of(CHUNK)).get(CHUNK));
+		assertEquals(state(42L, 9), randoms.partitions(NETHER).captureAll(List.of(CHUNK)).get(CHUNK));
 		assertEquals(state(42L, 9), randoms.release(NETHER, CHUNK));
-		assertEquals(state(41L, 7), randoms.capture(DIMENSION, List.of(CHUNK)).get(CHUNK),
+		assertEquals(state(41L, 7), randoms.partitions(DIMENSION).captureAll(List.of(CHUNK)).get(CHUNK),
 			"handing the nether chunk back leaves the overworld chunk's streams standing");
 		assertTrue(randoms.holds(DIMENSION, CHUNK));
 		assertFalse(randoms.holds(NETHER, CHUNK));

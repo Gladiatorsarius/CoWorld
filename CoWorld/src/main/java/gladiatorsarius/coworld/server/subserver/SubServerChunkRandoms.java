@@ -5,7 +5,6 @@ import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -51,15 +50,17 @@ public final class SubServerChunkRandoms {
 		held.add(key);
 	}
 
-	/** The streams this child owns in one dimension, for a capture that needs to read them. */
+	/**
+	 * The streams this child owns in one dimension, for a capture that needs to read them.
+	 *
+	 * <p>This is the read the production path uses: {@code SubServerCycleDriver.forLevel} hands it to the staging that
+	 * captures a produced chunk, so a produced capture reads the streams the install adopted rather than a simulator
+	 * state that may have moved on. {@code RngCapture.Partitions.captureAll} is the per-chunk form of the same read,
+	 * for a caller that has a list of positions rather than the whole dimension.
+	 */
 	public RngCapture.Partitions partitions(String dimension) {
 		Objects.requireNonNull(dimension, "dimension");
 		return byDimension.computeIfAbsent(dimension, key -> new RngCapture.Partitions());
-	}
-
-	/** Capture the owned partitions of one dimension, for verification or handover, while the child still owns them. */
-	public Map<ChunkPos, RngCapture.PartitionState> capture(String dimension, List<ChunkPos> chunks) {
-		return partitions(dimension).captureAll(Objects.requireNonNull(chunks, "chunks"));
 	}
 
 	/** Whether this child holds a partition for this chunk, which a baseline replaces rather than refuses. */
