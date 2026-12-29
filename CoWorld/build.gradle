@@ -261,11 +261,12 @@ pitest {
 	// PIT mutates on a single thread by default, and the mutation job is the longest CI job. The CI
 	// runner has four cores, so four forks cut its wall clock without changing which mutants exist.
 	threads = 4
-	// A package joins once its unit tests reach every mutant in it. Two are in: the shared wire
-	// language, and the post-Accept simulation-distance payload. Mixins, the server and the client
-	// only run inside the game, so a unit test cannot reach them; the rest of common is not measured yet.
-	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*']
-	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*']
+	// A package joins once its unit tests reach every mutant in it. Four are in: the shared wire
+	// language, the post-Accept simulation-distance payload, the transfer unit, and the shared log
+	// switch. Mixins, the server and the client only run inside the game, so a unit test cannot reach
+	// them; the rest of common is not measured yet.
+	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*']
+	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*']
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
 	mutationThreshold = 100
