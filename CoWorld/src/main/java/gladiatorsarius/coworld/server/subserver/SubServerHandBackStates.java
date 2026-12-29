@@ -32,8 +32,10 @@ import net.minecraft.world.level.ChunkPos;
  * <p>A capture that refuses is not a member this child gives up on. The light gate can be busy, a neighbour update can
  * be queued and a chunk can be briefly unloaded, all of which pass; the unit stays queued with the members it has not
  * sent yet and is asked again at the next tail, so a transient refusal costs a tail instead of the whole attempt. A
- * member already sent is not sent again: the receiving side would count a second state of the same boundary as a
- * duplicate and spend the attempt's byte allowance on it. The attempt's own offer timeout is what ends the wait.
+ * member is not sent twice at the same boundary: the receiving side would count a second state of that boundary as a
+ * duplicate and spend the attempt's byte allowance on it. The attempt's own offer timeout is what ends the wait. The
+ * state at the stop is different: it is captured once, at the tail that froze the stop, and a refusal there is not
+ * retried, because the stop has already been answered and no later tail asks again.
  *
  * <p>The unit stays held until the attempt commits or aborts, because a stop always follows a readiness and the state at
  * the stop tick needs the generations the offer recorded. The preparation ends at the stop: nothing is prepared for the
