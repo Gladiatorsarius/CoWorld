@@ -22,19 +22,12 @@ public final class HandBackRequests {
 	/** Hand-backs already under way that still have units to begin on a later tick. */
 	private final Set<UUID> continuing = new LinkedHashSet<>();
 
-	/** One sustained-high-ping event, from any thread. */
-	public void sustainedHighPing(UUID sessionId, long rttMillis, int ticksAbove) {
-		if (sessionId == null) return;
-		synchronized (pending) {
-			pending.add(sessionId);
-		}
-	}
-
 	/**
-	 * The TPS guard took this session's whole reach away, so its units have to go back. Recorded on the same queue as a
-	 * sustained high ping, because the tick that acts on one is the tick that acts on the other.
+	 * One trigger asked for this session's units to go back, from any thread: a sustained high ping, or the TPS guard
+	 * taking the session's whole reach away. Both are one request, because the tick that acts on one acts on the other
+	 * and neither carries anything the drain reads.
 	 */
-	public void noReach(UUID sessionId) {
+	public void request(UUID sessionId) {
 		if (sessionId == null) return;
 		synchronized (pending) {
 			pending.add(sessionId);

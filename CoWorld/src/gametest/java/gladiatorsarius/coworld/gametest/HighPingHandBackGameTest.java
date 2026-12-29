@@ -48,7 +48,7 @@ public final class HighPingHandBackGameTest {
 
 		var requests = new HandBackRequests();
 		// What PingMonitor raises on the network thread once high_ping_ticks readings have been above the cap.
-		requests.sustainedHighPing(sessionId, 900L, 120);
+		requests.request(sessionId);
 		var started = RequestedHandBacks.start(ledger, handovers, (d, chunk) -> unit, requests, 30L, 8);
 
 		helper.assertTrue(started.sessions().equals(List.of(sessionId)), "the wrong session was acted on: "
@@ -73,7 +73,7 @@ public final class HighPingHandBackGameTest {
 		var ledger = new OwnershipLedger(10);
 		var handovers = new HandoverCoordinator(ledger, offer -> true, owner -> payload -> { });
 		var requests = new HandBackRequests();
-		requests.sustainedHighPing(new UUID(0, 42), 900L, 120);
+		requests.request(new UUID(0, 42));
 
 		var started = RequestedHandBacks.start(ledger, handovers, (d, chunk) -> unit, requests, 30L, 8);
 

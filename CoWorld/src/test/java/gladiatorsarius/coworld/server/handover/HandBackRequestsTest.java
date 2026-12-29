@@ -17,19 +17,18 @@ class HandBackRequestsTest {
 
 	@Test
 	void oneSessionIsRecordedOnceHoweverOftenItIsRaised() {
-		requests.sustainedHighPing(SESSION, 900L, 120);
-		requests.sustainedHighPing(SESSION, 800L, 120);
-		requests.noReach(SESSION);
+		requests.request(SESSION);
+		requests.request(SESSION);
 
 		assertTrue(requests.waiting());
-		assertEquals(List.of(SESSION), requests.drain(), "a repeated trigger is one request, not three");
+		assertEquals(List.of(SESSION), requests.drain(), "a repeated trigger is one request, not two");
 		assertFalse(requests.waiting(), "the drain empties the queue");
 	}
 
 	@Test
 	void aTriggerForNoSessionRecordsNothing() {
-		requests.sustainedHighPing(null, 900L, 120);
-		requests.noReach(null);
+		requests.request(null);
+		requests.request(null);
 
 		assertFalse(requests.waiting());
 		assertTrue(requests.drain().isEmpty());
@@ -37,7 +36,7 @@ class HandBackRequestsTest {
 
 	@Test
 	void aHandBackInProgressIsDrainedAgainButIsNotAFreshRequest() {
-		requests.sustainedHighPing(SESSION, 900L, 120);
+		requests.request(SESSION);
 		assertEquals(List.of(SESSION), requests.drain());
 
 		requests.continues(SESSION);
@@ -49,22 +48,22 @@ class HandBackRequestsTest {
 	@Test
 	void aTriggerDuringAContinuationIsActedOnOnce() {
 		requests.continues(SESSION);
-		requests.noReach(SESSION);
+		requests.request(SESSION);
 
 		assertEquals(List.of(SESSION), requests.drain(), "one session is one entry in one drain");
 	}
 
 	@Test
 	void twoSessionsAreDrainedInTheOrderTheyWereRaised() {
-		requests.sustainedHighPing(SESSION, 900L, 120);
-		requests.noReach(OTHER);
+		requests.request(SESSION);
+		requests.request(OTHER);
 
 		assertEquals(List.of(SESSION, OTHER), requests.drain());
 	}
 
 	@Test
 	void clearingForgetsRequestsAndContinuations() {
-		requests.sustainedHighPing(SESSION, 900L, 120);
+		requests.request(SESSION);
 		requests.continues(OTHER);
 
 		requests.clear();

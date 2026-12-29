@@ -22,7 +22,6 @@ public final class CoWorldPackets {
 	public static final int HELLO_PAYLOAD_LIMIT = 64 * 1024 * 1024;
 	public static final int CACHE_MANIFEST_LIMIT = 32 * 1024 * 1024;
 	public static final int MAX_MANIFEST_ENTRIES = 100_000;
-	public static final int MAX_STRING_BYTES = 128;
 	private static final Pattern TRAILING_DOTS_SPACES = Pattern.compile("[. ]+$");
 	private static final Set<String> WINDOWS_RESERVED_NAMES = Set.of("CON", "PRN", "AUX", "NUL", "COM1", "COM2",
 		"COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",

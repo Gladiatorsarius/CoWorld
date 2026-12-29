@@ -45,7 +45,7 @@ public final class ZeroReachHandBacks {
 			if (session == null) continue;
 			if (session.requestedRadius() > 0) continue;
 			if (ledger.ownedChunks(new OwnershipLedger.SubServer(window.sessionId())).isEmpty()) continue;
-			requests.noReach(window.sessionId());
+			requests.request(window.sessionId());
 			recorded++;
 		}
 		return recorded;
