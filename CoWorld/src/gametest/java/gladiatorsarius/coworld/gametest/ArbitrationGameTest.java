@@ -25,7 +25,9 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -50,6 +52,16 @@ public final class ArbitrationGameTest {
 	private static final int CAPTURE_ATTEMPTS = 4;
 	/** How many locations the fixture tries before it gives up on finding bands the rules accept. */
 	private static final int LOCATIONS = 5;
+	/**
+	 * Where this class builds, relative to the test's own structure origin. Every game test shares one world, so an
+	 * offset that another class also reaches puts two fixtures in the same cells, and this fixture requires its
+	 * component to be exactly its own line: a neighbour's dust line joins the component and the case flips. 2048 is
+	 * clear of every other gametest in the tree (ClaimRoundGameTest builds at 200..584, the redstone class at 300
+	 * absolute and at plot+1024), and the stride keeps the five candidate locations from overlapping each other.
+	 */
+	private static final int OFFSET = 2048;
+	/** How far apart the candidate locations are, in blocks: a three-chunk line and its ring need the room. */
+	private static final int LOCATION_STRIDE = 128;
 	/** How many chunks around the set the fixture also tracks, so every member's borders are known. */
 	private static final int RING = 2;
 	/** How far a claimant that is meant to lose stands from the set, in blocks. */
@@ -57,7 +69,7 @@ public final class ArbitrationGameTest {
 
 	@GameTest
 	public void aLiveCaughtUpSessionWinsTheChunkItStandsIn(GameTestHelper helper) {
-		var fixture = line(helper, 300, 1);
+		var fixture = line(helper, OFFSET, 1);
 		var ledger = new OwnershipLedger(10);
 		var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 		var sessions = new OwnershipSessions();
@@ -76,12 +88,13 @@ public final class ArbitrationGameTest {
 		helper.assertTrue(offer.source() == RealServer.INSTANCE, "a free chunk must come from the real server, got " + offer.source());
 		helper.assertTrue(offer.destination().equals(new SubServer(session)),
 			"the offer must go to the session the player is bound to, got " + offer.destination());
+		clear(helper.getLevel());
 		helper.succeed();
 	}
 
 	@GameTest
 	public void aSessionWithoutVerifiedStateIsNotRanked(GameTestHelper helper) {
-		var fixture = line(helper, 300, 1);
+		var fixture = line(helper, OFFSET, 1);
 		var ledger = new OwnershipLedger(10);
 		var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 		var sessions = new OwnershipSessions();
@@ -95,12 +108,13 @@ public final class ArbitrationGameTest {
 
 		helper.assertTrue(won.isPresent(), "a resolved unit must still close its round");
 		helper.assertTrue(won.get().isEmpty(), "a session without verified state must claim nothing, got " + won.get().size());
+		clear(helper.getLevel());
 		helper.succeed();
 	}
 
 	@GameTest
 	public void aZeroEffectiveRadiusClaimsNothing(GameTestHelper helper) {
-		var fixture = line(helper, 300, 1);
+		var fixture = line(helper, OFFSET, 1);
 		var ledger = new OwnershipLedger(10);
 		var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 		var sessions = new OwnershipSessions();
@@ -114,12 +128,13 @@ public final class ArbitrationGameTest {
 
 		helper.assertTrue(won.isPresent(), "a resolved unit must still close its round");
 		helper.assertTrue(won.get().isEmpty(), "a zero radius must request nothing, got " + won.get().size());
+		clear(helper.getLevel());
 		helper.succeed();
 	}
 
 	@GameTest
 	public void aPlayerWithoutAnAcceptedSessionIsNeverACandidate(GameTestHelper helper) {
-		var fixture = line(helper, 300, 1);
+		var fixture = line(helper, OFFSET, 1);
 		var ledger = new OwnershipLedger(10);
 		var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 		var sessions = new OwnershipSessions();
@@ -133,12 +148,13 @@ public final class ArbitrationGameTest {
 		var won = rounds.round(tick(helper), true, List.of(fixture.seed()), facts);
 		helper.assertTrue(won.isPresent() && won.get().isEmpty(),
 			"a round with no candidate must claim nothing");
+		clear(helper.getLevel());
 		helper.succeed();
 	}
 
 	@GameTest
 	public void aSessionWithoutARunningChildIsNotRanked(GameTestHelper helper) {
-		var fixture = line(helper, 300, 1);
+		var fixture = line(helper, OFFSET, 1);
 		var ledger = new OwnershipLedger(10);
 		var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 		var sessions = new OwnershipSessions();
@@ -152,12 +168,13 @@ public final class ArbitrationGameTest {
 		var won = rounds.round(tick(helper), true, List.of(fixture.seed()), facts);
 		helper.assertTrue(won.isPresent() && won.get().isEmpty(),
 			"a round with no attested child must claim nothing, got " + won.map(List::size));
+		clear(helper.getLevel());
 		helper.succeed();
 	}
 
 	@GameTest
 	public void theNearerPlayerWinsTheFreeChunk(GameTestHelper helper) {
-		var fixture = line(helper, 300, 1);
+		var fixture = line(helper, OFFSET, 1);
 		var ledger = new OwnershipLedger(10);
 		var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 		var sessions = new OwnershipSessions();
@@ -178,12 +195,13 @@ public final class ArbitrationGameTest {
 			"two eligible claimants must win one offer, got " + won.map(List::size));
 		helper.assertTrue(won.get().getFirst().offer().destination().equals(new SubServer(nearSession)),
 			"the nearer claimant must win, got " + won.get().getFirst().offer().destination());
+		clear(helper.getLevel());
 		helper.succeed();
 	}
 
 	@GameTest
 	public void anExactDistanceTieGoesToTheLowestUnsignedPlayerUuid(GameTestHelper helper) {
-		var fixture = line(helper, 300, 1);
+		var fixture = line(helper, OFFSET, 1);
 		var ledger = new OwnershipLedger(10);
 		var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 		var sessions = new OwnershipSessions();
@@ -206,12 +224,13 @@ public final class ArbitrationGameTest {
 		helper.assertTrue(won.get().getFirst().offer().destination().equals(new SubServer(lowSession)),
 			"an exact tie must go to the lowest unsigned player uuid, got "
 				+ won.get().getFirst().offer().destination());
+		clear(helper.getLevel());
 		helper.succeed();
 	}
 
 	@GameTest
 	public void aWholeSetIsArbitratedOnceAndAnIncumbentKeepsIt(GameTestHelper helper) {
-		var fixture = line(helper, 300, 3);
+		var fixture = line(helper, OFFSET, 3);
 		var ledger = new OwnershipLedger(10);
 		var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 		var sessions = new OwnershipSessions();
@@ -248,12 +267,13 @@ public final class ArbitrationGameTest {
 					.equals(incumbent),
 				"the incumbent must keep every member of the set, lost " + chunk);
 		}
+		clear(helper.getLevel());
 		helper.succeed();
 	}
 
 	@GameTest
 	public void aSetAtTheCapIsOfferedAsOneUnit(GameTestHelper helper) {
-		var fixture = line(helper, 300, 3);
+		var fixture = line(helper, OFFSET, 3);
 		var ledger = new OwnershipLedger(10);
 		var rounds = new ClaimRounds(ledger, new ClaimArbiter(fixture.chunks().size(), 12), fixture.topology());
 		var sessions = new OwnershipSessions();
@@ -275,12 +295,13 @@ public final class ArbitrationGameTest {
 					== RealServer.INSTANCE,
 				"reserving must leave every member with the real server, changed " + chunk);
 		}
+		clear(helper.getLevel());
 		helper.succeed();
 	}
 
 	@GameTest
 	public void aSetLargerThanTheCapIsNotArbitrated(GameTestHelper helper) {
-		var fixture = line(helper, 300, 3);
+		var fixture = line(helper, OFFSET, 3);
 		var ledger = new OwnershipLedger(10);
 		var rounds = new ClaimRounds(ledger, new ClaimArbiter(fixture.chunks().size() - 1, 12), fixture.topology());
 		var sessions = new OwnershipSessions();
@@ -299,6 +320,7 @@ public final class ArbitrationGameTest {
 					== RealServer.INSTANCE,
 				"a refused set must leave every member with the real server, changed " + chunk);
 		}
+		clear(helper.getLevel());
 		helper.succeed();
 	}
 
@@ -352,11 +374,32 @@ public final class ArbitrationGameTest {
 		return 16.0 * chunk.z() + 8;
 	}
 
+	/**
+	 * Every cell a fixture of the running test placed. A game test shares its world with the tests around it, so a
+	 * fixture hands its plot back instead of leaving a dust line for whatever runs next in those chunks.
+	 */
+	private static final List<BlockPos> PLACED = new ArrayList<>();
+
+	/** Sets one cell and remembers it, so the plot can be cleared after the verdict. */
+	private static void place(GameTestHelper helper, BlockPos pos, BlockState state) {
+		helper.getLevel().setBlockAndUpdate(pos, state);
+		PLACED.add(pos);
+	}
+
+	/** Hands the plot back as it was found: every cell this test placed becomes air again. */
+	private static void clear(Level level) {
+		for (var pos : PLACED) {
+			level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+		}
+		PLACED.clear();
+	}
+
 	/** A tracked line of chunks with a dust line across every border, captured through the live capture path. */
 	private static Fixture line(GameTestHelper helper, int offset, int count) {
+		PLACED.clear();
 		Status last = null;
 		for (int location = 0; location < LOCATIONS; location++) {
-			var fixture = attempt(helper, offset + location * 96, count);
+			var fixture = attempt(helper, offset + location * LOCATION_STRIDE, count);
 			last = fixture.component().status();
 			if (last == Status.RESOLVED && fixture.component().chunks().size() == count) {
 				return fixture;
@@ -398,8 +441,8 @@ public final class ArbitrationGameTest {
 			int borderX = (first.x() + index) * 16;
 			for (int dx = -2; dx <= 1; dx++) {
 				var pos = new BlockPos(borderX + dx, DUST_Y, origin.getZ());
-				helper.getLevel().setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
-				helper.getLevel().setBlockAndUpdate(pos, Blocks.REDSTONE_WIRE.defaultBlockState());
+				place(helper, pos.below(), Blocks.STONE.defaultBlockState());
+				place(helper, pos, Blocks.REDSTONE_WIRE.defaultBlockState());
 			}
 		}
 		// A capture can be refused on a chunk the level has not finished preparing, and a refused boundary is
