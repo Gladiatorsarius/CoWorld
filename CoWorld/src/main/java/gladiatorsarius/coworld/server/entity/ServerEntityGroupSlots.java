@@ -8,8 +8,8 @@ import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.ArrayList;
@@ -98,6 +98,17 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				if (!passenger.startRiding(vehicle)) {
 					throw new IllegalStateException("passenger refused its vehicle: " + member.uuid());
 				}
+			}
+			// Then the leashes, on the same rule: the entity that carries one is created with the holder's identity and
+			// nothing attaches it, so both ends have to be in the level before the link is made.
+			for (int index = 0; index < members.size(); index++) {
+				var holderId = EntityRestoreCore.leashHolderOf(decoded.get(index)).orElse(null);
+				if (holderId == null) continue;
+				var leashed = level.getEntity(members.get(index).uuid());
+				var holder = level.getEntity(holderId);
+				// A holder outside this group is not this install's to attach: it is not in the payload.
+				if (!(leashed instanceof Leashable leashable) || holder == null) continue;
+				leashable.setLeashedTo(holder, true);
 			}
 		} catch (RuntimeException failure) {
 			discard(created);

@@ -111,6 +111,25 @@ public final class EntityRestoreCore {
 		return Optional.ofNullable(capturedUuid(data.get("vehicle")));
 	}
 
+	/**
+	 * The entity this member is leashed to, when its saved data names one.
+	 *
+	 * <p>A leash is not a link the level re-attaches on its own: the entity that carries one is loaded with the holder's
+	 * identity and nothing looks that holder up, so the destination has to attach it once both ends are in the level.
+	 */
+	public static Optional<UUID> leashHolderOf(CompoundTag data) {
+		Objects.requireNonNull(data, "data");
+		var leash = data.get("leash");
+		if (leash == null) leash = data.get("Leash");
+		if (leash == null) return Optional.empty();
+		var captured = capturedUuid(leash);
+		if (captured != null) return Optional.of(captured);
+		var nativeId = nativeUuid(leash);
+		if (nativeId != null) return Optional.of(nativeId);
+		if (leash instanceof CompoundTag compound) return Optional.ofNullable(nativeUuid(compound.get("UUID")));
+		return Optional.empty();
+	}
+
 	/** A captured identity: sixteen bytes, most significant first. */
 	private static UUID capturedUuid(net.minecraft.nbt.Tag value) {
 		if (!(value instanceof net.minecraft.nbt.ByteArrayTag encoded) || encoded.getAsByteArray().length != 16) {
