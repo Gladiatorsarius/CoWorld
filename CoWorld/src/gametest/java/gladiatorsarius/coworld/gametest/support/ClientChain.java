@@ -246,7 +246,24 @@ public final class ClientChain {
 	 */
 	public static String await(ClientGameTestContext context, Capture capture, List<String> wanted,
 							   List<String> broken, int ticks, String failure) {
+		return await(context, capture, wanted, broken, List.of(), ticks, failure);
+	}
+
+	/**
+	 * The same wait, with a second list of failure lines matched anywhere in a line rather than at its start. A line the
+	 * client forwards from its child carries the child's own log prefix in front of it, so the child's message is never
+	 * at the start of the line the client wrote, and a prefix match against it can never fire.
+	 */
+	public static String await(ClientGameTestContext context, Capture capture, List<String> wanted,
+							   List<String> broken, List<String> brokenAnywhere, int ticks, String failure) {
 		for (int waited = 0; ; waited += POLL_TICKS) {
+			for (String needle : brokenAnywhere) {
+				String line = capture.firstContaining(needle);
+				if (line != null) {
+					trace("stopped", failure + " :: " + line);
+					throw new AssertionError(failure + ". The client reported: " + line);
+				}
+			}
 			for (String prefix : broken) {
 				String line = capture.first(prefix);
 				if (line != null) {
