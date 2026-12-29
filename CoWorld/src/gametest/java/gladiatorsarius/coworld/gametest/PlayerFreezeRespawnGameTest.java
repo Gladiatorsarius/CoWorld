@@ -38,7 +38,6 @@ public final class PlayerFreezeRespawnGameTest {
 
 		boolean frozen = freeze.frozen(player.getUUID());
 		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RECLAIMED);
-		freeze.setEnabled(false);
 		helper.assertTrue(!frozen, "a dead frozen player was still frozen after asking to respawn");
 		helper.succeed();
 	}
@@ -56,7 +55,6 @@ public final class PlayerFreezeRespawnGameTest {
 
 		boolean frozen = freeze.frozen(player.getUUID());
 		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RECLAIMED);
-		freeze.setEnabled(false);
 		helper.assertTrue(frozen, "a living player's freeze ended because they sent the respawn command");
 		helper.succeed();
 	}
@@ -79,7 +77,6 @@ public final class PlayerFreezeRespawnGameTest {
 		boolean frozen = freeze.frozen(player.getUUID());
 		player.wonGame = false;
 		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RECLAIMED);
-		freeze.setEnabled(false);
 		helper.assertTrue(frozen, "a player who came back through the end portal was unfrozen while still alive");
 		helper.succeed();
 	}
