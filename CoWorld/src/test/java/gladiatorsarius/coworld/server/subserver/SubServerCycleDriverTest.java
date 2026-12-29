@@ -50,9 +50,10 @@ class SubServerCycleDriverTest {
 	private static final History HISTORY = new History(DIMENSION.toString(), HISTORY_ID);
 
 	private final FakeSource source = new FakeSource();
+	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	private final SubServerCycleDriver driver = new SubServerCycleDriver(source,
 		new HeartbeatEmitter(new DeltaProducer(new CycleEnvelopeCodec(), new ResendHistory(600, 1_000_000))),
-		chunk -> OptionalLong.of(WATERMARK));
+		chunk -> OptionalLong.of(WATERMARK), versions);
 
 	private static ChunkCatchUp.Scope scope(ChunkPos chunk) {
 		return new ChunkCatchUp.Scope(ATTEMPT, DIMENSION, chunk, GENERATION);
@@ -122,7 +123,7 @@ class SubServerCycleDriverTest {
 		channel.tick(1L);
 		var frozenDriver = new SubServerCycleDriver(source,
 			new HeartbeatEmitter(new DeltaProducer(new CycleEnvelopeCodec(), new ResendHistory(600, 1_000_000))),
-			chunk -> OptionalLong.of(channel.appliedFloor(DIMENSION, chunk)));
+			chunk -> OptionalLong.of(channel.appliedFloor(DIMENSION, chunk)), versions);
 		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
 			new byte[] {1}));
 		assertTrue(frozenDriver.track(null, scope(CHUNK), SELECTED, boundary(TICK, VERSION), HISTORY, List.of()),
@@ -171,6 +172,23 @@ class SubServerCycleDriverTest {
 
 	private static java.util.function.Function<ChunkPos, List<? extends Entity>> noEntities() {
 		return chunk -> List.of();
+	}
+
+	@Test
+	void aProducedCycleMovesTheRecordedBoundary() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		assertTrue(driver.track(null, scope(CHUNK), SELECTED, boundary(TICK, VERSION), HISTORY, List.of()));
+		assertTrue(versions.boundary(DIMENSION, CHUNK).isEmpty(), "tracking alone records no boundary");
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
+
+		driver.tail(noEntities(), TICK + 1).orElseThrow();
+
+		// The chunk has produced TICK + 1, so that is the boundary a stale check has to compare a snapshot against:
+		// leaving it at the install anchor would let an older snapshot re-baseline the chunk backwards.
+		var recorded = versions.boundary(DIMENSION, CHUNK).orElseThrow();
+		assertEquals(TICK + 1, recorded.completedTick(), "the boundary moved with the produced frontier");
+		assertEquals(VERSION, recorded.version());
 	}
 
 	@Test
@@ -341,13 +359,13 @@ class SubServerCycleDriverTest {
 
 	@Test
 	void refusesToWorkWithoutItsInputs() {
-		assertThrows(NullPointerException.class, () -> new SubServerCycleDriver(null, null, null));
+		assertThrows(NullPointerException.class, () -> new SubServerCycleDriver(null, null, null, null));
 		assertThrows(NullPointerException.class, () -> driver.tail(null, TICK));
 		assertThrows(NullPointerException.class, () -> driver.retire(null));
 		assertThrows(NullPointerException.class,
 			() -> driver.track(null, scope(CHUNK), SELECTED, boundary(TICK, VERSION), HISTORY, null));
 		assertThrows(NullPointerException.class,
-			() -> SubServerCycleDriver.forLevel(null, null, null, null, chunk -> OptionalLong.empty()));
+			() -> SubServerCycleDriver.forLevel(null, null, null, null, chunk -> OptionalLong.empty(), null));
 		assertThrows(IllegalArgumentException.class,
 			() -> new SubServerCycleDriver.Produced(0, Map.of(), Map.of()));
 	}

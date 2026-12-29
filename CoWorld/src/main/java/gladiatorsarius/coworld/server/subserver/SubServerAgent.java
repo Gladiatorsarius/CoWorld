@@ -856,7 +856,7 @@ public final class SubServerAgent {
 				new ResendHistory(config.resendHistoryTicks(), config.resendHistoryBytes()))),
 			// A chunk with no lane answers zero rather than nothing: the driver reads "no answer" as a regression and
 			// drops the chunk as lost, which would stop a chunk that never received a delivery from ever producing.
-			chunk -> java.util.OptionalLong.of(inputs.appliedFloor(key, chunk))));
+			chunk -> java.util.OptionalLong.of(inputs.appliedFloor(key, chunk)), versions));
 	}
 
 	/** The entities of one chunk, which a capture and a producer both compare as part of it. */
