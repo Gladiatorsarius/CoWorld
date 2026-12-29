@@ -48,13 +48,27 @@ public final class ManifestBuilder {
 	}
 
 	private final FileHasher hasher;
+	private final ManifestHashCache cache;
 
 	public ManifestBuilder() {
-		this(ManifestBuilder::hash);
+		this(ManifestBuilder::hash, null);
+	}
+
+	/**
+	 * @param cache digests already computed for this installation, reused while a file's size and modification time
+	 *              match the stamp they were taken with; null hashes every file
+	 */
+	public ManifestBuilder(ManifestHashCache cache) {
+		this(ManifestBuilder::hash, cache);
 	}
 
 	ManifestBuilder(FileHasher hasher) {
+		this(hasher, null);
+	}
+
+	ManifestBuilder(FileHasher hasher, ManifestHashCache cache) {
 		this.hasher = hasher;
+		this.cache = cache;
 	}
 
 	ExecutionSnapshot build(SelectedRoots roots) throws IOException, SyncFailure {
@@ -230,7 +244,7 @@ public final class ManifestBuilder {
 		if (aliases.putIfAbsent(key, path) != null) {
 			throw new UnsupportedEntryException("duplicate or platform-colliding path: " + path);
 		}
-		byte[] hash = hasher.hash(file, attributes.size());
+		byte[] hash = digestOf(file, attributes.size(), attributes.lastModifiedTime().toMillis());
 		sink.add(rootKind, path, attributes.size(), hash);
 		stamps.put(file, new Stamp(attributes.size(), attributes.lastModifiedTime().toMillis()));
 	}
@@ -246,7 +260,7 @@ public final class ManifestBuilder {
 			rightPath.getBytes(StandardCharsets.UTF_8));
 	}
 
-	private static RuntimeArtifact artifact(Path file, Map<String, String> aliases, Map<Path, Stamp> stamps)
+	private RuntimeArtifact artifact(Path file, Map<String, String> aliases, Map<Path, Stamp> stamps)
 		throws IOException, SyncFailure {
 		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
 			throw SyncFailure.unsupported("runtime artifact is not a plain file: " + file);
@@ -256,9 +270,20 @@ public final class ManifestBuilder {
 		if (aliases.putIfAbsent("runtime:" + CoWorldPackets.platformAliasKey(name), name) != null) {
 			throw SyncFailure.unsupported("runtime artifact name collides: " + name);
 		}
-		byte[] hash = hash(file, attributes.size());
-		stamps.put(file, new Stamp(attributes.size(), attributes.lastModifiedTime().toMillis()));
+		long modified = attributes.lastModifiedTime().toMillis();
+		byte[] hash = digestOf(file, attributes.size(), modified);
+		stamps.put(file, new Stamp(attributes.size(), modified));
 		return new RuntimeArtifact(name, attributes.size(), hash);
+	}
+
+	/** One file's digest, from the cache when this installation has not changed it since the digest was taken. */
+	private byte[] digestOf(Path file, long size, long modified) throws IOException {
+		if (cache == null) return hasher.hash(file, size);
+		byte[] remembered = cache.lookup(file, size, modified);
+		if (remembered != null) return remembered;
+		byte[] digest = hasher.hash(file, size);
+		cache.remember(file, size, modified, digest);
+		return digest;
 	}
 
 	private static byte[] hash(Path file, long expectedSize) throws IOException {

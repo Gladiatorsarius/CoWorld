@@ -21,6 +21,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClaimArbiterTest {
@@ -214,6 +215,41 @@ class ClaimArbiterTest {
 
 		assertTrue(new ClaimArbiter(1, 12).allowsHandBack(WORLD, CENTER, mixed, HandBackReason.CONSOLIDATION));
 		assertFalse(POLICY.allowsHandBack(WORLD, CENTER, mixed, HandBackReason.CLEAN_SHUTDOWN));
+	}
+
+	@Test
+	void theWinnerIsTheProposalTheFullRankingPutsFirst() {
+		var diagonal = claimant(FIRST, FIRST, 11, 11);
+		var axis = claimant(SECOND, SECOND, 12, 8);
+		var view = freeView();
+
+		var ranked = POLICY.rank(WORLD, CENTER, view, List.of(diagonal, axis));
+		var winner = POLICY.winner(WORLD, CENTER, view, List.of(diagonal, axis));
+
+		assertEquals(ranked.getFirst(), winner);
+	}
+
+	@Test
+	void theWinnerIsTheFirstOfTheRankingWhateverTheDistanceSpread() {
+		var view = view(SINGLE, Map.of(), null);
+		var near = claimant(FIRST, FIRST, 0, 0);
+		var middle = claimant(SECOND, SECOND, 6, 0);
+		var far = claimant(OLD, OLD, 0, 9);
+
+		var candidates = List.of(far, near, middle);
+
+		var ranked = POLICY.rank(WORLD, CENTER, view, candidates);
+		var winner = POLICY.winner(WORLD, CENTER, view, candidates);
+
+		assertEquals(ranked.isEmpty() ? null : ranked.getFirst(), winner,
+			"the winner is the ranking's first element, whatever the distances and however many are eligible");
+	}
+
+	@Test
+	void aRoundWithNoEligibleCandidateHasNoWinner() {
+		var occupied = view(SINGLE, Map.of(CENTER, OCCUPIED), null);
+
+		assertNull(POLICY.winner(WORLD, CENTER, occupied, List.of(claimant(FIRST, FIRST, 8, 8))));
 	}
 
 	private static Claimant claimant(UUID session, UUID player, double x, double z) {
