@@ -439,6 +439,9 @@ public final class BorderBandCaptureDriver {
             }
             var revision = topology.revision(dimension, chunk);
             if (revision == null) {
+                // Not tracked yet, so this side cannot be read. The visit is not done: the boundary waits for
+                // that side to be tracked instead of being dropped with no verdict at all.
+                waiting.add(tracked);
                 continue;
             }
             var held = topology.summary(dimension, boundary, chunk);

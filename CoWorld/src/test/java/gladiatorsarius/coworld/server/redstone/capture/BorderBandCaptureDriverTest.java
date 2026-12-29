@@ -78,6 +78,27 @@ class BorderBandCaptureDriverTest {
     }
 
     @Test
+    void aBoundaryWhoseSideStoppedBeingTrackedBeforeTheVisitWaitsInsteadOfDropping() {
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+        // B stops being tracked between the mark and the visit, which is what a chunk unload does, and the
+        // entry stays queued because only the driver's own retire drops it.
+        topology.retire(DIMENSION, B);
+
+        driver.tick(null);
+        assertEquals(Status.MISSING, topology.status(DIMENSION, EAST),
+            "the boundary cannot resolve while one side is not tracked");
+
+        // B is tracked again without going through the driver, so nothing marks the boundary dirty a second
+        // time: the only way it is ever read is if the visit kept it waiting instead of dropping it.
+        topology.observe(DIMENSION, MIN_Y, HEIGHT, B);
+        driver.tick(null);
+
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, EAST),
+            "the boundary keeps its place instead of being dropped with no verdict for the life of the server");
+    }
+
+    @Test
     void reReadsASideWhoseRevisionMovedBeforeTheAccept() {
         var moved = new java.util.concurrent.atomic.AtomicBoolean();
         driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(), (server, request, tokens) -> {
