@@ -90,7 +90,7 @@ public final class VanillaRepeaterComparatorRule implements Rule {
             // A diode this rule does not model is a modded subclass, and nothing here can vouch for it.
             if (!modelsDiode(state)) throw bands.unsupported();
             var diode = cell.getKey();
-            var input = facing(bands, state, DiodeBlock.FACING);
+            var input = BandSteps.facing(bands, state, DiodeBlock.FACING);
             rearInput(bands, diode, state, input, resolved, edges);
             sideInput(bands, diode, input.getClockWise(), state.is(Blocks.REPEATER), resolved, edges);
             sideInput(bands, diode, input.getCounterClockWise(), state.is(Blocks.REPEATER), resolved, edges);
@@ -109,7 +109,7 @@ public final class VanillaRepeaterComparatorRule implements Rule {
         var rear = BandSteps.inside(bands, diode, input);
         if (rear == null) return; // The rear cell is in this chunk, so no path of it can cross the boundary.
         var token = bands.stateAt(rear);
-        if (air(token)) return; // Known air gives no input, analog or signal.
+        if (BandSteps.air(token)) return; // Known air gives no input, analog or signal.
         var cell = resolve(bands, token, resolved);
         if (cell.hasAnalogOutputSignal()) {
             if (rear.crossesChunk(diode)) {
@@ -134,7 +134,7 @@ public final class VanillaRepeaterComparatorRule implements Rule {
         var cell = BandSteps.inside(bands, diode, side);
         if (cell == null || !cell.crossesChunk(diode)) return;
         var token = bands.stateAt(cell);
-        if (air(token)) return; // Known air reads nothing.
+        if (BandSteps.air(token)) return; // Known air reads nothing.
         if (reads(bands, repeater, resolve(bands, token, resolved), side)) {
             edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(cell), Node.block(diode))));
         }
@@ -148,14 +148,14 @@ public final class VanillaRepeaterComparatorRule implements Rule {
     private boolean reads(Bands bands, boolean repeater, BlockState neighbour, Direction towardSide) {
         if (repeater) {
             // A repeater side takes a diode's direct signal only, and a diode gives it toward its output face.
-            return DiodeBlock.isDiode(neighbour) && facing(bands, neighbour, DiodeBlock.FACING) == towardSide;
+            return DiodeBlock.isDiode(neighbour) && BandSteps.facing(bands, neighbour, DiodeBlock.FACING) == towardSide;
         }
         if (neighbour.is(Blocks.REDSTONE_BLOCK) || neighbour.is(Blocks.REDSTONE_WIRE)) return true;
         if (!neighbour.isSignalSource()) return false; // A conductor answers nothing for a diode side.
         // A torch gives its direct signal only toward the block above it, and a diode side is horizontal.
         if (neighbour.is(Blocks.REDSTONE_TORCH) || neighbour.is(Blocks.REDSTONE_WALL_TORCH)) return false;
-        if (DiodeBlock.isDiode(neighbour)) return facing(bands, neighbour, DiodeBlock.FACING) == towardSide;
-        if (neighbour.is(Blocks.OBSERVER)) return facing(bands, neighbour, ObserverBlock.FACING) == towardSide;
+        if (DiodeBlock.isDiode(neighbour)) return BandSteps.facing(bands, neighbour, DiodeBlock.FACING) == towardSide;
+        if (neighbour.is(Blocks.OBSERVER)) return BandSteps.facing(bands, neighbour, ObserverBlock.FACING) == towardSide;
         // A source whose own per-face direct signal this rule does not model stays a potential input.
         return true;
     }
@@ -164,7 +164,7 @@ public final class VanillaRepeaterComparatorRule implements Rule {
     private void output(Bands bands, Position diode, Direction input, List<Dependency> edges) {
         var front = BandSteps.inside(bands, diode, input.getOpposite());
         if (front == null || !diode.crossesChunk(front)) return;
-        if (air(bands.stateAt(front))) return; // Known air reads nothing.
+        if (BandSteps.air(bands.stateAt(front))) return; // Known air reads nothing.
         edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(diode), Node.block(front))));
     }
 
@@ -186,15 +186,4 @@ public final class VanillaRepeaterComparatorRule implements Rule {
         return state;
     }
 
-    private static boolean air(String token) {
-        return "minecraft:air".equals(token) || "minecraft:cave_air".equals(token)
-                || "minecraft:void_air".equals(token);
-    }
-
-
-
-    private static Direction facing(Bands bands, BlockState state, EnumProperty<Direction> property) {
-        if (!state.hasProperty(property)) throw bands.unsupported();
-        return state.getValue(property);
-    }
 }
