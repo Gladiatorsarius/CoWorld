@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.LongSupplier;
 
 /**
  * The child's answer to a client's rejoin question: which of the chunks it was asked about can it still produce, and
@@ -23,7 +24,7 @@ import java.util.Optional;
  * asked chunk, and both are bounded here:
  *
  * <ul>
- * <li>at most {@link #MAX_HELD} chunks are in flight at once, whatever the client asks for;</li>
+ * <li>at most {@link #MAX_HELD} chunks are in flight per dimension, whatever the client asks for;</li>
  * <li>at most {@link #LOADS_PER_TICK} chunks are started per tick, so a rejoin cannot stall the child's own tick;</li>
  * <li>a chunk is only ever loaded when the source says it already exists, so a missing chunk is never generated -
  * it is simply left out of the answer and the real server sends it;</li>
@@ -38,12 +39,18 @@ import java.util.Optional;
  * <p>Child thread only. It loads nothing itself and sends nothing itself beyond handing the reply to the caller.
  */
 public final class ChildChunkHashes {
-	/** The most chunks in flight at once, so one client cannot make a child hold an unbounded number of chunks. */
+	/** The most chunks in flight per dimension, so one client cannot make a child hold an unbounded number of them. */
 	public static final int MAX_HELD = 256;
 	/** The most chunks started in one tick: a load and a capture are not free, and the child has a tick to finish. */
 	public static final int LOADS_PER_TICK = 2;
 	/** How long a loaded chunk may wait for its capture before it is released and left out of the answer. */
 	public static final int HOLD_TIMEOUT_TICKS = 400;
+	/**
+	 * How much of one child tick a rejoin answer may spend capturing. A capture is a whole chunk written canonically,
+	 * so two of them can cost more than the tick has; this is the ceiling the answer is held to, and it is a constant
+	 * rather than a setting because a child that spends its tick here stops simulating its own chunks.
+	 */
+	public static final long CAPTURE_BUDGET_NANOS = 2_000_000L;
 
 	/** What the child knows about a chunk it was asked for. */
 	public enum Presence {
@@ -146,11 +153,31 @@ public final class ChildChunkHashes {
 	 */
 	public int tick(long tick, Sends sends) {
 		Objects.requireNonNull(sends, "sends");
+		return tick(tick, sends, Long.MAX_VALUE, System::nanoTime);
+	}
+
+	/**
+	 * Answer what can be answered now, spending at most {@code budgetNanos} of this tick on captures.
+	 *
+	 * <p>The chunk count is not the whole cost: a capture is a whole chunk written canonically, so the time one takes
+	 * depends on the chunk. Once the budget is spent the rest keep waiting for a later tick rather than being given up
+	 * or answered with something less than their digest.
+	 *
+	 * @param clock the source of the elapsed time, so a test can spend the budget deterministically
+	 * @return how many chunks were captured this tick
+	 */
+	public int tick(long tick, Sends sends, long budgetNanos, LongSupplier clock) {
+		Objects.requireNonNull(sends, "sends");
+		Objects.requireNonNull(clock, "clock");
+		long start = clock.getAsLong();
 		int budget = LOADS_PER_TICK;
 		int captured = 0;
-		for (var entry : answers.entrySet()) {
-			Identifier dimension = entry.getKey();
-			Answer answer = entry.getValue();
+		// A copy of the key set, because a dimension that finishes inside this loop is removed from the map: iterating
+		// the live entry set and removing from it throws, and with two dimensions in flight that is the child's tick
+		// down rather than one dimension finishing.
+		for (Identifier dimension : new java.util.ArrayList<>(answers.keySet())) {
+			Answer answer = answers.get(dimension);
+			if (answer == null) continue;
 			Map<ChunkPos, Held> holding = held.get(dimension);
 			if (holding == null) continue;
 			// A chunk the child was asked about but does not know yet is resolved first: it is never loaded until the
@@ -176,7 +203,7 @@ public final class ChildChunkHashes {
 			}
 			var still = new ArrayList<ChunkPos>(answer.waiting.size());
 			for (ChunkPos position : answer.waiting) {
-				if (budget == 0) {
+				if (budget == 0 || clock.getAsLong() - start >= budgetNanos) {
 					still.add(position);
 					continue;
 				}

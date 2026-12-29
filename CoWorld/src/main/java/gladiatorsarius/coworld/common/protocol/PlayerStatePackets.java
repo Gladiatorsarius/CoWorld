@@ -33,15 +33,27 @@ import java.util.UUID;
  * cursor stack is one value, and a caller that cannot encode either has nothing to send. Both are bounded, so a
  * message cannot grow past what one payload carries.
  *
- * <p>This is a format and its tests. Nothing registers or sends it, and no path in the mod can install it or move a
- * player with it.
+ * <p>It is registered as a payload, sent down when a player is frozen for a child, sent back up when that child hands
+ * them home, and installed through {@code PlayerStateInstall}. A transfer is only installed if this server sent it,
+ * for the session the player is frozen for.
  */
 public final class PlayerStatePackets {
 	public static final int MAX_IDENTIFIER_CHARS = 256;
-	/** The most a player's saved data may be. A full inventory and ender chest are far smaller than this. */
-	public static final int MAX_SAVED_DATA_BYTES = 1024 * 1024;
+	/**
+	 * The most the whole transfer may be: one link frame, because one frame is what carries it.
+	 *
+	 * <p>The two field caps below are chosen so that a state at both of them at once is still a state the link can
+	 * frame. Sized independently they would not be: the relay refuses a payload larger than a frame, and that refusal
+	 * is the same one an unknown payload gets, so a state that only broke the size rule would look like a broken
+	 * message. A player's real save is far smaller than either cap.
+	 */
+	public static final int MAX_TOTAL_BYTES = SubServerLink.MAX_FRAME_BYTES - 512;
+	/** What the network layer must be willing to carry for this payload: one frame's worth. */
+	public static final int TRANSFER_PAYLOAD_LIMIT = SubServerLink.MAX_FRAME_BYTES;
 	/** The most the cursor stack's encoded form may be: one stack with its components. */
 	public static final int MAX_CURSOR_BYTES = 256 * 1024;
+	/** The most a player's saved data may be: what is left of a frame once the cursor stack is accounted for. */
+	public static final int MAX_SAVED_DATA_BYTES = MAX_TOTAL_BYTES - MAX_CURSOR_BYTES;
 	/** The most a velocity component may be: far beyond any movement a player can have, inside a double's range. */
 	public static final double MAX_VELOCITY = 3.0e7;
 

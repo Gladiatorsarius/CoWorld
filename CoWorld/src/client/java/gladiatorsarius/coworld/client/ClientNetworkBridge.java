@@ -501,6 +501,15 @@ public final class ClientNetworkBridge {
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE,
 			(payload, context) -> handovers.toChild(payload));
+		// A player's state going down to the child that has to simulate them crosses this client like any other
+		// handover message: the real server reaches the connection, the child is only reachable over its link.
+		ClientPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE,
+			(payload, context) -> handovers.toChild(payload));
+		// The word that the child no longer simulates that player crosses the same way.
+		ClientPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.PlayerRelease.TYPE,
+			(payload, context) -> handovers.toChild(payload));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> distanceUpdates
 			.poll(client.options.simulationDistance().get())
 			.ifPresent(ClientPlayNetworking::send));
