@@ -103,9 +103,13 @@ class PistonBoundFamilyWiringTest {
         var result = detectWithBoundRule(EAST, (bands, proposal) -> List.of(), null);
         assertEquals(Status.UNSUPPORTED, result.status(), "a move the evaluation cannot see refuses the boundary");
 
-        PistonProposalHold.installed().advance(10 + PistonProposalHold.PROPOSAL_TICKS);
+        var released = PistonProposalHold.installed().advance(10 + PistonProposalHold.PROPOSAL_TICKS);
 
         assertFalse(PistonProposalHold.overflowed(DIMENSION, EAST), "the marker expires with the proposals");
+        assertTrue(released.contains(new PistonProposalHold.Held(DIMENSION, EAST)),
+                "the expired overflow is released so the caller recaptures it");
+        assertEquals(Status.RESOLVED, detectWithBoundRule(EAST, (bands, proposal) -> List.of(), null).status(),
+                "the boundary resolves again once the overflow has expired");
     }
 
     @Test

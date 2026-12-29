@@ -13,6 +13,7 @@ import net.minecraft.world.level.Level;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -168,14 +169,14 @@ public final class PistonProposalHold {
      * completed. The cells the move changes are the base, the head, every pushed block and its destination, and every
      * destroyed cell; each one holds the boundaries its own chunk band belongs to.
      */
-    public static void resolved(Level level, BlockPos base, Direction facing, Direction pushDirection,
+    public static boolean resolved(Level level, BlockPos base, Direction facing, Direction pushDirection,
                                 List<BlockPos> toPush, List<BlockPos> toDestroy, long now) {
         var hold = installed;
         if (hold == null || level == null || base == null || facing == null || pushDirection == null
                 || toPush == null || toDestroy == null) {
-            return;
+            return false;
         }
-        hold.record(level, base, facing, pushDirection, toPush, toDestroy, now);
+        return hold.record(level, base, facing, pushDirection, toPush, toDestroy, now) > 0;
     }
 
     /**
@@ -190,21 +191,22 @@ public final class PistonProposalHold {
             entry.getValue().removeIf(proposal -> proposal.until() <= now);
             return entry.getValue().isEmpty();
         });
-        overflowed.entrySet().removeIf(entry -> entry.getValue() <= now);
-        if (held.isEmpty()) {
-            return List.of();
-        }
-        var released = new ArrayList<Held>();
+        var released = new LinkedHashSet<Held>();
         for (var entry : held.entrySet()) {
             if (entry.getValue() <= now) {
                 released.add(entry.getKey());
             }
         }
-        if (released.isEmpty()) {
-            return List.of();
-        }
         held.entrySet().removeIf(entry -> entry.getValue() <= now);
-        return List.copyOf(released);
+        // An overflow marker that expires is a refusal that has outlived its cause: the boundary was refused for a
+        // move the hold could not keep, and only a recapture reads it again. So it is released like a held boundary.
+        for (var entry : overflowed.entrySet()) {
+            if (entry.getValue() <= now) {
+                released.add(entry.getKey());
+            }
+        }
+        overflowed.entrySet().removeIf(entry -> entry.getValue() <= now);
+        return released.isEmpty() ? List.of() : List.copyOf(released);
     }
 
     /** Whether a pending proposal holds this boundary. */
@@ -221,8 +223,8 @@ public final class PistonProposalHold {
         return held.size();
     }
 
-    void record(Level level, BlockPos base, Direction facing, Direction pushDirection, List<BlockPos> toPush,
-                List<BlockPos> toDestroy, long now) {
+    int record(Level level, BlockPos base, Direction facing, Direction pushDirection, List<BlockPos> toPush,
+               List<BlockPos> toDestroy, long now) {
         this.now = now;
         var dimension = level.dimension().identifier().toString();
         var cells = new HashSet<Position>();
@@ -249,6 +251,7 @@ public final class PistonProposalHold {
         }
         CoWorldLog.debug("[redstone] piston proposal holds boundaries cells={} marks={} until={}", cells.size(),
             marks, until);
+        return marks;
     }
 
     private static void add(Set<Position> cells, BlockPos pos) {

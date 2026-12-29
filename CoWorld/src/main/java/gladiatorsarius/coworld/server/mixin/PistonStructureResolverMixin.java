@@ -49,8 +49,12 @@ public final class PistonStructureResolverMixin {
 		var resolver = (PistonStructureResolver) (Object) this;
 		var toPush = resolver.getToPush();
 		var toDestroy = resolver.getToDestroy();
-		PistonProposalHold.resolved(level, pistonPos, pistonDirection, pushDirection, toPush, toDestroy,
-			server.getTickCount());
+		if (!PistonProposalHold.resolved(level, pistonPos, pistonDirection, pushDirection, toPush, toDestroy,
+				server.getTickCount())) {
+			// No cell of this move sits in a band column, so no boundary is touched and there is nothing to prove.
+			// The proof reads chunk residency, so it is not paid for a move that cannot reach a border.
+			return;
+		}
 		var proof = new ResidentPositionCoverage.Proof() {
 			@Override
 			public boolean isCurrentOperation(ServerLevel candidate, Object operation) {
