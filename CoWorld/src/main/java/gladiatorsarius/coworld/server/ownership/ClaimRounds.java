@@ -9,6 +9,7 @@ import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Position;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.MemberSample;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.Sample;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Offer;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
@@ -86,8 +87,8 @@ public final class ClaimRounds {
      * What the round that ran last found before it reserved anything, so a server that reserves nothing can say
      * where it lost the round instead of only that it did. Every counter describes the same single round.
      */
-    public record Measure(int units, int noGraph, int unresolved, int noRevision, int readyCandidates,
-                          int largest, boolean refused, int offers) {
+    public record Measure(int units, int noGraph, int unresolved, int emptyComponent, int noRevision,
+                          int readyCandidates, int largest, boolean refused, int offers) {
     }
 
     private final OwnershipLedger ledger;
@@ -104,6 +105,7 @@ public final class ClaimRounds {
     private int measureUnits;
     private int measureNoGraph;
     private int measureUnresolved;
+    private int measureEmptyComponent;
     private int measureNoRevision;
     private boolean measureRefused;
     private int measureOffers;
@@ -213,14 +215,15 @@ public final class ClaimRounds {
      * the counters describe one round: a later round resets them.
      */
     public Measure measure() {
-        return new Measure(measureUnits, measureNoGraph, measureUnresolved, measureNoRevision, measureReady.size(),
-            measureLargest, measureRefused, measureOffers);
+        return new Measure(measureUnits, measureNoGraph, measureUnresolved, measureEmptyComponent, measureNoRevision,
+            measureReady.size(), measureLargest, measureRefused, measureOffers);
     }
 
     private void resetMeasure() {
         measureUnits = 0;
         measureNoGraph = 0;
         measureUnresolved = 0;
+        measureEmptyComponent = 0;
         measureNoRevision = 0;
         measureRefused = false;
         measureOffers = 0;
@@ -258,6 +261,36 @@ public final class ClaimRounds {
         }
     }
 
+    /** The boundaries whose refusal was already reported, so one broken seam writes one line, not one per round. */
+    private static final java.util.Set<String> reportedUnresolved = new java.util.HashSet<>();
+
+    /**
+     * Names the seam a round could not rank on, once per boundary for the life of the process. A component that
+     * is not RESOLVED refuses every seed in it, and the round line alone says only how many there were; the
+     * boundary, its status and the size of the component it holds are what says which seam to look at.
+     */
+    private void reportUnresolvedComponent(String key, Identifier dimension, RedstoneSetGraph.Component component) {
+        if (component.chunks().isEmpty()) {
+            if (reportedUnresolved.add("empty:" + dimension)) {
+                gladiatorsarius.coworld.server.log.CoWorldLog.info(
+                    "[redstone] claim component empty dimension={} status={}", dimension, component.status());
+            }
+            return;
+        }
+        for (var chunk : component.chunks()) {
+            for (var boundary : Boundary.around(chunk)) {
+                var status = topology.status(key, boundary);
+                if (status == Status.RESOLVED) continue;
+                if (reportedUnresolved.add(dimension + ":" + boundary)) {
+                    gladiatorsarius.coworld.server.log.CoWorldLog.info(
+                        "[redstone] claim component unresolved dimension={} status={} boundary={} chunks={}",
+                        dimension, status, boundary, component.chunks().size());
+                }
+                return;
+            }
+        }
+    }
+
     /** The component a seed ranks, or null when this server has no graph for its dimension. */
     private RedstoneSetGraph.Component component(Seed seed, RoundFacts round) {
         var graph = topology.graph(round.dimensionKey(seed.dimension()));
@@ -271,8 +304,17 @@ public final class ClaimRounds {
     private Sample sample(long tick, Seed seed, RedstoneSetGraph.Component component, RoundFacts round) {
         var dimension = seed.dimension();
         var key = round.dimensionKey(dimension);
-        if (component.status() != Status.RESOLVED || component.chunks().isEmpty()) {
+        if (component.chunks().isEmpty()) {
+            // A component with no members cannot be ranked either, but it is a different fault from a seam the
+            // rules refuse: the first is the graph's membership, the second the rules' verdict, and one counter
+            // for both hid which of the two a round lost.
+            measureEmptyComponent++;
+            reportUnresolvedComponent(key, dimension, component);
+            return null;
+        }
+        if (component.status() != Status.RESOLVED) {
             measureUnresolved++;
+            reportUnresolvedComponent(key, dimension, component);
             return null;
         }
         var chunks = new HashSet<ChunkPos>(component.chunks().size() * 2);

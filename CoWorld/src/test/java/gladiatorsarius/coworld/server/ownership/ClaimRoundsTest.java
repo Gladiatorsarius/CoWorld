@@ -163,6 +163,8 @@ class ClaimRoundsTest {
         assertEquals(0, measure.units(), "no unit was sampled");
         assertEquals(0, measure.noGraph(), "the dimension is tracked, so the graph exists");
         assertTrue(measure.unresolved() > 0, "the counter must name the unresolved component, got " + measure);
+        assertEquals(0, measure.emptyComponent(),
+            "an unresolved component has members, so it must not be counted as an empty one: " + measure);
         assertFalse(measure.refused(), "the round was not refused, it had nothing to rank");
     }
 
