@@ -19,8 +19,19 @@ import gladiatorsarius.coworld.common.sync.WorldManifest;
  *
  * <p>This holds no bytes and reads no files. It is the fact the transfer needs, kept where the server thread can reach
  * it without a second manifest build.
+ *
+ * <p>It also paces the answers. Answering one have-list reads up to a bounded number of the save's bytes and writes
+ * them into packets, on the server thread, so a client that asks again immediately after each answer would spend the
+ * whole tick on its own transfer; {@link #allowAnswer} lets one session be answered at most once per
+ * {@link #MIN_ANSWER_INTERVAL_MILLIS}. The client's own retry cadence is slower than that, so a transfer that is
+ * progressing is not slowed by it.
  */
 public final class WorldTransferHandoff {
+	/**
+	 * The shortest interval between two answers to one session. A client asks again one second apart, so this only
+	 * refuses a client that asks faster than the transfer can be served.
+	 */
+	public static final long MIN_ANSWER_INTERVAL_MILLIS = 500L;
 	/** One session's world manifest and the revision the client was told. */
 	public record Held(WorldManifest manifest, byte[] revisionId) {
 		public Held {
@@ -37,6 +48,7 @@ public final class WorldTransferHandoff {
 	}
 
 	private final Map<UUID, Held> bySession = new HashMap<>();
+	private final Map<UUID, Long> lastAnswerAt = new HashMap<>();
 
 	/** Remember what one session was sent. */
 	public void remember(UUID sessionId, WorldManifest manifest, byte[] revisionId) {
@@ -57,9 +69,27 @@ public final class WorldTransferHandoff {
 		return Optional.of(held);
 	}
 
+	/**
+	 * Whether this session may be answered now, and if so, that it has been.
+	 *
+	 * <p>The first answer to a session always passes: a session with no answer yet has nothing to wait for. A second
+	 * answer inside {@link #MIN_ANSWER_INTERVAL_MILLIS} is refused, so a have-list repeated in a burst costs the server
+	 * nothing instead of a save read per packet.
+	 *
+	 * @param nowMillis a monotonic millisecond clock, so the interval is not a wall-clock one
+	 */
+	public boolean allowAnswer(UUID sessionId, long nowMillis) {
+		Objects.requireNonNull(sessionId, "session id");
+		Long last = lastAnswerAt.get(sessionId);
+		if (last != null && nowMillis - last < MIN_ANSWER_INTERVAL_MILLIS) return false;
+		lastAnswerAt.put(sessionId, nowMillis);
+		return true;
+	}
+
 	/** Forget a session, which is what a disconnect does. */
 	public void forget(UUID sessionId) {
 		bySession.remove(sessionId);
+		lastAnswerAt.remove(sessionId);
 	}
 
 	/** How many sessions are held; a server that forgets on disconnect does not grow without bound. */

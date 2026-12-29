@@ -7,6 +7,7 @@ import java.util.Objects;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
+import gladiatorsarius.coworld.common.sync.WorldHave;
 import gladiatorsarius.coworld.common.sync.WorldManifest;
 import gladiatorsarius.coworld.common.sync.WorldManifestWire;
 import gladiatorsarius.coworld.common.sync.WorldTransferClient;
@@ -96,21 +97,29 @@ public final class ClientWorldTransfer {
 		this.reason = null;
 	}
 
-	/** The entry indexes this client already holds in {@code levelDirectory}, for its answer to the manifest. */
-	public int[] haveList(Path levelDirectory) {
-		if (transfer == null) return new int[0];
+	/** What this client already holds in {@code levelDirectory}, for its answer to the manifest. */
+	public WorldHave haveList(Path levelDirectory) {
+		if (transfer == null) return WorldHave.none();
 		return transfer.haveList(levelDirectory);
 	}
 
 	/** Record what the answer said this client holds, so those entries are neither asked for nor waited on. */
-	public void reuse(int[] held) {
+	public void reuse(WorldHave held) {
 		if (transfer == null) return;
 		transfer.reuse(held);
 	}
 
-	/** The entry indexes this client holds now: what it already had plus what has arrived since. */
-	public int[] haveNow() {
-		return transfer == null ? new int[0] : transfer.haveNow();
+	/**
+	 * What this client holds now: what it already had plus what has arrived since, entry by entry and byte by byte, so
+	 * a repeated answer resumes an entry the answer budget cut instead of restarting it.
+	 */
+	public WorldHave haveNow() {
+		return transfer == null ? WorldHave.none() : transfer.haveNow();
+	}
+
+	/** Whether the install removed a level directory that held nothing of this revision rather than completing one. */
+	public boolean replacedLevelDirectory() {
+		return transfer != null && transfer.replacedLevelDirectory();
 	}
 
 	/** The entry indexes still missing, ascending. */

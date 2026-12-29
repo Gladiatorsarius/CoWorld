@@ -5,17 +5,19 @@ public final class ProtocolVersion {
 	/** A transfer unit names the entity groups it carries, and a group's state travels as its own payload. */
 	public static final int V2 = 2;
 	/**
-	 * The version the world transfer and the handover shadow messages already belong to. Nothing gates a payload on
-	 * the announced version, and this constant does not by itself change what a peer sends.
+	 * The version the world transfer belongs to, and the one this build announces. The world manifest, the answer to
+	 * it and the parts that follow are offered only to a peer that announced this version, because a peer below it
+	 * cannot read them; that gate is the one place the announced number decides what a session carries.
 	 */
 	public static final int V3 = 3;
-	/** The top of the accepted range. Not what this build announces: see {@link #ANNOUNCED}. */
+	/** The top of the accepted range, which is the version this build announces: see {@link #ANNOUNCED}. */
 	public static final int CURRENT = V3;
 	/**
 	 * The version this build announces in its Hello and writes in its Accept. The two must be the same number or the
-	 * client refuses the answer, so both sides read this constant rather than spelling a version out.
+	 * client refuses the answer, so both sides read this constant rather than spelling a version out. A peer below
+	 * this version is admitted by {@link #isSupported} and then offered no world transfer.
 	 */
-	public static final int ANNOUNCED = V1;
+	public static final int ANNOUNCED = V3;
 	public static final String V1_SCHEMA_ID = "coworld-v1";
 	/**
 	 * The version of the {@code coworld-v1} schema this build writes. It moves when a chunk's canonical bytes or their
@@ -32,7 +34,8 @@ public final class ProtocolVersion {
 	 * what admits a peer at all. The handshake checks this first and the release version second, so a peer of another
 	 * release is declined by the release check, not here. Acceptance is not a capability: nothing here promises a
 	 * payload the peer announced a version for, and the attestation is gated on the attestation arriving, never on the
-	 * announced number. Add a version by extending this range, and keep the numbers contiguous.
+	 * announced number. A payload that does need a version is gated where it is offered, as the world transfer is on
+	 * V3. Add a version by extending this range, and keep the numbers contiguous.
 	 */
 	public static boolean isSupported(int protocolVersion) {
 		return protocolVersion >= V1 && protocolVersion <= CURRENT;

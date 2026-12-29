@@ -146,7 +146,7 @@ class ClientWorldTransferTest {
 		Path level = Files.createDirectories(temp.resolve("level"));
 		Files.write(level.resolve("level.dat"), content("level"));
 
-		assertArrayEquals(new int[] {0}, state.haveList(level));
+		assertArrayEquals(new int[] {0}, state.haveList(level).entryIndexes());
 	}
 
 	@Test
@@ -234,7 +234,8 @@ class ClientWorldTransferTest {
 		Path level = Files.createDirectories(temp.resolve("child"));
 		Files.write(level.resolve("level.dat"), content("level"));
 
-		assertArrayEquals(new int[] {0}, state.haveList(level), "the level directory already holds the entry");
+		assertArrayEquals(new int[] {0}, state.haveList(level).entryIndexes(),
+			"the level directory already holds the entry");
 
 		assertTrue(state.complete(), "a client that holds every entry is owed nothing and must not wait");
 		assertEquals(WorldLaunchGate.Decision.LAUNCH,
@@ -251,7 +252,7 @@ class ClientWorldTransferTest {
 		Path level = Files.createDirectories(temp.resolve("child"));
 		Files.write(level.resolve("level.dat"), content("level"));
 
-		assertArrayEquals(new int[] {0}, state.haveList(level), "the unchanged entry is reused");
+		assertArrayEquals(new int[] {0}, state.haveList(level).entryIndexes(), "the unchanged entry is reused");
 		assertFalse(state.complete(), "the entry that changed is still owed");
 		assertArrayEquals(new int[] {1}, state.missing());
 		assertEquals(WorldLaunchGate.Decision.WAIT,

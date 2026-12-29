@@ -122,6 +122,16 @@ public final class WorldTransferReceiver implements AutoCloseable {
 			&& received[index] >= manifest.entries().get(index).storedLength();
 	}
 
+	/**
+	 * How many of one entry's recorded bytes are here.
+	 *
+	 * <p>This is what a repeated have-list names for an entry that is only part way here, and it is where the next
+	 * answer starts: an entry larger than one answer's budget is cut inside the entry, and the byte count is the resume.
+	 */
+	public long received(int index) {
+		return index < 0 || index >= manifest.entryCount() ? 0L : received[index];
+	}
+
 	/** The entry indexes whose recorded bytes are not all here yet, ascending. */
 	public int[] missing() {
 		int[] missing = new int[manifest.entryCount()];

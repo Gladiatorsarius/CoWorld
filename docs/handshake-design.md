@@ -176,7 +176,7 @@ Malformed length prefixes are rejected before allocation.
 | Record | Field | Type and bounds | Required validation |
 |---|---|---|---|
 | Hello | release version | UTF-8 string, 1-32 encoded bytes | Exact CoWorld release match; the protocol version is checked first, then the release version |
-| Hello | protocol version | Signed 32-bit `int` | A version `ProtocolVersion.isSupported` accepts; there is no negotiation down to a lower version. The protocol check cannot fire for a valid Hello, because the codec already refuses an unsupported version. The play connection announces `ProtocolVersion.ANNOUNCED`, which is V1 today |
+| Hello | protocol version | Signed 32-bit `int` | A version `ProtocolVersion.isSupported` accepts; there is no negotiation down to a lower version. The protocol check cannot fire for a valid Hello, because the codec already refuses an unsupported version. The play connection announces `ProtocolVersion.ANNOUNCED`, which is V3 today |
 | Hello | offloading preference | Boolean | Required |
 | Hello | disk allowance | Signed 64-bit `long`, bytes | Negative values make Hello invalid; zero or negative declines; values above `Long.MAX_VALUE` are not representable |
 | Hello | client simulation distance | Signed 32-bit `int`, chunks | Negative values make Hello invalid; zero remains valid but yields zero radius |
@@ -209,7 +209,7 @@ with no terminator or end tag.
 |---|---|---|---|
 | Keepalive probe | ID | Signed 64-bit `long` with the sign bit set | Unique per connection, never a vanilla millisecond challenge; only an ID owned by this listener is consumed |
 | Keepalive probe | sequence | Implicit 1-3 | Follow-up probes are sent only after the previous ID is echoed; a reply for another sequence declines |
-| Accept | protocol version | Signed 32-bit `int` | The codec accepts any version `ProtocolVersion.isSupported` admits, and the server writes `ProtocolVersion.ANNOUNCED` whatever the peer announced. The client then requires exactly the version it announced, so a session needs both sides on `ANNOUNCED`: a peer that announced V2 or V3 is admitted by the codec and then dropped by the client. When the client drops the Accept, the server has already taken the session and keeps the slot until disconnect. |
+| Accept | protocol version | Signed 32-bit `int` | The codec accepts any version `ProtocolVersion.isSupported` admits, and the server writes `ProtocolVersion.ANNOUNCED` whatever the peer announced. The client then requires exactly the version it announced, so a session needs both sides on `ANNOUNCED`: a peer that announced V1 or V2 is admitted by the codec and then dropped by the client. When the client drops the Accept, the server has already taken the session and keeps the slot until disconnect. |
 | Accept | requested ownership radius | Signed 32-bit `int`, chunks | `min(client simulation distance, max_ownership_radius)`, non-negative |
 | Accept | sync speed limit | Signed 64-bit `long`, bytes/second | Must be the configured non-negative server value |
 | Accept | session ID | 16-byte UUID | Freshly generated for this accepted connection |

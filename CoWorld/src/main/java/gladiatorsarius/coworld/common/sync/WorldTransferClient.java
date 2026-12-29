@@ -13,9 +13,17 @@ import java.util.Objects;
  * {@link #accept} takes the parts that come back. {@link #install(Path)} verifies every entry against the manifest and
  * only then writes the level directory, and reports whether the world is now staged.
  *
+ * <p>{@link #haveNow()} is the answer a repeated have-list sends while a transfer is still owed parts. It names what
+ * the client holds now, entry by entry, including the bytes of an entry that arrived only in part: one answer to a
+ * have-list carries a bounded number of bytes, so an entry larger than that bound is cut inside the entry, and the
+ * byte count is where the next answer starts. That is what makes the repeat a resume rather than a restart the
+ * receiver would refuse.
+ *
  * <p>Reuse is the same install with less to do: the entries the answer named are already in the level directory, so
- * only the entries that changed are written into it, each verified against its manifest hash as it is written, and a
- * level directory that holds anything which is not an entry of this revision is still refused rather than merged.
+ * only the entries that changed are written into it, each verified against its manifest hash as it is written. A
+ * level directory that holds nothing of this revision cannot be completed at all, so the transfer that holds the whole
+ * world replaces it instead of being refused forever; one that holds part of it is completed and a file that is not an
+ * entry of this revision is still not merged.
  *
  * <p>The staging directory is the client's own and is emptied by a successful install. Nothing here starts a child,
  * declares a chunk or publishes a world: it answers the one question the launch depends on, which is whether this
@@ -26,8 +34,9 @@ public final class WorldTransferClient {
 	private final byte[] revisionId;
 	private final Path stagingDirectory;
 	private WorldTransferReceiver receiver;
-	private int[] held = new int[0];
+	private WorldHave held = WorldHave.none();
 	private boolean installed;
+	private boolean replacedLevelDirectory;
 
 	/**
 	 * Open a transfer for one revision.
@@ -56,18 +65,29 @@ public final class WorldTransferClient {
 	}
 
 	/**
-	 * The entry indexes the child's level directory already holds unchanged, for the manifest's answer.
+	 * What {@code levelDirectory} already holds of this manifest, for the answer to the manifest.
 	 *
 	 * <p>The answer is also recorded here: those entries never travel, so they are not in the staging directory and
 	 * the install must not wait for them.
 	 *
 	 * @param existingLevel the directory the child would run, which need not exist
 	 */
-	public int[] haveList(Path existingLevel) {
+	public WorldHave haveList(Path existingLevel) {
 		Objects.requireNonNull(existingLevel, "existing level directory");
-		int[] computed = WorldHaveList.compute(manifest, existingLevel);
+		WorldHave computed = of(manifest, existingLevel);
 		reuse(computed);
 		return computed;
+	}
+
+	/** What a directory holds of a manifest, as the answer to that manifest carries it. */
+	public static WorldHave of(WorldManifest manifest, Path levelDirectory) {
+		Objects.requireNonNull(manifest, "manifest");
+		int[] indexes = WorldHaveList.compute(manifest, levelDirectory);
+		long[] bytes = new long[indexes.length];
+		for (int position = 0; position < indexes.length; position++) {
+			bytes[position] = manifest.entries().get(indexes[position]).storedLength();
+		}
+		return new WorldHave(indexes, bytes);
 	}
 
 	/**
@@ -76,10 +96,10 @@ public final class WorldTransferClient {
 	 * <p>An answer that arrives after parts have started does not change the set: the transfer it answers is already
 	 * under way, and the server plans its send from the answer it received.
 	 */
-	public void reuse(int[] indexes) {
+	public void reuse(WorldHave indexes) {
 		Objects.requireNonNull(indexes, "held entries");
 		if (receiver != null) return;
-		this.held = indexes.clone();
+		this.held = indexes;
 	}
 
 	/** Whether a part of this transfer has already been taken. */
@@ -109,7 +129,8 @@ public final class WorldTransferClient {
 	/**
 	 * The entry indexes whose bytes still have to arrive, ascending.
 	 *
-	 * <p>An entry the answer named is not missing, and neither is an empty one: a zero-length file needs no part.
+	 * <p>An entry the answer named in full is not missing, and neither is an empty one: a zero-length file needs no
+	 * part.
 	 */
 	public int[] missing() {
 		int[] missing = new int[manifest.entryCount()];
@@ -123,24 +144,30 @@ public final class WorldTransferClient {
 	}
 
 	/**
-	 * The entry indexes this client holds now, which is what a repeated answer names: what it already had plus what
-	 * has arrived since. Ascending.
+	 * What this client holds now, which is what a repeated answer names: what it already had plus what has arrived
+	 * since, entry by entry and byte by byte.
+	 *
+	 * <p>A part-way entry is named with the bytes that arrived, so the server resumes it where it stopped instead of
+	 * starting it again at its first byte.
 	 */
-	public int[] haveNow() {
-		int[] missing = missing();
-		boolean[] absent = new boolean[manifest.entryCount()];
-		for (int index : missing) absent[index] = true;
-		int[] have = new int[manifest.entryCount() - missing.length];
+	public WorldHave haveNow() {
+		int entries = manifest.entryCount();
+		int[] indexes = new int[entries];
+		long[] bytes = new long[entries];
 		int count = 0;
-		for (int index = 0; index < manifest.entryCount(); index++) {
-			if (!absent[index]) have[count++] = index;
+		for (int index = 0; index < entries; index++) {
+			long heldBytes = Math.max(held.bytesOf(index), receiver == null ? 0L : receiver.received(index));
+			if (heldBytes == 0) continue;
+			indexes[count] = index;
+			bytes[count] = heldBytes;
+			count++;
 		}
-		return have;
+		return new WorldHave(java.util.Arrays.copyOf(indexes, count), java.util.Arrays.copyOf(bytes, count));
 	}
 
-	/** Whether this client's answer said it already holds one entry. */
+	/** Whether this client's answer said it already holds one entry in full. */
 	public boolean isHeld(int index) {
-		return java.util.Arrays.binarySearch(held, index) >= 0;
+		return held.holdsAll(index, storedLength(index));
 	}
 
 	/**
@@ -148,31 +175,34 @@ public final class WorldTransferClient {
 	 *
 	 * <p>Entries the answer named are not in the staging directory; they are already in the level directory, and the
 	 * install completes that directory with the entries that did arrive instead of replacing it. A directory that
-	 * holds nothing of this revision is written whole, and only then published by one atomic move.
+	 * holds nothing of this revision has nothing to complete and is replaced by the whole world instead, because the
+	 * alternative is refusing the launch on a copy the server can simply send again. Only then is the world published,
+	 * by one atomic move.
 	 *
 	 * @return whether the world is now staged
 	 * @throws IOException when the staging cannot be read
-	 * @throws SyncFailure when an entry is missing, does not match its hash, or the level directory is not this world
+	 * @throws SyncFailure when an entry is missing, does not match its hash, or the level directory cannot be written
 	 */
 	public boolean install(Path levelDirectory) throws IOException, SyncFailure {
 		Objects.requireNonNull(levelDirectory, "level directory");
 		Path target = levelDirectory.toAbsolutePath().normalize();
 		if (installed) return true;
-		if (receiver == null && held.length == 0) {
+		if (receiver == null && held.count() == 0) {
 			// Nothing was answered, so what the level directory holds is what this client has: the same hash check the
 			// have-list applies, made against the directory the child would run.
-			held = WorldHaveList.compute(manifest, target);
+			held = of(manifest, target);
 		}
 		if (receiver == null) {
 			// A client that holds every entry still installs: the install confirms each held file is there with its
 			// recorded length and writes nothing, which is the same answer with one path instead of two.
 			receiver = new WorldTransferReceiver(manifest, revisionId, stagingDirectory);
 		}
-		receiver.verify(held);
-		if (held.length == 0) {
-			WorldBootstrapInstall.write(manifest, stagingDirectory, target);
+		receiver.verify(fullEntries());
+		if (held.count() == 0) {
+			replacedLevelDirectory = holdsAnything(target);
+			WorldBootstrapInstall.replace(manifest, stagingDirectory, target);
 		} else {
-			WorldBootstrapInstall.complete(manifest, stagingDirectory, target, held);
+			WorldBootstrapInstall.complete(manifest, stagingDirectory, target, fullEntries());
 		}
 		installed = true;
 		deleteStaging();
@@ -181,6 +211,38 @@ public final class WorldTransferClient {
 
 	public boolean installed() {
 		return installed;
+	}
+
+	/** Whether the install removed a level directory that held nothing of this revision, rather than completing one. */
+	public boolean replacedLevelDirectory() {
+		return replacedLevelDirectory;
+	}
+
+	/** Whether a directory holds anything at all, which is what makes an install into it a replacement. */
+	private static boolean holdsAnything(Path directory) {
+		if (!Files.isDirectory(directory)) return false;
+		try (var entries = Files.list(directory)) {
+			return entries.findAny().isPresent();
+		} catch (IOException unreadable) {
+			// A directory that cannot be read is one that may hold anything, so it counts as replaced.
+			return true;
+		}
+	}
+
+	/** The entries this client holds in full, which are the ones the install neither writes nor waits for. */
+	private int[] fullEntries() {
+		int[] indexes = held.entryIndexes();
+		long[] bytes = held.heldBytes();
+		int[] full = new int[indexes.length];
+		int count = 0;
+		for (int position = 0; position < indexes.length; position++) {
+			if (bytes[position] >= storedLength(indexes[position])) full[count++] = indexes[position];
+		}
+		return java.util.Arrays.copyOf(full, count);
+	}
+
+	private long storedLength(int index) {
+		return index < 0 || index >= manifest.entryCount() ? 0L : manifest.entries().get(index).storedLength();
 	}
 
 	/**
@@ -192,7 +254,7 @@ public final class WorldTransferClient {
 	private void requireRoomForTheMissing() throws IOException, SyncFailure {
 		long needed = 0;
 		for (int index : missing()) {
-			needed += manifest.entries().get(index).storedLength();
+			needed += manifest.entries().get(index).storedLength() - held.bytesOf(index);
 		}
 		long usable = CacheUsage.usableBytes(stagingDirectory);
 		if (needed > usable) {

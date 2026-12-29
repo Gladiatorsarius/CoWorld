@@ -33,6 +33,11 @@ import java.util.UUID;
  * entries that did arrive are written into it. The directory is completed, not replaced, so nothing of the world it
  * already holds is thrown away; a file that is not an entry of this revision is still not merged.
  *
+ * <p>{@link #replace} is the other one, for a transfer that holds the whole world and found a directory holding
+ * nothing of it: there is nothing to complete, so the directory is removed once the new copy is complete and verified
+ * and this revision takes its place. What is removed is this client's own copy under its cache, which the server can
+ * send again.
+ *
  * <p>The kinds are placed where a vanilla server reads them: the world root at the level directory itself, datapacks
  * under {@code datapacks/}, players under {@code playerdata/}, advancements under {@code advancements/} and statistics
  * under {@code stats/}. An entry whose path would escape its directory is refused.
@@ -82,7 +87,7 @@ public final class WorldBootstrapInstall {
 	public static Installed write(WorldBootstrapStaging staging, Path levelDirectory)
 		throws IOException, SyncFailure {
 		Objects.requireNonNull(staging, "staging");
-		return install(staging.manifest(), staging::open, levelDirectory);
+		return install(staging.manifest(), staging::open, levelDirectory, false);
 	}
 
 	/**
@@ -101,9 +106,33 @@ public final class WorldBootstrapInstall {
 		throws IOException, SyncFailure {
 		Objects.requireNonNull(manifest, "manifest");
 		Objects.requireNonNull(stagingDirectory, "staging directory");
+		return install(manifest, source(stagingDirectory, manifest), levelDirectory, false);
+	}
+
+	/**
+	 * Write a staged transfer into {@code levelDirectory}, replacing a directory that holds nothing of this revision.
+	 *
+	 * <p>This is the recovery for a level directory that cannot be completed: the client answered the manifest with an
+	 * empty have-list, so nothing in the directory is a file of this revision, and completing it would keep a world that
+	 * is not this one beside the files that are. A directory that holds an earlier revision of this world, or one the
+	 * child generated itself, is therefore removed and this revision written in its place, all of it or none of it.
+	 *
+	 * <p>Only a caller that verified every entry and holds the whole world may ask for this: the directory is this
+	 * client's own copy under its cache, so what is removed is a copy the server can send again, and the removal happens
+	 * after the new copy is complete and verified, so a failure leaves the old directory untouched.
+	 *
+	 * @throws SyncFailure when an entry does not match its recorded bytes, or the install could not be completed
+	 */
+	public static Installed replace(WorldManifest manifest, Path stagingDirectory, Path levelDirectory)
+		throws IOException, SyncFailure {
+		Objects.requireNonNull(manifest, "manifest");
+		Objects.requireNonNull(stagingDirectory, "staging directory");
+		return install(manifest, source(stagingDirectory, manifest), levelDirectory, true);
+	}
+
+	private static EntrySource source(Path stagingDirectory, WorldManifest manifest) {
 		Path source = stagingDirectory.toAbsolutePath().normalize();
-		return install(manifest, index -> Files.newInputStream(destination(source, manifest.entries().get(index))),
-			levelDirectory);
+		return index -> Files.newInputStream(destination(source, manifest.entries().get(index)));
 	}
 
 	/**
@@ -179,14 +208,18 @@ public final class WorldBootstrapInstall {
 		InputStream open(int index) throws IOException, SyncFailure;
 	}
 
-	private static Installed install(WorldManifest manifest, EntrySource source, Path levelDirectory)
+	private static Installed install(WorldManifest manifest, EntrySource source, Path levelDirectory, boolean replace)
 		throws IOException, SyncFailure {
 		Objects.requireNonNull(manifest, "manifest");
 		Objects.requireNonNull(source, "entry source");
 		Objects.requireNonNull(levelDirectory, "level directory");
 		Path target = levelDirectory.toAbsolutePath().normalize();
-		if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !isEmptyDirectory(target)) {
+		if (!replace && Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !isEmptyDirectory(target)) {
 			throw SyncFailure.unsupported("level directory is not empty: " + target);
+		}
+		if (replace && Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(target,
+			LinkOption.NOFOLLOW_LINKS)) {
+			throw SyncFailure.unsupported("level directory is not a plain directory: " + target);
 		}
 		Path parent = target.getParent();
 		if (parent == null) throw SyncFailure.unsupported("level directory has no parent: " + target);
@@ -221,11 +254,19 @@ public final class WorldBootstrapInstall {
 				entries++;
 				bytes += copied;
 			}
+			if (replace) replaceDirectory(target);
 			moveIntoPlace(stagingDirectory, target);
 			published = true;
 			return new Installed(entries, bytes);
 		} finally {
-			if (!published) deleteTree(stagingDirectory);
+			if (!published) {
+				try {
+					deleteTree(stagingDirectory);
+				} catch (IOException cleanup) {
+					// A failed cleanup must not replace the failure that stopped the install: that one is what the
+					// caller reports, and a temporary directory left behind is not part of it.
+				}
+			}
 		}
 	}
 
@@ -249,6 +290,16 @@ public final class WorldBootstrapInstall {
 			return entries.findAny().isEmpty();
 		} catch (IOException failure) {
 			throw SyncFailure.writeFailure("level directory could not be read: " + path, failure);
+		}
+	}
+
+	/** Remove the directory a replacement is about to take the place of, so the move has nothing to step over. */
+	private static void replaceDirectory(Path target) throws SyncFailure {
+		if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return;
+		try {
+			deleteTree(target);
+		} catch (IOException failure) {
+			throw SyncFailure.writeFailure("level directory could not be replaced: " + target, failure);
 		}
 	}
 

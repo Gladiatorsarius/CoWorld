@@ -290,17 +290,20 @@ public final class SyncPackets {
 	}
 
 	/**
-	 * The client's answer to a {@link WorldManifest}: the entry indexes whose bytes it already holds, each one
-	 * verified against the hash the manifest names for it. Only the rest of the world is sent, so a relaunch re-sends
-	 * nothing that is unchanged.
+	 * The client's answer to a {@link WorldManifest}: the entry indexes it holds bytes of, each with how many of that
+	 * entry's stored bytes it has, verified against the hash the manifest names for it. Only the rest of the world is
+	 * sent, so a relaunch re-sends nothing that is unchanged.
 	 *
 	 * <p>{@code entryIndexes} is strictly ascending and inside the manifest's entry range, so the server can walk the
-	 * manifest and this answer together without building a set. An empty answer means the client holds nothing.
+	 * manifest and this answer together without building a set, and {@code heldBytes} is the same length as it, one
+	 * count per entry. A count that is the entry's whole stored length is a held entry and travels no more; a smaller
+	 * one is an entry that arrived only in part, which is what a repeated answer names when one answer's byte budget
+	 * cut inside it, and it is where the next answer starts. An empty answer means the client holds nothing.
 	 *
-	 * <p>Part of the world transfer, which travels at
-	 * {@code ProtocolVersion.V3}. Nothing checks a peer's announced version, so acceptance is not a gate here.
+	 * <p>Part of the world transfer, which travels at {@code ProtocolVersion.V3}. The manifest is offered only to a
+	 * peer that announced that version, so a session that carries this answer carries the version with it.
 	 */
-	public record SyncWorldHave(UUID sessionId, byte[] revisionId, int[] entryIndexes)
+	public record SyncWorldHave(UUID sessionId, byte[] revisionId, int[] entryIndexes, long[] heldBytes)
 		implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "sync_world_have");
 		public static final Type<SyncWorldHave> TYPE = new Type<>(ID);
@@ -314,15 +317,23 @@ public final class SyncPackets {
 			if (entryIndexes == null || entryIndexes.length > CoWorldPackets.MAX_MANIFEST_ENTRIES) {
 				throw new IllegalArgumentException("invalid world have count");
 			}
+			if (heldBytes == null || heldBytes.length != entryIndexes.length) {
+				throw new IllegalArgumentException("invalid world have byte counts");
+			}
 			int previous = -1;
-			for (int index : entryIndexes) {
+			for (int position = 0; position < entryIndexes.length; position++) {
+				int index = entryIndexes[position];
 				if (index < 0 || index >= CoWorldPackets.MAX_MANIFEST_ENTRIES || index <= previous) {
 					throw new IllegalArgumentException("invalid world have entry index");
+				}
+				if (heldBytes[position] < 0) {
+					throw new IllegalArgumentException("invalid world have byte count");
 				}
 				previous = index;
 			}
 			revisionId = revisionId.clone();
 			entryIndexes = entryIndexes.clone();
+			heldBytes = heldBytes.clone();
 		}
 
 		@Override
@@ -336,6 +347,16 @@ public final class SyncPackets {
 		}
 
 		@Override
+		public long[] heldBytes() {
+			return heldBytes.clone();
+		}
+
+		/** The answer as the transfer reads it, without the session and revision this packet adds. */
+		public gladiatorsarius.coworld.common.sync.WorldHave have() {
+			return new gladiatorsarius.coworld.common.sync.WorldHave(entryIndexes, heldBytes);
+		}
+
+		@Override
 		public Type<? extends CustomPacketPayload> type() {
 			return TYPE;
 		}
@@ -344,8 +365,9 @@ public final class SyncPackets {
 			buf.writeUUID(have.sessionId);
 			buf.writeBytes(have.revisionId);
 			buf.writeVarInt(have.entryIndexes.length);
-			for (int index : have.entryIndexes) {
-				buf.writeVarInt(index);
+			for (int position = 0; position < have.entryIndexes.length; position++) {
+				buf.writeVarInt(have.entryIndexes[position]);
+				buf.writeVarLong(have.heldBytes[position]);
 			}
 		}
 
@@ -354,17 +376,20 @@ public final class SyncPackets {
 			byte[] revisionId = new byte[HASH_BYTES];
 			buf.readBytes(revisionId);
 			int count = buf.readVarInt();
-			if (count < 0 || count > CoWorldPackets.MAX_MANIFEST_ENTRIES || count > buf.readableBytes()) {
+			// Two varints per entry is the least one entry can take, so a count larger than what is left cannot be.
+			if (count < 0 || count > CoWorldPackets.MAX_MANIFEST_ENTRIES || count > buf.readableBytes() / 2) {
 				throw new IllegalArgumentException("invalid world have count");
 			}
 			int[] entryIndexes = new int[count];
-			for (int i = 0; i < count; i++) {
-				entryIndexes[i] = buf.readVarInt();
+			long[] heldBytes = new long[count];
+			for (int position = 0; position < count; position++) {
+				entryIndexes[position] = buf.readVarInt();
+				heldBytes[position] = buf.readVarLong();
 			}
 			if (buf.isReadable()) {
 				throw new IllegalArgumentException("trailing world have bytes");
 			}
-			return new SyncWorldHave(sessionId, revisionId, entryIndexes);
+			return new SyncWorldHave(sessionId, revisionId, entryIndexes, heldBytes);
 		}
 	}
 
@@ -377,8 +402,9 @@ public final class SyncPackets {
 	 * part names the world revision it belongs to, and a client that has moved to another manifest revision refuses it
 	 * rather than writing it into the wrong staging directory.
 	 *
-	 * <p>Part of the world transfer, which travels at
-	 * {@code ProtocolVersion.V3}. Nothing checks a peer's announced version, so acceptance is not a gate here.
+	 * <p>Part of the world transfer, which travels at {@code ProtocolVersion.V3}: the manifest that names this part's
+	 * entry is offered only to a peer that announced that version, so a session that carries a part carries the
+	 * version with it.
 	 */
 	public record SyncWorldPart(UUID sessionId, byte[] revisionId, int entryIndex,
 								long offset, long totalLength, byte[] data)

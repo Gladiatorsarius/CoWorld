@@ -1656,6 +1656,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				captured -> {
 					try {
 						server.execute(() -> {
+							// The capture runs on its own thread, so the player may be gone by the time it lands:
+							// a session that has disconnected is remembered for nobody and sent nothing.
+							if (player.hasDisconnected()) return;
 							worldTransfers.remember(sessionId, captured.manifest(), captured.wire().revisionId());
 							sendPayload(player, sender, captured.wire());
 						});
@@ -1675,7 +1678,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * and the parts are read from the live save off the tick path.
 	 *
 	 * <p>The answer has to name the session's own revision. One that names another revision is a client that moved or
-	 * an old message, and it is ignored rather than answered from a world the server has left behind.
+	 * an old message, and it is ignored rather than answered from a world the server has left behind. Each answer also
+	 * reads and sends part of the save on the server thread, so a session is answered at most once per
+	 * {@link WorldTransferHandoff#MIN_ANSWER_INTERVAL_MILLIS}: a client that asks faster than it can be served is
+	 * asking for a stalled tick, not for its world sooner.
 	 */
 	private static void receiveWorldHave(ServerPlayer player, PacketSender sender, SyncPackets.SyncWorldHave have) {
 		var owned = ownershipSessions;
@@ -1687,6 +1693,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CoWorldLog.debug("[sync] world have-list ignored session={} reason=unknown revision", session);
 			return;
 		}
+		if (!worldTransfers.allowAnswer(session, System.nanoTime() / 1_000_000L)) {
+			CoWorldLog.debug("[sync] world have-list ignored session={} reason=answered too recently", session);
+			return;
+		}
 		MinecraftServer server = player.level().getServer();
 		if (server == null) return;
 		try {
@@ -1694,11 +1704,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// back a relative path, and the root selection refuses one instead of resolving it against the process.
 			var roots = WorldRoots.forSave(server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize());
 			var sent = WorldPartSender.send(held.get().manifest(), held.get().revisionId(), session,
-				have.entryIndexes(), WorldPartSource.of(roots),
+				have.have(), WorldPartSource.of(roots),
 				part -> sendPayload(player, sender, part), SyncPackets.MAX_PART_BYTES,
 				WORLD_TRANSFER_ANSWER_BYTES);
 			CoWorldLog.debug("[sync] world parts sent session={} held={} parts={} bytes={} remaining={}", session,
-				have.entryIndexes().length, sent.parts(), sent.bytes(), sent.remaining());
+				have.have().count(), sent.parts(), sent.bytes(), sent.remaining());
 		} catch (IOException | SyncFailure | RuntimeException stopped) {
 			// The client keeps what arrived and asks again for the rest; nothing is declared from a partial staging.
 			// A runtime failure is caught too: this runs on the server thread, and a have-list is a client's claim.

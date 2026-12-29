@@ -17,6 +17,9 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets;
  * and then in offset order, so a client that loses the connection resumes at a part boundary instead of restarting the
  * entry.
  *
+ * <p>An entry the have-list names a byte count for starts there rather than at its first byte: the count is what the
+ * client holds, and it is the only way an entry larger than one answer's budget can be finished over several answers.
+ *
  * <p>Reading a part takes the bytes at its offset from a source stream and refuses a stream that ends early rather
  * than sending a short part as if it were whole. Nothing here decides who may be sent what, and nothing here touches
  * the tick path: the caller schedules the reads.
@@ -37,31 +40,29 @@ public final class WorldPartStream {
 	}
 
 	/**
-	 * The parts that carry every entry of {@code manifest} the client does not hold.
+	 * The parts that carry every entry of {@code manifest} the client does not already hold in full.
 	 *
-	 * @param held ascending entry indexes the client already holds unchanged, as {@link WorldHaveList} computes them
+	 * @param have what the client holds, as {@link WorldHaveList} computes it and as its answer carries it
 	 * @param maxPartBytes the largest part to plan, at most {@link SyncPackets#MAX_PART_BYTES}
 	 */
-	public static List<Part> plan(WorldManifest manifest, int[] held, int maxPartBytes) {
+	public static List<Part> plan(WorldManifest manifest, WorldHave have, int maxPartBytes) {
 		Objects.requireNonNull(manifest, "manifest");
-		Objects.requireNonNull(held, "held entries");
+		Objects.requireNonNull(have, "held entries");
 		if (maxPartBytes <= 0 || maxPartBytes > SyncPackets.MAX_PART_BYTES) {
 			throw new IllegalArgumentException("invalid part size");
 		}
-		boolean[] have = new boolean[manifest.entryCount()];
 		int previous = -1;
-		for (int index : held) {
+		for (int index : have.entryIndexes()) {
 			if (index < 0 || index >= manifest.entryCount() || index <= previous) {
 				throw new IllegalArgumentException("invalid held entry index");
 			}
-			have[index] = true;
 			previous = index;
 		}
 		List<Part> parts = new ArrayList<>();
 		for (int index = 0; index < manifest.entryCount(); index++) {
-			if (have[index]) continue;
 			long length = manifest.entries().get(index).storedLength();
-			for (long offset = 0; offset < length; offset += maxPartBytes) {
+			long start = have.bytesOf(index);
+			for (long offset = start; offset < length; offset += maxPartBytes) {
 				parts.add(new Part(index, offset, (int) Math.min(maxPartBytes, length - offset)));
 			}
 		}

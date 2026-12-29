@@ -36,23 +36,61 @@ class WorldTransferWireTest {
 		return data;
 	}
 
+	/** A have-list naming every index in full, which is what a client that holds those entries sends. */
+	private static SyncWorldHave have(int... indexes) {
+		long[] bytes = new long[indexes.length];
+		for (int position = 0; position < indexes.length; position++) {
+			bytes[position] = 64L + position;
+		}
+		return new SyncWorldHave(SESSION, REVISION, indexes, bytes);
+	}
+
 	@Test
 	void aHaveListSurvivesTheWireInAscendingOrder() {
 		var buf = Wire.buffer();
-		SyncWorldHave.CODEC.encode(buf, new SyncWorldHave(SESSION, REVISION, new int[] {0, 3, 11}));
+		SyncWorldHave.CODEC.encode(buf, have(0, 3, 11));
 
 		SyncWorldHave received = SyncWorldHave.CODEC.decode(buf);
 
 		assertEquals(SESSION, received.sessionId());
 		assertArrayEquals(REVISION, received.revisionId());
 		assertArrayEquals(new int[] {0, 3, 11}, received.entryIndexes());
+		assertArrayEquals(new long[] {64L, 65L, 66L}, received.heldBytes(),
+			"each entry keeps its own byte count, not just the fact that it was named");
 		assertEquals(0, buf.readableBytes());
+	}
+
+	@Test
+	void aHaveListCarriesTheBytesOfAnEntryThatArrivedInPart() {
+		// The count is what a resumed transfer starts at: an entry cut by one answer's byte budget is named with the
+		// bytes that did arrive, so the next answer starts there instead of at the entry's first byte.
+		var buf = Wire.buffer();
+		SyncWorldHave.CODEC.encode(buf, new SyncWorldHave(SESSION, REVISION, new int[] {2, 9},
+			new long[] {0L, 3_000_000_000L}));
+
+		SyncWorldHave received = SyncWorldHave.CODEC.decode(buf);
+
+		assertArrayEquals(new long[] {0L, 3_000_000_000L}, received.heldBytes(),
+			"a byte count larger than an int keeps its value");
+		assertEquals(0L, received.have().bytesOf(2));
+		assertEquals(3_000_000_000L, received.have().bytesOf(9));
+		assertEquals(0L, received.have().bytesOf(4), "an entry the answer does not name has no bytes here");
+	}
+
+	@Test
+	void aHaveListRefusesByteCountsThatDoNotMatchItsIndexes() {
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldHave(SESSION, REVISION, new int[] {1, 2}, new long[] {4L}));
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldHave(SESSION, REVISION, new int[] {1}, new long[] {4L, 5L}));
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldHave(SESSION, REVISION, new int[] {1}, new long[] {-1L}));
 	}
 
 	@Test
 	void anEmptyHaveListIsTheClientHoldingNothing() {
 		var buf = Wire.buffer();
-		SyncWorldHave.CODEC.encode(buf, new SyncWorldHave(SESSION, REVISION, new int[0]));
+		SyncWorldHave.CODEC.encode(buf, have());
 
 		assertEquals(0, SyncWorldHave.CODEC.decode(buf).entryIndexes().length);
 	}
@@ -60,17 +98,17 @@ class WorldTransferWireTest {
 	@Test
 	void aHaveListRefusesOutOfOrderAndRepeatedIndexes() {
 		assertThrows(IllegalArgumentException.class,
-			() -> new SyncWorldHave(SESSION, REVISION, new int[] {4, 2}));
+			() -> have(4, 2));
 		assertThrows(IllegalArgumentException.class,
-			() -> new SyncWorldHave(SESSION, REVISION, new int[] {2, 2}));
+			() -> have(2, 2));
 	}
 
 	@Test
 	void aHaveListRefusesAnIndexOutsideTheManifestRange() {
 		assertThrows(IllegalArgumentException.class,
-			() -> new SyncWorldHave(SESSION, REVISION, new int[] {-1}));
+			() -> have(-1));
 		assertThrows(IllegalArgumentException.class,
-			() -> new SyncWorldHave(SESSION, REVISION, new int[] {CoWorldPackets.MAX_MANIFEST_ENTRIES}));
+			() -> have(CoWorldPackets.MAX_MANIFEST_ENTRIES));
 	}
 
 	@Test
@@ -83,7 +121,7 @@ class WorldTransferWireTest {
 			indexes[i] = i;
 		}
 
-		SyncWorldHave have = new SyncWorldHave(SESSION, REVISION, indexes);
+		SyncWorldHave have = new SyncWorldHave(SESSION, REVISION, indexes, new long[indexes.length]);
 
 		assertEquals(limit, have.entryIndexes().length);
 	}
@@ -96,13 +134,14 @@ class WorldTransferWireTest {
 			indexes[i] = i % limit;
 		}
 
-		assertThrows(IllegalArgumentException.class, () -> new SyncWorldHave(SESSION, REVISION, indexes));
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldHave(SESSION, REVISION, indexes, new long[indexes.length]));
 	}
 
 	@Test
 	void aHaveListRefusesATrailingByte() {
 		var buf = Wire.buffer();
-		SyncWorldHave.CODEC.encode(buf, new SyncWorldHave(SESSION, REVISION, new int[] {1}));
+		SyncWorldHave.CODEC.encode(buf, have(1));
 		buf.writeByte(0);
 
 		assertThrows(IllegalArgumentException.class, () -> SyncWorldHave.CODEC.decode(buf));
@@ -218,9 +257,10 @@ class WorldTransferWireTest {
 		buf.writeUUID(SESSION);
 		buf.writeBytes(REVISION);
 		buf.writeVarInt(limit + 1);
-		// Enough bytes that the count, not the buffer, is what refuses it.
+		// Enough bytes that the count, not the buffer, is what refuses it: two varints per entry.
 		for (int i = 0; i <= limit; i++) {
 			buf.writeVarInt(0);
+			buf.writeVarLong(0L);
 		}
 
 		assertThrows(IllegalArgumentException.class, () -> SyncWorldHave.CODEC.decode(buf));
@@ -237,12 +277,14 @@ class WorldTransferWireTest {
 		buf.writeVarInt(limit);
 		for (int i = 0; i < limit; i++) {
 			buf.writeVarInt(i);
+			buf.writeVarLong(7L);
 		}
 
 		SyncWorldHave decoded = SyncWorldHave.CODEC.decode(buf);
 
 		assertEquals(limit, decoded.entryIndexes().length);
 		assertEquals(limit - 1, decoded.entryIndexes()[limit - 1]);
+		assertEquals(7L, decoded.heldBytes()[limit - 1]);
 	}
 
 	@Test
@@ -341,7 +383,7 @@ class WorldTransferWireTest {
 	void eachWorldPayloadNamesItsOwnType() {
 		// A payload whose type() is not its registered type can never be decoded on the other side, and a mutant that
 		// returns null there would otherwise pass unnoticed.
-		var have = new SyncWorldHave(SESSION, REVISION, new int[] {1});
+		var have = have(1);
 		var part = new SyncWorldPart(SESSION, REVISION, 0, 0L, 8L, payload(8));
 
 		assertSame(SyncWorldHave.TYPE, have.type());
