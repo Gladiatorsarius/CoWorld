@@ -36,7 +36,11 @@
       "gladiatorsarius.coworld.gametest.MovementTriggerGameTest",
       "gladiatorsarius.coworld.gametest.ServerConfigGameTest",
       "gladiatorsarius.coworld.gametest.CoWorldLogLevelGameTest",
-      "gladiatorsarius.coworld.gametest.StateDomainGateGameTest"
+      "gladiatorsarius.coworld.gametest.StateDomainGateGameTest",
+      "gladiatorsarius.coworld.gametest.PlayerStateInstallGameTest",
+      "gladiatorsarius.coworld.gametest.ChildSidePlayerGameTest",
+      "gladiatorsarius.coworld.gametest.PlayerFreezeGameTest",
+      "gladiatorsarius.coworld.gametest.PlayerBorderRoundTripGameTest"
     ],
     "fabric-client-gametest": [
       "gladiatorsarius.coworld.gametest.HandshakeClientGameTest"

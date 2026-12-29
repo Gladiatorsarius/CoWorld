@@ -1,0 +1,150 @@
+package gladiatorsarius.coworld.server.playerborder;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Which players the real server has stopped publishing, and why they stop being frozen.
+ *
+ * <p>{@code docs/player-border-handover.md}: "Only the current owner publishes authoritative results." While a child
+ * owns the chunk a player stands in, the child is the player's authoritative simulator, so the real server must not
+ * move them, must not write their inventory and must not save them as if it had been ticking them.
+ *
+ * <p>The dangerous half is not the freeze, it is forgetting to lift it. A player left frozen is a player who cannot
+ * move, and a player frozen across a shutdown is a player whose file was never written. So every way a freeze can end
+ * goes through this class and there is no way to freeze without naming the ticket that will lift it: the child
+ * returning the player, the child dying, a timeout, a disconnect, or a logout. {@link #reclaim} lifts all of them at
+ * once, for a shutdown or a failure that leaves nobody to lift them individually.
+ *
+ * <p>It holds no player state: the real server's own last state is what it unfreezes from, which is why nothing here
+ * writes or restores a player.
+ *
+ * <p>Server thread only.
+ */
+public final class PlayerFreeze {
+	/** Why a freeze ended. Every one of them lifts it; none of them leaves the player frozen. */
+	public enum Reason {
+		/** The child returned the player's state and authority came home. */
+		RETURNED,
+		/** The child died, timed out or disconnected before returning anything. */
+		CHILD_GONE,
+		/** The crossing's own deadline passed with the child still not authoritative. */
+		TIMEOUT,
+		/** The player's connection ended while frozen. */
+		DISCONNECTED,
+		/** The player logged out while frozen. */
+		LOGGED_OUT,
+		/** This server is stopping, or a failure left nobody to lift it. */
+		RECLAIMED
+	}
+
+	/** One frozen player: the session it was frozen for and the crossing ticket that owns the freeze. */
+	private record Frozen(UUID sessionId, long ticketId) {
+	}
+
+	/** The server's one freeze table, shared by the tick guard and whatever decides to freeze or lift. */
+	private static final PlayerFreeze SERVER = new PlayerFreeze();
+
+	private final Map<UUID, Frozen> frozen = new HashMap<>();
+
+	/**
+	 * Whether freezing is switched on at all.
+	 *
+	 * <p>Off by default and off in production until the whole round trip exists: a freeze is only safe once input
+	 * reaches the child, the child's position reaches the real client and the state comes back. Frozen without those,
+	 * a player cannot move and nothing tells their client why. While this is off nothing can be frozen, so the tick
+	 * guard finds an empty table and costs a boolean.
+	 */
+	private boolean enabled;
+
+	/** The table this server freezes players in: the tick guard reads the same one the handover writes. */
+	public static PlayerFreeze server() {
+		return SERVER;
+	}
+
+	/**
+	 * Stop publishing this player.
+	 *
+	 * @return whether this call froze them; a player already frozen for the same ticket is not frozen twice
+	 */
+	public boolean freeze(UUID playerId, UUID sessionId, long ticketId) {
+		Objects.requireNonNull(playerId, "playerId");
+		Objects.requireNonNull(sessionId, "sessionId");
+		if (!enabled) return false;
+		var wanted = new Frozen(sessionId, ticketId);
+		Frozen current = frozen.get(playerId);
+		if (wanted.equals(current)) return false;
+		frozen.put(playerId, wanted);
+		return true;
+	}
+
+	/** Switch freezing on or off. Switching it off lifts nothing: that is what {@link #reclaim} is for. */
+	public void setEnabled(boolean enabled) {
+		this.enabled = enabled;
+	}
+
+	/** Whether freezing is switched on. */
+	public boolean enabled() {
+		return enabled;
+	}
+
+	/** The session this player is frozen for, or empty when they are not frozen. */
+	public java.util.Optional<UUID> sessionOf(UUID playerId) {
+		Frozen current = frozen.get(Objects.requireNonNull(playerId, "playerId"));
+		return current == null ? java.util.Optional.empty() : java.util.Optional.of(current.sessionId());
+	}
+
+	/** Whether this player's state is the child's to publish rather than this server's. */
+	public boolean frozen(UUID playerId) {
+		return frozen.containsKey(Objects.requireNonNull(playerId, "playerId"));
+	}
+
+	/**
+	 * Lift this player's freeze.
+	 *
+	 * @return whether they were frozen, so a caller can tell a real unfreeze from a no-op
+	 */
+	public boolean unfreeze(UUID playerId, Reason reason) {
+		Objects.requireNonNull(playerId, "playerId");
+		Objects.requireNonNull(reason, "reason");
+		return frozen.remove(playerId) != null;
+	}
+
+	/**
+	 * Lift every freeze a child session holds, for the session ending while players are still frozen for it.
+	 *
+	 * <p>A child that dies, times out or disconnects returns nothing, so there is no state to wait for and no owner
+	 * left: the real server unfreezes those players from its own last state. That is the reclaim path, and it is the
+	 * only safe answer - leaving them frozen would leave players who cannot move.
+	 *
+	 * @return how many players this lifted
+	 */
+	public int unfreezeSession(UUID sessionId, Reason reason) {
+		Objects.requireNonNull(sessionId, "sessionId");
+		Objects.requireNonNull(reason, "reason");
+		int lifted = 0;
+		var it = frozen.entrySet().iterator();
+		while (it.hasNext()) {
+			if (it.next().getValue().sessionId().equals(sessionId)) {
+				it.remove();
+				lifted++;
+			}
+		}
+		return lifted;
+	}
+
+	/** Lift every freeze, for a shutdown or a failure that leaves nobody to lift them one by one. */
+	public int reclaim(Reason reason) {
+		Objects.requireNonNull(reason, "reason");
+		int lifted = frozen.size();
+		frozen.clear();
+		return lifted;
+	}
+
+	/** How many players this server is not publishing right now. */
+	public int frozenPlayers() {
+		return frozen.size();
+	}
+}

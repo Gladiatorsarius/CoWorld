@@ -1,0 +1,62 @@
+package gladiatorsarius.coworld.server.playerborder;
+
+import com.mojang.authlib.GameProfile;
+import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * A player a child simulates for someone who is not connected to it.
+ *
+ * <p>{@code docs/player-border-handover.md}: "A player's authoritative simulator is the owner of the chunk containing
+ * their position", and "Both sides receive the same player inputs and current player state". While a player stands in
+ * a child-owned chunk the child is that simulator, so it needs a player of its own - not a connection, just the entity
+ * and its state.
+ *
+ * <p>The player is built directly on the child's level with no connection attached: vanilla's own constructor leaves
+ * the connection field empty, and nothing here creates a socket, a listener or a login. It starts as exactly the state
+ * the transfer carries, through the same whole-or-refuse read and the same apply that the real server uses, so a
+ * transfer that does not read produces no player at all rather than a half-built one.
+ *
+ * <p>Nothing calls this yet: a child does not create one until the freeze on the real server exists, because a
+ * simulated player with no freeze is a second authority over the same inventory.
+ *
+ * <p>Server thread only.
+ */
+public final class ChildSidePlayer {
+	/** The name a child's copy carries; it is never shown, and it is not the player's own profile name. */
+	private static final String NAME = "coworld-simulated";
+
+	private ChildSidePlayer() {
+	}
+
+	/**
+	 * The player this transfer describes, on this level, holding exactly the state the transfer carries.
+	 *
+	 * @return the player, or empty when the transfer does not read or cannot be applied, in which case no player was
+	 * 	created
+	 */
+	public static Optional<ServerPlayer> spawn(ServerLevel level, PlayerStatePackets.Transfer transfer) {
+		Objects.requireNonNull(level, "level");
+		Objects.requireNonNull(transfer, "transfer");
+		PlayerStateRead.State state;
+		try {
+			state = PlayerStateRead.read(transfer);
+		} catch (IllegalArgumentException unreadable) {
+			return Optional.empty();
+		}
+		var player = new ServerPlayer(level.getServer(), level, new GameProfile(transfer.playerId(), NAME),
+			ClientInformation.createDefault());
+		try {
+			new ServerPlayerTarget(player).restore(state);
+		} catch (RuntimeException unappliable) {
+			return Optional.empty();
+		}
+		// No connection is attached: the constructor leaves it empty, and a child's copy has nobody to talk to.
+		return Optional.of(player);
+	}
+}

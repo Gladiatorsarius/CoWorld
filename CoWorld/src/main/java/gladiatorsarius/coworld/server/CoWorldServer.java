@@ -80,6 +80,7 @@ import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
@@ -125,6 +126,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static final MovementClaims movementClaims = new MovementClaims();
 	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
 	private static PlayerBorderCoordinator playerBorders;
+	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
+	private static PlayerBorderCoordinator playerBorders;
+	/** The crossings the coordinator decided and this server has not handed on yet. */
+	private static gladiatorsarius.coworld.server.playerborder.PlayerBorderCrossingFeed playerCrossings;
+	/** What a handed-on crossing does: freeze for the child it enters, lift for the server it comes home to. */
+	private static gladiatorsarius.coworld.server.playerborder.PlayerBorderFreezes playerFreezes;
 	/** What each accepted session declared it already holds, and the answer its next capture gets. */
 	private static RejoinHashExchange rejoinHashes;
 	private static ClaimEligibility claimEligibility;
@@ -137,6 +144,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static gladiatorsarius.coworld.server.deltasync.ServerInputPath inputPath;
 	/** Whether a player action on a chunk a child owns leaves the real server as that owner's input. */
 	private static boolean forwardPlayerInput;
+	/** Where a frozen player's position comes from while a child simulates them. */
+	private static gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay playerPositions;
+	/** How far a frozen player's client may drift before it is corrected, in blocks. */
+	private static double positionCorrectionThreshold;
+	/** Where a player's state comes home from the child that was publishing it. */
+	private static gladiatorsarius.coworld.server.playerborder.PlayerStateReturn playerStateReturns;
 	/** The breaks that left the real server and wait for the owner's cycle to confirm them before they drop. */
 	private static gladiatorsarius.coworld.server.deltasync.PendingDrops pendingDrops;
 	/** The server's tick as of its last completed tick, which is the clock the input path ages by. */
@@ -172,6 +185,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			.resolve("coworld/state-domains.json"));
 		stateDomains.report();
 		forwardPlayerInput = config.forwardPlayerInput();
+		// Off unless the config says otherwise: a freeze without the whole player round trip leaves players stuck.
+		PlayerFreeze.server().setEnabled(config.playerFreezeEnabled());
+		positionCorrectionThreshold = config.playerPositionCorrectionThreshold();
 		CoWorldLog.configure(config.logLevel());
 		SnapshotAdapter.load();
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
@@ -201,6 +217,18 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			playerBorders = ownership == null ? null : new PlayerBorderCoordinator(ownership.ledger(),
 				dimension -> knownDimension(server, dimension), config.playerHandoverPredictionTicks());
 			rejoinHashes = ownership == null ? null : new RejoinHashExchange();
+			// Built per server start, not once per process: a server that stops and starts again in the same JVM gets
+			// these back, and a receiver that outlived its table would drop every position and every returned state.
+			playerPositions = new gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay(PlayerFreeze.server());
+			playerStateReturns = new gladiatorsarius.coworld.server.playerborder.PlayerStateReturn(PlayerFreeze.server());
+			playerCrossings = ownership == null ? null
+				: new gladiatorsarius.coworld.server.playerborder.PlayerBorderCrossingFeed();
+			playerFreezes = ownership == null ? null
+				: new gladiatorsarius.coworld.server.playerborder.PlayerBorderFreezes(PlayerFreeze.server(),
+					playerBorders::crossing,
+					new gladiatorsarius.coworld.server.playerborder.ServerPlayerStateTransfer(
+						playerId -> java.util.Optional.ofNullable(server.getPlayerList().getPlayer(playerId)),
+						server::getTickCount));
 			claimRounds = ownership == null || borders == null ? null
 				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
 			claimEligibility = claimRounds == null ? null
@@ -262,6 +290,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			// Nothing outlives this server's freeze: a player frozen at shutdown is a player whose file was never
+			// written as the server last had them.
+			PlayerFreeze.server().reclaim(PlayerFreeze.Reason.RECLAIMED);
 			BandChangeTrigger.clear();
 			ServerChunkMarks.clear();
 			var snapshots = chunkSnapshots;
@@ -289,8 +320,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			inputPath = null;
 			pendingDrops = null;
 			playerBorders = null;
+			playerCrossings = null;
+			playerFreezes = null;
 			rejoinHashes = null;
 			forwardPlayerInput = false;
+			playerPositions = null;
+			playerStateReturns = null;
 			modStateEvidence = ModStateEvidence.NONE;
 			carriedSettings = java.util.Map.of();
 			RedstoneRuleGate.stop();
@@ -309,6 +344,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			HANDSHAKES.put(listener.player, handler);
 		});
 		ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
+			// A player who leaves while frozen must not stay frozen: nobody is left to lift it, and the next join would
+			// find a player this server had stopped publishing.
+			PlayerFreeze.server().unfreeze(listener.player.getUUID(), PlayerFreeze.Reason.DISCONNECTED);
 			var drops = pendingDrops;
 			if (drops != null) drops.forgetPlayer(listener.player.getUUID());
 			var bordersView = playerBorders;
@@ -412,6 +450,48 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveWatermark(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(RejoinPackets.ChunkHashes.TYPE,
 			(payload, context) -> receiveDeclaredHashes(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE, (transfer, context) -> {
+				var sender = context.player();
+				context.server().execute(() -> {
+					var returns = playerStateReturns;
+					if (returns == null) return;
+					if (!transfer.playerId().equals(sender.getUUID())) {
+						CoWorldLog.debug("[playerborder] returned state for another player dropped player={} from={}",
+							transfer.playerId(), sender.getUUID());
+						return;
+					}
+					var outcome = returns.returned(transfer, playerId -> {
+						var player = context.server().getPlayerList().getPlayer(playerId);
+						return player == null ? java.util.Optional.empty()
+							: java.util.Optional.of(new gladiatorsarius.coworld.server.playerborder.ServerPlayerTarget(player));
+					});
+					outcome.ifPresent(result -> CoWorldLog.debug(
+						"[playerborder] returned state player={} result={} unfrozen={}", transfer.playerId(),
+						result.result().name().toLowerCase(java.util.Locale.ROOT), result.unfrozen()));
+				});
+			});
+		ServerPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.PlayerPosition.TYPE, (position, context) -> {
+				var player = context.player();
+				context.server().execute(() -> {
+					var relay = playerPositions;
+					if (relay == null) return;
+					if (!position.playerId().equals(player.getUUID())) {
+						CoWorldLog.debug("[playerborder] position for another player dropped player={} from={}",
+							position.playerId(), player.getUUID());
+						return;
+					}
+					var applier = new gladiatorsarius.coworld.server.playerborder.PlayerPositionApplier(
+						new gladiatorsarius.coworld.server.playerborder.ServerPlayerPositionTarget(player),
+						positionCorrectionThreshold);
+					var result = relay.accept(position, applier);
+					if (result != gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay.Result.APPLIED) {
+						CoWorldLog.debug("[playerborder] position dropped player={} reason={}", player.getUUID(),
+							result.name().toLowerCase(java.util.Locale.ROOT));
+					}
+				});
+			});
 		ServerPlayNetworking.registerGlobalReceiver(SimulationDistanceUpdate.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
@@ -485,6 +565,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				player.level().dimension().identifier(), player.getX(), player.getZ()));
 		}
 		view.tick(tick, standing);
+		var crossings = playerCrossings;
+		var freezes = playerFreezes;
+		var spine = ownership;
+		if (crossings == null || freezes == null || spine == null) return;
+		// Nothing to hand on while freezing is off, so the whole loop costs one boolean read in that case.
+		if (!PlayerFreeze.server().enabled()) return;
+		var ids = new java.util.ArrayList<java.util.UUID>(standing.size());
+		for (var state : standing) ids.add(state.playerId());
+		crossings.tick(ids,
+			gladiatorsarius.coworld.server.playerborder.PlayerBorderCrossingFeed.crossingsOf(view),
+			gladiatorsarius.coworld.server.playerborder.PlayerBorderMoves.unitsOf(spine.ledger()), freezes);
 	}
 
 	/**

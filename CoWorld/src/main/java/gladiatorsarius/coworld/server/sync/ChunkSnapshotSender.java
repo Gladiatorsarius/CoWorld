@@ -76,6 +76,20 @@ public final class ChunkSnapshotSender {
 		boolean reuse(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] canonical);
 	}
 
+	/**
+	 * Whether the capture this sender is about to send is already what the session holds.
+	 *
+	 * <p>docs/rejoin.md lets a matching declared hash confirm a snapshot "without resending its payload". The capture
+	 * taken here is that snapshot, so the caller hashes this one capture and answers: true means the session's copy is
+	 * current and nothing is sent, false means this same capture goes out. One capture per chunk either way.
+	 */
+	public interface Hashes {
+		/** Every capture is sent: no session declares anything. */
+		Hashes NEVER = (session, chunk, canonical) -> false;
+
+		boolean reuse(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] canonical);
+	}
+
 	private final Boundaries boundaries;
 	private final Captures captures;
 	private final ServerCaptureBudget budget;

@@ -194,6 +194,39 @@ class OwnershipLedgerTest {
 	}
 
 	@Test
+	void aCommitNamesTheUnitForEveryMember() {
+		var offer = offer(INSTANCE, ALICE, 100);
+		stop(offer, 101);
+		assertTrue(ledger.sourceStopped(offer, INSTANCE, FINAL, 102));
+		assertTrue(ledger.destinationInstalled(offer, ALICE, FINAL, 103).isPresent());
+
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST));
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, EAST),
+			"every member of the committed unit is named, not only the one that was asked about");
+		assertTrue(ledger.unitAt(NETHER, WEST).isEmpty(), "the same position in another dimension is another chunk");
+		// The crossing seam reads the same map, so lane D fills in nothing.
+		assertEquals(java.util.Optional.of(UNIT),
+			gladiatorsarius.coworld.server.playerborder.PlayerBorderMoves.unitsOf(ledger).unitAt(OVERWORLD, EAST));
+	}
+
+	@Test
+	void anAbortLeavesTheEntryAnEarlierCommitMade() {
+		var first = offer(INSTANCE, ALICE, 100);
+		stop(first, 101);
+		assertTrue(ledger.sourceStopped(first, INSTANCE, FINAL, 102));
+		assertTrue(ledger.destinationInstalled(first, ALICE, FINAL, 103).isPresent());
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST));
+
+		// The unit the player would leave next: ALICE owns it now, so it may offer it on.
+		var second = ledger.offer(UNIT, ALICE, BOB, 110).orElseThrow();
+		assertTrue(ledger.abort(second).isPresent());
+
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST),
+			"an aborted offer writes no unit, so the one the commit made stands");
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, EAST));
+	}
+
+	@Test
 	void onlyExactFinalInstallCommitsTheWholeUnit() {
 		var offer = offer(INSTANCE, ALICE, 100);
 		stop(offer, 101);

@@ -1,0 +1,136 @@
+package gladiatorsarius.coworld.server.playerborder;
+
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class PlayerBorderFreezesTest {
+	private static final UUID PLAYER = new UUID(0, 901);
+	private static final UUID SESSION = new UUID(0, 902);
+	private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
+
+	private final PlayerFreeze freeze = new PlayerFreeze();
+
+	{
+		freeze.setEnabled(true);
+	}
+
+	@Test
+	void enteringAChildsUnitFreezesThePlayerForThatChild() {
+		var freezes = new PlayerBorderFreezes(freeze, playerId -> crossing(7L, OwnershipLedger.RealServer.INSTANCE,
+			new OwnershipLedger.SubServer(SESSION)));
+
+		assertEquals(PlayerBorderFreezes.Outcome.FROZE, freezes.accept(moved()));
+
+		assertTrue(freeze.frozen(PLAYER), "the player was not frozen entering a child's unit");
+		assertEquals(SESSION, freeze.sessionOf(PLAYER).orElseThrow(),
+			"the freeze names another session than the child that owns the unit");
+	}
+
+	@Test
+	void comingBackOntoThisServerLiftsTheFreeze() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		var freezes = new PlayerBorderFreezes(freeze, playerId -> crossing(8L,
+			new OwnershipLedger.SubServer(SESSION), OwnershipLedger.RealServer.INSTANCE));
+
+		assertEquals(PlayerBorderFreezes.Outcome.LIFTED, freezes.accept(moved()));
+
+		assertFalse(freeze.frozen(PLAYER), "the player is still frozen after coming home");
+	}
+
+	@Test
+	void aCrossingWithNoDecisionChangesNothing() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		var freezes = new PlayerBorderFreezes(freeze, playerId -> null);
+
+		assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()));
+		assertTrue(freeze.frozen(PLAYER));
+	}
+
+	@Test
+	void aCrossingFreezesNobodyWhileFreezingIsOff() {
+		freeze.setEnabled(false);
+		var freezes = new PlayerBorderFreezes(freeze, playerId -> crossing(9L, OwnershipLedger.RealServer.INSTANCE,
+			new OwnershipLedger.SubServer(SESSION)));
+
+		assertEquals(PlayerBorderFreezes.Outcome.DISABLED, freezes.accept(moved()));
+		assertFalse(freeze.frozen(PLAYER), "a crossing froze a player with freezing switched off");
+	}
+
+	@Test
+	void aSecondCrossingIntoTheSameUnitDoesNotRefreeze() {
+		var freezes = new PlayerBorderFreezes(freeze, playerId -> crossing(7L, OwnershipLedger.RealServer.INSTANCE,
+			new OwnershipLedger.SubServer(SESSION)));
+		freezes.accept(moved());
+
+		assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()));
+		assertEquals(1, freeze.frozenPlayers());
+	}
+
+	private static PlayerBorderMoves.Crossing moved() {
+		var unit = new TransferUnit(OVERWORLD, java.util.Set.of(new ChunkPos(1, 1)));
+		return new PlayerBorderMoves.Crossing(7L, PLAYER,
+			List.of(new PlayerBorderMoves.Move(unit, PlayerBorderMoves.Direction.ENTERING)));
+	}
+
+	private static PlayerBorderCoordinator.Crossing crossing(long id, OwnershipLedger.Owner source,
+															 OwnershipLedger.Owner destination) {
+		return new PlayerBorderCoordinator.Crossing(id, PLAYER, OVERWORLD, new ChunkPos(0, 0), OVERWORLD,
+			new ChunkPos(1, 1), source, destination, 1L, 10L);
+	}
+
+	@Test
+	void theStateGoesDownWithTheFreeze() {
+		var sent = new ArrayList<Long>();
+		var freezes = new PlayerBorderFreezes(freeze,
+			playerId -> crossing(11L, OwnershipLedger.RealServer.INSTANCE,
+				new OwnershipLedger.SubServer(SESSION)),
+			transfers(sent, true));
+
+		assertEquals(PlayerBorderFreezes.Outcome.FROZE, freezes.accept(moved()));
+		assertEquals(List.of(1L), sent, "the child was frozen for without its state being sent");
+	}
+
+	@Test
+	void aCrossingThatFreezesNobodySendsNoState() {
+		var sent = new ArrayList<Long>();
+		freeze.setEnabled(false);
+		var freezes = new PlayerBorderFreezes(freeze,
+			playerId -> crossing(12L, OwnershipLedger.RealServer.INSTANCE,
+				new OwnershipLedger.SubServer(SESSION)),
+			transfers(sent, true));
+
+		assertEquals(PlayerBorderFreezes.Outcome.DISABLED, freezes.accept(moved()));
+		assertTrue(sent.isEmpty(), "a state went down while freezing is off");
+	}
+
+	/** A transfer seam that records what it was asked for, and sends a state when asked to. */
+	private static PlayerBorderFreezes.Transfers transfers(List<Long> sent, boolean hasState) {
+		return new PlayerBorderFreezes.Transfers() {
+			@Override
+			public java.util.Optional<gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer> stateFor(
+					UUID playerId, UUID sessionId, long destinationGeneration) {
+				if (!hasState) return java.util.Optional.empty();
+				return java.util.Optional.of(new gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer(
+					playerId, sessionId, 40L, OVERWORLD, 0.0, 0.0, 0.0, destinationGeneration, false,
+					new byte[] {1}, new byte[] {2}));
+			}
+
+			@Override
+			public void send(UUID playerId,
+					gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer transfer) {
+				sent.add(transfer.destinationGeneration());
+			}
+		};
+	}
+}

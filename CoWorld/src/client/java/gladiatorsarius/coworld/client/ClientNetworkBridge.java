@@ -230,6 +230,40 @@ public final class ClientNetworkBridge {
 			return;
 		}
 		Minecraft.getInstance().execute(this::askChildForCachedChunks);
+		// as there is somewhere to send them.
+		Minecraft.getInstance().execute(this::askChildForCachedChunks);
+	}
+
+	/**
+	 * Ask the child which of the chunks in this client's active area it can still produce. Nothing is declared on the
+	 * strength of what the client merely remembers holding.
+	 */
+	private void askChildForCachedChunks() {
+		Accept accept = accepted;
+		Minecraft client = Minecraft.getInstance();
+		if (accept == null || client.player == null || client.level == null || childLink == null) return;
+		int simulation = client.options.simulationDistance().get();
+		int view = client.options.renderDistance().get();
+		var area = ActiveCacheArea.around(client.level.dimension().identifier(), client.player.getX(),
+			client.player.getZ(), simulation, accept.requestedRadius(), view, view);
+		int sent = hashQuestions.ask(area, HashRelay.MAX_CHUNKS,
+			request -> toChild(HandoverRelay.frame(request)));
+		CoWorldLog.debug("[rejoin] asked child for cached chunks messages={} radius={}", sent, area.viewRadius());
+	}
+
+	/** One dimension's answer from the child: what it can still produce may be declared, once all of it is in. */
+	private void acceptChildAnswer(HashRelay.Reply reply) {
+		for (HashRelay.Held held : reply.chunks()) {
+			var position = new ChunkPos(held.x(), held.z());
+			digests.received(reply.dimension(), position, held.digest());
+			// The child is saying it holds this chunk, which is what makes the digest declarable at all.
+			digests.installed(reply.dimension(), position);
+		}
+		CoWorldLog.debug("[rejoin] child answered cached chunks dimension={} chunks={}", reply.dimension(),
+			reply.chunks().size());
+		if (hashQuestions.answered(reply).isEmpty()) return;
+		Accept accept = accepted;
+		if (accept != null) declareCachedChunks(accept);
 	}
 
 	/**
@@ -492,6 +526,11 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Commit.TYPE,
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE,
+			(payload, context) -> handovers.toChild(payload));
+		// A player's state going down to the child that has to simulate them crosses this client like any other
+		// handover message: the real server reaches the connection, the child is only reachable over its link.
+		ClientPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE,
 			(payload, context) -> handovers.toChild(payload));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> distanceUpdates
 			.poll(client.options.simulationDistance().get())

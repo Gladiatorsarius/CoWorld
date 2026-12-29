@@ -125,6 +125,23 @@ class RejoinHashExchangeTest {
 
 		assertEquals(0, exchange.accept(SESSION, hashes(List.of(new Entry(0, 0, digest(2)))), JOIN_TICK));
 		assertEquals(1, exchange.pending(SESSION));
+	void aDeclarationBeyondTheHeldLimitIsRefusedWhole() {
+		exchange.join(SESSION, JOIN_TICK);
+		int accepted = 0;
+		while (accepted + RejoinPackets.MAX_CHUNKS <= RejoinHashExchange.MAX_PENDING) {
+			var entries = new ArrayList<Entry>(RejoinPackets.MAX_CHUNKS);
+			for (int index = 0; index < RejoinPackets.MAX_CHUNKS; index++) {
+				entries.add(new Entry(accepted + index, 0, digest(1)));
+			}
+			accepted += exchange.accept(SESSION, hashes(entries), JOIN_TICK);
+		}
+		var entries = new ArrayList<Entry>(RejoinPackets.MAX_CHUNKS);
+		for (int index = 0; index < RejoinPackets.MAX_CHUNKS; index++) {
+			entries.add(new Entry(accepted + index, 0, digest(1)));
+		}
+
+		assertEquals(RejoinHashExchange.MAX_PENDING, accepted);
+		assertEquals(0, exchange.accept(SESSION, hashes(entries), JOIN_TICK));
 	}
 
 	@Test

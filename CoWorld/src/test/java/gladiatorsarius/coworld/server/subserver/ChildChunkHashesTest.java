@@ -134,6 +134,31 @@ class ChildChunkHashesTest {
 	}
 
 	@Test
+	void aTickStopsCapturingWhenItsTimeIsSpent() {
+		var positions = new ArrayList<ChunkPos>();
+		for (int index = 0; index < ChildChunkHashes.LOADS_PER_TICK + 2; index++) {
+			positions.add(new ChunkPos(index, 2));
+			onDisk.put(new ChunkPos(index, 2), ChildChunkHashes.Presence.PRESENT);
+			producible.put(new ChunkPos(index, 2), digest(index));
+		}
+		assertEquals(positions.size(), hashes.accept(request(positions.toArray(new ChunkPos[0])), 0),
+			"every chunk asked for was taken");
+		// No time left in this tick at all: nothing is captured, and nothing is answered or given up either.
+		long[] now = {0};
+
+		assertEquals(0, hashes.tick(1, replies::add, 0, () -> now[0]), "the budget stopped every capture");
+		assertTrue(replies.isEmpty(), "nothing is answered while chunks are still waiting");
+		assertTrue(hashes.held() > 0, "the chunks keep their holds for a later tick");
+
+		// Later ticks with room to spend answer them, so a spent budget delays the answer rather than losing it.
+		for (int tick = 2; tick < 10 && replies.isEmpty(); tick++) {
+			hashes.tick(tick, replies::add, Long.MAX_VALUE, () -> 0);
+		}
+		assertEquals(1, replies.size(), "the answer arrives once the budget allows the captures");
+		assertEquals(positions.size(), replies.getFirst().chunks().size());
+	}
+
+	@Test
 	void clearingReleasesEverythingHeld() {
 		var position = new ChunkPos(7, 8);
 		onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
