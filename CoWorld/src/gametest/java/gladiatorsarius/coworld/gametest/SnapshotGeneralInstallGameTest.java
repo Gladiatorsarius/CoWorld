@@ -405,7 +405,7 @@ public final class SnapshotGeneralInstallGameTest {
 					problem.set("the install answered " + refusal.outcome());
 					return;
 				}
-				var after = SnapshotAdapter.decodeRoot(capture(level, position), LIMITS,
+				var after = SnapshotAdapter.decodeRoot(capture(level, chunk, java.util.List.of()), LIMITS,
 					level.dimension().identifier(), position);
 				var kept = after.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
 				boolean present = false;
