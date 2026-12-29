@@ -36,8 +36,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * handling a tick.
  */
 public final class EntityGroupStateGameTest {
-
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 
 	/**
 	 * #102's other half in a live level: an AI reference to a block is a dimension and a block position in the mob's own
