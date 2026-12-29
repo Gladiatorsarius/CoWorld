@@ -114,8 +114,33 @@ class LoggingCatalogTest {
 
 	@Test
 	void noMessageIsListedTwice() throws IOException {
-		// The parse refuses a second row for one message, so reading the catalog is the check.
-		assertTrue(!catalog().isEmpty(), "the catalog holds no rows");
+		// Read here rather than through catalog(), which refuses a duplicate by itself: this test has to fail on the
+		// document, not on the helper.
+		Map<String, Integer> firstLine = new LinkedHashMap<>();
+		List<String> duplicates = new ArrayList<>();
+		int lineNumber = 0;
+		for (String line : Files.readAllLines(CATALOG, StandardCharsets.UTF_8)) {
+			lineNumber++;
+			String trimmed = line.trim();
+			if (!trimmed.startsWith("|")) {
+				continue;
+			}
+			String[] cells = trimmed.split("\\|", -1);
+			if (cells.length < 4) {
+				continue;
+			}
+			String logger = unquote(cells[1]);
+			if (logger.equals("Logger") || logger.startsWith("---")) {
+				continue;
+			}
+			String key = logger + " | " + unquote(cells[2]) + " | " + normalise(unquote(cells[3]));
+			Integer first = firstLine.putIfAbsent(key, lineNumber);
+			if (first != null) {
+				duplicates.add(key + "   at " + CATALOG + ":" + first + " and " + lineNumber);
+			}
+		}
+		assertTrue(duplicates.isEmpty(), "listed more than once:\n" + String.join("\n", duplicates));
+		assertTrue(!firstLine.isEmpty(), "the catalog holds no rows");
 	}
 
 	@Test
