@@ -102,6 +102,8 @@ public final class HandoverCoordinator {
 	private final Map<Long, OwnershipLedger.Offer> active = new LinkedHashMap<>();
 	/** The attempts this coordinator began itself, which the caller's own stop-time rule answers for. */
 	private final Set<Long> begun = new LinkedHashSet<>();
+	/** Told about every commit before the commit payload leaves, so a listener's message reaches a role first. */
+	private java.util.function.Consumer<OwnershipLedger.Commit> commits = commit -> { };
 	private StopEligibility handBackEligibility;
 	private final Set<Long> awaitingStop = new LinkedHashSet<>();
 	private final Map<Long, Unconfirmed> unconfirmed = new LinkedHashMap<>();
@@ -134,6 +136,16 @@ public final class HandoverCoordinator {
 		var started = ledger.offer(unit, source, destination, now).flatMap(offer -> start(offer, now));
 		started.ifPresent(offer -> begun.add(offer.id()));
 		return started;
+	}
+
+	/**
+	 * Observe every commit. The listener runs before the commit payload is sent to either role, so a message it sends
+	 * to the destination arrives ahead of that payload on the same ordered channel; the optional shadow verification
+	 * relies on that order. A listener that throws is a bug, not a reason to leave a commit half-announced, so the
+	 * commit itself is never refused on its account.
+	 */
+	public void onCommit(java.util.function.Consumer<OwnershipLedger.Commit> listener) {
+		commits = listener == null ? commit -> { } : listener;
 	}
 
 	/**
@@ -339,6 +351,12 @@ public final class HandoverCoordinator {
 		var ownership = commit.get().ownership();
 		CoWorldLog.debug("[handover] commit attempt={} owner={} generation={} tick={}",
 			offer.id(), ownership.owner(), ownership.generation(), now);
+		try {
+			commits.accept(commit.get());
+		} catch (RuntimeException listenerFailed) {
+			CoWorldLog.debug("[handover] commit listener failed attempt={} reason={}", offer.id(),
+				listenerFailed.getMessage());
+		}
 		var payload = new HandoverPackets.Commit(offer.id(), ownerRef(ownership.owner()), ownership.generation());
 		send(offer.destination(), offer.id(), payload, now);
 		send(offer.source(), offer.id(), payload, now);

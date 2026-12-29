@@ -26,6 +26,7 @@ import net.minecraft.world.level.storage.LevelResource;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.server.subserver.SubServerFailureCooldown;
@@ -52,6 +53,8 @@ import gladiatorsarius.coworld.server.handshake.Rejection;
 import gladiatorsarius.coworld.server.handshake.PingMonitor;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.handover.HandoverCoordinator;
+import gladiatorsarius.coworld.server.handover.HandoverShadowVerification;
+import gladiatorsarius.coworld.server.handover.ShadowDigests;
 import gladiatorsarius.coworld.server.handover.HandoverPeers;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
@@ -162,6 +165,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/** How many units one trigger may reserve in a single tick, so a burst cannot take a whole radius at once. */
 	static final int HAND_BACK_ATTEMPTS_PER_TICK = 8;
 	private static HandoverCoordinator handovers;
+	/** The roles a handover message is addressed to, which the shadow request uses to reach the new owner. */
+	private static java.util.function.Function<OwnershipLedger.Owner, HandoverCoordinator.Peer> handoverPeers;
+	/** The real server's own chunk captures, shared with the snapshot chain so a partition is adopted once. */
+	private static ServerChunkCaptures chunkCaptures;
+	/** The optional shadow verification of a committed handover: off unless {@code handover_verification_ticks} is set. */
+	private static HandoverShadowVerification shadows;
 	/** The grace, then the return, of every session whose connection ended. */
 	private static OwnershipReclaimer handBacks;
 	/** The per-session TPS windows that reduce an offloading radius when a child falls below the minimum. */
@@ -337,11 +346,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				snapshotSessions = new SnapshotSessions(server, sessions);
 				var snapshotMarks = new ServerChunkMarks();
 				ServerChunkMarks.install(snapshotMarks);
-				chunkSnapshots = new ServerChunkSnapshotChain(server::getTickCount,
-					new ServerChunkCaptures(
-						dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)),
-						new ServerChunkEntities(),
-						new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), CanonicalReader.SNAPSHOT_LIMITS),
+				chunkCaptures = new ServerChunkCaptures(
+					dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)),
+					new ServerChunkEntities(),
+					new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), CanonicalReader.SNAPSHOT_LIMITS);
+				chunkSnapshots = new ServerChunkSnapshotChain(server::getTickCount, chunkCaptures,
 					ownershipOf(ownership == null ? null : ownership.ledger()), snapshotSessions, snapshotMarks,
 					CoWorldServer::settleDeclaredHash);
 				CoWorldLog.debug("[sync] chunk snapshot chain ready");
@@ -349,15 +358,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			localDestination = ownership == null ? null
 				: new LocalDestination(payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server));
 			var eligibility = claimEligibility;
+			handoverPeers = new HandoverPeers<ServerPlayer>(ownershipSessions,
+					id -> server.getPlayerList().getPlayer(id),
+					payload -> receiveLocal(payload, server),
+					ServerPlayNetworking::send);
 			handovers = ownership == null ? null : new HandoverCoordinator(ownership.ledger(),
-					eligibility == null ? offer -> false : eligibility,
-					new HandoverPeers<ServerPlayer>(ownershipSessions,
-							id -> server.getPlayerList().getPlayer(id),
-							payload -> receiveLocal(payload, server),
-							ServerPlayNetworking::send));
+					eligibility == null ? offer -> false : eligibility, handoverPeers);
 			if (handovers != null && ownership != null) {
 				handovers.handBackEligibility(new HandBackEligibility(ownership.ledger(), handBackFacts(server),
 					HandBackEligibility.Reason.ROUTINE, config.vanillaPlayerHandoverReleaseDistance()));
+				startShadowVerification(server, config, ownership.ledger());
 			}
 			entityInstalls = ownership == null || ownershipSessions == null ? null : new EntityGroupInstalls();
 			entityTransfers = entityInstalls == null ? null
@@ -413,6 +423,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownership = null;
 			ownershipSessions = null;
 			handovers = null;
+			handoverPeers = null;
+			chunkCaptures = null;
+			shadows = null;
 			PingMonitor.setHandBackRequest(null);
 			if (handBackRequests != null) handBackRequests.clear();
 			handBackRequests = null;
@@ -553,6 +566,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (spine != null) spine.tick(server.getTickCount());
 			var coordinator = handovers;
 			if (coordinator != null) coordinator.expire(server.getTickCount());
+			var verification = shadows;
+			if (verification != null) verification.expire(server.getTickCount());
 			var driver = borders;
 			var holds = PistonProposalHold.installed();
 			if (holds != null) {
@@ -588,6 +603,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.AbortApplied.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(HandoverShadowPackets.ShadowHashReport.TYPE,
+			(payload, context) -> receiveShadowReport(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerFailed.TYPE,
 			(payload, context) -> receiveChildFailure(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerState.TYPE,
@@ -1097,6 +1114,59 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var session = owned.session(player.getUUID());
 		if (session == null) return;
 		receiveHandover(new OwnershipLedger.SubServer(session), payload, server);
+	}
+
+	/**
+	 * Build the optional shadow verification and hang it on the coordinator's commits. Off is the default: with
+	 * {@code handover_verification_ticks} at 0 nothing is built, no capture is taken and no message is sent.
+	 */
+	private static void startShadowVerification(MinecraftServer server, CoWorldConfig config, OwnershipLedger ledger) {
+		if (config.handoverVerificationTicks() <= 0 || chunkCaptures == null || handovers == null) return;
+		// Detection only: a mismatch is reported, and the recovery that would install the former owner's state at the
+		// compared tick waits for its own install seam (docs/handover.md, optional verification).
+		shadows = new HandoverShadowVerification(config.handoverVerificationTicks(),
+			new ShadowDigests(ledger, chunkCaptures));
+		handovers.onCommit(commit -> shadowCommitted(commit, server.getTickCount()));
+	}
+
+	/**
+	 * Start a shadow for a commit whose state this server held, and ask the new owner for its digests before the commit
+	 * itself reaches it.
+	 *
+	 * <p>Only a unit the real server sourced has a baseline here: for a hand-back or a sub-to-sub transfer the former
+	 * owner holds the authoritative state, so the real server has nothing of its own to compare the destination with
+	 * and starts no shadow rather than comparing two states it cannot vouch for.
+	 */
+	private static void shadowCommitted(OwnershipLedger.Commit commit, long tick) {
+		var verification = shadows;
+		var peers = handoverPeers;
+		if (verification == null || peers == null) return;
+		if (!OwnershipLedger.RealServer.INSTANCE.equals(commit.offer().source())) return;
+		if (!(commit.ownership().owner() instanceof OwnershipLedger.SubServer)) return;
+		var shadow = verification.committed(commit, tick).orElse(null);
+		if (shadow == null) return;
+		var peer = peers.apply(shadow.newOwner());
+		if (peer == null) {
+			verification.drop(shadow.attemptId());
+			return;
+		}
+		peer.deliver(new HandoverShadowPackets.ShadowHashRequest(shadow.attemptId(), shadow.unit(),
+			shadow.boundary()));
+	}
+
+	/**
+	 * One shadow report from the connection that holds a session. The session comes from the connection, never from the
+	 * payload, and the shadow itself refuses a report from any role but the owner it names.
+	 */
+	private static void receiveShadowReport(ServerPlayer player, HandoverShadowPackets.ShadowHashReport report) {
+		var verification = shadows;
+		var owned = ownershipSessions;
+		var server = player.level().getServer();
+		if (verification == null || owned == null || server == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		verification.report(report.attemptId(), new OwnershipLedger.SubServer(session), report.digests(),
+			server.getTickCount());
 	}
 
 	/**

@@ -24,7 +24,11 @@ import java.util.UUID;
 
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
 import gladiatorsarius.coworld.common.handover.HashRelay;
+import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.PublishedLightGate;
+import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.InputRelay;
@@ -144,6 +148,8 @@ public final class SubServerAgent {
 	/** This child's own world, answering whether a chunk exists and what the digest of its content is. */
 	private final ChildChunkSource chunkSource = new ChildChunkSource(this::levelFor, this::entitiesOf, randoms,
 		CanonicalReader.SNAPSHOT_LIMITS);
+	/** The optional shadow verification's questions, answered at the tail that owns the boundary they name. */
+	private final ShadowHashAnswers shadowAnswers = new ShadowHashAnswers(this::shadowBoundary, this::shadowDigest);
 	/** What the client asked about its cached chunks, bounded and answered at a tail. */
 	private final ChildChunkHashes hashes = new ChildChunkHashes(chunkSource);
 	/** Questions taken on the link thread, settled on the server thread at the next tail. */
@@ -487,6 +493,10 @@ public final class SubServerAgent {
 				// The level is only touched at a tail, so a question waits for the next one rather than reading here.
 				hashQuestions.add(request);
 			}
+			case HandoverShadowPackets.ShadowHashRequest request -> {
+				// Same rule: the answer hashes chunks, which happens at the tail whose boundary it names.
+				shadowAnswers.request(request);
+			}
 			case HandoverPackets.Abort abort -> {
 				ownership.aborted(abort.attemptId());
 				offers.retire(abort.attemptId());
@@ -708,6 +718,12 @@ public final class SubServerAgent {
 				CoWorldLog.debug("[subserver] units released count={}", released);
 			}
 			answerHashQuestions(current);
+			// The shadow answer runs before this tail produces: a unit this child has just been committed is still at
+			// the boundary the commit named, and a tick of its own would make that state unanswerable. Verification is
+			// off unless the real server asked, so the empty check is the whole cost of a tail without a request.
+			if (shadowAnswers.waiting() > 0) {
+				shadowAnswers.answerAtTail(current.getTickCount(), report -> send(HandoverRelay.frame(report)));
+			}
 			produceCycles(current);
 			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
 			// had a tick to publish the light it queued, so the verdict is the chunk's own state, and a chunk that
@@ -862,6 +878,33 @@ public final class SubServerAgent {
 	/** The entities of one chunk, which a capture and a producer both compare as part of it. */
 	private List<? extends Entity> entitiesOf(ServerLevel level, ChunkPos position) {
 		return level.getEntities(EntityTypeTest.forClass(Entity.class), entity -> entity.chunkPosition().equals(position));
+	}
+
+	/** The boundary this child holds one member at, which a shadow answer compares with the requested one. */
+	private java.util.Optional<SubServerChunkVersions.Boundary> shadowBoundary(Identifier dimension, ChunkPos member) {
+		return versions.boundary(dimension, member);
+	}
+
+	/**
+	 * The canonical digest of one member at a completed tick, taken at this tail. Null when this child cannot capture
+	 * it: an answer it cannot prove is no answer, never a digest of some other tick. The capture names the state
+	 * behind the boundary - the frontier's own tick less one - and only succeeds on the level's own clock, so a
+	 * boundary this child has already ticked past answers nothing and the real server lets its shadow expire.
+	 */
+	private byte[] shadowDigest(Identifier dimension, ChunkPos member, long completedTick) {
+		if (completedTick <= 0) return null;
+		ServerLevel level = levelFor(dimension);
+		if (level == null || level.isHandlingTick()) return null;
+		LevelChunk chunk = level.getChunkSource().getChunkNow(member.x(), member.z());
+		if (chunk == null) return null;
+		try {
+			return CanonicalChunkHasher.hash(ChunkSnapshotCapture.captureAtTickTail(level, chunk, completedTick - 1,
+				entitiesOf(level, member), randoms.partitions(dimension)));
+		} catch (PublishedLightGate.Busy busy) {
+			return null;
+		} catch (RuntimeException refused) {
+			return null;
+		}
 	}
 
 	/** One install at the tail: this child's level for the snapshot's dimension, with that chunk's own entities. */
@@ -1109,6 +1152,7 @@ public final class SubServerAgent {
 		if (current != null && current.isSameThread()) {
 			hashes.clear();
 			chunkSource.clear();
+			shadowAnswers.clear();
 		}
 		if (current == null) {
 			Runtime.getRuntime().halt(0);

@@ -14,6 +14,7 @@ common/
 ├── protocol/                           # wire format, one definition for both sides
 │   ├── CoWorldPackets.java             # handshake payloads and the shared cache declaration types
 │   ├── HandoverPackets.java            # offer, readiness, stop, final marker, installation, commit and abort payloads
+│   ├── HandoverShadowPackets.java      # optional verification: the boundary-named hash request and its per-member report
 │   ├── InputPackets.java               # sequenced input delivery and the owner's applied watermark
 │   ├── InputRelay.java                 # link frames for one delivery and one applied watermark
 │   ├── RedstonePackets.java            # one captured border-band side as a bounded payload
@@ -212,6 +213,7 @@ server/
 │   ├── SubServerStops.java             # the stops this child holds: captured at one tail, answered at the next
 │   ├── SubServerStopReport.java        # one answer to one frozen stop: build the state, send it, restore on refusal
 │   ├── SubServerStopReply.java         # the final state a stop reply carries, and the frame budget it spends
+│   ├── ShadowHashAnswers.java          # the digests a shadow request asks for, hashed at the tail that owns the boundary
 │   └── SubServerSnapshotInstall.java   # refuses or installs one chunk snapshot at a paused tail
 ├── deltasync/                          # delta-sync.md
 │   ├── InputRouting.java               # real-server side: per-target sequencing, forwarding, acknowledged floors
@@ -248,7 +250,9 @@ server/
 │   ├── HandoverPeers.java              # the connection each simulation role is reached through, in process for the real server
 │   ├── HandoverRelay.java              # the loopback frame format for one handover message between a client and its child
 │   ├── TransferReservation.java        # reserves a unit during an attempt
-│   └── VerificationShadowManager.java  # optional post-commit shadow comparison
+│   ├── HandoverShadowVerification.java # optional post-commit comparison of the installed state with the new owner's digests
+│   ├── ShadowDigests.java              # the real server's baseline digest of one member at the committed frontier
+│   └── VerificationShadowManager.java  # planned: the shadow simulation the comparison will eventually read
 ├── entity/                             # entity-handover.md
 │   ├── EntityOwnershipTracker.java     # entity/group to chunk-owner mapping
 │   ├── EntityGroupOrder.java           # the order one group's members are written in
