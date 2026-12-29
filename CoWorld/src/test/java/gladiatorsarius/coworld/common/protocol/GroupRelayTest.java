@@ -125,4 +125,12 @@ class GroupRelayTest {
 		assertThrows(IllegalArgumentException.class,
 			() -> GroupRelay.installedPayload(new byte[] {GroupRelay.GROUP, 1}));
 	}
+	@Test
+	void anInstallAnswerOfExactlyTwoBytesIsAFrameAndNoAnswerIsNotFramed() {
+		// The shortest install answer frame is the tag plus one body byte: length 2 is a frame, length 1 is not.
+		// Without this the length bound could drift by one and the null check could be dropped, and no test would see it.
+		assertTrue(GroupRelay.isInstalledFrame(new byte[] {GroupRelay.GROUP_INSTALLED, 0}));
+		assertFalse(GroupRelay.isInstalledFrame(new byte[] {GroupRelay.GROUP_INSTALLED}));
+		assertThrows(IllegalArgumentException.class, () -> GroupRelay.installedFrame(null));
+	}
 }
