@@ -51,6 +51,9 @@ public final class EntityTickHoldGameTest {
 				var level = helper.getLevel();
 				switch (phase.getAndIncrement()) {
 					case 0 -> {
+						// What the server had armed is saved before anything here can fail: the failure paths put it
+						// back, and a test that failed early must not leave the production gate cleared.
+						previous.set(EntityTickHold.armed());
 						var boat = EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.STRUCTURE);
 						if (boat == null) {
 							finish("could not create the member", result, done, previous, listener);
@@ -65,7 +68,6 @@ public final class EntityTickHoldGameTest {
 						var group = new EntityGroupInstalls.GroupKey(level.dimension().identifier(), id);
 						heldAt.set(server.getTickCount());
 						installs.expect(group, 1, heldAt.get(), Set.of(id));
-						previous.set(EntityTickHold.armed());
 						EntityTickHold.arm(installs);
 						boatId.set(id);
 						key.set(group);

@@ -1423,11 +1423,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			dimension, x, z, verdict.decision());
 	}
 
-	/**
-	 * The launch verdict from this server's selected mod files and the curated table shipped with the mod. A mods
-	 * root that cannot be hashed, a table that does not parse, and a table that does not know a file all end in a
-	 * verdict that refuses the launch, because the gate must not open by accident.
-	 */
 	/** The real server's own {@code server.properties}, as the file itself holds it; empty when it cannot be read. */
 	private static java.util.Properties serverPropertiesFile(java.nio.file.Path serverDirectory) {
 		java.nio.file.Path file = serverDirectory.resolve("server.properties");
