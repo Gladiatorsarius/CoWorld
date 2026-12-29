@@ -253,6 +253,48 @@ class OutsideInputsTest {
 		}));
 	}
 
+	@Test
+	void ownerGenerationStartsAtZeroAndNeverGoesNegative() {
+		assertEquals(0L, new InputScope<>(FIRST.target(), FIRST_OWNER, 0).generation());
+		assertThrows(IllegalArgumentException.class, () -> new InputScope<>(FIRST.target(), FIRST_OWNER, -1));
+	}
+
+	@Test
+	void inputSequenceStartsAtOne() {
+		assertEquals(1L, input(FIRST, 1, FIRST_CAUSE, "first").sequence());
+		assertThrows(IllegalArgumentException.class, () -> input(FIRST, 0, FIRST_CAUSE, "zero"));
+		assertThrows(IllegalArgumentException.class, () -> input(FIRST, -1, FIRST_CAUSE, "negative"));
+	}
+
+	@Test
+	void pauseOfAnotherScopeLeavesTheTargetDelivering() {
+		var sequencer = new InputSequencer<String, String>(FIRST);
+		sequencer.submit(FIRST_CAUSE, "queued");
+		assertFalse(sequencer.pause(NEXT));
+		assertEquals(input(FIRST, 1, FIRST_CAUSE, "queued"), sequencer.delivery(FIRST, 1).orElseThrow());
+	}
+
+	@Test
+	void repeatedAcknowledgementOfTheSameWatermarkIsAccepted() {
+		var sequencer = new InputSequencer<String, String>(FIRST);
+		sequencer.submit(FIRST_CAUSE, "first");
+		assertTrue(sequencer.acknowledge(new InputWatermark<>(FIRST, 1)));
+		assertTrue(sequencer.acknowledge(new InputWatermark<>(FIRST, 1)));
+		assertEquals(new InputWatermark<>(FIRST, 1), sequencer.acknowledged());
+	}
+
+	@Test
+	void commitAcceptsAnInstalledSnapshotAtTheLastAssignedInput() {
+		var sequencer = new InputSequencer<String, String>(FIRST);
+		var window = new InputReplayWindow<String, String>(FIRST);
+		sequencer.submit(FIRST_CAUSE, "only");
+		window.offer(sequencer.delivery(FIRST, 1).orElseThrow());
+		var installed = window.applyTick(ignored -> {});
+
+		assertTrue(sequencer.commit(FIRST, NEXT, installed));
+		assertEquals(List.of(input(NEXT, 1, FIRST_CAUSE, "only")), sequencer.replay(NEXT));
+	}
+
 	private static InputDelivery<String, String> input(InputScope<String> scope, long sequence, UUID cause, String payload) {
 		return new InputDelivery<>(scope, sequence, cause, payload);
 	}
