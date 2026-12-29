@@ -1672,6 +1672,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				}
 			},
 			reason -> CoWorldLog.warn("[sync] world manifest unavailable player={} reason={}", name, reason)));
+	}
 
 	/**
 	 * A client's answer to its world manifest: the entries it already holds, verified by hash. Only the rest travels,
