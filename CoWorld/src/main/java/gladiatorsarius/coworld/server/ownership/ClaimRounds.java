@@ -291,13 +291,15 @@ public final class ClaimRounds {
                     // never had its band accepted, an untracked side was retired before its band was read.
                     gladiatorsarius.coworld.server.log.CoWorldLog.info(
                         "[redstone] claim component unresolved dimension={} status={} boundary={} chunks={}"
-                            + " first_tracked={} first_summary={} second_tracked={} second_summary={}"
-                            + " queued={} visits={}",
+                            + " first_tracked={} first_summary={} first_owned={}"
+                            + " second_tracked={} second_summary={} second_owned={} queued={} visits={}",
                         dimension, status, boundary, component.chunks().size(),
                         topology.revision(key, boundary.first()) != null,
                         topology.summary(key, boundary, boundary.first()) != null,
+                        topology.ownedElsewhere(key, boundary.first()),
                         topology.revision(key, boundary.second()) != null,
                         topology.summary(key, boundary, boundary.second()) != null,
+                        topology.ownedElsewhere(key, boundary.second()),
                         topology.queuedEver(key, boundary), topology.visits(key, boundary));
                 }
                 return;

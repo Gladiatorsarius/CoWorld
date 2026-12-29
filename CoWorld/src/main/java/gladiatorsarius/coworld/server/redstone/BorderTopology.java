@@ -113,6 +113,15 @@ public final class BorderTopology {
         this.ownedElsewhere = Objects.requireNonNull(oracle);
     }
 
+    /**
+     * Whether a unit of this server simulates this chunk, as the graph's own seam rule asks it. Exposed so the
+     * claim round can say, in the one line it writes for a refused seam, whether the untracked side is a chunk a
+     * unit owns rather than a plain region edge.
+     */
+    public boolean ownedElsewhere(String dimension, Chunk chunk) {
+        return ownedElsewhere.test(dimension, chunk);
+    }
+
     private static final class DimensionStore {
         private final BorderBandIndex index;
         private final RedstoneSetGraph graph;
