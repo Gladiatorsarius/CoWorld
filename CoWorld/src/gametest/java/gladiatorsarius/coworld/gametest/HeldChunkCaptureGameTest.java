@@ -6,7 +6,6 @@ import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -68,38 +67,42 @@ public final class HeldChunkCaptureGameTest {
 		var held = new ChunkPos((origin.getX() >> 4) + 48, (origin.getZ() >> 4) + 48);
 		var result = new AtomicReference<String>();
 		var ticks = new int[1];
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		var probe = TickProbe.open(server -> {
+			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();
 				var source = level.getChunkSource();
 				if (ticks[0]++ == 0) {
 					source.addTicketWithRadius(HOLD, held, 0);
-					return;
+					return false;
 				}
 				var chunk = source.getChunk(held.getMinBlockX() >> 4, held.getMinBlockZ() >> 4, ChunkStatus.FULL,
 					false);
 				if (chunk == null) {
 					if (ticks[0] > VERDICT_TICKS - 40) result.set("the held chunk never loaded");
-					return;
+					return result.get() != null;
 				}
 				if (!(chunk instanceof net.minecraft.world.level.chunk.LevelChunk full)) {
 					result.set("the held chunk is not a full chunk");
-					return;
+					return true;
 				}
 				result.set(full.getFullStatus().isOrAfter(net.minecraft.server.level.FullChunkStatus.BLOCK_TICKING)
 					? "the held chunk is ticking, so the hold is wrong"
 					: captures(level, held));
+				return true;
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
+				return true;
 			}
 		});
 
-		helper.runAfterDelay(VERDICT_TICKS - 20, () -> {
+		// The answer arrives as soon as the held chunk has loaded, so the check waits for it instead of for the end of
+		// the budget: the test used to sit at tick 180 whatever the chunk did. maxTicks is still the ceiling.
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			var answer = result.get();
 			helper.assertTrue(answer != null && answer.startsWith("same:"),
 				"a held chunk that does not tick did not capture twice: " + answer);
-			helper.succeed();
 		});
 	}
 
@@ -123,23 +126,23 @@ public final class HeldChunkCaptureGameTest {
 		var scan = new AtomicReference<CompletableFuture<Void>>();
 		var ticks = new int[1];
 		var regionFilesBefore = new TreeSet<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		var scanProbe = TickProbe.open(server -> {
+			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();
 				var source = level.getChunkSource();
 				if (ticks[0]++ == 0) {
 					regionFilesBefore.addAll(regionFiles(server));
 					scan.set(source.chunkScanner().scanChunk(absent, probe));
-					return;
+					return false;
 				}
 				if (!scan.get().isDone()) {
 					if (ticks[0] > VERDICT_TICKS - 40) result.set("the scan never finished");
-					return;
+					return result.get() != null;
 				}
 				if (scan.get().isCompletedExceptionally()) {
 					result.set("the scan failed: " + scan.get().exceptionNow());
-					return;
+					return true;
 				}
 				var loaded = source.getChunk(absent.getMinBlockX() >> 4, absent.getMinBlockZ() >> 4,
 					ChunkStatus.FULL, false) != null;
@@ -149,15 +152,18 @@ public final class HeldChunkCaptureGameTest {
 				else if (loaded) result.set("a chunk that is not on disk was loaded");
 				else if (!created.isEmpty()) result.set("the question wrote to disk: " + created);
 				else result.set("absent");
+				return true;
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
+				return true;
 			}
 		});
 
-		helper.runAfterDelay(VERDICT_TICKS - 20, () -> {
+		// The scan answers within a few ticks, so the check waits for the answer instead of for tick 180.
+		helper.succeedWhen(() -> {
+			scanProbe.assertNoFailure(helper);
 			helper.assertTrue("absent".equals(result.get()),
 				"a chunk that is not on disk was not left alone: " + result.get());
-			helper.succeed();
 		});
 	}
 

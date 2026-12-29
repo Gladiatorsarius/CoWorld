@@ -13,7 +13,6 @@ import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
 import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -60,12 +59,12 @@ public final class SnapshotGeneralInstallGameTest {
 		// What the chunk looked like at the tail that produced the verdict. The world keeps ticking after that tail,
 		// so a comparison made later says what the level did next, not what the install produced.
 		var atVerdict = new AtomicReference<List<String>>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null || problem.get() != null) return;
+		TickProbe.open(server -> {
+			if (result.get() != null || problem.get() != null) return true;
 			var level = helper.getLevel();
 			if (!resident(level, chunk)) {
 				problem.set("the chunk is not resident at the tail: " + chunk);
-				return;
+				return true;
 			}
 			if (snapshotBytes.get() == null) {
 				// The source state the snapshot carries: whatever the test's structure left in the chunk, with the
@@ -88,6 +87,7 @@ public final class SnapshotGeneralInstallGameTest {
 				atVerdict.set(ResidentChunkGeneralInstall.differingFieldsAsInstalled(level,
 					capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
 			}
+			return false;
 		});
 
 		// The light worker's publish time is not fixed, so the test waits for the verdict rather than counting ticks.
@@ -125,12 +125,12 @@ public final class SnapshotGeneralInstallGameTest {
 		var atVerdict = new AtomicReference<String>();
 		var byId = new AtomicReference<Boolean>();
 		var byChunkQuery = new AtomicReference<Boolean>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null || problem.get() != null) return;
+		TickProbe.open(server -> {
+			if (result.get() != null || problem.get() != null) return true;
 			var level = helper.getLevel();
 			if (!resident(level, chunk)) {
 				problem.set("the chunk is not resident at the tail: " + chunk);
-				return;
+				return true;
 			}
 			if (snapshotBytes.get() == null) {
 				// The snapshot carries this armor stand: it exists before the capture and is gone by the install. It
@@ -155,6 +155,7 @@ public final class SnapshotGeneralInstallGameTest {
 				byChunkQuery.set(seen);
 				atVerdict.set("byId=" + (found == null ? "null" : found.position().toString()) + " inChunk=" + seen);
 			}
+			return false;
 		});
 
 		// The verdict arrives when the light worker publishes, and the entity is the snapshot's once it does, so the
@@ -197,8 +198,8 @@ public final class SnapshotGeneralInstallGameTest {
 		var collected = new java.util.LinkedHashMap<String, ResidentChunkGeneralInstall.Outcome>();
 		var waiting = new java.util.LinkedHashMap<String, java.util.function.Supplier<
 			ResidentChunkGeneralInstall.Outcome>>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (outcomes.get() != null || problem.get() != null) return;
+		TickProbe.open(server -> {
+			if (outcomes.get() != null || problem.get() != null) return true;
 			var level = helper.getLevel();
 			try {
 				var seen = collected;
@@ -245,6 +246,7 @@ public final class SnapshotGeneralInstallGameTest {
 			} catch (RuntimeException failure) {
 				problem.set(failure.toString());
 			}
+			return false;
 		});
 
 		// The verification case settles once the light worker has published, so the test waits for every case's

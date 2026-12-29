@@ -18,7 +18,6 @@ import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
 import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -73,8 +72,8 @@ public final class RejoinGameTest {
 	@GameTest
 	public void theServersOwnSeedDrawHashesALiveChunk(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		TickProbe.open(server -> {
+			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
 				var captures = captures(helper, new ServerChunkRandoms(
@@ -91,12 +90,12 @@ public final class RejoinGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
 			helper.assertTrue("32/64/true/true".equals(result.get()),
 				"the server did not hash its own capture as format 1: " + result.get());
-			helper.succeed();
 		});
 	}
 
@@ -110,8 +109,8 @@ public final class RejoinGameTest {
 		var first = new AtomicReference<byte[]>();
 		var ticks = new AtomicInteger();
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		TickProbe.open(server -> {
+			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
 				int tick = ticks.incrementAndGet();
@@ -127,11 +126,12 @@ public final class RejoinGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			// Three ticks are the proof (capture, change, capture), so the step keeps the tick until it has an answer.
+			return result.get() != null;
 		});
-		helper.runAfterDelay(12, () -> {
+		helper.succeedWhen(() -> {
 			helper.assertTrue("changed".equals(result.get()),
 				"a changed chunk kept its digest: " + result.get());
-			helper.succeed();
 		});
 	}
 
@@ -142,8 +142,8 @@ public final class RejoinGameTest {
 	@GameTest
 	public void aDeclaredDigestOfTheServersOwnCaptureIsReused(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		TickProbe.open(server -> {
+			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
 				var captures = captures(helper, new ServerChunkRandoms(
@@ -160,12 +160,12 @@ public final class RejoinGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
 			helper.assertTrue("1/REUSE/0".equals(result.get()),
 				"a matching declared digest was not reused: " + result.get());
-			helper.succeed();
 		});
 	}
 
@@ -173,8 +173,8 @@ public final class RejoinGameTest {
 	@GameTest
 	public void aDeclaredDigestThatDiffersTakesTheFullChunk(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		TickProbe.open(server -> {
+			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
 				var captures = captures(helper, new ServerChunkRandoms(
@@ -193,12 +193,12 @@ public final class RejoinGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
 			helper.assertTrue("REPLACEMENT".equals(result.get()),
 				"a differing declared digest was not replaced: " + result.get());
-			helper.succeed();
 		});
 	}
 
@@ -209,8 +209,8 @@ public final class RejoinGameTest {
 	@GameTest
 	public void aChunkASubServerOwnsIsNeverReused(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		TickProbe.open(server -> {
+			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
 				var captures = captures(helper, new ServerChunkRandoms(
@@ -227,12 +227,12 @@ public final class RejoinGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
 			helper.assertTrue("REPLACEMENT".equals(result.get()),
 				"a chunk another side owns was confirmed from this server's copy: " + result.get());
-			helper.succeed();
 		});
 	}
 
@@ -240,8 +240,8 @@ public final class RejoinGameTest {
 	@GameTest
 	public void aDeclarationAfterTheWindowIsIgnored(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		TickProbe.open(server -> {
+			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
 				UUID session = UUID.randomUUID();
@@ -256,12 +256,12 @@ public final class RejoinGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
 			helper.assertTrue("0".equals(result.get()),
 				"a late declaration was kept: " + result.get());
-			helper.succeed();
 		});
 	}
 

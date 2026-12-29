@@ -12,7 +12,6 @@ import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -107,8 +106,8 @@ public final class ChunkSnapshotDeliveryGameTest {
 		var direct = new AtomicReference<byte[]>();
 		var step = new AtomicInteger();
 		var failed = new AtomicReference<Throwable>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (failed.get() != null) return;
+		TickProbe.open(server -> {
+			if (failed.get() != null) return true;
 			try {
 				switch (step.getAndIncrement()) {
 					case 0 -> {
@@ -128,39 +127,45 @@ public final class ChunkSnapshotDeliveryGameTest {
 						level.setBlock(new BlockPos(chunkPos.getMinBlockX() + 2, origin.getY(),
 							chunkPos.getMinBlockZ() + 2), Blocks.DIRT.defaultBlockState(), 3);
 					}
-					case 2 -> chain.tick((id, snapshot) -> sent.add(snapshot));
-					default -> { }
+					case 2 -> {
+						chain.tick((id, snapshot) -> sent.add(snapshot));
+						// Both snapshots are out, so the chain and the installed marks are cleared before the check can
+						// pass: the next test in the batch must not inherit either.
+						chain.stop();
+						ServerChunkMarks.clear();
+					}
+					default -> {
+						return true;
+					}
 				}
 			} catch (Throwable thrown) {
 				failed.set(thrown);
-			}
-		});
-
-		helper.runAfterDelay(6, () -> {
-			try {
-				helper.assertTrue(failed.get() == null, "the chain failed: " + failed.get());
-				helper.assertTrue(sent.size() == 2, "expected two snapshots, received " + sent.size());
-				SnapshotPackets.Snapshot first = sent.get(0);
-				SnapshotPackets.Snapshot second = sent.get(1);
-				helper.assertTrue(session.equals(first.sessionId()), "the snapshot names another session");
-				helper.assertTrue(dimension.equals(first.dimension()) && first.x() == chunkPos.x()
-						&& first.z() == chunkPos.z(),
-					"the snapshot names another chunk: " + first.dimension() + " " + first.x() + "," + first.z());
-				helper.assertTrue(first.version() == 0L,
-					"the first snapshot did not start at version zero: " + first.version());
-				helper.assertTrue(Arrays.equals(direct.get(), first.canonical()),
-					"the snapshot is not the real chunk's capture at that tick");
-				helper.assertTrue(second.completedTick() > first.completedTick(),
-					"the next snapshot did not move its completed tick");
-				helper.assertTrue(second.version() == 1L,
-					"a block change did not advance the version the next snapshot names: " + second.version());
-				helper.assertFalse(Arrays.equals(first.canonical(), second.canonical()),
-					"the changed chunk captured the same bytes");
-			} finally {
 				chain.stop();
 				ServerChunkMarks.clear();
+				return true;
 			}
-			helper.succeed();
+			return step.get() >= 3;
+		});
+
+		helper.succeedWhen(() -> {
+			helper.assertTrue(failed.get() == null, "the chain failed: " + failed.get());
+			helper.assertTrue(sent.size() == 2, "expected two snapshots, received " + sent.size());
+			SnapshotPackets.Snapshot first = sent.get(0);
+			SnapshotPackets.Snapshot second = sent.get(1);
+			helper.assertTrue(session.equals(first.sessionId()), "the snapshot names another session");
+			helper.assertTrue(dimension.equals(first.dimension()) && first.x() == chunkPos.x()
+					&& first.z() == chunkPos.z(),
+				"the snapshot names another chunk: " + first.dimension() + " " + first.x() + "," + first.z());
+			helper.assertTrue(first.version() == 0L,
+				"the first snapshot did not start at version zero: " + first.version());
+			helper.assertTrue(Arrays.equals(direct.get(), first.canonical()),
+				"the snapshot is not the real chunk's capture at that tick");
+			helper.assertTrue(second.completedTick() > first.completedTick(),
+				"the next snapshot did not move its completed tick");
+			helper.assertTrue(second.version() == 1L,
+				"a block change did not advance the version the next snapshot names: " + second.version());
+			helper.assertFalse(Arrays.equals(first.canonical(), second.canonical()),
+				"the changed chunk captured the same bytes");
 		});
 	}
 }

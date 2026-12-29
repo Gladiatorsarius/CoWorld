@@ -7,7 +7,6 @@ import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
 import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -35,8 +34,7 @@ public final class ServerSeedCaptureGameTest {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunkPos = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		TickProbe.open(server -> {
 			try {
 				var level = helper.getLevel();
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos);
@@ -49,13 +47,11 @@ public final class ServerSeedCaptureGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
-			helper.assertTrue("captured".equals(result.get()),
-				"the server's own seed draw did not produce a readable chunk snapshot: " + result.get());
-			helper.succeed();
-		});
+		helper.succeedWhen(() -> helper.assertTrue("captured".equals(result.get()),
+			"the server's own seed draw did not produce a readable chunk snapshot: " + result.get()));
 	}
 
 	@GameTest
@@ -63,8 +59,7 @@ public final class ServerSeedCaptureGameTest {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunkPos = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		TickProbe.open(server -> {
 			try {
 				var level = helper.getLevel();
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos);
@@ -77,12 +72,10 @@ public final class ServerSeedCaptureGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
-			helper.assertTrue("same".equals(result.get()),
-				"two captures of an unchanged chunk disagreed: " + result.get());
-			helper.succeed();
-		});
+		helper.succeedWhen(() -> helper.assertTrue("same".equals(result.get()),
+			"two captures of an unchanged chunk disagreed: " + result.get()));
 	}
 }

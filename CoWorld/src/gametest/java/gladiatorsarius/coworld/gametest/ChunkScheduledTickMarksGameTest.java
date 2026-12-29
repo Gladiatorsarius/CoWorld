@@ -9,6 +9,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.ticks.ScheduledTick;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 /**
  * Proves the scheduled-tick family of the change marks against a live server.
  *
@@ -29,16 +31,31 @@ public final class ChunkScheduledTickMarksGameTest {
 
 		level.getBlockTicks().schedule(new ScheduledTick<>(Blocks.STONE, pos, 1L, 0L));
 
-		helper.runAfterDelay(1, () -> {
-			helper.assertTrue(marks.marked(chunk).contains(ServerChunkMarks.Family.SCHEDULED_TICK),
-				"a scheduled block tick marked nothing");
-			level.getFluidTicks().schedule(new ScheduledTick<>(Blocks.WATER.defaultBlockState().getFluidState().getType(),
-				pos, 1L, 0L));
-			helper.runAfterDelay(1, () -> {
-				helper.assertTrue(marks.takeChanged(chunk), "a scheduled fluid tick marked nothing");
-				ServerChunkMarks.clear();
-				helper.succeed();
-			});
+		// Two stages, each waiting for its own mark rather than for a fixed tick: the block tick first, then the fluid
+		// tick scheduled once the first one has landed. The marks are cleared on the tick the last stage passes.
+		var stage = new AtomicInteger();
+		var probe = TickProbe.open(server -> {
+			switch (stage.get()) {
+				case 0 -> {
+					if (!marks.marked(chunk).contains(ServerChunkMarks.Family.SCHEDULED_TICK)) return false;
+					level.getFluidTicks().schedule(new ScheduledTick<>(
+						Blocks.WATER.defaultBlockState().getFluidState().getType(), pos, 1L, 0L));
+					stage.set(1);
+					return false;
+				}
+				default -> {
+					if (!marks.takeChanged(chunk)) return false;
+					ServerChunkMarks.clear();
+					stage.set(2);
+					return true;
+				}
+			}
+		});
+
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue(stage.get() > 0, "a scheduled block tick marked nothing");
+			helper.assertTrue(stage.get() == 2, "a scheduled fluid tick marked nothing");
 		});
 	}
 }

@@ -31,12 +31,13 @@ public final class ChunkEntityMarksGameTest {
 		marks.watch(origin);
 
 		Entity pig = helper.spawn(EntityTypes.PIG, new BlockPos(1, 1, 1));
-		helper.runAfterDelay(2, () -> {
+		// The tracking start is what marks the chunk, and it lands on a later tick; the check waits for the mark rather
+		// than for a fixed tick, and clears the installed marks on the tick it passes.
+		helper.succeedWhen(() -> {
 			var marked = marks.marked(origin);
-			ServerChunkMarks.clear();
 			helper.assertTrue(marked.contains(ServerChunkMarks.Family.ENTITY),
 				"an added entity marked nothing, marks were " + marked);
-			helper.succeed();
+			ServerChunkMarks.clear();
 		});
 	}
 }

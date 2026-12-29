@@ -8,7 +8,6 @@ import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
 import gladiatorsarius.coworld.server.entity.EntityGroupStateProducer;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
 import gladiatorsarius.coworld.server.entity.ServerEntityStates;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -35,25 +34,25 @@ public final class EntityGroupStateGameTest {
 	public void aBoatAndItsRiderTravelAsOneGroup(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		TickProbe.open(server -> {
+			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();
 				var boat = EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.STRUCTURE);
 				var rider = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
 				if (boat == null || rider == null) {
 					result.set("could not create the group");
-					return;
+					return true;
 				}
 				boat.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
 				rider.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
 				if (!level.addFreshEntity(boat) || !level.addFreshEntity(rider)) {
 					result.set("level refused the group");
-					return;
+					return true;
 				}
 				if (!rider.startRiding(boat)) {
 					result.set("the rider refused the boat");
-					return;
+					return true;
 				}
 				var boatId = boat.getUUID();
 				var riderId = rider.getUUID();
@@ -64,16 +63,16 @@ public final class EntityGroupStateGameTest {
 					List.of(), states).orElseThrow(() -> new IllegalStateException("the group could not be read"));
 				if (!produced.members().getFirst().uuid().equals(boatId)) {
 					result.set("the boat is not first in the payload");
-					return;
+					return true;
 				}
 				var boatData = EntityStateBytes.decode(produced.members().getFirst().data(), LIMITS);
 				if (!boatData.getStringOr("id", "").equals("minecraft:oak_boat")) {
 					result.set("the boat's state does not name a boat: " + boatData.getStringOr("id", ""));
-					return;
+					return true;
 				}
 				if (!gladiatorsarius.coworld.common.hash.EntityRestoreCore.passengersOf(boatData).contains(riderId)) {
 					result.set("the boat's state does not name its rider: fields=" + boatData.keySet());
-					return;
+					return true;
 				}
 				// The group is the authority: the originals leave before the payload's members arrive.
 				var slots = new ServerEntityGroupSlots(level, LIMITS);
@@ -82,24 +81,25 @@ public final class EntityGroupStateGameTest {
 				var outcome = EntityGroupInstall.install(slots, produced.members(), Set.of());
 				if (outcome != EntityGroupInstall.Outcome.INSTALLED) {
 					result.set("install refused: " + outcome);
-					return;
+					return true;
 				}
 				var backBoat = level.getEntity(boatId);
 				var backRider = level.getEntity(riderId);
 				if (backBoat == null || backRider == null) {
 					result.set("a member did not come back: " + (backBoat == null) + "/" + (backRider == null));
-					return;
+					return true;
 				}
 				Entity vehicle = backRider.getVehicle();
 				if (vehicle == null || !vehicle.getUUID().equals(boatId)) {
 					result.set("the rider came back detached: vehicle=" + vehicle
 						+ " riding=" + backRider.isPassenger() + " boatPassengers=" + backBoat.getPassengers().size());
-					return;
+					return true;
 				}
 				result.set("installed");
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
 		helper.succeedWhen(() -> helper.assertTrue("installed".equals(result.get()),
@@ -110,19 +110,19 @@ public final class EntityGroupStateGameTest {
 	public void aMemberTheLevelNoLongerHoldsIsNotRead(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(6, 1, 6));
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		TickProbe.open(server -> {
+			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();
 				var stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
 				if (stand == null) {
 					result.set("could not create the member");
-					return;
+					return true;
 				}
 				stand.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
 				if (!level.addFreshEntity(stand)) {
 					result.set("level refused the member");
-					return;
+					return true;
 				}
 				var id = stand.getUUID();
 				stand.discard();
@@ -133,6 +133,7 @@ public final class EntityGroupStateGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
 		helper.succeedWhen(() -> helper.assertTrue("refused".equals(result.get()),
