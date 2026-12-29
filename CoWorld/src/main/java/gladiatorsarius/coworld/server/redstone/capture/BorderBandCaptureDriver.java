@@ -172,6 +172,24 @@ public final class BorderBandCaptureDriver {
         }
     }
 
+    /** Advances one tracked chunk's revision, so a capture of its bands is not skipped as already held. */
+    public Revision revise(String dimension, Chunk chunk) {
+        return topology.revise(dimension, chunk);
+    }
+
+    /**
+     * Reads both sides of one boundary again after a refusal that changed nothing in the level. The capture skips a
+     * side it already holds at the current revision, so a boundary refused by something other than the bands
+     * themselves - a piston move that was still pending, and is not any more - is only read again when both sides
+     * get a newer revision. Without this the refusal outlives its cause: the status stays {@code UNSUPPORTED} with
+     * both bands holding summaries nobody will re-read.
+     */
+    public void recapture(String dimension, Boundary boundary) {
+        revise(dimension, boundary.first());
+        revise(dimension, boundary.second());
+        markDirty(dimension, boundary);
+    }
+
     /** How many boundaries are waiting; a debug counter for the tick line. */
     public int queued() {
         return queue.size();
@@ -197,6 +215,12 @@ public final class BorderBandCaptureDriver {
             captured += outcome.captured;
             refused += outcome.refused;
             budget -= outcome.captured;
+            // The budget ran out between a boundary's two sides: the entry is already out of the queue, and a side
+            // that was never read leaves the boundary refused with nothing to mark it again. Put it back, at the
+            // tail, so the next tick reads the side this one could not afford.
+            if (!outcome.complete()) {
+                queue.add(next);
+            }
         }
         if (captured > 0 || refused > 0) {
             CoWorldLog.debug("[redstone] bands captured count={} refused={} queued={} elapsed_us={}",
@@ -204,7 +228,8 @@ public final class BorderBandCaptureDriver {
         }
     }
 
-    private record Outcome(int captured, int refused) {
+    /** One boundary's visit: what it spent, and whether both sides were considered rather than cut by the budget. */
+    private record Outcome(int captured, int refused, boolean complete) {
     }
 
     /** The chunk each connected player stands in, which is what the drain order is measured from. */
@@ -315,12 +340,14 @@ public final class BorderBandCaptureDriver {
         var boundary = tracked.boundary();
         var height = buildHeights.get(dimension);
         if (height == null) {
-            return new Outcome(0, 0);
+            return new Outcome(0, 0, true);
         }
         int captured = 0;
         int refused = 0;
+        boolean complete = true;
         for (var chunk : new Chunk[]{boundary.first(), boundary.second()}) {
             if (captured == budget) {
+                complete = false;
                 break;
             }
             var revision = topology.revision(dimension, chunk);
@@ -352,7 +379,7 @@ public final class BorderBandCaptureDriver {
         if (logged.put(tracked, status) != status) {
             CoWorldLog.debug("[redstone] band evaluated dimension={} boundary={} status={}", dimension, boundary, status);
         }
-        return new Outcome(captured, refused);
+        return new Outcome(captured, refused, complete);
     }
 
     /**

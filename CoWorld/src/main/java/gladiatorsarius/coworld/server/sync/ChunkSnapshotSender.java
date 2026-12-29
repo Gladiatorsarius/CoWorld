@@ -49,14 +49,34 @@ public final class ChunkSnapshotSender {
 
 	/** The canonical snapshot bytes for a chunk at a boundary, or empty when it cannot capture them. */
 	public interface Captures {
-		Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, Boundary boundary);
+		/**
+		 * What one capture attempt did. {@code canonical} is null when the attempt declined, and {@code spent} says
+		 * whether it had already read the chunk when it did: the caller's budget bounds that read, so only an attempt
+		 * that read nothing may give the tick back.
+		 */
+		record Captured(byte[] canonical, boolean spent) {
+			public static Captured of(byte[] canonical) {
+				return new Captured(Objects.requireNonNull(canonical, "canonical"), true);
+			}
+
+			/** A decline: {@code spent} when the chunk had already been read and the read was refused. */
+			public static Captured declined(boolean spent) {
+				return new Captured(null, spent);
+			}
+
+			public Optional<byte[]> bytes() {
+				return Optional.ofNullable(canonical);
+			}
+		}
+
+		Captured capture(ChunkHashComparer.ChunkKey chunk, Boundary boundary);
 
 		/**
 		 * Capture one chunk of a unit that also carries entity groups. The members those groups carry travel in the
 		 * group's own payload, so they must not appear in a chunk's entity list as well: a group is one transfer
 		 * unit even when its members span chunks, and carrying a member twice would install it twice.
 		 */
-		default Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, Boundary boundary,
+		default Captured capture(ChunkHashComparer.ChunkKey chunk, Boundary boundary,
 				java.util.Set<java.util.UUID> carriedMembers) {
 			return capture(chunk, boundary);
 		}
@@ -126,19 +146,32 @@ public final class ChunkSnapshotSender {
 			Optional<Boundary> boundary = boundaries.boundaryOf(key);
 			if (boundary.isEmpty()) return Optional.empty();
 			// One full capture per server tick is the server-wide limit; a session refused here keeps its turn and
-			// its snapshot waits for the next tick rather than being dropped from the plan.
-			if (!budget.tryTake(ticks.completedTick(), sessionId)) {
+			// its snapshot waits for the next tick rather than being dropped from the plan. The tick is read once: a
+			// refund has to name the tick the capture was taken for, and the clock can roll over while the capture
+			// runs.
+			long tick = ticks.completedTick();
+			if (!budget.tryTake(tick, sessionId)) {
 				queue.requeueFront(chunk);
 				return Optional.empty();
 			}
-			Optional<byte[]> canonical = captures.capture(key, boundary.get());
-			if (canonical.isEmpty()) return Optional.empty();
+			var attempt = captures.capture(key, boundary.get());
+			if (attempt.canonical() == null) {
+				// Unlike the budget refusal above, this chunk does not keep its turn: it is done for this pass and the
+				// next plan reaches it again, so a run of columns the engine cannot read cannot stall the sessions
+				// behind them.
+				// Only an attempt that read nothing gives the tick's capture back. One that declined after reading the
+				// chunk has already spent the work this budget bounds, and refunding it would let a busy engine put one
+				// capture per session into a single tick.
+				if (!attempt.spent()) budget.refund(tick);
+				return Optional.empty();
+			}
+			byte[] canonical = attempt.canonical();
 			// The session's declared hash confirms this capture or not: either way it is the one and only capture
 			// taken for this chunk, and a confirmed one is not sent.
-			if (hashes.reuse(sessionId, key, canonical.get())) return Optional.empty();
+			if (hashes.reuse(sessionId, key, canonical)) return Optional.empty();
 			return Optional.of(new SnapshotPackets.Snapshot(sessionId, key.dimension(), key.position().x(),
 				key.position().z(), boundary.get().completedTick(), boundary.get().version(),
-				boundary.get().generation(), canonical.get()));
+				boundary.get().generation(), canonical));
 		} finally {
 			queue.finish(chunk);
 		}

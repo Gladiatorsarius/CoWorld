@@ -83,6 +83,12 @@ public final class ClaimEligibility implements HandoverCoordinator.StopEligibili
         if (current == null) {
             return false;
         }
+        // A destination whose child stopped after the round is not a destination any more, so the attempt aborts
+        // instead of handing a unit to a child that cannot install it.
+        if (offer.destination() instanceof OwnershipLedger.SubServer destination
+                && current.candidates().stream().noneMatch(candidate -> destination.sessionId().equals(candidate.sessionId()))) {
+            return false;
+        }
         var unit = win.sample().unit();
         var view = view(unit.dimension());
         if (view == null) {

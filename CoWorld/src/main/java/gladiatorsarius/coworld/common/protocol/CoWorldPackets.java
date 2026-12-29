@@ -265,6 +265,38 @@ public final class CoWorldPackets {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
+	/**
+	 * One session's child attestation: whether the sub-server the client launched is running.
+	 *
+	 * <p>A claim needs a running destination, and the real server cannot see the child, which links to the client. The
+	 * client therefore reports the child's state, and an absent attestation means not running, so a session that never
+	 * reports one can never claim. The sequence is session-bound and only ever moves forward, like the simulation
+	 * distance update, so a replayed or reordered report cannot revive a child that stopped.
+	 */
+	public record SubServerState(UUID sessionId, long sequence, byte state) implements CustomPacketPayload {
+		public static final byte RUNNING = 1;
+		public static final byte STOPPED = 2;
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "subserver_state");
+		public static final Type<SubServerState> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, SubServerState> CODEC = StreamCodec.of(
+			(buf, value) -> {
+				buf.writeUUID(value.sessionId);
+				buf.writeVarLong(value.sequence);
+				buf.writeByte(value.state);
+			},
+			buf -> {
+				SubServerState value = new SubServerState(buf.readUUID(), buf.readVarLong(), buf.readByte());
+				if (buf.isReadable()) throw new IllegalArgumentException("trailing sub-server state bytes");
+				return value;
+			});
+		public SubServerState {
+			if (sessionId == null) throw new IllegalArgumentException("missing session");
+			if (sequence < 1) throw new IllegalArgumentException("invalid sub-server state sequence");
+			if (state != RUNNING && state != STOPPED) throw new IllegalArgumentException("invalid sub-server state");
+		}
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
 	public static void validateRootKind(int rootKind) {
 		if (rootKind < 1 || rootKind > 4) throw new IllegalArgumentException("invalid manifest root");
 	}

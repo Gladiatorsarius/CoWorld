@@ -55,11 +55,13 @@ import gladiatorsarius.coworld.server.ownership.SessionReadiness;
 import gladiatorsarius.coworld.server.ownership.LiveClaimFacts;
 import gladiatorsarius.coworld.server.ownership.ClaimEligibility;
 import gladiatorsarius.coworld.server.ownership.ClaimRounds;
+import gladiatorsarius.coworld.server.ownership.ConsolidationDriver;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
 import gladiatorsarius.coworld.server.redstone.capture.BandChangeTrigger;
 import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
+import gladiatorsarius.coworld.server.redstone.capture.PistonProposalHold;
 import gladiatorsarius.coworld.server.deltasync.LevelChunkSlots;
 import gladiatorsarius.coworld.server.deltasync.ServerChunkInstall;
 import gladiatorsarius.coworld.server.deltasync.ServerCycleLanes;
@@ -82,6 +84,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
+import gladiatorsarius.coworld.server.playerborder.PlayerReleaseOnLift;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
@@ -126,7 +129,6 @@ import gladiatorsarius.coworld.server.playerborder.ServerPlayerPositionTarget;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerStateTransfer;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerTarget;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
-import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 
 public class CoWorldServer implements DedicatedServerModInitializer {
 	public static final String MOD_ID = "coworld";
@@ -138,6 +140,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ServerChunkSnapshotChain chunkSnapshots;
 	private static SnapshotSessions snapshotSessions;
 	private static BorderBandCaptureDriver borders;
+	private static ConsolidationDriver consolidation;
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
 	private static HandoverCoordinator handovers;
@@ -222,7 +225,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			BandFactCanary.verify();
 			RedstoneRuleGate.start(server);
 			borders = borderCapture();
-			if (borders != null) BandChangeTrigger.install(borders);
+			if (borders != null) {
+				BandChangeTrigger.install(borders);
+				PistonProposalHold.install(new PistonProposalHold());
+			}
 			var missingRoots = ServerSyncCoordinator.missingRoots(
 				server.getServerDirectory());
 			if (missingRoots.contains("mods")) {
@@ -254,20 +260,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// The child is told to stop publishing a player whenever that player's freeze ends, whatever ended it: a
 			// state that came home, a crossing home, a send that failed, a session reclaimed, a shutdown. A child left
 			// simulating a player nobody owns is a second authority over the same inventory.
-			PlayerFreeze.server().onLifted((playerId, sessionId, reason) -> {
+			// The release goes to a child that may already have stopped, and the record says which case this is: a
+			// returned state lifts the freeze too, but a client can replay the transfer it was sent, and that must
+			// still tell the child to stop.
+			PlayerReleaseOnLift releases = new PlayerReleaseOnLift((playerId, sessionId) -> {
 				var released = server.getPlayerList().getPlayer(playerId);
-				if (released != null) {
-					// A write to a connection during a disconnect or a shutdown can throw, and this runs inside the
-					// freeze table's own lift: letting it out would take the caller down with it, on the one path that
-					// has no second chance to tell the other children anything.
-					try {
-						ServerPlayNetworking.send(released, new PlayerRelease(sessionId, playerId));
-					} catch (RuntimeException unsendable) {
-						CoWorldLog.debug("[playerborder] release did not reach the child player={} session={} why={}",
-							playerId, sessionId, unsendable.getMessage());
-					}
-				}
-			});
+				if (released != null) ServerPlayNetworking.send(released, new PlayerRelease(sessionId, playerId));
+			}, (playerId, sessionId) -> playerStateTransfers != null && playerStateTransfers.released(playerId,
+				sessionId));
+			PlayerFreeze.server().onLifted(releases::lifted);
 			playerStateReturns = new PlayerStateReturn(PlayerFreeze.server(),
 				transfer -> playerStateTransfers != null && playerStateTransfers.wasSent(transfer));
 			playerCrossings = ownership == null ? null
@@ -281,6 +282,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			claimEligibility = claimRounds == null ? null
 				: new ClaimEligibility(borders.topology(), ownership.ledger(), ownership.arbiter(),
 					() -> lastClaimFacts);
+			// A topology change merges or splits sets. The driver classifies the resulting units and holds the ones
+			// that span owners, so a set is never split again while it is brought back under one owner. Off while
+			// offloading is off, because nothing is offloaded then.
+			consolidation = ownership == null || borders == null || !config.offloadEnabled() ? null
+				: new ConsolidationDriver(ownership.ledger(), ownership.arbiter().maxSetChunks());
+			if (consolidation != null) {
+				var driver = consolidation;
+				borders.topology().setSetChange((dimension, boundary, first, second) -> driver.boundaryChanged(
+					borders.topology(), dimension, boundary, first, second, server.getTickCount()));
+			}
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			offloadEnabled = config.offloadEnabled();
 			modStateEvidence = tableEvidence(server);
@@ -346,6 +357,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// written as the server last had them.
 			PlayerFreeze.server().reclaim(PlayerFreeze.Reason.RECLAIMED);
 			BandChangeTrigger.clear();
+			PistonProposalHold.clear();
 			ServerChunkMarks.clear();
 			offloaded = java.util.Set.of();
 			offloadedVersion = -1;
@@ -355,6 +367,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			chunkSnapshots = null;
 			snapshotSessions = null;
 			borders = null;
+			consolidation = null;
 			ownership = null;
 			ownershipSessions = null;
 			handovers = null;
@@ -409,6 +422,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (drops != null) drops.forgetPlayer(listener.player.getUUID());
 			var bordersView = playerBorders;
 			if (bordersView != null) bordersView.forget(listener.player.getUUID());
+			// Their crossing history goes with them: the unit they last crossed from and the newest tick a child
+			// published would otherwise decide the first crossing of their next session, which is a different one.
+			var crossingsView = playerCrossings;
+			if (crossingsView != null) crossingsView.forget(listener.player.getUUID());
+			var positionsView = playerPositions;
+			if (positionsView != null) positionsView.forget(listener.player.getUUID());
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
 			if (handler != null) {
 				leaveChunkSnapshots(handler.activeSession());
@@ -477,6 +496,18 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var coordinator = handovers;
 			if (coordinator != null) coordinator.expire(server.getTickCount());
 			var driver = borders;
+			var holds = PistonProposalHold.installed();
+			if (holds != null) {
+				var borderDriver = borders;
+				for (var released : holds.advance(server.getTickCount())) {
+					// The hold refused this boundary and nothing in the level changed since, so marking it dirty is
+					// not enough: the capture skips a side it already holds at the current revision. Both sides get a
+					// new revision, which is what makes the released boundary resolve again.
+					if (borderDriver != null) borderDriver.recapture(released.dimension(), released.boundary());
+				}
+			}
+			var consolidations = consolidation;
+			if (consolidations != null) consolidations.tick(server.getTickCount());
 			if (driver != null) driver.tick(server);
 			var lanes = cycleLanes;
 			if (lanes != null) lanes.tick(server.getTickCount());
@@ -499,6 +530,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerFailed.TYPE,
 			(payload, context) -> receiveChildFailure(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerState.TYPE,
+			(payload, context) -> receiveSubServerState(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
 			(payload, context) -> receiveHandBackSnapshot(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE,
@@ -804,7 +837,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			});
 		}
 		var facts = new LiveClaimFacts(standing, sessions, sync == null ? SessionReadiness.NONE : sync,
-			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks));
+			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks), CoWorldServer::childRunning);
 		lastClaimFacts = facts;
 		var eligibility = claimEligibility;
 		var coordinator = handovers;
@@ -1216,6 +1249,32 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			session, failure.reason(), reclaimed.reclaimed().size(), reclaimed.kept().size());
 		CoWorldLog.debug("[disconnect] offers held back session={} failures={} until={}", session,
 			childFailures.failures(session), until);
+	}
+
+	/**
+	 * A client attested whether its child runs. The session comes from the connection that sent it, so a message cannot
+	 * name somebody else's session, and a report that does not advance the session's sequence is dropped. A claim is
+	 * ranked only for a session whose child runs, so this is the one fact that makes a destination a real destination.
+	 */
+	private static void receiveSubServerState(ServerPlayer player, CoWorldPackets.SubServerState state) {
+		var sessions = CoWorldServer.sessions;
+		var owned = ownershipSessions;
+		if (sessions == null || owned == null) return;
+		if (!state.sessionId().equals(owned.session(player.getUUID()))) return;
+		var accepted = sessions.session(state.sessionId());
+		if (accepted == null) return;
+		boolean running = state.state() == CoWorldPackets.SubServerState.RUNNING;
+		if (!accepted.childState(state.sequence(), running)) return;
+		CoWorldLog.debug("[ownership] child state session={} running={} sequence={}", state.sessionId(), running,
+			state.sequence());
+	}
+
+	/** Whether the client of this session has attested a running child; the claim path's one liveness fact. */
+	private static boolean childRunning(UUID sessionId) {
+		var sessions = CoWorldServer.sessions;
+		if (sessions == null) return false;
+		var accepted = sessions.session(sessionId);
+		return accepted != null && accepted.childRunning();
 	}
 
 	/**

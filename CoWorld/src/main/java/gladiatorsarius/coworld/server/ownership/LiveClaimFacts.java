@@ -71,6 +71,18 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
     private final OwnershipSessions sessions;
     private final SessionReadiness readiness;
     private final ClaimRadius radius;
+    private final ChildLiveness liveness;
+
+    /**
+     * Whether a session's client has attested a running child. The real server cannot see the child, which links to the
+     * client, so an unattested session is not a candidate: a claim that wins for a child that is not up would hand a
+     * unit to nobody.
+     */
+    @FunctionalInterface
+    public interface ChildLiveness {
+        boolean running(UUID sessionId);
+    }
+
     /**
      * The chunk each unmodded player stands in, per dimension, built on the first member the round asks about.
      * A round asks this for every member of every unit, so scanning the standing players per member was the round
@@ -79,11 +91,12 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
     private Map<Identifier, Set<Long>> unmoddedChunks;
 
     public LiveClaimFacts(List<Standing> standing, OwnershipSessions sessions, SessionReadiness readiness,
-                          ClaimRadius radius) {
+                          ClaimRadius radius, ChildLiveness liveness) {
         this.standing = List.copyOf(standing);
         this.sessions = Objects.requireNonNull(sessions);
         this.readiness = Objects.requireNonNull(readiness);
         this.radius = Objects.requireNonNull(radius, "radius");
+        this.liveness = Objects.requireNonNull(liveness, "liveness");
     }
 
     @Override
@@ -95,6 +108,9 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
             }
             var session = sessions.session(player.playerId());
             if (session == null) {
+                continue;
+            }
+            if (!liveness.running(session)) {
                 continue;
             }
             candidates.add(new Claimant(session, player.playerId(),

@@ -45,6 +45,28 @@ class ServerCaptureBudgetTest {
 	}
 
 	@Test
+	void aRefundedTickCanBeTakenAgain() {
+		var budget = new ServerCaptureBudget();
+		budget.tryTake(10L);
+
+		budget.refund(10L);
+
+		assertFalse(budget.spent(10L), "a refunded tick is not spent");
+		assertTrue(budget.tryTake(10L), "and the next taker gets it");
+	}
+
+	@Test
+	void aRefundForAnotherTickChangesNothing() {
+		var budget = new ServerCaptureBudget();
+		budget.tryTake(10L);
+
+		budget.refund(11L);
+
+		assertTrue(budget.spent(10L), "the tick that was taken is still spent");
+		assertFalse(budget.spent(11L));
+	}
+
+	@Test
 	void resetGivesTheBudgetBack() {
 		var budget = new ServerCaptureBudget();
 		budget.tryTake(10L);

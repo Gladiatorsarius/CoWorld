@@ -56,10 +56,16 @@ public final class SnapshotEntityRestore {
 	/**
 	 * What one replacement did, with the detail a log needs: which type, identity or group refused.
 	 */
-	public record Result(Outcome outcome, String detail) {
+	public record Result(Outcome outcome, String detail, List<Entity> installed) {
 		public Result {
 			Objects.requireNonNull(outcome, "outcome");
 			Objects.requireNonNull(detail, "detail");
+			installed = installed == null ? List.of() : List.copyOf(installed);
+		}
+
+		/** A refusal: nothing was created, so nothing is part of the chunk from this restore. */
+		public Result(Outcome outcome, String detail) {
+			this(outcome, detail, List.of());
 		}
 
 		public boolean replaced() {
@@ -122,7 +128,9 @@ public final class SnapshotEntityRestore {
 		try {
 			EntityRestoreCore.removeDeepestFirst(current);
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
-			return new Result(Outcome.REPLACED, loaded.size() + " entities");
+			var created = new ArrayList<Entity>();
+			for (var member : loaded.values()) created.add(member.entity());
+			return new Result(Outcome.REPLACED, loaded.size() + " entities", created);
 		} catch (RuntimeException failure) {
 			return new Result(Outcome.FAILED, String.valueOf(failure.getMessage()));
 		}
