@@ -16,7 +16,9 @@ import java.util.UUID;
  * <p>The dangerous half is not the freeze, it is forgetting to lift it. A player left frozen is a player who cannot
  * move, and a player frozen across a shutdown is a player whose file was never written. So every way a freeze can end
  * goes through this class and there is no way to freeze without naming the ticket that will lift it: the child
- * returning the player, the child dying, a timeout, or a disconnect - which is also what a logout arrives as. The
+ * returning the player, the child dying, the player dying, a timeout, or a disconnect - which is also what a logout
+ * arrives as. A death is the one lift that comes before the child hands anything back: the player respawns here, so
+ * the child's copy is discarded rather than transferred. The
  * timeout is named and has no caller yet: nothing ends a freeze on a deadline today, and the follow-ups say so.
  * {@link #reclaim} lifts all of them at once, for a shutdown or a failure that leaves nobody to lift them
  * individually.

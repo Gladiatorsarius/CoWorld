@@ -137,7 +137,7 @@ public final class ServerPlayerMoveFreezeMixin {
 			// longer at the position it holds. Only a real death ends it: the packet is also what a client sends to
 			// come back through the end portal, and that is a move this server has to follow, not a death.
 			ServerPlayer player = ((ServerGamePacketListenerImpl) (Object) this).player;
-			if (player != null && (player.getHealth() <= 0.0F || player.wonGame)) {
+			if (player != null && player.getHealth() <= 0.0F && !player.wonGame) {
 				PlayerFreeze.server().unfreeze(player.getUUID(), PlayerFreeze.Reason.DIED);
 			}
 			return;
