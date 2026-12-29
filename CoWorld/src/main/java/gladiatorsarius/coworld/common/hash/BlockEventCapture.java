@@ -100,8 +100,10 @@ public final class BlockEventCapture {
 		if (original.equals(expected)) return;
 		try {
 			queue.removeIf(event -> inChunk(event.pos(), position.x(), position.z()));
-			// The queue is written directly rather than through level.blockEvent(), which can drop a row whose block state
-			// does not match and would then lose an event the snapshot carried without saying so.
+			// The queue is written directly rather than through level.blockEvent(). That call does queue a row whose
+			// block state does not match - it is dropped later, at dispatch - so it would not lose the event here, but
+			// it would queue it outside this chunk's own rows: adapter.md requires only that chunk's events to be
+			// replaced, and a level-wide call cannot promise that.
 			queue.addAll(incoming);
 			requireQueue(queue, reschedule, expected);
 		} catch (RuntimeException failure) {
