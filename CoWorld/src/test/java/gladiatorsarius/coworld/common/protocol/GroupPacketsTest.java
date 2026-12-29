@@ -169,4 +169,18 @@ class GroupPacketsTest {
 		assertThrows(IllegalArgumentException.class,
 			() -> new GroupPackets.GroupInstalled(-1L, OVERWORLD, LEAD, 7L, 41L, true));
 	}
+	@Test
+	void anInstallReportAtZeroIsAcceptedAndANegativeOneIsNot() {
+		// Zero is a valid boundary for every counter, so the guard refuses negatives and not zero.
+		var atZero = new GroupPackets.GroupInstalled(0L, OVERWORLD, LEAD, 0L, 0L, true);
+		assertEquals(0L, atZero.attemptId());
+		assertEquals(0L, atZero.generation());
+		assertEquals(0L, atZero.completedTick());
+		assertThrows(IllegalArgumentException.class,
+			() -> new GroupPackets.GroupInstalled(0L, OVERWORLD, LEAD, -1L, 0L, true));
+		assertThrows(IllegalArgumentException.class,
+			() -> new GroupPackets.GroupInstalled(-1L, OVERWORLD, LEAD, 0L, 0L, true));
+		assertThrows(IllegalArgumentException.class,
+			() -> new GroupPackets.GroupInstalled(0L, OVERWORLD, LEAD, 0L, -1L, true));
+	}
 }
