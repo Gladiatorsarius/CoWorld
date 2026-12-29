@@ -5,6 +5,7 @@ import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.ConsolidationHold;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Ownership;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
@@ -14,6 +15,8 @@ import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner;
 import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner.Plan;
 import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph;
 import gladiatorsarius.coworld.server.redstone.TopologyChangeDecision;
+import gladiatorsarius.coworld.common.protocol.ConsolidationPackets;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
@@ -36,8 +39,15 @@ import java.util.Objects;
  * only, like the topology, the ledger and the classifier it reads.
  */
 public final class ConsolidationDriver {
+    /** Where one source session is reachable: the real server reaches it through that client's connection. */
+    @FunctionalInterface
+    public interface Peers {
+        void deliver(SubServer source, CustomPacketPayload payload);
+    }
+
     private final OwnershipLedger ledger;
     private final int maxSetChunks;
+    private Peers peers = (source, payload) -> { };
     private final Map<Identifier, TopologyChangeDecision> decisions = new HashMap<>();
     private final List<ConsolidationHold> holds = new ArrayList<>();
 
@@ -78,6 +88,11 @@ public final class ConsolidationDriver {
         }
     }
 
+    /** Route a hold's preparation request to a source session; without peers nothing is asked. */
+    public void peers(Peers peers) {
+        this.peers = Objects.requireNonNull(peers);
+    }
+
     /**
      * The live hold whose unit is exactly these chunks in this dimension, or null. A preparation observation arrives
      * without an attempt id - the hold is what it names - and a unit under a live hold is unique, because the ledger
@@ -114,6 +129,10 @@ public final class ConsolidationDriver {
             return;
         }
         holds.add(hold);
+        // A hold is only useful once its sources have said what they prepared, and a source cannot know a hold was
+        // placed, so the request goes out with the hold itself.
+        var request = new ConsolidationPackets.PrepareRequest(unit.dimension(), unit.chunks());
+        sources.remote().keySet().forEach(source -> peers.deliver(source, request));
         // The expiry is the ledger's, not this driver's: the hold expires at the ledger's handover offer timeout
         // (handover_offer_timeout_ticks, 100 ticks by default), so naming a tick count here would be a second,
         // wrong answer to a question the ledger already owns.

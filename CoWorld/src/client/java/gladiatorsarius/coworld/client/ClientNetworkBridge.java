@@ -1080,6 +1080,9 @@ public final class ClientNetworkBridge {
 		// the same link, and the answer comes back up through this same relay.
 		ClientPlayNetworking.registerGlobalReceiver(HandoverShadowPackets.ShadowHashRequest.TYPE,
 			(payload, context) -> handovers.toChild(payload));
+		ClientPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.ConsolidationPackets.PrepareRequest.TYPE,
+			(payload, context) -> handovers.toChild(payload));
 		// A player's state going down to the child that has to simulate them crosses this client like any other
 		// handover message: the real server reaches the connection, the child is only reachable over its link.
 		ClientPlayNetworking.registerGlobalReceiver(

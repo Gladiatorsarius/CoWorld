@@ -629,6 +629,19 @@ public final class SubServerAgent {
 				}
 				CoWorldLog.debug("[subserver] abort attempt={}", abort.attemptId());
 			}
+			case gladiatorsarius.coworld.common.protocol.ConsolidationPackets.PrepareRequest request -> {
+				// The answer is this child's own observation of the units it owns, or nothing: a partial observation
+				// would claim a boundary the child never reached.
+				var prepared = ChildPreparedObservation.of(request.dimension(), request.chunks(), ownership, versions);
+				if (prepared.isEmpty()) {
+					CoWorldLog.debug("[subserver] consolidation prepare dropped chunks={} reason=not this child's to attest",
+						request.chunks().size());
+					return;
+				}
+				send(HandoverRelay.frame(prepared.get()));
+				CoWorldLog.debug("[subserver] consolidation prepared chunks={} histories={}",
+					request.chunks().size(), prepared.get().histories().size());
+			}
 			default -> CoWorldLog.debug("[subserver] handover step ignored kind={}", payload.type().id());
 		}
 	}

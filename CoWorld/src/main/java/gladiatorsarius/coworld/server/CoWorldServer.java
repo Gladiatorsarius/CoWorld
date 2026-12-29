@@ -367,6 +367,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// The preparation half of a hold: a source's observation becomes the ledger's receipt for that exact hold,
 			// which is what beginConsolidation needs before any source can be asked to stop.
 			consolidationPreparation = consolidation == null ? null : new ConsolidationPreparation(ownership.ledger());
+			if (consolidation != null) {
+				// A hold asks its sources for the observation they prepared, through the client that hosts each one.
+				consolidation.peers((source, payload) -> {
+					var lanes = ownershipSessions;
+					if (lanes == null) return;
+					for (var player : server.getPlayerList().getPlayers()) {
+						if (source.sessionId().equals(lanes.session(player.getUUID()))) {
+							ServerPlayNetworking.send(player, payload);
+							return;
+						}
+					}
+				});
+			}
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			offloadEnabled = config.offloadEnabled();
 			offloadLevel = config.offloadLevel();
