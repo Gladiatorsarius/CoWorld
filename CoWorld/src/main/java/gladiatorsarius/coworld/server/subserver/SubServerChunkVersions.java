@@ -3,7 +3,7 @@ package gladiatorsarius.coworld.server.subserver;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import net.minecraft.world.level.ChunkPos;
 
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -20,7 +20,11 @@ import java.util.Set;
  * move forward is refused rather than counted twice, and the version never regresses. The caller decides whether a
  * chunk changed; this class only records the result.
  *
- * <p>Server thread only, like the ownership it mirrors.
+ * <p>Two threads touch this: the server thread advances a boundary every completed tick and captures one at a stop, and
+ * the link reader drops a chunk when a commit moves ownership away from it. The map is concurrent for that reason, and
+ * every method here works on one key, so a drop can never corrupt an advance. The compound decisions - an anchor that
+ * moves a boundary forward, an advance that has to be the next tick - are the server thread's alone, because only it
+ * decides what a completed tick was.
  */
 public final class SubServerChunkVersions {
 	/** One chunk's boundary: the completed tick it reached and the version that tick produced. */
@@ -30,7 +34,7 @@ public final class SubServerChunkVersions {
 		}
 	}
 
-	private final Map<ChunkPos, Boundary> boundaries = new HashMap<>();
+	private final Map<ChunkPos, Boundary> boundaries = new ConcurrentHashMap<>();
 
 	/**
 	 * Records the boundary an install anchored this chunk to. A chunk already at a boundary keeps the newer one: an
