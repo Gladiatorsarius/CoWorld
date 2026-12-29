@@ -65,11 +65,9 @@ class GameTestRegistrationTest {
 
 		assertEquals(SUPPORT_TESTS, supportTests,
 			"the only test a support package may carry is the fixture this test names; a test there never runs: " + supportTests);
-		Set<String> expected = new TreeSet<>(raw);
-		expected.removeAll(SUPPORT_TESTS);
-		assertEquals(expected, new TreeSet<>(registered),
+		assertEquals(raw, new TreeSet<>(registered),
 			"the classes that declare a @GameTest method and the classes the build registers differ");
-		assertEquals(expected.size(), registered.size(), "the build registers a class twice: " + registered);
+		assertEquals(raw.size(), registered.size(), "the build registers a class twice: " + registered);
 
 		assertFalse(clientRegistered.isEmpty(), "no client game test found under " + SOURCES.toAbsolutePath());
 		assertEquals(new TreeSet<>(implementing), new TreeSet<>(clientRegistered),
