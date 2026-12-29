@@ -105,6 +105,20 @@ class SubServerInputChannelTest {
 	}
 
 	@Test
+	void takingTheWindowAlsoStopsHoldingTheLane() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+
+		var window = channel.takeSnapshotAndForget(CHUNK);
+
+		assertTrue(window.isPresent(), "the lane's own window comes back, not an empty one");
+		assertEquals(1, window.get().pendingInputs().size(), "with the action it was still holding");
+		assertEquals(0, channel.laneCount(), "and the lane is gone, so nothing applies behind the reply");
+		assertTrue(channel.takeSnapshotAndForget(CHUNK).isEmpty(), "a second take finds nothing to take");
+	}
+
+	@Test
 	void aDeliveryForAChunkThisChildDoesNotOwnIsRefusedWithoutALane() {
 		Owned owned = new Owned(false);
 		var channel = new SubServerInputChannel(owned);

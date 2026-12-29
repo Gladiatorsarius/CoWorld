@@ -164,9 +164,15 @@ public final class SubServerInputChannel {
 			InputPackets.BlockUpdate>> takeSnapshotAndForget(ChunkHashComparer.ChunkKey chunk) {
 		var lane = open.remove(Objects.requireNonNull(chunk, "chunk"));
 		if (lane == null) return Optional.empty();
-		var window = snapshot(chunk);
-		lane.retire();
-		return window;
+		// The lane's own window, not the map's: it was just taken out of the map, so asking the map would answer empty
+		// and every stop would travel with no bookkeeping at all.
+		try {
+			return Optional.of(lane.snapshot());
+		} catch (IllegalStateException retired) {
+			return Optional.empty();
+		} finally {
+			lane.retire();
+		}
 	}
 
 	/** The lane this channel holds for one chunk, or empty when it holds none. */
