@@ -232,6 +232,16 @@ class ConsolidationPacketsTest {
         assertEquals(applied, roundTrip(ConsolidationPackets.Applied.CODEC, applied));
     }
 
+    @Test
+    void eachPayloadAnswersItsOwnType() {
+        var prepared = new ConsolidationPackets.Prepared(List.of(
+                new ConsolidationPackets.History(WORLD, 1, Map.of(new ChunkPos(0, 0), 1L))));
+        var applied = new ConsolidationPackets.Applied(WORLD, Set.of(new ChunkPos(0, 0)), true);
+
+        assertEquals(ConsolidationPackets.Prepared.TYPE, prepared.type());
+        assertEquals(ConsolidationPackets.Applied.TYPE, applied.type());
+    }
+
     private static <T> T roundTrip(StreamCodec<FriendlyByteBuf, T> codec, T value) {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         codec.encode(buf, value);
