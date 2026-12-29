@@ -81,38 +81,43 @@ class BorderBandCaptureDriverTest {
     void reportsAThrowOncePerBoundarySideAndModFrame() {
         var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
 
-        assertTrue(driver.firstThrow(tracked, A, new IllegalStateException("first")), "the first throw reports");
-        assertFalse(driver.firstThrow(tracked, A, new IllegalStateException("again")), "a repeat stays quiet");
-        assertTrue(driver.firstThrow(tracked, B, new IllegalStateException("other side")),
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)), "the first throw reports");
+        assertFalse(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)), "the same failure stays quiet");
+        assertTrue(driver.recordsFirstThrow(tracked, B, thrownAt("one", 10)),
             "the same failure on the other side of the boundary is its own line");
-        assertTrue(driver.firstThrow(tracked, A, new UnsupportedOperationException("other class")),
+        assertTrue(driver.recordsFirstThrow(tracked, A, new UnsupportedOperationException("other class")),
             "another exception class is a different failure");
     }
 
     @Test
-    void aNewModFrameOfTheSameExceptionClassStillReports() {
+    void aNewModFrameOrLineOfTheSameExceptionClassStillReports() {
         var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
-        var first = new IllegalStateException("first");
-        first.setStackTrace(new StackTraceElement[]{new StackTraceElement("gladiatorsarius.coworld.A", "one", "A.java", 1)});
-        var second = new IllegalStateException("second");
-        second.setStackTrace(new StackTraceElement[]{
-            new StackTraceElement("gladiatorsarius.coworld.B", "two", "B.java", 2)});
 
-        assertTrue(driver.firstThrow(tracked, A, first), "the first failure reports");
-        assertTrue(driver.firstThrow(tracked, A, second),
-            "the same class from a different mod frame is a new failure, not a repeat");
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)), "the first failure reports");
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("two", 20)),
+            "the same class from another mod frame is a new failure");
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("two", 21)),
+            "the same method at another line is a new failure, since one method can throw from several places");
     }
 
     @Test
     void forgettingABoundaryLetsItsNextThrowReportAgain() {
         var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
-        assertTrue(driver.firstThrow(tracked, A, new IllegalStateException("first")));
-        assertFalse(driver.firstThrow(tracked, A, new IllegalStateException("repeat")));
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
+        assertFalse(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
 
         driver.forget(tracked);
 
-        assertTrue(driver.firstThrow(tracked, A, new IllegalStateException("after retire")),
-            "a retired boundary does not keep suppressing the same failure");
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)),
+            "a boundary that recovered reports the same failure again");
+    }
+
+    /** A throw whose stack starts inside this mod, so the frame and line in the key are the test's own. */
+    private static RuntimeException thrownAt(String method, int line) {
+        var thrown = new IllegalStateException(method + ":" + line);
+        thrown.setStackTrace(new StackTraceElement[]{
+            new StackTraceElement("gladiatorsarius.coworld.Capture", method, "Capture.java", line)});
+        return thrown;
     }
 
     @Test

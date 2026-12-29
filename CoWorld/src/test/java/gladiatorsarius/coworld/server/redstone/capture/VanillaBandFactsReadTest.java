@@ -9,7 +9,9 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.RedstoneWireBlock;
+import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -148,6 +150,21 @@ class VanillaBandFactsReadTest {
 		assertEquals("minecraft:sign", shape.type());
 		assertEquals(BandFacts.BlockEntityShape.EMPTY, shape.shape());
 		assertTrue(shape.isEmpty(), "an empty collision shape is the token empty");
+	}
+
+	@Test
+	void refusesAMovingPistonWhoseCollisionShapeIsEmpty() {
+		// A moving piston answers its shape from the block it carries, and vanilla answers empty when the block entity
+		// is absent or of another type. The fact key does not name the carried block, so "empty" would collapse every
+		// moving piston into one input; the band is refused instead.
+		var state = Blocks.MOVING_PISTON.defaultBlockState();
+		var getter = ProbeGetter.of(Map.of(CELL_POS, state),
+			Map.of(CELL_POS, new PistonMovingBlockEntity(CELL_POS, state, Blocks.AIR.defaultBlockState(),
+				Direction.EAST, true, false)),
+			Set.of(CELL_POS));
+
+		assertThrows(gladiatorsarius.coworld.server.redstone.BandFactSource.UnreadableFacts.class,
+			() -> VanillaBandFacts.blockEntity(getter, CELL, pos -> "minecraft:piston_moving"));
 	}
 
 	@Test

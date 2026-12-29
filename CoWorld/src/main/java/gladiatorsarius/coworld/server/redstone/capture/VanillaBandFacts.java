@@ -157,7 +157,11 @@ public final class VanillaBandFacts implements BandFactSource {
 		if (collision.isEmpty()) {
 			if (state.is(Blocks.MOVING_PISTON)) {
 				// A moving piston answers its shape from the block it carries, which the fact key does not name, so
-				// "empty" would collapse every moving piston into one input. Refuse it instead: the boundary is
+				// "empty" would collapse every moving piston into one input. Vanilla reaches this on its own too: the
+				// moving-piston block returns an empty shape when the block entity at the cell is absent or of another
+				// type, so the emptiness cannot be attributed to the block the piston carries. A pushed block with an
+				// empty collision box would be a modded pushable block, since vanilla refuses to push block entities.
+				// Refuse it instead: the boundary is
 				// refused for the few ticks a piston moves, and the piston hook already holds it until the move ends.
 				throw new BandFactSource.UnreadableFacts("moving piston without a collision shape");
 			}
