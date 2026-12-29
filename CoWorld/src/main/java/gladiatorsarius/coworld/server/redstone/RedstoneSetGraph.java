@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.redstone;
 
+import gladiatorsarius.coworld.server.redstone.capture.PistonProposalHold;
+
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -160,6 +162,9 @@ public final class RedstoneSetGraph {
                 return prior.evaluation();
             }
             evaluation = index.evaluateValidated(firstBand.summary(), secondBand.summary());
+            // This evaluation bound whatever proposal layer the capture carried, so those proposals are spent: they
+            // describe moves the bands already show, and a later evaluation must not publish them a second time.
+            PistonProposalHold.consumed(firstBand.summary().dimension(), boundary);
             result = evaluation;
         } else {
             result = refuse(worst(firstBand == null ? firstStatus : Status.RESOLVED,

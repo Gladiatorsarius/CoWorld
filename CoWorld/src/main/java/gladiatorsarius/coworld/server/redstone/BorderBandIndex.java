@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.redstone;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -108,17 +109,19 @@ public final class BorderBandIndex {
      * A complete two-column slice. Omitted cells are known air, not unread or unknown. Facts are the
      * captured native answers for cells of this same chunk and band, with any proposal layer beside them.
      *
-     * <p>{@code proposal} is the resolved piston move this capture was taken beside, or null when no move was waiting
+     * <p>{@code proposals} are the resolved piston moves this capture was taken beside, empty when no move was waiting
      * for it. The layer is data, so it is checked when it is read, not trusted because a capture produced it.
      */
     public record Summary(String dimension, Boundary boundary, Chunk chunk, Revision revision, Identity rules,
                           int minY, int maxYExclusive, Map<Position, String> states, BandFacts facts,
-                          VanillaPistonMoveFootprint.Footprint proposal) {
+                          List<VanillaPistonMoveFootprint.Footprint> proposals) {
         public Summary {
             Objects.requireNonNull(dimension);
             Objects.requireNonNull(revision);
             Objects.requireNonNull(rules);
             Objects.requireNonNull(facts);
+            Objects.requireNonNull(proposals);
+            proposals = List.copyOf(proposals);
             if ((!chunk.equals(boundary.first()) && !chunk.equals(boundary.second())) || minY >= maxYExclusive) {
                 throw new IllegalArgumentException("Invalid completed-state band");
             }
@@ -147,13 +150,14 @@ public final class BorderBandIndex {
         /** A band with facts but no proposal layer: every capture no piston move is waiting for. */
         public Summary(String dimension, Boundary boundary, Chunk chunk, Revision revision, Identity rules,
                        int minY, int maxYExclusive, Map<Position, String> states, BandFacts facts) {
-            this(dimension, boundary, chunk, revision, rules, minY, maxYExclusive, states, facts, null);
+            this(dimension, boundary, chunk, revision, rules, minY, maxYExclusive, states, facts, List.of());
         }
 
         /** A completed-state band with no captured facts; every fact consult on it refuses. */
         public Summary(String dimension, Boundary boundary, Chunk chunk, Revision revision, Identity rules,
                        int minY, int maxYExclusive, Map<Position, String> states) {
-            this(dimension, boundary, chunk, revision, rules, minY, maxYExclusive, states, BandFacts.NONE, null);
+            this(dimension, boundary, chunk, revision, rules, minY, maxYExclusive, states, BandFacts.NONE,
+                    List.of());
         }
 
         private static void inside(Boundary boundary, Chunk chunk, int minY, int maxYExclusive, Position position) {
@@ -340,10 +344,12 @@ public final class BorderBandIndex {
                 }
             }
             // A family bound to one pending operation publishes its dependencies only when this evaluation was handed
-            // the proposal that produced the capture: the piston move rule needs the resolved proposal beside both
-            // bands, and a boundary the proposal does not name is not its to resolve.
-            var footprint = first.proposal() != null ? first.proposal() : second.proposal();
-            if (footprint != null) {
+            // the proposals that produced the capture: the piston move rule needs the resolved proposal beside both
+            // bands, and a boundary a proposal does not name is not its to resolve. Both sides are read because either
+            // capture can be the one that carried a move, and a move carried by both is bound once.
+            var proposals = new LinkedHashSet<VanillaPistonMoveFootprint.Footprint>(first.proposals());
+            proposals.addAll(second.proposals());
+            for (var footprint : proposals) {
                 for (var bound : registry.boundRules()) {
                     for (var dependency : bound.dependencies(bands, footprint)) {
                         connected |= accumulate(bands, dependency, dependencies);

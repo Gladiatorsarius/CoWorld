@@ -36,6 +36,12 @@ public final class PistonProposalHold {
      * recaptures the released boundary, and that capture is the one that carries the proposal as its layer.
      */
     public static final int PROPOSAL_TICKS = HOLD_TICKS + 20;
+    /**
+     * How many proposals one boundary keeps at once. Two pistons on one border are ordinary and both have to reach
+     * the evaluation, so they are kept as a list rather than one overwriting the other; the bound is what keeps a
+     * pathological tick from growing it without limit.
+     */
+    public static final int MAX_PROPOSALS = 8;
 
     private static volatile PistonProposalHold installed;
 
@@ -45,7 +51,7 @@ public final class PistonProposalHold {
      * in one tick keep their own footprints. It outlives the hold on purpose and is dropped when a boundary's
      * evaluation binds it, or when it has sat longer than {@link #PROPOSAL_TICKS}.
      */
-    private final Map<Held, Proven> proven = new HashMap<>();
+    private final Map<Held, List<Proven>> proven = new HashMap<>();
     private long now;
 
     /** Makes the native entry point report to this hold. Call once the border capture exists. */
@@ -84,7 +90,15 @@ public final class PistonProposalHold {
         }
         long until = now + PROPOSAL_TICKS;
         for (var boundary : footprint.bands().keySet()) {
-            hold.proven.put(new Held(dimension, boundary), new Proven(footprint, until));
+            var kept = hold.proven.computeIfAbsent(new Held(dimension, boundary), key -> new ArrayList<>());
+            if (kept.size() >= MAX_PROPOSALS) {
+                // Bounded rather than unbounded: the oldest proposal of this boundary gives way, and the drop is
+                // named so a run that reaches this is visible instead of quietly short a move.
+                kept.removeFirst();
+                CoWorldLog.warn("[redstone] piston proposal dropped boundary={} reason=too many on one boundary",
+                    boundary);
+            }
+            kept.add(new Proven(footprint, until));
         }
     }
 
@@ -99,18 +113,25 @@ public final class PistonProposalHold {
         }
     }
 
-    /** The proven footprint naming this boundary, or null when no proposal is waiting for its capture. */
-    public static VanillaPistonMoveFootprint.Footprint proposalFor(String dimension, Boundary boundary) {
+    /** Every proven footprint naming this boundary, empty when no proposal is waiting for its capture. */
+    public static List<VanillaPistonMoveFootprint.Footprint> proposalsFor(String dimension, Boundary boundary) {
         var hold = installed;
-        return hold == null ? null : hold.proposal(dimension, boundary);
+        return hold == null ? List.of() : hold.proposals(dimension, boundary);
     }
 
-    VanillaPistonMoveFootprint.Footprint proposal(String dimension, Boundary boundary) {
+    List<VanillaPistonMoveFootprint.Footprint> proposals(String dimension, Boundary boundary) {
         if (proven.isEmpty() || dimension == null || boundary == null) {
-            return null;
+            return List.of();
         }
         var stored = proven.get(new Held(dimension, boundary));
-        return stored == null || stored.until() <= now ? null : stored.footprint();
+        if (stored == null) {
+            return List.of();
+        }
+        var live = new ArrayList<VanillaPistonMoveFootprint.Footprint>(stored.size());
+        for (var proposal : stored) {
+            if (proposal.until() > now) live.add(proposal.footprint());
+        }
+        return List.copyOf(live);
     }
 
     /**
@@ -136,7 +157,10 @@ public final class PistonProposalHold {
      */
     public List<Held> advance(long now) {
         this.now = now;
-        proven.entrySet().removeIf(entry -> entry.getValue().until() <= now);
+        proven.entrySet().removeIf(entry -> {
+            entry.getValue().removeIf(proposal -> proposal.until() <= now);
+            return entry.getValue().isEmpty();
+        });
         if (held.isEmpty()) {
             return List.of();
         }

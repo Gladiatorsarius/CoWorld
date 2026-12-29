@@ -489,9 +489,9 @@ public final class BorderBandCaptureDriver {
         var facts = new VanillaBandFacts(target, tokens::resolve);
         // The proposal a pending piston move proved for this boundary rides with the capture, which is the only way
         // the evaluation of a held boundary gets the move beside both bands once the hold releases it.
-        var proposal = PistonProposalHold.proposalFor(request.dimension(), request.boundary());
+        var proposals = PistonProposalHold.proposalsFor(request.dimension(), request.boundary());
         return ResidentBorderBandCapture.captureAtTickTail(level, target, residentRequest,
-                proof -> verifies(level, target, residentRequest, proof), tokens, facts, proposal);
+                proof -> verifies(level, target, residentRequest, proof), tokens, facts, proposals);
     }
 
     private static boolean verifies(ServerLevel level, LevelChunk target, ResidentBorderBandCapture.Request request,

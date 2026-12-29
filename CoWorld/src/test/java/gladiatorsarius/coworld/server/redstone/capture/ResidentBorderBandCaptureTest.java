@@ -35,7 +35,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResidentBorderBandCaptureTest {
@@ -122,16 +121,16 @@ class ResidentBorderBandCaptureTest {
 			List.of());
 
 		var carried = ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16, sections,
-			ResidentBorderBandCaptureTest::token, null, footprint).orElseThrow();
-		assertEquals(footprint, carried.proposal());
+			ResidentBorderBandCaptureTest::token, null, List.of(footprint)).orElseThrow();
+		assertEquals(List.of(footprint), carried.proposals());
 
 		// A proposal that names no boundary of this capture is not its layer: the layer is the move that touches the
 		// boundary, and a move in the chunk's interior touches none.
 		var interior = new Position(CHUNK.x() * 16 + 8, 0, CHUNK.z() * 16 + 8);
 		var unrelated = VanillaPistonMoveFootprint.restore(-16, 16, interior, interior, List.of(), List.of());
 		var withoutLayer = ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16, sections,
-			ResidentBorderBandCaptureTest::token, null, unrelated).orElseThrow();
-		assertNull(withoutLayer.proposal(), "a proposal that names no boundary of this capture is not its layer");
+			ResidentBorderBandCaptureTest::token, null, List.of(unrelated)).orElseThrow();
+		assertTrue(withoutLayer.proposals().isEmpty(), "a proposal that names no boundary is not this layer");
 	}
 
 	@Test

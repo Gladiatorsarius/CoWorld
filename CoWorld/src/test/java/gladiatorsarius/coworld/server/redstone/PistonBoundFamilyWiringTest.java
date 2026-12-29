@@ -51,10 +51,15 @@ class PistonBoundFamilyWiringTest {
     }
 
     @Test
-    void aProposalThatDoesNotNameThisBoundaryRefuses() {
-        var result = detectWithBoundRule(EAST, (bands, proposal) -> {
-            throw bands.unsupported();
-        }, footprint(OTHER));
+    void theRealRuleRefusesAProposalThatDoesNotNameThisBoundary() {
+        var rule = new VanillaPistonMoveRule(token -> null);
+        var registry = new DependencyRuleRegistry(ID, Reach.BOUNDED, Set.of(),
+                Set.of(Family.PISTONS_MOVING_BLOCKS), List.of(), List.of(rule::dependencies));
+        var index = new BorderBandIndex(DIMENSION, -64, 320, registry);
+
+        var result = index.evaluate(EAST, FIRST, FIRST,
+                band(EAST, EAST.first(), FIRST, List.of(footprint(OTHER))),
+                band(EAST, EAST.second(), FIRST, List.of()));
 
         assertEquals(Status.UNSUPPORTED, result.status());
         assertTrue(result.dependencies().isEmpty());
@@ -66,12 +71,22 @@ class PistonBoundFamilyWiringTest {
         var footprint = footprint(EAST);
         PistonProposalHold.proven(DIMENSION, footprint, 10);
 
-        assertEquals(footprint, PistonProposalHold.proposalFor(DIMENSION, EAST));
-        assertNull(PistonProposalHold.proposalFor(DIMENSION, OTHER), "another boundary has no proposal");
+        assertEquals(List.of(footprint), PistonProposalHold.proposalsFor(DIMENSION, EAST));
+        assertTrue(PistonProposalHold.proposalsFor(DIMENSION, OTHER).isEmpty(), "another boundary has none");
 
         PistonProposalHold.consumed(DIMENSION, EAST);
 
-        assertNull(PistonProposalHold.proposalFor(DIMENSION, EAST), "a consumed layer is spent");
+        assertTrue(PistonProposalHold.proposalsFor(DIMENSION, EAST).isEmpty(), "a consumed layer is spent");
+    }
+
+    @Test
+    void twoProposalsOnOneBoundaryAreBothKept() {
+        PistonProposalHold.install(new PistonProposalHold());
+        PistonProposalHold.proven(DIMENSION, footprint(EAST), 10);
+        PistonProposalHold.proven(DIMENSION, footprint(EAST), 10);
+
+        // Two pistons resolving on one border in one tick are ordinary, so the second must not overwrite the first.
+        assertEquals(2, PistonProposalHold.proposalsFor(DIMENSION, EAST).size());
     }
 
     @Test
@@ -80,25 +95,27 @@ class PistonBoundFamilyWiringTest {
         PistonProposalHold.proven(DIMENSION, footprint(EAST), 10);
         PistonProposalHold.installed().advance(10 + PistonProposalHold.HOLD_TICKS);
 
-        assertNotNull(PistonProposalHold.proposalFor(DIMENSION, EAST), "the release capture still reads it");
+        assertFalse(PistonProposalHold.proposalsFor(DIMENSION, EAST).isEmpty(), "the release capture still reads it");
 
         PistonProposalHold.installed().advance(10 + PistonProposalHold.PROPOSAL_TICKS);
 
-        assertNull(PistonProposalHold.proposalFor(DIMENSION, EAST), "an unread proposal does not sit forever");
+        assertTrue(PistonProposalHold.proposalsFor(DIMENSION, EAST).isEmpty(), "an unread proposal does not sit");
     }
 
     private static Detection detectWithBoundRule(Boundary boundary, BoundRule bound,
                                                  VanillaPistonMoveFootprint.Footprint proposal) {
+        var proposals = proposal == null ? List.<VanillaPistonMoveFootprint.Footprint>of() : List.of(proposal);
         var registry = new DependencyRuleRegistry(ID, Reach.BOUNDED, Set.of(),
                 Set.of(Family.PISTONS_MOVING_BLOCKS), List.of(), List.of(bound));
         var index = new BorderBandIndex(DIMENSION, -64, 320, registry);
         return index.evaluate(boundary, FIRST, FIRST,
-                band(boundary, boundary.first(), FIRST, proposal), band(boundary, boundary.second(), FIRST, null));
+                band(boundary, boundary.first(), FIRST, proposals), band(boundary, boundary.second(), FIRST,
+                        List.of()));
     }
 
     private static Summary band(Boundary boundary, Chunk chunk, Revision revision,
-                                VanillaPistonMoveFootprint.Footprint proposal) {
-        return new Summary(DIMENSION, boundary, chunk, revision, ID, -64, 320, Map.of(), BandFacts.NONE, proposal);
+                                List<VanillaPistonMoveFootprint.Footprint> proposals) {
+        return new Summary(DIMENSION, boundary, chunk, revision, ID, -64, 320, Map.of(), BandFacts.NONE, proposals);
     }
 
     /** One proposal whose footprint names exactly this boundary, with the base and head on both sides of it. */

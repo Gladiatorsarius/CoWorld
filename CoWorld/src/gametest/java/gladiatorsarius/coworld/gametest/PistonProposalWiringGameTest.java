@@ -64,11 +64,12 @@ public final class PistonProposalWiringGameTest {
 				var here = new Chunk(position.x(), position.z());
 				var east = new Chunk(position.x() + 1, position.z());
 				var boundary = new Boundary(here, east);
-				var footprint = PistonProposalHold.proposalFor(dimension, boundary);
-				if (footprint == null) {
+				var proven = PistonProposalHold.proposalsFor(dimension, boundary);
+				if (proven.isEmpty()) {
 					outcome.set("no proven footprint reached the hold");
 					return;
 				}
+				var footprint = proven.getFirst();
 				if (!footprint.bands().containsKey(boundary)) {
 					outcome.set("the proven footprint does not name the boundary the move crosses");
 					return;
@@ -89,8 +90,8 @@ public final class PistonProposalWiringGameTest {
 				var first = topology.observe(dimension, minY, height, here);
 				var second = topology.observe(dimension, minY, height, east);
 
-				var heldFirst = topology.accept(band(dimension, boundary, here, first, minY, height, footprint));
-				var heldSecond = topology.accept(band(dimension, boundary, east, second, minY, height, null));
+				var heldFirst = topology.accept(band(dimension, boundary, here, first, minY, height, proven));
+				var heldSecond = topology.accept(band(dimension, boundary, east, second, minY, height, List.of()));
 				if (heldFirst != Status.MISSING || heldSecond != Status.MISSING) {
 					outcome.set("a held boundary was evaluated: " + heldFirst + "/" + heldSecond);
 					return;
@@ -108,15 +109,16 @@ public final class PistonProposalWiringGameTest {
 					return;
 				}
 				hold.advance(level.getServer().getTickCount() + PistonProposalHold.HOLD_TICKS);
-				var carried = PistonProposalHold.proposalFor(dimension, boundary);
-				if (carried == null) {
+				var carried = PistonProposalHold.proposalsFor(dimension, boundary);
+				if (carried.isEmpty()) {
 					outcome.set("the release dropped the proposal before its capture");
 					return;
 				}
 				var rereadFirst = topology.revise(dimension, here);
 				var rereadSecond = topology.revise(dimension, east);
 				var released = topology.accept(band(dimension, boundary, here, rereadFirst, minY, height, carried));
-				var releasedSecond = topology.accept(band(dimension, boundary, east, rereadSecond, minY, height, null));
+				var releasedSecond = topology.accept(band(dimension, boundary, east, rereadSecond, minY, height,
+					List.of()));
 				if (released != Status.MISSING || releasedSecond != Status.RESOLVED) {
 					outcome.set("the released boundary did not resolve: " + released + "/" + releasedSecond);
 					return;
@@ -129,7 +131,7 @@ public final class PistonProposalWiringGameTest {
 					outcome.set("the layer the evaluation bound names no boundary");
 					return;
 				}
-				if (PistonProposalHold.proposalFor(dimension, boundary) != null) {
+				if (!PistonProposalHold.proposalsFor(dimension, boundary).isEmpty()) {
 					outcome.set("the evaluation did not consume the layer it bound");
 					return;
 				}
@@ -139,16 +141,16 @@ public final class PistonProposalWiringGameTest {
 			}
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
 			helper.assertTrue("ok".equals(outcome.get()), "piston proposal: " + outcome.get());
 			helper.succeed();
 		});
 	}
 
-	/** One side of the boundary as a capture of it would carry it: no facts, and the layer when it is this side's. */
+	/** One side of the boundary as a capture of it would carry it: no facts, and the layers it was given. */
 	private static Summary band(String dimension, Boundary boundary, Chunk chunk, Revision revision, int minY,
-			int height, VanillaPistonMoveFootprint.Footprint proposal) {
+			int height, List<VanillaPistonMoveFootprint.Footprint> proposals) {
 		return new Summary(dimension, boundary, chunk, revision, RULES, minY, minY + height, Map.of(),
-			BandFacts.NONE, proposal);
+			BandFacts.NONE, proposals);
 	}
 }
