@@ -25,7 +25,7 @@ public final class SyncClientGameTest implements FabricClientGameTest {
 				List.of(ClientChain.HANDSHAKE_DECLINED), ClientChain.SYNC_TIMEOUT_TICKS,
 				"sync: the client never published the execution revision the server offered, so nothing was verified"
 					+ " and no child could be started from it");
-			ClientChain.requireNone(capture, ClientChain.SYNC_REFUSED,
+			ClientChain.requireNoneOf(capture, ClientChain.SYNC_REFUSALS,
 				"sync: the client refused part of the offered revision");
 			ClientChain.leave(context);
 		}

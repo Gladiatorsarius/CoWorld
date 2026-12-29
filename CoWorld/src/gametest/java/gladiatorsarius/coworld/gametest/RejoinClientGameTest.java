@@ -27,7 +27,7 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
 			int askedBefore = capture.count(ClientChain.REJOIN_ASKED);
 			int declaredBefore = capture.count(ClientChain.REJOIN_DECLARED);
-			ClientChain.join(context, capture);
+			ClientChain.joinAndSync(context, capture);
 			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
 				"rejoin: the client never brought a child up, so there is no child that could hold a cached chunk");

@@ -26,7 +26,7 @@ public final class ChildBootClientGameTest implements FabricClientGameTest {
 	public void runTest(ClientGameTestContext context) {
 		ClientChain.begin("ChildBootClientGameTest");
 		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
-			ClientChain.join(context, capture);
+			ClientChain.joinAndSync(context, capture);
 			ClientChain.await(context, capture,
 				List.of(ClientChain.WORLD_BOOTSTRAP_INSTALLED, ClientChain.CHILD_GENERATES_ITS_WORLD),
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,

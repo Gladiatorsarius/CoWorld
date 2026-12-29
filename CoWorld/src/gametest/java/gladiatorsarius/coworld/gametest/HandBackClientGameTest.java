@@ -22,7 +22,7 @@ public final class HandBackClientGameTest implements FabricClientGameTest {
 	public void runTest(ClientGameTestContext context) {
 		ClientChain.begin("HandBackClientGameTest");
 		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
-			ClientChain.join(context, capture);
+			ClientChain.joinAndSync(context, capture);
 			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
 				"hand-back: the client never brought a child up, so there is no child to hand back");

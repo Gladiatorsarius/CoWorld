@@ -52,8 +52,23 @@ public final class ClientChain {
 	 * same address must not log this: the record is what the Hello declares, and it has to hold.
 	 */
 	public static final String CACHE_NOT_DECLARED = "[cache] cached revision not declared";
-	/** Every client-side sync refusal starts with this tag; none of them belongs to a healthy admission. */
+	/** The tag every client-side sync line carries, healthy ones included, so it is never a refusal by itself. */
 	public static final String SYNC_REFUSED = "[sync] ";
+	/**
+	 * The client-side sync refusals, named one by one. They share the {@code [sync]} tag with the healthy lines
+	 * ({@code manifest received}, {@code attempt opened}, {@code payload sent}), so a check for "no refusal" that
+	 * matched the tag alone would fail a healthy admission. Each entry below is a line a healthy admission never
+	 * writes.
+	 */
+	public static final List<String> SYNC_REFUSALS = List.of(
+		"[sync] admission rejected",
+		"[sync] repeated Accept",
+		"[sync] manifest dropped",
+		"[sync] manifest for an unaccepted session",
+		"[sync] manifest while an attempt is open",
+		"[sync] part without an open attempt",
+		"[sync] payload dropped",
+		"[sync] cache usage unavailable");
 	/** The client could not prepare or start its child for the accepted revision. */
 	public static final String CHILD_LAUNCH_FAILED = "[subserver] child launch failed reason=";
 	/** The server's mod-state evidence did not permit a launch at all. */
@@ -169,6 +184,18 @@ public final class ClientChain {
 			"join: this client never saw its CoWorld handshake accepted, so no session exists to sync or claim on");
 	}
 
+	/**
+	 * Joins and walks the sync link too. Every client test after the handshake needs the published revision: the child
+	 * is started from the accepted revision, so without it no later line can appear. Waiting here means a test further
+	 * along the chain fails at the link that actually broke instead of timing out on its own step and naming it.
+	 */
+	public static void joinAndSync(ClientGameTestContext context, Capture capture) {
+		join(context, capture);
+		trace("sync", null);
+		await(context, capture, List.of(REVISION_PUBLISHED), List.of(HANDSHAKE_DECLINED), SYNC_TIMEOUT_TICKS,
+			"sync: this client never published the revision the server offered, so no child could be started from it");
+	}
+
 	/** Ends the connection without waiting for the client to leave the world. */
 	public static void disconnect(ClientGameTestContext context) {
 		trace("disconnect", null);
@@ -276,6 +303,13 @@ public final class ClientChain {
 		String line = capture.first(prefix);
 		if (line != null) {
 			throw new AssertionError(failure + ". The client reported: " + line);
+		}
+	}
+
+	/** The same check over several prefixes, for a group of lines that only mean something together. */
+	public static void requireNoneOf(Capture capture, List<String> prefixes, String failure) {
+		for (String prefix : prefixes) {
+			requireNone(capture, prefix, failure);
 		}
 	}
 
