@@ -90,7 +90,10 @@ public final class ServerConfigGameTest {
 		var maximum = new LiveClaimFacts(List.of(), sessions, SessionReadiness.NONE, sessionId -> 8,
 			sessionId -> true, OffloadLevel.MAXIMUM, sessionId -> true);
 
-		helper.assertTrue(configured.awayFromEverySession(unit), "no player stands near the unit");
+		helper.assertTrue(configured.awayFromEverySession(unit) == (config.offloadLevel() == OffloadLevel.MAXIMUM),
+			"only offload_level=maximum asks whether a unit is away from every session, and the facts must carry the"
+				+ " configured offload_level=" + config.offloadLevel().configName());
+		helper.assertTrue(maximum.awayFromEverySession(unit), "no player stands near the unit");
 		helper.assertTrue(configured.mayClaimAway(session) == (config.offloadLevel() == OffloadLevel.MAXIMUM),
 			"the claim facts must carry the configured offload_level=" + config.offloadLevel().configName());
 		helper.assertTrue(maximum.mayClaimAway(session),
