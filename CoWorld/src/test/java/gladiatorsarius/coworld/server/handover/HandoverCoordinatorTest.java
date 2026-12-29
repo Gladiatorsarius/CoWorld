@@ -144,25 +144,6 @@ class HandoverCoordinatorTest {
 	}
 
 	@Test
-	void aMarkerThatCarriesBookkeepingStillCommits() {
-		connect(SERVER);
-		connect(CLIENT);
-		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
-		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
-		var carried = new HandoverPackets.FinalState(Map.of(CHUNK, 4L), boundary(5, 3), STATE,
-			Map.of(CHUNK, new HandoverPackets.InputBookkeeping(new byte[] {9, 8, 7})));
-
-		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), carried), 2L);
-		// The destination attests the numbers it installed and nothing else, which is what the coordinator compares.
-		var echoed = new HandoverPackets.FinalState(carried.lastCompletedTicksAtStop(), carried.boundary(),
-			carried.stateId());
-		coordinator.receive(CLIENT, new HandoverPackets.Installed(offer.id(), echoed), 3L);
-
-		assertEquals(CLIENT, ledger.ownership(OVERWORLD, CHUNK).owner(),
-			"a marker carrying bookkeeping commits on its numbers, because the echo never carries the bookkeeping back");
-	}
-
-	@Test
 	void finalMarkerWithAMismatchedStopIsRefused() {
 		connect(SERVER);
 		connect(CLIENT);

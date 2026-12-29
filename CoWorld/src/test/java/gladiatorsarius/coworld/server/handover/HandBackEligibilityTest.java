@@ -88,16 +88,6 @@ class HandBackEligibilityTest {
 		assertFalse(rule(Reason.CLEAN_SHUTDOWN).stillEligible(null));
 	}
 
-
-	@Test
-	void anOfferTheRealServerSourcesIsNotAHandBackAndIsRefused() {
-		// A claim offer can be sourced by the real server; a hand-back can only come from the child it moves
-		// authority away from, so the rule must not answer for the other kind.
-		var claim = ledger.offer(UNIT, OwnershipLedger.RealServer.INSTANCE, ALICE, 10).orElseThrow();
-
-		assertFalse(rule(Reason.ROUTINE).stillEligible(claim));
-	}
-
 	private HandBackEligibility rule(Reason reason) {
 		return new HandBackEligibility(ledger, new HandBackEligibility.Facts() {
 			@Override

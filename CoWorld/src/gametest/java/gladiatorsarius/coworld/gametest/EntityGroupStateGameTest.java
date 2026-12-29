@@ -133,7 +133,7 @@ public final class EntityGroupStateGameTest {
 				// The seam answers FAILED without the reason, so the reason is asked of the slot directly: nothing is
 				// created for a refused group, so asking twice cannot leave anything behind.
 				try {
-					slots.install(members);
+					slots.install(members, slots.admit(members));
 					result.set("the refusal threw nothing when asked directly");
 				} catch (IllegalStateException refused) {
 					var said = String.valueOf(refused.getMessage());

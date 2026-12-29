@@ -28,7 +28,7 @@ Preparation before the commit is authorized by the offer, not by ownership: `Sub
 
 1. The real server coordinates one transfer at a time for the chunk or redstone set. The current owner sends its end-of-tick snapshot and keeps ticking and sending deltas.
 2. The destination acknowledges readiness at a specified tick/version. This is preparation, not an ownership change, and does not require the source to stop at a tick that has already passed.
-3. After receiving readiness, the real server sends the source a stop request identifying the attempt and transfer unit. The source selects M as its next completed simulation tick after receiving that request, then stops authoritative ticking for the transfer unit - it stops being the authority for those chunks, not its tick loop: the child goes on completing ticks past M, which is why the state it reports names a frontier one tick past M rather than M itself. It sends the remaining deltas through M and a final marker identifying M and that exact state to the real server, which relays them to the destination. If the real server is the source or destination, the same steps occur locally. The source reports the actual completed M; the coordinator and destination never infer it from arrival time or assume that readiness tick was M.
+3. After receiving readiness, the real server sends the source a stop request identifying the attempt and transfer unit. The source selects M as its next completed simulation tick after receiving that request, then stops authoritative ticking for the transfer unit. It sends the remaining deltas through M and a final marker identifying M and that exact state to the real server, which relays them to the destination. If the real server is the source or destination, the same steps occur locally. The source reports the actual completed M; the coordinator and destination never infer it from arrival time or assume that readiness tick was M.
 4. The destination applies everything through M and confirms that final state is installed. Only then does the real server commit the new owner generation and authorize the destination to begin with logical tick M+1. The source cannot resume or publish late results under its old generation after that commit.
 5. Preparation does the large state transfer while the source is still running. Only the final catch-up and commit sit on the paused path. Logical ticks are contiguous, but network delay can cause a short wall-clock pause; there is no zero-latency promise.
 
@@ -45,11 +45,7 @@ Source and destination name simulation roles, not necessarily remote machines. W
 Eight payloads carry one attempt: `coworld:handover_offer` (attempt ID, unit, both roles, per-member
 source generations), `coworld:handover_ready` (attempt ID, installed boundary), `coworld:handover_stop`
 (attempt ID, unit), `coworld:handover_final` (attempt ID, the last completed tick per member at the
-stop - the tick that member actually reached, taken from the boundary its own cycles advertised, never the
-tick an install anchored it to - the stopped boundary one tick past it, the state ID, and per member the
-bounded input bookkeeping its lane held when the stop froze it), `coworld:handover_installed` (the
-same stop ticks, boundary and state ID without the bookkeeping: the destination attests the numbers
-the coordinator commits on, and the bookkeeping is the source's to send),
+stop, the stopped boundary, the state ID), `coworld:handover_installed` (the same final state),
 `coworld:handover_commit` (attempt ID, new owner, new generation), `coworld:handover_abort` (attempt
 ID, whether a stop must be cancelled, the stopped state to resume from when known) and
 `coworld:handover_abort_applied` (attempt ID).

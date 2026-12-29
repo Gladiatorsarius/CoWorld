@@ -108,12 +108,7 @@ public final class InputSnapshotCodec<T, P> {
 		return decode(bytes, expectedFloor, false);
 	}
 
-	/**
-	 * Decode only if the bytes name exactly this watermark, which is what a caller comparing against a certified source
-	 * observation needs: a snapshot that is merely at or above the expected floor is refused rather than accepted.
-	 * The caller still owns provenance, installation and every effect; a successful decode authorizes none of them.
-	 */
-	public Decoded<T, P> decodeExact(byte[] bytes, InputWatermark<T> expected) throws IOException {
+	Decoded<T, P> decodeExact(byte[] bytes, InputWatermark<T> expected) throws IOException {
 		return decode(bytes, expected, true);
 	}
 

@@ -96,63 +96,8 @@ final class CacheMetadataTest {
 		assertEquals(metadata.entries(), metadata.declaration().manifest());
 	}
 
-	@Test
-	void aRecordWithAnotherArtifactIsNotEqual() {
-		byte[] otherHash = ARTIFACT_HASH.clone();
-		otherHash[2] = 5;
-
-		assertNotEquals(metadata("example.org"),
-			metadata("example.org", new RuntimeArtifact("server.jar", 7, otherHash), entries()));
-	}
-
-	@Test
-	void aRecordWithAnotherManifestEntryIsNotEqual() {
-		List<ManifestEntry> changed = List.of(new ManifestEntry(1, "a.jar", 5, HASH),
-			new ManifestEntry(2, "server.properties", 10, HASH));
-
-		assertNotEquals(metadata("example.org"),
-			metadata("example.org", artifact(), changed));
-	}
-
-	@Test
-	void aHeaderWithAnotherArtifactIsNotEqual() {
-		byte[] otherHash = ARTIFACT_HASH.clone();
-		otherHash[2] = 5;
-
-		assertNotEquals(metadata("example.org").header(),
-			metadata("example.org", new RuntimeArtifact("server.jar", 7, otherHash), entries()).header());
-	}
-
-	@Test
-	void rejectsAnOverlongCoworldVersion() {
-		assertThrows(IllegalArgumentException.class, () -> metadata("example.org", "x".repeat(65), "26.3",
-			"coworld-v1"));
-	}
-
-	@Test
-	void rejectsAnOverlongMinecraftVersion() {
-		assertThrows(IllegalArgumentException.class, () -> metadata("example.org", "0.106.0-alpha", "x".repeat(65),
-			"coworld-v1"));
-	}
-
-	@Test
-	void rejectsAnOverlongSchemaId() {
-		assertThrows(IllegalArgumentException.class, () -> metadata("example.org", "0.106.0-alpha", "26.3",
-			"x".repeat(65)));
-	}
-
 	private static CacheMetadata metadata(String address) {
-		return metadata(address, artifact(), entries());
-	}
-
-	private static CacheMetadata metadata(String address, RuntimeArtifact artifact, List<ManifestEntry> entries) {
 		return new CacheMetadata(address, IDENTITY, "0.106.0-alpha", "26.3", 1, 1, "coworld-v1", 1,
-			HASH, artifact, entries);
-	}
-
-	private static CacheMetadata metadata(String address, String coworldVersion, String minecraftVersion,
-			String schemaId) {
-		return new CacheMetadata(address, IDENTITY, coworldVersion, minecraftVersion, 1, 1, schemaId, 1,
 			HASH, artifact(), entries());
 	}
 

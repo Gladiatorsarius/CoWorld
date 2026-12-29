@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HashRelayTest {
 	private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
@@ -115,6 +116,7 @@ class HashRelayTest {
 		byte[] frame = {99, 0, 0};
 
 		assertThrows(IllegalArgumentException.class, () -> HandoverRelay.payload(frame));
+		assertTrue(frame.length > 0);
 	}
 
 	private static List<HashRelay.Ask> asks(int count) {

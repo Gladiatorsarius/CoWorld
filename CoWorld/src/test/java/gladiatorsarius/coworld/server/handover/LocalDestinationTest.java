@@ -84,25 +84,6 @@ class LocalDestinationTest {
 	}
 
 	@Test
-	void theInstallationAttestationCarriesNoBookkeepingBack() {
-		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
-		var carried = new HandoverPackets.FinalState(Map.of(WEST, 45L, EAST, 45L), boundary(46, 21),
-			new UUID(0, 9), Map.of(WEST, new HandoverPackets.InputBookkeeping(new byte[] {1, 2})));
-		destination.accept(new HandoverPackets.FinalMarker(7, carried));
-		assertTrue(destination.stateInstalled(7, boundary(40, 20)));
-
-		assertTrue(destination.finalStateInstalled(7));
-
-		var installed = (HandoverPackets.Installed) sent.get(1);
-		assertTrue(installed.state().inputs().isEmpty(),
-			"the attestation carries no bookkeeping, because nothing on the way back reads it");
-		assertEquals(carried.lastCompletedTicksAtStop(), installed.state().lastCompletedTicksAtStop(),
-			"while the ticks the coordinator commits on still travel");
-		assertEquals(carried.boundary(), installed.state().boundary(), "and the boundary it commits at");
-		assertEquals(carried.stateId(), installed.state().stateId(), "and the state id it correlates");
-	}
-
-	@Test
 	void theRelayedFinalMarkerIsConsumedSoTheCoordinatorNeverReadsItAsTheSources() {
 		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
 

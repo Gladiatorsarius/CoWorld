@@ -39,14 +39,12 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	}
 
 	@Override
-	public void install(List<Member> members) {
+	public List<CompoundTag> admit(List<Member> members) {
 		Objects.requireNonNull(members, "members");
-		var created = new ArrayList<Entity>();
-		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
 		var decoded = new ArrayList<CompoundTag>(members.size());
-		// Every member is read and checked before anything is created, because one member that must not be here has to
-		// leave the level exactly as it was: a player is never a group member (docs/entity-handover.md), and a payload
-		// that names one is refused here rather than created and then undone.
+		// Every member is read and checked before anything is created or removed, because one member that must not be
+		// here has to leave the level exactly as it was: a player is never a group member (docs/entity-handover.md), and
+		// a payload that names one is refused here rather than created and then undone.
 		for (Member member : members) {
 			var data = EntityStateBytes.decode(member.data(), limits);
 			var type = Identifier.tryParse(data.getStringOr("id", ""));
@@ -56,6 +54,15 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 			}
 			decoded.add(data);
 		}
+		return decoded;
+	}
+
+	@Override
+	public void install(List<Member> members, List<CompoundTag> decoded) {
+		Objects.requireNonNull(members, "members");
+		Objects.requireNonNull(decoded, "decoded");
+		var created = new ArrayList<Entity>();
+		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
 		try {
 			for (int index = 0; index < members.size(); index++) {
 				var member = members.get(index);

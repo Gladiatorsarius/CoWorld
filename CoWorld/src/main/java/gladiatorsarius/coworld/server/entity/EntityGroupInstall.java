@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.entity;
 
 import gladiatorsarius.coworld.common.protocol.GroupPackets.Member;
+import net.minecraft.nbt.CompoundTag;
 
 import java.util.HashSet;
 import java.util.List;
@@ -31,10 +32,17 @@ public final class EntityGroupInstall {
 	/** Where one group's members land, and what they replace. */
 	public interface Slots {
 		/**
-		 * Create every member, attaching vehicles before passengers. A failure leaves the destination as it was: this
-		 * call is all or nothing on its own, and it undoes what it created before it throws.
+		 * Read every member's state once, and refuse a member that must never be here - a payload naming a player is
+		 * refused here, before anything is created. Nothing is written, so the caller can refuse a group before it
+		 * removes anything, and the states it returns are what {@link #install} creates, so no member is read twice.
 		 */
-		void install(List<Member> members);
+		List<CompoundTag> admit(List<Member> members);
+
+		/**
+		 * Create every admitted member, attaching vehicles before passengers. A failure leaves the destination as it was:
+		 * this call is all or nothing on its own, and it undoes what it created before it throws.
+		 */
+		void install(List<Member> members, List<CompoundTag> admitted);
 
 		/**
 		 * Whether the destination holds this member at all, which is cheaper than reading its state. A player is not a
@@ -94,7 +102,22 @@ public final class EntityGroupInstall {
 			if (!carried.add(member.uuid())) throw new IllegalArgumentException("member twice in one group");
 		}
 		try {
-			slots.install(members);
+			return install(slots, members, slots.admit(members));
+		} catch (RuntimeException failure) {
+			return Outcome.FAILED;
+		}
+	}
+
+	/**
+	 * Install a group whose members were already read by {@link Slots#admit}. The states are handed back so a caller
+	 * that has to refuse before removing anything reads every member once.
+	 */
+	public static Outcome install(Slots slots, List<Member> members, List<CompoundTag> admitted) {
+		Objects.requireNonNull(slots, "slots");
+		Objects.requireNonNull(members, "members");
+		Objects.requireNonNull(admitted, "admitted");
+		try {
+			slots.install(members, admitted);
 		} catch (RuntimeException failure) {
 			return Outcome.FAILED;
 		}

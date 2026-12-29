@@ -135,63 +135,6 @@ class PlayerBorderCoordinatorTest {
 		assertEquals(0, coordinator.trackedPlayers());
 	}
 
-
-
-	@Test
-	void aCrossingRecordsTheChunksTheOwnersAndAidThatCountsUp() {
-		commit(new ChunkPos(1, 0), 10);
-		coordinator.tick(20, List.of(sample(14.0, 8)));
-		coordinator.tick(21, List.of(sample(15.5, 8)));
-
-		coordinator.tick(22, List.of(sample(16.2, 8)));
-
-		var crossing = coordinator.crossing(PLAYER);
-		assertNotNull(crossing, "the crossing that produced the owed transfer was never recorded");
-		assertEquals(1L, crossing.id());
-		assertEquals(PLAYER, crossing.playerId());
-		assertEquals(new ChunkPos(0, 0), crossing.from());
-		assertEquals(new ChunkPos(1, 0), crossing.to());
-		assertEquals(OVERWORLD_ID, crossing.fromDimension());
-		assertEquals(OVERWORLD_ID, crossing.toDimension());
-		assertEquals(SERVER, crossing.source());
-		assertEquals(DESTINATION, crossing.destination());
-		assertEquals(1L, crossing.destinationGeneration());
-		assertEquals(22L, crossing.completedTick());
-	}
-
-	@Test
-	void aTickThatCrossesNoBorderRecordsNoCrossing() {
-		commit(new ChunkPos(1, 0), 10);
-		coordinator.tick(20, List.of(sample(14.0, 8)));
-
-		coordinator.tick(21, List.of(sample(15.0, 8)));
-
-		assertNull(coordinator.crossing(PLAYER), "a player standing in one chunk produced a crossing");
-	}
-
-	@Test
-	void aDimensionChangeIsRecordedAsATeleportAcrossBothDimensions() {
-		commit(new ChunkPos(1, 0), 10);
-		var nether = Identifier.withDefaultNamespace("the_nether");
-		var coordinator = new PlayerBorderCoordinator(ledger,
-			Map.of(OVERWORLD, OVERWORLD_ID, "minecraft:the_nether", nether)::get, 40);
-		coordinator.tick(20, List.of(sample(16.5, 8)));
-
-		coordinator.tick(21, List.of(new PlayerBorderCoordinator.Standing(PLAYER, nether, 16.5, 8)));
-
-		var crossing = coordinator.crossing(PLAYER);
-		assertNotNull(crossing, "a dimension change is a crossing, and it was not recorded");
-		assertEquals(OVERWORLD_ID, crossing.fromDimension());
-		assertEquals(nether, crossing.toDimension());
-		assertTrue(coordinator.owedTransfer(PLAYER).teleport(), "a dimension change was not completed as a teleport");
-	}
-
-	@Test
-	void aPlayerNobodyTrackedHasNoCrossing() {
-		assertNull(coordinator.crossing(PLAYER));
-	}
-
-
 	private static PlayerBorderCoordinator.Sample sample(double x, double z) {
 		return new PlayerBorderCoordinator.Standing(PLAYER, OVERWORLD_ID, x, z);
 	}

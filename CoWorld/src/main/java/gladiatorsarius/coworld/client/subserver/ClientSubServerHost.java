@@ -62,26 +62,15 @@ public final class ClientSubServerHost implements AutoCloseable {
 	 * Starts the child for this plan and opens its link. The plan carries the token and the revision retention,
 	 * so the child starts from exactly the revision the handshake admitted.
 	 *
-	 * <p>This host takes the plan's revision pin. Either the lifecycle holds it and releases it when the child is
-	 * closed, or the start is refused here and the pin is released before the refusal leaves, because nobody else
-	 * has a handle on it: the caller built the plan and the lane only releases a pin for a plan it never passed on.
-	 *
 	 * @return false when a child is already running, so the caller keeps the one it has
 	 */
 	public boolean start(SubServerRuntime.Plan plan) throws IOException {
 		Objects.requireNonNull(plan, "plan");
 		if (running()) {
-			release(plan);
 			return false;
 		}
-		SubServerLifecycle lifecycle;
-		try {
-			lifecycle = new SubServerLifecycle(processes.create(plan), links, new SubServerTpsMeter(1), log,
-				connectTimeoutMillis);
-		} catch (RuntimeException refused) {
-			release(plan);
-			throw refused;
-		}
+		SubServerLifecycle lifecycle = new SubServerLifecycle(processes.create(plan), links,
+			new SubServerTpsMeter(1), log, connectTimeoutMillis);
 		lifecycle.onFrame(frame -> frameHandler.accept(frame));
 		lifecycle.onFailure(reason -> failureHandler.accept(reason));
 		lifecycle.onCycle(frame -> cycleHandler.accept(frame));
@@ -91,28 +80,17 @@ public final class ClientSubServerHost implements AutoCloseable {
 		if (session == null) {
 			lifecycle.close();
 			current.compareAndSet(lifecycle, null);
-			release(plan);
 			throw new IllegalStateException("no accepted session to send the child");
 		}
 		try {
 			lifecycle.launch(plan.token(), plan.retention());
 			lifecycle.send(SubServerLink.sessionFrame(session));
 		} catch (IOException | RuntimeException exception) {
-			// launch stored the pin before it could fail, so closing the lifecycle is what releases it here.
 			current.compareAndSet(lifecycle, null);
 			lifecycle.close();
 			throw exception;
 		}
 		return true;
-	}
-
-	/** Releases a plan's revision pin on a path where no lifecycle took it, so a refused start holds nothing. */
-	private void release(SubServerRuntime.Plan plan) {
-		try {
-			plan.retention().close();
-		} catch (Exception exception) {
-			log.line(SubServerProcess.TAG + " revision pin not released: " + exception.getMessage());
-		}
 	}
 
 	/** Receives the reason of a failure the running child reported, for a lane that must tell the real server. */

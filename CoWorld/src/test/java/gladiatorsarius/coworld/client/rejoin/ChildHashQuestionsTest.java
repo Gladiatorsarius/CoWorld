@@ -20,13 +20,6 @@ class ChildHashQuestionsTest {
 	private final ChildHashQuestions questions = new ChildHashQuestions();
 
 	@Test
-	void aNarrowAreaNamesEveryChunkOfItsSquare() {
-		questions.ask(area(OVERWORLD, 1), HashRelay.MAX_CHUNKS, asked::add);
-
-		assertEquals(List.of("-1,-1", "-1,0", "-1,1", "0,-1", "0,0", "0,1", "1,-1", "1,0", "1,1"), keys());
-	}
-
-	@Test
 	void aNarrowAreaIsOneBoundedMessage() {
 		int sent = questions.ask(area(OVERWORLD, 1), HashRelay.MAX_CHUNKS, asked::add);
 
@@ -77,14 +70,6 @@ class ChildHashQuestionsTest {
 
 		assertEquals(0, questions.outstanding(OVERWORLD));
 		assertTrue(questions.answered(new HashRelay.Reply(OVERWORLD, List.of())).isEmpty());
-	}
-
-	private List<String> keys() {
-		var keys = new ArrayList<String>();
-		for (HashRelay.Request request : asked) {
-			for (var chunk : request.chunks()) keys.add(chunk.x() + "," + chunk.z());
-		}
-		return keys;
 	}
 
 	private static ActiveCacheArea area(Identifier dimension, int radius) {

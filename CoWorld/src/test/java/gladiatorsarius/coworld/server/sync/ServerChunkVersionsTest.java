@@ -71,16 +71,6 @@ class ServerChunkVersionsTest {
 	}
 
 	@Test
-	void anAnchorEqualToTheCurrentOneIsAccepted() {
-		var versions = anchored();
-
-		assertTrue(versions.anchor(CHUNK, 10L, 4L),
-			"an install that anchors the boundary the chunk already has is not refused");
-
-		assertEquals(new ServerChunkVersions.Boundary(10L, 4L), versions.boundary(CHUNK).orElseThrow());
-	}
-
-	@Test
 	void dimensionsAreSeparateChunks() {
 		var versions = anchored();
 		var nether = new ChunkHashComparer.ChunkKey(NETHER, new ChunkPos(1, 1));

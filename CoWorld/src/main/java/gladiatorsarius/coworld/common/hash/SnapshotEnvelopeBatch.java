@@ -114,6 +114,14 @@ public final class SnapshotEnvelopeBatch {
 		return BlockSnapshotRestore.stage(root.getList("blocks").orElseThrow(), target);
 	}
 
+	record BiomeRows(long completedTick, ListTag biomes) {}
+
+	BiomeRows copyBiomeRows(ChunkPos position) {
+		var envelope = envelopes.get(position);
+		return new BiomeRows(envelope.completedTick(),
+			envelope.root().getCompound("extra").orElseThrow().getList("biomes").orElseThrow().copy());
+	}
+
 	record ResidentMetadata(long completedTick, long inhabitedTime, ListTag heightmaps) {}
 
 	/** Copies only the existing-chunk metadata needed by the paused heightmap/time restore. */
