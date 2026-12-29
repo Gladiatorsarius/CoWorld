@@ -35,8 +35,9 @@ fabricApi {
 
 // A game test that captures and installs a whole chunk root decodes more state than the default heap
 // holds, so the run carries 2G unless -PgameTestHeap asks for another size. A box with 2G of memory
-// runs one test with a smaller heap instead of failing to start.
+// runs one small test with a smaller heap instead of failing to start.
 def gameTestHeap = providers.gradleProperty('gameTestHeap').getOrElse('2G')
+def gameTestFilter = providers.gradleProperty('gameTestFilter')
 
 loom {
 	runs {
@@ -46,34 +47,72 @@ loom {
 	}
 }
 
-// The game test server runs only the tests a selector matches, so a lane can run its own test instead
-// of the whole suite. A selector is one namespaced wildcard pattern over the test ids, for example
-// coworld-gametest:block_entity_marks_game_test_*: a test's id is its entrypoint class and method in
-// snake case. Pass one with -PgameTestFilter=<selector>.
-def gameTestFilter = providers.gradleProperty('gameTestFilter')
+// The game test ids and the gametest mod's entrypoint lists are generated from the sources, so a new
+// test needs no hand-edited list, two branches never conflict on one, and the selector tools, the
+// resource filter and the registration guard all read the same scan. A class under a support package
+// is a helper and never an entrypoint; every other class that declares a @GameTest method is
+// registered with the server, and every class that implements FabricClientGameTest with the client.
+def gameTestSourceRoot = file('src/gametest/java')
 def gameTestSources = fileTree('src/gametest/java').matching { include '**/*.java' }
+def generatedGameTestFiles = layout.buildDirectory.dir('generated/gametest')
 // The id in src/gametest/resources/fabric.mod.json, which is the namespace of every test id.
 def gameTestModId = 'coworld-gametest'
+def serverEntrypointMarker = '"__coworld_gametest_entrypoints__"'
+def clientEntrypointMarker = '"__coworld_client_gametest_entrypoints__"'
 
-def gameTestIdsFrom = { FileCollection sources ->
-	def ids = []
+// The method names a class declares with @GameTest, read across wrapped declarations: the annotation
+// may carry arguments over several lines, another annotation may follow it, and the signature may
+// start on a later line. A method the annotation marks manualOnly is left out, because the server
+// filters those out of a selection and the count comparison would otherwise be off by one.
+def gameTestMethods = { String text ->
+	def names = []
+	def lines = text.readLines()
+	for (int i = 0; i < lines.size(); i++) {
+		if (!(lines[i] ==~ /\s*@GameTest\b.*/)) continue
+		def annotation = lines[i]
+		def open = annotation.count('(')
+		def close = annotation.count(')')
+		def end = i
+		while (open > close && end + 1 < lines.size()) {
+			end++
+			annotation += ' ' + lines[end]
+			open += lines[end].count('(')
+			close += lines[end].count(')')
+		}
+		if (annotation =~ /manualOnly\s*=\s*true/) {
+			i = end
+			continue
+		}
+		def signature = lines[(end + 1)..<lines.size()].join(' ').trim()
+		while (signature.startsWith('@')) {
+			signature = signature.replaceFirst(/^@[A-Za-z0-9_.]+\s*(\((?:[^()]|\([^()]*\))*\))?\s*/, '')
+		}
+		def method = (signature =~ /([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/)
+		if (method.find()) names << method.group(1)
+	}
+	names
+}
+
+// The one scan. A class name comes from its source path, which is the same name the entrypoint list
+// and the test id use, so the three can never disagree about which class they mean.
+def scanGameTests = { FileCollection sources ->
+	def server = [] as Set
+	def client = [] as Set
+	def ids = [] as Set
 	sources.files.sort { it.path }.each { source ->
-		def simple = source.name.substring(0, source.name.length() - '.java'.length())
-		def lines = source.getText('UTF-8').readLines()
-		for (int i = 0; i < lines.size(); i++) {
-			if (!(lines[i] ==~ /\s*@GameTest\b.*/)) continue
-			for (int j = i + 1; j < lines.size(); j++) {
-				def line = lines[j].trim()
-				if (line.isEmpty() || line.startsWith('@')) continue
-				def method = (line =~ /([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/)
-				if (method.find()) {
-					ids << "${gameTestModId}:" + (simple + '_' + method.group(1)).replaceAll(/([a-z])([A-Z])/, '$1_$2').toLowerCase()
-				}
-				break
-			}
+		def relative = gameTestSourceRoot.toPath().relativize(source.toPath()).toString().replace(File.separator, '/')
+		def className = relative.substring(0, relative.length() - '.java'.length()).replace('/', '.')
+		if (className.contains('.support.')) return
+		def text = source.getText('UTF-8')
+		def methods = gameTestMethods(text)
+		if (!methods.isEmpty()) server << className
+		if (text =~ /(?m)^.*\bimplements\b[^{]*\bFabricClientGameTest\b/) client << className
+		def simple = className.substring(className.lastIndexOf('.') + 1)
+		methods.each { method ->
+			ids << "${gameTestModId}:" + (simple + '_' + method).replaceAll(/([a-z])([A-Z])/, '$1_$2').toLowerCase()
 		}
 	}
-	ids.sort()
+	[server: server.sort(), client: client.sort(), ids: ids.sort()]
 }
 
 // What the server does with a selector, from ResourceSelectorArgument in 26.3: read the leading
@@ -102,77 +141,22 @@ def gameTestGlob = { String pattern ->
 	regex.toString()
 }
 
-tasks.register('gameTestIds') {
+def gameTestList = { String name ->
+	new File(generatedGameTestFiles.get().asFile, name).readLines('UTF-8').findAll { it.trim() }
+}
+
+tasks.register('generateGameTestFiles') {
 	group = 'verification'
-	description = 'Print every game test id, so one can be picked for -PgameTestFilter.'
+	description = 'Write the game test ids and the gametest entrypoint lists from the sources.'
 	inputs.files(gameTestSources).withPropertyName('gameTestSources')
+	outputs.dir(generatedGameTestFiles)
 	doLast {
-		println gameTestIdsFrom(gameTestSources).join('\n')
-	}
-}
-
-tasks.register('checkGameTestFilter') {
-	group = 'verification'
-	description = 'Fail before the server boots when -PgameTestFilter selects no game test.'
-	inputs.files(gameTestSources).withPropertyName('gameTestSources')
-	doLast {
-		def selector = gameTestFilter.getOrNull()
-		if (selector == null) return
-		def ids = gameTestIdsFrom(gameTestSources)
-		def pattern = gameTestPattern(selector)
-		def selected = ids.findAll { it ==~ gameTestGlob(pattern) }
-		if (selected.isEmpty()) {
-			throw new GradleException("-PgameTestFilter=${selector} selects no game test: the server reads the "
-				+ "selector as ${pattern} (a selector without a namespace is read as minecraft:<selector>), and ids "
-				+ "are ${gameTestModId}:<entrypoint class and method in snake case>. Run ./gradlew gameTestIds for the list.")
-		}
-		println "-PgameTestFilter=${selector} selects ${selected.size()} of ${ids.size()} game tests"
-	}
-}
-
-tasks.named('runGameTest') {
-	dependsOn 'checkGameTestFilter'
-	if (gameTestFilter.isPresent()) {
-		systemProperty 'fabric-api.gametest.filter', gameTestFilter.get()
-	}
-}
-
-// The game test mod's entrypoint lists are generated from the sources, so a new test needs no
-// hand-edited list and two branches never conflict on one. A class under a support package is a helper
-// and never an entrypoint; every other class that declares a @GameTest method is registered with the
-// server, and every class that implements FabricClientGameTest with the client.
-def gameTestSourceRoot = file('src/gametest/java')
-def generatedGameTestEntrypoints = layout.buildDirectory.dir('generated/gametest')
-def serverEntrypointMarker = '"__coworld_gametest_entrypoints__"'
-def clientEntrypointMarker = '"__coworld_client_gametest_entrypoints__"'
-
-def gameTestEntrypointsFrom = { FileCollection sources ->
-	def server = [] as Set
-	def client = [] as Set
-	sources.files.sort { it.path }.each { source ->
-		def relative = gameTestSourceRoot.toPath().relativize(source.toPath()).toString().replace(File.separator, '/')
-		def className = relative.substring(0, relative.length() - '.java'.length()).replace('/', '.')
-		if (className.contains('.support.')) return
-		def text = source.getText('UTF-8')
-		if (text.readLines().any { it ==~ /\s*@GameTest\b.*/ }) server << className
-		if (text =~ /(?m)^.*\bimplements\b[^{]*\bFabricClientGameTest\b/) client << className
-	}
-	[server: server.sort(), client: client.sort()]
-}
-
-def gameTestEntrypoints = providers.provider { gameTestEntrypointsFrom(gameTestSources) }
-
-tasks.register('generateGameTestEntrypoints') {
-	group = 'verification'
-	description = 'Write the game test entrypoint lists the gametest mod json is built from.'
-	inputs.files(gameTestSources).withPropertyName('gameTestSources')
-	outputs.dir(generatedGameTestEntrypoints)
-	doLast {
-		def found = gameTestEntrypointsFrom(gameTestSources)
-		def directory = generatedGameTestEntrypoints.get().asFile
+		def found = scanGameTests(gameTestSources)
+		def directory = generatedGameTestFiles.get().asFile
 		directory.mkdirs()
-		new File(directory, 'server.txt').text = found.server.join('\n') + '\n'
-		new File(directory, 'client.txt').text = found.client.join('\n') + '\n'
+		new File(directory, 'server.txt').setText(found.server.join('\n') + '\n', 'UTF-8')
+		new File(directory, 'client.txt').setText(found.client.join('\n') + '\n', 'UTF-8')
+		new File(directory, 'ids.txt').setText(found.ids.join('\n') + '\n', 'UTF-8')
 	}
 }
 
@@ -182,19 +166,100 @@ if (gametestSourceSet == null) {
 }
 
 tasks.named(gametestSourceSet.processResourcesTaskName, ProcessResources) {
-	inputs.property('gameTestEntrypoints', gameTestEntrypoints)
+	dependsOn 'generateGameTestFiles'
+	inputs.dir(generatedGameTestFiles).withPropertyName('gameTestFiles')
 	filesMatching('fabric.mod.json') {
 		filter { line ->
-			def found = gameTestEntrypoints.get()
-			line.replace(serverEntrypointMarker, found.server.collect { '"' + it + '"' }.join(', '))
-				.replace(clientEntrypointMarker, found.client.collect { '"' + it + '"' }.join(', '))
+			def entries = { String name -> gameTestList(name).collect { '"' + it + '"' }.join(', ') }
+			def replaced = line.replace(serverEntrypointMarker, entries('server.txt'))
+				.replace(clientEntrypointMarker, entries('client.txt'))
+			if (replaced.contains('__coworld_')) {
+				throw new GradleException('a game test entrypoint marker survived the build: ' + replaced.trim())
+			}
+			replaced
 		}
 	}
 }
 
+tasks.register('gameTestIds') {
+	group = 'verification'
+	description = 'Print every server game test id, so one can be picked for -PgameTestFilter.'
+	dependsOn 'generateGameTestFiles'
+	doLast {
+		println gameTestList('ids.txt').join('\n')
+	}
+}
+
+tasks.register('checkGameTestFilter') {
+	group = 'verification'
+	description = 'Fail before the server boots when -PgameTestFilter selects no game test, and record what it selects.'
+	dependsOn 'generateGameTestFiles'
+	doLast {
+		def selector = gameTestFilter.getOrNull()
+		def selected = new File(generatedGameTestFiles.get().asFile, 'selected.txt')
+		if (selector == null) {
+			selected.setText('', 'UTF-8')
+			return
+		}
+		def ids = gameTestList('ids.txt')
+		def pattern = gameTestPattern(selector)
+		def chosen = ids.findAll { it ==~ gameTestGlob(pattern) }
+		if (chosen.isEmpty()) {
+			throw new GradleException("-PgameTestFilter=${selector} selects no game test: the server reads the "
+				+ "selector as ${pattern} (a selector without a namespace is read as minecraft:<selector>), and ids "
+				+ "are ${gameTestModId}:<entrypoint class and method in snake case>. Run ./gradlew gameTestIds for the list.")
+		}
+		selected.setText(chosen.join('\n') + '\n', 'UTF-8')
+		println "-PgameTestFilter=${selector} selects ${chosen.size()} of ${ids.size()} game tests"
+	}
+}
+
+// The server logs the count it selected before it runs anything, so this compares the server's own
+// count with the one the selector model produced here. A filter that selected nothing on the server
+// side, or a model that drifted from the server, fails instead of passing a run that tested nothing.
+tasks.register('verifyGameTestFilter') {
+	group = 'verification'
+	description = 'Fail when the game test server did not run exactly the tests the filter selected.'
+	dependsOn 'checkGameTestFilter'
+	doLast {
+		def selector = gameTestFilter.getOrNull()
+		if (selector == null) return
+		def selected = gameTestList('selected.txt')
+		def log = layout.buildDirectory.file('run/gameTest/logs/latest.log').get().asFile
+		if (!log.isFile()) {
+			throw new GradleException("the game test server wrote no log at ${log}, so -PgameTestFilter=${selector} is unverified")
+		}
+		def line = log.readLines('UTF-8').find { it.contains('Will run tests matching ') }
+		if (line == null) {
+			throw new GradleException("the game test server never reported which tests it would run, so -PgameTestFilter=${selector} is unverified")
+		}
+		def count = (line =~ /Will run tests matching .* \((\d+) tests\)/)
+		if (!count.find()) {
+			throw new GradleException('the server log line carries no test count: ' + line.trim())
+		}
+		if ((count.group(1) as int) != selected.size()) {
+			throw new GradleException("-PgameTestFilter=${selector} selects ${selected.size()} ids here but the server "
+				+ "ran ${count.group(1)} tests, so the selector model and the server disagree: " + line.trim())
+		}
+		println "the game test server ran ${selected.size()} tests for -PgameTestFilter=${selector}"
+	}
+}
+
+tasks.named('runGameTest') {
+	dependsOn 'checkGameTestFilter'
+	finalizedBy 'verifyGameTestFilter'
+	if (gameTestFilter.isPresent()) {
+		systemProperty 'fabric-api.gametest.filter', gameTestFilter.get()
+	}
+}
+
 tasks.named('test') {
-	dependsOn 'generateGameTestEntrypoints'
-	systemProperty 'coworld.gametest.entrypoints', generatedGameTestEntrypoints.get().asFile.absolutePath
+	dependsOn 'generateGameTestFiles'
+	// The registration guard reads the sources and the generated lists, so a change in either has to
+	// re-run it. Without these inputs an up-to-date build skips the guard exactly when a class was added.
+	inputs.files(gameTestSources).withPropertyName('gameTestSources')
+	inputs.dir(generatedGameTestFiles).withPropertyName('gameTestFiles')
+	systemProperty 'coworld.gametest.files', generatedGameTestFiles.get().asFile.absolutePath
 }
 
 dependencies {
