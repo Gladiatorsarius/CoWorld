@@ -429,6 +429,9 @@ jobs:
           cache-read-only: true
       - name: mutation tests
         run: ./gradlew pitest
+      - name: list the mutants that survived or were never covered (temporary, drop before merge)
+        if: failure()
+        run: python3 scripts/pitest-survivors.py build/reports/pitest/mutations.xml
       - name: capture mutation report
         if: always()
         uses: actions/upload-artifact@v7
