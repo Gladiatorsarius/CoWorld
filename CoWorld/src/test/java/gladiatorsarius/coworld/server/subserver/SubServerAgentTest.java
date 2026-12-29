@@ -7,6 +7,7 @@ import net.minecraft.world.level.ChunkPos;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.OptionalLong;
@@ -297,6 +298,22 @@ class SubServerAgentTest {
 	}
 
 	@Test
+	void aFailedInstallPutsBackEveryMemberItTookOutInOneCall() {
+		// A vehicle and its passenger are both present at the destination, so a rollback that restored them one at a
+		// time in map order could put the passenger back before the vehicle it rides.
+		var passenger = new UUID(0L, 0x22);
+		var missing = new UUID(0L, 0x33);
+		var slots = new FakeSlots(Set.of(LEAD, passenger));
+		var members = List.of(new GroupPackets.Member(LEAD, new byte[] {1}),
+			new GroupPackets.Member(passenger, new byte[] {2}), new GroupPackets.Member(missing, new byte[] {3}));
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED, SubServerAgent.installAt(slots, members));
+
+		assertEquals(List.of(Set.of(LEAD, passenger)), slots.restores,
+			"one call with both members, so the seam can create them all before it attaches any link");
+	}
+
+	@Test
 	void aMemberTheLevelDoesNotHoldIsNotReportedAsPresent() {
 		var slots = new FakeSlots(Set.of());
 
@@ -332,8 +349,8 @@ class SubServerAgentTest {
 		}
 
 		@Override
-		public void restore(UUID member, byte[] state) {
-			held.add(member);
+		public void restoreAll(Map<UUID, byte[]> states) {
+			held.addAll(states.keySet());
 		}
 	}
 
@@ -342,6 +359,7 @@ class SubServerAgentTest {
 
 
 		private final Set<UUID> restored = new HashSet<>();
+		private final List<Set<UUID>> restores = new ArrayList<>();
 
 		private FakeSlots(Set<UUID> held) {
 			this.held = new HashSet<>(held);
@@ -368,8 +386,9 @@ class SubServerAgentTest {
 		}
 
 		@Override
-		public void restore(UUID member, byte[] state) {
-			restored.add(member);
+		public void restoreAll(Map<UUID, byte[]> states) {
+			restored.addAll(states.keySet());
+			restores.add(Set.copyOf(states.keySet()));
 		}
 	}
 }

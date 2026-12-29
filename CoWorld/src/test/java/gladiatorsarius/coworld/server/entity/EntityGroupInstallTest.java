@@ -58,8 +58,8 @@ class EntityGroupInstallTest {
 		}
 
 		@Override
-		public void restore(UUID member, byte[] state) {
-			held.put(member, state);
+		public void restoreAll(Map<UUID, byte[]> states) {
+			held.putAll(states);
 		}
 	}
 

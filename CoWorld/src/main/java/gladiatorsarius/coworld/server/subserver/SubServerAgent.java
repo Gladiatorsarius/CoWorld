@@ -465,7 +465,9 @@ public final class SubServerAgent {
 		for (UUID member : present.keySet()) slots.remove(member);
 		var outcome = EntityGroupInstall.install(slots, members);
 		if (outcome == EntityGroupInstall.Outcome.INSTALLED) return outcome;
-		for (var entry : present.entrySet()) slots.restore(entry.getKey(), entry.getValue());
+		// One call for the whole set: the seam creates every member before it attaches any link, so a vehicle and its
+		// passenger come back linked whichever order the map hands them over in.
+		slots.restoreAll(present);
 		return outcome;
 	}
 

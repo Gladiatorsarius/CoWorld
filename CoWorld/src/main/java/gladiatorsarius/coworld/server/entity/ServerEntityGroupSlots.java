@@ -9,11 +9,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -118,20 +117,34 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	}
 
 	@Override
-	public void restore(UUID member, byte[] state) {
-		Objects.requireNonNull(member, "member");
-		Objects.requireNonNull(state, "state");
-		var data = EntityStateBytes.decode(state, limits);
-		var type = Identifier.tryParse(data.getStringOr("id", ""));
-		if (type == null) throw new IllegalStateException("member has no entity type: " + member);
-		var entity = EntityRestoreCore.create(level, member, type, EntityRestoreCore.withoutPassengers(data))
-			.orElseThrow(() -> new IllegalStateException("member could not be restored: " + member));
-		// A resident comes back on its own; a passenger that is already here is attached again, not created twice.
-		for (UUID passenger : EntityRestoreCore.passengersOf(data)) {
-			var existing = level.getEntity(passenger);
-			if (existing != null && !existing.isRemoved()) existing.startRiding(entity);
+	public void restoreAll(Map<UUID, byte[]> states) {
+		Objects.requireNonNull(states, "states");
+		var restored = new ArrayList<Entity>();
+		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
+		for (var entry : states.entrySet()) {
+			var data = EntityStateBytes.decode(entry.getValue(), limits);
+			var type = Identifier.tryParse(data.getStringOr("id", ""));
+			if (type == null) throw new IllegalStateException("member has no entity type: " + entry.getKey());
+			var entity = EntityRestoreCore.create(level, entry.getKey(), type, EntityRestoreCore.withoutPassengers(data))
+				.orElseThrow(() -> new IllegalStateException("member could not be restored: " + entry.getKey()));
+			restored.add(entity);
+			for (UUID passenger : EntityRestoreCore.passengersOf(data)) vehicles.put(passenger, entry.getKey());
+			EntityRestoreCore.vehicleOf(data).ifPresent(vehicle -> vehicles.put(entry.getKey(), vehicle));
 		}
-		if (!level.addFreshEntity(entity)) throw new IllegalStateException("level refused a restored entity: " + member);
+		// Every member is back in the level before any link is attached: an entity attached to one the level does not
+		// hold yet does not stay attached, so a passenger restored before its vehicle would come back riderless.
+		for (Entity entity : restored) {
+			if (!level.addFreshEntity(entity)) {
+				throw new IllegalStateException("level refused a restored entity: " + entity.getUUID());
+			}
+		}
+		for (var entry : vehicles.entrySet()) {
+			var passenger = level.getEntity(entry.getKey());
+			var vehicle = level.getEntity(entry.getValue());
+			// A link whose other end is not here is dropped, the same rule the roster uses for a group.
+			if (passenger == null || vehicle == null || passenger.isRemoved() || vehicle.isRemoved()) continue;
+			passenger.startRiding(vehicle);
+		}
 	}
 
 }

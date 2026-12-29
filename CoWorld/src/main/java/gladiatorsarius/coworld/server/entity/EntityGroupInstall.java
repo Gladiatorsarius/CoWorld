@@ -2,9 +2,9 @@ package gladiatorsarius.coworld.server.entity;
 
 import gladiatorsarius.coworld.common.protocol.GroupPackets.Member;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -22,7 +22,8 @@ import java.util.UUID;
  * <p>The group is created through one call, because creating members one at a time cannot restore what links them: an
  * entity's saved data holds its passengers, not a pointer to its vehicle, so the destination has to create every
  * member first and attach vehicles before passengers - the same order the snapshot entity restore already
- * implements. This class owns the order of the whole operation and its rollback; the seam owns the entity format.
+ * implements. The seam owns both the entity format and that order, for the install and for the restore alike; this
+ * class owns the decision to install and what a failure means.
  *
  * <p>Server thread only.
  */
@@ -47,16 +48,23 @@ public final class EntityGroupInstall {
 		/** The complete state this member has here now, or empty when the destination does not hold it. */
 		Optional<byte[]> resident(UUID member);
 
-		/** Take one member out, because the group does not carry it. */
+		/**
+		 * Take one member out. Only the member: a passenger it carries is not this group's to delete, and a player
+		 * riding it stays in the level.
+		 */
 		void remove(UUID member);
 
-		/** Put back a member {@link #remove} took out, with the state it had. */
-		void restore(UUID member, byte[] state);
+		/**
+		 * Put back the members {@link #remove} took out, with the state each had. Every member is created before any
+		 * link is attached: an entity can only ride one the level already holds, so a per-member restore in map order
+		 * would leave a passenger that came back before its vehicle riderless.
+		 */
+		void restoreAll(Map<UUID, byte[]> states);
 	}
 
 	/** How one group install ended. */
 	public enum Outcome {
-		/** Every member is in, and everything the group does not carry is gone. */
+		/** Every member is in the level; nothing else was touched. */
 		INSTALLED,
 		/** Nothing changed: the create failed and was undone by the seam that owns it. */
 		FAILED
@@ -80,9 +88,8 @@ public final class EntityGroupInstall {
 			// A malformed group is refused before anything is written, not installed and then undone.
 			if (!carried.add(member.uuid())) throw new IllegalArgumentException("member twice in one group");
 		}
-		Undo created;
 		try {
-			created = slots.install(members);
+			slots.install(members);
 		} catch (RuntimeException failure) {
 			return Outcome.FAILED;
 		}
