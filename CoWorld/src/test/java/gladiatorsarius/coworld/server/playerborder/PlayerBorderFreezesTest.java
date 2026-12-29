@@ -102,6 +102,23 @@ class PlayerBorderFreezesTest {
 	}
 
 	@Test
+	void aCrossingIntoTheChildThatAlreadyHasThePlayerChangesNothing() {
+		// The blocker: the child's arrival handler stops the publisher it already had, so a second freeze for the
+		// same child frames the old copy home, the install lifts the freeze, and the player is left standing in a
+		// chunk the child owns with nobody simulating them.
+		var sent = new ArrayList<Long>();
+		var freezes = new PlayerBorderFreezes(freeze,
+			playerId -> crossing(13L, OwnershipLedger.RealServer.INSTANCE,
+				new OwnershipLedger.SubServer(SESSION)),
+			transfers(sent, true));
+		freeze.freeze(PLAYER, SESSION, 3L);
+
+		assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()));
+		assertTrue(sent.isEmpty(), "the state was read and sent again for a player already frozen for this child");
+		assertTrue(freeze.frozen(PLAYER), "a crossing that changed nothing unfroze the player");
+	}
+
+	@Test
 	void aCrossingThatFreezesNobodySendsNoState() {
 		var sent = new ArrayList<Long>();
 		freeze.setEnabled(false);

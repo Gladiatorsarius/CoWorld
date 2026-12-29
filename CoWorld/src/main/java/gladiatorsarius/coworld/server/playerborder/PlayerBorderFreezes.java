@@ -117,14 +117,23 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 			// wasted, and freezing them for the new child would take them away from the child that holds the only
 			// copy. The crossing changes nothing and the player stays with the child that has them.
 			Optional<UUID> held = freeze.sessionOf(moved.playerId());
-			if (held.isPresent() && !held.get().equals(session)) {
+			if (held.isPresent()) {
+				if (held.get().equals(session)) {
+					// This player is frozen for this very child, so the crossing is a second decision about a
+					// handover that has already happened. It must change nothing: freezing again would re-read the
+					// state and send it again, and the child's arrival handler stops the publisher it already had -
+					// which frames the copy it holds back home, and the install lifts the freeze while the player
+					// stands in a chunk the child owns. Neither side would then be simulating them.
+					return Outcome.UNCHANGED;
+				}
 				CoWorldLog.debug("[playerborder] crossing refused, player frozen for another child player={} held_by={}"
 					+ " asked_for={}", moved.playerId(), held.get(), session);
 				return Outcome.UNCHANGED;
 			}
-			// The same player already frozen for this session is not "a child that already holds a player": it is
-			// this player, crossing again inside the child that has them, and nothing is refused.
-			if (freeze.ownsFrozenPlayer(session) && !freeze.frozen(moved.playerId())) {
+			// No player is frozen for this child, so one crossing into it is a handover: the child simulates one
+			// player, and a second freeze for the same session would take a second player out of publication with
+			// nowhere for their state to live - the arrivals drain keeps only the newest.
+			if (freeze.ownsFrozenPlayer(session)) {
 				// Refused, and said so: a crossing that changes nothing for a reason nobody can see is how a player
 				// ends up published by neither side while every log line says the crossing was handled.
 				CoWorldLog.debug("[playerborder] crossing refused, child already holds a player player={} session={}",
