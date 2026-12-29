@@ -446,6 +446,36 @@ class OwnershipLedgerTest {
 	}
 
 	@Test
+	void reclaimClearsTheUnitAChunkCameHomeUnder() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST));
+
+		ledger.reclaim(ALICE);
+
+		for (var position : List.of(WEST, EAST)) {
+			assertSame(INSTANCE, ledger.ownership(OVERWORLD, position).owner());
+			assertTrue(ledger.unitAt(OVERWORLD, position).isEmpty(),
+				"a chunk the real server owns again is in no unit, so the crossing seam cannot hand it home twice");
+		}
+	}
+
+	@Test
+	void reclaimKeepsTheUnitOfAMemberItCouldNotTakeBack() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		// A live attempt still fences both members, so the reclaim takes neither back and both keep their unit.
+		ledger.offer(UNIT, ALICE, BOB, 110).orElseThrow();
+
+		var reclaim = ledger.reclaim(ALICE);
+
+		assertEquals(Set.of(WEST, EAST), reclaim.kept().stream().map(ReclaimedMember::position)
+			.collect(Collectors.toSet()));
+		for (var position : List.of(WEST, EAST)) {
+			assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, position),
+				"a member the reclaim kept is still in the unit its session owns");
+		}
+	}
+
+	@Test
 	void reclaimKeepsTheFrontierTheRealServerAlreadyInstalled() {
 		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
 		var installed = ledger.view(UNIT, 101);

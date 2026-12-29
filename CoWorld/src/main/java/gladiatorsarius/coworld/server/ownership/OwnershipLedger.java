@@ -188,7 +188,8 @@ public final class OwnershipLedger {
 	private final Map<Chunk, Committed> committed = new HashMap<>();
 	// The unit each chunk was last committed under, so a caller can ask which unit a chunk belongs to without
 	// scanning every unit. Written only on commit: an abort leaves the previous entry, because the chunk is still in
-	// the unit it was committed under last.
+	// the unit it was committed under last. A reclaim clears it: the chunk is the real server's again and no unit
+	// covers it, so a seam that reads this map does not hand home a unit that is already home.
 	private final Map<Chunk, TransferUnit> units = new HashMap<>();
 	// One per-member index for both kinds of fence. An ordinary offer stays indexed until retired,
 	// including while canceling; time passing alone does not release either kind of fence.
@@ -263,7 +264,7 @@ public final class OwnershipLedger {
 	 *
 	 * <p>One map lookup, so a caller may ask per chunk per tick without scanning units. Only a commit writes this: a
 	 * chunk whose offer was aborted is still in whatever unit it was committed under before, which is what its owner
-	 * still says.
+	 * still says. A chunk a reclaim took back is in no unit, because the real server owns it again.
 	 */
 	public java.util.Optional<TransferUnit> unitAt(Identifier dimension, ChunkPos position) {
 		return java.util.Optional.ofNullable(units.get(new Chunk(dimension, position)));
@@ -784,6 +785,10 @@ public final class OwnershipLedger {
 			}
 			long next = generation + 1;
 			entry.setValue(new Committed(new Ownership(RealServer.INSTANCE, next), current.frontier()));
+			// The chunk is the real server's again, so the unit it was committed under no longer covers it: keeping
+			// the entry would name a unit for a chunk that came home, and a seam reading this map would hand that unit
+			// over a second time. A kept member keeps its entry, because its session still owns it.
+			units.remove(chunk);
 			reclaimed.add(new ReclaimedMember(chunk.dimension(), chunk.position(), next));
 		}
 		return new Reclaimed(gone, reclaimed, kept);
