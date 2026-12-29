@@ -49,7 +49,7 @@ public final class PlayerBorderRoundTripGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aPlayerCrossesIntoAChildAndComesHome(GameTestHelper helper) {
-		ServerPlayer real = unregisteredPlayer(helper);
+		ServerPlayer real = gladiatorsarius.coworld.server.playerborder.GametestPlayers.unregistered(helper);
 		real.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 4));
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
@@ -150,18 +150,5 @@ public final class PlayerBorderRoundTripGameTest {
 			new ChunkPos(1, 1), OwnershipLedger.RealServer.INSTANCE, destination, 3L, 10L);
 	}
 
-	/**
-	 * A player to read and write state on that never enters the level.
-	 *
-	 * <p>A mock registered with the level is ticked and saved by it, and it stays there for every case that runs
-	 * afterwards: the world bootstrap capture counts those players' files, and a case that expects the level to hold
-	 * the players it made is looking at everybody else's too. Only a case whose subject is the level's tick needs a
-	 * player the level ticks; everything else gets one that exists and is not registered.
-	 */
-	private static net.minecraft.server.level.ServerPlayer unregisteredPlayer(GameTestHelper helper) {
-		return new net.minecraft.server.level.ServerPlayer(helper.getLevel().getServer(), helper.getLevel(),
-			new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "coworld-gametest"),
-			net.minecraft.server.level.ClientInformation.createDefault());
-	}
 
 }
