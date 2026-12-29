@@ -102,8 +102,11 @@ public final class VanillaNeighborNotificationRule implements Rule {
                 if (reacts) {
                     edges.add(new Dependency(Kind.UPDATE, List.of(Node.block(sender), Node.block(cell))));
                 } else if (potentialSource(states.at(sender))) {
-                    // An unmodelled block next to a signal source may react to its notification.
-                    throw bands.unsupported();
+                    // An unmodelled block next to a signal source may react to its notification. Naming the cell and
+                    // both states is what makes the refusal actionable: the line a refusing rule writes otherwise says
+                    // only which rule refused, and the boundary a claim round then loses is a whole component.
+                    throw bands.unsupported("unmodelled receiver at " + cell + " (" + receiver + ") next to a"
+                        + " signal source at " + sender + " (" + states.at(sender) + ")");
                 }
             }
         }
@@ -148,7 +151,9 @@ public final class VanillaNeighborNotificationRule implements Rule {
             var token = bands.stateAt(position);
             // Omitted cells are known air.
             var state = "minecraft:air".equals(token) ? Blocks.AIR.defaultBlockState() : resolver.resolve(token);
-            if (state == null) throw bands.unsupported();
+            if (state == null) {
+                throw bands.unsupported("unresolved state token at " + position + ": " + token);
+            }
             resolved.put(position, state);
             return state;
         }
