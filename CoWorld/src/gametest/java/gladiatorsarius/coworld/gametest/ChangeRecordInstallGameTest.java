@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
+import gladiatorsarius.coworld.gametest.support.TickProbe;
+
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.hash.PlainSlotState;
 import gladiatorsarius.coworld.server.deltasync.LevelChunkSlots;

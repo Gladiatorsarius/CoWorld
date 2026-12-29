@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
+import gladiatorsarius.coworld.gametest.support.TickProbe;
+
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;

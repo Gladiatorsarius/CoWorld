@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
+import gladiatorsarius.coworld.gametest.support.TickProbe;
+
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 

@@ -1,4 +1,4 @@
-package gladiatorsarius.coworld.gametest;
+package gladiatorsarius.coworld.gametest.support;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -24,9 +24,9 @@ import net.minecraft.server.MinecraftServer;
  * for the condition rather than for a tick count. A step that throws is not retried: its failure is recorded and
  * reported by the check that was waiting on it.
  */
-final class TickProbe {
+public final class TickProbe {
 	/** A test's work at the tick boundary. Returns true once the step has nothing left to do. */
-	interface Step {
+	public interface Step {
 		boolean tick(MinecraftServer server);
 	}
 

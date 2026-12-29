@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
+import gladiatorsarius.coworld.gametest.support.TickProbe;
+
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 
