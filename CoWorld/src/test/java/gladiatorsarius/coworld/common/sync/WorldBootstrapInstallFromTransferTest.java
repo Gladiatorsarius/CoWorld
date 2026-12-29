@@ -80,6 +80,25 @@ class WorldBootstrapInstallFromTransferTest {
 	}
 
 	@Test
+	void aPublishThatFailsLeavesTheDirectoryItWasReplacing() throws Exception {
+		// The replace path renames the directory it is replacing aside and deletes it only once the new copy is in
+		// place, so a move that cannot finish leaves the world this client had instead of losing both.
+		Path child = Files.createDirectories(temp.resolve("child"));
+		Path target = Files.createDirectories(child.resolve("world"));
+		Files.writeString(target.resolve("level.dat"), "the world this client already had", StandardCharsets.UTF_8);
+		Path staged = child.resolve(".coworld-world-test");
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> WorldBootstrapInstall.publish(staged, target));
+
+		assertTrue(failure.getMessage().contains("could not be published"), failure.getMessage());
+		assertEquals("the world this client already had", Files.readString(target.resolve("level.dat")),
+			"a failed publish must leave the directory it was replacing");
+		try (Stream<Path> entries = Files.list(child)) {
+			assertEquals(1, entries.count(), "a failed publish leaves nothing beside the level directory");
+		}
+	}
+
+	@Test
 	void aLevelDirectoryThatAlreadyHoldsSomethingIsRefused() throws Exception {
 		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
 		WorldManifest manifest = manifest(level);

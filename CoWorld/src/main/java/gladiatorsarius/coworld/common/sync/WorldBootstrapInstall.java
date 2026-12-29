@@ -34,9 +34,10 @@ import java.util.UUID;
  * already holds is thrown away; a file that is not an entry of this revision is still not merged.
  *
  * <p>{@link #replace} is the other one, for a transfer that holds the whole world and found a directory holding
- * nothing of it: there is nothing to complete, so the directory is removed once the new copy is complete and verified
- * and this revision takes its place. What is removed is this client's own copy under its cache, which the server can
- * send again.
+ * nothing of it: there is nothing to complete, so the directory is renamed beside the level directory once the new copy
+ * is complete and verified, this revision takes its place, and only then is the old directory deleted. A publish that
+ * fails puts the old directory back, so a move that cannot finish leaves the world the client had rather than neither.
+ * What is replaced is this client's own copy under its cache, which the server can send again.
  *
  * <p>The kinds are placed where a vanilla server reads them: the world root at the level directory itself, datapacks
  * under {@code datapacks/}, players under {@code playerdata/}, advancements under {@code advancements/} and statistics
@@ -254,8 +255,7 @@ public final class WorldBootstrapInstall {
 				entries++;
 				bytes += copied;
 			}
-			if (replace) replaceDirectory(target);
-			moveIntoPlace(stagingDirectory, target);
+			publish(stagingDirectory, target);
 			published = true;
 			return new Installed(entries, bytes);
 		} finally {
@@ -293,24 +293,61 @@ public final class WorldBootstrapInstall {
 		}
 	}
 
-	/** Remove the directory a replacement is about to take the place of, so the move has nothing to step over. */
-	private static void replaceDirectory(Path target) throws SyncFailure {
-		if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return;
+	/**
+	 * Publish the staged copy at {@code target}, keeping whatever {@code target} held until the new copy is there.
+	 *
+	 * <p>A directory already at the target is renamed beside it first and deleted only once the staged copy has taken
+	 * its place, so a move that fails puts the old one back instead of leaving the caller with neither: the directory
+	 * this replaces is this client's own copy under its cache, and losing it to a failed rename would lose the world
+	 * the client had for a world it never received. A restore that also fails leaves the old directory beside the
+	 * target, named {@code .coworld-previous-*}, rather than deleting it.
+	 */
+	static void publish(Path staged, Path target) throws SyncFailure {
+		Path previous = target.resolveSibling(".coworld-previous-" + UUID.randomUUID());
+		boolean moved = false;
 		try {
-			deleteTree(target);
+			if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+				Files.move(target, previous, StandardCopyOption.ATOMIC_MOVE);
+				moved = true;
+			}
+			Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE);
+		} catch (AtomicMoveNotSupportedException unsupported) {
+			restore(previous, target, moved);
+			throw SyncFailure.unsupported("level directory cannot be published atomically: " + target, unsupported);
 		} catch (IOException failure) {
-			throw SyncFailure.writeFailure("level directory could not be replaced: " + target, failure);
+			restore(previous, target, moved);
+			throw SyncFailure.writeFailure("level directory could not be published: " + target, failure);
+		}
+		if (moved) removePrevious(previous);
+	}
+
+	/**
+	 * Put back the directory a failed publish moved aside, so the failure leaves the level directory it found.
+	 *
+	 * <p>This runs on the way out of a publish that has already failed, so it never throws: the failure that stopped
+	 * the publish is what the caller reports. A restore that cannot move the directory back leaves it beside the
+	 * target under its own name, which is recoverable; deleting it would not be.
+	 */
+	private static void restore(Path previous, Path target, boolean moved) {
+		if (!moved) return;
+		try {
+			Files.move(previous, target, StandardCopyOption.ATOMIC_MOVE);
+		} catch (IOException | RuntimeException unrecoverable) {
+			// The old copy is still on disk beside the target, and the publish failure is the caller's report.
 		}
 	}
 
-	private static void moveIntoPlace(Path staged, Path target) throws SyncFailure {
+	/**
+	 * Delete the directory a successful publish replaced.
+	 *
+	 * <p>The new world is published by the time this runs, so a delete that fails leaves the old copy beside it and
+	 * costs nothing but the space: failing the install here would report a launch that succeeded as one that did not.
+	 */
+	private static void removePrevious(Path previous) {
 		try {
-			if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) Files.delete(target);
-			Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE);
-		} catch (AtomicMoveNotSupportedException unsupported) {
-			throw SyncFailure.unsupported("level directory cannot be published atomically: " + target, unsupported);
-		} catch (IOException failure) {
-			throw SyncFailure.writeFailure("level directory could not be published: " + target, failure);
+			deleteTree(previous);
+		} catch (IOException | RuntimeException leftover) {
+			// The old copy stays beside the level directory rather than turning a published install into a failure.
 		}
 	}
 
