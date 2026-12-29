@@ -40,7 +40,8 @@ public final class SubServerDestination {
 	public static final int MAX_HELD = 64;
 
 	private record Held(TransferUnit unit, UUID destinationSession, Map<ChunkPos, Long> sourceGenerations,
-			Map<ChunkPos, HandoverPackets.Frontier> installed, boolean ready) {
+			Map<ChunkPos, HandoverPackets.Frontier> installed, boolean ready,
+			HandoverPackets.FinalState finalState, boolean installationAttested) {
 		private Held {
 			unit = Objects.requireNonNull(unit, "unit");
 			sourceGenerations = Map.copyOf(sourceGenerations);
@@ -50,11 +51,22 @@ public final class SubServerDestination {
 		private Held withInstalled(ChunkPos member, HandoverPackets.Frontier frontier) {
 			var next = new LinkedHashMap<>(installed);
 			next.put(member, frontier);
-			return new Held(unit, destinationSession, sourceGenerations, next, ready);
+			return new Held(unit, destinationSession, sourceGenerations, next, ready, finalState,
+				installationAttested);
 		}
 
 		private Held withReady() {
-			return new Held(unit, destinationSession, sourceGenerations, installed, true);
+			return new Held(unit, destinationSession, sourceGenerations, installed, true, finalState,
+				installationAttested);
+		}
+
+		private Held withFinalState(HandoverPackets.FinalState state) {
+			return new Held(unit, destinationSession, sourceGenerations, installed, ready, state,
+				installationAttested);
+		}
+
+		private Held withInstallationAttested() {
+			return new Held(unit, destinationSession, sourceGenerations, installed, ready, finalState, true);
 		}
 
 		private boolean everyMemberInstalled() {
@@ -76,7 +88,8 @@ public final class SubServerDestination {
 		if (!session.equals(offer.destination().sessionId())) return false;
 		if (held.containsKey(offer.attemptId())) return false;
 		if (held.size() >= MAX_HELD) return false;
-		held.put(offer.attemptId(), new Held(offer.unit(), session, offer.sourceGenerations(), Map.of(), false));
+		held.put(offer.attemptId(), new Held(offer.unit(), session, offer.sourceGenerations(), Map.of(), false, null,
+			false));
 		return true;
 	}
 
@@ -106,6 +119,56 @@ public final class SubServerDestination {
 		}
 		held.put(attemptId, next.withReady());
 		return Optional.of(new HandoverPackets.Ready(attemptId, new HandoverPackets.Boundary(next.installed())));
+	}
+
+	/**
+	 * The state the source stopped at, as the final marker names it. The installation is attested against exactly
+	 * these numbers and nothing else.
+	 *
+	 * @return false when this destination does not hold the attempt, or the marker is empty
+	 */
+	public boolean finalState(long attemptId, HandoverPackets.FinalState state) {
+		var attempt = held.get(attemptId);
+		if (attempt == null || state == null) return false;
+		held.put(attemptId, attempt.withFinalState(state));
+		return true;
+	}
+
+	/**
+	 * Where this child's copy of one member stands, or null when it holds none. The caller answers from what it has
+	 * actually applied, so a destination that followed the source's results says so and one that did not says nothing.
+	 */
+	@FunctionalInterface
+	public interface Reached {
+		HandoverPackets.Frontier reached(Identifier dimension, ChunkPos member);
+	}
+
+	/**
+	 * Attest the installation once this child holds every member of the unit at or after the frontier the marker
+	 * names. All of it or none of it: a member short of its frontier attests nothing, because the coordinator commits
+	 * on this answer and a commit it takes is a simulation this child would then run from a state it does not have.
+	 *
+	 * @return the installation this report sends, or empty when it sends none
+	 */
+	public Optional<HandoverPackets.Installed> finalInstalled(long attemptId, Reached reached) {
+		var attempt = held.get(attemptId);
+		if (attempt == null || reached == null || attempt.finalState() == null || attempt.installationAttested()) {
+			return Optional.empty();
+		}
+		var state = attempt.finalState();
+		for (var member : attempt.unit().chunks()) {
+			var target = state.boundary().chunks().get(member);
+			var held = reached.reached(attempt.unit().dimension(), member);
+			if (target == null || held == null) return Optional.empty();
+			if (held.completedTick() < target.completedTick() || held.version() < target.version()) {
+				return Optional.empty();
+			}
+		}
+		held.put(attemptId, attempt.withInstallationAttested());
+		// The attestation echoes the numbers the coordinator commits on and nothing else: the bookkeeping is the
+		// source's to send and this child does not read it.
+		return Optional.of(new HandoverPackets.Installed(attemptId,
+			new HandoverPackets.FinalState(state.lastCompletedTicksAtStop(), state.boundary(), state.stateId())));
 	}
 
 	/** Whether this destination holds the attempt at all. */

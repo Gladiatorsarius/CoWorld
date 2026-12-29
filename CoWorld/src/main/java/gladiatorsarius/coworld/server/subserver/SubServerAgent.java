@@ -49,6 +49,9 @@ import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
+import gladiatorsarius.coworld.common.hash.PlainSlotState;
+import gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.common.protocol.SubServerLink.LinkException;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
@@ -56,7 +59,9 @@ import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -134,6 +139,12 @@ public final class SubServerAgent {
 	 * the installation the attempt still has to attest is the one the final marker asks for.
 	 */
 	private final SubServerDestination destination = new SubServerDestination();
+	/** The source's results this child applies to the unit it is preparing, so its copy carries them. */
+	private final SubServerCatchUp catchUp = new SubServerCatchUp();
+	/** Cycles the client relayed, applied at the next paused tail: a level is written on the server thread. */
+	private final Queue<CyclePackets.Cycle> catchUpQueue = new ConcurrentLinkedQueue<>();
+	/** Final markers the client relayed, compared with what this child holds at the next tail. */
+	private final Queue<HandoverPackets.FinalMarker> finalMarkers = new ConcurrentLinkedQueue<>();
 	/** The boundary every chunk this child installed continues from. */
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	/** The stops waiting for the tail that reports them: captured at one tail, answered at the next. */
@@ -433,6 +444,12 @@ public final class SubServerAgent {
 			receiveGroup(frame);
 			return;
 		}
+		if (CycleRelay.isCycleFrame(frame)) {
+			// The source's completed cycle, relayed by the client: the records land on this child's copy at the next
+			// paused tail, never here on the link's reader thread.
+			receiveCatchUp(frame);
+			return;
+		}
 		var accepted = SubServerLink.sessionOf(frame);
 		if (accepted != null) {
 			ownership.session(accepted);
@@ -490,6 +507,12 @@ public final class SubServerAgent {
 					CoWorldLog.debug("[subserver] stop repeated attempt={}", stop.attemptId());
 				}
 				CoWorldLog.debug("[subserver] stop attempt={} unit={}", stop.attemptId(), stop.unit());
+			}
+			case HandoverPackets.FinalMarker marker -> {
+				// Queued, not acted on here: the comparison reads what this child has applied, which only the tail
+				// writes, and the answer is built from that same state.
+				finalMarkers.add(marker);
+				CoWorldLog.debug("[subserver] final marker attempt={}", marker.attemptId());
 			}
 			case HandoverPackets.Commit commit -> {
 				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
@@ -788,6 +811,11 @@ public final class SubServerAgent {
 					settle(attempt);
 				}
 			}
+			// The source's relayed results land after this tail's installs and before the next tail produces, so a chunk
+			// installed here takes its first catch-up record on the tick after its install.
+			applyCatchUps();
+			// A marker is answered from what this tail has just applied, so it runs after the catch-up and not before.
+			applyFinalMarkers();
 			// The client holds its relays while this child's intake has no room, so the room it reports is what keeps
 			// a burst at a join from being refused for arriving before this tail. One frame per change is enough:
 			// the client acts on the number, not on how often it hears it.
@@ -894,6 +922,82 @@ public final class SubServerAgent {
 						ready.installed().chunks().size());
 				}
 			});
+	}
+
+	/**
+	 * One completed cycle the client relayed, taken here and applied at the next paused tail: a level write is not
+	 * something the link's reader thread may do.
+	 */
+	private void receiveCatchUp(byte[] frame) {
+		try {
+			catchUpQueue.add(CycleRelay.payload(frame));
+		} catch (RuntimeException undecodable) {
+			CoWorldLog.debug("[subserver] cycle dropped reason={}", undecodable.getMessage());
+		}
+	}
+
+	/**
+	 * Every relayed cycle this child has taken, applied in arrival order to the copy it holds. A chunk this child does
+	 * not hold loaded is not one it can write, so its record is dropped rather than generating terrain here, and a
+	 * cycle that dropped any record advances no frontier.
+	 */
+	private void applyCatchUps() {
+		CyclePackets.Cycle cycle;
+		while ((cycle = catchUpQueue.poll()) != null) {
+			var applied = catchUp.apply(cycle, this::writeRelayedSlot);
+			CoWorldLog.debug("[subserver] catch-up sequence={} applied={} dropped={} advanced={} followed={}",
+				cycle.sequence(), applied.records(), applied.dropped(), applied.advanced(), catchUp.followedChunks());
+		}
+	}
+
+	/**
+	 * Every final marker this child has taken: the state the source stopped at, and the installation answer when this
+	 * child holds every member of the unit at or after the frontier that marker names. A marker for an attempt this
+	 * child never prepared attests nothing.
+	 */
+	private void applyFinalMarkers() {
+		HandoverPackets.FinalMarker marker;
+		while ((marker = finalMarkers.poll()) != null) {
+			if (!destination.finalState(marker.attemptId(), marker.state())) {
+				CoWorldLog.debug("[subserver] final marker for an attempt this child does not hold attempt={}",
+					marker.attemptId());
+				continue;
+			}
+			destination.finalInstalled(marker.attemptId(), this::reachedFrontier).ifPresent(installed -> {
+				if (send(HandoverRelay.frame(installed))) {
+					CoWorldLog.debug("[subserver] installed attempt={} members={}", installed.attemptId(),
+						installed.state().boundary().chunks().size());
+				}
+			});
+		}
+	}
+
+	/** Where this child's copy of one member stands, or null when it holds none: only what it has applied counts. */
+	private HandoverPackets.Frontier reachedFrontier(Identifier dimension, ChunkPos member) {
+		return catchUp.reached(dimension, member)
+			.map(reached -> new HandoverPackets.Frontier(reached.completedTick(), reached.version()))
+			.orElse(null);
+	}
+
+	/**
+	 * One relayed record's slot, written into this child's own copy. A chunk this child does not hold loaded, a slot
+	 * that no longer holds the state the record names and a record it cannot place are each refused rather than
+	 * forced, which is the same decision the client makes for its own world copy.
+	 */
+	private boolean writeRelayedSlot(Chunk chunk, BlockPos position, PlainSlotState from, PlainSlotState to) {
+		var dimension = Identifier.tryParse(chunk.dimension());
+		if (dimension == null) return false;
+		ServerLevel level = levelFor(dimension);
+		if (level == null || level.isHandlingTick()) return false;
+		if (level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4) == null) return false;
+		var blocks = level.registryAccess().lookupOrThrow(Registries.BLOCK);
+		var expected = from.parse(blocks);
+		var next = to.parse(blocks);
+		var decision = RelayedSlotReconciliation.decide(level.getBlockState(position), expected, next);
+		if (decision == RelayedSlotReconciliation.Decision.ALREADY_APPLIED) return true;
+		if (decision == RelayedSlotReconciliation.Decision.REFUSED) return false;
+		level.setBlock(position, next, Block.UPDATE_ALL);
+		return level.getBlockState(position) == next;
 	}
 
 	/** Finishes one deferred install at this tail, in the level the snapshot names. */

@@ -59,10 +59,12 @@ a destination that only holds a snapshot at N does not have it. Nothing applies 
 the client applies a relayed cycle to its own world copy, not to its child - so the child needs those results as its
 own preparation before it can answer installation.
 
-One more link is missing with it: the final marker reaches no child at all. The client registers the offer, the stop,
-the commit and the abort on its connection, so a child destination never receives `coworld:handover_final` and cannot
-install or attest the state that follows it. Both are work on the client chain, not gaps in the destination role
-itself.
+The installation that follows the stop is the same role's second answer. The client relays the final marker down the
+link the way it relays the offer and the stop, and the child attests the installation once it holds every member of the
+unit at or after the frontier that marker names - all of it or none of it, since the coordinator commits on this answer
+and a commit it takes is a simulation this child would then run from a state it does not have. What it holds is what
+`SubServerCatchUp` has applied for it, not what a snapshot once anchored it to, so the attestation is only as good as
+the results the child has followed. The bookkeeping the marker carries is the source's and is not echoed.
 
 ## Messages
 

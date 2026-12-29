@@ -55,6 +55,23 @@ public final class SubServerHandoverRelay {
     }
 
     /**
+     * One frame that is already built, sent to the child as it stands. A completed cycle carries its own frame kind
+     * and is not a handover payload, so it cannot go through {@link #toChild}; with no child running it is dropped the
+     * same way.
+     */
+    public void toChildFrame(byte[] frame) {
+        if (link == null) {
+            CoWorldLog.debug("[handover] no child to relay to");
+            return;
+        }
+        try {
+            link.send(frame);
+        } catch (IOException | RuntimeException exception) {
+            CoWorldLog.debug("[handover] relay to the child failed reason={}", exception.getMessage());
+        }
+    }
+
+    /**
      * The child's snapshot intake room: how many more snapshots it can take before it refuses one, or -1 when it
      * has not said. The client's relay holds while this is zero, so a burst at a join is held rather than refused.
      */
