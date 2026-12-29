@@ -58,9 +58,9 @@ public final class SnapshotGeneralInstallGameTest {
 		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
-		// What the chunk looked like at the tail that produced the verdict. The world keeps ticking after that tail,
-		// so a comparison made later says what the level did next, not what the install produced.
-		var atVerdict = new AtomicReference<List<String>>();
+		// What the chunk looked like at the tail that wrote it, which is the only tail where every section the install
+		// owns is exactly the snapshot's. The verdict arrives later, and the level keeps ticking until it does.
+		var atInstall = new AtomicReference<List<String>>();
 		TickProbe.open(server -> {
 			if (result.get() != null || problem.get() != null) return true;
 			var level = helper.getLevel();
@@ -83,10 +83,14 @@ public final class SnapshotGeneralInstallGameTest {
 					Blocks.DIRT.defaultBlockState());
 			}
 			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
-			if (result.get() != null && atVerdict.get() == null) {
-				// Compared the way the install's own verdict compares: the destination's sub-tick counter stands in
-				// for the snapshot's, and the entity rows come from the capture. Everything else must match.
-				atVerdict.set(ResidentChunkGeneralInstall.differingFieldsAsInstalled(level,
+			if (atInstall.get() == null
+				&& (pending.get() != null || (result.get() != null && result.get().installed()))) {
+				// Compared at the tail that wrote the chunk, where blocks, block entities, biomes, heightmaps, the
+				// scheduled queues and the block events are the snapshot's and cannot have moved since. Light is left
+				// out: it is queued, not written, and the verdict that follows is what proves the engine published it.
+				// Comparing everything again at the verdict tail compares a chunk the level has kept ticking, and a
+				// neighbour's light reaching this chunk in between is not the install's failure.
+				atInstall.set(ResidentChunkGeneralInstall.differingFieldsAsInstalledAtInstallTail(level,
 					capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
 			}
 			return false;
@@ -101,11 +105,11 @@ public final class SnapshotGeneralInstallGameTest {
 				+ " fields=" + ResidentChunkGeneralInstall.differingFieldsAsInstalled(helper.getLevel(),
 					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
 					LIMITS));
-			// The proof is the comparison at the verdict tail, where the chunk was exactly the snapshot's. Comparing
-			// again here would compare a chunk the level has kept ticking.
-			var fields = atVerdict.get();
-			helper.assertTrue(fields != null, "the verdict never carried a comparison");
-			helper.assertTrue(fields.isEmpty(), "the chunk did not match the snapshot at the verdict tail: " + fields);
+			// The proof is the comparison taken at the install tail, where the chunk was exactly the snapshot's. The
+			// verdict above is the light's: it is INSTALLED only once the engine has published the snapshot's rows.
+			var fields = atInstall.get();
+			helper.assertTrue(fields != null, "the install tail never carried a comparison");
+			helper.assertTrue(fields.isEmpty(), "the chunk did not match the snapshot at the install tail: " + fields);
 			var level = helper.getLevel();
 			helper.assertTrue(capture(level, chunk).length > 0, "the chunk is still capturable after the install");
 		});
