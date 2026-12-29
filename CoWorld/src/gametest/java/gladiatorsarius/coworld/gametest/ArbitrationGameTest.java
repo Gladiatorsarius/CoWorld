@@ -65,6 +65,16 @@ public final class ArbitrationGameTest {
 	private static final int OFFSET = 4096;
 	/** How far apart the candidate locations are, in blocks: a three-chunk line and its ring need the room. */
 	private static final int LOCATION_STRIDE = 128;
+	/**
+	 * The z distance between two cases of this class. A batch puts several cases in one grid row, fifteen blocks apart
+	 * in x, and every case builds its line at the same offset from its own plot origin. Two cases in one row therefore
+	 * build two collinear dust lines fifteen blocks apart, and the borders of a three-chunk line land on the same
+	 * absolute columns: the second line's first border is the first line's second one, at the same z, so both write the
+	 * same cells. Identical cells cannot be two components, so the pair resolves as one set of four or more chunks, at
+	 * every candidate location, because both lines move together. A row of its own per case keeps them apart in z,
+	 * further than the ring of two chunks reaches.
+	 */
+	private static final int CASE_ROW = 1024;
 	/** How many chunks around the set the fixture also tracks, so every member's borders are known. */
 	private static final int RING = 2;
 	/** How far a claimant that is meant to lose stands from the set, in blocks. */
@@ -73,7 +83,7 @@ public final class ArbitrationGameTest {
 	@GameTest
 	public void aLiveCaughtUpSessionWinsTheChunkItStandsIn(GameTestHelper helper) {
 		try {
-			var fixture = line(helper, OFFSET, 1);
+			var fixture = line(helper, OFFSET, 1, 0);
 			var ledger = new OwnershipLedger(10);
 			var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 			var sessions = new OwnershipSessions();
@@ -101,7 +111,7 @@ public final class ArbitrationGameTest {
 	@GameTest
 	public void aSessionWithoutVerifiedStateIsNotRanked(GameTestHelper helper) {
 		try {
-			var fixture = line(helper, OFFSET, 1);
+			var fixture = line(helper, OFFSET, 1, CASE_ROW * 1);
 			var ledger = new OwnershipLedger(10);
 			var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 			var sessions = new OwnershipSessions();
@@ -124,7 +134,7 @@ public final class ArbitrationGameTest {
 	@GameTest
 	public void aZeroEffectiveRadiusClaimsNothing(GameTestHelper helper) {
 		try {
-			var fixture = line(helper, OFFSET, 1);
+			var fixture = line(helper, OFFSET, 1, CASE_ROW * 2);
 			var ledger = new OwnershipLedger(10);
 			var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 			var sessions = new OwnershipSessions();
@@ -147,7 +157,7 @@ public final class ArbitrationGameTest {
 	@GameTest
 	public void aPlayerWithoutAnAcceptedSessionIsNeverACandidate(GameTestHelper helper) {
 		try {
-			var fixture = line(helper, OFFSET, 1);
+			var fixture = line(helper, OFFSET, 1, CASE_ROW * 3);
 			var ledger = new OwnershipLedger(10);
 			var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 			var sessions = new OwnershipSessions();
@@ -170,7 +180,7 @@ public final class ArbitrationGameTest {
 	@GameTest
 	public void aSessionWithoutARunningChildIsNotRanked(GameTestHelper helper) {
 		try {
-			var fixture = line(helper, OFFSET, 1);
+			var fixture = line(helper, OFFSET, 1, CASE_ROW * 4);
 			var ledger = new OwnershipLedger(10);
 			var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 			var sessions = new OwnershipSessions();
@@ -193,7 +203,7 @@ public final class ArbitrationGameTest {
 	@GameTest
 	public void theNearerPlayerWinsTheFreeChunk(GameTestHelper helper) {
 		try {
-			var fixture = line(helper, OFFSET, 1);
+			var fixture = line(helper, OFFSET, 1, CASE_ROW * 5);
 			var ledger = new OwnershipLedger(10);
 			var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 			var sessions = new OwnershipSessions();
@@ -223,7 +233,7 @@ public final class ArbitrationGameTest {
 	@GameTest
 	public void anExactDistanceTieGoesToTheLowestUnsignedPlayerUuid(GameTestHelper helper) {
 		try {
-			var fixture = line(helper, OFFSET, 1);
+			var fixture = line(helper, OFFSET, 1, CASE_ROW * 6);
 			var ledger = new OwnershipLedger(10);
 			var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 			var sessions = new OwnershipSessions();
@@ -255,7 +265,7 @@ public final class ArbitrationGameTest {
 	@GameTest
 	public void aWholeSetIsArbitratedOnceAndAnIncumbentKeepsIt(GameTestHelper helper) {
 		try {
-			var fixture = line(helper, OFFSET, 3);
+			var fixture = line(helper, OFFSET, 3, CASE_ROW * 7);
 			var ledger = new OwnershipLedger(10);
 			var rounds = new ClaimRounds(ledger, arbiter(), fixture.topology());
 			var sessions = new OwnershipSessions();
@@ -301,7 +311,7 @@ public final class ArbitrationGameTest {
 	@GameTest
 	public void aSetAtTheCapIsOfferedAsOneUnit(GameTestHelper helper) {
 		try {
-			var fixture = line(helper, OFFSET, 3);
+			var fixture = line(helper, OFFSET, 3, CASE_ROW * 8);
 			var ledger = new OwnershipLedger(10);
 			var rounds = new ClaimRounds(ledger, new ClaimArbiter(fixture.chunks().size(), 12), fixture.topology());
 			var sessions = new OwnershipSessions();
@@ -332,7 +342,7 @@ public final class ArbitrationGameTest {
 	@GameTest
 	public void aSetLargerThanTheCapIsNotArbitrated(GameTestHelper helper) {
 		try {
-			var fixture = line(helper, OFFSET, 3);
+			var fixture = line(helper, OFFSET, 3, CASE_ROW * 9);
 			var ledger = new OwnershipLedger(10);
 			var rounds = new ClaimRounds(ledger, new ClaimArbiter(fixture.chunks().size() - 1, 12), fixture.topology());
 			var sessions = new OwnershipSessions();
@@ -428,20 +438,23 @@ public final class ArbitrationGameTest {
 	}
 
 	/** A tracked line of chunks with a dust line across every border, captured through the live capture path. */
-	private static Fixture line(GameTestHelper helper, int offset, int count) {
+	private static Fixture line(GameTestHelper helper, int offset, int count, int row) {
 		PLACED.clear();
 		Status last = null;
+		int lastSize = 0;
 		for (int location = 0; location < LOCATIONS; location++) {
-			var fixture = attempt(helper, offset + location * LOCATION_STRIDE, count);
+			var fixture = attempt(helper, offset + location * LOCATION_STRIDE, count, row);
 			last = fixture.component().status();
-			if (last == Status.RESOLVED && fixture.component().chunks().size() == count) {
+			lastSize = fixture.component().chunks().size();
+			if (last == Status.RESOLVED && lastSize == count) {
 				return fixture;
 			}
 		}
-		throw helper.assertionException("no location gave a resolved line of " + count + " chunks, last status " + last);
+		throw helper.assertionException("no location gave a resolved line of " + count + " chunks, last status " + last
+			+ " with " + lastSize + " chunks");
 	}
 
-	private static Fixture attempt(GameTestHelper helper, int offset, int count) {
+	private static Fixture attempt(GameTestHelper helper, int offset, int count, int row) {
 		MinecraftServer server = helper.getLevel().getServer();
 		// The production gate hashes the run directory's mods root, which a game-test run does not have, so the
 		// test binds the same vanilla rule set to a fixed identity instead of going through it.
@@ -453,7 +466,7 @@ public final class ArbitrationGameTest {
 		String dimension = dimensionId.toString();
 		// Away from the structure itself: the framework's own blocks in a band are unknown states to the
 		// vanilla rules, and an unknown cell legitimately refuses the boundary.
-		var origin = helper.absolutePos(new BlockPos(offset, DUST_Y, offset));
+		var origin = helper.absolutePos(new BlockPos(offset, DUST_Y, offset + row));
 		var first = new Chunk(origin.getX() >> 4, origin.getZ() >> 4);
 		var chunks = new ArrayList<Chunk>(count);
 		for (int index = 0; index < count; index++) {
