@@ -104,12 +104,24 @@ public final class RedstoneDependencyGameTest {
 			"a band holding dust and a conductor must resolve, got "
 				+ provable.topology().status(provable.dimension(), provableBoundary));
 
-		var narrowed = strip(helper, 2, true, origin(helper, STRIDE), origin(helper, STRIDE),
-			Blocks.REPEATER.defaultBlockState());
+		// A repeater lying along the border axis is a case the rules can prove: FACING is north, so its rear read
+		// and its output both stay in its own chunk, and a side input only reaches it from a diode whose own output
+		// faces that side. The boundary must settle rather than refuse, and the seam must really hold repeaters or
+		// the case proves nothing.
+		var narrowed = attempt(helper, 2, true, origin(helper, STRIDE), origin(helper, STRIDE),
+			Blocks.REPEATER.defaultBlockState(), VanillaRuleRegistry.vanilla().registry("26.3", "gametest"));
 		var narrowedBoundary = new Boundary(narrowed.chunks().get(0), narrowed.chunks().get(1));
-		helper.assertTrue(narrowed.topology().status(narrowed.dimension(), narrowedBoundary) != Status.RESOLVED,
-			"a repeater in the seam must refuse the boundary rather than guess, got "
-				+ narrowed.topology().status(narrowed.dimension(), narrowedBoundary));
+		helper.assertTrue(narrowed.topology().status(narrowed.dimension(), narrowedBoundary) == Status.RESOLVED,
+			"a repeater lying along the border axis reads and writes inside its own chunk, so its boundary must "
+				+ "settle, got " + narrowed.topology().status(narrowed.dimension(), narrowedBoundary));
+		// The fixture is only worth its assertion if the seam really holds repeaters: a band that settled because
+		// the blocks never made it into the level would prove nothing about a diode.
+		var narrowedEast = narrowed.topology().summary(narrowed.dimension(), narrowedBoundary,
+			narrowed.chunks().get(1));
+		helper.assertTrue(narrowedEast != null && narrowedEast.states().values().stream()
+				.anyMatch(token -> token.startsWith("minecraft:repeater")),
+			"the captured east band must hold the repeater seam, got "
+				+ (narrowedEast == null ? "no summary" : narrowedEast.states().values()));
 		helper.succeed();
 	}
 
