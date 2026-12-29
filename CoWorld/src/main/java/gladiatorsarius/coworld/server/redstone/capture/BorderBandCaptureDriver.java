@@ -614,6 +614,11 @@ public final class BorderBandCaptureDriver {
         // The proposal a pending piston move proved for this boundary rides with the capture, which is the only way
         // the evaluation of a held boundary gets the move beside both bands once the hold releases it.
         var proposals = PistonProposalHold.proposalsFor(request.dimension(), request.boundary());
+        var verdict = PistonMoveDeferral.verdict(request.dimension(), request.boundary(), level.getGameTime());
+        if (verdict != null) {
+            CoWorldLog.debug("[redstone] piston move verdict boundary={} outcome={} proposals={}",
+                request.boundary(), verdict, proposals.size());
+        }
         return ResidentBorderBandCapture.captureAtTickTail(level, target, residentRequest,
                 proof -> verifies(level, target, residentRequest, proof), tokens, facts, proposals);
     }

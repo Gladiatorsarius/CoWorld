@@ -1,7 +1,9 @@
 package gladiatorsarius.coworld.server.mixin;
 
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
+import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint;
 import gladiatorsarius.coworld.server.redstone.capture.NativePistonProposalAdapter;
+import gladiatorsarius.coworld.server.redstone.capture.PistonMoveDeferral;
 import gladiatorsarius.coworld.server.redstone.capture.PistonProposalHold;
 import gladiatorsarius.coworld.server.redstone.capture.ResidentPositionCoverage;
 import net.minecraft.core.BlockPos;
@@ -73,6 +75,13 @@ public final class PistonStructureResolverMixin {
 		boolean extending = pushDirection == pistonDirection;
 		var footprint = NativePistonProposalAdapter.preflightOnOwnerThread(serverLevel, resolver, proof, pistonPos,
 			pistonDirection, extending, true, pushDirection, toPush, toDestroy);
-		PistonProposalHold.proven(level.dimension().identifier().toString(), footprint, server.getTickCount());
+		var dimension = level.dimension().identifier().toString();
+		long now = server.getTickCount();
+		PistonProposalHold.proven(dimension, footprint, now);
+		// The move's own cells are the only place the ownership question can be asked before anything changes: the
+		// verdict is recorded per boundary and read by the capture that carries this proposal's layer.
+		if (footprint instanceof VanillaPistonMoveFootprint.Footprint proven) {
+			PistonMoveDeferral.classify(dimension, proven, now);
+		}
 	}
 }
