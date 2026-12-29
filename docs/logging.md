@@ -25,5 +25,9 @@ Everything useful for understanding what happened and why: timings, state change
 
 - Component messages start with a tag for their component, so logs can be filtered. The module loading line is identified by its logger name.
 - Never log secrets or tokens at any level.
-- Every log message is listed in loggingmessages.md.
-- Add a new message to loggingmessages.md in the same change that adds it.
+- Every log message is listed in loggingmessages.md, in the section of the level it is logged at. A message logged
+  at two levels is listed once, in the loudest one's section.
+- Add a new message to loggingmessages.md in the same change that adds it. `LoggingCatalogTest` reads the log calls in
+  `src/main` and `src/client` and fails on a line that is missing from the catalog, a row nothing logs any more, a row
+  filed under another level, a message listed twice, a message without a component tag, or a call that names a token,
+  a secret or a key, so the catalog, the tags and the no-secrets rule cannot drift apart again.

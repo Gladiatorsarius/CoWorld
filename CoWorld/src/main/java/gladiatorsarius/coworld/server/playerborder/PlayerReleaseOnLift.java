@@ -1,6 +1,6 @@
 package gladiatorsarius.coworld.server.playerborder;
 
-import gladiatorsarius.coworld.client.log.CoWorldLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 
 import java.util.Objects;
 import java.util.UUID;
