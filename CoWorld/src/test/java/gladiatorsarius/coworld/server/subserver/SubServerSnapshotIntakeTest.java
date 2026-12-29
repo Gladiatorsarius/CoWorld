@@ -620,4 +620,56 @@ class SubServerSnapshotIntakeTest {
 			"the chunk's boundary moved backwards");
 		assertEquals(0, intake.waiting());
 	}
+
+	@Test
+	void anOfferedSnapshotIsGuardedTheSameWay() {
+		offer(CHUNK);
+		var intake = intake(4);
+		var older = snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION);
+		var newer = snapshot(SESSION, CHUNK, TICK + 5, VERSION + 1, GENERATION);
+		deferringTicks.add(TICK);
+		duringInstall.put(CHUNK, () -> assertTrue(intake.accept(newer)));
+		assertTrue(intake.accept(older));
+
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
+			intake.drainAtTickTail(installer()).getFirst().refusal());
+		assertEquals(1, intake.drainAtTickTail(installer()).stream()
+			.filter(attempt -> attempt.installed() != null).count());
+
+		deferringTicks.remove(TICK);
+		var third = intake.drainAtTickTail(installer());
+
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_SUPERSEDED, third.getFirst().refusal(),
+			"an install made under an offer was not guarded");
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(CHUNK).orElseThrow());
+		assertEquals(0, intake.waiting());
+	}
+
+	@Test
+	void aDeferredSnapshotIsNotInstalledOverAPendingNewerOne() {
+		own(CHUNK);
+		var intake = intake(4);
+		var older = snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION);
+		var newer = snapshot(SESSION, CHUNK, TICK + 5, VERSION + 1, GENERATION);
+		deferringTicks.add(TICK);
+		assertTrue(intake.accept(older));
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
+			intake.drainAtTickTail(installer()).getFirst().refusal());
+
+		pendingChunks.add(CHUNK);
+		assertTrue(intake.accept(newer));
+		var second = intake.drainAtTickTail(installer());
+
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, second.get(1).refusal(),
+			"the newer snapshot did not go pending");
+		assertEquals(1, intake.pendingCount(), "the newer snapshot is not waiting for its light");
+		assertTrue(versions.boundary(CHUNK).isEmpty(), "a pending install is not anchored");
+
+		deferringTicks.remove(TICK);
+		var third = intake.drainAtTickTail(installer());
+
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_SUPERSEDED, third.getFirst().refusal(),
+			"the older snapshot was installed over the pending newer one");
+		assertEquals(1, intake.pendingCount(), "the pending install was dropped for an older snapshot");
+	}
 }

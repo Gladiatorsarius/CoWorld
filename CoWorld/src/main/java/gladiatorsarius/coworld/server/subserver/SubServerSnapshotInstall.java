@@ -73,8 +73,8 @@ public final class SubServerSnapshotInstall {
 		/** The child is not authorized for this unit at the generation the snapshot names. */
 		REFUSED_NOT_OWNED,
 		/**
-		 * A newer snapshot for this chunk is already installed here, so this one is stale: nothing was written, and
-		 * installing it would move the chunk's boundary backwards.
+		 * A newer snapshot for this chunk is already installed here, or written and waiting for its verification, so
+		 * this one is stale: nothing was written, and installing it would move the chunk's boundary backwards.
 		 */
 		REFUSED_SUPERSEDED,
 		/** The level is handling a tick, so there is no paused tail to install at. */
@@ -502,7 +502,13 @@ public final class SubServerSnapshotInstall {
 			// installed over the newer terrain.
 			var key = new Key(snapshot.dimension().toString(), new ChunkPos(snapshot.x(), snapshot.z()));
 			synchronized (this) {
-				pending.remove(key);
+				var held = pending.get(key);
+				var heldSnapshot = held == null ? null : snapshotOf(held.state());
+				// Only a strictly newer snapshot supersedes a pending install: the chunk is written again from it, and
+				// the older one's verification would judge state it no longer holds. An older snapshot leaves the
+				// pending install alone and is refused where every install passes, so a snapshot that arrives late
+				// cannot undo a newer write.
+				if (heldSnapshot == null || newerThan(heldSnapshot, snapshot)) pending.remove(key);
 				if (waiting.removeIf(queued -> sameChunk(queued, snapshot) && olderThan(queued, snapshot))) {
 					deferrals.remove(key);
 				}
@@ -715,27 +721,47 @@ public final class SubServerSnapshotInstall {
 		}
 
 		/**
-		 * Whether this chunk already continues from a boundary newer than the snapshot's, at the snapshot's own
-		 * generation. A generation change re-anchors the chunk, so a boundary from another generation says nothing
-		 * about this snapshot's place on its timeline.
+		 * Whether this chunk already continues from a boundary newer than the snapshot's: anchored, or written and
+		 * waiting for its verification. Ownership is not asked, because an install made under an offer is not owned
+		 * until the commit, and a pending install is not anchored yet, so the intake's own record of what it saw
+		 * installed is the only thing that knows how new this chunk is.
 		 */
 		private boolean superseded(SnapshotPackets.Snapshot snapshot, ChunkPos position) {
-			var stored = versions.boundary(position);
-			if (stored.isEmpty()) return false;
-			if (ownership.generationOf(snapshot.dimension(), position).orElse(Long.MIN_VALUE) != snapshot.generation()) {
-				return false;
+			var newest = newestKnown(snapshot, position);
+			if (newest == null) return false;
+			if (snapshot.completedTick() != newest.completedTick()) {
+				return snapshot.completedTick() < newest.completedTick();
 			}
-			var boundary = stored.get();
-			if (snapshot.completedTick() != boundary.completedTick()) {
-				return snapshot.completedTick() < boundary.completedTick();
+			return snapshot.version() < newest.version();
+		}
+
+		/** The newest boundary this chunk is known to continue from here, or null when nothing knows one. */
+		private SubServerChunkVersions.Boundary newestKnown(SnapshotPackets.Snapshot snapshot, ChunkPos position) {
+			synchronized (this) {
+				var newest = versions.boundary(position).orElse(null);
+				var held = pending.get(new Key(snapshot.dimension().toString(), position));
+				var heldSnapshot = held == null ? null : snapshotOf(held.state());
+				if (heldSnapshot == null) return newest;
+				var candidate = new SubServerChunkVersions.Boundary(heldSnapshot.completedTick(),
+					heldSnapshot.version());
+				if (newest == null) return candidate;
+				if (candidate.completedTick() != newest.completedTick()) {
+					return candidate.completedTick() > newest.completedTick() ? candidate : newest;
+				}
+				return candidate.version() > newest.version() ? candidate : newest;
 			}
-			return snapshot.version() < boundary.version();
 		}
 
 		/** Whether two snapshots are for the same chunk, whatever their boundary. */
 		private static boolean sameChunk(SnapshotPackets.Snapshot first, SnapshotPackets.Snapshot second) {
 			return first.x() == second.x() && first.z() == second.z()
 				&& first.dimension().equals(second.dimension());
+		}
+
+		/** Whether the second snapshot is strictly newer than the first for the same chunk. */
+		private static boolean newerThan(SnapshotPackets.Snapshot first, SnapshotPackets.Snapshot second) {
+			if (first.completedTick() != second.completedTick()) return second.completedTick() > first.completedTick();
+			return second.version() > first.version();
 		}
 
 		/** Whether the first snapshot is older than the second for the same chunk. */
