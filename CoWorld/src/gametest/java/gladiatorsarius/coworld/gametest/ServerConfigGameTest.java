@@ -248,11 +248,11 @@ public final class ServerConfigGameTest {
 
 		/**
 		 * One no-change cycle at the committed generation, which is the heartbeat the reclaim counter resets on. It
-		 * advances the installed boundary by one tick, as a child that is still simulating does; the arrival tick is
-		 * the count the reclaim timer starts from.
+		 * advances the installed boundary by exactly one tick, which is the step the admission rules ask for: a cycle's
+		 * frontier advances by the distance its sequence does. The arrival tick is the count the timer starts from.
 		 */
 		void heartbeatAt(long now) {
-			var frontier = new CompletedCycles.Frontier(generation, 3,
+			var frontier = new CompletedCycles.Frontier(generation, 2,
 				Map.of(new CompletedCycles.Chunk(OVERWORLD.toString(), ORIGIN.x(), ORIGIN.z()),
 					new CompletedCycles.Boundary(2, 0)), Set.of());
 			lanes.receive(session, new Cycle(1, Map.of(UnitHistory.of(COMMITTED_UNIT), frontier), Map.of()), now);
