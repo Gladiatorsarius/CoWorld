@@ -1702,6 +1702,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CoWorldLog.debug("[sync] world have-list ignored session={} reason=answered too recently", session);
 			return;
 		}
+		MinecraftServer server = player.level().getServer();
+		if (server == null) return;
 		// The session's limit pays for this answer before a byte of the save is read, so the transfer is paced by the
 		// number its accept named rather than by what the save happens to hold.
 		int allowance = worldTransfers.takeAnswerAllowance(session, WORLD_TRANSFER_ANSWER_CEILING);
@@ -1709,8 +1711,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CoWorldLog.debug("[sync] world have-list deferred session={} reason=no sync allowance", session);
 			return;
 		}
-		MinecraftServer server = player.level().getServer();
-		if (server == null) return;
 		// What this answer actually put on the wire, so an answer that stops part way gives back what it never spent.
 		int[] carried = {0};
 		try {
