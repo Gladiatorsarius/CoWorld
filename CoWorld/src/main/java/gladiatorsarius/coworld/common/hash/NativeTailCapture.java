@@ -102,6 +102,13 @@ public final class NativeTailCapture {
 			try {
 				bytes = ChunkSnapshotCapture.captureAtTickTail(level, request.chunk, request.expectedGameTime,
 					request.entities, request.partitions);
+			} catch (NeighborUpdateBoundary.Pending pending) {
+				// One unit cannot be captured at this boundary: decline it with what the read saw rather than failing
+				// the tail. The request is consumed either way, so the caller re-arms when it wants another try.
+				CoWorldLog.debug("[adapter] native tail capture declined: neighbor updates pending stack={} "
+					+ "addedThisLayer={} count={}", pending.counts().stack(), pending.counts().addedThisLayer(),
+					pending.counts().count());
+				return;
 			} catch (PublishedLightGate.Busy busy) {
 				if (busy.gate()) {
 					CoWorldLog.debug("[adapter] native tail capture declined: light publication busy");

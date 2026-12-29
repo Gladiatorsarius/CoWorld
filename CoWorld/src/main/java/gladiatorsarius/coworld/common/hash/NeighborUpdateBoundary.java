@@ -66,9 +66,26 @@ public final class NeighborUpdateBoundary {
 	}
 
 	static void requireEmpty(Counts counts) {
-		if (!counts.empty()) {
-			throw new IllegalStateException("neighbor updates are pending at the boundary: stack=" + counts.stack()
-				+ " addedThisLayer=" + counts.addedThisLayer() + " count=" + counts.count());
+		if (!counts.empty()) throw new Pending(counts);
+	}
+
+	/**
+	 * The boundary refusal, distinct from an adapter or callback failure: this unit cannot be captured at this
+	 * boundary, and the caller declines it instead of failing the tick it runs in. Public because the server sender
+	 * that turns it into a decline is in another package.
+	 */
+	public static final class Pending extends IllegalStateException {
+		private final Counts counts;
+
+		private Pending(Counts counts) {
+			super("neighbor updates are pending at the boundary: stack=" + counts.stack() + " addedThisLayer="
+				+ counts.addedThisLayer() + " count=" + counts.count());
+			this.counts = counts;
+		}
+
+		/** What the refusal read, for the caller's log line. */
+		public Counts counts() {
+			return counts;
 		}
 	}
 }

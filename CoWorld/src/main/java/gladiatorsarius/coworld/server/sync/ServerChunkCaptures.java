@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.NeighborUpdateBoundary;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.simulation.NativeSchedulerEligibility;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
@@ -97,6 +98,13 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 				randoms.partitions(chunk.dimension()));
 			warnedColumns.remove(chunk.dimension() + "@" + chunk.position());
 			return ChunkSnapshotSender.Captures.Captured.of(captured);
+		} catch (NeighborUpdateBoundary.Pending pending) {
+			// The queue is level-global and the guard runs before the first section is written, so nothing of this
+			// attempt was spent and the sender may give the tick's capture back. Declining one unit is the doc's
+			// answer; letting it out would abort the whole tick's snapshot planning for every session.
+			CoWorldLog.debug("[sync] snapshot capture declined: neighbor updates pending stack={} addedThisLayer={} count={}",
+				pending.counts().stack(), pending.counts().addedThisLayer(), pending.counts().count());
+			return ChunkSnapshotSender.Captures.Captured.declined(false);
 		} catch (PublishedLightGate.Busy busy) {
 			// A column whose light has not settled is a tail this capture cannot read, and the sender asks again on a
 			// later tick. Letting it out would abort the whole tick's snapshot planning for every session over one
