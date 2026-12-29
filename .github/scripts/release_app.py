@@ -14,7 +14,7 @@ from pathlib import Path
 
 PROPERTIES = 'CoWorld/gradle.properties'
 LEGACY = ('v0.4.0-alpha', '13ade707a6274d43f832a664e27484c090a5a99a')
-REQUIRED_JOBS = {'build', 'client-start', 'mutation', 'server-smoke'}
+REQUIRED_JOBS = {'build', 'client-start', 'gametest', 'mutation', 'server-smoke'}
 BOT_ID = 373504462
 BOT_LOGIN = 'coworld-release[bot]'
 REPO_ID = 1466975169
@@ -238,7 +238,7 @@ def stage_build(repo, base, commit, *, pilot_branch=None):
         return None
     run_id, attempt = run.get('id'), run.get('run_attempt')
     if not (type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0 and run.get('conclusion') == 'success'):
-        raise ReleaseError('the exact staged build has not succeeded; re-run all four jobs before retrying')
+        raise ReleaseError('the exact staged build has not succeeded; re-run all five jobs before retrying')
     attempt_endpoint = f'{endpoint}/runs/{run_id}/attempts/{attempt}'
     attempt_run = api(attempt_endpoint)
     if (not matches(attempt_run) or attempt_run.get('id') != run_id or attempt_run.get('run_attempt') != attempt
@@ -254,7 +254,7 @@ def stage_build(repo, base, commit, *, pilot_branch=None):
                or type(job.get('id')) is not int or job['id'] <= 0
                or job.get('status') != 'completed' or job.get('conclusion') != 'success' for job in jobs)
         or len({job['id'] for job in jobs}) != len(REQUIRED_JOBS)):
-        raise ReleaseError('all four required jobs must succeed on the staged commit in the same attempt')
+        raise ReleaseError('all five required jobs must succeed on the staged commit in the same attempt')
     pages = api('--paginate', '--slurp', f'{endpoint}/runs/{run_id}/artifacts?per_page=100')
     expected_name = f'Release-candidate-{attempt}'
     artifacts = [artifact for page in pages for artifact in page['artifacts'] if artifact.get('name') == expected_name]
@@ -570,7 +570,7 @@ def main(args):
         plan = validate_candidate(root, repo, base, sha, version)
         receipt = stage_build(repo, base, sha)
         if receipt is None:
-            raise ReleaseError('exact staged commit has not passed all four jobs')
+            raise ReleaseError('exact staged commit has not passed all five jobs')
         with tempfile.TemporaryDirectory(prefix='coworld-checked-') as temp:
             checked_jar(plan, repo, receipt, Path(temp))
         require_main_rules(repo, os.environ.get('REVIEWED_PR_RULESET_ID', ''))
