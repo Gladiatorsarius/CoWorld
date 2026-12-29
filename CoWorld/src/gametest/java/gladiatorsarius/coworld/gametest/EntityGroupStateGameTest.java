@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
+import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath;
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Group;
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Riding;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
@@ -21,6 +22,7 @@ import net.minecraft.world.level.ChunkPos;
 
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -33,6 +35,73 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class EntityGroupStateGameTest {
 
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+
+	/**
+	 * #99 in a live level: the group's authority is the chunk of its lead's position, and a member that lies in another
+	 * chunk is still part of the same group. The boat carries two passengers, one beside it and one forty blocks away, so
+	 * the second is a trailing member in a different chunk.
+	 */
+	@GameTest(maxTicks = 200)
+	public void theLeadChunkDecidesTheOwnerEvenWhenAMemberLiesElsewhere(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var boat = EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.STRUCTURE);
+				var beside = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
+				var trailing = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
+				if (boat == null || beside == null || trailing == null) {
+					result.set("could not create the group");
+					return;
+				}
+				boat.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				beside.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				trailing.setPos(origin.getX() + 40.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(boat) || !level.addFreshEntity(beside) || !level.addFreshEntity(trailing)) {
+					result.set("level refused the group");
+					return;
+				}
+				if (!beside.startRiding(boat) || !trailing.startRiding(boat)) {
+					result.set("a passenger refused the boat");
+					return;
+				}
+				var boatId = boat.getUUID();
+				var positions = new java.util.HashMap<UUID, EntityGroupMath.Position>();
+				for (var entity : List.of(boat, beside, trailing)) {
+					positions.put(entity.getUUID(), new EntityGroupMath.Position(entity.getX(), entity.getZ()));
+				}
+				var topology = EntityGroupMath.resolve(positions, Set.of(),
+					List.of(new Riding(boatId, List.of(beside.getUUID(), trailing.getUUID()))), List.of());
+				var group = topology.groups().get(boatId);
+				if (group == null) {
+					result.set("the boat does not lead the group");
+					return;
+				}
+				var leadChunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+				var trailingChunk = new ChunkPos((origin.getX() + 40) >> 4, origin.getZ() >> 4);
+				if (leadChunk.equals(trailingChunk)) {
+					result.set("the trailing member is not in another chunk");
+					return;
+				}
+				if (!group.chunk().equals(leadChunk)) {
+					result.set("the group's chunk is not its lead's: " + group.chunk());
+					return;
+				}
+				if (group.members().size() != 3) {
+					result.set("the trailing member is not in the group: " + group.members().size());
+					return;
+				}
+				result.set("lead chunk");
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("lead chunk".equals(result.get()),
+			"the group's owner is not its lead's chunk: " + result.get()));
+	}
 
 	@GameTest(maxTicks = 200)
 	public void aBoatAndItsRiderTravelAsOneGroup(GameTestHelper helper) {
