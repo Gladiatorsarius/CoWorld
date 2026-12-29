@@ -276,6 +276,15 @@ public final class EntityTransferCoordinator {
 				CoWorldLog.debug("[entity] group kept dimension={} lead={} reason=real server", dimension, lead);
 				continue;
 			}
+			// A group carrying a player passenger cannot travel yet: the install writes a member's own state and the
+			// links between members, so the player would be left behind with nothing to ride. Sending it would also
+			// mean the source could not drop its copy afterwards, which is two owners of one entity. So it is not sent
+			// at all until the passenger work lands, and the group stays where it is.
+			if (carriesPlayerPassenger(candidate.group(), topology.riding(), roster.players())) {
+				CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason=player passenger", dimension,
+					lead);
+				continue;
+			}
 			// A group larger than the protocol describes can never travel, and building its payload would throw out of
 			// this boundary and end the reconcile for the whole level: refuse it here, before a capture is taken.
 			if (candidate.group().members().size() > GroupPackets.MAX_MEMBERS) {
@@ -432,15 +441,26 @@ public final class EntityTransferCoordinator {
 			seen.put(member, tick);
 		}
 		if (!removed.containsAll(held.members())) {
-			// The source still holds part of the group, so the group is backed off instead of being sent again at every
-			// boundary: the reason names why the copies stayed.
-			countFailure(dimension, tick, lead, held.destination(), held.members(), "source kept members");
+			// A member was not in the level when the answer arrived, so it stays the source's and keeps its authority:
+			// the next boundary reads the group again and plans whatever of it is still there. Nothing is backed off
+			// here - a member that comes back with its chunk is a group that crosses again, which is correct.
 			CoWorldLog.debug("[entity] group partly kept dimension={} lead={} removed={} members={}", dimension, lead,
 				removed.size(), held.members().size());
 		}
 		var failures = refused.get(dimension);
 		if (failures != null) failures.remove(lead);
 		return true;
+	}
+
+	/** Whether any member of this group carries a player as a passenger. */
+	private static boolean carriesPlayerPassenger(Group group, List<Riding> riding, Set<UUID> players) {
+		for (var link : riding) {
+			if (!group.members().contains(link.vehicle())) continue;
+			for (UUID passenger : link.passengers()) {
+				if (players.contains(passenger)) return true;
+			}
+		}
+		return false;
 	}
 
 	/**

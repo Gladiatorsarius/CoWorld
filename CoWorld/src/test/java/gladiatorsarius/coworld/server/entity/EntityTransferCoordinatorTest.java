@@ -141,6 +141,24 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
+	void aGroupCarryingAPlayerPassengerIsNotSent() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var released = new Released();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery, released::released);
+		var player = new UUID(0L, 0x44);
+		var roster = new Roster().at(LEAD, 1, 1).riding(LEAD, player);
+		roster.players.add(player);
+
+		coordinator.tick(OVERWORLD, 40, roster, committed, states(true));
+		assertEquals(0, coordinator.tick(OVERWORLD, 41, roster, committed.owns(new ChunkPos(0, 0), OFFLOADED),
+			states(true)), "a group carrying a player passenger cannot travel yet, so it is not sent");
+
+		assertTrue(delivery.sent.isEmpty(), "nothing was captured or sent");
+		assertTrue(coordinator.mayTick(LEAD), "the member was never held");
+	}
+
+	@Test
 	void aMemberTheSourceStillHoldsKeepsItsAuthorityAndIsPlannedAgain() {
 		var delivery = new Delivery();
 		var committed = new Committed();
