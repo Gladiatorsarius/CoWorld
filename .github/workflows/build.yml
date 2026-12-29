@@ -149,6 +149,15 @@ jobs:
         # The server's own directory is its game directory, so the install is the root of every execution root the
         # sync reads. Its first start is also what populates libraries/ and versions/ from the loader.
         run: |
+          # The server log is the only record of why it did not come up, and the job log needs auth, so the lines that
+          # answer it are re-emitted as annotations, which are public on the commit.
+          annotate_server_log() {
+            { ls -l server/mods || true
+              grep -nE 'Loading [0-9]+ mods|Fabric Loader|Loading Minecraft|coworld|CoWorld|ERROR|Exception|Caused by|EULA|Incompatible' server.log | head -40 || true
+              echo '--- server log tail ---'
+              tail -25 server.log || true
+            } | sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done
+          }
           (cd server && exec timeout --kill-after=5s 900 java -Xmx2G -jar fabric-server-launch.jar nogui) > server.log 2>&1 &
           echo $! > server.pid
           for i in $(seq 1 240); do
@@ -158,12 +167,33 @@ jobs:
             fi
             if ! kill -0 "$(cat server.pid)" 2>/dev/null; then
               echo 'dedicated server exited before startup completed'
+              annotate_server_log
+              cat server.log
+              exit 1
+            fi
+            # A server that came up without the mod, or refused to start, is a failure now rather than after the full
+            # wait: the four minutes of silence are what made the last red run unreadable.
+            if grep -Fq 'Done (' server.log && ! grep -Fq '(CoWorldServer) Server loading' server.log; then
+              echo 'the dedicated server came up without CoWorld: the mod in server/mods did not load'
+              annotate_server_log
+              cat server.log
+              exit 1
+            fi
+            if grep -Eq 'You need to agree to the EULA|Failed to load mods|Incompatible mod set|A fatal error' server.log; then
+              echo 'the dedicated server refused to start'
+              annotate_server_log
               cat server.log
               exit 1
             fi
             sleep 1
           done
           echo 'timed out waiting for the dedicated server'
+          if grep -Fq '(CoWorldServer) Server loading' server.log; then
+            echo 'the mod loaded, so only the Done marker was missing'
+          else
+            echo 'THE MOD NEVER LOADED: no (CoWorldServer) Server loading line in the server log'
+          fi
+          annotate_server_log
           cat server.log
           exit 1
       - name: run client game tests against it
@@ -179,6 +209,17 @@ jobs:
         run: |
           echo '--- client game test output, last 400 lines ---'
           tail -400 client-gametest.log || true
+          echo '--- the chain trace as annotations, which are readable without the job log ---'
+          # A failed step's annotations are public on the commit, so the last steps the client reached are visible to
+          # anyone without downloading the job log. Workflow commands need % and CR escaped, and a message cannot carry
+          # a newline, so each line is its own annotation.
+          grep -hF '[coworld-chain]' client-gametest.log 2>/dev/null | tail -20 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::error::${line}"; done
+          echo '--- assertion lines as annotations ---'
+          grep -hF 'AssertionError' client-gametest.log 2>/dev/null | tail -5 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::error::${line}"; done
           echo '--- game logs and crash reports under the run directories ---'
           find build/run run -maxdepth 6 \( -name 'latest.log' -o -name 'crash-*.txt' \) 2>/dev/null | head -20
           for f in $(find build/run run -maxdepth 6 \( -name 'latest.log' -o -name 'crash-*.txt' \) 2>/dev/null | head -6); do
