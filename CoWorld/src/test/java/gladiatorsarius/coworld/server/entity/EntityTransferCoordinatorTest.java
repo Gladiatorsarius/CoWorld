@@ -130,6 +130,44 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
+	void anInstallReleasesTheSourceCopiesOfEveryMember() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var released = new HashMap<Identifier, Set<UUID>>();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery,
+			(dimension, members) -> released.put(dimension, members));
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var payload = delivery.sent.getFirst();
+		assertTrue(released.isEmpty(), "nothing leaves the source before the destination answers");
+
+		assertTrue(coordinator.installed(payload.attemptId(), payload.dimension(), payload.lead(),
+			payload.generation(), payload.completedTick(), OFFLOADED.owner()));
+
+		assertEquals(Set.of(LEAD, RIDER), released.get(OVERWORLD),
+			"the destination holds the group, so the source's copies of its members go");
+	}
+
+	@Test
+	void aRefusalKeepsTheSourceCopies() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var released = new ArrayList<Set<UUID>>();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery,
+			(dimension, members) -> released.add(members));
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var payload = delivery.sent.getFirst();
+
+		assertTrue(coordinator.failed(payload.attemptId(), payload.dimension(), payload.lead(),
+			payload.generation(), payload.completedTick(), 42, OFFLOADED.owner()));
+
+		assertTrue(released.isEmpty(), "a refused group is still the source's, so its members stay");
+	}
+
+	@Test
 	void aGroupMissingFromOneBoundaryKeepsItsAuthoritySoItsReturnCrossesAgain() {
 		var delivery = new Delivery();
 		var committed = new Committed();

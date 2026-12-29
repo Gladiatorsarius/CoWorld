@@ -63,6 +63,20 @@ public final class EntityTransferCoordinator {
 		Ownership ownership(ChunkPos position);
 	}
 
+	/**
+	 * Told which members one install released, so the source can drop the copies it was holding: the destination is the
+	 * authority from that answer on, and a source that keeps its own copy keeps two.
+	 */
+	@FunctionalInterface
+	public interface Release {
+		/** The destination installed this group, so these members are no longer the source's to keep. */
+		void released(Identifier dimension, Set<UUID> members);
+
+		/** A caller that has no level to drop from, such as a test that only reads the bookkeeping. */
+		Release NONE = (dimension, members) -> {
+		};
+	}
+
 	/** Where one group's payload goes: the destination owner's connection. */
 	public interface Delivery {
 		/** Hand one group to the owner that must install it. False when that owner has no live connection. */
@@ -136,6 +150,8 @@ public final class EntityTransferCoordinator {
 	private final EntityGroupInstalls installs;
 	private final EntityGroupTransfers transfers;
 	private final Delivery delivery;
+	/** What to do with the members an install released, which is to drop the source's copies of them. */
+	private final Release release;
 	/**
 	 * The owner each member was last settled with, per dimension. Kept per member rather than per lead: a member that
 	 * joins another group keeps its own owner, which is what makes that member's crossing visible.
@@ -149,9 +165,14 @@ public final class EntityTransferCoordinator {
 	private long attempts;
 
 	public EntityTransferCoordinator(EntityGroupInstalls installs, Delivery delivery) {
+		this(installs, delivery, Release.NONE);
+	}
+
+	public EntityTransferCoordinator(EntityGroupInstalls installs, Delivery delivery, Release release) {
 		this.installs = Objects.requireNonNull(installs, "installs");
 		this.transfers = new EntityGroupTransfers(installs);
 		this.delivery = Objects.requireNonNull(delivery, "delivery");
+		this.release = Objects.requireNonNull(release, "release");
 	}
 
 	/**
@@ -394,6 +415,8 @@ public final class EntityTransferCoordinator {
 		var held = transfers.pending(key).orElse(null);
 		if (held == null || !held.answers(attemptId, generation, tick, destination)) return false;
 		transfers.release(key, generation, tick);
+		// The destination holds the group now, so the source's copies of its members are not authoritative and go.
+		release.released(dimension, held.members());
 		var owners = authority.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var seen = lastSeen.computeIfAbsent(dimension, unused -> new HashMap<>());
 		for (UUID member : held.members()) {
