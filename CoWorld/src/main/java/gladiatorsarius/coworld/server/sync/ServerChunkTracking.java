@@ -71,10 +71,7 @@ public final class ServerChunkTracking {
 	public Outcome tick(ChunkHashComparer.ChunkKey chunk, long completedTick) {
 		Objects.requireNonNull(chunk, "chunk");
 		if (!sessions.containsKey(chunk)) return Outcome.UNTRACKED;
-		if (!marks.takeChanged(chunk)) {
-			return versions.unchanged(chunk, completedTick) ? Outcome.UNCHANGED : Outcome.UNTRACKED;
-		}
-		return versions.advance(chunk, completedTick) ? Outcome.CHANGED : Outcome.UNTRACKED;
+		return tickTracked(chunk, completedTick);
 	}
 
 	/**
@@ -90,12 +87,11 @@ public final class ServerChunkTracking {
 	}
 
 	/** One tracked chunk's tick, without the probe that asks whether it is tracked at all. */
-	private void tickTracked(ChunkHashComparer.ChunkKey chunk, long completedTick) {
-		if (marks.takeChanged(chunk)) {
-			versions.advance(chunk, completedTick);
-			return;
+	private Outcome tickTracked(ChunkHashComparer.ChunkKey chunk, long completedTick) {
+		if (!marks.takeChanged(chunk)) {
+			return versions.unchanged(chunk, completedTick) ? Outcome.UNCHANGED : Outcome.UNTRACKED;
 		}
-		versions.unchanged(chunk, completedTick);
+		return versions.advance(chunk, completedTick) ? Outcome.CHANGED : Outcome.UNTRACKED;
 	}
 
 	/** Every tracked chunk, for a caller that needs to look at the set itself. */
