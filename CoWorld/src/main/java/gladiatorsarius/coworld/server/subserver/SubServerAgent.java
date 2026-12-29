@@ -352,7 +352,18 @@ public final class SubServerAgent {
 				for (var chunk : stop.unit().chunks()) {
 					snapshots.dropPending(stop.unit().dimension().toString(), chunk);
 				}
-				CoWorldLog.debug("[subserver] stop attempt={} unit={}", stop.attemptId(), stop.unit());
+				// The real server installs the final state from the state that stopped, and this child is the only
+				// place that knows the boundaries it reached: report them, or say that a member has none rather than
+				// naming a tick nothing produced.
+				var stopped = SubServerStopReply.stateFor(stop.unit(), versions, UUID.randomUUID());
+				if (stopped.isEmpty()) {
+					CoWorldLog.warn("[subserver] stop has no boundary to report attempt={} unit={}",
+						stop.attemptId(), stop.unit());
+				} else {
+					send(HandoverRelay.frame(new HandoverPackets.FinalMarker(stop.attemptId(), stopped.get())));
+				}
+				CoWorldLog.debug("[subserver] stop attempt={} unit={} reported={}", stop.attemptId(), stop.unit(),
+					stopped.isPresent());
 			}
 			case HandoverPackets.Commit commit -> {
 				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
