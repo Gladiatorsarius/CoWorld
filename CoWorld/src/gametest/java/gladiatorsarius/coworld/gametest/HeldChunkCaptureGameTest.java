@@ -66,7 +66,7 @@ public final class HeldChunkCaptureGameTest {
 				var level = helper.getLevel();
 				var source = level.getChunkSource();
 				if (ticks[0]++ == 0) {
-					source.addTicketWithRadius(HeldChunk.HOLD, held, 0);
+					source.addTicketWithRadius(HeldChunk.INERT, held, 0);
 					return;
 				}
 				var chunk = source.getChunk(held.getMinBlockX() >> 4, held.getMinBlockZ() >> 4, ChunkStatus.FULL,
