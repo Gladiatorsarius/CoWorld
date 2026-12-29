@@ -1164,14 +1164,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		};
 	}
 
-	/**
-	 * Reconcile entity authority for every level a session owns chunks in, at this completed tick
-	 * ([entity handover](../../../../../docs/entity-handover.md)).
-	 *
-	 * <p>Only a level that some accepted session owns a chunk in can have a group whose lead chunk belongs to that
-	 * session, so the others are skipped before the roster is read: the read is proportional to the entities in the
-	 * level, and a level nobody offloads in has nothing to reconcile.
-	 */
 	/** What a failure says about itself, which is its own class when it carries no message. */
 	private static String reason(RuntimeException failed) {
 		return failed.getMessage() == null ? failed.getClass().getName() : failed.getMessage();
@@ -1185,6 +1177,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/** How long a level's reconcile failure waits before it is said again: 30 seconds at 20 ticks. */
 	private static final long RECONCILE_FAILURE_LOG_TICKS = 600;
 
+	/**
+	 * Reconcile entity authority for every level a session owns chunks in, at this completed tick
+	 * ([entity handover](../../../../../docs/entity-handover.md)).
+	 *
+	 * <p>Only a level that some accepted session owns a chunk in can have a group whose lead chunk belongs to that
+	 * session, so the others are skipped before the roster is read: the read is proportional to the entities in the
+	 * level, and a level nobody offloads in has nothing to reconcile.
+	 */
 	private static void tickEntityTransfers(MinecraftServer server) {
 		var coordinator = entityTransfers;
 		var spine = ownership;
@@ -1223,7 +1223,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		}
 	}
 
-	/** One tick of the chunk snapshot chain: every tracked version moves, then one snapshot per joined session. */
 	/** One tick of the chunk snapshot chain: every tracked version moves, then one snapshot per joined session. */
 	private static void tickChunkSnapshots() {
 		var chain = chunkSnapshots;

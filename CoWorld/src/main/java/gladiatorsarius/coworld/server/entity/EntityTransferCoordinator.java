@@ -16,7 +16,6 @@ import net.minecraft.world.level.ChunkPos;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -95,10 +94,6 @@ public final class EntityTransferCoordinator {
 	/** The longest a temporary refusal waits between attempts, so a group that can travel is still tried. */
 	static final long MAX_BACKOFF_TICKS = 320;
 
-	/**
-	 * One group's refused attempts at this destination: when it may try again, how many were refused, and what the
-	 * group and its destination were, so a group that changed is counted from zero again.
-	 */
 	/**
 	 * How many attempts each kind of refusal is worth. A refusal that will not change by waiting - the group cannot fit
 	 * one frame, the destination keeps answering that it did not install - ends after a few. A group the source cannot
@@ -241,12 +236,12 @@ public final class EntityTransferCoordinator {
 					states);
 			} catch (RuntimeException unreadable) {
 				// One group the level cannot read must not stop the others in this dimension from being reconciled.
-				refused(dimension, completedTick, lead, candidate, refusal, "incomplete");
+				refused(dimension, completedTick, lead, candidate, "incomplete");
 				continue;
 			}
 			if (produced.isEmpty()) {
 				// The source no longer holds a member, so the group cannot travel whole: plan it again next boundary.
-				refused(dimension, completedTick, lead, candidate, refusal, "incomplete");
+				refused(dimension, completedTick, lead, candidate, "incomplete");
 				continue;
 			}
 			long attempt = ++attempts;
@@ -256,7 +251,7 @@ public final class EntityTransferCoordinator {
 			// The child frames this group into one link frame, so a group that cannot fit one can never be installed:
 			// refuse it here, before anything is held, rather than let the destination time out on it.
 			if (payload.encodedSize() > GroupPackets.GROUP_PAYLOAD_LIMIT) {
-				refused(dimension, completedTick, lead, candidate, refusal, "too large");
+				refused(dimension, completedTick, lead, candidate, "too large");
 				continue;
 			}
 			// The hold is taken before the send, so a member another group is already holding is refused here rather
@@ -264,7 +259,7 @@ public final class EntityTransferCoordinator {
 			try {
 				transfers.begin(dimension, completedTick, attempt, candidate);
 			} catch (RuntimeException held) {
-				refused(dimension, completedTick, lead, candidate, refusal, "member held");
+				refused(dimension, completedTick, lead, candidate, "member held");
 				continue;
 			}
 			boolean delivered;
@@ -277,7 +272,7 @@ public final class EntityTransferCoordinator {
 			if (!delivered) {
 				transfers.release(new EntityGroupInstalls.GroupKey(dimension, lead),
 					candidate.destination().generation(), completedTick);
-				refused(dimension, completedTick, lead, candidate, refusal, "no connection");
+				refused(dimension, completedTick, lead, candidate, "no connection");
 				continue;
 			}
 			// The record is not cleared here: a group sent again after a refusal keeps its count, and only an install
@@ -313,7 +308,7 @@ public final class EntityTransferCoordinator {
 	 * travel, and once at normal when this was its last attempt.
 	 */
 	private void refused(Identifier dimension, long completedTick, UUID lead,
-			EntityOwnershipTracker.TransferCandidate candidate, Refused previous, String reason) {
+			EntityOwnershipTracker.TransferCandidate candidate, String reason) {
 		var next = countFailure(dimension, completedTick, lead, candidate.destination().owner(),
 			candidate.group().members(), reason);
 		if (next.count() < attemptsFor(reason)) {

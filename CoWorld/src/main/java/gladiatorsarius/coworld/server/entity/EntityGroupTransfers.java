@@ -101,9 +101,4 @@ public final class EntityGroupTransfers {
 	public void clear() {
 		transfers.clear();
 	}
-
-	/** How many groups are on their way, for a log or a test. */
-	public int count() {
-		return transfers.size();
-	}
 }

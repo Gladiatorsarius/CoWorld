@@ -46,7 +46,6 @@ class EntityOwnershipTrackerTest {
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, Map.of(WEST.chunk(), WEST_OWNER), old, topology);
 
 		assertEquals(Map.of(A, WEST_OWNER), plan.destinations());
-		assertTrue(plan.regrouped().isEmpty());
 		assertTrue(plan.transfers().isEmpty());
 	}
 
@@ -59,7 +58,6 @@ class EntityOwnershipTrackerTest {
 
 		assertEquals(DIMENSION, plan.dimension());
 		assertEquals(10, plan.completedTick());
-		assertTrue(plan.regrouped().isEmpty());
 		assertEquals(Map.of(A, new TransferCandidate(topology.groups().get(A), EAST_OWNER,
 			Map.of(A, RealServer.INSTANCE, B, RealServer.INSTANCE), Set.of(A))), plan.transfers());
 	}
@@ -71,7 +69,6 @@ class EntityOwnershipTrackerTest {
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, topology);
 
-		assertEquals(Set.of(A, B), plan.regrouped());
 		assertEquals(Map.of(A, WEST_OWNER, B, EAST_OWNER), plan.destinations());
 		assertEquals(Map.of(B, new TransferCandidate(topology.groups().get(B), EAST_OWNER,
 			Map.of(B, RealServer.INSTANCE), Set.of(A))), plan.transfers());
@@ -87,7 +84,6 @@ class EntityOwnershipTrackerTest {
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, topology);
 
-		assertEquals(Set.of(A), plan.regrouped());
 		assertEquals(Map.of(A, new TransferCandidate(topology.groups().get(A), WEST_OWNER,
 			Map.of(A, RealServer.INSTANCE, B, REMOTE, C, third), Set.of(A, B, C))), plan.transfers());
 		assertEquals(topology, plan.topology());
@@ -102,7 +98,6 @@ class EntityOwnershipTrackerTest {
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, topology);
 
-		assertEquals(Set.of(A, C), plan.regrouped());
 		assertEquals(Map.of(A, new TransferCandidate(topology.groups().get(A), EAST_OWNER,
 			Map.of(A, RealServer.INSTANCE), Set.of(A)), C, new TransferCandidate(topology.groups().get(C), EAST_OWNER,
 			Map.of(B, RealServer.INSTANCE, C, REMOTE), Set.of(A, C))), plan.transfers());
@@ -115,7 +110,6 @@ class EntityOwnershipTrackerTest {
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, topology);
 
-		assertTrue(plan.regrouped().isEmpty());
 		assertEquals(Map.of(A, new TransferCandidate(topology.groups().get(A), EAST_OWNER,
 			Map.of(A, RealServer.INSTANCE), Set.of(A))), plan.transfers());
 	}
@@ -129,7 +123,6 @@ class EntityOwnershipTrackerTest {
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, Map.of(EAST.chunk(), committed), old, topology);
 
-		assertEquals(Set.of(B), plan.regrouped());
 		assertEquals(Map.of(B, committed), plan.destinations());
 		assertTrue(plan.transfers().isEmpty());
 	}

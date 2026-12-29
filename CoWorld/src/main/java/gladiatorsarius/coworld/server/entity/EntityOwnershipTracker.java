@@ -46,15 +46,14 @@ public final class EntityOwnershipTracker {
 	}
 
 	/**
-	 * All results are keyed by resulting lead. Regrouped leads changed identity or membership relative to the
-	 * old roster. The resolved topology keeps the directed links (including player references) for later staging.
-	 * Candidates sharing a previous lead must not be taken as proof of independent stop eligibility.
+	 * All results are keyed by resulting lead. The resolved topology keeps the directed links (including player
+	 * references) for later staging. Candidates sharing a previous lead must not be taken as proof of independent
+	 * stop eligibility.
 	 */
 	public record Plan(Identifier dimension, long completedTick, Topology topology, Map<UUID, Ownership> destinations,
-			Set<UUID> regrouped, Map<UUID, TransferCandidate> transfers) {
+			Map<UUID, TransferCandidate> transfers) {
 		public Plan {
 			destinations = Map.copyOf(destinations);
-			regrouped = Set.copyOf(regrouped);
 			transfers = Map.copyOf(transfers);
 		}
 	}
@@ -80,7 +79,6 @@ public final class EntityOwnershipTracker {
 
 		var destinations = new HashMap<UUID, Ownership>();
 		var transfers = new HashMap<UUID, TransferCandidate>();
-		var regrouped = new HashSet<UUID>();
 		var seen = new HashSet<UUID>();
 		for (var entry : topology.groups().entrySet()) {
 			UUID lead = entry.getKey();
@@ -105,7 +103,6 @@ public final class EntityOwnershipTracker {
 				if (!destination.owner().equals(previousOwner)) crossing = true;
 			}
 			CompletedGroup previous = oldByMember.get(lead);
-			if (!lead.equals(previous.lead()) || !group.members().equals(previous.members())) regrouped.add(lead);
 			if (crossing) {
 				var previousOwners = new HashMap<UUID, Owner>();
 				var previousLeads = new HashSet<UUID>();
@@ -117,6 +114,6 @@ public final class EntityOwnershipTracker {
 				transfers.put(lead, new TransferCandidate(group, destination, previousOwners, previousLeads));
 			}
 		}
-		return new Plan(dimension, completedTick, topology, destinations, regrouped, transfers);
+		return new Plan(dimension, completedTick, topology, destinations, transfers);
 	}
 }
