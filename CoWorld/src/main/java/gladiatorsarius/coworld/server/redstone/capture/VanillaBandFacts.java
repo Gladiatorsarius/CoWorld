@@ -156,7 +156,7 @@ public final class VanillaBandFacts implements BandFactSource {
 		// band that merely contains such a cell readable instead of refusing it forever. The token is the whole shape
 		// input, exactly as it is for a non-empty box: a moving piston and every other cell answer the same way.
 		return new BandFacts.BlockEntityShape(type,
-			collision.isEmpty() ? BandFacts.BlockEntityShape.EMPTY : shape(collision.bounds()));
+			collision.isEmpty() ? BandFacts.BlockEntityShape.EMPTY_TOKEN : shape(collision.bounds()));
 	}
 
 	private static boolean isWire(String token, VanillaObserverRule.StateResolver resolver) {

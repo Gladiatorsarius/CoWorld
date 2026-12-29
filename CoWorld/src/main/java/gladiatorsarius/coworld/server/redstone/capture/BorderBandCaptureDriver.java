@@ -332,7 +332,7 @@ public final class BorderBandCaptureDriver {
                 continue;
             }
             var summary = readCapture(server, new Request(dimension, height.minY(), height.height(), boundary,
-                    chunk, revision, topology.identity()));
+                    chunk, revision, topology.identity()), tracked);
             captured++;
             if (summary.isEmpty()) {
                 refused++;
@@ -363,11 +363,10 @@ public final class BorderBandCaptureDriver {
      * the rest of the queue. One warn line per boundary, side, exception class and mod frame with its line, because a
      * band that throws on every change would otherwise log on every tick.
      */
-    private Optional<Summary> readCapture(MinecraftServer server, Request request) {
+    private Optional<Summary> readCapture(MinecraftServer server, Request request, Tracked tracked) {
         try {
             return capture.capture(server, request, rules.tokens());
         } catch (RuntimeException unreadable) {
-            var tracked = new Tracked(request.dimension(), request.boundary());
             if (recordsFirstThrow(tracked, request.chunk(), unreadable)) {
                 CoWorldLog.warn("[redstone] band capture threw dimension={} boundary={} chunk={} error={}",
                         request.dimension(), request.boundary(), request.chunk(), unreadable.toString(), unreadable);
@@ -413,14 +412,23 @@ public final class BorderBandCaptureDriver {
         warnedThrows.remove(tracked);
     }
 
-    /** The first stack frame inside this mod, or empty when the throw came from somewhere else entirely. */
+    /**
+     * Where the throw came from: the frame that threw, plus the first frame inside this mod as the fallback identity.
+     * Both matter, because a throw from a vanilla method reached through two different mod call sites is two faults.
+     */
     private static String modFrame(RuntimeException thrown) {
-        for (var frame : thrown.getStackTrace()) {
+        var frames = thrown.getStackTrace();
+        var top = frames.length == 0 ? "" : frame(frames[0]);
+        for (var frame : frames) {
             if (frame.getClassName().startsWith("gladiatorsarius.coworld")) {
-                return frame.getClassName() + "." + frame.getMethodName() + ":" + frame.getLineNumber();
+                return top + "|" + frame(frame);
             }
         }
-        return "";
+        return top;
+    }
+
+    private static String frame(StackTraceElement frame) {
+        return frame.getClassName() + "." + frame.getMethodName() + ":" + frame.getLineNumber();
     }
 
     /** Whether a requested band is the band the resident capture can actually read. */

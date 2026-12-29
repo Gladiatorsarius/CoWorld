@@ -127,14 +127,14 @@ public record BandFacts(Map<Fact, Answer> answers, Map<Position, BlockEntityShap
     /**
      * The canonical shape of a cell whose shape comes from a block entity. The type and the collision
      * box change without any block-state change, so a cell can be a different fact input with the same token.
-     * A block entity with no collision box carries the token {@link #EMPTY} instead of a box.
+     * A block entity with no collision box carries the token {@link #EMPTY_TOKEN} instead of a box.
      */
     public record BlockEntityShape(String type, String shape) {
         /**
          * The shape token of a block entity whose collision shape is empty, which has no box to encode. A sign or a
          * banner is the everyday case: it has a block entity and no collision box at all.
          */
-        public static final String EMPTY = "empty";
+        public static final String EMPTY_TOKEN = "empty";
 
         public BlockEntityShape {
             if (type.isBlank() || shape.isBlank()) {
@@ -144,7 +144,7 @@ public record BandFacts(Map<Fact, Answer> answers, Map<Position, BlockEntityShap
 
         /** Whether the cell's collision shape is empty, which is a fact of its own rather than an absent one. */
         public boolean isEmpty() {
-            return EMPTY.equals(shape);
+            return EMPTY_TOKEN.equals(shape);
         }
     }
 

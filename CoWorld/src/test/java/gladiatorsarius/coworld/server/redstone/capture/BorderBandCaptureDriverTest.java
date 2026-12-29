@@ -123,7 +123,8 @@ class BorderBandCaptureDriverTest {
     @Test
     void aReadableSideDoesNotClearTheOtherSidesFailureRecord() {
         // Side A throws on every read while side B reads fine and keeps changing. If a success on B cleared the whole
-        // boundary, A would warn on every tick, which is the log stream the dedupe exists to prevent.
+        // boundary, A would warn on every tick, which is the log stream the dedupe exists to prevent. This depends on
+        // the visit order: A is boundary.first(), so it throws before B's successful read in the same visit.
         driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(), (server, request, tokens) -> {
             if (request.chunk().equals(A)) {
                 throw new IllegalStateException("No bounds for empty shape");

@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.server.redstone.BandFacts;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
