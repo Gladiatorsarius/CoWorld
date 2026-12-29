@@ -191,6 +191,24 @@ class ClaimRoundsTest {
             "its seam is an owned, untracked neighbour, which this server cannot read, got " + measure);
     }
 
+    /**
+     * The offer is what lets a destination install a unit's chunks, so a session whose execution files are admitted
+     * is rankable before its catch-up finishes. Readiness is still required before the stop and the commit, which is
+     * why this only decides who may be offered, never who may take authority.
+     */
+    @Test
+    void anAdmittedSessionIsOfferedAUnitBeforeItsCatchUpFinishes() {
+        resolveBothSides();
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)),
+            factsAdmitted(Set.of(), Set.of(SESSION)));
+
+        assertEquals(1, offers.orElseThrow().size(),
+            "an admitted destination is offered the unit, because the offer is what starts its catch-up");
+        assertEquals(1, rounds.measure().readyCandidates(),
+            "the counter names the sessions the round could offer to, which is one: admitted, not caught up");
+    }
+
     /** A round that does reserve reports the unit, the ready candidate and the offer it made, in one place. */
     @Test
     void aReservedRoundReportsTheUnitAndTheCandidateItRanked() {
@@ -244,17 +262,33 @@ class ClaimRoundsTest {
     }
 
     private static FakeFacts facts(Set<UUID> caughtUp, Map<ChunkPos, Boolean> occupied) {
-        return new FakeFacts(caughtUp, occupied);
+        return new FakeFacts(caughtUp, occupied, Set.of());
+    }
+
+    /** The same facts, with these sessions admitted even though their catch-up has not finished. */
+    private static FakeFacts factsAdmitted(Set<UUID> caughtUp, Set<UUID> admitted) {
+        return new FakeFacts(caughtUp, Map.of(), admitted);
     }
 
     private static final class FakeFacts implements Facts {
         private final Set<UUID> caughtUp;
         private final Map<ChunkPos, Boolean> occupied;
+        private final Set<UUID> admitted;
         private boolean asked;
 
         FakeFacts(Set<UUID> caughtUp, Map<ChunkPos, Boolean> occupied) {
+            this(caughtUp, occupied, Set.of());
+        }
+
+        FakeFacts(Set<UUID> caughtUp, Map<ChunkPos, Boolean> occupied, Set<UUID> admitted) {
             this.caughtUp = caughtUp;
             this.occupied = occupied;
+            this.admitted = admitted;
+        }
+
+        @Override
+        public boolean admitted(UUID sessionId) {
+            return admitted.contains(sessionId);
         }
 
         @Override

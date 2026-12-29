@@ -189,6 +189,23 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	 * outbound queue. The unit is accepted because a caught-up session is caught up for every unit it holds; a
 	 * per-unit answer would need a delta floor per unit, which this lane does not keep.
 	 */
+	/**
+	 * Whether this session's execution files are admitted, whatever its catch-up has done so far.
+	 *
+	 * <p>This is the answer that lets a round offer a unit to a session that has not finished its transfer: the
+	 * offer is what the destination needs in order to install that unit's chunks at all, so requiring the
+	 * catch-up first would require the thing the offer produces.
+	 */
+	@Override
+	public boolean admitted(UUID sessionId) {
+		Session session = sessionById(sessionId);
+		if (session == null || session.closed) {
+			return false;
+		}
+		var admission = session.admission;
+		return session.admissionEnded || (admission != null && admission.phase() == SyncAdmission.Phase.ADMITTED);
+	}
+
 	@Override
 	public boolean caughtUp(UUID sessionId, TransferUnit unit) {
 		Session session = sessionById(sessionId);

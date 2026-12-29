@@ -56,6 +56,15 @@ public final class ClaimRounds {
         /** Whether this session's snapshot and ordered catch-up for the unit are verified. */
         boolean caughtUp(UUID sessionId, TransferUnit unit);
 
+        /**
+         * Whether this session's execution files are admitted. An admitted session is offered a unit before its
+         * catch-up is done, because the offer is what lets it install that unit's chunks; readiness is still
+         * required before the stop and the commit.
+         */
+        default boolean admitted(UUID sessionId) {
+            return false;
+        }
+
         /** Whether an unmodded player occupies this member, which pins the unit for routine handover. */
         boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member);
 
@@ -86,6 +95,9 @@ public final class ClaimRounds {
     /**
      * What the round that ran last found before it reserved anything, so a server that reserves nothing can say
      * where it lost the round instead of only that it did. Every counter describes the same single round.
+     *
+     * <p>{@code readyCandidates} counts the sessions the round could offer to, which since offers may go to an
+     * admitted session before its catch-up finishes is "ready or admitted", not "ready" alone.
      */
     public record Measure(int components, int units, int noGraph, int unresolved, int emptyComponent, int noRevision,
                           int readyCandidates, int largest, boolean refused, int offers, int unresolvedOwned) {
@@ -395,7 +407,10 @@ public final class ClaimRounds {
         var candidates = round.candidates;
         var caughtUp = new HashSet<UUID>(candidates.size() * 2);
         for (var candidate : candidates) {
-            if (round.facts.caughtUp(candidate.sessionId(), unit)) {
+            // An admitted session is rankable even before its catch-up finishes: the offer is what lets it install
+            // the unit's chunks, so waiting for the catch-up first would wait for the offer's own result.
+            if (round.facts.caughtUp(candidate.sessionId(), unit)
+                    || round.facts.admitted(candidate.sessionId())) {
                 caughtUp.add(candidate.sessionId());
             }
         }
