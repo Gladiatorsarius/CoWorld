@@ -323,8 +323,8 @@ public final class BorderBandIndex {
         var bands = new Bands(first, second);
         var dependencies = new ArrayList<Dependency>();
         boolean connected = false;
-        try {
-            for (var rule : registry.rules()) {
+        for (var rule : registry.rules()) {
+            try {
                 for (var dependency : rule.dependencies(bands)) {
                     var previous = bands.sideAt(dependency.path().getFirst().position());
                     for (int i = 1; i < dependency.path().size(); i++) {
@@ -334,11 +334,42 @@ public final class BorderBandIndex {
                     }
                     dependencies.add(dependency);
                 }
+            } catch (UnsupportedDependency e) {
+                reportRefusal(rule, first, second);
+                return refuse(Status.UNSUPPORTED);
             }
-        } catch (UnsupportedDependency e) {
-            return refuse(Status.UNSUPPORTED);
         }
         return new Detection(Status.RESOLVED, dependencies, connected);
+    }
+
+    /**
+     * The rules a boundary has refused so far, so the first boundary of each kind is named once. A boundary that
+     * refuses writes only its status otherwise, which says that nothing resolves but not which rule decided it, and
+     * a server whose sets never resolve needs the second answer before it can be fixed at all.
+     */
+    private static final java.util.Set<Class<?>> reportedRules = new java.util.HashSet<>();
+
+    /** One line per refusing rule for the life of the process, with what the two sides of that boundary held. */
+    private static void reportRefusal(DependencyRuleRegistry.Rule rule, Summary first, Summary second) {
+        if (!reportedRules.add(rule.getClass())) {
+            return;
+        }
+        gladiatorsarius.coworld.server.log.CoWorldLog.info(
+            "[redstone] band unsupported rule={} boundary={} facts={}/{} states={}/{} sample={}/{}",
+            rule.getClass().getSimpleName(), first.boundary(), first.facts().answers().size(),
+            second.facts().answers().size(), first.states().size(), second.states().size(),
+            sample(first.states()), sample(second.states()));
+    }
+
+    /** Up to four distinct non-air tokens of one side, so a log line names what the seam actually holds. */
+    private static java.util.List<String> sample(Map<Position, String> states) {
+        var tokens = new java.util.LinkedHashSet<String>();
+        for (var token : states.values()) {
+            if (!"minecraft:air".equals(token) && tokens.add(token) && tokens.size() == 4) {
+                break;
+            }
+        }
+        return List.copyOf(tokens);
     }
 
     static Status worst(Status first, Status second) {
