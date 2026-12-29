@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerPositionRelayTest {
 	private static final UUID PLAYER = new UUID(0, 301);
+	private static final UUID OTHER_SESSION = UUID.randomUUID();
 	private static final UUID SESSION = new UUID(0, 302);
 	private static final UUID OTHER = new UUID(0, 303);
 
@@ -49,6 +50,20 @@ class PlayerPositionRelayTest {
 		assertEquals(PlayerPositionRelay.Result.APPLIED, relay.accept(position(SESSION, 6L), applied::add));
 
 		assertEquals(2, applied.size(), "a stale position reached the client");
+	}
+
+	@Test
+	void aSecondFreezeStartsTheHistoryAgain() {
+		// The blocker: a player frozen for one child, brought home, and frozen for another child whose game time is
+		// lower. Nothing forgets the first visit, so the second one's positions are compared against the first's.
+		freeze.freeze(PLAYER, SESSION, 1L);
+		assertEquals(PlayerPositionRelay.Result.APPLIED, relay.accept(position(SESSION, 900L), applied::add));
+
+		freeze.unfreeze(PLAYER, PlayerFreeze.Reason.CHILD_GONE);
+		freeze.freeze(PLAYER, OTHER_SESSION, 2L);
+
+		assertEquals(PlayerPositionRelay.Result.APPLIED, relay.accept(position(OTHER_SESSION, 2L), applied::add),
+			"the second visit's positions were dropped as stale against the first visit's ticks");
 	}
 
 	@Test

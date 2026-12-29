@@ -36,7 +36,11 @@ public final class PlayerPositionRelay {
 		DROPPED_STALE
 	}
 
-	private final Map<UUID, Long> newestTick = new HashMap<>();
+	/** The newest tick applied for one player, and the freeze it belongs to. */
+	private record Stamp(UUID session, long tick) {
+	}
+
+	private final Map<UUID, Stamp> newest = new HashMap<>();
 	private final PlayerFreeze freeze;
 
 	public PlayerPositionRelay(PlayerFreeze freeze) {
@@ -54,30 +58,35 @@ public final class PlayerPositionRelay {
 		UUID playerId = position.playerId();
 		Optional<UUID> frozenFor = freeze.sessionOf(playerId);
 		if (frozenFor.isEmpty()) {
-			newestTick.remove(playerId);
+			newest.remove(playerId);
 			return Result.DROPPED_NOT_FROZEN;
 		}
 		if (!frozenFor.get().equals(position.sessionId())) return Result.DROPPED_WRONG_SESSION;
-		Long last = newestTick.get(playerId);
-		if (last != null && last >= position.tick()) return Result.DROPPED_STALE;
-		newestTick.put(playerId, position.tick());
+		// The newest tick is remembered with the freeze it came from, not with the player alone: a player who comes
+		// home and later freezes on another child starts a new history, and the other child's game time is not this
+		// one's - comparing across the two would drop every position of the second visit as stale.
+		Stamp last = newest.get(playerId);
+		if (last != null && last.session().equals(frozenFor.get()) && last.tick() >= position.tick()) {
+			return Result.DROPPED_STALE;
+		}
+		newest.put(playerId, new Stamp(frozenFor.get(), position.tick()));
 		apply.position(position);
 		return Result.APPLIED;
 	}
 
 	/** A player is no longer frozen: their next position starts a new history. */
 	public void forget(UUID playerId) {
-		newestTick.remove(Objects.requireNonNull(playerId, "playerId"));
+		newest.remove(Objects.requireNonNull(playerId, "playerId"));
 	}
 
 	/** Every record is dropped, for a shutdown. */
 	public void clear() {
-		newestTick.clear();
+		newest.clear();
 	}
 
 	/** How many players this relay is holding a newest tick for. */
 	public int remembered() {
-		return newestTick.size();
+		return newest.size();
 	}
 
 	/** Where an applied position goes. */
