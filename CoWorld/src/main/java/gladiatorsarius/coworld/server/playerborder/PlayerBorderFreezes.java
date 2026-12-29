@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.playerborder;
 
+import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 
 import java.util.Objects;
@@ -37,11 +38,11 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 	 */
 	public interface Transfers {
 		/** The state to hand this child for this player, or empty when the player is not here to read. */
-		Optional<gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer> stateFor(UUID playerId,
+		Optional<PlayerStatePackets.Transfer> stateFor(UUID playerId,
 			UUID sessionId, long destinationGeneration);
 
 		/** Send that state to the child through the player's own connection. */
-		void send(UUID playerId, gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer transfer);
+		void send(UUID playerId, PlayerStatePackets.Transfer transfer);
 	}
 
 	/** What a crossing did to the freeze. */
@@ -99,7 +100,7 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 			// live - and the arrivals drain keeps only the newest, so the first would be destroyed while still frozen.
 			// Asking first also means a refused crossing costs no state read at all.
 			if (freeze.ownsFrozenPlayer(session)) return Outcome.UNCHANGED;
-			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer state = null;
+			PlayerStatePackets.Transfer state = null;
 			if (transfers != null) {
 				state = transfers.stateFor(moved.playerId(), session, decided.destinationGeneration()).orElse(null);
 				if (state == null) return Outcome.UNCHANGED;
@@ -112,13 +113,14 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 			} catch (RuntimeException unsendable) {
 				// The child never got the state, so it is not simulating this player and this server must keep doing
 				// it: the freeze is lifted before the failure goes on, because a frozen player with no owner is the
-				// one state nothing recovers from.
-				freeze.unfreeze(moved.playerId(), PlayerFreeze.Reason.RETURNED);
+				// one state nothing recovers from. The reason says what happened - the child is gone, not the player
+				// home - so a log of why freezes ended is not a lie.
+				freeze.unfreeze(moved.playerId(), PlayerFreeze.Reason.CHILD_GONE);
 				throw unsendable;
 			}
 			return Outcome.FROZE;
 		}
-		boolean lifted = freeze.unfreeze(moved.playerId(), PlayerFreeze.Reason.RETURNED);
+		boolean lifted = freeze.unfreeze(moved.playerId(), PlayerFreeze.Reason.CHILD_GONE);
 		return lifted ? Outcome.LIFTED : Outcome.UNCHANGED;
 	}
 
