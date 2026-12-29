@@ -147,10 +147,12 @@ public final class HandoverPauseGameTest {
 			"an action already in flight when the attempt began is not given up for waiting");
 
 		helper.assertTrue(coordinator.abort(attempt.id(), 11L), "the attempt is aborted");
+		helper.assertTrue(path.replay(from.sessionId()).isEmpty(),
+			"the action in flight gets a whole window when the routing resumes, so nothing goes out on that tick");
 		path.tick(gladiatorsarius.coworld.server.deltasync.ServerInputPath.GIVE_UP_TICKS + 1
 			+ gladiatorsarius.coworld.server.deltasync.ServerInputPath.RESEND_TIMEOUT_TICKS);
 		helper.assertTrue(path.replay(from.sessionId()).size() == 1,
-			"the action in flight is sent again once routing resumes and its own window allows a resend");
+			"the action in flight is sent again once that window allows a resend");
 		helper.assertTrue(path.takeGivenUp(from.sessionId()).isEmpty(),
 			"so a long attempt does not cost the client its prediction");
 		helper.succeed();
