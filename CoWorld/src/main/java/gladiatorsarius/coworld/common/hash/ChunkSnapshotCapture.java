@@ -25,9 +25,10 @@ public final class ChunkSnapshotCapture {
 	 * Call on the server thread at the actual tail of {@code ServerLevel.tick} for this level. The
 	 * thread, handling flag, level time and loaded chunk checks are guards, not proof of that call site.
 	 * The caller first establishes eligibility: the exact entity set assigned to this chunk (including
-	 * cross-chunk groups and separate player authority), no unsupported mod attachments, empty neighbor
-	 * updates, and the other supported simulation boundaries. Capture cross-checks both registered native
-	 * scheduled-tick containers and their due indexes before writing. The caller supplies the authoritative partition
+	 * cross-chunk groups and separate player authority), no unsupported mod attachments, and the other
+	 * supported simulation boundaries. Capture itself cross-checks both registered native scheduled-tick
+	 * containers and their due indexes, and declines when the neighbor-update queue is not empty at this
+	 * boundary, before writing anything. The caller supplies the authoritative partition
 	 * store for this same dimension and boundary and excludes relevant target dispatcher and border work. The light
 	 * read declines if native reconciliation/publication is in progress for any column; it does not drain the
 	 * dispatcher or prove relevant work cannot arrive. Queued rows for other columns are allowed when the read can
@@ -70,6 +71,7 @@ public final class ChunkSnapshotCapture {
 		}
 		if (SnapshotAdapter.load().isEmpty()) throw new IllegalStateException("snapshot adapter unavailable");
 		NativeScheduledTickBoundary.requireScheduledTickBoundary(level, chunk);
+		NeighborUpdateBoundary.requireEmpty(level);
 		var partition = partitions.require(position).capture();
 		for (Entity entity : entities) {
 			if (entity.level() != level) throw new IllegalStateException("entity from another level");

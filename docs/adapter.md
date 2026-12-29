@@ -65,7 +65,7 @@ Consequences:
 
 `ChunkSnapshotCapture.captureAtTickTail` writes the 13 format-1 root fields for one loaded `LevelChunk` through the production section writers. It takes the completed level game time, the exact entity membership assigned by the caller, and the dimension's already-owned RNG partition store. It does not derive any partition from vanilla's level-global RNG. Only the adapter's mandated empty V1 `redstone` and `mod_data` compounds are supplied by the assembler; an empty native collection comes from its writer. A section decline aborts the whole capture without returning bytes. The completed tick remains external metadata, and the same time is passed to both scheduled-tick writers.
 
-The method has no production caller. The server-thread, level game time, handling flag and loaded chunk checks guard obvious misuse but do not establish the actual tick-tail call site or authority. The future caller must run synchronously at that boundary, provide the exact entity membership (including cross-chunk groups and player authority) and a live partition store for the same level and boundary, and establish eligibility, including the neighbor-update, tick-container and mod-state rules below. The adapter emits the wire root only; this path does not prove live RNG routing, complete eligibility, multi-chunk atomicity, decoding, restoration or catch-up. There is no tick-path work or new log output before wiring.
+The method has no production caller. The server-thread, level game time, handling flag and loaded chunk checks guard obvious misuse but do not establish the actual tick-tail call site or authority. The future caller must run synchronously at that boundary, provide the exact entity membership (including cross-chunk groups and player authority) and a live partition store for the same level and boundary, and establish eligibility, including the tick-container and mod-state rules below. The neighbor-update rule is the one capture checks for itself. The adapter emits the wire root only; this path does not prove live RNG routing, complete eligibility, multi-chunk atomicity, decoding, restoration or catch-up. There is no tick-path work or new log output before wiring.
 
 ### Blocks restore staging
 
@@ -125,7 +125,7 @@ Live block entities save through the native full-metadata `ValueOutput` overload
 | 5 | `LevelTicks` container maps and transient dispatch collections | Cross-check/consistency at capture; not authoritative content. |
 | 6 | `PistonMovingBlockEntity` transient fields | `progress`, `lastTicked`, `deathTicks` are not fully saved. |
 | 7 | `Entity` `random` and transient counters | Per-entity RNG and tick continuity. |
-| 8 | `CollectingNeighborUpdater` internals | Not used. The updater drains inside the tick, so the empty-at-boundary property cannot fail on 26.3; see [neighbor updates](#neighbor-updates). |
+| 8 | `CollectingNeighborUpdater` internals | Read-only on the capture path: the queue must be empty at the completed boundary, and a capture declines when it is not. The updater drains inside the tick, so the property cannot fail on 26.3; see [neighbor updates](#neighbor-updates). |
 | 9 | `Mob.target`, `GoalSelector`, `WrappedGoal`, `Goal` transient state | Target references and running or locked goals. |
 | 10 | `PathNavigation`, `Brain`, `Sensor`, `Sensing` transient state | Path, activity and sensing continuity. |
 
@@ -134,7 +134,7 @@ Rules for every site:
 - The accessor declares the expected owner class, member name, member type and, for a method, the descriptor. The mod verifies the declaration at startup against the pinned artifact. A mismatch is a fail-closed error, not a warning.
 - Accessors are narrow. No broad "reflect over all fields" helper, and no accessor that mutates state outside capture/restore.
 - A mixin is used only where an accessor cannot reach the member. Every mixin is listed with its site number and reason in the implementation, and the list is kept beside the code.
-- Site 8 is not used: the updater drains inside the tick, so the empty-at-boundary property cannot fail on 26.3, and the game-test canary is its only reader.
+- Site 8 is read-only: capture reads the queue once per capture and declines a non-empty one. The updater drains inside the tick, so the property cannot fail on 26.3, and the game test is the canary for a version bump that changes that.
 - Category 5 is diagnostic. If `LevelTicks` and `LevelChunkTicks` disagree at capture, fail closed rather than choosing one. `NativeScheduledTickBoundary` checks both registered container identities and the next-due index against each native queue head, and requires the transient dispatch collections to be empty before `ChunkSnapshotCapture` writes a root. A pending native NBT list is not part of the due index; the queue capture still reads it explicitly. This is read-only and does not establish the tick tail or global tick eligibility.
 
 ## Native source capture entry point
@@ -303,9 +303,11 @@ Biomes reach the destination only through that staging: an install writes the sn
 
 ## Neighbor updates
 
-**Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. On 26.3 that cannot fail: `addAndRun` pushes a cascade and drains it inside the same tick, and `count` returns to zero as the outermost cascade unwinds, so the collections hold state only while a cascade runs and never across a tick boundary. The game test asserts the property anyway, as a canary: a vanilla version that left the queue populated across a tick would fail it, and that is the signal to define an encoding. Capture reads none of it.
+**Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. On 26.3 that cannot fail: `addAndRun` pushes a cascade and drains it inside the same tick, and `count` returns to zero as the outermost cascade unwinds, so the collections hold state only while a cascade runs and never across a tick boundary. The game test asserts the property anyway, as a canary: a vanilla version that left the queue populated across a tick would fail it, and that is the signal to define an encoding.
 
-Accessor category 8 has no production accessor. The canary reads the updater from the game-test source set, so nothing on a capture path claims site 8.
+Capture reads the queue and refuses a root when it is not empty. `ChunkSnapshotCapture.captureAtTickTail` calls `NeighborUpdateBoundary.requireEmpty` before it writes any section, so a version that left updates queued across a boundary declines the unit instead of publishing state that dropped them. Nothing is captured from the queue, V1 defines no encoding for it, and that refusal is terminal for the unit. The read is three field reads once per capture, not per tick. It is not a pause and does not prove the tail is quiet.
+
+Accessor category 8 therefore has a production accessor, declared and verified at startup like every other site. The game test asserts the property at the real tail and that a live capture passes the same read.
 
 ## Entities and AI
 
@@ -476,7 +478,7 @@ Any of these declines offloading for the affected world or chunk and makes the a
 | Non-empty `blockEventsToReschedule` at capture | Decline. |
 | More than 256 boundary `block_events` rows in one unit | Decline: the queue is level-global and dispatched on the next tick, so an uncapped list would let a relayed snapshot queue unbounded work for the whole level. |
 | A refusal after the block-event section (light, entities, verification) | Decline. The caller keeps the chunk paused, but that does not contain the block events: the queue is level-global and dispatches on the next tick whatever the caller does with the chunk, so those events run against a chunk that is neither its old state nor the snapshot's. Pausing the chunk limits the damage to that chunk; it does not prevent the dispatch. |
-| Non-empty `CollectingNeighborUpdater` at capture | Not checked at capture; the game-test canary is the only reader. |
+| Non-empty `CollectingNeighborUpdater` at capture | Decline. |
 | Non-`FULL` `chunk_status` at capture | Decline. |
 | Non-empty `UpgradeData` or non-null `BlendingData` | Decline. |
 | Non-empty `redstone` compound in V1 | Decline. |
@@ -548,7 +550,7 @@ Every message is listed in [loggingmessages](loggingmessages.md).
 
 ## Unresolved and open questions
 
-1. **Neighbor-update encoding (closed for V1).** Site 8 is off and no encoding is defined. On 26.3 the updater drains inside the tick, so the empty-at-boundary property cannot fail and capture needs nothing from it; the game test is a canary for a version bump that changes that.
+1. **Neighbor-update encoding (closed for V1).** No encoding is defined, and capture carries nothing from the queue. On 26.3 the updater drains inside the tick, so the empty-at-boundary property cannot fail; capture reads the queue only to decline a non-empty one, and the game test is the canary for a version bump that changes that. A version that left updates queued across a boundary needs an encoding and a schema bump before its units can be captured.
 2. **Cross-chunk block-event ordering.** The field preserves within-unit order only. Confirm that [sync](sync.md) ordering is sufficient, or pin order-sensitive units.
 3. **Entity overlay completeness.** The overlay table is a starting point; the per-class save/load round-trip test is the authority. A class that fails the round trip is pinned until its overlay is declared.
 4. **`rejoin.md` wording change.** Replacing the "not yet specified" paragraph with a pointer to this document is a doc edit that should land with approval, not before.
