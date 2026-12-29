@@ -181,7 +181,7 @@ if (gametestSourceSet == null) {
 	throw new GradleException('the gametest source set is missing, so fabricApi.configureTests did not create it')
 }
 
-tasks.named(gametestSourceSet.processResourcesTaskName, ProcessResources).configureEach {
+tasks.named(gametestSourceSet.processResourcesTaskName, ProcessResources) {
 	inputs.property('gameTestEntrypoints', gameTestEntrypoints)
 	filesMatching('fabric.mod.json') {
 		filter { line ->
