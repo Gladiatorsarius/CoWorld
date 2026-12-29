@@ -1,9 +1,9 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.protocol.InputPackets;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.subserver.LevelBlockEdit;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -38,21 +38,21 @@ public final class LevelBlockEditGameTest {
 		var position = helper.absolutePos(new BlockPos(2, 1, 2));
 		var chunk = chunkOf(position);
 		var result = new AtomicReference<Throwable>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		var probe = TickProbe.open(server -> {
 			try {
 				editFor(helper).setBlock(chunk, new InputPackets.BlockUpdate(position.getX(), position.getY(),
 					position.getZ(), "minecraft:stone"));
 			} catch (Throwable refused) {
 				result.set(refused);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(result.get() == null, "the edit was refused: " + result.get());
 			helper.assertTrue(helper.getLevel().getBlockState(position).is(Blocks.STONE),
 				"the block did not change");
-			helper.succeed();
 		});
 	}
 
@@ -61,19 +61,19 @@ public final class LevelBlockEditGameTest {
 		var position = helper.absolutePos(new BlockPos(3, 1, 3));
 		var chunk = chunkOf(position);
 		var refused = new AtomicReference<Throwable>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (refused.get() != null) return;
+		var probe = TickProbe.open(server -> {
 			try {
 				editFor(helper).setBlock(chunk, new InputPackets.BlockUpdate(position.getX(), position.getY(),
 					position.getZ(), "minecraft:not_a_block"));
 			} catch (RuntimeException expected) {
 				refused.set(expected);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(refused.get() != null, "an unparseable state was accepted");
-			helper.succeed();
 		});
 	}
 
@@ -83,21 +83,21 @@ public final class LevelBlockEditGameTest {
 		var elsewhere = new ChunkHashComparer.ChunkKey(helperDimension(),
 			new ChunkPos((position.getX() >> 4) + 1, position.getZ() >> 4));
 		var refused = new AtomicReference<Throwable>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (refused.get() != null) return;
+		var probe = TickProbe.open(server -> {
 			try {
 				editFor(helper).setBlock(elsewhere, new InputPackets.BlockUpdate(position.getX(), position.getY(),
 					position.getZ(), "minecraft:stone"));
 			} catch (RuntimeException expected) {
 				refused.set(expected);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(refused.get() != null, "an out-of-chunk position was accepted");
 			helper.assertFalse(helper.getLevel().getBlockState(position).is(Blocks.STONE),
 				"the refused edit still changed the chunk");
-			helper.succeed();
 		});
 	}
 }

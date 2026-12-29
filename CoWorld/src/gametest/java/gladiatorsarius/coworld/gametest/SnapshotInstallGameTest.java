@@ -7,10 +7,10 @@ import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
 import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -43,21 +43,22 @@ public final class SnapshotInstallGameTest {
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
 		var captured = new AtomicReference<Snapshot>();
 		var problem = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null || problem.get() != null) return;
+		var probe = TickProbe.open(server -> {
 			var level = helper.getLevel();
 			if (!resident(level, chunk)) {
 				problem.set("the chunk is not resident at the tail: " + chunk);
-				return;
+				return true;
 			}
 			var bytes = capture(level, chunk);
 			var snapshot = snapshot(level, chunk, bytes);
 			captured.set(snapshot);
 			result.set(SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)), snapshot,
 				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), new SubServerChunkRandoms()));
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
@@ -67,7 +68,6 @@ public final class SnapshotInstallGameTest {
 				"the install continues from the completed tick the snapshot identifies");
 			helper.assertTrue(install.anchor().version() == captured.get().version(),
 				"the install continues from the version the snapshot identifies");
-			helper.succeed();
 		});
 	}
 
@@ -78,12 +78,12 @@ public final class SnapshotInstallGameTest {
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
 		var problem = new AtomicReference<String>();
 		var placed = new AtomicReference<BlockPos>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null || problem.get() != null) return;
+		var restored = new AtomicReference<Boolean>();
+		var probe = TickProbe.open(server -> {
 			var level = helper.getLevel();
 			if (!resident(level, chunk)) {
 				problem.set("the chunk is not resident at the tail: " + chunk);
-				return;
+				return true;
 			}
 			// The restore only moves a slot interior to the chunk, so the test picks one by construction rather than
 			// inheriting whatever offset the structure block landed on.
@@ -92,7 +92,7 @@ public final class SnapshotInstallGameTest {
 			int localZ = slot.getZ() - chunk.getMinBlockZ();
 			if (localX < 1 || localX > 14 || localZ < 1 || localZ > 14) {
 				problem.set("the slot is not interior to its chunk: " + slot + " in " + chunk);
-				return;
+				return true;
 			}
 			// The one-slot restore handles exactly stone and andesite, so the pair the test moves between is that one.
 			level.setBlockAndUpdate(slot, Blocks.STONE.defaultBlockState());
@@ -101,16 +101,19 @@ public final class SnapshotInstallGameTest {
 			placed.set(slot);
 			result.set(SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)), snapshot(level, chunk, bytes),
 				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), new SubServerChunkRandoms()));
+			// Read at the install's own tail: a later tick says what the level did next, not what the install wrote.
+			restored.set(level.getBlockState(slot).is(Blocks.STONE));
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the install refused: " + install.outcome());
-			helper.assertTrue(helper.getLevel().getBlockState(placed.get()).is(Blocks.STONE),
-				"the one differing slot went back to the snapshot's state");
-			helper.succeed();
+			helper.assertTrue(Boolean.TRUE.equals(restored.get()),
+				"the one differing slot did not go back to the snapshot's state at the install tail");
 		});
 	}
 

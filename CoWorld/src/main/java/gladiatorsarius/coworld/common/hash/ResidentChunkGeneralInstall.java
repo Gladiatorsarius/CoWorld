@@ -234,7 +234,7 @@ public final class ResidentChunkGeneralInstall {
 				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
 					position.x() + "," + position.z(),
 					differingFields(settled, withEntities(withSubTickCount(wanted,
-						ExtraCapture.currentSubTickCount(level), limits), settled, limits), limits, false),
+						ExtraCapture.currentSubTickCount(level), limits), settled, limits), DEFERRED_LIGHT, limits),
 					ExtraCapture.currentSubTickCount(level), subTickCountOf(settled, limits));
 				return Outcome.REFUSED_VERIFICATION;
 			}
@@ -409,10 +409,31 @@ public final class ResidentChunkGeneralInstall {
 	 */
 	public static List<String> differingFieldsAsInstalled(ServerLevel level, byte[] after, byte[] wanted,
 			CanonicalReader.Limits limits) {
-		Objects.requireNonNull(level, "level");
-		var expected = withEntities(withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), after,
-			limits);
+		var expected = expectedAsInstalled(level, after, wanted, limits);
 		return differingFields(after, expected, limits);
+	}
+
+	/**
+	 * The fields that differ at the install tail, where the chunk is exactly the snapshot's except for the light the
+	 * engine has not published yet. Light is the one section the install cannot have proved there: it queues those rows
+	 * and the engine publishes them on its own worker, which is what the later verification waits for. Every other
+	 * section is the install's own and is compared here, at the tail that wrote it, where nothing has had a chance to
+	 * tick between the write and the read.
+	 */
+	public static List<String> differingFieldsAsInstalledAtInstallTail(ServerLevel level, byte[] after, byte[] wanted,
+			CanonicalReader.Limits limits) {
+		var expected = expectedAsInstalled(level, after, wanted, limits);
+		return differingFields(after, expected, DEFERRED_LIGHT, limits);
+	}
+
+	/** The fields the install tail cannot have proved yet: the light rows and the flag restored with them. */
+	private static final Set<String> DEFERRED_LIGHT = Set.of("light", "light_correct");
+
+	/** The snapshot's bytes as the install leaves them: the level's sub-tick counter, and the capture's entity rows. */
+	private static byte[] expectedAsInstalled(ServerLevel level, byte[] after, byte[] wanted,
+			CanonicalReader.Limits limits) {
+		Objects.requireNonNull(level, "level");
+		return withEntities(withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), after, limits);
 	}
 
 	/** The snapshot's bytes with the level's sub-tick counter set to what the destination now holds. */
@@ -488,26 +509,48 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	public static List<String> differingFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
-		return differingFields(after, wanted, limits, true);
+		return differingFields(after, wanted, Set.of(), limits);
 	}
 
-	/** The same answer, with the light section left out for a capture that was taken without it. */
-	private static List<String> differingFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits,
-			boolean light) {
+	/**
+	 * The same answer, with the fields this tail cannot have proved yet left out of both sides: the install queues the
+	 * light rows and the engine publishes them later, so a light-only difference at the install tail is not a
+	 * difference, and naming one would report a field the install never looked at.
+	 */
+	public static List<String> differingFields(byte[] after, byte[] wanted, Set<String> ignoredExtra,
+			CanonicalReader.Limits limits) {
 		try {
 			var recaptured = CanonicalReader.decodeRoot(after, limits);
 			var expected = CanonicalReader.decodeRoot(wanted, limits);
 			var differing = new java.util.ArrayList<String>();
-			for (String key : ROOT_FIELDS) {
+			// The names come from the two roots themselves, so a field added to the canonical form is compared and
+			// named without anyone maintaining a list here, and a refusal can no longer come back naming nothing.
+			var recapturedKeys = new java.util.TreeSet<>(recaptured.keySet());
+			var expectedKeys = new java.util.TreeSet<>(expected.keySet());
+			if (!recapturedKeys.equals(expectedKeys)) {
+				differing.add("root fields " + recapturedKeys + " vs " + expectedKeys);
+			}
+			var everyRootKey = new java.util.TreeSet<>(recapturedKeys);
+			everyRootKey.addAll(expectedKeys);
+			for (String key : everyRootKey) {
+				if (key.equals("extra")) continue;
 				if (!Objects.equals(recaptured.get(key), expected.get(key))) differing.add(key);
 			}
 			var recapturedExtra = recaptured.getCompound("extra").orElse(null);
 			var expectedExtra = expected.getCompound("extra").orElse(null);
-			if (recapturedExtra != null && expectedExtra != null) {
-				for (String key : EXTRA_FIELDS) {
-					// Without the light section the flag is not part of what was compared either: naming it would
-					// report a field the install tail never looked at.
-					if (!light && (key.equals("light") || key.equals("light_correct"))) continue;
+			if (recapturedExtra == null || expectedExtra == null) {
+				if ((recapturedExtra == null) != (expectedExtra == null)) differing.add("extra on one side only");
+			} else {
+				var recapturedExtraKeys = new java.util.TreeSet<>(recapturedExtra.keySet());
+				var expectedExtraKeys = new java.util.TreeSet<>(expectedExtra.keySet());
+				recapturedExtraKeys.removeAll(ignoredExtra);
+				expectedExtraKeys.removeAll(ignoredExtra);
+				if (!recapturedExtraKeys.equals(expectedExtraKeys)) {
+					differing.add("extra fields " + recapturedExtraKeys + " vs " + expectedExtraKeys);
+				}
+				var everyExtraKey = new java.util.TreeSet<>(recapturedExtraKeys);
+				everyExtraKey.addAll(expectedExtraKeys);
+				for (String key : everyExtraKey) {
 					if (!Objects.equals(recapturedExtra.get(key), expectedExtra.get(key))) {
 						differing.add("extra." + key);
 					}
@@ -518,12 +561,6 @@ public final class ResidentChunkGeneralInstall {
 			return List.of("undecodable");
 		}
 	}
-
-	/** The root fields a verification compares, and the ones inside {@code extra} that say which state moved. */
-	private static final List<String> ROOT_FIELDS = List.of("blocks", "block_entities", "block_ticks", "fluid_ticks",
-		"entities", "sections", "redstone", "mod_data", "random", "hash_format", "dimension", "chunk_x", "chunk_z");
-	private static final List<String> EXTRA_FIELDS = List.of("light", "heightmaps", "biomes", "block_events",
-		"inhabited_time", "sub_tick_count", "light_correct");
 
 	/**
 	 * The engine has published light for the snapshot's sections and it is not the snapshot's. A recompute the worker
