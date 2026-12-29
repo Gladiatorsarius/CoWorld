@@ -80,11 +80,4 @@ public final class HandBackRequests {
 			continuing.clear();
 		}
 	}
-
-	/** The sessions waiting, without draining them, for a caller that reports state. */
-	public Set<UUID> waitingSessions() {
-		synchronized (pending) {
-			return Set.copyOf(pending);
-		}
-	}
 }

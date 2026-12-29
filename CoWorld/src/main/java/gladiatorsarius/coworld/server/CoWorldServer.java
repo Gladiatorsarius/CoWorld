@@ -771,8 +771,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var started = gladiatorsarius.coworld.server.handover.RequestedHandBacks.start(spine.ledger(), coordinator,
 			CoWorldServer::unitOf, requests, tick, HAND_BACK_ATTEMPTS_PER_TICK);
 		for (var sessionId : started.sessions()) {
-			CoWorldLog.debug("[handover] hand-back started session={} attempts={} tick={}", sessionId,
-				started.attempts(), tick);
+			CoWorldLog.debug("[handover] hand-back started session={} attempts={} remaining={} tick={}", sessionId,
+				started.attempts(), started.remaining(), tick);
 		}
 	}
 
