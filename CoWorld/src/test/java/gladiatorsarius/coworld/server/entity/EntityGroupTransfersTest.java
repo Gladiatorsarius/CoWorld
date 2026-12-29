@@ -39,7 +39,7 @@ class EntityGroupTransfersTest {
 	void beginningATransferHoldsEveryMemberAndRecordsWhereItGoes() {
 		var transfers = new EntityGroupTransfers(new EntityGroupInstalls());
 
-		var replaced = transfers.begin(OVERWORLD, 100L, candidate(DESTINATION));
+		var replaced = transfers.begin(OVERWORLD, 100L, 1L, candidate(DESTINATION));
 
 		assertTrue(replaced.isEmpty(), "a group that was not already travelling replaces nothing");
 		assertFalse(transfers.mayTick(LEAD));
@@ -58,10 +58,10 @@ class EntityGroupTransfersTest {
 	@Test
 	void aNewerAttemptReplacesTheOlderOne() {
 		var transfers = new EntityGroupTransfers(new EntityGroupInstalls());
-		transfers.begin(OVERWORLD, 100L, candidate(DESTINATION));
+		transfers.begin(OVERWORLD, 100L, 1L, candidate(DESTINATION));
 		var other = new Ownership(new SubServer(new UUID(0L, 0xBB)), 9);
 
-		var replaced = transfers.begin(OVERWORLD, 140L, candidate(other));
+		var replaced = transfers.begin(OVERWORLD, 140L, 2L, candidate(other));
 
 		assertEquals(7L, replaced.orElseThrow().generation(), "the transfer that was in flight is reported back");
 		assertEquals(9L, transfers.pending(GROUP).orElseThrow().generation());
@@ -73,7 +73,7 @@ class EntityGroupTransfersTest {
 	@Test
 	void releasingTheAttemptThatHoldsTheGroupFreesItsMembers() {
 		var transfers = new EntityGroupTransfers(new EntityGroupInstalls());
-		transfers.begin(OVERWORLD, 100L, candidate(DESTINATION));
+		transfers.begin(OVERWORLD, 100L, 1L, candidate(DESTINATION));
 
 		assertTrue(transfers.release(GROUP, 7L, 100L));
 
@@ -87,7 +87,7 @@ class EntityGroupTransfersTest {
 	@Test
 	void aReleaseNamingAnotherAttemptIsRefused() {
 		var transfers = new EntityGroupTransfers(new EntityGroupInstalls());
-		transfers.begin(OVERWORLD, 100L, candidate(DESTINATION));
+		transfers.begin(OVERWORLD, 100L, 1L, candidate(DESTINATION));
 
 		assertFalse(transfers.release(GROUP, 6L, 100L), "another generation");
 		assertFalse(transfers.release(GROUP, 7L, 99L), "another tick");
@@ -99,7 +99,7 @@ class EntityGroupTransfersTest {
 	void aReleaseIsOnlyTrueWhenTheHoldWasStillThere() {
 		var installs = new EntityGroupInstalls();
 		var transfers = new EntityGroupTransfers(installs);
-		transfers.begin(OVERWORLD, 100L, candidate(DESTINATION));
+		transfers.begin(OVERWORLD, 100L, 1L, candidate(DESTINATION));
 		assertTrue(installs.release(GROUP, 7L, 100L), "the hold ended somewhere else first");
 
 		assertFalse(transfers.release(GROUP, 7L, 100L),
@@ -114,7 +114,7 @@ class EntityGroupTransfersTest {
 	@Test
 	void theSameLeadInAnotherDimensionIsAnotherTransfer() {
 		var transfers = new EntityGroupTransfers(new EntityGroupInstalls());
-		transfers.begin(OVERWORLD, 100L, candidate(DESTINATION));
+		transfers.begin(OVERWORLD, 100L, 1L, candidate(DESTINATION));
 
 		assertTrue(transfers.pending(new GroupKey(NETHER, LEAD)).isEmpty());
 		assertFalse(transfers.release(new GroupKey(NETHER, LEAD), 7L, 100L));
@@ -124,8 +124,21 @@ class EntityGroupTransfersTest {
 	@Test
 	void anEntityInNoGroupMayTick() {
 		var transfers = new EntityGroupTransfers(new EntityGroupInstalls());
-		transfers.begin(OVERWORLD, 100L, candidate(DESTINATION));
+		transfers.begin(OVERWORLD, 100L, 1L, candidate(DESTINATION));
 
 		assertTrue(transfers.mayTick(new UUID(0L, 0x99)));
+	}
+
+	@Test
+	void onlyTheAnswerThatNamesTheAttemptItsBoundaryAndItsDestinationEndsTheTransfer() {
+		var transfers = new EntityGroupTransfers(new EntityGroupInstalls());
+		transfers.begin(OVERWORLD, 100L, 1L, candidate(DESTINATION));
+		var other = new Ownership(new SubServer(new UUID(0L, 0xBB)), 9);
+		var transfer = transfers.pending(GROUP).orElseThrow();
+
+		assertTrue(transfer.answers(1L, 7L, 100L, DESTINATION.owner()));
+		assertFalse(transfer.answers(2L, 7L, 100L, DESTINATION.owner()), "another attempt id");
+		assertFalse(transfer.answers(1L, 7L, 140L, DESTINATION.owner()), "another boundary");
+		assertFalse(transfer.answers(1L, 7L, 100L, other.owner()), "another destination");
 	}
 }

@@ -28,7 +28,7 @@ import java.util.UUID;
  */
 public final class EntityGroupTransfers {
 	/** One group on its way to a new owner, at the attempt that decided it. */
-	public record Transfer(GroupKey group, long generation, long tick, Set<UUID> members,
+	public record Transfer(GroupKey group, long attemptId, long generation, long tick, Set<UUID> members,
 			Map<UUID, Owner> previousOwners, Owner destination) {
 		public Transfer {
 			members = Set.copyOf(members);
@@ -39,6 +39,15 @@ public final class EntityGroupTransfers {
 		/** Whether a message names this attempt rather than an older one for the same group. */
 		public boolean matches(long generation, long tick) {
 			return this.generation == generation && this.tick == tick;
+		}
+
+		/**
+		 * Whether one destination's answer names this transfer: the attempt it answers, the boundary that attempt was
+		 * sent at, and the destination it was sent to. An accepted session that guesses a generation and a tick still
+		 * cannot end a hold that was not addressed to it.
+		 */
+		public boolean answers(long attemptId, long generation, long tick, Owner destination) {
+			return this.attemptId == attemptId && matches(generation, tick) && this.destination.equals(destination);
 		}
 	}
 
@@ -52,9 +61,10 @@ public final class EntityGroupTransfers {
 	/**
 	 * Take one group transfer the tracker planned, hold its members, and record where it is going.
 	 *
+	 * @param attemptId the id of the payload that carries this attempt, which the destination echoes back
 	 * @return the transfer this one replaced, when the group was already on its way somewhere
 	 */
-	public Optional<Transfer> begin(Identifier dimension, long tick,
+	public Optional<Transfer> begin(Identifier dimension, long tick, long attemptId,
 			EntityOwnershipTracker.TransferCandidate candidate) {
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(candidate, "candidate");
@@ -62,7 +72,7 @@ public final class EntityGroupTransfers {
 		var key = new GroupKey(dimension, group.lead());
 		var destination = candidate.destination();
 		installs.expect(key, destination.generation(), tick, group.members());
-		var transfer = new Transfer(key, destination.generation(), tick, group.members(),
+		var transfer = new Transfer(key, attemptId, destination.generation(), tick, group.members(),
 			candidate.previousOwners(), destination.owner());
 		return Optional.ofNullable(transfers.put(key, transfer));
 	}

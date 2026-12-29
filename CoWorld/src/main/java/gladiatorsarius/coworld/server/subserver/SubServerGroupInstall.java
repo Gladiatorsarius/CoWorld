@@ -19,6 +19,11 @@ import java.util.Objects;
  * <p>The intake owns only the queue: whether a group may be installed here, and what installing it means, is the
  * caller's seam. A full intake refuses the extra group rather than growing without a bound, because a group that
  * cannot be queued is one the real server will retry.
+ *
+ * <p>Two threads meet here: the link's reader thread offers groups, and the server thread drains them at a paused
+ * tail. The queue is guarded by this intake's own monitor, and the drain takes the whole queue and empties it under
+ * that monitor before installing anything, so a group that arrives mid-drain waits for the next tail instead of
+ * racing the install - the same shape {@link SubServerSnapshotInstall.Intake} gives a chunk snapshot.
  */
 public final class SubServerGroupInstall {
 	/** How one group's install ended. */
@@ -47,7 +52,7 @@ public final class SubServerGroupInstall {
 	}
 
 	/** Take one relayed group, or refuse it when the intake is full. */
-	public boolean accept(EntityGroupState group) {
+	public synchronized boolean accept(EntityGroupState group) {
 		Objects.requireNonNull(group, "group");
 		if (waiting.size() >= capacity) return false;
 		waiting.addLast(group);
@@ -55,16 +60,20 @@ public final class SubServerGroupInstall {
 	}
 
 	/** How many groups are waiting for a tail. */
-	public int waiting() {
+	public synchronized int waiting() {
 		return waiting.size();
 	}
 
 	/** Install every group that arrived since the last tail, in arrival order. */
 	public List<Outcome> drainAtTickTail(Install install) {
 		Objects.requireNonNull(install, "install");
-		var outcomes = new ArrayList<Outcome>(waiting.size());
-		EntityGroupState group;
-		while ((group = waiting.pollFirst()) != null) {
+		var taken = new ArrayList<EntityGroupState>();
+		synchronized (this) {
+			taken.addAll(waiting);
+			waiting.clear();
+		}
+		var outcomes = new ArrayList<Outcome>(taken.size());
+		for (EntityGroupState group : taken) {
 			Outcome outcome;
 			try {
 				outcome = install.install(group);
@@ -76,10 +85,5 @@ public final class SubServerGroupInstall {
 			outcomes.add(outcome);
 		}
 		return List.copyOf(outcomes);
-	}
-
-	/** Forget every queued group, for a link that ended rather than a tail that installed. */
-	public void clear() {
-		waiting.clear();
 	}
 }

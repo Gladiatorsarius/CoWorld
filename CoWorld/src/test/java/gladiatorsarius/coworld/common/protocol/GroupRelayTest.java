@@ -2,6 +2,8 @@ package gladiatorsarius.coworld.common.protocol;
 
 import gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupState;
 import gladiatorsarius.coworld.common.protocol.GroupPackets.Member;
+import io.netty.buffer.Unpooled;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
@@ -20,8 +22,12 @@ class GroupRelayTest {
 	private static final UUID RIDER = new UUID(0L, 0x22);
 
 	private static EntityGroupState group(byte[] leadState) {
+		return group(leadState, new byte[] {2, 3});
+	}
+
+	private static EntityGroupState group(byte[] leadState, byte[] riderState) {
 		return new EntityGroupState(3, OVERWORLD, LEAD, new ChunkPos(4, 4), 7, 41,
-			List.of(new Member(LEAD, leadState), new Member(RIDER, new byte[] {2, 3})));
+			List.of(new Member(LEAD, leadState), new Member(RIDER, riderState)));
 	}
 
 	@Test
@@ -56,38 +62,55 @@ class GroupRelayTest {
 
 	@Test
 	void aGroupThatExactlyFillsOneLinkFrameIsStillSentAndOneByteMoreIsNot() {
-		// The frame bound is inclusive: a body of MAX_FRAME_BYTES - 1 is the largest group one frame carries.
-		int size = SubServerLink.MAX_FRAME_BYTES - 1 - encodedLength(new byte[] {1});
-		for (int attempt = 0; attempt < 8; attempt++) {
-			int encoded = encodedLength(new byte[size]);
-			if (encoded == SubServerLink.MAX_FRAME_BYTES - 1) break;
-			size += (SubServerLink.MAX_FRAME_BYTES - 1) - encoded;
-		}
-		assertEquals(SubServerLink.MAX_FRAME_BYTES - 1, encodedLength(new byte[size]));
-		byte[] frame = GroupRelay.frame(group(new byte[size]));
+		// One member at the largest state pins the header and that member's framing, so the second member's size is the
+		// only unknown left: the size that fills the frame exactly follows from it, with no search.
+		int second = secondMemberFilling(SubServerLink.MAX_FRAME_BYTES - 1);
+		assertEquals(SubServerLink.MAX_FRAME_BYTES - 1, encodedLength(largestMember(), new byte[second]));
+
+		byte[] frame = GroupRelay.frame(group(largestMember(), new byte[second]));
+
 		assertEquals(SubServerLink.MAX_FRAME_BYTES, frame.length);
-		int tooBig = size + 1;
-		assertThrows(IllegalArgumentException.class, () -> GroupRelay.frame(group(new byte[tooBig])));
+		assertEquals(LEAD, GroupRelay.payload(frame).lead());
+		assertThrows(IllegalArgumentException.class, () -> GroupRelay.frame(group(largestMember(), new byte[second + 1])));
 	}
 
 	@Test
 	void aBodyOfExactlyOneLinkFrameIsRefused() {
 		// The bound is exclusive on the body: a body of exactly MAX_FRAME_BYTES leaves no room for the tag.
-		int size = SubServerLink.MAX_FRAME_BYTES - encodedLength(new byte[] {1});
-		for (int attempt = 0; attempt < 8; attempt++) {
-			int encoded = encodedLength(new byte[size]);
-			if (encoded == SubServerLink.MAX_FRAME_BYTES) break;
-			size += SubServerLink.MAX_FRAME_BYTES - encoded;
-		}
-		assertEquals(SubServerLink.MAX_FRAME_BYTES, encodedLength(new byte[size]));
-		int body = size;
-		assertThrows(IllegalArgumentException.class, () -> GroupRelay.frame(group(new byte[body])));
+		int second = secondMemberFilling(SubServerLink.MAX_FRAME_BYTES);
+		assertEquals(SubServerLink.MAX_FRAME_BYTES, encodedLength(largestMember(), new byte[second]));
+
+		assertThrows(IllegalArgumentException.class, () -> GroupRelay.frame(group(largestMember(), new byte[second])));
+	}
+
+	@Test
+	void aFrameBiggerThanOneLinkFrameIsNotDecoded() {
+		byte[] tooLong = new byte[SubServerLink.MAX_FRAME_BYTES + 1];
+		tooLong[0] = GroupRelay.GROUP;
+
+		assertThrows(IllegalArgumentException.class, () -> GroupRelay.payload(tooLong));
+	}
+
+	private static byte[] largestMember() {
+		return new byte[GroupPackets.MAX_MEMBER_BYTES];
+	}
+
+	/** The second member's size that makes the group encode to exactly this many bytes, given the largest first. */
+	private static int secondMemberFilling(int bodyBytes) {
+		int probe = encodedLength(largestMember(), new byte[] {1});
+		// Swapping the one-byte second member for this one changes the body by (size + its two-byte length prefix) - 18,
+		// so a body this much larger is the same body with a second member of this size in it.
+		return bodyBytes - probe;
 	}
 
 	private static int encodedLength(byte[] data) {
-		var buffer = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+		return encodedLength(data, new byte[] {2, 3});
+	}
+
+	private static int encodedLength(byte[] leadState, byte[] riderState) {
+		var buffer = new FriendlyByteBuf(Unpooled.buffer());
 		try {
-			EntityGroupState.CODEC.encode(buffer, group(data));
+			EntityGroupState.CODEC.encode(buffer, group(leadState, riderState));
 			return buffer.readableBytes();
 		} finally {
 			buffer.release();
@@ -96,8 +119,7 @@ class GroupRelayTest {
 
 	@Test
 	void aGroupLargerThanOneLinkFrameIsRefusedRatherThanTruncated() {
-		byte[] tooBig = new byte[SubServerLink.MAX_FRAME_BYTES];
-		assertThrows(IllegalArgumentException.class, () -> GroupRelay.frame(group(tooBig)));
+		assertThrows(IllegalArgumentException.class, () -> GroupRelay.frame(group(largestMember(), largestMember())));
 	}
 
 	@Test
@@ -125,6 +147,7 @@ class GroupRelayTest {
 		assertThrows(IllegalArgumentException.class,
 			() -> GroupRelay.installedPayload(new byte[] {GroupRelay.GROUP, 1}));
 	}
+
 	@Test
 	void anInstallAnswerOfExactlyTwoBytesIsAFrameAndNoAnswerIsNotFramed() {
 		// The shortest install answer frame is the tag plus one body byte: length 2 is a frame, length 1 is not.
@@ -133,11 +156,18 @@ class GroupRelayTest {
 		assertFalse(GroupRelay.isInstalledFrame(new byte[] {GroupRelay.GROUP_INSTALLED}));
 		assertThrows(IllegalArgumentException.class, () -> GroupRelay.installedFrame(null));
 	}
+
 	@Test
 	void aFrameBodyOfExactlyOneLinkFrameIsRefusedAndOneByteLessIsNot() {
-		byte[] atBoundary = new byte[SubServerLink.MAX_FRAME_BYTES];
-		assertThrows(IllegalArgumentException.class, () -> GroupRelay.framed(GroupRelay.GROUP, atBoundary));
-		byte[] justUnder = new byte[SubServerLink.MAX_FRAME_BYTES - 1];
-		assertEquals(SubServerLink.MAX_FRAME_BYTES, GroupRelay.framed(GroupRelay.GROUP, justUnder).length);
+		assertEquals(SubServerLink.MAX_FRAME_BYTES,
+			GroupRelay.framed(GroupRelay.GROUP, body(SubServerLink.MAX_FRAME_BYTES - 1)).length);
+		assertThrows(IllegalArgumentException.class,
+			() -> GroupRelay.framed(GroupRelay.GROUP, body(SubServerLink.MAX_FRAME_BYTES)));
+	}
+
+	private static FriendlyByteBuf body(int bytes) {
+		var buffer = new FriendlyByteBuf(Unpooled.buffer());
+		buffer.writeBytes(new byte[bytes]);
+		return buffer;
 	}
 }

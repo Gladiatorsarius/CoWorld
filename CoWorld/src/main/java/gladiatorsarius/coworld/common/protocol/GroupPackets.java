@@ -26,9 +26,19 @@ public final class GroupPackets {
 	public static final int MAX_DIMENSION_CHARS = 256;
 	/** One group is one connected riding/leash component, so a bound this size is a refusal, not a limit to tune. */
 	public static final int MAX_MEMBERS = 512;
+	/**
+	 * The largest group body one loopback link frame carries: the link's own frame bound less the one tag byte
+	 * {@link GroupRelay} puts in front of it. A group bigger than this cannot travel at all, so the producer refuses
+	 * it before it holds anything, rather than handing the destination a payload it can only fail to frame.
+	 */
+	public static final int GROUP_PAYLOAD_LIMIT = SubServerLink.MAX_FRAME_BYTES - 1;
+	/**
+	 * The most a group's own header and one member's framing add around the members' state bytes: the dimension's
+	 * length, the boundaries, the member count, and one member's identity and length prefix, with room to spare.
+	 */
+	public static final int GROUP_FRAMING_BYTES = 512;
 	/** One member's complete state; a member larger than this is refused rather than truncated. */
-	public static final int MAX_MEMBER_BYTES = 1024 * 1024;
-	public static final int GROUP_PAYLOAD_LIMIT = 8 * 1024 * 1024;
+	public static final int MAX_MEMBER_BYTES = GROUP_PAYLOAD_LIMIT - GROUP_FRAMING_BYTES;
 
 	/** The canonical order of a group's members and of a unit's groups: unsigned 128-bit, as the rest of the wire uses. */
 	public static final Comparator<UUID> ORDER = (left, right) -> {
@@ -127,6 +137,22 @@ public final class GroupPackets {
 			if (!carriesLead) throw new IllegalArgumentException("the lead is a member of its group");
 		}
 
+		/**
+		 * The bytes this group encodes to, which is what one link frame has to carry. It is computed rather than
+		 * measured so the producer can refuse a group that cannot travel without encoding it twice, and it is the
+		 * codec's own arithmetic: every field's wire width, added up.
+		 */
+		public int encodedSize() {
+			int dimensionBytes = dimension.toString().length();
+			int size = varLongBytes(attemptId) + varIntBytes(dimensionBytes) + dimensionBytes + 16
+				+ varIntBytes(leadChunk.x()) + varIntBytes(leadChunk.z()) + varLongBytes(generation)
+				+ varLongBytes(completedTick) + varIntBytes(members.size());
+			for (Member member : members) {
+				size += 16 + varIntBytes(member.data.length) + member.data.length;
+			}
+			return size;
+		}
+
 		/** The members in one canonical order, which is what the wire carries. */
 		public List<Member> ordered() {
 			var ordered = new ArrayList<>(members);
@@ -153,6 +179,16 @@ public final class GroupPackets {
 				buf.writeUUID(member.uuid());
 				buf.writeByteArray(member.data());
 			}
+		}
+
+		/** How many bytes the codec writes for one variable-length long: seven bits per byte, and at least one. */
+		static int varLongBytes(long value) {
+			return Math.max(1, (64 - Long.numberOfLeadingZeros(value) + 6) / 7);
+		}
+
+		/** How many bytes the codec writes for one variable-length int, on the same rule. */
+		static int varIntBytes(int value) {
+			return Math.max(1, (32 - Integer.numberOfLeadingZeros(value) + 6) / 7);
 		}
 
 		private static EntityGroupState decode(FriendlyByteBuf buf) {

@@ -1,5 +1,12 @@
 package gladiatorsarius.coworld.server.subserver;
 
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
@@ -153,4 +160,57 @@ class SubServerAgentTest {
 		}
 	}
 
+	private static final Identifier OVERWORLD = Identifier.parse("minecraft:overworld");
+	private static final UUID LEAD = new UUID(0L, 0x11);
+
+	private static GroupPackets.EntityGroupState group(long generation, long attempt, long completedTick) {
+		return new GroupPackets.EntityGroupState(attempt, OVERWORLD, LEAD, new ChunkPos(0, 0), generation,
+			completedTick, List.of(new GroupPackets.Member(LEAD, new byte[] {1})));
+	}
+
+	@Test
+	void aGroupForAChunkThisChildDoesNotOwnIsRefused() {
+		assertEquals(Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED),
+			SubServerAgent.refusal(OptionalLong.empty(), 7, false));
+	}
+
+	@Test
+	void aGroupForAnotherGenerationOfAnOwnedChunkIsRefused() {
+		assertEquals(Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED),
+			SubServerAgent.refusal(OptionalLong.of(6), 7, false));
+	}
+
+	@Test
+	void aGroupForTheOwnedGenerationAtAPausedTailIsAccepted() {
+		assertEquals(Optional.empty(), SubServerAgent.refusal(OptionalLong.of(7), 7, false));
+	}
+
+	@Test
+	void aGroupAtATailThatIsHandlingATickIsRefusedEvenWhenOwned() {
+		assertEquals(Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_PAUSED),
+			SubServerAgent.refusal(OptionalLong.of(7), 7, true));
+	}
+
+	@Test
+	void anOwnershipRefusalWinsOverAHandlingTick() {
+		assertEquals(Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED),
+			SubServerAgent.refusal(OptionalLong.of(6), 7, true));
+	}
+
+	@Test
+	void theInstallAnswerNamesTheAttemptTheBoundaryAndTheVerdict() {
+		var answer = SubServerAgent.answerTo(group(7, 3, 41), true);
+
+		assertEquals(3L, answer.attemptId());
+		assertEquals(OVERWORLD, answer.dimension());
+		assertEquals(LEAD, answer.lead());
+		assertEquals(7L, answer.generation());
+		assertEquals(41L, answer.completedTick());
+		assertTrue(answer.installed());
+	}
+
+	@Test
+	void aFailedInstallAnswersThatItDidNotInstall() {
+		assertFalse(SubServerAgent.answerTo(group(7, 3, 41), false).installed());
+	}
 }

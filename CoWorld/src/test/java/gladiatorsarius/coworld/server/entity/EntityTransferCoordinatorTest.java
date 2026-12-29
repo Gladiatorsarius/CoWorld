@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EntityTransferCoordinatorTest {
 	private static final Identifier OVERWORLD = Identifier.parse("minecraft:overworld");
+	private static final Identifier NETHER = Identifier.parse("minecraft:the_nether");
 	private static final UUID LEAD = new UUID(0L, 0x11);
 	private static final UUID RIDER = new UUID(0L, 0x22);
 	private static final UUID TRAILING = new UUID(0L, 0x33);
@@ -125,7 +126,6 @@ class EntityTransferCoordinatorTest {
 
 		assertEquals(0, begun);
 		assertTrue(delivery.sent.isEmpty());
-		assertEquals(0, coordinator.count());
 		assertTrue(coordinator.mayTick(LEAD));
 	}
 
@@ -147,10 +147,8 @@ class EntityTransferCoordinatorTest {
 		assertEquals(7, payload.generation());
 		assertEquals(41, payload.completedTick());
 		assertEquals(2, payload.members().size());
-		assertEquals(1, coordinator.count());
 		assertFalse(coordinator.mayTick(LEAD));
 		assertFalse(coordinator.mayTick(RIDER));
-		assertTrue(coordinator.pending(OVERWORLD, LEAD).isPresent());
 	}
 
 	@Test
@@ -166,6 +164,22 @@ class EntityTransferCoordinatorTest {
 		assertEquals(0, begun);
 		assertTrue(delivery.sent.isEmpty());
 		assertTrue(coordinator.mayTick(TRAILING));
+	}
+
+	@Test
+	void aMemberJoiningFromAnotherOwnerMakesItsGroupCross() {
+		// The lead's own owner is already the destination, so only the joining member's own authority shows that the
+		// group has an entity from somewhere else in it.
+		var delivery = new Delivery();
+		var committed = new Committed().owns(new ChunkPos(0, 0), OFFLOADED).owns(new ChunkPos(9, 9), ELSEWHERE);
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		var apart = new Roster().at(LEAD, 1, 1).at(RIDER, 145, 145);
+		coordinator.tick(OVERWORLD, 40, apart, committed, states(true));
+
+		int begun = coordinator.tick(OVERWORLD, 41, horseAndRider(), committed, states(true));
+
+		assertEquals(1, begun);
+		assertEquals(2, delivery.sent.getFirst().members().size());
 	}
 
 	@Test
@@ -199,7 +213,7 @@ class EntityTransferCoordinatorTest {
 
 		assertEquals(0, coordinator.tick(OVERWORLD, 42, horseAndRider(), committed, states(true)));
 		assertEquals(1, delivery.sent.size());
-		assertEquals(1, coordinator.count());
+		assertFalse(coordinator.mayTick(LEAD));
 	}
 
 	@Test
@@ -212,7 +226,6 @@ class EntityTransferCoordinatorTest {
 
 		long expired = 41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS;
 		assertEquals(0, coordinator.tick(OVERWORLD, expired, horseAndRider(), committed, states(true)));
-		assertEquals(0, coordinator.count());
 		assertTrue(coordinator.mayTick(LEAD));
 		assertEquals(0, coordinator.tick(OVERWORLD, expired + 1, horseAndRider(), committed, states(true)));
 		assertEquals(1, delivery.sent.size());
@@ -237,16 +250,67 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
-	void anInstalledGroupMovesAuthorityAndReleasesItsMembers() {
+	void aGroupTooLargeForOneLinkFrameIsNotSentAndHoldsNothing() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, member -> Optional.of(new byte[600 * 1024]));
+
+		int begun = coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED),
+			member -> Optional.of(new byte[600 * 1024]));
+
+		assertEquals(0, begun);
+		assertTrue(delivery.sent.isEmpty());
+		assertTrue(coordinator.mayTick(LEAD));
+	}
+
+	@Test
+	void aGroupWhoseMemberAnotherGroupAlreadyHoldsIsNotSentAndDoesNotEscapeTheBoundary() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var installs = new EntityGroupInstalls();
+		installs.expect(new EntityGroupInstalls.GroupKey(NETHER, LEAD), 0, 0, Set.of(LEAD));
+		var coordinator = new EntityTransferCoordinator(installs, delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+
+		int begun = coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED),
+			states(true));
+
+		assertEquals(0, begun);
+		assertTrue(delivery.sent.isEmpty());
+		assertTrue(coordinator.mayTick(RIDER));
+	}
+
+	@Test
+	void aGroupWhoseMembershipChangedMidFlightIsReleasedAndSentAgainAfterItsBackoff() {
 		var delivery = new Delivery();
 		var committed = new Committed();
 		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
 		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
 		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
 
-		assertTrue(coordinator.installed(OVERWORLD, LEAD, 7, 41, new SubServer(SESSION)));
+		var joined = new Roster().at(LEAD, 1, 1).at(RIDER, 2, 2).at(TRAILING, 3, 3).riding(LEAD, RIDER, TRAILING);
+		assertEquals(0, coordinator.tick(OVERWORLD, 42, joined, committed, states(true)));
+		// The member the payload did not carry is not left held by a transfer that cannot install it.
+		assertTrue(coordinator.mayTick(RIDER));
+		assertEquals(1, delivery.sent.size());
+
+		assertEquals(1, coordinator.tick(OVERWORLD, 42 + EntityTransferCoordinator.RETRY_TICKS, joined, committed,
+			states(true)));
+		assertEquals(3, delivery.sent.getLast().members().size());
+	}
+
+	@Test
+	void anInstalledGroupMovesAuthorityAndReleasesItsMembers() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+		long attempt = delivery.sent.getFirst().attemptId();
+
+		assertTrue(coordinator.installed(attempt, OVERWORLD, LEAD, 7, 41, new SubServer(SESSION)));
 		assertTrue(coordinator.mayTick(LEAD));
-		assertEquals(0, coordinator.count());
 
 		// The destination is now the group's authority, so the same committed ownership is not a crossing.
 		assertEquals(0, coordinator.tick(OVERWORLD, 42, horseAndRider(), committed, states(true)));
@@ -260,10 +324,67 @@ class EntityTransferCoordinatorTest {
 		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
 		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
 		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+		long attempt = delivery.sent.getFirst().attemptId();
 
-		assertFalse(coordinator.installed(OVERWORLD, LEAD, 7, 40, new SubServer(SESSION)));
+		assertFalse(coordinator.installed(attempt, OVERWORLD, LEAD, 7, 40, new SubServer(SESSION)));
 		assertFalse(coordinator.mayTick(LEAD));
-		assertEquals(1, coordinator.count());
+	}
+
+	@Test
+	void anInstallNamingAnotherAttemptIdChangesNothing() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+		long attempt = delivery.sent.getFirst().attemptId();
+
+		assertFalse(coordinator.installed(attempt + 1, OVERWORLD, LEAD, 7, 41, new SubServer(SESSION)));
+		assertFalse(coordinator.mayTick(LEAD));
+	}
+
+	@Test
+	void anInstallFromAnotherDestinationChangesNothing() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+		long attempt = delivery.sent.getFirst().attemptId();
+
+		// A session that guesses the boundary is not the destination the group was sent to.
+		assertFalse(coordinator.installed(attempt, OVERWORLD, LEAD, 7, 41, new SubServer(OTHER_SESSION)));
+		assertFalse(coordinator.mayTick(LEAD));
+	}
+
+	@Test
+	void aFailedInstallReleasesTheHoldAndWaitsOutItsBackoff() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+		long attempt = delivery.sent.getFirst().attemptId();
+
+		assertTrue(coordinator.failed(attempt, OVERWORLD, LEAD, 7, 41, 41, new SubServer(SESSION)));
+		assertTrue(coordinator.mayTick(LEAD));
+		assertEquals(0, coordinator.tick(OVERWORLD, 42, horseAndRider(), committed, states(true)));
+		assertEquals(1, delivery.sent.size());
+		assertEquals(1, coordinator.tick(OVERWORLD, 41 + EntityTransferCoordinator.RETRY_TICKS, horseAndRider(),
+			committed, states(true)));
+	}
+
+	@Test
+	void aFailedInstallFromAnotherDestinationChangesNothing() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+		long attempt = delivery.sent.getFirst().attemptId();
+
+		assertFalse(coordinator.failed(attempt, OVERWORLD, LEAD, 7, 41, 41, new SubServer(OTHER_SESSION)));
+		assertFalse(coordinator.mayTick(LEAD));
 	}
 
 	@Test
@@ -277,12 +398,10 @@ class EntityTransferCoordinatorTest {
 		// One tick before the window closes the hold is still the transfer's, so the boundary is not shifted early.
 		assertEquals(0, coordinator.tick(OVERWORLD,
 			41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS - 1, horseAndRider(), committed, states(true)));
-		assertEquals(1, coordinator.count());
 		assertFalse(coordinator.mayTick(LEAD));
 
 		assertEquals(0, coordinator.tick(OVERWORLD, 41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS,
 			horseAndRider(), committed, states(true)));
-		assertEquals(0, coordinator.count());
 		assertTrue(coordinator.mayTick(LEAD));
 	}
 
@@ -297,7 +416,6 @@ class EntityTransferCoordinatorTest {
 		int begun = coordinator.tick(OVERWORLD, 42, new Roster(), committed, states(true));
 
 		assertEquals(0, begun);
-		assertEquals(0, coordinator.count());
 		assertTrue(coordinator.mayTick(LEAD));
 	}
 

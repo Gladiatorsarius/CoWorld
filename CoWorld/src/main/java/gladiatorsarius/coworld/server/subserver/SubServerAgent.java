@@ -14,6 +14,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.UUID;
@@ -437,30 +439,46 @@ public final class SubServerAgent {
 	private SubServerGroupInstall.Outcome installGroup(GroupPackets.EntityGroupState group) {
 		var level = levelFor(group.dimension());
 		if (level == null) return SubServerGroupInstall.Outcome.REFUSED_NOT_PAUSED;
-		var owned = ownership.generationOf(group.dimension(), group.leadChunk());
-		if (owned.isEmpty() || owned.getAsLong() != group.generation()) {
-			return SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED;
+		var refusal = refusal(ownership.generationOf(group.dimension(), group.leadChunk()), group.generation(),
+			level.isHandlingTick());
+		if (refusal.isPresent()) return refusal.get();
+		var outcome = EntityGroupInstall.install(new ServerEntityGroupSlots(level, GROUP_LIMITS), group.members(),
+			residents(level, group.leadChunk()));
+		return outcome == EntityGroupInstall.Outcome.INSTALLED
+			? SubServerGroupInstall.Outcome.INSTALLED : SubServerGroupInstall.Outcome.FAILED;
+	}
+
+	/**
+	 * Whether this child must refuse a group before installing it. It installs only a group whose lead chunk it owns at
+	 * exactly the generation the payload names, and only at a paused tail. The decision is its own method so it is
+	 * provable without a level, which the install itself needs.
+	 */
+	static Optional<SubServerGroupInstall.Outcome> refusal(OptionalLong ownedGeneration, long generation,
+			boolean handlingTick) {
+		if (ownedGeneration.isEmpty() || ownedGeneration.getAsLong() != generation) {
+			return Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED);
 		}
-		if (level.isHandlingTick()) return SubServerGroupInstall.Outcome.REFUSED_NOT_PAUSED;
+		if (handlingTick) return Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_PAUSED);
+		return Optional.empty();
+	}
+
+	/** The entities a group replaces in its lead chunk: every non-player resident of that chunk. */
+	public static Set<UUID> residents(ServerLevel level, ChunkPos chunk) {
 		var residents = new HashSet<UUID>();
 		for (var entity : level.getEntities(EntityTypeTest.forClass(Entity.class),
-				entity -> entity.chunkPosition().equals(group.leadChunk()))) {
+				entity -> entity.chunkPosition().equals(chunk))) {
 			// A player is never a member and never something a group replaces.
 			if (entity instanceof net.minecraft.server.level.ServerPlayer) continue;
 			residents.add(entity.getUUID());
 		}
-		var outcome = EntityGroupInstall.install(new ServerEntityGroupSlots(level, GROUP_LIMITS), group.members(),
-			residents);
-		return outcome == EntityGroupInstall.Outcome.INSTALLED
-			? SubServerGroupInstall.Outcome.INSTALLED : SubServerGroupInstall.Outcome.FAILED;
+		return residents;
 	}
 
 	/** Tell the real server whether this child installed one group, so the hold the server keeps ends at the answer. */
 	private void answer(GroupPackets.EntityGroupState group, boolean installed) {
 		OutputStream out = linkOut;
 		if (out == null) return;
-		var answer = new GroupPackets.GroupInstalled(group.attemptId(), group.dimension(), group.lead(),
-			group.generation(), group.completedTick(), installed);
+		var answer = answerTo(group, installed);
 		try {
 			synchronized (out) {
 				SubServerLink.writeFrame(out, GroupRelay.installedFrame(answer));
@@ -469,6 +487,12 @@ public final class SubServerAgent {
 			CoWorldLog.debug("[subserver] install answer not sent lead={} reason={}", group.lead(),
 				failed.getMessage());
 		}
+	}
+
+	/** The answer one group's install sends back: it names the attempt, the boundary and the verdict. */
+	static GroupPackets.GroupInstalled answerTo(GroupPackets.EntityGroupState group, boolean installed) {
+		return new GroupPackets.GroupInstalled(group.attemptId(), group.dimension(), group.lead(),
+			group.generation(), group.completedTick(), installed);
 	}
 
 	/**

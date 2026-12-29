@@ -9,9 +9,9 @@ import java.util.Objects;
  * The loopback-link frame that carries one entity group from the client to its child.
  *
  * <p>Same shape as the other link frames: one tag byte and the payload's own encoding, with a tag outside the
- * handover, snapshot and input ranges so a reader routes it without decoding it as something else. The link's frame
- * bound is smaller than the payload's own, so a group that does not fit is refused here rather than truncated: a
- * group installed short would be neither the old authority nor the new one.
+ * handover, snapshot and input ranges so a reader routes it without decoding it as something else. A group's own
+ * payload bound is the link's frame bound less this tag, so a group that cannot fit is refused before it is sent
+ * rather than truncated here: a group installed short would be neither the old authority nor the new one.
  */
 public final class GroupRelay {
 	/** Frame tag for one entity group. Distinct from every handover, snapshot and input tag. */
@@ -30,10 +30,7 @@ public final class GroupRelay {
 		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.buffer());
 		try {
 			GroupPackets.GroupInstalled.CODEC.encode(body, answer);
-			int length = body.readableBytes();
-			byte[] payload = new byte[length];
-			body.getBytes(body.readerIndex(), payload, 0, length);
-			return framed(GROUP_INSTALLED, payload);
+			return framed(GROUP_INSTALLED, body);
 		} finally {
 			body.release();
 		}
@@ -41,16 +38,18 @@ public final class GroupRelay {
 
 	/**
 	 * One link frame: the tag, then the body. The body has to leave room for the tag, and a body at the link's
-	 * frame limit is refused rather than written, so a reader never sees a frame it cannot hold.
+	 * frame limit is refused rather than written, so a reader never sees a frame it cannot hold. The body is copied
+	 * out of its buffer once, which is the one copy a frame costs.
 	 */
-	static byte[] framed(byte tag, byte[] body) {
+	static byte[] framed(byte tag, FriendlyByteBuf body) {
 		Objects.requireNonNull(body, "body");
-		if (body.length >= SubServerLink.MAX_FRAME_BYTES) {
+		int length = body.readableBytes();
+		if (length >= SubServerLink.MAX_FRAME_BYTES) {
 			throw new IllegalArgumentException("frame body does not fit one link frame");
 		}
-		byte[] frame = new byte[body.length + 1];
+		byte[] frame = new byte[length + 1];
 		frame[0] = tag;
-		System.arraycopy(body, 0, frame, 1, body.length);
+		body.getBytes(body.readerIndex(), frame, 1, length);
 		return frame;
 	}
 
@@ -80,10 +79,7 @@ public final class GroupRelay {
 		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.buffer());
 		try {
 			EntityGroupState.CODEC.encode(body, group);
-			int length = body.readableBytes();
-			byte[] payload = new byte[length];
-			body.getBytes(body.readerIndex(), payload, 0, length);
-			return framed(GROUP, payload);
+			return framed(GROUP, body);
 		} finally {
 			body.release();
 		}
@@ -96,7 +92,7 @@ public final class GroupRelay {
 
 	/** The group one frame carries. Another kind of frame, a truncated one or one with trailing bytes is refused. */
 	public static EntityGroupState payload(byte[] frame) {
-		if (!isGroupFrame(frame)) {
+		if (!isGroupFrame(frame) || frame.length > SubServerLink.MAX_FRAME_BYTES) {
 			throw new IllegalArgumentException("not an entity group frame");
 		}
 		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.wrappedBuffer(frame, 1, frame.length - 1));

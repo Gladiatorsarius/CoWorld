@@ -5,7 +5,6 @@ import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -145,6 +144,17 @@ class GroupPacketsTest {
 		assertThrows(IllegalArgumentException.class, () -> new TransferUnit(OVERWORLD, Set.of(), Set.of()));
 	}
 
+
+	private static int encodedLength(GroupPackets.EntityGroupState group) {
+		var buffer = buffer();
+		try {
+			GroupPackets.EntityGroupState.CODEC.encode(buffer, group);
+			return buffer.readableBytes();
+		} finally {
+			buffer.release();
+		}
+	}
+
 	private static List<GroupPackets.Member> members(int count) {
 		List<GroupPackets.Member> members = new ArrayList<>(count);
 		members.add(new GroupPackets.Member(LEAD, new byte[]{1}));
@@ -152,6 +162,50 @@ class GroupPacketsTest {
 			members.add(new GroupPackets.Member(new UUID(0L, 0x100L + index), new byte[]{1}));
 		}
 		return members;
+	}
+
+
+	@Test
+	void theEncodedSizeIsTheBytesTheCodecWrites() {
+		assertEquals(encodedLength(group()), group().encodedSize());
+	}
+
+	@Test
+	void theEncodedSizeCountsAOneByteStateAndZeroBoundaries() {
+		var smallest = new GroupPackets.EntityGroupState(0L, Identifier.parse("a:b"), LEAD, new ChunkPos(0, 0), 0L, 0L,
+			List.of(new GroupPackets.Member(LEAD, new byte[]{1})));
+
+		assertEquals(encodedLength(smallest), smallest.encodedSize());
+	}
+
+	@Test
+	void theEncodedSizeCountsTheTwoByteBoundaryOfEveryBoundary() {
+		var at127 = new GroupPackets.EntityGroupState(127L, OVERWORLD, LEAD, CHUNK, 127L, 127L,
+			List.of(new GroupPackets.Member(LEAD, new byte[]{1})));
+		var at128 = new GroupPackets.EntityGroupState(128L, OVERWORLD, LEAD, CHUNK, 128L, 128L,
+			List.of(new GroupPackets.Member(LEAD, new byte[]{1})));
+
+		assertEquals(encodedLength(at127), at127.encodedSize());
+		assertEquals(encodedLength(at128), at128.encodedSize());
+	}
+
+	@Test
+	void theEncodedSizeCountsEveryFieldAtItsWidest() {
+		var widest = new GroupPackets.EntityGroupState(16384L, Identifier.parse("coworld:a_dimension_name_that_is_long"),
+			LEAD, new ChunkPos(-1, 1 << 20), 2097152L, 268435456L, List.of(
+				new GroupPackets.Member(LEAD, new byte[128]),
+				new GroupPackets.Member(PASSENGER, new byte[16384])));
+
+		assertEquals(encodedLength(widest), widest.encodedSize());
+	}
+
+	@Test
+	void theLargestMemberStillFitsOneGroupsFrame() {
+		var longestDimension = Identifier.parse("coworld:" + "a".repeat(248));
+		var largest = new GroupPackets.EntityGroupState(1L, longestDimension, LEAD, new ChunkPos(0, 0), 1L, 1L,
+			List.of(new GroupPackets.Member(LEAD, new byte[GroupPackets.MAX_MEMBER_BYTES])));
+
+		assertTrue(largest.encodedSize() <= GroupPackets.GROUP_PAYLOAD_LIMIT);
 	}
 
 	@Test
@@ -189,6 +243,6 @@ class GroupPacketsTest {
 		var report = new GroupPackets.GroupInstalled(0L, OVERWORLD, LEAD, 0L, 0L, false);
 
 		assertEquals(GroupPackets.GroupInstalled.TYPE, report.type());
-		assertEquals(GroupPackets.GroupInstalled.TYPE.id(), report.type().id());
+		assertEquals(GroupPackets.GroupInstalled.ID, report.type().id());
 	}
 }

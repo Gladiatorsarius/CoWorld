@@ -63,4 +63,18 @@ class SubServerGroupInstallTest {
 		assertEquals(List.of(SubServerGroupInstall.Outcome.FAILED, SubServerGroupInstall.Outcome.INSTALLED),
 			outcomes);
 	}
+
+	@Test
+	void aGroupThatArrivesWhileTheTailInstallsWaitsForTheNextTail() {
+		var intake = new SubServerGroupInstall(4);
+		intake.accept(group(1));
+
+		var outcomes = intake.drainAtTickTail(group -> {
+			intake.accept(group(2));
+			return SubServerGroupInstall.Outcome.INSTALLED;
+		});
+
+		assertEquals(1, outcomes.size());
+		assertEquals(1, intake.waiting());
+	}
 }

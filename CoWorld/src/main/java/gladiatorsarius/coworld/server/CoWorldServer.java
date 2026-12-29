@@ -428,10 +428,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// Only a session owns chunks, so a report from a player with no accepted session cannot end a hold.
 			if (!(owner instanceof OwnershipLedger.SubServer)) return;
 			boolean applied = payload.installed()
-				? coordinator.installed(payload.dimension(), payload.lead(), payload.generation(),
+				? coordinator.installed(payload.attemptId(), payload.dimension(), payload.lead(), payload.generation(),
 					payload.completedTick(), owner)
-				: coordinator.failed(payload.dimension(), payload.lead(), payload.generation(),
-					payload.completedTick(), serverTick);
+				: coordinator.failed(payload.attemptId(), payload.dimension(), payload.lead(), payload.generation(),
+					payload.completedTick(), serverTick, owner);
 			if (!applied) {
 				CoWorldLog.debug("[entity] install report refused lead={} attempt={} installed={}",
 					payload.lead(), payload.attemptId(), payload.installed());

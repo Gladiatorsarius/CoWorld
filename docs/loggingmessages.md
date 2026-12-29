@@ -196,6 +196,16 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[entity]` | `group released dimension={} lead={} reason=no install` | A group stayed held past the transfer timeout without the destination reporting the install, so the hold ended and the group stays with the owner it has; the next attempt waits the backoff. |
 | `CoWorldServer` | `[entity]` | `install report refused lead={} attempt={} installed={}` | A destination's answer named an attempt the server is not holding, or came from a player with no accepted session, so no hold ended and no authority moved. |
 | `CoWorldServer` | `[entity]` | `reconcile failed dimension={} reason={}` | One tick's entity reconcile threw for a level; the tick continues and the next one retries. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=too large` | The group's encoded payload is larger than one loopback link frame carries, so it could never be installed; nothing was held and the next attempt waits the backoff. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=member held` | Another group already holds one of this group's members, so nothing was sent and nothing was held; the next attempt waits the backoff. |
+| `CoWorldServer` | `[entity]` | `group released dimension={} lead={} reason=members changed` | The group's membership changed while its payload was in flight, so the payload can no longer describe the group; the hold ended and the group is planned again after the backoff. |
+| `CoWorldServer` | `[subserver]` | `entity group dropped reason={}` | A relayed entity group frame did not decode; it is dropped and the child keeps running. |
+| `CoWorldServer` | `[subserver]` | `entity group refused lead={} reason=intake full` | The group intake has no room for another group waiting for a tail, so this one is refused and the real server retries it. |
+| `CoWorldServer` | `[subserver]` | `entity group received dimension={} lead={} members={} generation={}` | One entity group arrived on the link and waits for this child's next paused tail: its dimension, lead, member count and the generation its lead chunk must be owned at. |
+| `CoWorldServer` | `[subserver]` | `entity group install failed lead={} reason={}` | The install threw at the tail; the group counts as failed, which releases the hold on the real server, and the group behind it still installs. |
+| `CoWorldServer` | `[subserver]` | `entity group not installed outcome={}` | A relayed group was not installed and the outcome names why: this child does not own the lead chunk at that generation, there was no paused tail, or the install itself failed. |
+| `CoWorldServer` | `[subserver]` | `install answer not sent lead={} reason={}` | The child's answer to a group install could not be written to the link; the real server times the hold out instead. |
+| `CoWorldClient` | `[entity]` | `child install answer dropped reason={}` | The child's answer to a group install did not decode, so it is not relayed to the real server. |
 
 ## Warnings and errors (always shown)
 

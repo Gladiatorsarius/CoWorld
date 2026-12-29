@@ -5,6 +5,7 @@ import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Riding;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.EntityStateBytes;
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.subserver.SubServerGroupInstall;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
 import gladiatorsarius.coworld.server.entity.EntityGroupStateProducer;
@@ -206,5 +207,41 @@ public final class EntityGroupStateGameTest {
 
 		helper.succeedWhen(() -> helper.assertTrue("installed".equals(result.get()),
 			"the relayed group did not install: " + result.get()));
+	}
+
+	@GameTest(maxTicks = 200)
+	public void theResidentsOfALeadChunkAreTheEntitiesAGroupWouldReplace(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(14, 1, 14));
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
+				if (stand == null) {
+					result.set("could not create the resident");
+					return;
+				}
+				stand.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(stand)) {
+					result.set("level refused the resident");
+					return;
+				}
+				var resident = stand.getUUID();
+				var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+				if (!SubServerAgent.residents(level, chunk).contains(resident)) {
+					result.set("the resident of the chunk is not in it");
+					return;
+				}
+				stand.discard();
+				result.set(SubServerAgent.residents(level, chunk).contains(resident)
+					? "a removed entity is still a resident" : "residents");
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("residents".equals(result.get()),
+			"the resident set is not the chunk's entities: " + result.get()));
 	}
 }
