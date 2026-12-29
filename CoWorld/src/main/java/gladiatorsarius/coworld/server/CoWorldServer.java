@@ -363,7 +363,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				: new gladiatorsarius.coworld.server.handover.HandBackInstalls(localDestination,
 					gladiatorsarius.coworld.server.handover.HandBackInstalls.Member.production(
 						dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)),
-						new ServerChunkEntities()));
+						new ServerChunkEntities()::entities));
 			var eligibility = claimEligibility;
 			handoverPeers = new HandoverPeers<ServerPlayer>(ownershipSessions,
 					id -> server.getPlayerList().getPlayer(id),
