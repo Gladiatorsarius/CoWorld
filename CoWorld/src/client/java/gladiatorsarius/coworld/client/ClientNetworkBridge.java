@@ -611,6 +611,12 @@ public final class ClientNetworkBridge {
 						Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(snapshot));
 						return;
 					}
+					if (!HandoverRelay.isHandoverFrame(frame)) {
+						// The link carries input and cycle frames too, and those have their own readers: a frame that is
+						// neither a state nor a handover step is not this relay's to decode.
+						CoWorldLog.debug("[handover] child frame dropped reason={}", "not a handover message");
+						return;
+					}
 					handovers.fromChild(frame);
 				});
 				host.onCycle(frame -> {

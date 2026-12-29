@@ -3,9 +3,11 @@ package gladiatorsarius.coworld.server.subserver;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
@@ -24,17 +26,22 @@ import net.minecraft.world.level.ChunkPos;
  * while this child keeps simulating, so it is captured at the tail it is taken at. The installation is the state at the
  * completed tick the stop named - the tick the member actually reached, which the reply also reports - and never the
  * stopped boundary one tick past it: that boundary exists for continuation, and a state captured there is a tick the
- * marker cannot describe. {@link #stopped(Map, long)} takes the stop's own ticks for exactly that reason and never
- * derives one.
+ * marker cannot describe. {@link #stopped(Map)} takes the stop's own ticks for exactly that reason and never derives
+ * one.
+ *
+ * <p>A capture that refuses is not a member this child gives up on. The light gate can be busy, a neighbour update can
+ * be queued and a chunk can be briefly unloaded, all of which pass; the unit stays queued with the members it has not
+ * sent yet and is asked again at the next tail, so a transient refusal costs a tail instead of the whole attempt. A
+ * member already sent is not sent again: the receiving side would count a second state of the same boundary as a
+ * duplicate and spend the attempt's byte allowance on it. The attempt's own offer timeout is what ends the wait.
  *
  * <p>A member's generation is the one the offer recorded for it, because that is what the receiving gate checks. A
- * state too large for one link frame is refused
- * with its reason rather than truncated: the part framing the other direction uses does not exist upwards yet, and a
- * truncated state would install as corruption.
+ * state too large for one link frame is refused with its reason rather than truncated: the part framing the other
+ * direction uses does not exist upwards yet, and a truncated state would install as corruption.
  *
  * <p>The reader thread puts offers and stops here and the tick thread captures and sends, so the queue is touched under
  * this object's lock and every capture happens on the caller's thread, at the tail it names. Server thread only for
- * {@link #prepare(long)} and {@link #stopped(Map, long)}.
+ * {@link #prepare(long)} and {@link #stopped(Map)}.
  */
 public final class SubServerHandBackStates {
 	/** One member's complete state at one completed tick, with the version that tick produced. */
@@ -47,7 +54,7 @@ public final class SubServerHandBackStates {
 	/** Where a member's state comes from: null when the chunk cannot be captured at that tick. */
 	@FunctionalInterface
 	public interface Capture {
-		State capture(Identifier dimension, ChunkPos chunk, long completedTick, long generation);
+		State capture(Identifier dimension, ChunkPos chunk, long completedTick);
 	}
 
 	/** One frame to the real server, answering whether it reached the link. */
@@ -59,14 +66,28 @@ public final class SubServerHandBackStates {
 	/** The most units this child holds a preparation for at once. An offer is cheap to send, so the queue is bounded. */
 	public static final int MAX_PREPARED = 64;
 
+	/** One unit whose preparation is not complete yet, with the members it has already sent. */
+	private static final class Prepared {
+		private final TransferUnit unit;
+		private final Map<ChunkPos, Long> generations;
+		private final Set<ChunkPos> sent = new LinkedHashSet<>();
+
+		private Prepared(TransferUnit unit, Map<ChunkPos, Long> generations) {
+			this.unit = unit;
+			this.generations = generations;
+		}
+
+		private boolean complete() {
+			return sent.containsAll(unit.chunks());
+		}
+	}
+
 	private final java.util.function.Supplier<UUID> session;
 	private final Capture capture;
 	private final Send send;
-	/** Units whose preparation state has not been captured yet, in the order the offers arrived. */
-	private final ArrayDeque<Long> prepared = new ArrayDeque<>();
-	/** The generation each member of each attempt was offered at, which is what the receiving gate checks. */
-	private final Map<Long, Map<ChunkPos, Long>> generations = new HashMap<>();
-	private final Map<Long, TransferUnit> units = new HashMap<>();
+	/** Units whose preparation is not complete yet, in the order the offers arrived. */
+	private final ArrayDeque<Long> order = new ArrayDeque<>();
+	private final Map<Long, Prepared> prepared = new HashMap<>();
 
 	public SubServerHandBackStates(java.util.function.Supplier<UUID> session, Capture capture, Send send) {
 		this.session = Objects.requireNonNull(session, "session");
@@ -83,34 +104,46 @@ public final class SubServerHandBackStates {
 	public synchronized boolean offered(HandoverPackets.Offer offer) {
 		if (offer == null || offer.unit() == null || offer.sourceGenerations() == null) return false;
 		if (!HandoverPackets.OwnerRef.REAL_SERVER.equals(offer.destination())) return false;
-		if (prepared.size() >= MAX_PREPARED && !prepared.contains(offer.attemptId())) return false;
-		generations.put(offer.attemptId(), Map.copyOf(offer.sourceGenerations()));
-		units.put(offer.attemptId(), offer.unit());
-		if (!prepared.contains(offer.attemptId())) prepared.addLast(offer.attemptId());
+		if (prepared.size() >= MAX_PREPARED && !prepared.containsKey(offer.attemptId())) return false;
+		if (prepared.containsKey(offer.attemptId())) return true;
+		prepared.put(offer.attemptId(), new Prepared(offer.unit(), Map.copyOf(offer.sourceGenerations())));
+		order.addLast(offer.attemptId());
 		return true;
 	}
 
 	/**
-	 * Capture and send every unit waiting for a preparation state, at this completed tick.
+	 * Capture and send the members of every unit still waiting for a preparation state, at this completed tick. A
+	 * member that cannot be captured stays queued for the next tail; a unit whose members all went out leaves the
+	 * queue.
 	 *
 	 * @return how many members were sent
 	 */
 	public int prepare(long completedTick) {
 		List<Long> taken;
 		synchronized (this) {
-			taken = new ArrayList<>(prepared);
-			prepared.clear();
+			if (order.isEmpty()) return 0;
+			taken = new ArrayList<>(order);
+			order.clear();
 		}
 		int sent = 0;
 		for (var attemptId : taken) {
-			TransferUnit unit;
-			Map<ChunkPos, Long> gens;
+			Prepared entry;
 			synchronized (this) {
-				unit = units.get(attemptId);
-				gens = generations.get(attemptId);
+				entry = prepared.get(attemptId);
 			}
-			if (unit == null || gens == null) continue;
-			sent += members(attemptId, unit, gens, chunk -> completedTick, "preparation");
+			if (entry == null) continue;
+			sent += members(attemptId, entry.unit, entry.generations, chunk -> completedTick, entry.sent,
+				"preparation");
+			synchronized (this) {
+				if (prepared.get(attemptId) != entry) continue;
+				if (entry.complete()) {
+					prepared.remove(attemptId);
+				} else {
+					// A capture that refused is asked again at the next tail: the reason it refused is one that passes,
+					// and the attempt's own offer timeout is what ends the wait.
+					order.addLast(attemptId);
+				}
+			}
 		}
 		return sent;
 	}
@@ -122,47 +155,46 @@ public final class SubServerHandBackStates {
 	 *
 	 * @return how many members were sent
 	 */
-	public int stopped(Map<Long, SubServerStops.Pending> frozen, long completedTick) {
+	public int stopped(Map<Long, SubServerStops.Pending> frozen) {
 		int sent = 0;
 		for (var entry : frozen.entrySet()) {
 			var pending = entry.getValue();
 			TransferUnit unit = pending.unit();
-			Map<ChunkPos, Long> gens;
+			Prepared held;
 			synchronized (this) {
-				gens = generations.get(entry.getKey());
+				held = prepared.get(entry.getKey());
 			}
-			if (unit == null || gens == null) continue;
+			if (unit == null || held == null) continue;
 			// The tick the stop named for the member itself, never the tail this runs at and never the boundary one
 			// past it.
 			var stoppedAt = pending.stoppedAt();
-			sent += members(entry.getKey(), unit, gens, chunk -> stoppedAt.getOrDefault(chunk, -1L), "stop");
+			sent += members(entry.getKey(), unit, held.generations,
+				chunk -> stoppedAt.getOrDefault(chunk, -1L), null, "stop");
 		}
 		return sent;
 	}
 
 	/** Forget an attempt's generations, when it committed or aborted. */
 	public synchronized void forget(long attemptId) {
+		order.remove(attemptId);
 		prepared.remove(attemptId);
-		generations.remove(attemptId);
-		units.remove(attemptId);
 	}
 
 	/** Forget everything, when the child stops. */
 	public synchronized void clear() {
+		order.clear();
 		prepared.clear();
-		generations.clear();
-		units.clear();
 	}
 
 	/**
-	 * Capture and send every member of one unit. The completed tick is the one the state must describe; a member the
-	 * stop named another tick for is captured at that member's own tick, because a unit's members can have stopped at
-	 * different ticks.
+	 * Capture and send every member of one unit. The tick each member is captured at comes from the caller, because a
+	 * unit's members can have stopped at different ticks. A member the caller already sent is skipped.
 	 */
 	private int members(long attemptId, TransferUnit unit, Map<ChunkPos, Long> gens,
-			java.util.function.ToLongFunction<ChunkPos> tickOf, String kind) {
+			java.util.function.ToLongFunction<ChunkPos> tickOf, Set<ChunkPos> alreadySent, String kind) {
 		int sent = 0;
 		for (var chunk : unit.chunks()) {
+			if (alreadySent != null && alreadySent.contains(chunk)) continue;
 			long completedTick = tickOf.applyAsLong(chunk);
 			if (completedTick < 0) {
 				CoWorldLog.debug("[subserver] hand-back state not sent attempt={} chunk={},{},{} reason={}", attemptId,
@@ -171,7 +203,7 @@ public final class SubServerHandBackStates {
 			}
 			// The offer's own contract makes the generations cover the unit, so every member has one here.
 			long generation = gens.get(chunk);
-			var state = capture.capture(unit.dimension(), chunk, completedTick, generation);
+			var state = capture.capture(unit.dimension(), chunk, completedTick);
 			if (state == null) {
 				CoWorldLog.debug("[subserver] hand-back state not sent attempt={} chunk={},{},{} reason={}", attemptId,
 					unit.dimension(), chunk.x(), chunk.z(), "the chunk cannot be captured at that tick");
@@ -197,6 +229,7 @@ public final class SubServerHandBackStates {
 					unit.dimension(), chunk.x(), chunk.z(), "the frame did not reach the link");
 				continue;
 			}
+			if (alreadySent != null) alreadySent.add(chunk);
 			sent++;
 			CoWorldLog.debug("[subserver] hand-back state sent attempt={} chunk={},{},{} kind={} tick={} version={}",
 				attemptId, unit.dimension(), chunk.x(), chunk.z(), kind, completedTick, state.version());

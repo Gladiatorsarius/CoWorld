@@ -38,12 +38,17 @@ class SubServerHandBackStatesTest {
 	private static final long VERSION = 21L;
 
 	private final List<Long> capturedTicks = new ArrayList<>();
-	private final List<Long> capturedGenerations = new ArrayList<>();
+	/** How many captures this test's child refuses before it answers, per chunk, so a refusal is provable. */
+	private final java.util.Map<ChunkPos, Integer> refusals = new java.util.HashMap<>();
 	private final List<byte[]> frames = new ArrayList<>();
 	private final SubServerHandBackStates states = new SubServerHandBackStates(() -> SESSION,
-		(dimension, chunk, completedTick, generation) -> {
+		(dimension, chunk, completedTick) -> {
 			capturedTicks.add(completedTick);
-			capturedGenerations.add(generation);
+			Integer left = refusals.get(chunk);
+			if (left != null && left > 0) {
+				refusals.put(chunk, left - 1);
+				return null;
+			}
 			return new SubServerHandBackStates.State(new byte[]{1, 2, 3}, VERSION);
 		},
 		frame -> {
@@ -62,7 +67,7 @@ class SubServerHandBackStatesTest {
 			new SubServerChunkVersions.Boundary(40L, VERSION)), versions::installedAnchor, channel(), 40L));
 		assertTrue(states.offered(offer(HandoverPackets.OwnerRef.REAL_SERVER)));
 
-		assertEquals(1, states.stopped(stops.frozenAt(40L), 40L));
+		assertEquals(1, states.stopped(stops.frozenAt(40L)));
 
 		assertEquals(List.of(40L), capturedTicks, "the state names the stop tick, not the boundary one past it");
 		assertEquals(1, frames.size());
@@ -83,7 +88,8 @@ class SubServerHandBackStatesTest {
 		assertEquals(List.of(55L), capturedTicks);
 		assertEquals(55L, SnapshotRelay.payload(frames.getFirst()).completedTick(),
 			"the preparation describes the tick it was taken at");
-		assertEquals(List.of(GENERATION), capturedGenerations, "the generation is the one the offer recorded");
+		assertEquals(GENERATION, SnapshotRelay.payload(frames.getFirst()).generation(),
+			"the generation is the one the offer recorded");
 	}
 
 	@Test
@@ -92,6 +98,41 @@ class SubServerHandBackStatesTest {
 
 		assertEquals(0, states.prepare(55L));
 		assertTrue(frames.isEmpty());
+	}
+
+	@Test
+	void aRefusedCaptureIsAskedAgainAtTheNextTail() {
+		refusals.put(CHUNK, 1);
+		assertTrue(states.offered(offer(HandoverPackets.OwnerRef.REAL_SERVER)));
+
+		assertEquals(0, states.prepare(55L), "the light gate was busy, so nothing was sent");
+		assertTrue(frames.isEmpty());
+		assertEquals(1, states.prepare(56L), "the next tail asks again and the state goes out");
+		assertEquals(List.of(55L, 56L), capturedTicks);
+		assertEquals(56L, SnapshotRelay.payload(frames.getFirst()).completedTick(),
+			"the state describes the tick that captured it");
+	}
+
+	@Test
+	void aMemberAlreadySentIsNotSentAgain() {
+		assertTrue(states.offered(offer(HandoverPackets.OwnerRef.REAL_SERVER)));
+
+		assertEquals(1, states.prepare(55L));
+		assertEquals(0, states.prepare(56L), "a completed preparation leaves the queue");
+		assertEquals(1, frames.size());
+	}
+
+	@Test
+	void aMemberThatKeepsRefusingKeepsTheAttemptQueued() {
+		refusals.put(CHUNK, 3);
+		assertTrue(states.offered(offer(HandoverPackets.OwnerRef.REAL_SERVER)));
+
+		for (int tail = 0; tail < 3; tail++) {
+			assertEquals(0, states.prepare(55L + tail), "the attempt stays queued while the capture refuses");
+		}
+		assertEquals(1, states.prepare(60L), "and goes out once the capture answers");
+
+		assertTrue(frames.size() == 1);
 	}
 
 	@Test

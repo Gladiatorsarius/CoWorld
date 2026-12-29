@@ -1001,7 +1001,7 @@ public final class SubServerAgent {
 			CoWorldLog.debug("[subserver] stops captured count={}", captured);
 			// The stop's own tick is the only boundary its installation state may describe, so the state is captured
 			// at this tail, the one the freeze named, and never a tail later.
-			int stopped = handBackStates.stopped(stops.frozenAt(tick), tick);
+			int stopped = handBackStates.stopped(stops.frozenAt(tick));
 			if (stopped > 0) {
 				CoWorldLog.debug("[subserver] hand-back states stopped count={}", stopped);
 			}
@@ -1033,8 +1033,7 @@ public final class SubServerAgent {
 	 * cannot capture it there: no level, a level in the middle of its own tick, a clock that has moved past the tick,
 	 * a boundary that did not complete it, a chunk that is not resident, or light the engine still holds.
 	 */
-	private SubServerHandBackStates.State captureHandBack(Identifier dimension, ChunkPos chunk, long completedTick,
-			long generation) {
+	private SubServerHandBackStates.State captureHandBack(Identifier dimension, ChunkPos chunk, long completedTick) {
 		ServerLevel level = levelFor(dimension);
 		if (level == null || level.isHandlingTick() || level.getGameTime() != completedTick) return null;
 		var boundary = completedBoundary(dimension, chunk).filter(at -> at.completedTick() == completedTick);
@@ -1201,6 +1200,7 @@ public final class SubServerAgent {
 			hashes.clear();
 			chunkSource.clear();
 			shadowAnswers.clear();
+			handBackStates.clear();
 		}
 		if (current == null) {
 			Runtime.getRuntime().halt(0);
