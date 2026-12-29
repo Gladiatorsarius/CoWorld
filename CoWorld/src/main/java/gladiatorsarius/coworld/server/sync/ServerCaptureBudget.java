@@ -77,8 +77,10 @@ public final class ServerCaptureBudget {
 	 * engine cannot read declines every session's capture for as long as it lasts.
 	 */
 	public void refund(long serverTick) {
-		rollTo(serverTick);
-		spent = false;
+		if (serverTick < 0L) throw new IllegalArgumentException("negative server tick");
+		// Only the tick that was taken can be given back: refunding a tick the budget has not reached must not move
+		// the budget forward and un-spend the tick that is actually in flight.
+		if (serverTick == budgetedTick) spent = false;
 	}
 
 	/**

@@ -153,9 +153,9 @@ public final class ChunkSnapshotSender {
 			}
 			var attempt = captures.capture(key, boundary.get());
 			if (attempt.canonical() == null) {
-				// A declined capture keeps its turn, like the budget refusal above: the sender asks again on a later
-				// tick, and the chunk is not dropped from the plan for a column that was merely unreadable.
-				queue.requeueFront(chunk);
+				// Unlike the budget refusal above, this chunk does not keep its turn: it is done for this pass and the
+				// next plan reaches it again, so a run of columns the engine cannot read cannot stall the sessions
+				// behind them.
 				// Only an attempt that read nothing gives the tick's capture back. One that declined after reading the
 				// chunk has already spent the work this budget bounds, and refunding it would let a busy engine put one
 				// capture per session into a single tick.

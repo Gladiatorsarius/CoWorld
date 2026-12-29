@@ -67,6 +67,11 @@ public final class ResidentChunkGeneralInstall {
 	 * calls the verification, and an entry lives from the first differing publication to the verdict that ends it.
 	 */
 	private static final Map<String, Integer> lightRequeues = new HashMap<>();
+	/** The key one column's re-queue count lives under. */
+	private static String columnKey(ServerLevel level, ChunkPos position) {
+		return level.dimension().identifier() + "@" + position.x() + "," + position.z();
+	}
+
 	/** A difference that survives this many re-queues is the destination's light, not a busy engine. */
 	private static final int MAX_LIGHT_REQUEUES = 3;
 
@@ -103,6 +108,9 @@ public final class ResidentChunkGeneralInstall {
 		if (batch.blockRowsTick(position) != level.getGameTime()) {
 			throw new IllegalArgumentException("general install tick mismatch");
 		}
+		// A new install into this column starts the deferred verification's re-queue count from zero: an earlier
+		// attempt that ended without a verdict (a failure, or an abandoned pending chunk) must not spend this one's.
+		lightRequeues.remove(columnKey(level, position));
 		try {
 			ResidentChunkTerrainInstall.replaceAtPausedTickTail(level, target, root, batch);
 		} catch (RuntimeException terrain) {
@@ -240,7 +248,7 @@ public final class ResidentChunkGeneralInstall {
 			// the snapshot's rows again and read a later tail: a busy engine is not a reason to drop a correct
 			// install. A difference that survives a few re-queues is the destination's light and not a busy engine,
 			// so the re-queues are bounded here rather than by the caller's attempt count.
-			var column = level.dimension().identifier() + "@" + position.x() + "," + position.z();
+			var column = columnKey(level, position);
 			int requeued = lightRequeues.merge(column, 1, Integer::sum);
 			if (requeued > MAX_LIGHT_REQUEUES) {
 				lightRequeues.remove(column);
@@ -261,13 +269,13 @@ public final class ResidentChunkGeneralInstall {
 		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
 			// The engine neither queued nor published a layer the snapshot carries: it was dropped rather than
 			// published, and no later tail publishes it.
-			lightRequeues.remove(level.dimension().identifier() + "@" + position.x() + "," + position.z());
+			lightRequeues.remove(columnKey(level, position));
 			CoWorldLog.info("[install] light refused chunk={} reason={}", position.x() + "," + position.z(),
 				publication);
 			return Outcome.REFUSED_LIGHT;
 		}
 		// The snapshot's light is published: nothing is left to re-queue for this column.
-		lightRequeues.remove(level.dimension().identifier() + "@" + position.x() + "," + position.z());
+		lightRequeues.remove(columnKey(level, position));
 		try {
 			ResidentChunkLightBoundary.restoreFlagAtPausedTickTail(level, target, batch);
 		} catch (RuntimeException light) {
@@ -448,7 +456,9 @@ public final class ResidentChunkGeneralInstall {
 			var expectedExtra = expected.getCompound("extra").orElse(null);
 			if (recapturedExtra != null && expectedExtra != null) {
 				for (String key : EXTRA_FIELDS) {
-					if (!light && key.equals("light")) continue;
+					// Without the light section the flag is not part of what was compared either: naming it would
+					// report a field the install tail never looked at.
+					if (!light && (key.equals("light") || key.equals("light_correct"))) continue;
 					if (!Objects.equals(recapturedExtra.get(key), expectedExtra.get(key))) {
 						differing.add("extra." + key);
 					}
