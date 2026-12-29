@@ -132,6 +132,8 @@ public final class ClientNetworkBridge {
 	private volatile java.util.Map<String, String> serverSettings = java.util.Map.of();
 	/** The session the real server accepted for this connection; the child is told it at launch. */
 	private volatile java.util.UUID sessionId;
+	/** The child attestation sequence for this session, so a report can never be replayed or reordered. */
+	private long childStateSequence;
 	/**
 	 * Whether this client staged its own save into the child. Only then is a chunk the child holds a chunk of the real
 	 * world: a child that generated its own world holds terrain the real server never had, so nothing it reports may
@@ -207,6 +209,32 @@ public final class ClientNetworkBridge {
 	}
 
 	/**
+	 * Tells the real server whether this client's child runs. A claim is only ranked for a session whose child is up,
+	 * and the server cannot see the child, so this attestation is what makes the session a claim destination.
+	 */
+	private void sendChildState(boolean running) {
+		var session = sessionId;
+		if (session == null) {
+			return;
+		}
+		long sequence;
+		synchronized (this) {
+			sequence = ++childStateSequence;
+		}
+		byte state = running ? CoWorldPackets.SubServerState.RUNNING : CoWorldPackets.SubServerState.STOPPED;
+		Minecraft.getInstance().execute(() -> {
+			if (!ClientPlayNetworking.canSend(CoWorldPackets.SubServerState.TYPE)) {
+				return;
+			}
+			try {
+				ClientPlayNetworking.send(new CoWorldPackets.SubServerState(session, sequence, state));
+			} catch (RuntimeException refused) {
+				CoWorldLog.debug("[subserver] child state not sent reason={}", refused.getMessage());
+			}
+		});
+	}
+
+	/**
 	 * Hands the child back and forgets it, so a frame that arrives after this finds no child instead of a dead link.
 	 * Runs on the hand-back thread, never on the client thread.
 	 */
@@ -215,6 +243,7 @@ public final class ClientNetworkBridge {
 		subServers = null;
 		childLink = null;
 		if (lane == null) return;
+		sendChildState(false);
 		lane.handBack();
 		CoWorldLog.debug("[subserver] child handed back on disconnect");
 	}
@@ -345,6 +374,9 @@ public final class ClientNetworkBridge {
 				subServers = lane;
 			}
 			lane.start(manifest, modState);
+			if (lane.host().running()) {
+				sendChildState(true);
+			}
 		} catch (IOException | RuntimeException exception) {
 			CoWorldLog.warn("[subserver] child launch failed reason={}", exception.getMessage());
 		}

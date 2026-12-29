@@ -172,6 +172,11 @@ public final class BorderBandCaptureDriver {
         }
     }
 
+    /** Advances one tracked chunk's revision, so a capture of its bands is not skipped as already held. */
+    public Revision revise(String dimension, Chunk chunk) {
+        return topology.revise(dimension, chunk);
+    }
+
     /** How many boundaries are waiting; a debug counter for the tick line. */
     public int queued() {
         return queue.size();

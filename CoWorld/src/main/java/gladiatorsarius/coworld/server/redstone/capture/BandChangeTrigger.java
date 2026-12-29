@@ -76,6 +76,8 @@ public final class BandChangeTrigger {
 
     void changed(String dimension, int chunkX, int chunkZ, int x, int y, int z) {
         var chunk = new Chunk(chunkX, chunkZ);
+        // The revision has to advance, or the capture skips the band as already held at that revision.
+        driver.revise(dimension, chunk);
         for (var boundary : touched(chunk, new Position(x, y, z))) {
             driver.markDirty(dimension, boundary);
         }

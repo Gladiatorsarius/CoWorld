@@ -95,7 +95,17 @@ class LiveClaimFactsTest {
     }
 
     private LiveClaimFacts facts(List<Standing> standing, SessionReadiness readiness) {
-        return new LiveClaimFacts(standing, sessions, readiness, session -> 8);
+        return new LiveClaimFacts(standing, sessions, readiness, session -> 8, session -> true);
+    }
+
+    @Test
+    void aSessionWhoseChildIsNotRunningIsNotACandidate() {
+        sessions.bind(PLAYER, SESSION);
+
+        var facts = new LiveClaimFacts(List.of(player(PLAYER, true)), sessions, (session, unit) -> true,
+            session -> 8, session -> false);
+
+        assertTrue(facts.candidates().isEmpty());
     }
 
     @Test
