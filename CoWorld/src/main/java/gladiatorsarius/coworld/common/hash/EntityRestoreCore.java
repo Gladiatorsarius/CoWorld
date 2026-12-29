@@ -119,14 +119,20 @@ public final class EntityRestoreCore {
 	 */
 	public static Optional<UUID> leashHolderOf(CompoundTag data) {
 		Objects.requireNonNull(data, "data");
-		// Leashable saves the link under "leash" as Codec.xor(UUIDUtil.CODEC.fieldOf("leash").codec(), BlockPos.CODEC),
-		// so a holder entity arrives as a compound that names the identity under the same key again, and a fence knot
-		// arrives as the block position itself - three ints, which name no entity. Only the entity side is a holder
-		// this side can attach; a knot is a position, and the member stays loose until a level that has the knot
-		// reads the member again.
+		// Leashable saves the link under "leash" as Codec.xor(UUIDUtil.CODEC.fieldOf("leash").codec(), BlockPos.CODEC).
+		// The entity side is a UUID - four ints - and the knot side is a block position, three ints, which names no
+		// holder this side can attach. Where the xor nests the identity is not part of the link's meaning, so it is
+		// read wherever it sits: the value itself, or the one field of a compound the xor wrapped it in.
 		var leash = data.get("leash");
-		if (!(leash instanceof CompoundTag holder)) return Optional.empty();
-		return Optional.ofNullable(nativeUuid(holder.get("leash")));
+		if (leash == null) return Optional.empty();
+		var direct = nativeUuid(leash);
+		if (direct != null) return Optional.of(direct);
+		if (!(leash instanceof CompoundTag wrapper)) return Optional.empty();
+		for (String key : wrapper.keySet()) {
+			var nested = nativeUuid(wrapper.get(key));
+			if (nested != null) return Optional.of(nested);
+		}
+		return Optional.empty();
 	}
 
 	/** A captured identity: sixteen bytes, most significant first. */

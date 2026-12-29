@@ -85,6 +85,11 @@ class EntityRestoreCoreTest {
 
 		assertEquals(java.util.Optional.of(SECOND), EntityRestoreCore.leashHolderOf(data));
 		assertTrue(EntityRestoreCore.leashHolderOf(new CompoundTag()).isEmpty(), "no leash, no holder");
+
+		// The same identity with the xor's wrapper left out: the link's meaning does not depend on the nesting.
+		var bare = new CompoundTag();
+		bare.put("leash", vanillaUuid(FIRST));
+		assertEquals(java.util.Optional.of(FIRST), EntityRestoreCore.leashHolderOf(bare));
 	}
 
 	@Test

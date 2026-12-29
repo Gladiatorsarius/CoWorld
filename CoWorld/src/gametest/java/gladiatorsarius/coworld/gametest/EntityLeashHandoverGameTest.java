@@ -94,7 +94,8 @@ public final class EntityLeashHandoverGameTest {
 						var cowData = produced.members().stream().filter(member -> member.uuid().equals(cowUuid))
 							.findFirst().orElseThrow(() -> new IllegalStateException("no cow")).data();
 						if (EntityRestoreCore_leash(cowData) == null) {
-							result.set("the cow's state does not carry its leash: fields="
+							result.set("the cow's state does not carry its leash: leash="
+								+ EntityStateBytes.decode(cowData, LIMITS).get("leash") + " fields="
 								+ EntityStateBytes.decode(cowData, LIMITS).keySet());
 							return true;
 						}
