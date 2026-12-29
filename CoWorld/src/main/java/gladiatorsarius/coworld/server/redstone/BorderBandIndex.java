@@ -246,14 +246,6 @@ public final class BorderBandIndex {
         }
 
         /**
-         * Whether both sides of this boundary were captured with facts, so a null shape below means "no
-         * block entity" rather than "no facts were captured at all".
-         */
-        public boolean hasFacts() {
-            return first.facts().captured() && second.facts().captured();
-        }
-
-        /**
          * The captured block-entity shape at a cell, or null when the cell has no block entity. An
          * uncaptured band refuses instead of letting a missing fact read as "no block entity".
          */

@@ -45,10 +45,6 @@ public final class OwnershipReclaimer {
 			units = Set.copyOf(units);
 		}
 
-		/** Whether the session holds no committed chunk, so its hand-back is complete. */
-		public boolean ownsNothing() {
-			return units.isEmpty();
-		}
 	}
 
 	private record Tracked(OwnershipLedger.SubServer session, HandBackTracker tracker) {}
@@ -110,10 +106,6 @@ public final class OwnershipReclaimer {
 	/** Forget every session, when the server stops. */
 	public void clear() {
 		tracked.clear();
-	}
-
-	public int trackedSessions() {
-		return tracked.size();
 	}
 
 	private static Set<TransferUnit> units(Map<Identifier, List<ChunkPos>> chunks) {

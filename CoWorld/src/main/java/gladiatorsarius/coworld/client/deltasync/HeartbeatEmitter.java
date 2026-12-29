@@ -69,8 +69,4 @@ public final class HeartbeatEmitter {
 		return latest == null ? Optional.empty() : Optional.of(latest.encoded());
 	}
 
-	/** The sequence of the heartbeat last emitted, or zero before the first one. */
-	public long lastSequence() {
-		return latest == null ? 0 : latest.sequence();
-	}
 }

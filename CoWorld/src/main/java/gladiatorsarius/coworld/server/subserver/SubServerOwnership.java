@@ -135,8 +135,4 @@ public final class SubServerOwnership {
 		return Set.copyOf(owned.keySet());
 	}
 
-	/** The attempts this child was told to stop for and has not committed or aborted yet. */
-	public Set<Long> pendingAttempts() {
-		return Set.copyOf(pending.keySet());
-	}
 }

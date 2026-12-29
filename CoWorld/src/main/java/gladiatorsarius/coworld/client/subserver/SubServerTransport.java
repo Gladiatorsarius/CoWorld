@@ -84,18 +84,6 @@ public final class SubServerTransport implements AutoCloseable {
 		return SubServerLink.readFrame(in);
 	}
 
-	/** The socket's read timeout, or -1 without a socket. A live link has none. */
-	int socketTimeoutMillis() {
-		if (socket == null) {
-			return -1;
-		}
-		try {
-			return socket.getSoTimeout();
-		} catch (java.net.SocketException exception) {
-			return -1;
-		}
-	}
-
 	@Override
 	public void close() {
 		if (socket != null) {

@@ -122,11 +122,6 @@ public final class ServerCaptureBudget {
 		}
 	}
 
-	/** How many sessions are waiting for a capture. */
-	public int waitingCount() {
-		return waiting.size();
-	}
-
 	/** Whether this tick's budget is already spent. */
 	public boolean spent(long serverTick) {
 		return serverTick == budgetedTick && spent;

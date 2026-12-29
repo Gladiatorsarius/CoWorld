@@ -40,10 +40,6 @@ public final class SessionTpsWindows {
 			}
 		}
 
-		/** Whether this window added a chunk of reduction, which is what a caller logs at debug. */
-		public boolean reduced() {
-			return failed;
-		}
 	}
 
 	private record Open(long startTick, long startNanos, long startCompleted) {}
@@ -95,11 +91,6 @@ public final class SessionTpsWindows {
 	/** The reduction this session holds, or zero when it has not failed a window. */
 	public int reduction(UUID sessionId) {
 		return reductions.getOrDefault(sessionId, 0);
-	}
-
-	/** Whether this session has a window open, which it gets from the first tick it is seen on. */
-	public boolean measuring(UUID sessionId) {
-		return windows.containsKey(sessionId);
 	}
 
 	/** Forget every window, when the server stops. */

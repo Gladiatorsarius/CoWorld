@@ -3,7 +3,6 @@ package gladiatorsarius.coworld.server.sync;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.LevelChunk;
 
 import net.minecraft.resources.Identifier;
 
@@ -67,11 +66,6 @@ public final class ServerChunkMarks {
 	 */
 	public static void install(ServerChunkMarks marks) {
 		installed = Objects.requireNonNull(marks, "marks");
-	}
-
-	/** Whether an instance is installed; the native entry points do nothing when none is. */
-	static boolean watchingInstalled() {
-		return installed != null;
 	}
 
 	/** Stops reporting, so a stopped server marks nothing. */
@@ -168,11 +162,6 @@ public final class ServerChunkMarks {
 		DEPARTURES.remove(entity);
 	}
 
-	/** How many departures are recorded, so a caller can tell that cleanup works. */
-	static int departures() {
-		return DEPARTURES.size();
-	}
-
 	/**
 	 * An entity arrived in a chunk, from the level's section-change callback.
 	 *
@@ -215,15 +204,5 @@ public final class ServerChunkMarks {
 	public Set<Family> marked(ChunkHashComparer.ChunkKey chunk) {
 		EnumSet<Family> families = marks.get(Objects.requireNonNull(chunk, "chunk"));
 		return families == null ? Set.of() : Set.copyOf(families);
-	}
-
-	/** Whether this chunk is watched. */
-	public boolean watching(ChunkHashComparer.ChunkKey chunk) {
-		return marks.containsKey(Objects.requireNonNull(chunk, "chunk"));
-	}
-
-	/** How many chunks are watched. */
-	public int watchedCount() {
-		return marks.size();
 	}
 }

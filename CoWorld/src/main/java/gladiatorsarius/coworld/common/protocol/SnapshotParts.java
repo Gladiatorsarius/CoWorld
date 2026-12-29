@@ -5,7 +5,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -166,11 +165,6 @@ public final class SnapshotParts {
 		/** Drop every assembly: the connection ended, so no part of any of them can complete. */
 		public synchronized void clear() {
 			assemblies.clear();
-		}
-
-		/** How many sessions have an assembly in flight. */
-		public synchronized int assemblyCount() {
-			return assemblies.size();
 		}
 	}
 

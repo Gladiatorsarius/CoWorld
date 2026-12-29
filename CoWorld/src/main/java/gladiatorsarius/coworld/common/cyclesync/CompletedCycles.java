@@ -15,7 +15,6 @@ import java.util.UUID;
  * result installation. This is not the single-chunk cache receiver, a packet codec or a native writer.
  */
 public final class CompletedCycles {
-	public static final int DEFAULT_TIMEOUT_TICKS = 600;
 
 	/** A stable logical history within a transfer unit; joined units need not share a logical tick. */
 	public record History(String dimension, UUID id) {

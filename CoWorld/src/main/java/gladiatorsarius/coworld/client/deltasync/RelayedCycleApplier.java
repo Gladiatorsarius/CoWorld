@@ -81,11 +81,6 @@ public final class RelayedCycleApplier {
 		return -1;
 	}
 
-	/** The chunks this client has applied a relayed result for, which is what a cache check can compare against. */
-	public Map<Chunk, Long> appliedVersions() {
-		return Map.copyOf(applied);
-	}
-
 	/** Forget every applied version, for a disconnect or a level change. */
 	public void clear() {
 		applied.clear();

@@ -96,8 +96,4 @@ public final class ServerChunkRandoms {
 		return dropped;
 	}
 
-	/** How many chunks currently hold a partition. */
-	public int heldCount() {
-		return held.size();
-	}
 }

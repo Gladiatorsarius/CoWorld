@@ -95,11 +95,6 @@ public final class ResendHistory {
 		prune();
 	}
 
-	/** Cycles this index still names, all of them retained by the history. */
-	public int indexedCycles() {
-		return produced.size();
-	}
-
 	// Eviction is oldest-first, so only a missing head prefix can be dropped without a full scan.
 	private void prune() {
 		while (!produced.isEmpty() && history.resend(produced.firstKey(), produced.firstKey(), 0).isEmpty()) {

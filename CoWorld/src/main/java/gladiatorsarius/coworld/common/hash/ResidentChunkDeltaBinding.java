@@ -3,7 +3,6 @@ package gladiatorsarius.coworld.common.hash;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 
@@ -60,14 +59,6 @@ public final class ResidentChunkDeltaBinding {
 			default -> { }
 		}
 		return decision;
-	}
-
-	/** The next receipt to apply, if there is one. Having a pending receipt does not mean caught up. */
-	public Optional<Receipt> pendingReceipt(UUID expectedAttempt) {
-		return activeReceiver(expectedAttempt).pending().map(pending -> {
-			admittedPayload(pending.receipt());
-			return pending.receipt();
-		});
 	}
 
 	/**

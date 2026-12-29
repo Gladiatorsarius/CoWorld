@@ -39,11 +39,6 @@ public final class InputRelay {
 		return isOurs(frame, DELIVERY);
 	}
 
-	/** Whether this frame is a watermark. */
-	public static boolean isWatermarkFrame(byte[] frame) {
-		return isOurs(frame, WATERMARK);
-	}
-
 	/** The delivery one frame carries. Another kind of frame, a truncated one or one with trailing bytes is refused. */
 	public static Delivery delivery(byte[] frame) {
 		return payload(frame, DELIVERY, Delivery.CODEC, "not an input delivery frame");

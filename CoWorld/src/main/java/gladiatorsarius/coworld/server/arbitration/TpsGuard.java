@@ -28,8 +28,4 @@ public record TpsGuard(int minimumTps, int windowTicks) {
 		return below ? reduction + 1 : reduction;
 	}
 
-	public static int effectiveRadius(int simulationDistance, int maxRadius, int reduction) {
-		if (simulationDistance < 0 || maxRadius < 0 || reduction < 0) throw new IllegalArgumentException("negative radius input");
-		return Math.max(0, Math.min(simulationDistance, maxRadius) - reduction);
-	}
 }

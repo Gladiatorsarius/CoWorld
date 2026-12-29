@@ -227,11 +227,6 @@ public final class PlayerFreeze {
 		cancelled.merge(Objects.requireNonNull(playerId, "playerId"), 1, Integer::sum);
 	}
 
-	/** How many ticks this guard has stopped for that player since the last clear. */
-	public int cancelledTicks(UUID playerId) {
-		return cancelled.getOrDefault(Objects.requireNonNull(playerId, "playerId"), 0);
-	}
-
 	/** Tell the listener, and do not let one failing report stop the rest of them. */
 	private static void report(LiftListener listener, UUID playerId, UUID sessionId, Reason reason) {
 		try {
@@ -257,8 +252,4 @@ public final class PlayerFreeze {
 		return false;
 	}
 
-	/** How many players this server is not publishing right now. */
-	public int frozenPlayers() {
-		return frozen.size();
-	}
 }

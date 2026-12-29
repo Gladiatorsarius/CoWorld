@@ -264,11 +264,6 @@ public final class PlayerBorderCoordinator {
 		players.remove(Objects.requireNonNull(player, "player"));
 	}
 
-	/** How many players this is tracking, which is how many the caller sampled and did not retire. */
-	public int trackedPlayers() {
-		return players.size();
-	}
-
 	private static String name(OwnershipLedger.Owner owner) {
 		if (owner == null) return "none";
 		return owner instanceof OwnershipLedger.SubServer session ? "session:" + session.sessionId() : "server";

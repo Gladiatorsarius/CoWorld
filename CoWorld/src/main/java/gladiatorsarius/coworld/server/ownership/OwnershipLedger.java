@@ -160,9 +160,6 @@ public final class OwnershipLedger {
 	}
 
 	public record Commit(Offer offer, Ownership ownership, FinalState installed) {
-		public long nextLogicalTick(ChunkPos member) {
-			return installed.boundary().chunks().get(member).completedTick() + 1;
-		}
 	}
 
 	/**

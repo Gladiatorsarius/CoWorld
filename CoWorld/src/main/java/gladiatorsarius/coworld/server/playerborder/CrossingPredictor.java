@@ -4,7 +4,6 @@ import java.util.Objects;
 
 /** Predicts the first ownership border on a straight horizontal path. It never moves ownership. */
 public final class CrossingPredictor {
-    public static final int DEFAULT_PREDICTION_TICKS = 40;
     private static final int MAX_BORDER_STEPS = 256;
 
     private CrossingPredictor() {
