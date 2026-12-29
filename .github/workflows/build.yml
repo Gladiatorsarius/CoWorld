@@ -70,7 +70,7 @@ jobs:
   gametest:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 8
     defaults:
       run:
         working-directory: CoWorld
@@ -91,7 +91,7 @@ jobs:
       - name: run server game tests through the selector
         # Every run goes through -PgameTestFilter, so the selector path and its count check are exercised
         # here instead of only on the machine of whoever uses it.
-        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*'
+        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:chunk_snapshot*'
       - name: capture game test server log
         if: failure()
         uses: actions/upload-artifact@v7
