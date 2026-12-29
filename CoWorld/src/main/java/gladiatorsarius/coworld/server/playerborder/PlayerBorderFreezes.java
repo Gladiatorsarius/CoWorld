@@ -122,7 +122,9 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 					+ " asked_for={}", moved.playerId(), held.get(), session);
 				return Outcome.UNCHANGED;
 			}
-			if (freeze.ownsFrozenPlayer(session)) {
+			// The same player already frozen for this session is not "a child that already holds a player": it is
+			// this player, crossing again inside the child that has them, and nothing is refused.
+			if (freeze.ownsFrozenPlayer(session) && !freeze.frozen(moved.playerId())) {
 				// Refused, and said so: a crossing that changes nothing for a reason nobody can see is how a player
 				// ends up published by neither side while every log line says the crossing was handled.
 				CoWorldLog.debug("[playerborder] crossing refused, child already holds a player player={} session={}",
