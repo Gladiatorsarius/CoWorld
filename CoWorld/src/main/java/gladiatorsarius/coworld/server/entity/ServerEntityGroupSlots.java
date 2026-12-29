@@ -112,6 +112,11 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				// dropping a link whose other end the level does not hold.
 				if (!(leashed instanceof Leashable leashable) || holder == null) continue;
 				leashable.setLeashedTo(holder, true);
+				// The restore also left the identity it could not find as delayed information. Left set, the next
+				// tick re-resolves it, and once the member is a hundred ticks old without a resolution it drops the
+				// lead and the link with it. The link is attached here, so the delay has nothing left to do.
+				var leashData = leashable.getLeashData();
+				if (leashData != null) leashData.delayedLeashInfo = null;
 			}
 		} catch (RuntimeException failure) {
 			discard(created);
