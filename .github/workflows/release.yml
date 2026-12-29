@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Wait for the four normal checks on the exact staging SHA
+      - name: Wait for the five normal checks on the exact staging SHA
         env:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ needs.plan.outputs.base }}
