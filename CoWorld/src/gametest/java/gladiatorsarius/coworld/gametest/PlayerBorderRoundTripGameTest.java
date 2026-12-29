@@ -109,15 +109,16 @@ public final class PlayerBorderRoundTripGameTest {
 		helper.assertTrue(returned.isPresent(), "the returned state was not handled");
 		helper.assertTrue(returned.get().result() == PlayerStateInstall.Result.INSTALLED,
 			"the returned state was refused: " + returned.get().result());
+		helper.assertTrue(returned.get().unfrozen(), "an installed state did not lift the freeze");
 
 		// 6. The crossing home lifts the freeze, and the player is this server's again.
 		decided.set(crossing(32L, real.getUUID(), OwnershipLedger.RealServer.INSTANCE));
 		var home = freezes.accept(moved(real.getUUID(), 32L));
-		// Either outcome is right here, and the property that matters is the one asserted below it: the state coming
-		// home already lifted the freeze, so a crossing home afterwards has nothing left to lift and answers UNCHANGED.
-		// What this must not accept is the player still being frozen, which is what the next line checks.
-		helper.assertTrue(home == PlayerBorderFreezes.Outcome.LIFTED || home == PlayerBorderFreezes.Outcome.UNCHANGED,
-			"coming home did not leave the player published: " + home);
+		// UNCHANGED, not LIFTED: step 5 installed the state and lifted the freeze, so by the time the crossing home
+		// arrives there is nothing left to lift. An assertion that accepted LIFTED as well would pass whether the
+		// unfreeze happened in step 5 or not - and step 5's own assertion is what proves it happened there.
+		helper.assertTrue(home == PlayerBorderFreezes.Outcome.UNCHANGED,
+			"coming home changed something after the state had already come home: " + home);
 		helper.assertTrue(!freeze.frozen(real.getUUID()), "the player is still frozen after coming home");
 		helper.succeed();
 	}
