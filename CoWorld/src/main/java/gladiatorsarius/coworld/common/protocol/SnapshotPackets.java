@@ -63,6 +63,11 @@ public final class SnapshotPackets {
 			return part.clone();
 		}
 
+		/** The part's own bytes, for this package's assembler: it only stores and reads them. */
+		byte[] partBytes() {
+			return part;
+		}
+
 		/** How long the part is, without copying it: the send path pays the bucket for exactly this many bytes. */
 		public int partLength() {
 			return part.length;
@@ -127,6 +132,14 @@ public final class SnapshotPackets {
 		@Override
 		public byte[] canonical() {
 			return canonical.clone();
+		}
+
+		/**
+		 * The snapshot's own bytes, for this package's splitter: it only reads them, and copying a whole
+		 * snapshot before cutting it into parts doubles the largest allocation a handover makes.
+		 */
+		byte[] canonicalBytes() {
+			return canonical;
 		}
 
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }

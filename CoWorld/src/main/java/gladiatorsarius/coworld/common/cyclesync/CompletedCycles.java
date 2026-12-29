@@ -90,6 +90,19 @@ public final class CompletedCycles {
 			return encoded.clone();
 		}
 
+		/**
+		 * The payload itself, not a copy. A record never writes to it after construction, and both wire
+		 * encoders only read it, so copying it per record per message is the largest allocation a cycle
+		 * makes for no safety: the copy would be discarded before anything could observe it.
+		 *
+		 * <p>A caller must not modify the returned array: it is the record's own bytes, the same array this
+		 * record's {@link #length()} and every later encode read, so writing to it changes the record. A caller that
+		 * needs to write uses {@link #encoded()}, which copies.
+		 */
+		public byte[] encodedPayload() {
+			return encoded;
+		}
+
 		/** Encoded payload size without copying the payload. */
 		public int length() {
 			return encoded.length;

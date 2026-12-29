@@ -67,7 +67,7 @@ public final class SnapshotParts {
 	public static List<SnapshotPackets.SnapshotPart> split(SnapshotPackets.Snapshot snapshot, long snapshotId,
 			int partBytes) {
 		Objects.requireNonNull(snapshot, "snapshot");
-		byte[] canonical = snapshot.canonical();
+		byte[] canonical = snapshot.canonicalBytes();
 		int count = partCount(canonical.length, partBytes);
 		var parts = new ArrayList<SnapshotPackets.SnapshotPart>(count);
 		for (int index = 0; index < count; index++) {
@@ -212,9 +212,9 @@ public final class SnapshotParts {
 				return Result.refused("part boundary disagrees with the assembly");
 			}
 			if (parts[part.index()] != null) return Result.refused("duplicate part index");
-			int length = part.part().length;
+			int length = part.partLength();
 			if (bytes + length > SnapshotPackets.SNAPSHOT_LIMIT) return Result.refused("snapshot exceeds its bound");
-			parts[part.index()] = part.part();
+			parts[part.index()] = part.partBytes();
 			bytes += length;
 			received++;
 			lastPartNanos = now;

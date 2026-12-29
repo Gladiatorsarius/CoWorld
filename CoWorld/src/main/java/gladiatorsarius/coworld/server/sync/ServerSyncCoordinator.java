@@ -37,6 +37,7 @@ import gladiatorsarius.coworld.common.sync.ExecutionSnapshot;
 import gladiatorsarius.coworld.common.sync.FrozenExecutionSource;
 import gladiatorsarius.coworld.common.sync.IdentityStore;
 import gladiatorsarius.coworld.common.sync.ManifestBuilder;
+import gladiatorsarius.coworld.common.sync.ManifestHashCache;
 import gladiatorsarius.coworld.common.sync.RuntimeArtifactSelection;
 import gladiatorsarius.coworld.common.sync.SelectedRoots;
 import gladiatorsarius.coworld.common.sync.SyncAdmission;
@@ -64,9 +65,12 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	private static final int OUTBOUND_HIGH_WATER = 64;
 
 	private final Map<ServerPlayer, Session> sessions = new ConcurrentHashMap<>();
+	private final SessionIndex<Session> sessionsById = new SessionIndex<>();
 	/** The players a chunk snapshot may be queued for, kept past file admission: snapshots outlive it. */
 	private final Map<ServerPlayer, SnapshotSession> snapshotSessions = new ConcurrentHashMap<>();
 	private final ExecutorService manifestExecutor = boundedExecutor("coworld-sync-manifest", 16);
+	/** Digests of this installation's execution files, reused while their size and modification time are unchanged. */
+	private final ManifestHashCache manifestHashes = new ManifestHashCache();
 	private final ExecutorService readExecutor = boundedExecutor("coworld-sync-read", 64);
 
 	private static ExecutorService boundedExecutor(String name, int queued) {
@@ -78,7 +82,44 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			}, new ThreadPoolExecutor.AbortPolicy());
 	}
 
-	private static final class Session {
+	/**
+	 * A session bound to nothing yet, so the index's lifecycle can be exercised without a server: what it guarantees
+	 * is that a session is findable by its id from the moment it starts until it closes, and nothing else.
+	 */
+	static Session detachedSession(UUID sessionId, long limit, int maxPart) {
+		Session session = new Session(new TokenBucket(limit, System::nanoTime), limit, maxPart);
+		session.sessionId = sessionId;
+		return session;
+	}
+
+	/**
+	 * The session-id lookup a claim makes, without walking every live session.
+	 *
+	 * <p>A claim asks this once per candidate per unit, so the answer has to be a map get rather than a scan of every
+	 * player's session. Removal names the instance it removes: a session that is closing must never drop the session
+	 * that took over its id, which is exactly what a plain {@code remove(id)} would do on a rejoin that reuses one.
+	 */
+	static final class SessionIndex<T> {
+		private final Map<UUID, T> byId = new ConcurrentHashMap<>();
+
+		void bind(UUID sessionId, T session) {
+			byId.put(sessionId, session);
+		}
+
+		void unbind(UUID sessionId, T session) {
+			byId.remove(sessionId, session);
+		}
+
+		T get(UUID sessionId) {
+			return sessionId == null ? null : byId.get(sessionId);
+		}
+
+		void clear() {
+			byId.clear();
+		}
+	}
+
+	static final class Session {
 		private UUID sessionId;
 		private volatile SyncAdmission admission;
 		private final int maxPart;
@@ -135,21 +176,13 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	 */
 	@Override
 	public boolean caughtUp(UUID sessionId, TransferUnit unit) {
-		if (sessionId == null) {
+		Session session = sessionById(sessionId);
+		if (session == null || session.closed) {
 			return false;
 		}
-		for (var session : sessions.values()) {
-			if (!sessionId.equals(session.sessionId)) {
-				continue;
-			}
-			if (session.closed) {
-				return false;
-			}
-			var admission = session.admission;
-			return admission != null && admission.phase() == SyncAdmission.Phase.ADMITTED
-				&& session.producerDone && !session.reading.get() && session.outbound.isEmpty();
-		}
-		return false;
+		var admission = session.admission;
+		return admission != null && admission.phase() == SyncAdmission.Phase.ADMITTED
+			&& session.producerDone && !session.reading.get() && session.outbound.isEmpty();
 	}
 
 	/**
@@ -171,6 +204,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		session.declared = declared;
 		session.sessionId = sessionId;
 		close(sessions.put(player, session));
+		bindSession(session);
 		snapshotSessions.put(player, new SnapshotSession(sessionId,
 			new TokenBucket(syncSpeedLimit, System::nanoTime), syncSpeedLimit));
 		try {
@@ -231,7 +265,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 				return;
 			}
-			ExecutionSnapshot snapshot = new ManifestBuilder().build(roots, ceiling - headerBytes);
+			ExecutionSnapshot snapshot = new ManifestBuilder(manifestHashes).build(roots, ceiling - headerBytes);
 			SyncManifest manifest = manifest(sessionId, identity, release, minecraft,
 				snapshot.artifact(), snapshot.manifest());
 			session.manifestBytes = encodedSize(manifest);
@@ -276,6 +310,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		}
 		session.closed = true;
 		sessions.remove(player, session);
+		unbindSession(session);
 		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
 		return true;
 	}
@@ -340,7 +375,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				fillOutbound(session);
 			}
 		});
-		snapshotSessions.forEach(this::sendOneSnapshotPart);
+		snapshotSessions.forEach(this::sendSnapshotParts);
 	}
 
 	/**
@@ -375,22 +410,14 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/**
-	 * Sends at most one snapshot part this tick, paying the session's limit for it first.
+	 * Sends the parts this session's bucket pays for, in order, and pays the session's limit for each one first.
 	 *
-	 * <p>One part per tick is the pacing: a 16 MiB snapshot is spread over the ticks it needs instead of arriving as one
-	 * unbudgeted send. A part the bucket cannot pay for waits, and the session's progress timer still moves with every
-	 * file part, so a slow snapshot is not mistaken for a stalled session.
+	 * <p>The bucket is the pacing: a 16 MiB snapshot is spread over the ticks the session's limit needs instead of
+	 * arriving as one unbudgeted send, and a part the bucket cannot pay for waits for the next tick. The session's
+	 * progress timer still moves with every file part, so a slow snapshot is not mistaken for a stalled session.
 	 */
-	private void sendOneSnapshotPart(ServerPlayer player, SnapshotSession session) {
-		SnapshotPackets.SnapshotPart part = session.parts.next(session.sessionId);
-		if (part == null) {
-			return;
-		}
-		if (!session.bucket.tryTake(SnapshotParts.headerBytes() + part.partLength())) {
-			return;
-		}
-		session.parts.sent(session.sessionId);
-		ServerPlayNetworking.send(player, part);
+	private void sendSnapshotParts(ServerPlayer player, SnapshotSession session) {
+		session.parts.drain(session.sessionId, session.bucket, part -> ServerPlayNetworking.send(player, part));
 	}
 
 	/**
@@ -509,20 +536,20 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	public void stop() {
-		sessions.values().forEach(ServerSyncCoordinator::close);
+		sessions.values().forEach(this::close);
 		sessions.clear();
+		sessionsById.clear();
 		snapshotSessions.clear();
 		manifestExecutor.shutdownNow();
 		readExecutor.shutdownNow();
 	}
 
-	private static void close(Session session) {
+	void close(Session session) {
 		if (session == null) {
 			return;
 		}
 		session.closed = true;
-		if (session.sessionId != null) {
-		}
+		unbindSession(session);
 		if (session.readTask != null) {
 			session.readTask.cancel(true);
 		}
@@ -534,6 +561,27 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		if (admission != null) {
 			admission.abort();
 		}
+	}
+
+	/**
+	 * Binds a session under its id. Every session a claim may find is bound here and nowhere else, so the bind and the
+	 * unbind below are the whole of the index's lifecycle.
+	 */
+	void bindSession(Session session) {
+		sessionsById.bind(session.sessionId, session);
+	}
+
+	/** Unbinds a session, naming the instance so a session that closed cannot drop the one that took its id. */
+	void unbindSession(Session session) {
+		if (session.sessionId == null) {
+			return;
+		}
+		sessionsById.unbind(session.sessionId, session);
+	}
+
+	/** The session bound under this id, or null once it has closed. */
+	Session sessionById(UUID sessionId) {
+		return sessionsById.get(sessionId);
 	}
 
 	private void abort(ServerPlayer player, Session session, int reason) {
