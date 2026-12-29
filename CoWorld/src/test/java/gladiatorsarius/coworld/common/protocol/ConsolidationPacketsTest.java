@@ -138,7 +138,10 @@ class ConsolidationPacketsTest {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         buf.writeVarInt(0);
 
-        assertThrows(IllegalArgumentException.class, () -> ConsolidationPackets.Prepared.CODEC.decode(buf));
+        // The count is refused where it is read, not later by the record it would have built empty.
+        var thrown = assertThrows(IllegalArgumentException.class,
+                () -> ConsolidationPackets.Prepared.CODEC.decode(buf));
+        assertEquals("invalid member count", thrown.getMessage());
     }
 
     @Test
@@ -207,6 +210,26 @@ class ConsolidationPacketsTest {
                 new ConsolidationPackets.History(WORLD, 1, versions)));
 
         assertEquals(prepared, roundTrip(ConsolidationPackets.Prepared.CODEC, prepared));
+    }
+
+    @Test
+    void aReceiptWithOneMemberAtTheOriginRoundTrips() {
+        // The first member is the one the canonical-order check must not reject.
+        var applied = new ConsolidationPackets.Applied(WORLD, Set.of(new ChunkPos(0, 0)), true);
+
+        assertEquals(applied, roundTrip(ConsolidationPackets.Applied.CODEC, applied));
+    }
+
+    @Test
+    void aReceiptAtExactlyItsMemberBoundIsAcceptedOnTheWire() {
+        int bound = ConsolidationPackets.MAX_HISTORY_CHUNKS * ConsolidationPackets.MAX_HISTORIES;
+        var chunks = new java.util.HashSet<ChunkPos>();
+        for (int index = 0; index < bound; index++) {
+            chunks.add(new ChunkPos(index, 0));
+        }
+        var applied = new ConsolidationPackets.Applied(WORLD, chunks, true);
+
+        assertEquals(applied, roundTrip(ConsolidationPackets.Applied.CODEC, applied));
     }
 
     private static <T> T roundTrip(StreamCodec<FriendlyByteBuf, T> codec, T value) {
