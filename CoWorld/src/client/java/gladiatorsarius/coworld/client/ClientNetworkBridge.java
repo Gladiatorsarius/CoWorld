@@ -581,6 +581,9 @@ public final class ClientNetworkBridge {
 	}
 
 	private void startChild(SyncManifest manifest) {
+		// Named at info so a client that never got here, and one that got here and could not stage its world, are
+		// told apart from the log alone: the two world-bootstrap outcomes below are the only lines that follow.
+		CoWorldLog.info("[subserver] child start requested world={}", manifest.worldUuid());
 		try {
 			var lane = subServers;
 			if (lane == null) {

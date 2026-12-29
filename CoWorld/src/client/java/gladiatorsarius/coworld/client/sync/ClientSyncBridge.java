@@ -375,6 +375,10 @@ public final class ClientSyncBridge {
 
 	/** Sends the single result, then records the revision the client now holds for the next join. */
 	private void accepted(Play expected, long value, SyncAdmissionResult result, SyncManifest manifest) {
+		// The client's own verdict, beside the server's "execution files admitted": a client that sent an accepted
+		// result without firing its own listener is a different fault from one that never answered at all.
+		CoWorldLog.info("[sync] admission answered client-side accepted={} reason={}",
+			result.accepted(), result.accepted() ? "none" : result.reasonName());
 		sendCurrent(expected, value, result);
 		if (result.accepted()) {
 			acceptedRevision.accept(manifest);
