@@ -199,7 +199,7 @@ public final class CyclePackets {
 			if (change.baseVersion().isPresent()) {
 				buf.writeVarLong(change.baseVersion().getAsLong());
 			}
-			buf.writeByteArray(change.encoded());
+			buf.writeByteArray(change.encodedPayload());
 		}
 	}
 

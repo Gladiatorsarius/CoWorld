@@ -91,10 +91,11 @@ public final class CompletedCycles {
 		}
 
 		/**
-		 * The payload itself, for this package's own writer: it only reads it, and a copy per record is the
-		 * largest allocation an envelope makes. Never hand this out of the package.
+		 * The payload itself, not a copy. A record never writes to it after construction, and both wire
+		 * encoders only read it, so copying it per record per message is the largest allocation a cycle
+		 * makes for no safety: the copy would be discarded before anything could observe it.
 		 */
-		byte[] encodedPayload() {
+		public byte[] encodedPayload() {
 			return encoded;
 		}
 
