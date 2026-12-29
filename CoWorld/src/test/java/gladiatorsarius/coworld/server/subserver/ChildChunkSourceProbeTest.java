@@ -39,16 +39,22 @@ class ChildChunkSourceProbeTest {
 	}
 
 	@Test
-	void aScanThatCompletesWithNoAnswerIsReleasedToo() {
-		// The scanner runs no visitor for a chunk it never opens, so neither probe callback fires: the release has to
-		// come from the scan's completion, not from the probe.
+	void aScanThatRunsNoVisitorAnswersAbsentAndIsNotAskedAgain() {
+		// The scanner runs no visitor for a chunk whose data is not there, so neither probe callback fires. That is the
+		// answer visitEnd records for the same case, so the completion records it too: released without an answer, the
+		// question would be asked again on the next tick, and on every tick after it.
+		var scans = new java.util.concurrent.atomic.AtomicInteger();
 		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(),
-			new SubServerChunkRandoms(), LIMITS, (dimension, position, visitor) -> CompletableFuture.completedFuture(null));
+			new SubServerChunkRandoms(), LIMITS, (dimension, position, visitor) -> {
+				scans.incrementAndGet();
+				return CompletableFuture.completedFuture(null);
+			});
 
 		assertEquals(ChildChunkHashes.Presence.UNKNOWN, source.exists(OVERWORLD, POSITION));
 		assertEquals(0, source.asking(), "a scan that answered nothing left its question held");
-		assertEquals(ChildChunkHashes.Presence.UNKNOWN, source.exists(OVERWORLD, POSITION),
-			"a chunk with no answer was never asked about again");
+		assertEquals(ChildChunkHashes.Presence.ABSENT, source.exists(OVERWORLD, POSITION),
+			"a chunk whose scan ran no visitor was not remembered as absent");
+		assertEquals(1, scans.get(), "the chunk was probed again after its scan answered nothing");
 	}
 
 	@Test

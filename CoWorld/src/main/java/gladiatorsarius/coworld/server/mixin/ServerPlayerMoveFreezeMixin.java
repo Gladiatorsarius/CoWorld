@@ -134,13 +134,15 @@ public final class ServerPlayerMoveFreezeMixin {
 				.PERFORM_RESPAWN) {
 			// A frozen player still dies, and a death screen the player cannot leave is worse than the freeze: a
 			// respawn goes through, and the freeze ends with it, because the child is simulating a player who is no
-			// longer at the position it holds. Only a death ends it: the same packet carries a return through the end
-			// portal, where the player is alive, and a dead player is the only one this can be sure of.
+			// longer at the position it holds.
 			ServerPlayer player = ((ServerGamePacketListenerImpl) (Object) this).player;
 			if (player != null && player.getHealth() <= 0.0F) {
 				PlayerFreeze.server().unfreeze(player.getUUID(), PlayerFreeze.Reason.DIED);
+				return;
 			}
-			return;
+			// Alive, so this is the same command coming back from the end portal. The freeze stands there, and
+			// letting vanilla through would move a player this server has stopped publishing - the child still owns
+			// the chunk they stand in. So it is dropped like every other client command.
 		}
 		ci.cancel();
 	}

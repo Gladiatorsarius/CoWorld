@@ -97,6 +97,11 @@ public final class ServerPlayerStateTransfer implements PlayerBorderFreezes.Tran
 			new gladiatorsarius.coworld.common.protocol.PlayerRelease(sessionId, playerId)));
 	}
 
+	/** Forget the ask, because the freeze it belonged to has ended. */
+	public void forgetRelease(UUID playerId) {
+		released.remove(Objects.requireNonNull(playerId, "playerId"));
+	}
+
 	/**
 	 * Whether this server asked this player's child to stop for this session.
 	 *

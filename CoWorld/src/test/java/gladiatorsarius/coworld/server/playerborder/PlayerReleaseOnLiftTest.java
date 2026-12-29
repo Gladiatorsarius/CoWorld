@@ -20,13 +20,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class PlayerReleaseOnLiftTest {
 	private static final UUID PLAYER = new UUID(0, 31);
+
+	/** An ask record a test drives: what was asked, and what has been forgotten. */
+	private static final class Asked implements PlayerReleaseOnLift.Asked {
+		private final boolean asked;
+		private final List<UUID> forgotten = new ArrayList<>();
+
+		private Asked(boolean asked) {
+			this.asked = asked;
+		}
+
+		@Override
+		public boolean released(UUID playerId, UUID sessionId) {
+			return asked;
+		}
+
+		@Override
+		public void forget(UUID playerId) {
+			forgotten.add(playerId);
+		}
+	}
 	private static final UUID SESSION = new UUID(0, 32);
 	private static final UUID OTHER_SESSION = new UUID(0, 33);
 
 	@Test
 	void aReplayedReturnStillAsksTheChildToStop() {
 		var sent = new ArrayList<UUID>();
-		var releases = new PlayerReleaseOnLift((playerId, sessionId) -> sent.add(sessionId), (playerId, sessionId) -> false);
+		var releases = new PlayerReleaseOnLift((playerId, sessionId) -> sent.add(sessionId), new Asked(false));
 
 		assertTrue(releases.lifted(PLAYER, SESSION, PlayerFreeze.Reason.RETURNED),
 			"a returned state nobody asked for sent no release");
@@ -36,7 +56,7 @@ class PlayerReleaseOnLiftTest {
 	@Test
 	void aHandBackAlreadyAskedForIsNotAskedAgain() {
 		var sent = new ArrayList<UUID>();
-		var releases = new PlayerReleaseOnLift((playerId, sessionId) -> sent.add(sessionId), (playerId, sessionId) -> true);
+		var releases = new PlayerReleaseOnLift((playerId, sessionId) -> sent.add(sessionId), new Asked(true));
 
 		assertFalse(releases.lifted(PLAYER, SESSION, PlayerFreeze.Reason.RETURNED),
 			"a hand-back that was already asked for was asked again");
@@ -48,7 +68,7 @@ class PlayerReleaseOnLiftTest {
 		for (PlayerFreeze.Reason reason : List.of(PlayerFreeze.Reason.CHILD_GONE, PlayerFreeze.Reason.TIMEOUT,
 				PlayerFreeze.Reason.DISCONNECTED, PlayerFreeze.Reason.DIED, PlayerFreeze.Reason.RECLAIMED)) {
 			var sent = new ArrayList<UUID>();
-			var releases = new PlayerReleaseOnLift((playerId, sessionId) -> sent.add(sessionId), (playerId, sessionId) -> true);
+			var releases = new PlayerReleaseOnLift((playerId, sessionId) -> sent.add(sessionId), new Asked(true));
 
 			assertTrue(releases.lifted(PLAYER, OTHER_SESSION, reason), "no release was sent for " + reason);
 		}
@@ -58,7 +78,7 @@ class PlayerReleaseOnLiftTest {
 	void aReleaseThatCannotBeSentIsNotFatal() {
 		var releases = new PlayerReleaseOnLift((playerId, sessionId) -> {
 			throw new IllegalStateException("connection closed");
-		}, (playerId, sessionId) -> false);
+		}, new Asked(false));
 
 		assertFalse(releases.lifted(PLAYER, SESSION, PlayerFreeze.Reason.DISCONNECTED),
 			"a release that threw was reported as sent");
