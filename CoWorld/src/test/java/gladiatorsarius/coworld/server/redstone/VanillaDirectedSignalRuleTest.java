@@ -9,6 +9,7 @@ import net.minecraft.world.level.block.ObserverBlock;
 import net.minecraft.world.level.block.RedstoneTorchBlock;
 import net.minecraft.world.level.block.RedstoneWallTorchBlock;
 import net.minecraft.world.level.block.RepeaterBlock;
+import gladiatorsarius.coworld.common.redstone.BandTokens;
 import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -329,10 +330,83 @@ class VanillaDirectedSignalRuleTest {
     }
 
     @Test
-    void refusesStandingTorchOutputAtAnOccupiedTargetWithoutAReceiverPredicate() {
+    void aStandingTorchPublishesItsEdgeIntoAnOccupiedTargetAcrossTheSeam() {
+        // A torch gives its signal to every face of the cell beside it, so a mechanism across the seam reads it
+        // whatever the contraption is doing. The potential edge widens the dependency set; refusing would leave the
+        // border unresolved for as long as the torch stands.
         var result = across(X, WEST, EAST, standingTorch(false), Blocks.REDSTONE_LAMP.defaultBlockState());
 
-        assertEquals(REFUSED, result);
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void aRedstoneBlockPublishesItsEdgeIntoAnOccupiedTargetAcrossTheSeam() {
+        var result = across(X, WEST, EAST, Blocks.REDSTONE_BLOCK.defaultBlockState(),
+                Blocks.REDSTONE_LAMP.defaultBlockState());
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void aWallTorchPublishesItsEdgeIntoAnOccupiedTargetAcrossTheSeam() {
+        // A wall torch outputs on every face except the one it is attached to. Facing east means it is attached on
+        // its west side, away from the seam, so the mechanism across the seam reads it.
+        var result = across(X, WEST, EAST, Blocks.REDSTONE_WALL_TORCH.defaultBlockState()
+                .setValue(RedstoneWallTorchBlock.FACING, Direction.EAST), Blocks.REDSTONE_LAMP.defaultBlockState());
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void theFullRuleSetStillRefusesAWireIntoALampAcrossTheSeam() {
+        // The narrowing covers the three constant sources only. A wire's power into a mechanism across the seam is the
+        // read no rule proves, so the full rule set must keep refusing it rather than resolve on a guess.
+        var tokens = new BandTokens();
+        var index = new BorderBandIndex(DIMENSION, -64, 320,
+                VanillaRuleRegistry.vanilla(tokens).registry("26.3", "gametest"));
+
+        var result = index.evaluateValidated(
+                summary(X, A, Map.of(WEST, tokens.apply(dust()))),
+                summary(X, B, Map.of(EAST, tokens.apply(Blocks.REDSTONE_LAMP.defaultBlockState()))));
+
+        assertEquals(Status.UNSUPPORTED, result.status(), "a wire into a lamp must still refuse");
+    }
+
+    @Test
+    void theFullRuleSetStillRefusesALeverIntoALampAcrossTheSeam() {
+        // A lever's signal is face-independent too, but this rule does not model it, so it stays unproven rather than
+        // joining the three sources above.
+        var tokens = new BandTokens();
+        var index = new BorderBandIndex(DIMENSION, -64, 320,
+                VanillaRuleRegistry.vanilla(tokens).registry("26.3", "gametest"));
+
+        var result = index.evaluateValidated(
+                summary(X, A, Map.of(WEST, tokens.apply(Blocks.LEVER.defaultBlockState()))),
+                summary(X, B, Map.of(EAST, tokens.apply(Blocks.REDSTONE_LAMP.defaultBlockState()))));
+
+        assertEquals(Status.UNSUPPORTED, result.status(), "a lever into a lamp must still refuse");
+    }
+
+    @Test
+    void theFullRuleSetKeepsItsEdgesWhenATorchFacesALampAcrossTheSeam() {
+        // The same boundary through the whole vanilla rule set: this rule's potential edge and the neighbour
+        // notification the lamp receives are both published, so the boundary resolves on real edges rather than on a
+        // rule's silence.
+        var tokens = new BandTokens();
+        var registry = VanillaRuleRegistry.vanilla(tokens).registry("26.3", "gametest");
+        var index = new BorderBandIndex(DIMENSION, -64, 320, registry);
+
+        var result = index.evaluateValidated(
+                summary(X, A, Map.of(WEST, tokens.apply(standingTorch(false)))),
+                summary(X, B, Map.of(EAST, tokens.apply(Blocks.REDSTONE_LAMP.defaultBlockState()))));
+
+        assertEquals(Status.RESOLVED, result.status(), "the full rule set must resolve a torch facing a lamp");
+        assertTrue(result.dependencies().stream().anyMatch(edge -> edge.kind() == Kind.SIGNAL
+                        && edge.path().contains(Node.block(WEST)) && edge.path().contains(Node.block(EAST))),
+                "this rule must publish the torch's SIGNAL edge, got " + result.dependencies());
+        assertTrue(result.dependencies().stream().anyMatch(edge -> edge.kind() == Kind.UPDATE
+                        && edge.path().contains(Node.block(WEST)) && edge.path().contains(Node.block(EAST))),
+                "the neighbour-notification rule must publish the lamp's UPDATE edge, got " + result.dependencies());
     }
 
     @Test
