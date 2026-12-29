@@ -51,7 +51,7 @@ class WorldTransferClientTest {
 		WorldManifest manifest = manifest(level, pack);
 		Path existing = Files.createDirectories(temp.resolve("existing"));
 		Files.write(existing.resolve("level.dat"), content("level"));
-		var client = new WorldTransferClient(manifest, revision(), temp.resolve("staging"), temp.resolve("level"));
+		var client = new WorldTransferClient(manifest, revision(), temp.resolve("staging"));
 
 		assertArrayEquals(new int[] {0}, client.haveList(existing),
 			"the entry whose bytes are already there is not asked for again");
@@ -61,8 +61,7 @@ class WorldTransferClientTest {
 	void aTransferWithNothingHeldAsksForEveryNonEmptyEntry() throws Exception {
 		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
 		WorldManifestEntry empty = entry(WorldRoot.WORLD, "empty.dat", "");
-		var client = new WorldTransferClient(manifest(level, empty), revision(), temp.resolve("staging"),
-			temp.resolve("level"));
+		var client = new WorldTransferClient(manifest(level, empty), revision(), temp.resolve("staging"));
 
 		assertArrayEquals(new int[] {0}, client.missing());
 		assertFalse(client.complete());
@@ -74,13 +73,13 @@ class WorldTransferClientTest {
 		WorldManifestEntry player = entry(WorldRoot.PLAYERS, "player.dat", "player");
 		WorldManifest manifest = manifest(level, player);
 		Path levelDirectory = temp.resolve("child").resolve("world");
-		var client = new WorldTransferClient(manifest, revision(), temp.resolve("staging"), levelDirectory);
+		var client = new WorldTransferClient(manifest, revision(), temp.resolve("staging"));
 
 		client.accept(0, 0L, content("level"));
 		client.accept(1, 0L, content("player"));
 
 		assertTrue(client.complete());
-		assertTrue(client.install());
+		assertTrue(client.install(levelDirectory));
 		assertTrue(client.installed());
 		assertEquals("level", Files.readString(levelDirectory.resolve("level.dat")));
 		assertEquals("player", Files.readString(levelDirectory.resolve("playerdata/player.dat")));
@@ -91,11 +90,10 @@ class WorldTransferClientTest {
 		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
 		WorldManifestEntry player = entry(WorldRoot.PLAYERS, "player.dat", "player");
 		Path levelDirectory = temp.resolve("child").resolve("world");
-		var client = new WorldTransferClient(manifest(level, player), revision(), temp.resolve("staging"),
-			levelDirectory);
+		var client = new WorldTransferClient(manifest(level, player), revision(), temp.resolve("staging"));
 		client.accept(0, 0L, content("level"));
 
-		assertThrows(SyncFailure.class, client::install);
+		assertThrows(SyncFailure.class, () -> client.install(levelDirectory));
 		assertFalse(client.installed());
 		assertFalse(Files.exists(levelDirectory), "nothing is written when the transfer is incomplete");
 	}
@@ -104,11 +102,11 @@ class WorldTransferClientTest {
 	void bytesThatDoNotMatchTheHashAreRefusedBeforeAnythingIsInstalled() throws Exception {
 		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
 		Path levelDirectory = temp.resolve("child").resolve("world");
-		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"), levelDirectory);
+		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"));
 		client.accept(0, 0L, content("LEVEL"));
 
 		assertTrue(client.complete());
-		assertThrows(SyncFailure.class, client::install);
+		assertThrows(SyncFailure.class, () -> client.install(levelDirectory));
 		assertFalse(client.installed());
 		assertFalse(Files.exists(levelDirectory));
 	}
@@ -118,10 +116,10 @@ class WorldTransferClientTest {
 		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
 		Path levelDirectory = Files.createDirectories(temp.resolve("world"));
 		Files.writeString(levelDirectory.resolve("leftover.dat"), "leftover", StandardCharsets.UTF_8);
-		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"), levelDirectory);
+		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"));
 		client.accept(0, 0L, content("level"));
 
-		assertThrows(SyncFailure.class, client::install);
+		assertThrows(SyncFailure.class, () -> client.install(levelDirectory));
 		assertFalse(client.installed());
 	}
 
@@ -129,9 +127,9 @@ class WorldTransferClientTest {
 	void aPartAfterTheInstallIsRefused() throws Exception {
 		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
 		Path levelDirectory = temp.resolve("child").resolve("world");
-		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"), levelDirectory);
+		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"));
 		client.accept(0, 0L, content("level"));
-		client.install();
+		client.install(levelDirectory);
 
 		assertThrows(SyncFailure.class, () -> client.accept(0, 0L, content("level")));
 	}
@@ -143,10 +141,10 @@ class WorldTransferClientTest {
 		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
 		Path levelDirectory = Files.createDirectories(temp.resolve("world"));
 		Files.write(levelDirectory.resolve("level.dat"), content("level"));
-		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"), levelDirectory);
+		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"));
 
 		assertFalse(client.started());
-		assertTrue(client.install());
+		assertTrue(client.install(levelDirectory));
 		assertTrue(client.installed());
 		assertEquals("level", Files.readString(levelDirectory.resolve("level.dat")));
 	}
@@ -156,10 +154,11 @@ class WorldTransferClientTest {
 		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
 		Path levelDirectory = Files.createDirectories(temp.resolve("world"));
 		Files.writeString(levelDirectory.resolve("level.dat"), "another world", StandardCharsets.UTF_8);
-		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"), levelDirectory);
+		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"));
 
 		assertFalse(client.installed());
-		assertThrows(SyncFailure.class, client::install, "a level directory holding another world is refused");
+		assertThrows(SyncFailure.class, () -> client.install(levelDirectory),
+			"a level directory holding another world is refused");
 	}
 
 	@Test
@@ -167,10 +166,10 @@ class WorldTransferClientTest {
 		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
 		Path staging = temp.resolve("staging");
 		Path levelDirectory = temp.resolve("child").resolve("world");
-		var client = new WorldTransferClient(manifest(level), revision(), staging, levelDirectory);
+		var client = new WorldTransferClient(manifest(level), revision(), staging);
 		client.accept(0, 0L, content("level"));
 
-		client.install();
+		client.install(levelDirectory);
 
 		assertFalse(Files.exists(staging.resolve("level.dat")), "the installed copy is not kept a second time");
 	}
@@ -179,10 +178,10 @@ class WorldTransferClientTest {
 	void anEmptyEntryIsCreatedWithoutAPart() throws Exception {
 		WorldManifestEntry empty = entry(WorldRoot.STATISTICS, "player.json", "");
 		Path levelDirectory = temp.resolve("child").resolve("world");
-		var client = new WorldTransferClient(manifest(empty), revision(), temp.resolve("staging"), levelDirectory);
+		var client = new WorldTransferClient(manifest(empty), revision(), temp.resolve("staging"));
 
 		assertArrayEquals(new int[0], client.missing());
-		assertTrue(client.install());
+		assertTrue(client.install(levelDirectory));
 		assertEquals(0L, Files.size(levelDirectory.resolve("stats/player.json")));
 	}
 }

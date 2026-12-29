@@ -69,7 +69,6 @@ class WorldManifestWireTest {
 		org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
 			() -> WorldManifestWire.forSession(empty, SESSION, SERVER, WORLD, 1L));
 	}
-}
 	@Test
 	void aWireManifestComesBackAsTheCaptureTheTransferPlansFrom() {
 		var captured = new WorldManifest(List.of(
@@ -107,3 +106,4 @@ class WorldManifestWireTest {
 		assertEquals(1, back.entryCount());
 		assertEquals(wire.manifest().size(), back.entryCount());
 	}
+}

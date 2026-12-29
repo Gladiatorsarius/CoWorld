@@ -22,25 +22,25 @@ public final class WorldTransferClient {
 	private final WorldManifest manifest;
 	private final byte[] revisionId;
 	private final Path stagingDirectory;
-	private final Path levelDirectory;
 	private WorldTransferReceiver receiver;
 	private boolean installed;
 
 	/**
 	 * Open a transfer for one revision.
 	 *
+	 * <p>The level directory is not known yet: the parts arrive while the client is still being accepted, and the
+	 * directory the child will run is decided when its launch is planned. So the staging directory is fixed here and
+	 * the install takes the level directory as its argument.
+	 *
 	 * @param stagingDirectory where the parts are written; it is created and must be empty
-	 * @param levelDirectory the level directory the child will run, written only by {@link #install()}
 	 */
-	public WorldTransferClient(WorldManifest manifest, byte[] revisionId, Path stagingDirectory, Path levelDirectory) {
+	public WorldTransferClient(WorldManifest manifest, byte[] revisionId, Path stagingDirectory) {
 		this.manifest = Objects.requireNonNull(manifest, "manifest");
 		Objects.requireNonNull(revisionId, "revision");
 		Objects.requireNonNull(stagingDirectory, "staging directory");
-		Objects.requireNonNull(levelDirectory, "level directory");
 		if (revisionId.length != 32) throw new IllegalArgumentException("invalid world revision");
 		this.revisionId = revisionId.clone();
 		this.stagingDirectory = stagingDirectory.toAbsolutePath().normalize();
-		this.levelDirectory = levelDirectory.toAbsolutePath().normalize();
 	}
 
 	public WorldManifest manifest() {
@@ -90,25 +90,27 @@ public final class WorldTransferClient {
 	}
 
 	/**
-	 * Verify the received entries and write them into the level directory.
+	 * Verify the received entries and write them into {@code levelDirectory}, the directory the child will run.
 	 *
 	 * @return whether the world is now staged
 	 * @throws IOException when the staging cannot be read
 	 * @throws SyncFailure when an entry is missing, does not match its hash, or the level directory is not empty
 	 */
-	public boolean install() throws IOException, SyncFailure {
+	public boolean install(Path levelDirectory) throws IOException, SyncFailure {
+		Objects.requireNonNull(levelDirectory, "level directory");
+		Path target = levelDirectory.toAbsolutePath().normalize();
 		if (installed) return true;
 		if (receiver == null) {
 			// A client that already holds every entry in the level directory is running exactly this world: there is
 			// nothing to receive and nothing to write, and the check is the same hash check the transfer would apply.
-			if (WorldHaveList.compute(manifest, levelDirectory).length == manifest.entryCount()) {
+			if (WorldHaveList.compute(manifest, target).length == manifest.entryCount()) {
 				installed = true;
 				return true;
 			}
 			receiver = new WorldTransferReceiver(manifest, revisionId, stagingDirectory);
 		}
 		receiver.verify();
-		WorldBootstrapInstall.write(manifest, stagingDirectory, levelDirectory);
+		WorldBootstrapInstall.write(manifest, stagingDirectory, target);
 		installed = true;
 		deleteStaging();
 		return true;
