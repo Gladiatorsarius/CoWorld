@@ -585,7 +585,7 @@ class SubServerSnapshotIntakeTest {
 
 		assertEquals(1, drained.size(), "the older deferred snapshot was installed after the newer one");
 		assertEquals(TICK + 5, drained.getFirst().installed().anchor().completedTick());
-		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(CHUNK).orElseThrow());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(DIMENSION, CHUNK).orElseThrow());
 		assertEquals(0, intake.waiting());
 	}
 
@@ -609,14 +609,14 @@ class SubServerSnapshotIntakeTest {
 		var second = intake.drainAtTickTail(installer());
 
 		assertEquals(1, second.stream().filter(attempt -> attempt.installed() != null).count());
-		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(CHUNK).orElseThrow());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(DIMENSION, CHUNK).orElseThrow());
 
 		deferringTicks.remove(TICK);
 		var third = intake.drainAtTickTail(installer());
 
 		assertEquals(1, third.size(), "the older snapshot was installed over the newer one");
 		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_SUPERSEDED, third.getFirst().refusal());
-		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(CHUNK).orElseThrow(),
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(DIMENSION, CHUNK).orElseThrow(),
 			"the chunk's boundary moved backwards");
 		assertEquals(0, intake.waiting());
 	}
@@ -641,7 +641,7 @@ class SubServerSnapshotIntakeTest {
 
 		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_SUPERSEDED, third.getFirst().refusal(),
 			"an install made under an offer was not guarded");
-		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(CHUNK).orElseThrow());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(DIMENSION, CHUNK).orElseThrow());
 		assertEquals(0, intake.waiting());
 	}
 
@@ -666,7 +666,7 @@ class SubServerSnapshotIntakeTest {
 		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, second.get(1).refusal(),
 			"the newer snapshot did not go pending");
 		assertEquals(1, intake.pendingCount(), "the newer snapshot is not waiting for its light");
-		assertTrue(versions.boundary(CHUNK).isEmpty(), "a pending install is not anchored");
+		assertTrue(versions.boundary(DIMENSION, CHUNK).isEmpty(), "a pending install is not anchored");
 
 		deferringTicks.remove(TICK);
 		var third = intake.drainAtTickTail(installer());
