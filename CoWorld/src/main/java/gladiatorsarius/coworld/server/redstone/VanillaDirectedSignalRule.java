@@ -19,7 +19,8 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 
 /**
  * Partial Minecraft 26.3 rule for horizontal signal edges from diodes, observers, redstone blocks,
- * torches and dust into diode inputs.
+ * torches and dust into diode inputs, plus the potential edge a standing torch, a wall torch or a
+ * redstone block makes into any other receiver across the seam.
  *
  * <p>A receiver that is not a diode refuses the boundary, with one exception: a standing torch, a
  * wall torch or a redstone block publishes its own potential edge into it. Those three sources are

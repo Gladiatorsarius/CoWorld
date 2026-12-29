@@ -358,6 +358,36 @@ class VanillaDirectedSignalRuleTest {
     }
 
     @Test
+    void theFullRuleSetStillRefusesAWireIntoALampAcrossTheSeam() {
+        // The narrowing covers the three constant sources only. A wire's power into a mechanism across the seam is the
+        // read no rule proves, so the full rule set must keep refusing it rather than resolve on a guess.
+        var tokens = new BandTokens();
+        var index = new BorderBandIndex(DIMENSION, -64, 320,
+                VanillaRuleRegistry.vanilla(tokens).registry("26.3", "gametest"));
+
+        var result = index.evaluateValidated(
+                summary(X, A, Map.of(WEST, tokens.apply(dust()))),
+                summary(X, B, Map.of(EAST, tokens.apply(Blocks.REDSTONE_LAMP.defaultBlockState()))));
+
+        assertEquals(Status.UNSUPPORTED, result.status(), "a wire into a lamp must still refuse");
+    }
+
+    @Test
+    void theFullRuleSetStillRefusesALeverIntoALampAcrossTheSeam() {
+        // A lever's signal is face-independent too, but this rule does not model it, so it stays unproven rather than
+        // joining the three sources above.
+        var tokens = new BandTokens();
+        var index = new BorderBandIndex(DIMENSION, -64, 320,
+                VanillaRuleRegistry.vanilla(tokens).registry("26.3", "gametest"));
+
+        var result = index.evaluateValidated(
+                summary(X, A, Map.of(WEST, tokens.apply(Blocks.LEVER.defaultBlockState()))),
+                summary(X, B, Map.of(EAST, tokens.apply(Blocks.REDSTONE_LAMP.defaultBlockState()))));
+
+        assertEquals(Status.UNSUPPORTED, result.status(), "a lever into a lamp must still refuse");
+    }
+
+    @Test
     void theFullRuleSetKeepsItsEdgesWhenATorchFacesALampAcrossTheSeam() {
         // The same boundary through the whole vanilla rule set: this rule's potential edge and the neighbour
         // notification the lamp receives are both published, so the boundary resolves on real edges rather than on a
