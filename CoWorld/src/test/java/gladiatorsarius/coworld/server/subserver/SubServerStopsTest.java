@@ -57,7 +57,7 @@ class SubServerStopsTest {
 		var versions = new SubServerChunkVersions();
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
-		assertTrue(stops.stop(7L, UNIT));
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
 
 		assertEquals(1, stops.capture(versions, channel, 40L), "the stop is frozen once");
 		var pending = stops.nextToReport(41L);
@@ -76,7 +76,7 @@ class SubServerStopsTest {
 		var versions = new SubServerChunkVersions();
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
-		assertTrue(stops.stop(7L, UNIT));
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
 		stops.capture(versions, channel, 40L);
 
 		assertNull(stops.nextToReport(40L), "the tick after the stop has not completed at the tail that froze it");
@@ -92,7 +92,7 @@ class SubServerStopsTest {
 		var versions = new SubServerChunkVersions();
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
-		assertTrue(stops.stop(9L, UNIT));
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(9L, UNIT));
 		stops.capture(versions, channel, 40L);
 
 		var pending = stops.nextToReport(41L);
@@ -111,7 +111,7 @@ class SubServerStopsTest {
 		var versions = new SubServerChunkVersions();
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
-		assertTrue(stops.stop(7L, UNIT));
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
 		stops.capture(versions, channel, 40L);
 
 		var dropped = stops.abort(7L);
@@ -124,10 +124,58 @@ class SubServerStopsTest {
 	}
 
 	@Test
+	void theBookIsBoundedAndSaysWhenItIsFull() {
+		var stops = new SubServerStops();
+		for (int i = 0; i < SubServerStops.MAX_HELD_STOPS; i++) {
+			assertEquals(SubServerStops.Admission.NEW, stops.stop(100L + i, UNIT));
+		}
+
+		assertEquals(SubServerStops.Admission.FULL, stops.stop(999L, UNIT), "a full book refuses a new stop");
+		assertNull(stops.nextToReport(10L), "and holds nothing for the one it refused");
+		assertEquals(SubServerStops.Admission.DUPLICATE, stops.stop(100L, UNIT),
+			"while a retransmission of an attempt it already holds is still just a duplicate");
+	}
+
+	@Test
+	void aRefusedAttemptIsAnsweredOnceAndLeavesTheBook() {
+		var channel = channel();
+		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(1L, CAUSE)));
+		var versions = new SubServerChunkVersions();
+		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
+		var stops = new SubServerStops();
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
+		stops.capture(versions, channel, 40L);
+		var refused = new java.util.ArrayList<Long>();
+
+		// The selection is "not answered yet", so a refusal that left its attempt in place would be selected again on
+		// the next pass - inside the tick tail, forever. This returns only if the book takes the refusal out.
+		int answered = stops.drain(41L, (attemptId, pending) -> {
+			refused.add(attemptId);
+			return false;
+		});
+
+		assertEquals(0, answered, "a refused reply is not an answer");
+		assertEquals(java.util.List.of(7L), refused, "it is tried exactly once");
+		assertNull(stops.nextToReport(42L), "and it is out of the book, so no later tail selects it again");
+	}
+
+	@Test
+	void theDrainAnswersEveryDueAttemptAndStops() {
+		var stops = new SubServerStops();
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(8L, new TransferUnit(WORLD, Set.of(new ChunkPos(4, 3)))));
+
+		int answered = stops.drain(0L, (attemptId, pending) -> true);
+
+		assertEquals(0, answered, "nothing was captured, so nothing is due");
+		assertTrue(stops.isEmpty() == false, "and the attempts are still there to capture later");
+	}
+
+	@Test
 	void aRepeatedStopIsNotASecondStop() {
 		var stops = new SubServerStops();
 
-		assertTrue(stops.stop(7L, UNIT), "the first stop is new");
-		assertFalse(stops.stop(7L, UNIT), "the retransmission is not");
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT), "the first stop is new");
+		assertEquals(SubServerStops.Admission.DUPLICATE, stops.stop(7L, UNIT), "the retransmission is not");
 	}
 }

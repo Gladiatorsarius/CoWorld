@@ -358,7 +358,13 @@ public final class SubServerAgent {
 				CoWorldLog.debug("[subserver] offer attempt={} held={}", offer.attemptId(), held);
 			}
 			case HandoverPackets.Stop stop -> {
-				ownership.stopped(stop.attemptId(), stop.unit());
+				if (!ownership.stopped(stop.attemptId(), stop.unit())) {
+					// The attempt is not this child's, or it already names another unit: a stop for it is not one this
+					// child can answer, and capturing it would report a unit nobody offered.
+					CoWorldLog.warn("[subserver] stop dropped attempt={} reason=not this child's attempt",
+						stop.attemptId());
+					return;
+				}
 				offers.retire(stop.attemptId());
 				// The unit is handed back, so nothing installed under it is still this child's to verify.
 				for (var chunk : stop.unit().chunks()) {
@@ -366,10 +372,13 @@ public final class SubServerAgent {
 				}
 				// The reply is built and sent at a tick tail, never here: this is the link reader's thread, and the
 				// boundaries belong to the server thread.
-				if (!stops.stop(stop.attemptId(), stop.unit())) {
+				switch (stops.stop(stop.attemptId(), stop.unit())) {
 					// A retransmitted stop names the same attempt and the same unit: the capture already in hand is
 					// the one to answer, because a second capture would select a second stop tick.
-					CoWorldLog.debug("[subserver] stop repeated attempt={}", stop.attemptId());
+					case DUPLICATE -> CoWorldLog.debug("[subserver] stop repeated attempt={}", stop.attemptId());
+					case FULL -> CoWorldLog.warn("[subserver] stop dropped attempt={} reason=book full",
+						stop.attemptId());
+					case NEW -> { }
 				}
 				CoWorldLog.debug("[subserver] stop attempt={} unit={}", stop.attemptId(), stop.unit());
 			}
@@ -637,9 +646,9 @@ public final class SubServerAgent {
 		if (captured > 0) {
 			CoWorldLog.debug("[subserver] stops captured count={}", captured);
 		}
-		Map.Entry<Long, SubServerStops.Pending> next;
-		while ((next = stops.nextToReport(tick)) != null) {
-			reportStop(next.getKey(), next.getValue());
+		int answered = stops.drain(tick, this::reportStop);
+		if (answered > 0) {
+			CoWorldLog.debug("[subserver] stops answered count={}", answered);
 		}
 	}
 
@@ -659,26 +668,35 @@ public final class SubServerAgent {
 		CoWorldLog.info("[subserver] stop lanes restored unit={} members={}", pending.unit(), restored);
 	}
 
-	/** Builds and sends the reply for one frozen unit, or says loudly why this child cannot. */
-	private void reportStop(long attemptId, SubServerStops.Pending pending) {
+	/**
+	 * Builds and sends the reply for one frozen unit, or says loudly why this child cannot.
+	 *
+	 * @return true when the reply went out, false when it was refused and the unit stayed this child's
+	 */
+	private boolean reportStop(long attemptId, SubServerStops.Pending pending) {
 		if (pending.refusal() != null) {
 			CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId,
 				pending.unit(), pending.refusal());
 			// Nothing was handed over, so the unit is still this child's and its lanes go back.
 			restoring.add(pending);
-			return;
+			return false;
 		}
 		var frontier = new HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
 		for (var chunk : pending.unit().chunks()) {
 			var atStop = pending.stoppedAt().get(chunk);
 			if (atStop == null) continue;
-			// The tick this tail completed for the member. Its version is the one that tick produced, which exists only
-			// because the reply waits for a tail after the capture; when the cycle has not recorded it yet the version
-			// the stop captured is the best this child has.
+			// The tick this tail completed for the member, with the version that tick produced. There is no substitute
+			// for it: a version the child did not produce would claim a tick nothing reported, and the ledger would
+			// accept it only because it takes anything at or after the ready boundary.
 			var completed = versions.boundary(pending.unit().dimension(), chunk)
-				.filter(member -> member.completedTick() == atStop + 1)
-				.orElse(pending.frontier().get(chunk));
-			frontier.put(chunk, new SubServerChunkVersions.Boundary(atStop + 1, completed.version()));
+				.filter(member -> member.completedTick() == atStop + 1);
+			if (completed.isEmpty()) {
+				CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId,
+					pending.unit(), "no completed tick after the stop for " + chunk);
+				restoring.add(pending);
+				return false;
+			}
+			frontier.put(chunk, new SubServerChunkVersions.Boundary(atStop + 1, completed.get().version()));
 		}
 		try {
 			var stateId = UUID.randomUUID();
@@ -689,11 +707,13 @@ public final class SubServerAgent {
 					stops.reported(attemptId, stateId);
 					send(HandoverRelay.frame(new HandoverPackets.FinalMarker(attemptId, sent.state())));
 					CoWorldLog.debug("[subserver] stop reported attempt={} unit={}", attemptId, pending.unit());
+					return true;
 				}
 				case SubServerStopReply.Reply.Refused refused -> {
 					CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId,
 						pending.unit(), refused.reason());
 					restoring.add(pending);
+					return false;
 				}
 			}
 		} catch (RuntimeException refused) {
@@ -701,6 +721,7 @@ public final class SubServerAgent {
 			CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId,
 				pending.unit(), refused.getMessage());
 			restoring.add(pending);
+			return false;
 		}
 	}
 

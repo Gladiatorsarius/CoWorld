@@ -72,11 +72,23 @@ public final class SubServerStops {
 		public java.util.UUID stateId() { return stateId; }
 	}
 
+	/**
+	 * The most attempts this book holds at once. One entry per Stop frame that is only removed on commit or abort would
+	 * otherwise grow without bound, each holding a window and a frozen lane per member.
+	 */
+	public static final int MAX_HELD_STOPS = 64;
+
+	/** What happened to a stop that arrived: it is new, it repeats one already held, or the book is full. */
+	public enum Admission { NEW, DUPLICATE, FULL }
+
 	private final Map<Long, Pending> stops = new ConcurrentHashMap<>();
 
-	/** @return true when this stop is new, false when the attempt was already held */
-	public boolean stop(long attemptId, TransferUnit unit) {
-		return stops.putIfAbsent(attemptId, new Pending(unit)) == null;
+	public Admission stop(long attemptId, TransferUnit unit) {
+		// A retransmission costs nothing, so it is answered as a duplicate even when the book is full; only a stop this
+		// book would have to hold is refused for room.
+		if (stops.containsKey(attemptId)) return Admission.DUPLICATE;
+		if (stops.size() >= MAX_HELD_STOPS) return Admission.FULL;
+		return stops.putIfAbsent(attemptId, new Pending(unit)) == null ? Admission.NEW : Admission.DUPLICATE;
 	}
 
 	/**
@@ -161,6 +173,34 @@ public final class SubServerStops {
 			return Map.entry(entry.getKey(), pending);
 		}
 		return null;
+	}
+
+	/** What answering one attempt did: the reply went out, or it was refused and the unit stays this child's. */
+	public interface Answer {
+		/**
+		 * @return true when the reply went out, false when it was refused
+		 */
+		boolean answer(long attemptId, Pending pending);
+	}
+
+	/**
+	 * Answers every attempt that is due, taking a refused one out of the book as it goes. A refusal that left its
+	 * attempt in place would be selected again on the next pass - the selection is "not answered yet" - so a refusing
+	 * reply inside the tick tail would spin there forever, which is the one thing a tail must never do.
+	 *
+	 * @return how many attempts were answered
+	 */
+	public int drain(long tick, Answer answer) {
+		int answered = 0;
+		Map.Entry<Long, Pending> next;
+		while ((next = nextToReport(tick)) != null) {
+			if (answer.answer(next.getKey(), next.getValue())) {
+				answered++;
+			} else {
+				stops.remove(next.getKey());
+			}
+		}
+		return answered;
 	}
 
 	/** Records the state id this attempt was answered with, which is what keeps a retransmission from answering again. */

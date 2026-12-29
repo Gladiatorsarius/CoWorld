@@ -49,8 +49,9 @@ public final class SubServerStopsGameTest {
 		helper.assertTrue(versions.anchor(dimension, chunk, 40L, 3L), "the install anchored the member");
 
 		var stops = new SubServerStops();
-		helper.assertTrue(stops.stop(7L, unit), "the first stop is new");
-		helper.assertFalse(stops.stop(7L, unit), "a retransmitted stop is not a second one");
+		helper.assertTrue(stops.stop(7L, unit) == SubServerStops.Admission.NEW, "the first stop is new");
+		helper.assertTrue(stops.stop(7L, unit) == SubServerStops.Admission.DUPLICATE,
+			"a retransmitted stop is not a second one");
 		helper.assertTrue(stops.capture(versions, channel, 40L) == 1, "the stop is frozen once");
 		helper.assertTrue(stops.nextToReport(40L) == null,
 			"the tail that froze it does not answer it: the tick after the stop has not completed yet");
@@ -63,7 +64,7 @@ public final class SubServerStopsGameTest {
 			"with the bookkeeping its lane held at the freeze");
 		helper.assertTrue(channel.snapshot(key).isEmpty(), "and the lane is gone, so nothing applies behind the reply");
 
-		helper.assertTrue(stops.stop(8L, unit), "a second attempt stops on its own");
+		helper.assertTrue(stops.stop(8L, unit) == SubServerStops.Admission.NEW, "a second attempt stops on its own");
 		var dropped = stops.abort(8L);
 		helper.assertTrue(dropped != null, "and an abort drops it");
 		helper.assertTrue(stops.nextToReport(42L) == null,
@@ -100,7 +101,7 @@ public final class SubServerStopsGameTest {
 		helper.assertTrue(versions.anchor(dimension, chunk, 40L, 3L), "the install anchored the member");
 
 		var stops = new SubServerStops();
-		helper.assertTrue(stops.stop(9L, unit), "the stop is new");
+		helper.assertTrue(stops.stop(9L, unit) == SubServerStops.Admission.NEW, "the stop is new");
 		stops.capture(versions, channel, 40L);
 		var captured = stops.nextToReport(41L);
 
