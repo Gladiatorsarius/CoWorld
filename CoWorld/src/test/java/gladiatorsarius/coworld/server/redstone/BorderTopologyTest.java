@@ -42,6 +42,23 @@ class BorderTopologyTest {
     }
 
     @Test
+    void answersATrackedChunksFourSidesFromTheTrackedSet() {
+        observe(A);
+
+        assertEquals(Boundary.around(A), topology.boundaries(DIMENSION, A));
+    }
+
+    @Test
+    void answersNoSidesForAChunkItDoesNotTrack() {
+        assertNull(topology.boundaries(DIMENSION, A));
+
+        observe(A);
+        topology.retire(DIMENSION, A);
+
+        assertNull(topology.boundaries(DIMENSION, A), "a retired chunk's sides go with it");
+    }
+
+    @Test
     void aBlockChangeKeepsTheTrackedBoundaryListTheClaimRoundReads() {
         // The claim round asks for this list every round over a world that changes constantly, so a revision must not
         // throw the cached list away: the tracked set did not change, only a chunk's revision did.
