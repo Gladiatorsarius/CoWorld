@@ -19,7 +19,7 @@ import net.minecraft.server.network.ServerGamePacketListenerImpl;
 
 import java.util.UUID;
 
-public final class HandshakeHandler {
+public final class HandshakeHandler implements HandshakeTick.Peer {
 	public enum State {
 		WAITING_FOR_HELLO,
 		PROBING,
@@ -96,6 +96,7 @@ public final class HandshakeHandler {
 		helloDeadlineTick = serverTick + config.helloTimeoutTicks();
 	}
 
+	@Override
 	public void tick(long serverTick) {
 		currentServerTick = serverTick;
 		if (pingMonitor != null) pingMonitor.tick(serverTick);
@@ -106,6 +107,7 @@ public final class HandshakeHandler {
 	 * for a login that sent no Hello while {@code require_coworld} is on, or null when nothing
 	 * expired.
 	 */
+	@Override
 	public Object expiredResult() {
 		if (state == State.WAITING_FOR_HELLO && helloDeadlineTick >= 0
 			&& currentServerTick >= helloDeadlineTick) {
@@ -163,10 +165,12 @@ public final class HandshakeHandler {
 	 * <p>The accept carries the version this server announces, which is the same for every peer; a payload gated on a
 	 * version has to read this instead, or a peer that announced an older version would be offered it anyway.
 	 */
+	@Override
 	public int peerProtocolVersion() {
 		return peerProtocolVersion;
 	}
 
+	@Override
 	public Object pollKeepAlive() {
 		if (state != State.PROBING) return null;
 		PingProber.Echo echo = prober.pollEcho();
@@ -261,8 +265,14 @@ public final class HandshakeHandler {
 	}
 
 	/** The cache the client reported in Hello, if it reported one. Compared by the sync coordinator. */
+	@Override
 	public CacheDeclaration declaredCache() {
 		return declaredCache;
+	}
+
+	@Override
+	public boolean negotiating() {
+		return state != State.NORMAL_PLAY;
 	}
 
 	private Decline decline(int reason) {
