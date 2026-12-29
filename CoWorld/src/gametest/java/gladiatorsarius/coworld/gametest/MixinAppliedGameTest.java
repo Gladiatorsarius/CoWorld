@@ -38,6 +38,21 @@ public final class MixinAppliedGameTest {
 	}
 
 	@GameTest
+	public void theFreezeGuardsAreAppliedHere(GameTestHelper helper) {
+		// Two guards, one on the player's own tick and one on the level's per-entity tick. A freeze that only one of
+		// them stops is a freeze that sometimes does not happen, so both are checked to be present rather than assumed.
+		List<String> onPlayer = injectedHandlers(net.minecraft.server.level.ServerPlayer.class);
+		List<String> onLevel = injectedHandlers(net.minecraft.server.level.ServerLevel.class);
+		CoWorldLog.info("[gametest] ServerPlayer handlers={} ServerLevel handlers={}", onPlayer, onLevel);
+
+		helper.assertTrue(onPlayer.contains("coworld$skipTickWhileFrozen"),
+			"the player's own tick is not guarded against a freeze: handlers=" + onPlayer);
+		helper.assertTrue(onLevel.contains("coworld$skipFrozenPlayer"),
+			"the level's per-entity tick is not guarded against a freeze: handlers=" + onLevel);
+		helper.succeed();
+	}
+
+	@GameTest
 	public void theMoveGuardIsAppliedHere(GameTestHelper helper) {
 		// A frozen player's client must not move them, so the guard has to be injected in the runtime that runs it: a
 		// mixin that never applied raises no error even with required: true.
