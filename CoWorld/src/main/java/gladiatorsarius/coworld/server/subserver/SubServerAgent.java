@@ -422,7 +422,7 @@ public final class SubServerAgent {
 			CoWorldLog.debug("[subserver] entity group dropped reason={}", undecodable.getMessage());
 			return;
 		}
-		if (!groups.accept(group)) {
+		if (!acceptGroup(groups, group, this::answer)) {
 			CoWorldLog.debug("[subserver] entity group refused lead={} reason=intake full", group.lead());
 			return;
 		}
@@ -536,9 +536,18 @@ public final class SubServerAgent {
 		return outcome;
 	}
 
-	/** Tell the real server whether this child installed one group, so the hold the server keeps ends at the answer. */
-	private void answer(GroupPackets.EntityGroupState group, boolean installed) {
-		answer(answerTo(group, installed));
+	/**
+	 * Take one relayed group into the intake, and answer it failed when there is no room for it. The server is holding
+	 * the attempt, so an unanswered refusal would cost it the whole transfer window and then a retry that finds the
+	 * intake just as full; the answer ends the hold now and counts the attempt at once.
+	 *
+	 * @return whether the group is waiting for a tail here
+	 */
+	static boolean acceptGroup(SubServerGroupInstall intake, GroupPackets.EntityGroupState group,
+			java.util.function.Consumer<GroupPackets.GroupInstalled> answer) {
+		if (intake.accept(group)) return true;
+		answer.accept(answerTo(group, false));
+		return false;
 	}
 
 	/** Write one install answer to the link, if this child still has one. */

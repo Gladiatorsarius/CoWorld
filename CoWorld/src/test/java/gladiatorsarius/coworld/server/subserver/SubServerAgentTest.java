@@ -249,6 +249,19 @@ class SubServerAgentTest {
 	}
 
 	@Test
+	void aGroupTheIntakeHasNoRoomForIsAnsweredFailedAtOnce() {
+		var intake = new SubServerGroupInstall(1);
+		var answered = new ArrayList<GroupPackets.GroupInstalled>();
+
+		assertTrue(SubServerAgent.acceptGroup(intake, group(7, 3, 41), answered::add));
+		assertFalse(SubServerAgent.acceptGroup(intake, group(7, 4, 42), answered::add));
+
+		assertEquals(1, answered.size(), "only the refused group is answered here");
+		assertEquals(4L, answered.getFirst().attemptId());
+		assertFalse(answered.getFirst().installed());
+	}
+
+	@Test
 	void aMemberTheLevelAlreadyHoldsIsNotCreatedAgain() {
 		var slots = new FakeSlots(Set.of(LEAD));
 
