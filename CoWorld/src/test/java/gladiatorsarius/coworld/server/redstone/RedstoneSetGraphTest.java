@@ -302,6 +302,22 @@ class RedstoneSetGraphTest {
     }
 
     @Test
+    void anUntrackedNeighbourOwnedByAUnitStillRefusesTheComponent() {
+        // The neighbour is not tracked here, but a unit of this server simulates it, so its seam is unreadable
+        // rather than the edge of the tracked region: reading it as an edge would give one seam two authorities.
+        var graph = new RedstoneSetGraph(new BorderBandIndex(DIMENSION, -64, 320, registry(Coverage.COMPLETE,
+            bands -> List.of())), chunk -> chunk.equals(new Chunk(-2, -3)));
+        graph.observe(A, FIRST);
+        graph.observe(B, FIRST);
+        publish(graph, AB, FIRST, FIRST, Set.of(AB));
+
+        var component = graph.component(A);
+        assertEquals(Status.MISSING, component.status(),
+            "an owned neighbour this server does not track is an unreadable seam, not a region edge");
+        assertTrue(component.chunks().contains(A));
+    }
+
+    @Test
     void aNeighbourThatStartsBeingTrackedRefusesThePairUntilItsSeamHasAVerdictThenMerges() {
         var graph = graph(Coverage.COMPLETE);
         graph.observe(A, FIRST);

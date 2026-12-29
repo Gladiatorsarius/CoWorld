@@ -1089,6 +1089,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * The live facts a hand-back's stop-time rule reads: the old owner's player chunk, and whether an unmodded player
 	 * stands in a member. Both are sampled when the stop is decided, never cached across ticks.
 	 */
+	/** Whether a unit of this server simulates this chunk, which makes its seams unreadable on the real server. */
+	private static boolean ownedByAUnit(String dimension,
+			gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk chunk) {
+		var spine = ownership;
+		if (spine == null) return false;
+		var key = Identifier.tryParse(dimension);
+		if (key == null) return false;
+		return spine.ledger().ownership(key, new ChunkPos(chunk.x(), chunk.z())).owner()
+			instanceof OwnershipLedger.SubServer;
+	}
+
 	private static HandBackEligibility.Facts handBackFacts(MinecraftServer server) {
 		var owned = ownershipSessions;
 		return new HandBackEligibility.Facts() {
@@ -1652,7 +1663,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static BorderBandCaptureDriver borderCapture() {
 		var registry = RedstoneRuleGate.registry();
 		var rules = RedstoneRuleGate.rules();
-		return registry == null || rules == null ? null : new BorderBandCaptureDriver(new BorderTopology(registry), rules);
+		if (registry == null || rules == null) return null;
+		var topology = new BorderTopology(registry);
+		// A chunk a unit of this server simulates is a seam this server cannot read: its band is not captured
+		// here, so the graph must not read an untracked neighbour it owns as the edge of the tracked region.
+		topology.ownedElsewhere(CoWorldServer::ownedByAUnit);
+		return new BorderBandCaptureDriver(topology, rules);
 	}
 
 	/**

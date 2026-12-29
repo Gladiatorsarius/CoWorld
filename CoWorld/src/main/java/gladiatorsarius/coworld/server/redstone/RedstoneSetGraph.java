@@ -35,8 +35,20 @@ public final class RedstoneSetGraph {
      */
     private final Map<Chunk, Component> components = new HashMap<>();
 
+    /**
+     * Whether a chunk this server does not track is nevertheless simulated by a unit of its own. An untracked
+     * neighbour that is owned elsewhere is a seam this graph cannot see, so it refuses the component beside it
+     * exactly as a tracked neighbour without a verdict does.
+     */
+    private final java.util.function.Predicate<Chunk> ownedElsewhere;
+
     public RedstoneSetGraph(BorderBandIndex index) {
+        this(index, chunk -> false);
+    }
+
+    public RedstoneSetGraph(BorderBandIndex index, java.util.function.Predicate<Chunk> ownedElsewhere) {
         this.index = Objects.requireNonNull(index);
+        this.ownedElsewhere = Objects.requireNonNull(ownedElsewhere);
         this.registryStatus = index.registryStatus();
     }
 
@@ -409,11 +421,11 @@ public final class RedstoneSetGraph {
                     } else {
                         // No verdict yet. Between two tracked chunks that is an unproven seam, and it refuses the
                         // component: an unproven seam can hide a dependency. Toward a chunk this server does not
-                        // track it is the edge of the tracked region instead. That chunk belongs to no unit, so it
-                        // cannot disagree with this one, and the moment it is tracked its boundaries are captured
-                        // and the sets merge then. Counting the region edge as unproven refused every component a
-                        // loaded region has, because a loaded region always ends in unloaded chunks.
-                        if (versions.containsKey(neighbor)) {
+                        // track it is the edge of the tracked region and does not refuse - unless a unit of this
+                        // server simulates that chunk, which is the same unproven seam seen from the other side.
+                        // Counting every region edge as unproven refused every component a loaded region has;
+                        // counting an owned one as an edge would hand the same seam to two authorities.
+                        if (versions.containsKey(neighbor) || ownedElsewhere.test(neighbor)) {
                             status = worst(status, Status.MISSING);
                         }
                         connected = false;

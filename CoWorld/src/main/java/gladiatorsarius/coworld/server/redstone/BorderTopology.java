@@ -102,6 +102,17 @@ public final class BorderTopology {
         }
     }
 
+    /** Whether a chunk this server does not track is simulated by a unit of its own, asked per dimension. */
+    private java.util.function.BiPredicate<String, Chunk> ownedElsewhere = (dimension, chunk) -> false;
+
+    /**
+     * Installs the ownership answer the chunk graph needs: a chunk a unit of this server simulates is a seam this
+     * server cannot read, so an untracked neighbour it owns must refuse the component beside it.
+     */
+    public void ownedElsewhere(java.util.function.BiPredicate<String, Chunk> oracle) {
+        this.ownedElsewhere = Objects.requireNonNull(oracle);
+    }
+
     private static final class DimensionStore {
         private final BorderBandIndex index;
         private final RedstoneSetGraph graph;
@@ -122,9 +133,10 @@ public final class BorderTopology {
         private List<Boundary> trackedBoundaries = List.of();
         private long trackedVersion = -1;
 
-        private DimensionStore(String dimension, int minY, int height, DependencyRuleRegistry registry) {
+        private DimensionStore(BorderTopology owner, String dimension, int minY, int height,
+                               DependencyRuleRegistry registry) {
             this.index = new BorderBandIndex(dimension, minY, minY + height, registry);
-            this.graph = new RedstoneSetGraph(index);
+            this.graph = new RedstoneSetGraph(index, chunk -> owner.ownedElsewhere.test(dimension, chunk));
             this.minY = minY;
             this.height = height;
         }
@@ -343,7 +355,7 @@ public final class BorderTopology {
         Objects.requireNonNull(dimension);
         var store = dimensions.get(dimension);
         if (store == null) {
-            store = new DimensionStore(dimension, minY, height, registry);
+            store = new DimensionStore(this, dimension, minY, height, registry);
             dimensions.put(dimension, store);
             dimensionVersion++;
             return store;
