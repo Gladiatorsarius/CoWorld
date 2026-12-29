@@ -40,6 +40,30 @@ The offer timeout starts when the real server creates the attempt and sends its 
 
 Source and destination name simulation roles, not necessarily remote machines. When the real server is source, its local simulation supplies the snapshot/final marker and stops at M; the remote destination still confirms installation before commitment. When it is destination, it installs the source state locally and records readiness/final installation itself before committing and starting M+1. Between two sub-servers, it relays both sides. Local calls replace self-addressed packets, not readiness, stop, generation checks or the serialized commit/abort decision. A chunk already owned by the intended destination needs no ownership transfer.
 
+## The child's destination role
+
+The offer authorizes preparation and `SubServerOffers` answers exactly that; what it cannot answer is whether the
+state is here. `SubServerDestination` holds the offer the child was made and records the boundary each member of the
+unit was installed at, and readiness goes out once every member has one: at most once per attempt, naming every
+member or not sent at all, and attesting nothing for a member outside the unit, a member of another dimension, a
+member at a generation the offer did not name, or a boundary that would move a member back. The commit and the abort
+end it, so an aborted attempt - which is what the offer timeout produces - attests nothing afterwards, and a member
+installed late cannot revive it.
+
+The boundary readiness names is the one the install anchored the chunk to, which is the state this child actually
+holds from the source. The ledger accepts it when it is at or after the frontier the chunk's committed state carries,
+which is the boundary the last commit installed - for a chunk the real server has always owned, the zero frontier -
+and not the tick the source has reached, so a fresh install anchor is enough for readiness. What catch-up is needed
+for is the installation that follows the stop: the destination attests the source's state through the stop tick M, and
+a destination that only holds a snapshot at N does not have it. Nothing applies the source's deltas to a child today -
+the client applies a relayed cycle to its own world copy, not to its child - so the child needs those results as its
+own preparation before it can answer installation.
+
+One more link is missing with it: the final marker reaches no child at all. The client registers the offer, the stop,
+the commit and the abort on its connection, so a child destination never receives `coworld:handover_final` and cannot
+install or attest the state that follows it. Both are work on the client chain, not gaps in the destination role
+itself.
+
 ## Messages
 
 Eight payloads carry one attempt: `coworld:handover_offer` (attempt ID, unit, both roles, per-member

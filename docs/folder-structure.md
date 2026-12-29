@@ -201,6 +201,7 @@ server/
 │   ├── SubServerChunkVersions.java     # produced boundary and install anchor of every chunk this child owns
 │   ├── SubServerChunkRandoms.java      # the random partitions this child owns, one per installed baseline
 │   ├── SubServerCycleDriver.java       # one restricted source per owned chunk and one heartbeat per tick
+│   ├── SubServerDestination.java       # the child's destination role: the boundary each member was installed at, and the readiness that follows
 │   ├── SubServerInputChannel.java      # the child's input lanes: a delivery frame in, watermarks out
 │   ├── ChildChunkSource.java           # the child's own chunk source: what a child can serve a rejoin from
 │   ├── ChildChunkHashes.java           # cached-chunk digests for a rejoin, captured inside a per-tick budget
