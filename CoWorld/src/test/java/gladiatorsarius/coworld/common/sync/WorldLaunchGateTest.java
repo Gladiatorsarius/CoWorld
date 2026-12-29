@@ -3,6 +3,9 @@ package gladiatorsarius.coworld.common.sync;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorldLaunchGateTest {
 	private static final int DEADLINE = 100;
@@ -41,6 +44,19 @@ class WorldLaunchGateTest {
 	void aRefusedTransferStopsTheLaunchAtOnce() {
 		assertEquals(WorldLaunchGate.Decision.REFUSE,
 			WorldLaunchGate.decide(ClientTransferStatus.REFUSED, false, 0, DEADLINE));
+	}
+
+	@Test
+	void aTransferStillOwedPartsAsksAgainOnItsCadence() {
+		assertTrue(WorldLaunchGate.shouldAskAgain(false, 20, 20), "a stalled transfer asks again on the cadence");
+		assertFalse(WorldLaunchGate.shouldAskAgain(false, 19, 20), "and not between two fires");
+		assertFalse(WorldLaunchGate.shouldAskAgain(false, 0, 20), "a transfer that just started is not asked for");
+		assertFalse(WorldLaunchGate.shouldAskAgain(true, 20, 20), "a complete transfer has nothing to ask for");
+	}
+
+	@Test
+	void aRetryIntervalThatCannotElapseIsRefused() {
+		assertThrows(IllegalArgumentException.class, () -> WorldLaunchGate.shouldAskAgain(false, 1, 0));
 	}
 
 	@Test

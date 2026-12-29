@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.client;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
+import gladiatorsarius.coworld.common.sync.WorldLaunchGate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClientWorldTransferTest {
@@ -219,8 +221,86 @@ class ClientWorldTransferTest {
 		var state = transfer();
 		state.onManifest(manifest(1L, "level.dat", "level"));
 
-		org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-			() -> state.onPart(new SyncPackets.SyncWorldPart(SESSION, theRevision, 0, 3L, 5L,
-				content("level"))));
+		// The packet itself is well formed - three bytes at offset two of a five-byte entry - so the refusal has to
+		// come from the transfer: a part that starts past where the entry's bytes end would leave a hole in staging.
+		assertThrows(SyncFailure.class,
+			() -> state.onPart(new SyncPackets.SyncWorldPart(SESSION, theRevision, 0, 2L, 5L, content("vel"))));
+	}
+
+	@Test
+	void aFullHaveListLaunchesAtOnceAndWritesNothing() throws Exception {
+		var state = transfer();
+		state.onManifest(manifest(1L, "level.dat", "level"));
+		Path level = Files.createDirectories(temp.resolve("child"));
+		Files.write(level.resolve("level.dat"), content("level"));
+
+		assertArrayEquals(new int[] {0}, state.haveList(level), "the level directory already holds the entry");
+
+		assertTrue(state.complete(), "a client that holds every entry is owed nothing and must not wait");
+		assertEquals(WorldLaunchGate.Decision.LAUNCH,
+			WorldLaunchGate.decide(state.gateStatus(), state.complete(), 0, 100));
+		assertTrue(state.installInto(level));
+		assertEquals(ClientWorldTransfer.Status.INSTALLED, state.status());
+	}
+
+	@Test
+	void aPartialHaveListIsSentOnlyTheRestAndCompletesTheLevelDirectory() throws Exception {
+		var state = transfer();
+		var manifest = manifest(1L, "level.dat", "level", "pack.zip", "pack");
+		state.onManifest(manifest);
+		Path level = Files.createDirectories(temp.resolve("child"));
+		Files.write(level.resolve("level.dat"), content("level"));
+
+		assertArrayEquals(new int[] {0}, state.haveList(level), "the unchanged entry is reused");
+		assertFalse(state.complete(), "the entry that changed is still owed");
+		assertArrayEquals(new int[] {1}, state.missing());
+		assertEquals(WorldLaunchGate.Decision.WAIT,
+			WorldLaunchGate.decide(state.gateStatus(), state.complete(), 5, 100));
+
+		// Only the entry the client does not hold travels; the one it holds is never asked for.
+		state.onPart(new SyncPackets.SyncWorldPart(SESSION, manifest.revisionId(), 1, 0L, 4L, content("pack")));
+
+		assertTrue(state.complete());
+		assertEquals(WorldLaunchGate.Decision.LAUNCH,
+			WorldLaunchGate.decide(state.gateStatus(), state.complete(), 0, 100));
+		assertTrue(state.installInto(level));
+		assertEquals(ClientWorldTransfer.Status.INSTALLED, state.status());
+		assertEquals("level", Files.readString(level.resolve("level.dat")),
+			"the entry the client held is kept, not rewritten");
+		assertEquals("pack", Files.readString(level.resolve("datapacks/pack.zip")),
+			"the level directory is completed with the entry that arrived instead of being replaced");
+	}
+
+	@Test
+	void aRepeatedManifestForAnInstalledRevisionKeepsItInstalled() throws Exception {
+		var state = transfer();
+		var manifest = manifest(1L, "level.dat", "level");
+		state.onManifest(manifest);
+		Path level = Files.createDirectories(temp.resolve("child"));
+		Files.write(level.resolve("level.dat"), content("level"));
+		state.haveList(level);
+		state.installInto(level);
+
+		state.onManifest(manifest);
+
+		assertEquals(ClientWorldTransfer.Status.INSTALLED, state.status(),
+			"an installed revision does not go back to waiting for a transfer that already finished");
+		assertTrue(state.complete());
+	}
+
+	@Test
+	void aRefusedTransferLeavesNoStagedBytesBehind() throws Exception {
+		var state = transfer();
+		state.onManifest(manifest(1L, "level.dat", "level"));
+		state.onPart(new SyncPackets.SyncWorldPart(SESSION, theRevision, 0, 0L, 5L, content("level")));
+		Path staged;
+		try (var revisions = Files.list(temp.resolve("transfers"))) {
+			staged = revisions.findFirst().orElseThrow();
+		}
+		assertTrue(Files.exists(staged.resolve("level.dat")), "the part that arrived was written");
+
+		state.refuse("the launch ran out of time");
+
+		assertFalse(Files.exists(staged), "a transfer that will not be installed keeps nothing on disk");
 	}
 }

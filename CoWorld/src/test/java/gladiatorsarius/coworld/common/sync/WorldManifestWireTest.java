@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
@@ -95,15 +96,17 @@ class WorldManifestWireTest {
 	}
 
 	@Test
-	void theRevisionSurvivesTheRoundTrip() {
-		var captured = new WorldManifest(List.of(entry(WorldRoot.WORLD, "level.dat", 5L, (byte) 1)), List.of(), 5L);
+	void theEntriesThatComeBackAreTheOnesTheRevisionWasMadeOf() {
+		var captured = new WorldManifest(List.of(
+			entry(WorldRoot.WORLD, "level.dat", 5L, (byte) 1),
+			entry(WorldRoot.DATAPACKS, "pack.zip", 4L, (byte) 2)), List.of(), 9L);
 		var wire = WorldManifestWire.forSession(captured, SESSION, SERVER, WORLD, 4L);
 
-		WorldManifest back = WorldManifestWire.fromWire(wire);
+		// The revision is a hash of the identity, the generation and the entries, so a manifest rebuilt from what came
+		// back names the same revision only when nothing was lost on the way. That is what the transfer relies on.
+		var rebuilt = WorldManifestWire.forSession(WorldManifestWire.fromWire(wire), SESSION, SERVER, WORLD,
+			wire.generation());
 
-		// The captured form carries no revision of its own; the transfer is keyed by the wire revision, so what has to
-		// survive is the entry set the plan is built from, which the test above pins.
-		assertEquals(1, back.entryCount());
-		assertEquals(wire.manifest().size(), back.entryCount());
+		assertArrayEquals(wire.revisionId(), rebuilt.revisionId());
 	}
 }

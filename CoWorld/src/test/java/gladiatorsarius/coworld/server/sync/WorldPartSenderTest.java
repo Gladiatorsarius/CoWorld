@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
+import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.WorldManifest;
 import gladiatorsarius.coworld.common.sync.WorldManifestEntry;
 import gladiatorsarius.coworld.common.sync.WorldRoot;
@@ -59,7 +60,7 @@ class WorldPartSenderTest {
 		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
 
 		var result = WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0],
-			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32);
+			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32, Long.MAX_VALUE);
 
 		assertEquals(3, result.parts());
 		assertEquals(70L, result.bytes());
@@ -74,7 +75,7 @@ class WorldPartSenderTest {
 		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
 
 		WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0],
-			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32);
+			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32, Long.MAX_VALUE);
 
 		assertEquals(SESSION, sent.get(0).sessionId());
 		assertArrayEquals(REVISION, sent.get(0).revisionId());
@@ -90,7 +91,7 @@ class WorldPartSenderTest {
 		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
 
 		var result = WorldPartSender.send(manifest(List.of(held, missing)), REVISION, SESSION, new int[] {0},
-			WorldPartSender.ofBytes(Map.of(held, first, missing, second)), sent::add, 32);
+			WorldPartSender.ofBytes(Map.of(held, first, missing, second)), sent::add, 32, Long.MAX_VALUE);
 
 		assertEquals(1, result.parts());
 		assertEquals(1, sent.get(0).entryIndex());
@@ -104,7 +105,7 @@ class WorldPartSenderTest {
 		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
 
 		var result = WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[] {0},
-			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32);
+			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32, Long.MAX_VALUE);
 
 		assertEquals(0, result.parts());
 		assertEquals(0L, result.bytes());
@@ -126,7 +127,7 @@ class WorldPartSenderTest {
 
 		IOException failure = assertThrows(IOException.class,
 			() -> WorldPartSender.send(manifest(List.of(good, bad)), REVISION, SESSION, new int[0], source,
-				sent::add, 32));
+				sent::add, 32, Long.MAX_VALUE));
 
 		assertEquals("unreadable", failure.getMessage());
 		assertEquals(2, sent.size(), "only the parts of the entry that could be read were sent");
@@ -147,7 +148,7 @@ class WorldPartSenderTest {
 		WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0], e -> {
 			opens.add(1);
 			return new java.io.ByteArrayInputStream(files.get(e));
-		}, part -> { }, 32);
+		}, part -> { }, 32, Long.MAX_VALUE);
 
 		assertEquals(1, opens.size(), "a three-part entry is opened once, not once per part");
 	}
@@ -164,7 +165,7 @@ class WorldPartSenderTest {
 			var stream = new TrackingStream(e.equals(one) ? first : second);
 			opened.add(stream);
 			return stream;
-		}, part -> { }, 32);
+		}, part -> { }, 32, Long.MAX_VALUE);
 
 		assertEquals(List.of(1, 1), opened.stream().map(TrackingStream::closes).toList(),
 			"each entry's stream is closed once, including the one the send moved on from");
@@ -182,7 +183,7 @@ class WorldPartSenderTest {
 		};
 
 		assertThrows(RuntimeException.class, () -> WorldPartSender.send(manifest(List.of(entry)), REVISION,
-			SESSION, new int[0], e -> stream, part -> { }, 32));
+			SESSION, new int[0], e -> stream, part -> { }, 32, Long.MAX_VALUE));
 
 		assertEquals(1, stream.closes(), "a send that fails still closes the stream it had open");
 	}
@@ -211,7 +212,7 @@ class WorldPartSenderTest {
 		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
 
 		var result = WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0],
-			WorldPartSender.ofBytes(Map.of(entry, empty)), sent::add, 32);
+			WorldPartSender.ofBytes(Map.of(entry, empty)), sent::add, 32, Long.MAX_VALUE);
 
 		assertEquals(0, result.parts());
 		assertTrue(sent.isEmpty());
@@ -223,10 +224,27 @@ class WorldPartSenderTest {
 		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
 		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
 
-		assertThrows(IllegalArgumentException.class,
+		// The have-list comes from the client, so an index this manifest does not have is a refusal and not a crash on
+		// the server thread: the answer names entry 3 of a one-entry manifest.
+		SyncFailure refused = assertThrows(SyncFailure.class,
 			() -> WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[] {3},
-				WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32));
+				WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32, Long.MAX_VALUE));
+		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, refused.reason());
 		assertTrue(sent.isEmpty());
+	}
+
+	@Test
+	void oneAnswerCarriesAtMostItsByteBudgetAndNamesWhatIsLeft() throws Exception {
+		byte[] data = content(70);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		var result = WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0],
+			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32, 40);
+
+		assertEquals(1, result.parts(), "a second part would carry the answer past its budget");
+		assertEquals(32L, result.bytes());
+		assertEquals(2, result.remaining(), "the rest of the entry is left for the next answer");
 	}
 
 	private static byte[] rebuild(List<SyncPackets.SyncWorldPart> parts, int length) {
@@ -244,7 +262,7 @@ class WorldPartSenderTest {
 		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
 
 		WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0],
-			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 48);
+			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 48, Long.MAX_VALUE);
 
 		assertArrayEquals(data, rebuild(sent, 200));
 	}
@@ -255,6 +273,6 @@ class WorldPartSenderTest {
 
 		assertThrows(IOException.class,
 			() -> WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, new int[0],
-				WorldPartSender.ofBytes(Map.of()), part -> { }, 32));
+				WorldPartSender.ofBytes(Map.of()), part -> { }, 32, Long.MAX_VALUE));
 	}
 }
