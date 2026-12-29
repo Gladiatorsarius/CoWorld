@@ -159,6 +159,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var problem = new AtomicReference<String>();
 		var tick = new AtomicInteger();
 		var carried = new AtomicReference<UUID>();
+		var destinationStand = new AtomicReference<net.minecraft.world.entity.Entity>();
 		var destination = new AtomicReference<UUID>();
 		var inSnapshot = new AtomicReference<net.minecraft.world.entity.Entity>();
 		// Both lookups, taken at the tail that produced the verdict: the entity manager's UUID lookup and the chunk
@@ -208,16 +209,19 @@ public final class SnapshotGeneralInstallGameTest {
 						return;
 					}
 					snapshotBytes.set(staged);
-					standing.discard();
-					inSnapshot.set(null);
+					// The prologue stand stays alive. A discard here is handed to the entity manager, which does not
+					// run for a chunk at this level, so the stand comes back as a live entity and the install's
+					// comparison counts it: it leaves as one of the destination's own entities instead.
 					// The destination carries one the snapshot does not, so the install has to remove it.
-					destination.set(stand(level, chunk, held.ground(10, 10) + 1, 10).getUUID());
+					destinationStand.set(stand(level, chunk, held.ground(10, 10) + 1, 10));
+					destination.set(destinationStand.get().getUUID());
 					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, held.ground(4, 4) + 1,
 						chunk.getMinBlockZ() + 4), Blocks.DIRT.defaultBlockState());
 					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, held.ground(11, 11) + 1,
 						chunk.getMinBlockZ() + 11), Blocks.STONE.defaultBlockState());
 				}
-				installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
+				installThenVerify(level, chunk, snapshotBytes.get(), withStands(level, chunk, inSnapshot.get(),
+					destinationStand.get()), result, pending);
 				if (result.get() != null && atVerdict.get() == null) {
 					var found = level.getEntity(carried.get());
 					var seen = entitiesOf(level, chunk).stream()
@@ -442,6 +446,22 @@ public final class SnapshotGeneralInstallGameTest {
 		if (!verified.awaitsVerification()) {
 			result.set(verified);
 		}
+	}
+
+	/**
+	 * The chunk's entities, including the stands this fixture placed: an entity added at a paused tail is handed to the
+	 * entity manager, which does not run for a chunk at this level, so the level's own lookup can miss it in the same
+	 * tail. The install has to be told about them, or it leaves them in place.
+	 */
+	private static List<? extends net.minecraft.world.entity.Entity> withStands(ServerLevel level, ChunkPos position,
+			net.minecraft.world.entity.Entity... stands) {
+		var entities = new java.util.ArrayList<net.minecraft.world.entity.Entity>(entitiesOf(level, position));
+		for (var stand : stands) {
+			if (stand == null || stand.isRemoved()) continue;
+			boolean known = entities.stream().anyMatch(entity -> entity.getUUID().equals(stand.getUUID()));
+			if (!known) entities.add(stand);
+		}
+		return entities;
 	}
 
 	/** The entities the destination chunk holds now, which a capture and the install both compare as part of it. */

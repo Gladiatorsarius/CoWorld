@@ -149,10 +149,12 @@ public final class ResidentChunkGeneralInstall {
 				position.x() + "," + position.z(), light);
 			return Outcome.REFUSED_LIGHT;
 		}
+		var created = List.<Entity>of();
 		try {
 			// The entities go last before verification: the destination's leave the level, the snapshot's arrive
 			// vehicle first, and an entity the snapshot does not carry is gone rather than merged.
 			var entityResult = SnapshotEntityRestore.replaceAtPausedTickTail(level, position, batch, entities);
+			created = entityResult.installed();
 			if (!entityResult.replaced()) {
 				CoWorldLog.info("[install] entities refused chunk={} reason={} detail={}",
 					position.x() + "," + position.z(), entityResult.outcome(), entityResult.detail());
@@ -174,8 +176,17 @@ public final class ResidentChunkGeneralInstall {
 			// processed the removal yet: a chunk at this level need not tick entities, and the removal it would do
 			// there is exactly the step that has not run. Counting such an entity would refuse a correct install for
 			// the destination's own entity that the install has already taken out.
-			var live = level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
-				entity -> !entity.isRemoved() && entity.chunkPosition().equals(position));
+			var live = new ArrayList<Entity>(level.getEntities(
+				net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
+				entity -> !entity.isRemoved() && entity.chunkPosition().equals(position)));
+			// The restore's own entities are part of the chunk from the moment it created them, whether or not the
+			// entity manager has taken them in yet: an addition made at a paused tail is processed on a later tick,
+			// and this comparison runs in the same one. Without them a correct install reads as an empty chunk.
+			for (var added : created) {
+				boolean known = added.isRemoved();
+				for (var present : live) known |= present.getUUID().equals(added.getUUID());
+				if (!known) live.add(added);
+			}
 			// Without the light section: the published-light read is the one part of a capture that can meet the
 			// engine's publication gate, and this comparison does not need it - matchesAsInstalled skips the light and
 			// the flag, and the deferred verification owns them.
