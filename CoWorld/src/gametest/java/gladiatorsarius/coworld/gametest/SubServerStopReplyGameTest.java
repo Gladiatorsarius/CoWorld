@@ -53,10 +53,10 @@ public final class SubServerStopReplyGameTest {
 			"the child's own lane takes the delivery");
 
 		var versions = new SubServerChunkVersions();
-		helper.assertTrue(versions.anchor(chunk, 40L, 3L), "the install anchored the member");
-		helper.assertTrue(versions.advance(chunk, 41L), "the next completed tick changed the chunk");
-		helper.assertTrue(versions.unchanged(chunk, 42L), "and the one after it did not");
-		var boundary = versions.boundary(chunk).orElse(null);
+		helper.assertTrue(versions.anchor(dimension, chunk, 40L, 3L), "the install anchored the member");
+		helper.assertTrue(versions.advance(dimension, chunk, 41L), "the next completed tick changed the chunk");
+		helper.assertTrue(versions.unchanged(dimension, chunk, 42L), "and the one after it did not");
+		var boundary = versions.boundary(dimension, chunk).orElse(null);
 		helper.assertTrue(boundary != null && boundary.completedTick() == 42L,
 			"the child reached tick 42, not the tick it was anchored at");
 

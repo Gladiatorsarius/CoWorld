@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,7 +35,15 @@ public final class SubServerChunkVersions {
 		}
 	}
 
-	private final Map<ChunkPos, Boundary> boundaries = new ConcurrentHashMap<>();
+	/** One chunk's identity: a position means nothing without the dimension it is in. */
+	public record Key(Identifier dimension, ChunkPos position) {
+		public Key {
+			Objects.requireNonNull(dimension, "dimension");
+			Objects.requireNonNull(position, "position");
+		}
+	}
+
+	private final Map<Key, Boundary> boundaries = new ConcurrentHashMap<>();
 
 	/**
 	 * Records the boundary an install anchored this chunk to. A chunk already at a boundary keeps the newer one: an
@@ -42,15 +51,15 @@ public final class SubServerChunkVersions {
 	 *
 	 * @return false when the anchor is older than what this chunk already has
 	 */
-	public boolean anchor(ChunkPos position, long completedTick, long version) {
-		Objects.requireNonNull(position, "position");
+	public boolean anchor(Identifier dimension, ChunkPos position, long completedTick, long version) {
+		var key = new Key(dimension, position);
 		var incoming = new Boundary(completedTick, version);
-		var current = boundaries.get(position);
+		var current = boundaries.get(key);
 		if (current != null && (incoming.completedTick() < current.completedTick()
 				|| incoming.version() < current.version())) {
 			return false;
 		}
-		boundaries.put(position, incoming);
+		boundaries.put(key, incoming);
 		return true;
 	}
 
@@ -60,11 +69,12 @@ public final class SubServerChunkVersions {
 	 *
 	 * @return false when the chunk was never anchored, or the tick does not move forward
 	 */
-	public boolean advance(ChunkPos position, long completedTick) {
-		if (position == null) return false;
-		var current = boundaries.get(position);
+	public boolean advance(Identifier dimension, ChunkPos position, long completedTick) {
+		if (dimension == null || position == null) return false;
+		var key = new Key(dimension, position);
+		var current = boundaries.get(key);
 		if (current == null || completedTick <= current.completedTick()) return false;
-		boundaries.put(position, new Boundary(completedTick, current.version() + 1));
+		boundaries.put(key, new Boundary(completedTick, current.version() + 1));
 		return true;
 	}
 
@@ -72,32 +82,34 @@ public final class SubServerChunkVersions {
 	 * Records one completed tick that changed nothing in this chunk: the completed tick moves forward and the version
 	 * stays where it is, which is the rule for a checked-unchanged tick.
 	 */
-	public boolean unchanged(ChunkPos position, long completedTick) {
-		if (position == null) return false;
-		var current = boundaries.get(position);
+	public boolean unchanged(Identifier dimension, ChunkPos position, long completedTick) {
+		if (dimension == null || position == null) return false;
+		var key = new Key(dimension, position);
+		var current = boundaries.get(key);
 		if (current == null || completedTick <= current.completedTick()) return false;
-		boundaries.put(position, new Boundary(completedTick, current.version()));
+		boundaries.put(key, new Boundary(completedTick, current.version()));
 		return true;
 	}
 
 	/** The boundary this chunk is at, or empty when the child owns nothing there. */
-	public Optional<Boundary> boundary(ChunkPos position) {
-		return Optional.ofNullable(position == null ? null : boundaries.get(position));
+	public Optional<Boundary> boundary(Identifier dimension, ChunkPos position) {
+		if (dimension == null || position == null) return Optional.empty();
+		return Optional.ofNullable(boundaries.get(new Key(dimension, position)));
 	}
 
 	/** The catch-up boundary of a chunk, in the form the sync lane uses. */
-	public Optional<ChunkCatchUp.Boundary> catchUpBoundary(ChunkPos position) {
-		return boundary(position).map(boundary -> new ChunkCatchUp.Boundary(boundary.completedTick(),
+	public Optional<ChunkCatchUp.Boundary> catchUpBoundary(Identifier dimension, ChunkPos position) {
+		return boundary(dimension, position).map(boundary -> new ChunkCatchUp.Boundary(boundary.completedTick(),
 			boundary.version()));
 	}
 
 	/** Drops a chunk this child no longer owns, so a later anchor starts clean rather than reviving the old version. */
-	public boolean drop(ChunkPos position) {
-		return position != null && boundaries.remove(position) != null;
+	public boolean drop(Identifier dimension, ChunkPos position) {
+		return dimension != null && position != null && boundaries.remove(new Key(dimension, position)) != null;
 	}
 
 	/** Every chunk this child holds a boundary for. */
-	public Set<ChunkPos> chunks() {
+	public Set<Key> chunks() {
 		return Set.copyOf(boundaries.keySet());
 	}
 }

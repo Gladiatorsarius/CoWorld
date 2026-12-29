@@ -46,7 +46,7 @@ public final class SubServerStopsGameTest {
 		helper.assertTrue(channel.receive(InputRelay.deliveryFrame(delivery)) == SubServerInputChannel.Routed.ACCEPTED,
 			"the child's own lane takes the delivery");
 		var versions = new SubServerChunkVersions();
-		helper.assertTrue(versions.anchor(chunk, 40L, 3L), "the install anchored the member");
+		helper.assertTrue(versions.anchor(dimension, chunk, 40L, 3L), "the install anchored the member");
 
 		var stops = new SubServerStops();
 		helper.assertTrue(stops.stop(7L, unit), "the first stop is new");
@@ -84,7 +84,7 @@ public final class SubServerStopsGameTest {
 			channel.receive(InputRelay.deliveryFrame(held));
 		}
 		var versions = new SubServerChunkVersions();
-		helper.assertTrue(versions.anchor(chunk, 40L, 3L), "the install anchored the member");
+		helper.assertTrue(versions.anchor(dimension, chunk, 40L, 3L), "the install anchored the member");
 
 		var stops = new SubServerStops();
 		helper.assertTrue(stops.stop(9L, unit), "the stop is new");

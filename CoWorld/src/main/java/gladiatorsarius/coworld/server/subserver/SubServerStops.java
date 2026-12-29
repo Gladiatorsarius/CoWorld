@@ -82,7 +82,7 @@ public final class SubServerStops {
 
 	private void captureOne(Pending pending, SubServerChunkVersions versions, SubServerInputChannel inputs) {
 		for (var chunk : pending.unit.chunks()) {
-			versions.boundary(chunk).ifPresentOrElse(member -> {
+			versions.boundary(pending.unit.dimension(), chunk).ifPresentOrElse(member -> {
 				pending.stoppedAt.put(chunk, member.completedTick());
 				pending.frontier.put(chunk, member);
 			}, () -> pending.unbound.add(chunk));

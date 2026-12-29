@@ -153,7 +153,7 @@ public final class SubServerAgent {
 		// that was still waiting for its light is no longer this child's to verify or to publish.
 		var position = new ChunkPos(chunkX, chunkZ);
 		snapshots.dropPending(dimension, position);
-		versions.drop(position);
+		versions.drop(Identifier.parse(dimension), position);
 		if (randoms.holds(position)) {
 			randoms.release(position);
 		}
@@ -457,11 +457,14 @@ public final class SubServerAgent {
 	static void recordCompletedTick(SubServerChunkVersions versions, SubServerCycleDriver.Produced cycle) {
 		for (var frontier : cycle.frontiers().values()) {
 			for (var member : frontier.chunks().keySet()) {
+				// The member names its own dimension: a child can own the same x/z in two of them, and a boundary
+				// recorded against the wrong one would report a tick that dimension never completed.
+				var dimension = Identifier.parse(member.dimension());
 				var position = new ChunkPos(member.x(), member.z());
 				if (cycle.records().containsKey(member)) {
-					versions.advance(position, frontier.tick());
+					versions.advance(dimension, position, frontier.tick());
 				} else {
-					versions.unchanged(position, frontier.tick());
+					versions.unchanged(dimension, position, frontier.tick());
 				}
 			}
 		}
