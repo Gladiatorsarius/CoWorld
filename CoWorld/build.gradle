@@ -23,10 +23,13 @@ loom {
 	}
 }
 
+// The game test mod's id: the source set fabricApi creates, and the namespace of every test id.
+def gameTestModId = 'coworld-gametest'
+
 fabricApi {
 	configureTests {
 		createSourceSet = true
-		modId = "coworld-gametest"
+		modId = gameTestModId
 		enableGameTests = true
 		enableClientGameTests = true
 		eula = true
@@ -55,49 +58,89 @@ loom {
 def gameTestSourceRoot = file('src/gametest/java')
 def gameTestSources = fileTree('src/gametest/java').matching { include '**/*.java' }
 def generatedGameTestFiles = layout.buildDirectory.dir('generated/gametest')
-// The id in src/gametest/resources/fabric.mod.json, which is the namespace of every test id.
-def gameTestModId = 'coworld-gametest'
 def gameTestModJson = file('src/gametest/resources/fabric.mod.json')
 def serverEntrypointMarker = '"__coworld_gametest_entrypoints__"'
 def clientEntrypointMarker = '"__coworld_client_gametest_entrypoints__"'
 
-// The methods a class declares with @GameTest, read across wrapped declarations: the annotation may
-// carry arguments over several lines, another annotation may follow it, and the signature may start on
-// a later line. Each method carries the annotation's manualOnly flag: a class with such a method is
-// still registered, because it is an entrypoint and a person can still run it by name, but the server
-// filters it out of a selector match, so it gets no id and the count comparison stays true.
-def gameTestMethods = { String text ->
-	def methods = []
-	def lines = text.readLines()
-	for (int i = 0; i < lines.size(); i++) {
-		if (!(lines[i] ==~ /\s*@GameTest\b.*/)) continue
-		def annotation = lines[i]
-		def open = annotation.count('(')
-		def close = annotation.count(')')
-		def end = i
-		while (open > close && end + 1 < lines.size()) {
-			end++
-			annotation += ' ' + lines[end]
-			open += lines[end].count('(')
-			close += lines[end].count(')')
+// The source without its comments, with the line structure kept: a doc comment that mentions a rule, or a
+// commented-out annotation, must not change what the scan decides.
+def gameTestCode = { String text ->
+	text.replaceAll(/(?s)\/\*.*?\*\//) { String comment -> comment.replaceAll(/[^\n]/, ' ') }
+		.replaceAll(/(?m)\/\/.*$/, '')
+}
+
+def skipSpace = { String code, int from ->
+	def index = from
+	while (index < code.length() && Character.isWhitespace(code.charAt(index))) index++
+	index
+}
+
+def matchingParen = { String code, int open ->
+	def depth = 0
+	for (int i = open; i < code.length(); i++) {
+		def character = code.charAt(i)
+		if (character == '(' as char) {
+			depth++
+		} else if (character == ')' as char) {
+			depth--
+			if (depth == 0) return i
 		}
-		def signature = lines[(end + 1)..<lines.size()].join(' ').trim()
-		while (signature.startsWith('@')) {
-			signature = signature.replaceFirst(/^@[A-Za-z0-9_.]+\s*(\((?:[^()]|\([^()]*\))*\))?\s*/, '')
-		}
-		def method = (signature =~ /([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/)
-		if (method.find()) {
-			methods << [name: method.group(1), manualOnly: (annotation =~ /manualOnly\s*=\s*true/).find()]
-		}
-		i = end
 	}
-	methods
+	-1
 }
 
 // An abstract class cannot be an entrypoint: Fabric instantiates every entrypoint class, so registering
-// one kills the run at boot. Its methods belong to whatever concrete class carries them.
-def gameTestIsAbstract = { String text ->
-	(text =~ /(?m)\babstract\s+class\b/).find()
+// one kills the run at boot. Matched on the declaration, not on any mention of the words.
+def gameTestIsAbstract = { String code ->
+	(code =~ /(?m)^\s*(?:(?:public|protected|private|final|sealed|non-sealed|strictfp)\s+)*abstract\s+class\b/).find()
+}
+
+// The client game tests are entrypoints by interface, and the declaration may wrap over lines.
+def gameTestImplementsClient = { String code ->
+	(code =~ /implements\s+[^{]*\bFabricClientGameTest\b/).find()
+}
+
+// The tests a class declares, read across wrapped declarations: the annotation may carry arguments over
+// several lines, another annotation may follow it, and the signature may start on a later line or on the
+// annotation's own line. Each test carries the annotation's manualOnly flag: a class with such a test is
+// still registered, because it is an entrypoint and a person can still run it by name, but the server
+// filters it out of a selector match, so it gets no id and the count comparison stays true.
+def gameTestMethods = { String code ->
+	def methods = []
+	def annotation = (code =~ /(?m)^[ \t]*@GameTest\b/)
+	while (annotation.find()) {
+		def cursor = annotation.end()
+		def args = ''
+		def open = skipSpace(code, cursor)
+		if (open < code.length() && code.charAt(open) == '(' as char) {
+			def close = matchingParen(code, open)
+			if (close < 0) break
+			args = code.substring(open, close + 1)
+			cursor = close + 1
+		}
+		// another annotation may sit between this one and the signature
+		while (true) {
+			def next = skipSpace(code, cursor)
+			if (next >= code.length() || code.charAt(next) != '@' as char) break
+			def name = next + 1
+			while (name < code.length() && (Character.isLetterOrDigit(code.charAt(name))
+				|| code.charAt(name) == '_' as char || code.charAt(name) == '.' as char || code.charAt(name) == '$' as char)) name++
+			def after = skipSpace(code, name)
+			if (after < code.length() && code.charAt(after) == '(' as char) {
+				def close = matchingParen(code, after)
+				if (close < 0) break
+				cursor = close + 1
+			} else {
+				cursor = name
+			}
+		}
+		def method = (code =~ /([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/)
+		method.region(cursor, code.length())
+		if (method.find()) {
+			methods << [name: method.group(1), manualOnly: (args =~ /manualOnly\s*=\s*true/).find()]
+		}
+	}
+	methods
 }
 
 // The one scan. A class name comes from its source path, which is the same name the entrypoint list
@@ -106,27 +149,31 @@ def scanGameTests = { FileCollection sources ->
 	def server = [] as Set
 	def client = [] as Set
 	def ids = [] as Set
-	def texts = [:]
+	def codes = [:]
 	sources.files.sort { it.path }.each { source ->
 		def relative = gameTestSourceRoot.toPath().relativize(source.toPath()).toString().replace(File.separator, '/')
 		def className = relative.substring(0, relative.length() - '.java'.length()).replace('/', '.')
 		if (className.contains('.support.')) return
-		texts[className] = source.getText('UTF-8')
+		codes[className] = gameTestCode(source.getText('UTF-8'))
 	}
-	def known = texts.keySet().collect { it.substring(it.lastIndexOf('.') + 1) } as Set
-	texts.each { className, text ->
-		if (gameTestIsAbstract(text)) return
+	def declared = codes.collectEntries { name, code -> [(name): gameTestMethods(code)] }
+	// Only a class that declares a test is one an entrypoint can inherit a test from; a shared base that
+	// declares none is a helper like any other.
+	def testClasses = declared.findAll { name, methods -> !methods.isEmpty() }.keySet()
+		.collect { it.substring(it.lastIndexOf('.') + 1) } as Set
+	codes.each { className, code ->
+		if (gameTestIsAbstract(code)) return
 		// The server registers the entrypoint class and attributes an inherited test method to it, so a
-		// subclass of a game test class would get ids this scan cannot produce. Fail instead of writing a
-		// list that runs a subset and still reports success.
-		def parent = (text =~ /(?m)^.*\bclass\s+[A-Za-z0-9_$]+[^{]*\bextends\s+([A-Za-z0-9_$.]+)/)
-		if (parent.find() && known.contains(parent.group(1).tokenize('.').last())) {
-			throw new GradleException("${className} extends the game test class ${parent.group(1)}: the scan does not "
-				+ 'follow inherited @GameTest methods, so declare the test in the class that is registered')
+		// subclass of a class that declares tests would get ids this scan cannot produce. Fail instead of
+		// writing a list that runs a subset and still reports success.
+		def parent = (code =~ /(?m)^.*\bclass\s+[A-Za-z0-9_$]+[^{]*\bextends\s+([A-Za-z0-9_$.]+)/)
+		if (parent.find() && testClasses.contains(parent.group(1).tokenize('.').last())) {
+			throw new GradleException("${className} extends ${parent.group(1)}, which declares game tests: the scan does "
+				+ 'not follow inherited @GameTest methods, so declare the test in the class that is registered')
 		}
-		def methods = gameTestMethods(text)
+		def methods = declared[className]
 		if (!methods.isEmpty()) server << className
-		if (text =~ /(?m)^.*\bimplements\b[^{]*\bFabricClientGameTest\b/) client << className
+		if (gameTestImplementsClient(code)) client << className
 		def simple = className.substring(className.lastIndexOf('.') + 1)
 		methods.findAll { !it.manualOnly }.each { method ->
 			ids << "${gameTestModId}:" + (simple + '_' + method.name).replaceAll(/([a-z])([A-Z])/, '$1_$2').toLowerCase(Locale.ROOT)
@@ -233,6 +280,10 @@ tasks.register('checkGameTestFilter') {
 		}
 		def ids = gameTestList('ids.txt')
 		def pattern = gameTestPattern(selector)
+		if (pattern != selector) {
+			logger.warn("-PgameTestFilter=${selector} reaches the server as ${pattern}: it stops at the first character "
+				+ "outside lowercase identifiers, ':', '/', '.', '-', '*' and '?'")
+		}
 		def chosen = ids.findAll { it ==~ gameTestGlob(pattern) }
 		if (chosen.isEmpty()) {
 			throw new GradleException("-PgameTestFilter=${selector} selects no game test: the server reads the "
@@ -289,7 +340,9 @@ tasks.named('runGameTest') {
 		// check without this run having written one. File.delete() rather than the script's delete, which
 		// the configuration cache refuses to call from a task action.
 		def stale = gameTestLogFile.get().asFile
-		if (stale.exists()) stale.delete()
+		if (stale.exists() && !stale.delete()) {
+			throw new GradleException("cannot delete the game test log at ${stale}, so the check below could read a stale one")
+		}
 	}
 	if (gameTestFilter.isPresent()) {
 		systemProperty 'fabric-api.gametest.filter', gameTestFilter.get()
