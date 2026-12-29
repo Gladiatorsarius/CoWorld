@@ -91,6 +91,14 @@ class HandoverPacketsTest {
 	}
 
 	@Test
+	void aPayloadPrintsItsLengthRatherThanAnArrayIdentity() {
+		var bookkeeping = new HandoverPackets.InputBookkeeping(new byte[] {1, 2, 3});
+
+		assertEquals("InputBookkeeping[3 bytes]", bookkeeping.toString(),
+			"a log line says how much bookkeeping travels, not where the array lives");
+	}
+
+	@Test
 	void payloadsWithDifferentBytesAreNotTheSameValue() {
 		var one = new HandoverPackets.InputBookkeeping(new byte[] {1, 2});
 		var other = new HandoverPackets.InputBookkeeping(new byte[] {1, 3});
