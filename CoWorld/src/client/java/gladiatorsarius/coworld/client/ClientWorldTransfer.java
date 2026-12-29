@@ -79,10 +79,16 @@ public final class ClientWorldTransfer {
 	public void onManifest(SyncPackets.WorldManifest manifest) throws IOException, SyncFailure {
 		Objects.requireNonNull(manifest, "manifest");
 		if (wire != null && Arrays.equals(wire.revisionId(), manifest.revisionId())
-			&& status == Status.RECEIVING) {
+			&& (status == Status.RECEIVING || status == Status.INSTALLED)) {
+			// The same revision again changes nothing: a transfer under way keeps its parts, and an installed world
+			// stays installed instead of going back to waiting for a transfer that already finished.
 			return;
 		}
 		WorldManifest captured = WorldManifestWire.fromWire(manifest);
+		if (transfer != null) {
+			// The parts of a revision that is no longer offered are of no use to this one, so they do not stay on disk.
+			transfer.discard();
+		}
 		this.wire = manifest;
 		this.transfer = new WorldTransferClient(captured, manifest.revisionId(),
 			stagingRoot.resolve(revisionName(manifest.revisionId())));
@@ -94,6 +100,17 @@ public final class ClientWorldTransfer {
 	public int[] haveList(Path levelDirectory) {
 		if (transfer == null) return new int[0];
 		return transfer.haveList(levelDirectory);
+	}
+
+	/** Record what the answer said this client holds, so those entries are neither asked for nor waited on. */
+	public void reuse(int[] held) {
+		if (transfer == null) return;
+		transfer.reuse(held);
+	}
+
+	/** The entry indexes this client holds now: what it already had plus what has arrived since. */
+	public int[] haveNow() {
+		return transfer == null ? new int[0] : transfer.haveNow();
 	}
 
 	/** The entry indexes still missing, ascending. */
@@ -144,10 +161,13 @@ public final class ClientWorldTransfer {
 	public void refuse(String why) {
 		status = Status.REFUSED;
 		reason = why;
+		// A refused transfer will not be installed, so its staged bytes are not kept on disk for nothing.
+		if (transfer != null) transfer.discard();
 	}
 
 	/** Forget everything, which is what a disconnect does. */
 	public void clear() {
+		if (transfer != null) transfer.discard();
 		wire = null;
 		transfer = null;
 		status = Status.NONE;

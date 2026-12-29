@@ -399,6 +399,15 @@ public final class ClientSyncBridge {
 		}
 	}
 
+	/**
+	 * Runs one filesystem task on the sync worker, so a caller that has to read a directory does not read it on the
+	 * client thread. False when the worker already holds as much as it takes.
+	 */
+	public boolean submitOffThread(Runnable task) {
+		java.util.Objects.requireNonNull(task, "task");
+		return writes.submit(task);
+	}
+
 	/** The worker over the cache root, set up on first use. */
 	private static CacheEvictor openEvictor(Path allCaches, long declared) throws IOException, SyncFailure {
 		try {

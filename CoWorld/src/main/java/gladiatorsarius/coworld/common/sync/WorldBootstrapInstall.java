@@ -28,6 +28,11 @@ import java.util.UUID;
  * either a world from an earlier launch or one the child generated, and neither is this capture. A failure at any
  * point leaves no level directory behind.
  *
+ * <p>{@link #complete} is the one exception, for a transfer that reused what the client already held: the entries that
+ * did not travel are already in the level directory, verified by the hash the client answered with, and only the
+ * entries that did arrive are written into it. The directory is completed, not replaced, so nothing of the world it
+ * already holds is thrown away; a file that is not an entry of this revision is still not merged.
+ *
  * <p>The kinds are placed where a vanilla server reads them: the world root at the level directory itself, datapacks
  * under {@code datapacks/}, players under {@code playerdata/}, advancements under {@code advancements/} and statistics
  * under {@code stats/}. An entry whose path would escape its directory is refused.
@@ -99,6 +104,73 @@ public final class WorldBootstrapInstall {
 		Path source = stagingDirectory.toAbsolutePath().normalize();
 		return install(manifest, index -> Files.newInputStream(destination(source, manifest.entries().get(index))),
 			levelDirectory);
+	}
+
+	/**
+	 * Complete a level directory that already holds verified entries of this revision, writing only the entries that
+	 * did not travel.
+	 *
+	 * <p>The held entries are not in the staging directory and are not written here: their hash was the answer that
+	 * kept them from travelling, and this only confirms that the file the answer named is still there with the length
+	 * the manifest records. Every other entry is copied from the staging directory into the level directory, checked
+	 * against its recorded length and SHA-256 as it is written, so a changed entry replaces the stale copy it had.
+	 *
+	 * @throws SyncFailure when a held entry is gone or no longer the recorded length, an entry does not match its
+	 * 	recorded bytes, or the destination is not a level directory this revision can be completed in
+	 */
+	public static Installed complete(WorldManifest manifest, Path stagingDirectory, Path levelDirectory, int[] held)
+		throws IOException, SyncFailure {
+		Objects.requireNonNull(manifest, "manifest");
+		Objects.requireNonNull(stagingDirectory, "staging directory");
+		Objects.requireNonNull(levelDirectory, "level directory");
+		Objects.requireNonNull(held, "held entries");
+		Path source = stagingDirectory.toAbsolutePath().normalize();
+		Path target = levelDirectory.toAbsolutePath().normalize();
+		if (!Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+			throw SyncFailure.unsupported("level directory is not a plain directory: " + target);
+		}
+		boolean[] reuse = new boolean[manifest.entryCount()];
+		int previous = -1;
+		for (int index : held) {
+			if (index < 0 || index >= manifest.entryCount() || index <= previous) {
+				throw SyncFailure.protocolViolation("invalid held world entry index");
+			}
+			reuse[index] = true;
+			previous = index;
+		}
+		int entries = 0;
+		long bytes = 0;
+		byte[] buffer = new byte[BUFFER_BYTES];
+		for (int index = 0; index < manifest.entryCount(); index++) {
+			WorldManifestEntry entry = manifest.entries().get(index);
+			Path destination = destination(target, entry);
+			if (reuse[index]) {
+				if (!Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)
+					|| Files.size(destination) != entry.storedLength()) {
+					throw SyncFailure.revisionChanged("level directory lost the held entry " + entry.path());
+				}
+				continue;
+			}
+			Files.createDirectories(destination.getParent());
+			MessageDigest digest = ManifestBuilder.digest();
+			long copied = 0;
+			try (InputStream input = Files.newInputStream(destination(source, entry));
+				 OutputStream output = Files.newOutputStream(destination, StandardOpenOption.CREATE,
+					 StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+				int read;
+				while ((read = input.read(buffer)) >= 0) {
+					digest.update(buffer, 0, read);
+					output.write(buffer, 0, read);
+					copied += read;
+				}
+			}
+			if (copied != entry.storedLength() || !Arrays.equals(digest.digest(), entry.sha256())) {
+				throw SyncFailure.hashMismatch("world bootstrap entry does not match its capture: " + entry.path());
+			}
+			entries++;
+			bytes += copied;
+		}
+		return new Installed(entries, bytes);
 	}
 
 	/** Where one install reads an entry's bytes from. */

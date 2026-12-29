@@ -116,12 +116,18 @@ public final class WorldTransferReceiver implements AutoCloseable {
 		received[entryIndex] += data.length;
 	}
 
+	/** Whether every recorded byte of one entry is here, so no part of it is still owed. */
+	public boolean holds(int index) {
+		return index >= 0 && index < manifest.entryCount()
+			&& received[index] >= manifest.entries().get(index).storedLength();
+	}
+
 	/** The entry indexes whose recorded bytes are not all here yet, ascending. */
 	public int[] missing() {
 		int[] missing = new int[manifest.entryCount()];
 		int count = 0;
 		for (int index = 0; index < manifest.entryCount(); index++) {
-			if (received[index] < manifest.entries().get(index).storedLength()) {
+			if (!holds(index)) {
 				missing[count++] = index;
 			}
 		}
@@ -139,13 +145,35 @@ public final class WorldTransferReceiver implements AutoCloseable {
 	 * @throws SyncFailure naming the first entry that does not match, or one that never arrived in full
 	 */
 	public void verify() throws IOException, SyncFailure {
+		verify(new int[0]);
+	}
+
+	/**
+	 * The same check, for a transfer that reuses entries the client already holds.
+	 *
+	 * <p>A held entry is not in this staging directory: its bytes never travelled, because the client answered the
+	 * manifest with its hash. Those entries are skipped here and are written where they already are, in the level
+	 * directory the install completes, so the staging only accounts for what it received.
+	 *
+	 * @param held ascending entry indexes the client already holds unchanged, as its have-list carries them
+	 * @throws SyncFailure naming the first entry that does not match, or one that never arrived in full
+	 */
+	public void verify(int[] held) throws IOException, SyncFailure {
 		ensureOpen();
-		int[] missing = missing();
-		if (missing.length > 0) {
-			throw SyncFailure.unsupported("world staging is missing " + missing.length + " entries, first "
-				+ manifest.entries().get(missing[0]).path());
+		boolean[] reuse = reuse(held);
+		int missing = 0;
+		int firstMissing = -1;
+		for (int index = 0; index < manifest.entryCount(); index++) {
+			if (reuse[index] || holds(index)) continue;
+			missing++;
+			if (firstMissing < 0) firstMissing = index;
+		}
+		if (missing > 0) {
+			throw SyncFailure.unsupported("world staging is missing " + missing + " entries, first "
+				+ manifest.entries().get(firstMissing).path());
 		}
 		for (int index = 0; index < manifest.entryCount(); index++) {
+			if (reuse[index]) continue;
 			WorldManifestEntry entry = manifest.entries().get(index);
 			Path file = WorldBootstrapInstall.destination(directory, entry);
 			if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
@@ -159,6 +187,21 @@ public final class WorldTransferReceiver implements AutoCloseable {
 				throw SyncFailure.hashMismatch("world staging entry " + entry.path() + " does not match its hash");
 			}
 		}
+	}
+
+	/** The held entries as a lookup, refusing an answer that could not have come from this manifest. */
+	private boolean[] reuse(int[] held) throws SyncFailure {
+		Objects.requireNonNull(held, "held entries");
+		boolean[] reuse = new boolean[manifest.entryCount()];
+		int previous = -1;
+		for (int index : held) {
+			if (index < 0 || index >= manifest.entryCount() || index <= previous) {
+				throw SyncFailure.protocolViolation("invalid held world entry index");
+			}
+			reuse[index] = true;
+			previous = index;
+		}
+		return reuse;
 	}
 
 	@Override
