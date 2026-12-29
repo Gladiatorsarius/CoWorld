@@ -230,6 +230,39 @@ public final class ConsolidationPackets {
         }
     }
 
+    /**
+     * Source to the real server: whether this source holds the exact consolidation attempt an offer named.
+     *
+     * <p>The offer itself travels as a handover offer, because that is the message a source already answers a stop
+     * from. This is the answer the handover protocol does not have: the real server may not ask a source to stop an
+     * attempt that source does not hold, and nothing else in the handover exchange says that it does. It carries no
+     * boundary, no ownership and no permission to stop, pause or install anything.
+     */
+    public record Attempt(long attemptId, boolean held) implements CustomPacketPayload {
+        public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "consolidation_attempt");
+        public static final Type<Attempt> TYPE = new Type<>(ID);
+        public static final StreamCodec<FriendlyByteBuf, Attempt> CODEC =
+            StreamCodec.of(Attempt::encode, Attempt::decode);
+
+        public Attempt {
+            if (attemptId <= 0) throw new IllegalArgumentException("invalid consolidation attempt");
+        }
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+
+        private static void encode(FriendlyByteBuf buf, Attempt value) {
+            buf.writeLong(value.attemptId());
+            buf.writeBoolean(value.held());
+        }
+
+        private static Attempt decode(FriendlyByteBuf buf) {
+            return new Attempt(buf.readLong(), buf.readBoolean());
+        }
+    }
+
     private static void writeChunks(FriendlyByteBuf buf, Set<ChunkPos> chunks) {
         List<ChunkPos> ordered = ordered(chunks);
         writeCount(buf, ordered.size());

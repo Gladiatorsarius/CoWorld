@@ -45,14 +45,26 @@ public final class ConsolidationDriver {
         void deliver(SubServer source, CustomPacketPayload payload);
     }
 
+    /**
+     * Where a hold's expiry goes, when the caller wants to route it itself. Without one the driver releases the hold
+     * through the ledger exactly as before.
+     */
+    @FunctionalInterface
+    public interface Expiry {
+        /** @return whether the expiry entered the abort path, so this hold is no longer one the driver acts on */
+        boolean expire(ConsolidationHold hold, long now);
+    }
+
     private final OwnershipLedger ledger;
     private final int maxSetChunks;
     private Peers peers = (source, payload) -> { };
+    private Expiry expiry;
     private final Map<Identifier, TopologyChangeDecision> decisions = new HashMap<>();
     private final List<ConsolidationHold> holds = new ArrayList<>();
 
     public ConsolidationDriver(OwnershipLedger ledger, int maxSetChunks) {
         this.ledger = Objects.requireNonNull(ledger);
+        this.expiry = (hold, now) -> this.ledger.expireConsolidation(hold, now).isPresent();
         if (maxSetChunks <= 0) throw new IllegalArgumentException("non-positive set cap");
         this.maxSetChunks = maxSetChunks;
     }
@@ -111,12 +123,17 @@ public final class ConsolidationDriver {
         return null;
     }
 
+    /** Route expiry through the caller, which retains the ledger's cancellation work for that hold. */
+    public void expiry(Expiry expiry) {
+        this.expiry = Objects.requireNonNull(expiry);
+    }
+
     /** Expires every hold whose deadline passed, so a set is never pinned for longer than one decision needs. */
     public void tick(long now) {
         if (holds.isEmpty()) {
             return;
         }
-        holds.removeIf(hold -> ledger.expireConsolidation(hold, now).isPresent());
+        holds.removeIf(hold -> expiry.expire(hold, now));
     }
 
     private void hold(TransferUnit unit, Plan plan, long serverTick) {

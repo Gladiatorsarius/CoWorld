@@ -45,6 +45,8 @@ public final class HandoverRelay {
 	 */
 	public static final byte PREPARE_REQUEST = 21;
 	public static final byte PREPARED = 22;
+	/** The source's answer that it holds the exact consolidation attempt an offer named, or has let it go. */
+	public static final byte ATTEMPT = 23;
 	/** The shadow hash exchange of a committed handover: the real server asks, the destination answers. */
 	public static final byte SHADOW_REQUEST = 14;
 	public static final byte SHADOW_REPORT = 15;
@@ -131,6 +133,7 @@ public final class HandoverRelay {
 			case gladiatorsarius.coworld.common.protocol.PlayerRelease ignored -> PLAYER_RELEASE;
 			case gladiatorsarius.coworld.common.protocol.ConsolidationPackets.PrepareRequest ignored -> PREPARE_REQUEST;
 			case gladiatorsarius.coworld.common.protocol.ConsolidationPackets.Prepared ignored -> PREPARED;
+			case gladiatorsarius.coworld.common.protocol.ConsolidationPackets.Attempt ignored -> ATTEMPT;
 			case HandoverShadowPackets.ShadowHashRequest ignored -> SHADOW_REQUEST;
 			case HandoverShadowPackets.ShadowHashReport ignored -> SHADOW_REPORT;
 			case HandoverPackets.IntakeRoom ignored -> INTAKE_ROOM;
@@ -160,6 +163,8 @@ public final class HandoverRelay {
 				gladiatorsarius.coworld.common.protocol.ConsolidationPackets.PrepareRequest.CODEC.encode(body, value);
 			case gladiatorsarius.coworld.common.protocol.ConsolidationPackets.Prepared value ->
 				gladiatorsarius.coworld.common.protocol.ConsolidationPackets.Prepared.CODEC.encode(body, value);
+			case gladiatorsarius.coworld.common.protocol.ConsolidationPackets.Attempt value ->
+				gladiatorsarius.coworld.common.protocol.ConsolidationPackets.Attempt.CODEC.encode(body, value);
 			case HandoverShadowPackets.ShadowHashRequest value ->
 				HandoverShadowPackets.ShadowHashRequest.CODEC.encode(body, value);
 			case HandoverShadowPackets.ShadowHashReport value ->
@@ -187,6 +192,7 @@ public final class HandoverRelay {
 			case PREPARE_REQUEST ->
 				gladiatorsarius.coworld.common.protocol.ConsolidationPackets.PrepareRequest.CODEC.decode(body);
 			case PREPARED -> gladiatorsarius.coworld.common.protocol.ConsolidationPackets.Prepared.CODEC.decode(body);
+			case ATTEMPT -> gladiatorsarius.coworld.common.protocol.ConsolidationPackets.Attempt.CODEC.decode(body);
 			case SHADOW_REQUEST -> HandoverShadowPackets.ShadowHashRequest.CODEC.decode(body);
 			case SHADOW_REPORT -> HandoverShadowPackets.ShadowHashReport.CODEC.decode(body);
 			case INTAKE_ROOM -> HandoverPackets.IntakeRoom.CODEC.decode(body);

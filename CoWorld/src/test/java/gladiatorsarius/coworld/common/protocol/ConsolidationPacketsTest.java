@@ -20,6 +20,19 @@ class ConsolidationPacketsTest {
     private static final UUID HISTORY = new UUID(0, 7);
 
     @Test
+    void anAttemptAnswerRoundTrips() {
+        var answer = new ConsolidationPackets.Attempt(7L, false);
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            ConsolidationPackets.Attempt.CODEC.encode(buf, answer);
+            assertEquals(answer, ConsolidationPackets.Attempt.CODEC.decode(buf));
+        } finally {
+            buf.release();
+        }
+        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.Attempt(0L, true));
+    }
+
+    @Test
     void aPreparedObservationRoundTrips() {
         var prepared = new ConsolidationPackets.Prepared(List.of(
                 new ConsolidationPackets.History(WORLD, HISTORY, 12, Map.of(new ChunkPos(3, -7), 4L, new ChunkPos(-2, 5), 9L)),

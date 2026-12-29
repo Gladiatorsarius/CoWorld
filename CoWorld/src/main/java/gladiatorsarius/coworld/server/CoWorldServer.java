@@ -376,7 +376,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				});
 			if (consolidation != null) {
 				// A hold asks its sources for the observation they prepared, through the client that hosts each one.
-				consolidation.peers((source, payload) -> {
+				// The attempt's own offer and abort take the same route, and the driver's expiry is the coordinator's
+				// to dispatch, because the ledger's cancellation work for a hold is retained there.
+				ConsolidationDriver.Peers sourcePeers = (source, payload) -> {
 					var lanes = ownershipSessions;
 					if (lanes == null) return;
 					for (var player : server.getPlayerList().getPlayers()) {
@@ -385,7 +387,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 							return;
 						}
 					}
-				});
+				};
+				consolidation.peers(sourcePeers);
+				var attemptGroups = consolidationCoordinator;
+				if (attemptGroups != null) {
+					attemptGroups.peers(sourcePeers::deliver);
+					consolidation.expiry(attemptGroups::expire);
+				}
 			}
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			offloadEnabled = config.offloadEnabled();
@@ -777,6 +785,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> {
 				var player = context.player();
 				context.server().execute(() -> receiveConsolidationPrepared(player, payload));
+			});
+		ServerPlayNetworking.registerGlobalReceiver(ConsolidationPackets.Attempt.TYPE,
+			(payload, context) -> {
+				var player = context.player();
+				context.server().execute(() -> receiveConsolidationAttempt(player, payload));
 			});
 		ServerPlayNetworking.registerGlobalReceiver(InputPackets.Watermark.TYPE,
 			(payload, context) -> receiveWatermark(context.player(), payload));
@@ -1485,6 +1498,21 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayNetworking.send(player, receipt.get());
 		CoWorldLog.debug("[redstone] consolidation prepared recorded session={} chunks={} histories={}", session,
 			chunks.size(), histories.size());
+	}
+
+	/**
+	 * One source's answer about the consolidation attempt its offer named: whether this child holds it, or has let it
+	 * go. The session comes from the connection that sent it, so a child cannot answer for another, and a connection
+	 * without an accepted session has no endpoint to answer for.
+	 */
+	private static void receiveConsolidationAttempt(ServerPlayer player, ConsolidationPackets.Attempt answer) {
+		var groups = consolidationCoordinator;
+		var owned = ownershipSessions;
+		var server = player.level().getServer();
+		if (groups == null || owned == null || server == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		groups.received(new OwnershipLedger.SubServer(session), answer, server.getTickCount());
 	}
 
 	private static void receiveCycle(ServerPlayer player, CyclePackets.Cycle cycle) {
