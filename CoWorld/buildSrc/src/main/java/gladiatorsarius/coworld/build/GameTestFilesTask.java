@@ -28,7 +28,11 @@ import java.util.List;
  */
 @CacheableTask
 public abstract class GameTestFilesTask extends DefaultTask {
-	/** Only shapes the class names; the sources below are what the task reads and what it is up to date against. */
+	/**
+	 * Only shapes the class names. The sources below are the same directory's subtree, which is what the task reads and
+	 * what it is up to date against; the build sets both from one path, so they cannot disagree without the sources
+	 * changing too, and a disagreement would show as different class names, which the lists carry.
+	 */
 	@Internal
 	public abstract DirectoryProperty getSourceRoot();
 

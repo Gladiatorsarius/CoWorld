@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
  */
 public final class GameTestScan {
 	/** A class under this package is a helper for tests and never an entrypoint. */
-	public static final String SUPPORT_PACKAGE = ".support.";
+	private static final String SUPPORT_PACKAGE = ".support.";
 
 	private static final Pattern ANNOTATION = Pattern.compile("(?m)^[ \t]*@GameTest\\b");
 	private static final Pattern METHOD = Pattern.compile("([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\(");
@@ -122,9 +122,8 @@ public final class GameTestScan {
 		List<Declared> methods = new ArrayList<>();
 		Matcher annotation = ANNOTATION.matcher(code);
 		while (annotation.find()) {
-			int lineEnd = code.indexOf('\n', annotation.end());
-			if (lineEnd < 0) lineEnd = code.length();
-			String line = code.substring(annotation.start(), lineEnd);
+			int end = lineEnd(code, annotation.end());
+			String line = code.substring(annotation.start(), end);
 			int cursor = skipSpace(line, annotation.end() - annotation.start());
 			if (cursor < line.length() && line.charAt(cursor) == '(') {
 				int close = matchingParen(line, cursor);
@@ -148,7 +147,7 @@ public final class GameTestScan {
 			}
 			String method = methodName(line.substring(cursor));
 			if (method == null) {
-				int next = nextCodeLine(code, lineEnd);
+				int next = nextCodeLine(code, end);
 				String nextLine = next < 0 ? "" : code.substring(next, lineEnd(code, next));
 				if (nextLine.trim().startsWith("@")) {
 					throw new IllegalStateException(className + ": an annotation between @GameTest and its method is not"
