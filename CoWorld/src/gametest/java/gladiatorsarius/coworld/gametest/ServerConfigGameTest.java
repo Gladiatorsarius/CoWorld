@@ -126,6 +126,36 @@ public final class ServerConfigGameTest {
 		helper.succeed();
 	}
 
+	/**
+	 * The reach a claim round gives a session is {@code redstone_claim_radius_chunks} capped by the radius that session
+	 * was accepted for, which is the rule {@code CoWorldServer} builds its claim facts from. Both sides are asserted on
+	 * a session each: one accepted for more than the configured reach, which the setting has to cap, and one accepted
+	 * for less, which the session has to cap. A factory that ignored the setting would answer the first with the
+	 * session's own radius, and one that ignored the session would answer the second with the configured reach.
+	 *
+	 * <p>The round's own boundary at the configured reach is {@link #aMemberExactlyAtTheClaimRadiusIsRequested}.
+	 */
+	@GameTest
+	public void theClaimReachIsTheConfiguredRadiusCappedByTheSession(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		int configured = config.redstoneClaimRadiusChunks();
+		int wideRadius = configured + 24;
+		SessionManager sessions = new SessionManager(2);
+		UUID wider = sessions.acceptSession(wideRadius, wideRadius);
+		UUID narrower = sessions.acceptSession(3, 3);
+		LiveClaimFacts.ClaimRadius reach = LiveClaimFacts.effective(sessions, configured);
+
+		helper.assertTrue(reach.radiusOf(wider) == configured,
+			"a session accepted for " + wideRadius + " chunks reaches " + reach.radiusOf(wider)
+				+ " with redstone_claim_radius_chunks=" + configured + ", so the setting did not cap it");
+		helper.assertTrue(reach.radiusOf(narrower) == Math.min(3, configured),
+			"a session accepted for 3 chunks reaches " + reach.radiusOf(narrower)
+				+ " with redstone_claim_radius_chunks=" + configured + ", so the session did not cap the setting");
+		helper.assertTrue(reach.radiusOf(new UUID(0L, 99L)) == configured,
+			"a session the manager does not know does not reach redstone_claim_radius_chunks=" + configured);
+		helper.succeed();
+	}
+
 	@GameTest
 	public void theSessionCapRefusesOneSessionMoreThanTheConfig(GameTestHelper helper) {
 		CoWorldConfig config = CoWorldConfig.load();
