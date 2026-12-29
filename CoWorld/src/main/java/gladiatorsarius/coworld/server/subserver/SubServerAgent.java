@@ -457,7 +457,14 @@ public final class SubServerAgent {
 		});
 	}
 
-	/** One cycle per completed tick per level, carrying that tick's changed records or the heartbeat alone. */
+	/**
+	 * One cycle per completed tick per level, carrying that tick's changed records or the heartbeat alone.
+	 *
+	 * <p>This must run before {@link #reportStops}: a stop's capture reads the boundary this driver advertised for the
+	 * tick that just completed, and a report reads it again for the tick after the stop. Register this listener after
+	 * the one that calls {@code reportStops}, and every reply refuses for want of a boundary that was about to be
+	 * produced - silently, forever, which is why the capture names that case in its refusal.
+	 */
 	private void produceCycles(MinecraftServer current) {
 		if (drivers.isEmpty()) {
 			return;
@@ -601,6 +608,10 @@ public final class SubServerAgent {
 	/**
 	 * Applies every input lane at the end of a server tick and sends back the watermarks that advanced. A child
 	 * with no lane, which is every child that has received no delivery for an owned chunk, does nothing here.
+	 *
+	 * <p>The stop report runs here, and it depends on {@link #produceCycles} having run for this tail first: the
+	 * boundary a stop reports is the one that loop just advertised. That order is a registration order, so this
+	 * listener is registered after it.
 	 */
 	private void applyInputs() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
@@ -628,7 +639,7 @@ public final class SubServerAgent {
 			restoreFrozen(back);
 		}
 		if (stops.isEmpty()) return;
-		int captured = stops.capture(this::completedBoundary, inputs, tick);
+		int captured = stops.capture(this::completedBoundary, versions::boundary, inputs, tick);
 		if (captured > 0) {
 			CoWorldLog.debug("[subserver] stops captured count={}", captured);
 		}

@@ -40,6 +40,12 @@ class SubServerStopsTest {
 			: Optional.empty());
 	}
 
+	/** A boundary source that has reported one completed tick past the anchor, which is what a cycle does. */
+	private static SubServerStops.Boundaries oneTickPast(SubServerChunkVersions versions) {
+		return (dimension, position) -> versions.boundary(dimension, position)
+			.map(boundary -> new SubServerChunkVersions.Boundary(boundary.completedTick() + 1, boundary.version()));
+	}
+
 	private static byte[] frame(ChunkPos chunk, long sequence, UUID cause) {
 		var action = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
 		InputPackets.BlockUpdate.CODEC.encode(action, UPDATE);
@@ -69,7 +75,7 @@ class SubServerStopsTest {
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
 
-		assertEquals(1, stops.capture(versions::boundary, channel, 40L), "the stop is frozen once");
+		assertEquals(1, stops.capture(oneTickPast(versions), versions::boundary, channel, 40L), "the stop is frozen once");
 		var pending = stops.nextToReport(41L);
 
 		assertNotNull(pending, "the tail after the capture answers it");
@@ -87,7 +93,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
-		stops.capture(versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
 
 		assertNull(stops.nextToReport(40L), "the tick after the stop has not completed at the tail that froze it");
 		assertNotNull(stops.nextToReport(41L), "it is answered one tail later");
@@ -103,7 +109,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(9L, UNIT));
-		stops.capture(versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
 
 		var pending = stops.nextToReport(41L);
 
@@ -112,6 +118,26 @@ class SubServerStopsTest {
 		assertTrue(pending.getValue().refusal().contains("does not encode"),
 			"and the refusal is about the bookkeeping, not about a missing boundary, got "
 				+ pending.getValue().refusal());
+	}
+
+	@Test
+	void aBoundaryThatNeverLeftTheAnchorRefusesTheReply() {
+		var channel = channel();
+		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(1L, CAUSE)));
+		var versions = new SubServerChunkVersions();
+		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
+		var stops = new SubServerStops();
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(13L, UNIT));
+
+		// The source reports exactly the anchor, which is what happens when no cycle has run for this chunk - or when the
+		// cycles are registered after the capture. Either way a reply now would name a tick nothing produced.
+		stops.capture(versions::boundary, versions::boundary, channel, 40L);
+		var pending = stops.nextToReport(41L);
+
+		assertNotNull(pending);
+		assertNotNull(pending.getValue().refusal(), "a boundary that never moved past the anchor refuses the reply");
+		assertTrue(pending.getValue().refusal().contains("no cycle has reported a completed tick"),
+			"and says so by name rather than as a missing boundary, got " + pending.getValue().refusal());
 	}
 
 	@Test
@@ -135,7 +161,7 @@ class SubServerStopsTest {
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(11L, unit));
 
-		stops.capture(versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
 		var pending = stops.nextToReport(41L);
 
 		assertNotNull(pending);
@@ -160,7 +186,7 @@ class SubServerStopsTest {
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(12L, unit));
 
-		stops.capture(versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
 		var pending = stops.nextToReport(41L);
 
 		assertNotNull(pending);
@@ -177,7 +203,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
-		stops.capture(versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
 
 		var dropped = stops.abort(7L);
 
@@ -209,7 +235,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
-		stops.capture(versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
 		var refused = new java.util.ArrayList<Long>();
 
 		// The selection is "not answered yet", so a refusal that left its attempt in place would be selected again on

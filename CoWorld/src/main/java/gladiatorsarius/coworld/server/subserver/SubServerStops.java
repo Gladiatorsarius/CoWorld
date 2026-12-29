@@ -35,8 +35,12 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class SubServerStops {
 	/** Where one member's completed boundary comes from: the driver that produced it, asked at the moment it is used. */
 	public interface Boundaries {
-		Optional<SubServerChunkVersions.Boundary> completed(Identifier dimension,
-			ChunkPos position);
+		Optional<SubServerChunkVersions.Boundary> completed(Identifier dimension, ChunkPos position);
+	}
+
+	/** Where the boundary an install anchored a member to comes from, which tells a produced tick from an anchored one. */
+	public interface Anchors {
+		Optional<SubServerChunkVersions.Boundary> anchored(Identifier dimension, ChunkPos position);
 	}
 
 	/** One member's frozen lane: the scope it was at and the window it held. */
@@ -147,19 +151,20 @@ public final class SubServerStops {
 	 *
 	 * @return how many attempts this call froze
 	 */
-	public int capture(Boundaries boundaries, SubServerInputChannel inputs, long tick) {
+	public int capture(Boundaries boundaries, Anchors anchors, SubServerInputChannel inputs, long tick) {
 		int captured = 0;
 		for (var entry : stops.entrySet()) {
 			var pending = entry.getValue();
 			if (pending.captured()) continue;
 			pending.capturedTick = tick;
-			captureOne(pending, boundaries, inputs);
+			captureOne(pending, boundaries, anchors, inputs);
 			captured++;
 		}
 		return captured;
 	}
 
-	private void captureOne(Pending pending, Boundaries boundaries, SubServerInputChannel inputs) {
+	private void captureOne(Pending pending, Boundaries boundaries, Anchors anchors,
+			SubServerInputChannel inputs) {
 		// The frame bound is spent per member as the windows are encoded, so a unit too large to travel stops encoding
 		// at the bound instead of encoding every member and refusing afterwards.
 		long budget = SubServerStopReply.MAX_ENCODED_BYTES
@@ -168,6 +173,14 @@ public final class SubServerStops {
 		long encoded = 0L;
 		for (var chunk : pending.unit.chunks()) {
 			var boundary = boundaries.completed(pending.unit.dimension(), chunk);
+			var anchored = anchors.anchored(pending.unit.dimension(), chunk);
+			if (boundary.isPresent() && anchored.isPresent()
+					&& boundary.get().completedTick() == anchored.get().completedTick()) {
+				// The boundary still names the tick an install anchored the chunk to, so no cycle has reported a
+				// completed tick for it: either the unit has not ticked or the cycles run after this capture, and a reply
+				// built now would name a tick nothing produced.
+				pending.refusal = "no cycle has reported a completed tick for " + chunk;
+			}
 			var taken = inputs.takeSnapshotAndForget(new ChunkHashComparer.ChunkKey(pending.unit.dimension(), chunk));
 			byte[] window = null;
 			Frozen lane = null;
