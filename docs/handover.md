@@ -30,8 +30,9 @@ Preparation before the commit is authorized by the offer, not by ownership: `Sub
 2. The destination acknowledges readiness at a specified tick/version. This is preparation, not an ownership change, and does not require the source to stop at a tick that has already passed.
 3. After receiving readiness, the real server sends the source a stop request identifying the attempt and transfer unit. The source selects M as its next completed simulation tick after receiving that request, then stops authoritative ticking for the transfer unit - it stops being the authority for those chunks, not its tick loop: the child goes on completing ticks past M, which is why the state it reports names a frontier one tick past M rather than M itself. It sends the remaining deltas through M and a final marker identifying M and that exact state to the real server, which relays them to the destination. If the real server is the source or destination, the same steps occur locally. The source reports the actual completed M; the coordinator and destination never infer it from arrival time or assume that readiness tick was M.
 4. The destination applies everything through M and confirms that final state is installed. When the real server is
-   the destination, the source's state at M travels as one more complete state per member: the seam writes a member at
-   the completed tick the final marker names as the installation and every earlier one as the preparation, so the
+   the destination, the source's state at M travels as one more complete state per member: the seam writes the state at
+   the completed tick the final marker names as the installation, and every state at an earlier tick of that member
+   as the preparation, so the
    confirmation describes the state the coordinator commits on and never a mix of one tick's blocks with another's
    entities or random state. The state is captured at the stop tick M itself - the last tick the member completed -
    and not at the stopped boundary, which is one tick past it and exists for continuation; the child's stop reply

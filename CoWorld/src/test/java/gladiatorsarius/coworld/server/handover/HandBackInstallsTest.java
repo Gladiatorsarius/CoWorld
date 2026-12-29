@@ -150,6 +150,43 @@ class HandBackInstallsTest {
 		assertTrue(sent.isEmpty(), "a forgotten member attests nothing");
 	}
 
+	@Test
+	void aMemberIsNotWrittenAfterItsAttemptEnded() {
+		held(7);
+		seam.accept(offer(7), state(WEST, 40, 20));
+		// The attempt commits before the tail that would write it, which drops it from the destination: the member is
+		// that of a dead attempt and installing it would write state nobody owns.
+		assertTrue(destination.accept(new HandoverPackets.Commit(7, HandoverPackets.OwnerRef.REAL_SERVER, 2)));
+
+		seam.tick();
+
+		assertTrue(member.written().isEmpty(), "the write reads the attempt's liveness at the tail");
+		assertTrue(sent.isEmpty());
+	}
+
+	@Test
+	void aCommitLeavesNothingBehind() {
+		held(7);
+		seam.accept(offer(7), state(WEST, 40, 20));
+		seam.accept(offer(7), state(EAST, 40, 20));
+		seam.tick();
+		var stopped = finalState(45);
+		destination.accept(new HandoverPackets.FinalMarker(7, stopped));
+		seam.accept(offer(7), state(WEST, 45, 21));
+		seam.accept(offer(7), state(EAST, 45, 21));
+		seam.tick();
+		assertEquals(2, sent.size(), "readiness and the installation");
+
+		// What the wiring does when the commit arrives: the attempt is over for the seam whatever the destination still
+		// holds, which is nothing after its own installation attestation.
+		seam.forget(7);
+
+		assertEquals(0, seam.waiting());
+		seam.tick();
+		assertEquals(2, sent.size(), "a forgotten attempt attests nothing more");
+		assertEquals(List.of(WEST, EAST, WEST, EAST), member.written(), "and writes nothing more");
+	}
+
 	/** The destination holds the attempt, which every attestation requires. */
 	private void held(long attemptId) {
 		assertTrue(destination.accept(new HandoverPackets.Offer(attemptId, UNIT,

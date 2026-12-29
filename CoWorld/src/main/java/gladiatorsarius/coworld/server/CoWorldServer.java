@@ -1105,16 +1105,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * coordinator's, exactly as a remote role's message is.
 	 */
 	private static void receiveLocal(CustomPacketPayload payload, MinecraftServer server) {
+		// The attempt's own ending is acted on whether or not the destination still holds it. A commit or an abort
+		// always ends the attempt for the seam and the buffer: the installation confirmation drops the attempt from the
+		// destination before the commit reaches it, so a handler that only ran when the destination consumed the payload
+		// would leave the seam's installed members and the buffer's bytes behind for good.
+		if (payload instanceof HandoverPackets.Commit commit) forgetHandBack(commit.attemptId());
+		else if (payload instanceof HandoverPackets.Abort abort) forgetHandBack(abort.attemptId());
+		else if (payload instanceof HandoverPackets.FinalMarker marker) stoppedHandBack(marker.attemptId());
 		var destination = localDestination;
-		if (destination != null && destination.accept(payload)) {
-			// The attempt ended: the destination holds nothing for it any more, and neither does the seam. A commit
-			// leaves its state installed in the world, which is the new owner's; an abort leaves whatever the source
-			// still owns, and its remaining members are the source's to send again.
-			if (payload instanceof HandoverPackets.Commit commit) forgetHandBack(commit.attemptId());
-			else if (payload instanceof HandoverPackets.Abort abort) forgetHandBack(abort.attemptId());
-			else if (payload instanceof HandoverPackets.FinalMarker marker) stoppedHandBack(marker.attemptId());
-			return;
-		}
+		if (destination != null && destination.accept(payload)) return;
 		receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server);
 	}
 
