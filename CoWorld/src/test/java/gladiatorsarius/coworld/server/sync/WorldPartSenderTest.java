@@ -153,6 +153,58 @@ class WorldPartSenderTest {
 	}
 
 	@Test
+	void everyEntryStreamIsClosedWhenTheSendMovesOn() throws Exception {
+		byte[] first = content(40);
+		byte[] second = content(40);
+		WorldManifestEntry one = entry(WorldRoot.WORLD, "level.dat", first);
+		WorldManifestEntry two = entry(WorldRoot.DATAPACKS, "pack.zip", second);
+		List<TrackingStream> opened = new ArrayList<>();
+
+		WorldPartSender.send(manifest(List.of(one, two)), REVISION, SESSION, new int[0], e -> {
+			var stream = new TrackingStream(e.equals(one) ? first : second);
+			opened.add(stream);
+			return stream;
+		}, part -> { }, 32);
+
+		assertEquals(List.of(1, 1), opened.stream().map(TrackingStream::closes).toList(),
+			"each entry's stream is closed once, including the one the send moved on from");
+	}
+
+	@Test
+	void theOpenStreamIsClosedWhenAReadFails() throws Exception {
+		byte[] data = content(40);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		var stream = new TrackingStream(data) {
+			@Override
+			public synchronized int read(byte[] target, int offset, int length) {
+				throw new java.io.UncheckedIOException(new IOException("unreadable"));
+			}
+		};
+
+		assertThrows(RuntimeException.class, () -> WorldPartSender.send(manifest(List.of(entry)), REVISION,
+			SESSION, new int[0], e -> stream, part -> { }, 32));
+
+		assertEquals(1, stream.closes(), "a send that fails still closes the stream it had open");
+	}
+
+	private static class TrackingStream extends java.io.ByteArrayInputStream {
+		private int closes;
+
+		TrackingStream(byte[] data) {
+			super(data);
+		}
+
+		@Override
+		public void close() {
+			closes++;
+		}
+
+		int closes() {
+			return closes;
+		}
+	}
+
+	@Test
 	void anEntryThatIsEmptyIsSkipped() throws Exception {
 		byte[] empty = new byte[0];
 		WorldManifestEntry entry = entry(WorldRoot.WORLD, "empty.dat", empty);

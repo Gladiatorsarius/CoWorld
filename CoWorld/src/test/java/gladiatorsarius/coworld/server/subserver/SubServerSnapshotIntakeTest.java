@@ -184,7 +184,7 @@ class SubServerSnapshotIntakeTest {
 		var installed = intake.drainAtTickTail(installer());
 
 		assertEquals(1, installed.stream().filter(attempt -> attempt.installed() != null).count());
-		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(CHUNK).orElseThrow());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(DIMENSION, CHUNK).orElseThrow());
 		assertEquals(VERSION, installed.getFirst().installed().anchor().version());
 		assertEquals(GENERATION, installed.getFirst().installed().anchor().generation());
 		assertTrue(installed.getFirst().refusal() == null);
@@ -231,7 +231,7 @@ class SubServerSnapshotIntakeTest {
 
 		assertTrue(installed.stream().allMatch(attempt -> attempt.installed() == null));
 		assertTrue(attempted.isEmpty());
-		assertTrue(versions.boundary(CHUNK).isEmpty());
+		assertTrue(versions.boundary(DIMENSION, CHUNK).isEmpty());
 	}
 
 	@Test
@@ -270,8 +270,8 @@ class SubServerSnapshotIntakeTest {
 
 		assertEquals(List.of(CHUNK, OTHER_CHUNK), attempted);
 		assertEquals(1, installed.stream().filter(attempt -> attempt.installed() != null).count());
-		assertTrue(versions.boundary(CHUNK).isEmpty());
-		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(OTHER_CHUNK).orElseThrow());
+		assertTrue(versions.boundary(DIMENSION, CHUNK).isEmpty());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(DIMENSION, OTHER_CHUNK).orElseThrow());
 	}
 
 	@Test
@@ -283,7 +283,7 @@ class SubServerSnapshotIntakeTest {
 		var installed = intake.drainAtTickTail((snapshot, session) -> null);
 
 		assertTrue(installed.stream().allMatch(attempt -> attempt.installed() == null));
-		assertTrue(versions.boundary(CHUNK).isEmpty());
+		assertTrue(versions.boundary(DIMENSION, CHUNK).isEmpty());
 	}
 
 	@Test
@@ -379,13 +379,13 @@ class SubServerSnapshotIntakeTest {
 
 		assertEquals(1, intake.pendingCount(), "the chunk is written and waiting for its light");
 		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, written.getFirst().refusal());
-		assertTrue(versions.boundary(CHUNK).isEmpty(), "nothing is anchored before the verification");
+		assertTrue(versions.boundary(DIMENSION, CHUNK).isEmpty(), "nothing is anchored before the verification");
 
 		var verified = intake.verifyAtTickTail(verifier(SubServerSnapshotInstall.Outcome.INSTALLED));
 
 		assertEquals(0, intake.pendingCount());
 		assertEquals(1, verified.stream().filter(attempt -> attempt.installed() != null).count());
-		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(CHUNK).orElseThrow());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(DIMENSION, CHUNK).orElseThrow());
 	}
 
 	@Test
@@ -400,7 +400,7 @@ class SubServerSnapshotIntakeTest {
 
 		assertEquals(0, intake.pendingCount());
 		assertEquals(1, verified.stream().filter(attempt -> attempt.untrustworthy()).count());
-		assertTrue(versions.boundary(CHUNK).isEmpty(), "a chunk that failed its verification is not anchored");
+		assertTrue(versions.boundary(DIMENSION, CHUNK).isEmpty(), "a chunk that failed its verification is not anchored");
 	}
 
 	@Test

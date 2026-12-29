@@ -40,10 +40,20 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `handing back after a failure` | Hand-back started after a sub-server failure, so the log keeps the failure and the shutdown apart. |
 | `CoWorldServer` | `[subserver]` | `link accepted` | The child accepted the link from the client that launched it. |
 | `CoWorldServer` | `[subserver]` | `rejected player={}` | A player login was refused; a sub-server accepts none. |
+| `CoWorldServer` | `[subserver]` | `stops captured count={}` | How many stops were frozen at this tail: its members' completed ticks and the bookkeeping their lanes held are taken once, and the lanes are dropped here, so the reply cannot report an action this child goes on to apply. |
+| `CoWorldServer` | `[subserver]` | `units released count={}` | How many units a commit took away were dropped at this tail. The release is queued by the link reader and applied here, because the state it drops - lanes, boundaries, random partitions, the driver's track - belongs to the server thread. |
+| `CoWorldServer` | `[subserver]` | `stop repeated attempt={}` | A retransmitted stop named an attempt already captured, so the capture in hand is the one that will be answered and no second stop tick is selected. |
+| `CoWorldServer` | `[subserver]` | `stop reply refused attempt={} unit={} reason={}` | No final state was sent for a frozen stop, and why: a member with no completed boundary, a frontier that is not one tick past the stop, no completed tick after the stop for a member, or bookkeeping that does not fit the frame. The attempt leaves the book and its lanes are put back, and nothing retries the reply, so this is a warning rather than a debug line. |
+| `CoWorldServer` | `[subserver]` | `stop lanes restored unit={} members={}` | A stop froze a unit's lanes and the unit stayed this child's - the attempt was aborted, or the reply could not be sent - so the lanes are back and the unit applies its outside inputs again. |
+| `CoWorldServer` | `[subserver]` | `snapshot anchor refused chunk={} tick={} version={}` | An installed snapshot's boundary would not move the chunk forward, so the boundary keeps its older number and every stop reply for that chunk will refuse; the install itself still happened. |
+| `CoWorldServer` | `[subserver]` | `stops answered count={}` | How many frozen stops were answered at this tail. |
+| `CoWorldServer` | `[subserver]` | `stop dropped attempt={} reason=not this child's attempt` | `SubServerOwnership.stopped` refused the attempt: the same attempt id already named a different unit. The ownership does not check offers, so this line does not mean the offer was missing - a stop whose unit is not offered at all is admitted here and refused later by the capture, which reports it as a refused reply. |
+| `CoWorldServer` | `[subserver]` | `stop dropped attempt={} reason=book full` | The stop book already holds its maximum of attempts, each holding a window and a frozen lane, so this one is refused rather than held. |
+| `CoWorldServer` | `[subserver]` | `stop reported attempt={} unit={}` | The final marker for one stopped unit went to the real server. |
 | `CoWorldClient` | `[subserver]` | `world bootstrap installed entries={} bytes={}` | The staged world copy was installed into the child's level directory before the process started. |
 | `CoWorldClient` | `[subserver]` | `no integrated save to stage; the child generates its own world` | The join has no integrated save to copy, so the child starts on a world it generates; nothing of that world is ever treated as synced data. |
 | `CoWorldClient` | `[rejoin]` | `no cached chunks asked for reason=child runs a generated world` | The child was launched without a staged copy of this world, so its chunks are not this world's and none are asked about or declared. |
-| `CoWorldServer` | `[subserver]` | `input delivery result={}` | One outside input arrived on the link and what the owning lane did with it: accepted, duplicate, conflict, wrong scope, malformed, retired, unowned or not a delivery. |
+| `CoWorldServer` | `[subserver]` | `input delivery result={}` | One outside input arrived on the link and what the owning lane did with it: accepted, duplicate, conflict, wrong scope, malformed, retired, frozen, unowned or not a delivery. A frozen chunk's lane waits for the stop attempt to be answered. |
 | `CoWorldServer` | `[subserver]` | `link write failed reason={}` | A watermark frame could not be written to the real server; the reader reports the link ending. |
 | `CoWorldServer` | `[subserver]` | `stopping reason={}` | The child is exiting and why. |
 | `CoWorldServer` | `[entity]` | `group abandoned dimension={} lead={} reason={}` | A group was refused on its last allowed attempt and is left where it is; the reason names why it could not travel, and no more state is captured for it until the group or its destination changes. |
@@ -185,7 +195,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `child still running after a forced kill` | Even a forced kill did not end the child. |
 | `CoWorldClient` | `[subserver]` | `dropped {} child lines` | The bounded pump lost lines rather than stalling a chatty child. |
 | `CoWorldClient` | `[subserver]` | `output closed: {}` | One child output stream ended; the pump stops reading it. |
-| `CoWorldClient` | `[subserver]` | `revision pin not released: {}` | Releasing the revision retention pin failed during shutdown. |
+| `CoWorldClient` | `[subserver]` | `revision pin not released: {}` | Releasing the revision retention pin failed: during shutdown, or where the host closes a lifecycle because it refuses a launch. |
 | `CoWorldClient` | `[subserver]` | `launch timed out after {} ms` | The child never announced its link port within the start timeout. |
 | `CoWorldClient` | `[subserver]` | `failed reason={}` | The sub-server failed; the client keeps running and the real server reclaims. |
 | `CoWorldClient` | `[subserver]` | `inbound frame bytes={}` | One frame arrived on the client's link to the child. |

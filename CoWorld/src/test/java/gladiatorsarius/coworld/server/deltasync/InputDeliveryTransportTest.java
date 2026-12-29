@@ -53,7 +53,20 @@ class InputDeliveryTransportTest {
 		lanes.joined(SESSION);
 		var frame = path(lanes).action(WORLD, PLACE, CAUSE,
 			new InputPackets.BlockUpdate(17, 70, 34, "minecraft:andesite")).frame().orElseThrow();
-		var child = new SubServerInputChannel((chunk, owner, generation) -> Optional.empty());
+		var child = new SubServerInputChannel(new SubServerInputChannel.Lanes() {
+			@Override
+			public java.util.Optional<gladiatorsarius.coworld.server.subserver.SubServerInputLane> laneFor(
+					gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey chunk,
+					java.util.UUID ownerSession, long generation) {
+				return java.util.Optional.empty();
+			}
+
+			@Override
+			public boolean owns(gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey chunk,
+					java.util.UUID ownerSession, long generation) {
+				return false;
+			}
+		});
 
 		var routed = child.receive(frame);
 
