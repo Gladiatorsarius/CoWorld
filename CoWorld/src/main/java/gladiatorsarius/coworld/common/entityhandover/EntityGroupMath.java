@@ -2,6 +2,8 @@ package gladiatorsarius.coworld.common.entityhandover;
 
 import net.minecraft.world.level.ChunkPos;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -86,51 +88,65 @@ public final class EntityGroupMath {
 	 */
 	public static Topology resolve(Map<UUID, Position> nonPlayers, Set<UUID> players,
 			List<Riding> riding, List<Leash> leashes) {
-		var nodes = new HashMap<UUID, Node>();
+		var links = new HashMap<UUID, Node>();
 		var vehicles = new HashSet<UUID>();
 		var riders = new HashSet<UUID>();
+		var leashed = new HashSet<UUID>();
 		for (Riding link : riding) {
 			if (!vehicles.add(link.vehicle())) throw new IllegalArgumentException("vehicle declared more than once");
-			Node vehicle = node(nodes, nonPlayers, players, link.vehicle());
+			Node vehicle = node(links, nonPlayers, players, link.vehicle());
 			for (UUID riderId : link.passengers()) {
 				if (!riders.add(riderId)) throw new IllegalArgumentException("passenger claimed more than once");
-				Node rider = node(nodes, nonPlayers, players, riderId);
-				if (vehicle != null && rider != null) {
-					vehicle.carriesNonPlayer = true;
-					rider.hasNonPlayerVehicle = true;
-					join(vehicle, rider);
-				}
+				Node rider = node(links, nonPlayers, players, riderId);
+				if (vehicle == null || rider == null) continue;
+				vehicle.carriesNonPlayer = true;
+				rider.hasNonPlayerVehicle = true;
+				vehicle.neighbours.add(riderId);
+				rider.neighbours.add(link.vehicle());
 			}
 		}
-		var leashed = new HashSet<UUID>();
 		for (Leash link : leashes) {
 			if (!leashed.add(link.entity())) throw new IllegalArgumentException("leash declared more than once");
-			Node entity = node(nodes, nonPlayers, players, link.entity());
-			Node holder = node(nodes, nonPlayers, players, link.holder());
-			if (entity != null && holder != null) {
-				holder.holdsLeash = true;
-				join(entity, holder);
-			}
+			Node entity = node(links, nonPlayers, players, link.entity());
+			Node holder = node(links, nonPlayers, players, link.holder());
+			if (entity == null || holder == null) continue;
+			holder.holdsLeash = true;
+			entity.neighbours.add(link.holder());
+			holder.neighbours.add(link.entity());
 		}
 
-		var components = new HashMap<Node, Component>();
-		nodes.forEach((id, member) -> components.computeIfAbsent(member.root(), unused -> new Component()).add(id, member));
 		var groups = new HashMap<UUID, Group>();
 		nonPlayers.forEach((id, position) -> {
 			Objects.requireNonNull(id, "entity ID");
 			Objects.requireNonNull(position, "entity position");
 			if (players.contains(id)) throw new IllegalArgumentException("entity also classified as a player");
-			if (!nodes.containsKey(id)) groups.put(id, new Group(id, position.chunk(), Set.of(id)));
+			if (!links.containsKey(id)) groups.put(id, new Group(id, position.chunk(), Set.of(id)));
 		});
-		for (Component component : components.values()) {
-			UUID lead = component.candidate != null ? component.candidate : component.lowest;
-			groups.put(lead, new Group(lead, nonPlayers.get(lead).chunk(), component.members));
+		var pending = new ArrayDeque<UUID>();
+		while (!links.isEmpty()) {
+			var members = new HashSet<UUID>();
+			UUID lowest = null;
+			UUID candidate = null;
+			pending.push(links.keySet().iterator().next());
+			while (!pending.isEmpty()) {
+				UUID current = pending.pop();
+				Node node = links.remove(current);
+				if (node == null) continue;
+				members.add(current);
+				lowest = least(lowest, current);
+				if (node.holdsLeash || (node.carriesNonPlayer && !node.hasNonPlayerVehicle)) {
+					candidate = least(candidate, current);
+				}
+				pending.addAll(node.neighbours);
+			}
+			UUID lead = candidate != null ? candidate : lowest;
+			groups.put(lead, new Group(lead, nonPlayers.get(lead).chunk(), members));
 		}
 		return new Topology(groups, riding, leashes);
 	}
 
-	private static Node node(Map<UUID, Node> nodes, Map<UUID, Position> nonPlayers, Set<UUID> players, UUID id) {
-		if (nonPlayers.containsKey(id)) return nodes.computeIfAbsent(id, unused -> new Node());
+	private static Node node(Map<UUID, Node> links, Map<UUID, Position> nonPlayers, Set<UUID> players, UUID id) {
+		if (nonPlayers.containsKey(id)) return links.computeIfAbsent(id, unused -> new Node());
 		if (players.contains(id)) return null;
 		throw new IllegalArgumentException("unknown relationship endpoint " + id);
 	}
@@ -151,46 +167,11 @@ public final class EntityGroupMath {
 		return comparison <= 0 ? left : right;
 	}
 
-	private static void join(Node first, Node second) {
-		Node left = first.root();
-		Node right = second.root();
-		if (left == right) return;
-		if (left.rank < right.rank) {
-			left.parent = right;
-		} else {
-			right.parent = left;
-			if (left.rank == right.rank) left.rank++;
-		}
-	}
-
+	/** One relationship endpoint. A component's lead is its lowest leash holder or unmounted carrier. */
 	private static final class Node {
-		private Node parent = this;
-		private int rank;
+		private final List<UUID> neighbours = new ArrayList<>(2);
 		private boolean carriesNonPlayer;
 		private boolean hasNonPlayerVehicle;
 		private boolean holdsLeash;
-
-		private Node root() {
-			Node node = this;
-			while (node.parent != node) {
-				node.parent = node.parent.parent;
-				node = node.parent;
-			}
-			return node;
-		}
-	}
-
-	private static final class Component {
-		private final Set<UUID> members = new HashSet<>();
-		private UUID lowest;
-		private UUID candidate;
-
-		private void add(UUID id, Node member) {
-			members.add(id);
-			lowest = least(lowest, id);
-			if (member.holdsLeash || (member.carriesNonPlayer && !member.hasNonPlayerVehicle)) {
-				candidate = least(candidate, id);
-			}
-		}
 	}
 }
