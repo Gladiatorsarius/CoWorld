@@ -92,20 +92,29 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		if (answered != null) return answered;
 		if (answers.size() >= MAX_ANSWERS) answers.clear();
 		if (!asking.add(key)) return ChildChunkHashes.Presence.UNKNOWN;
+		java.util.concurrent.CompletableFuture<Void> scan;
 		try {
-			level.getChunkSource().chunkScanner().scanChunk(position, new PresenceProbe(key));
+			scan = level.getChunkSource().chunkScanner().scanChunk(position, new PresenceProbe(key));
 		} catch (RuntimeException refused) {
 			asking.remove(key);
 			CoWorldLog.debug("[rejoin] child hash unreadable chunk={},{} reason={}", position.getMinBlockX() >> 4,
 				position.getMinBlockZ() >> 4, refused.getMessage());
 			answers.put(key, ChildChunkHashes.Presence.ABSENT);
 			return ChildChunkHashes.Presence.ABSENT;
-		} finally {
-			// The probe clears the key for both answers it can give, but a scan can end without either: a chunk the
-			// scanner never opens runs no visitor at all. Left in the set, that key would answer UNKNOWN for ever and
-			// the chunk would never be probed again.
-			asking.remove(key);
 		}
+		// The scan is asynchronous, so the key is released when it finishes rather than when it is queued: releasing
+		// at submit time would let the next tick queue the same chunk again, one scan per tick for a chunk the
+		// scanner is still reading. The probe clears the key for both answers it can give, but a scan can end without
+		// either - a chunk the scanner never opens runs no visitor at all - and that key would then answer UNKNOWN
+		// for ever, with the chunk never probed again.
+		scan.whenComplete((done, failed) -> {
+			asking.remove(key);
+			if (failed != null) {
+				CoWorldLog.debug("[rejoin] child hash unreadable chunk={},{} reason={}", position.getMinBlockX() >> 4,
+					position.getMinBlockZ() >> 4, failed.getMessage());
+				answers.put(key, ChildChunkHashes.Presence.ABSENT);
+			}
+		});
 		return ChildChunkHashes.Presence.UNKNOWN;
 	}
 
