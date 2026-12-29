@@ -42,9 +42,10 @@ public final class ChunkSnapshotCapture {
 	 * light read is the one part of a capture that can meet the engine's publication gate, so a caller that does not
 	 * need it cannot be refused by a section the engine has queued but not published.
 	 *
-	 * <p>These bytes are not a snapshot: they carry no light rows, so they cannot be hashed as a chunk's state, sent
-	 * to a session, or installed. They exist to be compared against a snapshot by a caller that already holds one, and
-	 * the comparison must leave the light out for the same reason.
+	 * <p>These bytes are not a snapshot: they carry no light rows, so they cannot be installed as one. They are
+	 * compared with other light-less captures - the produce tail compares consecutive ticks of them - or against a
+	 * snapshot by a caller that leaves the light out on both sides for the same reason. The delta replay hashes one for
+	 * the change's complete-result digest, and the substitution that digest proves is light-neutral.
 	 */
 	public static byte[] captureAtTickTailWithoutPublishedLight(ServerLevel level, LevelChunk chunk,
 			long completedTick, List<? extends Entity> entities, RngCapture.Partitions partitions) {

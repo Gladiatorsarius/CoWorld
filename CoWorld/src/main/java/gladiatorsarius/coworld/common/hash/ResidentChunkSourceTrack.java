@@ -36,6 +36,11 @@ import java.util.function.BooleanSupplier;
  * its value separately. This class cannot prove that alignment; a destination that differs refuses the change rather
  * than installing it.
  *
+ * <p>Every capture it takes carries no published light section: reading the light takes the engine's publication gate,
+ * which a produce tail may not wait on or fail for, and the light belongs to the destination that publishes it. The
+ * track therefore decodes its captures through the light-less envelope check, and the change it reports proves a
+ * substitution that does not move the light.
+ *
  * <p>It captures the complete chunk on every tracked tick. That is acceptable for this restricted proof path and is
  * not a production performance design.
  *
@@ -123,7 +128,7 @@ public final class ResidentChunkSourceTrack {
 		long offset = Math.subtractExact(boundary.completedTick(), captureTick);
 		byte[] bytes = ScheduledTickClock.shifted(capture(level, target, captureTick, entities, partitions, current),
 			offset, limits);
-		CompoundTag root = SnapshotAdapter.decodeRoot(bytes, limits, scope.dimension(), position);
+		CompoundTag root = SnapshotAdapter.decodeRootWithoutPublishedLight(bytes, limits, scope.dimension(), position);
 		slotState(row(root, target, slot));
 		return new Started(new ResidentChunkSourceTrack(level, target, scope, slot, partitions, limits, current, bytes,
 			boundary, captureTick, offset), boundary, bytes);
@@ -160,8 +165,10 @@ public final class ResidentChunkSourceTrack {
 			}
 			byte[] bytes = ScheduledTickClock.shifted(capture(level, target, captureTick, entities, partitions, current),
 				offset, limits);
-			CompoundTag oldRoot = SnapshotAdapter.decodeRoot(previous, limits, scope.dimension(), scope.position());
-			CompoundTag newRoot = SnapshotAdapter.decodeRoot(bytes, limits, scope.dimension(), scope.position());
+			CompoundTag oldRoot = SnapshotAdapter.decodeRootWithoutPublishedLight(previous, limits, scope.dimension(),
+				scope.position());
+			CompoundTag newRoot = SnapshotAdapter.decodeRootWithoutPublishedLight(bytes, limits, scope.dimension(),
+				scope.position());
 			// A decode is not promised to be lossless for every native float payload, so the substitution proof
 			// needs the untouched previous capture to reproduce its own bytes first.
 			CanonicalWriter roundTrip = new CanonicalWriter().rootCompound();

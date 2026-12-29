@@ -48,6 +48,19 @@ public final class SnapshotEnvelopeBatch {
 	 * The caller owns attempt identity, freshness, decode bounds and section validation before install.
 	 */
 	public static SnapshotEnvelopeBatch stage(TransferUnit expected, List<Envelope> records) {
+		return stage(expected, records, true);
+	}
+
+	/**
+	 * Stage roots taken without the published light, which the resident delta replay does: its substitution is
+	 * light-neutral, so the unit it stages has no light rows to check and none to restore. Everything else - the
+	 * member set, the scope, the shared sub-tick counter - is checked exactly as {@link #stage} checks it.
+	 */
+	public static SnapshotEnvelopeBatch stageWithoutPublishedLight(TransferUnit expected, List<Envelope> records) {
+		return stage(expected, records, false);
+	}
+
+	private static SnapshotEnvelopeBatch stage(TransferUnit expected, List<Envelope> records, boolean publishedLight) {
 		if (records.size() != expected.chunks().size()) throw new IllegalArgumentException("snapshot member count mismatch");
 		var positions = new HashSet<ChunkPos>();
 		for (var record : records) {
@@ -61,7 +74,11 @@ public final class SnapshotEnvelopeBatch {
 			copies.put(copy.position(), copy);
 			roots.put(copy.position(), copy.root());
 		}
-		SnapshotAdapter.validateUnitEnvelopes(roots, expected);
+		if (publishedLight) {
+			SnapshotAdapter.validateUnitEnvelopes(roots, expected);
+		} else {
+			SnapshotAdapter.validateUnitEnvelopesWithoutPublishedLight(roots, expected);
+		}
 		return new SnapshotEnvelopeBatch(expected, copies);
 	}
 
