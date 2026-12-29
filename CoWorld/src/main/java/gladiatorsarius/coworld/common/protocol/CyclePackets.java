@@ -59,21 +59,21 @@ public final class CyclePackets {
 	};
 	// Written out rather than composed with thenComparing: one call per comparison instead of a chain of
 	// captured lambdas, on a comparator the encoder runs once per frontier entry per cycle.
-	private static final Comparator<History> HISTORY_ORDER = (first, second) -> {
+	static final Comparator<History> HISTORY_ORDER = (first, second) -> {
 		int dimension = first.dimension().compareTo(second.dimension());
 		return dimension != 0 ? dimension : UUID_ORDER.compare(first.id(), second.id());
 	};
-	private static final Comparator<Chunk> CHUNK_ORDER = (first, second) -> {
+	static final Comparator<Chunk> CHUNK_ORDER = (first, second) -> {
 		int dimension = first.dimension().compareTo(second.dimension());
 		if (dimension != 0) return dimension;
 		int x = Integer.compare(first.x(), second.x());
 		return x != 0 ? x : Integer.compare(first.z(), second.z());
 	};
-	private static final Comparator<Group> GROUP_ORDER = (first, second) -> {
+	static final Comparator<Group> GROUP_ORDER = (first, second) -> {
 		int dimension = first.dimension().compareTo(second.dimension());
 		return dimension != 0 ? dimension : UUID_ORDER.compare(first.id(), second.id());
 	};
-	private static final Comparator<Target> TARGET_ORDER = (first, second) -> {
+	static final Comparator<Target> TARGET_ORDER = (first, second) -> {
 		if (first instanceof Chunk left && second instanceof Chunk right) return CHUNK_ORDER.compare(left, right);
 		if (first instanceof Group left && second instanceof Group right) return GROUP_ORDER.compare(left, right);
 		return first instanceof Chunk ? -1 : 1;
