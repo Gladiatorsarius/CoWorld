@@ -106,7 +106,7 @@ public final class ServerEntityHandover {
 		owners.clear();
 		cursors.clear();
 		holds.clear();
-		EntityTickGate.clear();
+		EntityTickGate.release(holds);
 	}
 
 	/** One server tick: abandon what waited too long, then walk the session-owned chunks on the cadence. */
@@ -139,7 +139,7 @@ public final class ServerEntityHandover {
 		}
 		transfers.release(flight.group(), flight.generation(), flight.tick());
 		owners.put(flight.group(), reporter);
-		if (flights.isEmpty()) EntityTickGate.clear();
+		if (flights.isEmpty()) EntityTickGate.release(holds);
 		CoWorldLog.debug("[entity] group installed lead={} dimension={} session={} generation={} tick={} members={}",
 			flight.lead(), flight.dimension(), reporter.sessionId(), flight.generation(), flight.tick(),
 			flight.members().size());
@@ -157,7 +157,7 @@ public final class ServerEntityHandover {
 				flight.lead(), flight.dimension(), flight.destination().sessionId(), entry.getKey(),
 				tick - flight.tick());
 		}
-		if (flights.isEmpty()) EntityTickGate.clear();
+		if (flights.isEmpty()) EntityTickGate.release(holds);
 	}
 
 	private List<SubServer> boundSessions(MinecraftServer server) {
@@ -295,7 +295,7 @@ public final class ServerEntityHandover {
 			owners.remove(new EntityGroupInstalls.GroupKey(baseline.dimension(), baseline.lead()));
 			returning.add(new Returning(baseline, gone));
 		}
-		if (flights.isEmpty()) EntityTickGate.clear();
+		if (flights.isEmpty()) EntityTickGate.release(holds);
 		CoWorldLog.debug("[entity] session lost session={} groups={}", gone.sessionId(), lost.size());
 	}
 

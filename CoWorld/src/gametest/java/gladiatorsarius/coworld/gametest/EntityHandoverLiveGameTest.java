@@ -236,17 +236,17 @@ public final class EntityHandoverLiveGameTest {
 					case 6 -> {
 						var boat = level.getEntity(boatId.get());
 						if (boat == null) {
-							EntityTickGate.clear();
+							EntityTickGate.release(holds);
 							result.set("the member is gone");
 							return;
 						}
 						if (boat.tickCount != before.get()) {
-							EntityTickGate.clear();
+							EntityTickGate.release(holds);
 							result.set("a held member ticked: " + before.get() + " -> " + boat.tickCount);
 							return;
 						}
 						holds.release(held.get(), 1, heldAt.get());
-						EntityTickGate.clear();
+						EntityTickGate.release(holds);
 						released.set(boat.tickCount);
 					}
 					case 12 -> {
@@ -258,7 +258,7 @@ public final class EntityHandoverLiveGameTest {
 					}
 				}
 			} catch (RuntimeException failed) {
-				EntityTickGate.clear();
+				EntityTickGate.release(holds);
 				result.set("failed: " + failed);
 			}
 		});

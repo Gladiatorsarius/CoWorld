@@ -24,7 +24,15 @@ public final class EntityTickGate {
 		holds = Objects.requireNonNull(gate, "gate");
 	}
 
-	/** Stop answering: nothing is in flight, so every entity may tick. */
+	/**
+	 * Stop answering for the gate that is armed, when it is this one. A gate armed by anything else is left alone:
+	 * a transfer that finishes must not lift the hold another transfer put on an entity.
+	 */
+	public static void release(EntityGroupInstalls gate) {
+		if (holds == gate) holds = null;
+	}
+
+	/** Stop answering, whatever is armed: the server is stopping, so nothing is in flight anywhere. */
 	public static void clear() {
 		holds = null;
 	}
