@@ -38,6 +38,10 @@ public class CoWorldCommon implements ModInitializer {
 			SyncPackets.SyncCacheStatus.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncAdmissionResult.TYPE,
 			SyncPackets.SyncAdmissionResult.CODEC);
+		// The same payload travels the other way so a server can state why an admission ended: a client that is only
+		// disconnected waits for a manifest it will never see.
+		PayloadTypeRegistry.clientboundPlay().register(SyncPackets.SyncAdmissionResult.TYPE,
+			SyncPackets.SyncAdmissionResult.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(InputPackets.Delivery.TYPE, InputPackets.Delivery.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(InputPackets.Watermark.TYPE, InputPackets.Watermark.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(RejoinPackets.ChunkHashes.TYPE,

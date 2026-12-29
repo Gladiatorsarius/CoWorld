@@ -203,13 +203,15 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			syncSpeedLimit, SyncSendLedger.maxPartBytes(syncSpeedLimit));
 		session.declared = declared;
 		session.sessionId = sessionId;
+		CoWorldLog.info("[sync] admission started player={} session={} limit={} declared={}",
+			player.getGameProfile().name(), sessionId, syncSpeedLimit, declared != null);
 		close(sessions.put(player, session));
 		bindSession(session);
 		snapshotSessions.put(player, new SnapshotSession(sessionId,
 			new TokenBucket(syncSpeedLimit, System::nanoTime), syncSpeedLimit));
 		try {
 			session.manifestTask = manifestExecutor.submit(
-				() -> prepare(session, server, player, sessionId));
+				() -> buildManifestSafely(session, server, player, sessionId));
 		} catch (RejectedExecutionException exception) {
 			CoWorldLog.warn("[sync] manifest queue is full player={}",
 				player.getGameProfile().name());
@@ -218,7 +220,26 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		}
 	}
 
+	/**
+	 * Runs one admission's manifest build. A task submitted to an executor keeps its exception in the Future and the
+	 * session waits for a manifest that will never come, so everything the build can throw is caught here, the
+	 * session is failed and the reason is logged.
+	 */
+	private void buildManifestSafely(Session session, MinecraftServer server, ServerPlayer player, UUID sessionId) {
+		try {
+			prepare(session, server, player, sessionId);
+			CoWorldLog.info("[sync] manifest built player={} session={} bytes={}",
+				player.getGameProfile().name(), sessionId, session.manifestBytes);
+		} catch (RuntimeException | Error failure) {
+			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
+			CoWorldLog.warn("[sync] manifest build failed player={} error={}",
+				player.getGameProfile().name(), failure.toString());
+		}
+	}
+
 	private void prepare(Session session, MinecraftServer server, ServerPlayer player, UUID sessionId) {
+		CoWorldLog.info("[sync] manifest building player={} session={}",
+			player.getGameProfile().name(), sessionId);
 		SelectedRoots roots;
 		SyncIdentity identity;
 		try {
@@ -326,8 +347,18 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			manifest.manifest());
 	}
 
+	/** How long a session may sit without a manifest before the admission is abandoned. */
+	static final long MANIFEST_DEADLINE_NANOS = 60_000_000_000L;
+
 	public void tick() {
 		sessions.forEach((player, session) -> {
+			if (session.manifest == null && !session.closed
+				&& System.nanoTime() - session.lastProgress >= MANIFEST_DEADLINE_NANOS) {
+				CoWorldLog.warn("[sync] manifest deadline passed player={} session={}",
+					player.getGameProfile().name(), session.sessionId);
+				abort(player, session, SyncPackets.REJECT_UNSUPPORTED);
+				return;
+			}
 			if (session.failureReason != 0) {
 				abort(player, session, session.failureReason);
 				return;
@@ -596,8 +627,29 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	private void abort(ServerPlayer player, Session session, int reason) {
 		CoWorldLog.warn("[sync] admission aborted player={} reason={}",
 			player.getGameProfile().name(), reason);
+		tellClientOfRejection(player, session, reason);
 		close(session);
 		sessions.remove(player);
+	}
+
+	/**
+	 * Tells the client why its admission ended. A client that is only disconnected waits for a manifest it will
+	 * never see; the rejection is what turns that wait into a stated reason. The send is wrapped because a connection
+	 * that is already gone must not take the tick down with it.
+	 */
+	private void tellClientOfRejection(ServerPlayer player, Session session, int reason) {
+		if (session.sessionId == null) {
+			return;
+		}
+		int stated = Math.clamp(reason, SyncPackets.REJECT_HASH_MISMATCH, SyncPackets.REJECT_REVISION_CHANGED);
+		byte[] revision = new byte[SyncPackets.HASH_BYTES];
+		try {
+			ServerPlayNetworking.send(player,
+				SyncPackets.SyncAdmissionResult.reject(session.sessionId, revision, stated));
+		} catch (RuntimeException failure) {
+			CoWorldLog.warn("[sync] rejection not sent player={} reason={}",
+				player.getGameProfile().name(), stated);
+		}
 	}
 
 	private static SyncManifest manifest(UUID sessionId, SyncIdentity identity, String release, String minecraft,

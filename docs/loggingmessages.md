@@ -20,6 +20,13 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[handshake]` | `hello failed address={} error={}` | Building or sending Hello threw; the join would otherwise stay silent on both sides. |
 | `CoWorldServer` | `[sync]` | `execution files admitted player={}` | The client verified and published the offered execution-file revision. |
 | `CoWorldServer` | `[sync]` | `execution files admitted from cache player={}` | The client verified the existing revision without requesting transfers. |
+| `CoWorldServer` | `[sync]` | `admission started player={} session={} limit={} declared={}` | A session entered file admission, with the limit it was granted and whether it declared a cache. |
+| `CoWorldServer` | `[sync]` | `manifest building player={} session={}` | The manifest task began; the client is waiting for a manifest from this point. |
+| `CoWorldServer` | `[sync]` | `manifest built player={} session={} bytes={}` | The manifest task returned, with the encoded size the session will be sent. |
+| `CoWorldServer` | `[sync]` | `manifest build failed player={} error={}` | The manifest task threw where a Future would have kept it: the session is failed and the reason is stated here. |
+| `CoWorldServer` | `[sync]` | `manifest deadline passed player={} session={}` | The session waited past the manifest deadline with no manifest, so the admission is abandoned and the client is told why. |
+| `CoWorldServer` | `[sync]` | `rejection not sent player={} reason={}` | The client's connection was already gone, so the stated rejection could not be delivered. |
+| `CoWorldClient` | `[sync]` | `admission rejected reason={}` | The server stated why this admission ended; the client is not merely waiting. |
 | `CoWorldServer` | `[sync]` | `admission declined player={} reason={}` | The client refused the revision; no bytes were published there. |
 | `CoWorldServer` | `[sync]` | `admission unavailable player={} reason={}` | No manifest could be offered: identity, root or artifact problem. |
 | `CoWorldServer` | `[sync]` | `selected roots the installation does not have {}` | The installation has no `config/`, `versions/` or `libraries/` folder; those roots are skipped, not fatal. |

@@ -107,6 +107,19 @@ public final class ClientSyncBridge {
 			PacketSender sender = context.responseSender();
 			context.client().execute(() -> onPart(sender, payload));
 		});
+		ClientPlayNetworking.registerGlobalReceiver(SyncAdmissionResult.TYPE, (payload, context) ->
+			context.client().execute(() -> onAdmissionRejected(payload)));
+	}
+
+	/**
+	 * A server that ended the admission says why. Without this the client only sees a connection that stopped
+	 * sending, which is indistinguishable from a slow manifest.
+	 */
+	void onAdmissionRejected(SyncAdmissionResult result) {
+		if (result.accepted()) {
+			return;
+		}
+		CoWorldLog.warn("[sync] admission rejected reason={}", result.reason());
 	}
 
 	/** Fabric INIT precedes JOIN on this exact listener; a pre-JOIN disconnect cancels it. */
