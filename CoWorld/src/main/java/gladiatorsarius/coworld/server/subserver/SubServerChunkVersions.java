@@ -23,27 +23,37 @@ import java.util.Set;
  * <p>Server thread only, like the ownership it mirrors.
  */
 public final class SubServerChunkVersions {
-	/** One chunk's boundary: the completed tick it reached and the version that tick produced. */
-	public record Boundary(long completedTick, long version) {
+	/**
+	 * One chunk's boundary: the completed tick it reached, the version that tick produced, and the ownership generation
+	 * the install that anchored it ran under.
+	 *
+	 * <p>The generation is part of the boundary because the numbers are only comparable within it: a chunk that is
+	 * handed back and handed out again starts a new ownership, and a version from the previous one says nothing about
+	 * the new one - it can be lower without being older.
+	 */
+	public record Boundary(long completedTick, long version, long generation) {
 		public Boundary {
-			if (completedTick < 0 || version < 0) throw new IllegalArgumentException("negative chunk boundary");
+			if (completedTick < 0 || version < 0 || generation < 0) {
+				throw new IllegalArgumentException("negative chunk boundary");
+			}
 		}
 	}
 
 	private final Map<ChunkPos, Boundary> boundaries = new HashMap<>();
 
 	/**
-	 * Records the boundary an install anchored this chunk to. A chunk already at a boundary keeps the newer one: an
-	 * install that moved it forward wins, and an install that would move it back is refused.
+	 * Records the boundary an install anchored this chunk to. Within one generation a chunk already at a boundary keeps
+	 * the newer one: an install that moved it forward wins, and an install that would move it back is refused. A
+	 * boundary from another generation is not comparable, so it is replaced rather than compared.
 	 *
-	 * @return false when the anchor is older than what this chunk already has
+	 * @return false when the anchor is older than what this chunk already has in the same generation
 	 */
-	public boolean anchor(ChunkPos position, long completedTick, long version) {
+	public boolean anchor(ChunkPos position, long completedTick, long version, long generation) {
 		Objects.requireNonNull(position, "position");
-		var incoming = new Boundary(completedTick, version);
+		var incoming = new Boundary(completedTick, version, generation);
 		var current = boundaries.get(position);
-		if (current != null && (incoming.completedTick() < current.completedTick()
-				|| incoming.version() < current.version())) {
+		if (current != null && current.generation() == incoming.generation()
+			&& (incoming.completedTick() < current.completedTick() || incoming.version() < current.version())) {
 			return false;
 		}
 		boundaries.put(position, incoming);
@@ -60,7 +70,7 @@ public final class SubServerChunkVersions {
 		if (position == null) return false;
 		var current = boundaries.get(position);
 		if (current == null || completedTick <= current.completedTick()) return false;
-		boundaries.put(position, new Boundary(completedTick, current.version() + 1));
+		boundaries.put(position, new Boundary(completedTick, current.version() + 1, current.generation()));
 		return true;
 	}
 
@@ -72,7 +82,7 @@ public final class SubServerChunkVersions {
 		if (position == null) return false;
 		var current = boundaries.get(position);
 		if (current == null || completedTick <= current.completedTick()) return false;
-		boundaries.put(position, new Boundary(completedTick, current.version()));
+		boundaries.put(position, new Boundary(completedTick, current.version(), current.generation()));
 		return true;
 	}
 

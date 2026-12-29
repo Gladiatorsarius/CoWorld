@@ -118,7 +118,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var snapshotBytes = new AtomicReference<byte[]>();
 		var deferred = new AtomicReference<SubServerSnapshotInstall.Outcome>();
-		var differedAtDeferral = new AtomicReference<List<String>>();
+		var writesIntactAtDeferral = new AtomicReference<Boolean>();
 		var problem = new AtomicReference<String>();
 		// The capture that decides how a chunk installs reads the light, and that read takes the engine's publication
 		// gate, which the worker holds while it publishes any column of the level. A loaded server reaches that state
@@ -131,11 +131,11 @@ public final class SnapshotGeneralInstallGameTest {
 				problem.set("the chunk is not resident at the tail: " + chunk);
 				return;
 			}
+			var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
+			var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
 			if (snapshotBytes.get() == null) {
 				snapshotBytes.set(capture(level, chunk, entitiesOf(level, chunk)));
 				// More than one slot differs, which is the general install's own case.
-				var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
-				var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
 				level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
 				level.setBlockAndUpdate(second, Blocks.STONE.defaultBlockState());
 				return;
@@ -164,9 +164,10 @@ public final class SnapshotGeneralInstallGameTest {
 			// Null means the worker held the gate at this tail, so the install did not run and the next tail tries.
 			if (outcome == null) return;
 			deferred.set(outcome);
-			// Nothing was written, so the destination is still the destination: this is what a drop would have thrown away.
-			differedAtDeferral.set(ResidentChunkGeneralInstall.differingFieldsAsInstalled(level,
-				capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
+			// Nothing was written, so the two blocks this test put there are still there: that is the state a drop would
+			// have thrown away, and it is a direct check rather than a comparison of the whole chunk.
+			writesIntactAtDeferral.set(level.getBlockState(first).is(Blocks.DIRT)
+				&& level.getBlockState(second).is(Blocks.STONE));
 		});
 
 		helper.succeedWhen(() -> {
@@ -174,8 +175,8 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(deferred.get() != null, "the install never ran with the publication gate held");
 			helper.assertTrue(deferred.get() == SubServerSnapshotInstall.Outcome.DEFERRED_PUBLICATION,
 				"an install that could not read its capture was refused instead of deferred: " + deferred.get());
-			helper.assertTrue(!differedAtDeferral.get().isEmpty(),
-				"the deferred install wrote the chunk: " + differedAtDeferral.get());
+			helper.assertTrue(Boolean.TRUE.equals(writesIntactAtDeferral.get()),
+				"the deferred install wrote the chunk: the blocks this test placed are gone");
 			var verdict = result.get();
 			helper.assertTrue(verdict != null, "the install never reached a verdict");
 			helper.assertTrue(verdict.installed(),
@@ -249,7 +250,6 @@ public final class SnapshotGeneralInstallGameTest {
 
 	private static Source sourceOf(ServerLevel level, ChunkPos position,
 			java.util.List<? extends net.minecraft.world.entity.Entity> entities) {
-		level.getChunk(position.x(), position.z());
 		LevelChunk chunk = level.getChunk(position.x(), position.z());
 		var partitions = partitions(position);
 		var bytes = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), entities, partitions);

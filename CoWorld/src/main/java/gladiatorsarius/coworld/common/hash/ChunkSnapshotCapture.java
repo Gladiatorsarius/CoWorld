@@ -52,6 +52,18 @@ public final class ChunkSnapshotCapture {
 		return captureAtTickTail(level, chunk, completedTick, entities, partitions, false);
 	}
 
+	/**
+	 * Refuses before the expensive sections when the engine's worker holds the publication gate. The light read at the
+	 * end would refuse anyway; this only saves reading a chunk for an answer already known, and it is what makes the
+	 * refusal reachable in a test that holds the gate.
+	 */
+	private static void requireFreeLightGate(ServerLevel level) {
+		var engine = level.getLightEngine();
+		if (engine instanceof PublishedLightGate.Access access && !access.coworld$lightPublicationGate().free()) {
+			throw new PublishedLightGate.Busy();
+		}
+	}
+
 	private static byte[] captureAtTickTail(ServerLevel level, LevelChunk chunk, long completedTick,
 			List<? extends Entity> entities, RngCapture.Partitions partitions, boolean publishedLight) {
 		if (!level.getServer().isSameThread() || level.isHandlingTick()
@@ -63,6 +75,7 @@ public final class ChunkSnapshotCapture {
 			throw new IllegalStateException("not the loaded chunk for the capture level");
 		}
 		if (SnapshotAdapter.load().isEmpty()) throw new IllegalStateException("snapshot adapter unavailable");
+		if (publishedLight) requireFreeLightGate(level);
 		NativeScheduledTickBoundary.requireScheduledTickBoundary(level, chunk);
 		var partition = partitions.require(position).capture();
 		for (Entity entity : entities) {

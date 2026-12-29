@@ -91,8 +91,18 @@ public final class ResidentChunkBlockRestore {
 				if (failure != rollback) failure.addSuppressed(rollback);
 				throw new IllegalStateException("native block restore rollback failed; keep the destination paused", failure);
 			}
-			throw new IllegalStateException("native block replacement failed and was rolled back", failure);
+			throw afterRollback(failure);
 		}
+	}
+
+	/**
+	 * What to throw once the write has been rolled back. The destination is exactly its old state again, so a light
+	 * publication that refused the verification read is the caller's to retry at a later tail, and it has to see it as
+	 * that refusal rather than as a failed replacement: anything else is a failure, and keeps its cause.
+	 */
+	static RuntimeException afterRollback(RuntimeException failure) {
+		if (failure instanceof PublishedLightGate.Busy busy) return busy;
+		return new IllegalStateException("native block replacement failed and was rolled back", failure);
 	}
 
 	private static boolean supported(ServerLevel level, BlockPos pos, BlockState before, BlockState after) {
