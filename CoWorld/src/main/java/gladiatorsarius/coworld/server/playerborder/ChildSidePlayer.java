@@ -67,6 +67,10 @@ public final class ChildSidePlayer {
 			.coworld$setChannel(new io.netty.channel.embedded.EmbeddedChannel());
 		player.connection = new SimulatedPlayerConnection(level.getServer(), connection, player,
 			net.minecraft.server.network.CommonListenerCookie.createInitial(player.getGameProfile(), false));
+		// Registered with the level, which is what makes it a player the level ticks and tracks. Constructing a
+		// ServerPlayer is not enough: an unregistered one is an entity nothing simulates, so it would stand still
+		// forever while its position was published as if it were moving.
+		level.addNewPlayer(player);
 		return Optional.of(player);
 	}
 }

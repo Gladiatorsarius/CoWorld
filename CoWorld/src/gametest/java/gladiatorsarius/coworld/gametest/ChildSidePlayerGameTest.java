@@ -140,7 +140,7 @@ public final class ChildSidePlayerGameTest {
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
-	public void theChildTicksItsOwnPlayer(GameTestHelper helper) {
+	public void theLevelTicksTheChildsPlayer(GameTestHelper helper) {
 		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 92))).orElseThrow();
@@ -150,16 +150,13 @@ public final class ChildSidePlayerGameTest {
 		child.setDeltaMovement(0.0, 0.0, 0.0);
 		double startedAt = child.getY();
 
-		// The child ticks its own player - that is what the child's tick hook does in production, and nothing puts the
-		// player in a level there. Adding it to the level instead would register it with the player list, which is a
-		// different player from the one the child simulates.
-		for (int tick = 0; tick < 20; tick++) {
-			child.tick();
-		}
-		helper.assertTrue(child.getY() < startedAt,
-			"the child's player did not fall, so nothing is ticking it: " + child.getY() + " from " + startedAt);
-		child.discard();
-		helper.succeed();
+		// The player is registered with the level when the child makes it, so the level ticks it - no second ticker.
+		helper.runAfterDelay(20, () -> {
+			helper.assertTrue(child.getY() < startedAt,
+				"the child's player did not fall, so nothing is ticking it: " + child.getY() + " from " + startedAt);
+			child.discard();
+			helper.succeed();
+		});
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
@@ -180,15 +177,12 @@ public final class ChildSidePlayerGameTest {
 				0.0f));
 		helper.assertTrue(applied, "the input was refused for the child's own player");
 
-		// Ticked here rather than through the level: this case is about the input reaching the player's own movement,
-		// and a tick loop that depends on the level's entity manager would be testing the fixture as much as the input.
-		for (int tick = 0; tick < 20; tick++) {
-			child.tick();
-		}
-		helper.assertTrue(child.getZ() != startedAt,
-			"forward input did not move the child's player: " + child.getZ() + " from " + startedAt);
-		child.discard();
-		helper.succeed();
+		helper.runAfterDelay(20, () -> {
+			helper.assertTrue(child.getZ() != startedAt,
+				"forward input did not move the child's player: " + child.getZ() + " from " + startedAt);
+			child.discard();
+			helper.succeed();
+		});
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
