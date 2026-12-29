@@ -89,7 +89,11 @@ class BlockEventCaptureTest {
 	void rejectsNonEmptyRescheduleQueue() {
 		List<BlockEventData> reschedule = List.of(new BlockEventData(BlockPos.ZERO, null, 0, 0));
 
-		assertThrows(IllegalStateException.class, () -> BlockEventCapture.requireEmptyReschedule(reschedule));
+		// adapter.md's fail-closed table declines a non-empty reschedule queue: nothing has been written when it is
+		// seen, so it refuses the snapshot rather than reporting a state the writer got itself into.
+		var failure = assertThrows(IllegalArgumentException.class,
+			() -> BlockEventCapture.requireEmptyReschedule(reschedule));
+		assertEquals("block events to reschedule", failure.getMessage());
 	}
 
 	@Test
