@@ -33,11 +33,15 @@ fabricApi {
 	}
 }
 
+// A game test that captures and installs a whole chunk root decodes more state than the default heap
+// holds, so the run carries 2G unless -PgameTestHeap asks for another size. A box with 2G of memory
+// runs one test with a smaller heap instead of failing to start.
+def gameTestHeap = providers.gradleProperty('gameTestHeap').getOrElse('2G')
+
 loom {
 	runs {
-		// A game test that captures and installs a whole chunk root decodes more state than the default heap holds.
 		named("gameTest") {
-			vmArg "-Xmx2G"
+			vmArg "-Xmx${gameTestHeap}"
 		}
 	}
 }
