@@ -104,6 +104,12 @@ public final class HandoverCoordinator {
 	private final Set<Long> begun = new LinkedHashSet<>();
 	/** Told about every commit before the commit payload leaves, so a listener's message reaches a role first. */
 	private java.util.function.Consumer<OwnershipLedger.Commit> commits = commit -> { };
+	/**
+	 * Told when an attempt this coordinator held ended, whether it committed or aborted, so the producer that reserved
+	 * it can drop the evidence it kept for that attempt's stop. Called once per attempt, before the attempt's last
+	 * payload leaves.
+	 */
+	private java.util.function.LongConsumer ends = attemptId -> { };
 	private StopEligibility handBackEligibility;
 	private final Set<Long> awaitingStop = new LinkedHashSet<>();
 	private final Map<Long, Unconfirmed> unconfirmed = new LinkedHashMap<>();
@@ -146,6 +152,24 @@ public final class HandoverCoordinator {
 	 */
 	public void onCommit(java.util.function.Consumer<OwnershipLedger.Commit> listener) {
 		commits = listener == null ? commit -> { } : listener;
+	}
+
+	/**
+	 * Observe every ended attempt: committed, aborted on request, aborted on expiry, or aborted because a role or a
+	 * delivery failed. A producer that kept a round's sample for this attempt's stop-time recheck drops it here, so the
+	 * evidence lives exactly as long as the attempt does. A listener that throws does not keep an ended attempt alive.
+	 */
+	public void onEnd(java.util.function.LongConsumer listener) {
+		ends = listener == null ? attemptId -> { } : listener;
+	}
+
+	private void ended(long attemptId) {
+		try {
+			ends.accept(attemptId);
+		} catch (RuntimeException listenerFailed) {
+			CoWorldLog.debug("[handover] end listener failed attempt={} reason={}", attemptId,
+				listenerFailed.getMessage());
+		}
 	}
 
 	/**
@@ -193,6 +217,7 @@ public final class HandoverCoordinator {
 			active.remove(offer.id());
 			awaitingStop.remove(offer.id());
 			begun.remove(offer.id());
+			ended(offer.id());
 			var payload = abortPayload(abort);
 			if (abort.cancelStop()) unconfirmed.put(offer.id(), new Unconfirmed(offer, payload, now + ABORT_RETRY_TICKS));
 			dispatchAbort(offer, payload, now);
@@ -360,6 +385,7 @@ public final class HandoverCoordinator {
 		var payload = new HandoverPackets.Commit(offer.id(), ownerRef(ownership.owner()), ownership.generation());
 		send(offer.destination(), offer.id(), payload, now);
 		send(offer.source(), offer.id(), payload, now);
+		ended(offer.id());
 	}
 
 	private void abortApplied(HandoverPackets.AbortApplied applied, OwnershipLedger.Owner reporter, long now) {
@@ -392,6 +418,8 @@ public final class HandoverCoordinator {
 		active.remove(offer.id());
 		awaitingStop.remove(offer.id());
 		begun.remove(offer.id());
+		// The attempt is over from here, whether or not the ledger still has a reservation to retire.
+		ended(offer.id());
 		var abort = ledger.abort(offer);
 		if (abort.isEmpty()) return;
 		var payload = abortPayload(abort.get());

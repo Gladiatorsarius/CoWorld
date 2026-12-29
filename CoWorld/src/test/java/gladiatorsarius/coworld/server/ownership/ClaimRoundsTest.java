@@ -137,9 +137,14 @@ class ClaimRoundsTest {
     }
 
     private void resolveBothSides() {
+        track(topology, A.x() - 1, B.x() + 1, A.z() - 1, A.z() + 1);
+    }
+
+    /** Tracks one rectangular neighbourhood and evaluates every boundary inside it, so each interior chunk resolves. */
+    private static void track(BorderTopology topology, int fromX, int toX, int fromZ, int toZ) {
         var chunks = new ArrayList<Chunk>();
-        for (int x = A.x() - 1; x <= B.x() + 1; x++) {
-            for (int z = A.z() - 1; z <= A.z() + 1; z++) {
+        for (int x = fromX; x <= toX; x++) {
+            for (int z = fromZ; z <= toZ; z++) {
                 chunks.add(new Chunk(x, z));
             }
         }
@@ -207,6 +212,32 @@ class ClaimRoundsTest {
             "offload_level=maximum hands an away unit to a session the facts allow to claim away");
         assertTrue(roundWith(far, true, false, 102).isEmpty(),
             "an away claim still needs the session's own ping and TPS evidence");
+    }
+
+    @Test
+    void oneRoundOffersASessionOnlyItsShareOfAwayUnits() {
+        // Sixteen resolved units, each its own chunk: more than one session may be offered away in a single round.
+        var wide = new BorderTopology(TestRuleSets.complete(ID, bands -> List.of()));
+        track(wide, 0, 5, 0, 5);
+        var far = new Claimant(SESSION, PLAYER, new Position(WORLD, NEAR.x() - 400, NEAR.z()), 8, true, true);
+        var seeds = ClaimRounds.seeds(wide, WORLD);
+        var fresh = new ClaimRounds(new OwnershipLedger(10), new ClaimArbiter(4, 12), wide);
+
+        var won = fresh.round(100, true, seeds, new AwayFacts(far, true, true)).orElse(List.of());
+
+        assertEquals(ClaimRounds.AWAY_CLAIMS_PER_ROUND, won.size(),
+            "a session gets its share of away units this round and the rest wait for the next round");
+        assertTrue(won.stream().allMatch(win -> win.sample().awaySessions().contains(SESSION)));
+    }
+
+    @Test
+    void anAwayClaimStaysInTheClaimantsOwnDimension() {
+        resolveBothSides();
+        var nether = Identifier.withDefaultNamespace("the_nether");
+        var far = new Claimant(SESSION, PLAYER, new Position(nether, NEAR.x() - 400, NEAR.z()), 8, true, true);
+
+        assertTrue(roundWith(far, true, true, 100).isEmpty(),
+            "a session standing in another dimension does not simulate this one's chunks away from itself");
     }
 
     /** A round on its own ledger, so a reserved unit in one case cannot answer for another. */

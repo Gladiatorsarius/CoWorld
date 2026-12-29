@@ -188,6 +188,17 @@ class LiveClaimFactsTest {
     }
 
     @Test
+    void theDefaultLevelAsksNothingAboutAwayAndSoNoUnitIsAway() {
+        sessions.bind(PLAYER, SESSION);
+        var far = new TransferUnit(WORLD, Set.of(new ChunkPos(40, 40)));
+
+        assertFalse(facts(List.of(player(PLAYER, true)), (session, unit) -> true).awayFromEverySession(far),
+            "offload_level=default ranks no away claim, so the answer is no before any player is read");
+        assertTrue(maximum(List.of(player(PLAYER, true)), (session, unit) -> true).awayFromEverySession(far),
+            "at maximum the same unit no session stands near is away from every session");
+    }
+
+    @Test
     void theDefaultLevelNeverClaimsAway() {
         sessions.bind(PLAYER, SESSION);
 

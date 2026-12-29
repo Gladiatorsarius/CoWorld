@@ -122,6 +122,16 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
      */
     private Map<Identifier, Set<Long>> unmoddedChunks;
 
+    /**
+     * One modded session's square, per dimension, built on the first unit the round asks about. A round asks whether
+     * every unit of every dimension is away from every session, so scanning the standing players per unit was the
+     * round paying once per unit for an answer that only the players decide.
+     */
+    private Map<Identifier, List<Square>> moddedSquares;
+
+    /** One standing session's claim square: where its player is, and the reach it may claim with. */
+    private record Square(Position position, int radius) {}
+
     /** The facts of a server at {@code offload_level=default}: nothing may claim a unit away from its own player. */
     public LiveClaimFacts(List<Standing> standing, OwnershipSessions sessions, SessionReadiness readiness,
                           ClaimRadius radius, ChildLiveness liveness) {
@@ -174,16 +184,19 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
      * Whether this unit lies outside every modded session's square. A player without the mod does not narrow it: the
      * chunks loaded around that player are exactly the far chunks {@code offload_level=maximum} may hand out, while the
      * one chunk the player stands in stays pinned by the occupied-chunk rule.
+     *
+     * <p>Only {@code maximum} asks this at all: at {@code default} no claim may leave a session's own square, so the
+     * answer is no before any player is read. A player is modded exactly when the ownership spine knows a session for
+     * it, which is the one lookup this makes per player.
      */
     @Override
     public boolean awayFromEverySession(TransferUnit unit) {
         Objects.requireNonNull(unit, "unit");
-        for (var player : standing) {
-            if (!player.modded() || !player.dimension().equals(unit.dimension())) continue;
-            var session = sessions.session(player.playerId());
-            if (session == null) continue;
-            var position = new Position(player.dimension(), player.x(), player.z());
-            if (ClaimArbiter.requests(unit, position, radius.radiusOf(session))) return false;
+        if (level != OffloadLevel.MAXIMUM) return false;
+        var squares = moddedSquares().get(unit.dimension());
+        if (squares == null) return true;
+        for (var square : squares) {
+            if (ClaimArbiter.requests(unit, square.position(), square.radius())) return false;
         }
         return true;
     }
@@ -197,6 +210,22 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
     public boolean mayClaimAway(UUID sessionId) {
         if (level != OffloadLevel.MAXIMUM || sessionId == null || !ping.atOrBelowCap(sessionId)) return false;
         return sessions.player(sessionId) != null && radius.reductionOf(sessionId) == 0;
+    }
+
+    private Map<Identifier, List<Square>> moddedSquares() {
+        var built = moddedSquares;
+        if (built != null) {
+            return built;
+        }
+        var byDimension = new HashMap<Identifier, List<Square>>();
+        for (var player : standing) {
+            var session = sessions.session(player.playerId());
+            if (session == null) continue;
+            byDimension.computeIfAbsent(player.dimension(), ignored -> new ArrayList<>())
+                .add(new Square(new Position(player.dimension(), player.x(), player.z()), radius.radiusOf(session)));
+        }
+        moddedSquares = byDimension;
+        return byDimension;
     }
 
     private Map<Identifier, Set<Long>> unmoddedChunks() {

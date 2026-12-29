@@ -40,8 +40,12 @@ import java.util.function.Supplier;
  * <p>Server thread only, like the ledger and the topology it reads.
  */
 public final class ClaimEligibility implements HandoverCoordinator.StopEligibility {
-    /** How many recent wins are kept. A stop is requested within a handover attempt's lifetime, not indefinitely. */
-    private static final int RETAINED_WINS = 64;
+    /**
+     * A safety bound on remembered wins, so a caller that never reports an attempt's end cannot grow this map without
+     * limit. It is not the rule: a win is forgotten when its attempt ends ({@link #forget}), and a round's own wins are
+     * never dropped here, however many the round reserved.
+     */
+    private static final int MAX_REMEMBERED_WINS = 4096;
 
     private final BorderTopology topology;
     private final OwnershipLedger ledger;
@@ -58,13 +62,20 @@ public final class ClaimEligibility implements HandoverCoordinator.StopEligibili
         this.facts = Objects.requireNonNull(facts);
     }
 
-    /** Remembers this round's wins, keeping only the most recent ones. */
+    /**
+     * Remembers this round's wins. Every win of the round is kept, because the caller adopts them right after this call
+     * and a stop may arrive for any of them; a win is dropped when its attempt ends, not by a count of recent rounds.
+     */
     public void remember(List<Won> wins) {
+        if (wins.isEmpty()) {
+            return;
+        }
         for (var win : wins) {
             won.put(win.offer().id(), win);
         }
-        while (won.size() > RETAINED_WINS) {
-            var oldest = won.keySet().iterator();
+        int keep = Math.max(MAX_REMEMBERED_WINS, wins.size());
+        var oldest = won.keySet().iterator();
+        while (won.size() > keep && oldest.hasNext()) {
             oldest.next();
             oldest.remove();
         }
@@ -85,8 +96,17 @@ public final class ClaimEligibility implements HandoverCoordinator.StopEligibili
         }
         // A destination whose child stopped after the round is not a destination any more, so the attempt aborts
         // instead of handing a unit to a child that cannot install it.
-        if (offer.destination() instanceof OwnershipLedger.SubServer destination
-                && current.candidates().stream().noneMatch(candidate -> destination.sessionId().equals(candidate.sessionId()))) {
+        var destination = offer.destination() instanceof OwnershipLedger.SubServer subServer ? subServer.sessionId() : null;
+        if (destination != null
+                && current.candidates().stream().noneMatch(candidate -> destination.equals(candidate.sessionId()))) {
+            return false;
+        }
+        // An away claim was ranked on the session's ping and on its sub-server's TPS, and both can change before the
+        // stop. docs/multi-client-arbitration.md asks for the eligibility to be rechecked before the final stop, so the
+        // away evidence is asked again here, live: a ping above the cap or a failed TPS window since the round refuses
+        // the handover and the attempt aborts on its timeout.
+        if (destination != null && win.sample().awaySessions().contains(destination)
+                && !current.mayClaimAway(destination)) {
             return false;
         }
         var unit = win.sample().unit();

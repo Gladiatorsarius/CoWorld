@@ -51,9 +51,15 @@ disabling offloading; an invalid client `log_level` only falls back to `normal`.
   with no high-ping stretch running, which is the same keepalive sample `high_ping_ticks` counts. A
   client that has failed a `min_subserver_tps` window takes nothing new away from itself until a new
   session, which is its own TPS floor, and the sustained-high-ping trigger returns everything it owns,
-  the away chunks included. A pearl-loaded chunk is one of those away chunks: at `default` it stays on
-  the real server, and only at `maximum` may a client at or below `max_ping` simulate it. Only a chunk
-  the server tracks, meaning its completed band was captured, can be claimed at all. **Default:**
+  the away chunks included. Both halves of that evidence are asked again before the final stop, so a
+  ping that rose above the cap or a TPS window that failed after the round refuses the handover. An
+  away claim stays in the claimant's own dimension: a square only reaches chunks of its own dimension,
+  and a session simulates the world its player is in. One session is offered at most eight away units
+  per round, the same shape as the hand-back drain's per-tick bound, and the next round continues with
+  the rest, so one round never starts an attempt for every far chunk at once. A pearl-loaded chunk is
+  one of those away chunks: at `default` it stays on the real server, and only at `maximum` may a
+  client at or below `max_ping` simulate it. Only a chunk the server tracks with a resolved component
+  can be claimed at all, which the completed band capture is what makes possible. **Default:**
   `default`.
 - `vanilla_player_handover_release_distance`: Positive integer distance, in chunks, for releasing an unmodded-player-occupied chunk when its old sub-server owner's player moves away. Measure `max(abs(dx), abs(dz))` from that old owner's player chunk to the occupied chunk in the same dimension, not from a prospective new owner. Strictly greater than the threshold permits transfer to the real server or another eligible sub-server; equality remains protected. The real server has no owner-player position and cannot qualify through this distance exception alone. Moving and stationary occupants have the same rule. One occupied member pins a whole redstone set unless every occupied member qualifies for release. Clean shutdown, failure reclaim, and required redstone consolidation remain exceptions. **Default:** 12.
 - `redstone_takeover_max_chunks`: Maximum number of distinct chunks in a transferable redstone set. Equality is allowed; larger sets stay entirely server-owned. **Unit:** chunks. **Default:** 64.
