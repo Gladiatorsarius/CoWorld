@@ -113,6 +113,31 @@ class ClientSubServerHostTest {
 		assertFalse(host.running());
 	}
 
+	@Test
+	void aRefusedLaunchReleasesTheRevisionPin() {
+		FakeChild child = FakeChild.announcing(1);
+		ClientSubServerHost host = hostWithoutSession(child);
+		var pin = new java.util.concurrent.atomic.AtomicBoolean();
+
+		assertThrows(IllegalStateException.class, () -> host.start(planWithPin(pin)));
+
+		assertTrue(pin.get(), "the refused launch left the revision pin held");
+	}
+
+	@Test
+	void aRefusedSecondStartReleasesTheRevisionPin() throws IOException {
+		FakeChild child = FakeChild.announcing(1);
+		ClientSubServerHost host = host(child);
+		assertTrue(host.start(plan()));
+		awaitStage(host, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+		var pin = new java.util.concurrent.atomic.AtomicBoolean();
+
+		assertFalse(host.start(planWithPin(pin)), "a client owns one child, so a second start is refused");
+
+		assertTrue(pin.get(), "the refused second start left the revision pin held");
+		host.close();
+	}
+
 	private ClientSubServerHost host(FakeChild child) {
 		return host(child, true);
 	}
@@ -137,6 +162,29 @@ class ClientSubServerHostTest {
 			host.session(new java.util.UUID(0L, 0xAA));
 		}
 		return host;
+	}
+
+	private ClientSubServerHost hostWithoutSession(FakeChild child) {
+		AtomicReference<FakeChild> process = new AtomicReference<>(child);
+		return new ClientSubServerHost(
+			plan -> new SubServerProcess(plan, (command, directory) -> process.get(), log::add,
+				new SubServerProcess.Limits(2_000, 20), (condition, timeoutMillis) -> {
+					long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
+					while (System.nanoTime() < deadline) {
+						if (condition.getAsBoolean()) {
+							return true;
+						}
+						Thread.onSpinWait();
+					}
+					return condition.getAsBoolean();
+				}),
+			(port, token, timeout) -> SubServerTransport.over(openLink(), outbound, token),
+			log::add, 1_000);
+	}
+
+	private SubServerRuntime.Plan planWithPin(java.util.concurrent.atomic.AtomicBoolean pin) {
+		return new SubServerRuntime.Plan(temp, List.of("java", "Main"), temp.resolve("token"), TOKEN, temp,
+			() -> pin.set(true));
 	}
 
 	private static InputStream openLink() {
