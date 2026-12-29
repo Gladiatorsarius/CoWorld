@@ -49,10 +49,8 @@ public final class EntityGroupInstalls {
 	 * Record that this group is being installed at this attempt, and hold every member of it until it is released.
 	 * A newer attempt for the same group replaces the older one, releasing members it no longer carries. A member
 	 * that another group already holds is refused: two groups cannot both claim one entity.
-	 *
-	 * @return the attempt this call replaced, when the group was already mid-transfer
 	 */
-	public synchronized Optional<Pending> expect(GroupKey group, long generation, long tick, Set<UUID> members) {
+	public synchronized void expect(GroupKey group, long generation, long tick, Set<UUID> members) {
 		Objects.requireNonNull(group, "group");
 		Objects.requireNonNull(members, "members");
 		if (generation < 0 || tick < 0) throw new IllegalArgumentException("negative attempt boundary");
@@ -65,22 +63,15 @@ public final class EntityGroupInstalls {
 			}
 		}
 		var next = new Pending(group, generation, tick, members);
-		var replaced = Optional.ofNullable(pending.put(group, next));
-		replaced.ifPresent(old -> old.members().forEach(byMember::remove));
+		var replaced = pending.put(group, next);
+		if (replaced != null) replaced.members().forEach(byMember::remove);
 		for (UUID member : next.members()) byMember.put(member, group);
-		return replaced;
 	}
 
 	/** Whether this entity may tick: false while a group holding it waits for its install. */
 	public synchronized boolean mayTick(UUID member) {
 		Objects.requireNonNull(member, "member");
 		return !byMember.containsKey(member);
-	}
-
-	/** The group this entity is held by, when one is. */
-	public synchronized Optional<GroupKey> heldBy(UUID member) {
-		Objects.requireNonNull(member, "member");
-		return Optional.ofNullable(byMember.get(member));
 	}
 
 	/**
@@ -101,11 +92,6 @@ public final class EntityGroupInstalls {
 	public synchronized Optional<Pending> pending(GroupKey group) {
 		Objects.requireNonNull(group, "group");
 		return Optional.ofNullable(pending.get(group));
-	}
-
-	/** How many groups are mid-transfer, for a log or a test. */
-	public synchronized int count() {
-		return pending.size();
 	}
 
 	/** Forget every transfer, for a shutdown that ends the server rather than a transfer that ended. */

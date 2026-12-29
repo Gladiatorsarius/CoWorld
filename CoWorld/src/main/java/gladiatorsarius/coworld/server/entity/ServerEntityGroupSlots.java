@@ -9,11 +9,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -38,7 +37,7 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	}
 
 	@Override
-	public EntityGroupInstall.Undo install(List<Member> members) {
+	public void install(List<Member> members) {
 		Objects.requireNonNull(members, "members");
 		var created = new ArrayList<Entity>();
 		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
@@ -60,7 +59,8 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				plain.put(entity.getUUID(), new EntityRestoreCore.Loaded(entity, null, List.of()));
 			}
 			EntityRestoreCore.addVehiclesFirst(level, plain);
-			// Then the links, in the payload's order, which already puts every vehicle before its passengers.
+			// Then the links. The wire carries the members in UUID order, not in install order, so this is a lookup per
+			// member: every member is in the level by now, which is what makes a link survive the add.
 			for (Member member : members) {
 				var vehicleId = vehicles.get(member.uuid());
 				if (vehicleId == null) continue;
@@ -77,7 +77,6 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 			discard(created);
 			throw failure;
 		}
-		return () -> discard(created);
 	}
 
 	/** Takes the created entities out again, passengers first, because a vehicle with a passenger does not leave. */
@@ -86,6 +85,13 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 			var entity = created.get(index);
 			if (!entity.isRemoved()) entity.discard();
 		}
+	}
+
+	@Override
+	public boolean holds(UUID member) {
+		Objects.requireNonNull(member, "member");
+		var entity = level.getEntity(member);
+		return entity != null && !entity.isRemoved();
 	}
 
 	@Override
@@ -101,37 +107,93 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 		Objects.requireNonNull(member, "member");
 		var entity = level.getEntity(member);
 		if (entity == null) return;
-		EntityRestoreCore.removeDeepestFirst(subtree(entity));
-	}
-
-	@Override
-	public void restore(UUID member, byte[] state) {
-		Objects.requireNonNull(member, "member");
-		Objects.requireNonNull(state, "state");
-		var data = EntityStateBytes.decode(state, limits);
-		var type = Identifier.tryParse(data.getStringOr("id", ""));
-		if (type == null) throw new IllegalStateException("member has no entity type: " + member);
-		var entity = EntityRestoreCore.create(level, member, type, EntityRestoreCore.withoutPassengers(data))
-			.orElseThrow(() -> new IllegalStateException("member could not be restored: " + member));
-		// A resident comes back on its own; a passenger that is already here is attached again, not created twice.
-		for (UUID passenger : EntityRestoreCore.passengersOf(data)) {
-			var existing = level.getEntity(passenger);
-			if (existing != null && !existing.isRemoved()) existing.startRiding(entity);
+		// The member only. A passenger it carries is not this group's to delete: a player riding it stays in the
+		// level, and a member passenger is removed by its own call. restore() attaches back what is still here.
+		for (var passenger : List.copyOf(entity.getPassengers())) {
+			passenger.stopRiding();
 		}
-		if (!level.addFreshEntity(entity)) throw new IllegalStateException("level refused a restored entity: " + member);
+		entity.discard();
 	}
 
-	/** One entity and everything riding it, so a removal can start at the passengers. */
-	private static List<Entity> subtree(Entity entity) {
-		var collected = new ArrayList<Entity>();
-		var seen = new HashSet<UUID>();
-		collect(entity, collected, seen);
-		return collected;
+	/**
+	 * All or nothing: every member is created and added before any link is attached, and a restore that fails part way
+	 * takes back out whatever it had already put in, so the destination is left exactly as it was.
+	 */
+	@Override
+	public void restoreAll(Map<UUID, byte[]> states) {
+		Objects.requireNonNull(states, "states");
+		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
+		for (var entry : states.entrySet()) {
+			var data = EntityStateBytes.decode(entry.getValue(), limits);
+			for (UUID passenger : EntityRestoreCore.passengersOf(data)) vehicles.put(passenger, entry.getKey());
+			EntityRestoreCore.vehicleOf(data).ifPresent(vehicle -> vehicles.put(entry.getKey(), vehicle));
+		}
+		// The state is decoded once to find the links and once to create the member: this is the rollback path, not the
+		// one a transfer takes, so the second decode buys the order guarantee below a simpler shape.
+		restoreEvery(states, vehicles, new RestoreSteps() {
+			@Override
+			public boolean restore(UUID member, byte[] state) {
+				var data = EntityStateBytes.decode(state, limits);
+				var type = Identifier.tryParse(data.getStringOr("id", ""));
+				if (type == null) throw new IllegalStateException("member has no entity type: " + member);
+				var entity = EntityRestoreCore.create(level, member, type,
+					EntityRestoreCore.withoutPassengers(data))
+					.orElseThrow(() -> new IllegalStateException("member could not be restored: " + member));
+				return level.addFreshEntity(entity);
+			}
+
+			@Override
+			public boolean link(UUID passenger, UUID vehicle) {
+				var rider = level.getEntity(passenger);
+				var seat = level.getEntity(vehicle);
+				// A link whose other end is not here is dropped, the same rule the roster uses for a group.
+				if (rider == null || seat == null || rider.isRemoved() || seat.isRemoved()) return true;
+				return rider.startRiding(seat);
+			}
+
+			@Override
+			public void discard(UUID member) {
+				var entity = level.getEntity(member);
+				if (entity != null) entity.discard();
+			}
+		});
 	}
 
-	private static void collect(Entity entity, List<Entity> collected, Set<UUID> seen) {
-		if (!seen.add(entity.getUUID())) return;
-		collected.add(entity);
-		for (Entity passenger : entity.getPassengers()) collect(passenger, collected, seen);
+	/** What a restore does to one member, so the order it works in and the undo it owes are provable without a level. */
+	interface RestoreSteps {
+		/** Create and add the member; false when the level refused it. */
+		boolean restore(UUID member, byte[] state);
+
+		/** Attach the passenger to its vehicle; false when it refused. */
+		boolean link(UUID passenger, UUID vehicle);
+
+		/** Take back out a member this restore put in. */
+		void discard(UUID member);
 	}
+
+	/**
+	 * Every member first, then every link, and nothing left behind if a step fails: an entity attached to one the level
+	 * does not hold yet does not stay attached, and a restore that fails half way must not leave half a group behind.
+	 */
+	static void restoreEvery(Map<UUID, byte[]> states, Map<UUID, UUID> links, RestoreSteps steps) {
+		var restored = new ArrayList<UUID>();
+		try {
+			for (var entry : states.entrySet()) {
+				if (!steps.restore(entry.getKey(), entry.getValue())) {
+					throw new IllegalStateException("level refused a restored entity: " + entry.getKey());
+				}
+				restored.add(entry.getKey());
+			}
+			for (var entry : links.entrySet()) {
+				if (!states.containsKey(entry.getKey()) && !states.containsKey(entry.getValue())) continue;
+				if (!steps.link(entry.getKey(), entry.getValue())) {
+					throw new IllegalStateException("passenger refused its vehicle after a restore: " + entry.getKey());
+				}
+			}
+		} catch (RuntimeException failure) {
+			for (int index = restored.size() - 1; index >= 0; index--) steps.discard(restored.get(index));
+			throw failure;
+		}
+	}
+
 }

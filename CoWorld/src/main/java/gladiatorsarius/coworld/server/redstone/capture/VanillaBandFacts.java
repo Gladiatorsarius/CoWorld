@@ -150,7 +150,13 @@ public final class VanillaBandFacts implements BandFactSource {
 		if (!state.hasBlockEntity()) return null;
 		var type = entityType.apply(at);
 		if (type == null) throw new BandFactSource.UnreadableFacts("block entity not materialised");
-		return new BandFacts.BlockEntityShape(type, shape(state.getCollisionShape(getter, at).bounds()));
+		var collision = state.getCollisionShape(getter, at);
+		// A block entity can have no collision box at all: a sign or a banner is the everyday case. Asking an empty
+		// shape for its bounds throws, so the emptiness is encoded as the fact rather than refused, which keeps a
+		// band that merely contains such a cell readable instead of refusing it forever. The token is the whole shape
+		// input, exactly as it is for a non-empty box.
+		return new BandFacts.BlockEntityShape(type,
+			collision.isEmpty() ? BandFacts.BlockEntityShape.EMPTY_TOKEN : shape(collision.bounds()));
 	}
 
 	private static boolean isWire(String token, VanillaObserverRule.StateResolver resolver) {

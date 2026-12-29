@@ -42,7 +42,7 @@ public final class ChildHashQuestions {
 		if (perMessage < 1 || perMessage > HashRelay.MAX_CHUNKS) {
 			throw new IllegalArgumentException("a hash question carries 1 to " + HashRelay.MAX_CHUNKS);
 		}
-		List<ChunkPos> positions = area(area);
+		List<ChunkPos> positions = CachedChunkDeclaration.area(area);
 		if (positions.isEmpty()) return 0;
 		int sent = 0;
 		var batch = new ArrayList<HashRelay.Ask>(perMessage);
@@ -86,18 +86,5 @@ public final class ChildHashQuestions {
 	/** The connection ended: nothing is outstanding, and a new connection asks again. */
 	public void clear() {
 		outstanding.clear();
-	}
-
-	/** Every chunk position of the area's square, in a fixed order so two runs ask the same thing. */
-	private static List<ChunkPos> area(ActiveCacheArea area) {
-		int radius = Math.max(area.baseOwnershipRadius(), area.viewRadius());
-		var positions = new ArrayList<ChunkPos>((2 * radius + 1) * (2 * radius + 1));
-		for (int dx = -radius; dx <= radius; dx++) {
-			for (int dz = -radius; dz <= radius; dz++) {
-				var position = new ChunkPos(area.center().x() + dx, area.center().z() + dz);
-				if (area.contains(area.dimension(), position)) positions.add(position);
-			}
-		}
-		return positions;
 	}
 }

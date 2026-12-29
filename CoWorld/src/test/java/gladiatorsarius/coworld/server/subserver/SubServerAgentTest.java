@@ -1,5 +1,17 @@
 package gladiatorsarius.coworld.server.subserver;
 
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.OptionalLong;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
@@ -17,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SubServerAgentTest {
@@ -153,4 +166,239 @@ class SubServerAgentTest {
 		}
 	}
 
+	private static final Identifier OVERWORLD = Identifier.parse("minecraft:overworld");
+	private static final UUID LEAD = new UUID(0L, 0x11);
+
+	private static GroupPackets.EntityGroupState group(long generation, long attempt, long completedTick) {
+		return new GroupPackets.EntityGroupState(attempt, OVERWORLD, LEAD, new ChunkPos(0, 0), generation,
+			completedTick, List.of(new GroupPackets.Member(LEAD, new byte[] {1})));
+	}
+
+	@Test
+	void aGroupForAChunkThisChildDoesNotOwnIsRefused() {
+		assertEquals(Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED),
+			SubServerAgent.refusal(OptionalLong.empty(), 7, false));
+	}
+
+	@Test
+	void aGroupForAnotherGenerationOfAnOwnedChunkIsRefused() {
+		assertEquals(Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED),
+			SubServerAgent.refusal(OptionalLong.of(6), 7, false));
+	}
+
+	@Test
+	void aGroupForTheOwnedGenerationAtAPausedTailIsAccepted() {
+		assertEquals(Optional.empty(), SubServerAgent.refusal(OptionalLong.of(7), 7, false));
+	}
+
+	@Test
+	void aGroupAtATailThatIsHandlingATickIsRefusedEvenWhenOwned() {
+		assertEquals(Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_PAUSED),
+			SubServerAgent.refusal(OptionalLong.of(7), 7, true));
+	}
+
+	@Test
+	void anOwnershipRefusalWinsOverAHandlingTick() {
+		assertEquals(Optional.of(SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED),
+			SubServerAgent.refusal(OptionalLong.of(6), 7, true));
+	}
+
+	@Test
+	void theInstallAnswerNamesTheAttemptTheBoundaryAndTheVerdict() {
+		var answer = SubServerAgent.answerTo(group(7, 3, 41), true);
+
+		assertEquals(3L, answer.attemptId());
+		assertEquals(OVERWORLD, answer.dimension());
+		assertEquals(LEAD, answer.lead());
+		assertEquals(7L, answer.generation());
+		assertEquals(41L, answer.completedTick());
+		assertTrue(answer.installed());
+	}
+
+	@Test
+	void aFailedInstallAnswersThatItDidNotInstall() {
+		assertFalse(SubServerAgent.answerTo(group(7, 3, 41), false).installed());
+	}
+
+	@Test
+	void anInstallThatThrowsIsStillAnsweredFailed() {
+		var answered = new ArrayList<GroupPackets.GroupInstalled>();
+
+		assertThrows(IllegalStateException.class, () -> SubServerAgent.installAndAnswer(group(7, 3, 41),
+			unused -> {
+				throw new IllegalStateException("level gone");
+			}, answered::add));
+
+		assertEquals(1, answered.size(), "the answer is written before the failure reaches the drain's catch");
+		assertEquals(3L, answered.getFirst().attemptId());
+		assertFalse(answered.getFirst().installed());
+	}
+
+	@Test
+	void everyInstallOutcomeIsAnsweredWithItsOwnVerdict() {
+		var answered = new ArrayList<GroupPackets.GroupInstalled>();
+
+		assertEquals(SubServerGroupInstall.Outcome.INSTALLED, SubServerAgent.installAndAnswer(group(7, 3, 41),
+			unused -> SubServerGroupInstall.Outcome.INSTALLED, answered::add));
+		assertEquals(SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED, SubServerAgent.installAndAnswer(group(7, 3, 41),
+			unused -> SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED, answered::add));
+		assertEquals(SubServerGroupInstall.Outcome.FAILED, SubServerAgent.installAndAnswer(group(7, 3, 41),
+			unused -> SubServerGroupInstall.Outcome.FAILED, answered::add));
+
+		assertEquals(List.of(true, false, false),
+			answered.stream().map(GroupPackets.GroupInstalled::installed).toList());
+	}
+
+	@Test
+	void installingOneGroupLeavesTheOtherGroupOfItsChunkInTheLevel() {
+		// Two mobs in one chunk are two singleton groups with two transfers: the second install must not remove the
+		// entity the first one installed.
+		var slots = new InstallingSlots();
+		var other = new UUID(0L, 0x99);
+
+		assertEquals(EntityGroupInstall.Outcome.INSTALLED, SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(LEAD, new byte[] {1}))));
+		assertEquals(EntityGroupInstall.Outcome.INSTALLED, SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(other, new byte[] {2}))));
+
+		assertTrue(slots.holds(LEAD), "the first group's entity is still in the level");
+		assertTrue(slots.holds(other));
+	}
+
+	@Test
+	void aGroupTheIntakeHasNoRoomForIsAnsweredFailedAtOnce() {
+		var intake = new SubServerGroupInstall(1);
+		var answered = new ArrayList<GroupPackets.GroupInstalled>();
+
+		assertTrue(SubServerAgent.acceptGroup(intake, group(7, 3, 41), answered::add));
+		assertFalse(SubServerAgent.acceptGroup(intake, group(7, 4, 42), answered::add));
+
+		assertEquals(1, answered.size(), "only the refused group is answered here");
+		assertEquals(4L, answered.getFirst().attemptId());
+		assertFalse(answered.getFirst().installed());
+	}
+
+	@Test
+	void aMemberTheLevelAlreadyHoldsIsNotCreatedAgain() {
+		var slots = new FakeSlots(Set.of(LEAD));
+
+		assertEquals(Set.of(LEAD), SubServerAgent.presentMembers(slots, group(7, 3, 41).members()).keySet());
+	}
+
+	@Test
+	void aFailedInstallPutsBackTheMemberItTookOut() {
+		var slots = new FakeSlots(Set.of(LEAD));
+		var members = List.of(new GroupPackets.Member(LEAD, new byte[] {1}),
+			new GroupPackets.Member(new UUID(0L, 0x22), new byte[] {2}));
+
+		var outcome = SubServerAgent.installAt(slots, members);
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED, outcome);
+		assertTrue(slots.restored.contains(LEAD), "the member the install removed is back");
+	}
+
+	@Test
+	void aRepeatInstallAsksPresenceAndCapturesNoState() {
+		// The group is all here: the repeated attempt whose answer was lost. Presence is asked, state is not read.
+		var slots = new FakeSlots(Set.of(LEAD, new UUID(0L, 0x22)));
+
+		assertEquals(EntityGroupInstall.Outcome.INSTALLED, SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(LEAD, new byte[] {1}),
+				new GroupPackets.Member(new UUID(0L, 0x22), new byte[] {2}))));
+
+		assertEquals(0, slots.captures, "the idempotent path costs a lookup per member and no capture");
+	}
+
+	@Test
+	void aFailedInstallPutsBackEveryMemberItTookOutInOneCall() {
+		// A vehicle and its passenger are both present at the destination, so a rollback that restored them one at a
+		// time in map order could put the passenger back before the vehicle it rides.
+		var passenger = new UUID(0L, 0x22);
+		var missing = new UUID(0L, 0x33);
+		var slots = new FakeSlots(Set.of(LEAD, passenger));
+		var members = List.of(new GroupPackets.Member(LEAD, new byte[] {1}),
+			new GroupPackets.Member(passenger, new byte[] {2}), new GroupPackets.Member(missing, new byte[] {3}));
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED, SubServerAgent.installAt(slots, members));
+
+		assertEquals(List.of(Set.of(LEAD, passenger)), slots.restores,
+			"one call with both members, so the seam can create them all before it attaches any link");
+	}
+
+	@Test
+	void aMemberTheLevelDoesNotHoldIsNotReportedAsPresent() {
+		var slots = new FakeSlots(Set.of());
+
+		assertEquals(Set.of(), SubServerAgent.presentMembers(slots, group(7, 3, 41).members()).keySet());
+	}
+
+	/** Slots that keep what they install, so two installs into one chunk can be observed side by side. */
+	private static final class InstallingSlots implements EntityGroupInstall.Slots {
+		private final Set<UUID> held = new HashSet<>();
+
+		@Override
+		public void install(List<GroupPackets.Member> members) {
+			for (GroupPackets.Member member : members) held.add(member.uuid());
+		}
+
+		@Override
+		public boolean holds(UUID member) {
+			return held.contains(member);
+		}
+
+		@Override
+		public Optional<byte[]> resident(UUID member) {
+			return held.contains(member) ? Optional.of(new byte[] {1}) : Optional.empty();
+		}
+
+		@Override
+		public void remove(UUID member) {
+			held.remove(member);
+		}
+
+		@Override
+		public void restoreAll(Map<UUID, byte[]> states) {
+			held.addAll(states.keySet());
+		}
+	}
+
+	private static final class FakeSlots implements EntityGroupInstall.Slots {
+		private final Set<UUID> held;
+
+
+		private final Set<UUID> restored = new HashSet<>();
+		private final List<Set<UUID>> restores = new ArrayList<>();
+		private int captures;
+
+		private FakeSlots(Set<UUID> held) {
+			this.held = new HashSet<>(held);
+		}
+
+		@Override
+		public void install(List<GroupPackets.Member> members) {
+			throw new IllegalStateException("nothing is installed here");
+		}
+
+		@Override
+		public boolean holds(UUID member) {
+			return held.contains(member);
+		}
+
+		@Override
+		public Optional<byte[]> resident(UUID member) {
+			captures++;
+			return held.contains(member) ? Optional.of(new byte[] {1}) : Optional.empty();
+		}
+
+		@Override
+		public void remove(UUID member) {
+			held.remove(member);
+		}
+
+		@Override
+		public void restoreAll(Map<UUID, byte[]> states) {
+			restored.addAll(states.keySet());
+			restores.add(Set.copyOf(states.keySet()));
+		}
+	}
 }

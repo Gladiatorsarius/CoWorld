@@ -41,6 +41,8 @@ public final class ClientSubServerHost implements AutoCloseable {
 	};
 	private volatile IntConsumer failureHandler = reason -> {
 	};
+	private volatile Consumer<byte[]> groupHandler = frame -> {
+	};
 	private volatile Consumer<byte[]> cycleHandler = frame -> {
 	};
 	private volatile UUID session;
@@ -72,6 +74,7 @@ public final class ClientSubServerHost implements AutoCloseable {
 		lifecycle.onFrame(frame -> frameHandler.accept(frame));
 		lifecycle.onFailure(reason -> failureHandler.accept(reason));
 		lifecycle.onCycle(frame -> cycleHandler.accept(frame));
+		lifecycle.onGroupInstalled(frame -> groupHandler.accept(frame));
 		current.set(lifecycle);
 		lifecycle.planned();
 		if (session == null) {
@@ -101,6 +104,11 @@ public final class ClientSubServerHost implements AutoCloseable {
 	 */
 	public void session(UUID accepted) {
 		this.session = Objects.requireNonNull(accepted, "session");
+	}
+
+	/** Receives the running child's group install answers, for a lane that relays them to the real server. */
+	public void onGroupInstalled(Consumer<byte[]> handler) {
+		this.groupHandler = Objects.requireNonNull(handler, "group handler");
 	}
 
 	/** Receives the running child's completed-cycle frames, for a lane that relays them to the real server. */

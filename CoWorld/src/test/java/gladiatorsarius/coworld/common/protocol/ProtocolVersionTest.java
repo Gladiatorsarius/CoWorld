@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.common.protocol;
 
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -10,8 +12,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProtocolVersionTest {
 	@Test
-	void currentIsV2() {
-		assertEquals(ProtocolVersion.V2, ProtocolVersion.CURRENT);
+	void announcedIsTheNumberEveryDeployedPeerSees() {
+		assertEquals(1, ProtocolVersion.ANNOUNCED, "a session needs both sides on this number, so it is pinned");
+	}
+
+	@Test
+	void currentIsV3() {
+		assertEquals(3, ProtocolVersion.CURRENT, "the wire number is part of the contract, not just the constant");
 	}
 
 	@Test
@@ -25,12 +32,22 @@ class ProtocolVersionTest {
 	}
 
 	@Test
-	void acceptsV1() {
-		assertTrue(ProtocolVersion.isSupported(ProtocolVersion.V1));
+	void acceptsExactlyTheDeclaredVersions() {
+		// Declared, not derived: a loop over the range would pass against a range implementation whatever the numbers
+		// are, which is exactly what this test is supposed to catch.
+		assertEquals(List.of(1, 2, 3), List.of(ProtocolVersion.V1, ProtocolVersion.V2, ProtocolVersion.V3),
+			"the accepted versions are 1, 2 and 3");
+		for (int version : new int[]{ProtocolVersion.V1, ProtocolVersion.V2, ProtocolVersion.V3}) {
+			assertTrue(ProtocolVersion.isSupported(version));
+		}
+		assertFalse(ProtocolVersion.isSupported(0));
+		assertFalse(ProtocolVersion.isSupported(4));
+		assertTrue(List.of(ProtocolVersion.V1, ProtocolVersion.V2, ProtocolVersion.V3)
+			.contains(ProtocolVersion.ANNOUNCED), "the announced version is one of them");
 	}
 
 	@ParameterizedTest
-	@ValueSource(ints = {-1, 0, 3})
+	@ValueSource(ints = {-1, 0, ProtocolVersion.CURRENT + 1})
 	void rejectsUnsupportedVersion(int version) {
 		assertFalse(ProtocolVersion.isSupported(version));
 	}

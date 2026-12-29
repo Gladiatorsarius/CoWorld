@@ -63,12 +63,10 @@ public final class VanillaQuasiConnectivityRule implements Rule {
         return Family.QUASI_CONNECTIVITY;
     }
 
-    private static final String AIR = "minecraft:air";
     private static final String PISTON = "minecraft:piston";
     private static final String STICKY_PISTON = "minecraft:sticky_piston";
     private static final String DISPENSER = "minecraft:dispenser";
     private static final String DROPPER = "minecraft:dropper";
-    private static final Direction[] FACES = Direction.values();
 
     private final VanillaObserverRule.StateResolver resolver;
 
@@ -78,8 +76,7 @@ public final class VanillaQuasiConnectivityRule implements Rule {
 
     @Override
     public List<Dependency> dependencies(Bands bands) {
-        var boundary = bands.boundary();
-        var across = boundary.first().x() != boundary.second().x() ? Direction.EAST : Direction.SOUTH;
+        var across = BandSteps.across(bands);
         var edges = new ArrayList<Dependency>();
         collect(bands, bands.firstStates(), across, 15, edges);
         collect(bands, bands.secondStates(), across.getOpposite(), 0, edges);
@@ -88,16 +85,14 @@ public final class VanillaQuasiConnectivityRule implements Rule {
 
     private void collect(Bands bands, Map<Position, String> states, Direction across, int column,
                          List<Dependency> edges) {
-        boolean xBorder = across.getAxis() == Direction.Axis.X;
         for (var cell : states.entrySet()) {
             var mechanism = cell.getKey();
-            int axis = xBorder ? mechanism.x() : mechanism.z();
-            if ((axis & 15) != column) continue;
+            if (!BandSteps.onSeam(bands, mechanism, column)) continue;
             // The StateResolver contract makes a token the block id followed by its state properties, so a
             // token naming none of the four cannot be a QC mechanism. Resolving only the candidates keeps
             // the mechanism scan off the state parser.
             if (!mayBeQcMechanism(cell.getValue())) continue;
-            if (!isQcMechanism(resolve(bands, cell.getValue()))) continue;
+            if (!isQcMechanism(BandSteps.state(bands, cell.getValue(), resolver))) continue;
 
             var node = step(bands, mechanism, Direction.UP);
             var virtualNode = new Node(node.position(), NodeType.VIRTUAL_QC);
@@ -111,7 +106,7 @@ public final class VanillaQuasiConnectivityRule implements Rule {
 
     /** The eligible power reads into one virtual node from the paired seam cell one step across. */
     private void read(Bands bands, Step cell, Direction towardNode, Node virtualNode, List<Dependency> edges) {
-        var state = resolve(bands, cell.token());
+        var state = BandSteps.state(bands, cell.token(), resolver);
         if (state.isAir()) return; // Every air reads provably zero.
         if (potentialSource(state)) {
             if (bands.level(new Fact(Query.SIGNAL, cell.position(), cell.position(), Face.of(towardNode))) > 0) {
@@ -125,9 +120,9 @@ public final class VanillaQuasiConnectivityRule implements Rule {
         // A conductor answers zero for its own signal and carries strong power as weak power, so the one
         // conductor step is composed here instead of being read as the conductor's signal.
         if (!bands.flag(new Fact(Query.CONDUCTOR, cell.position(), cell.position(), null))) return;
-        for (var face : FACES) {
+        for (var face : BandSteps.FACES) {
             var source = step(bands, cell.position(), face);
-            var neighbour = resolve(bands, source.token());
+            var neighbour = BandSteps.state(bands, source.token(), resolver);
             if (neighbour.isAir() || !potentialSource(neighbour)) continue;
             var towardConductor = Face.of(face.getOpposite());
             if (bands.level(new Fact(Query.DIRECT_SIGNAL, source.position(), source.position(), towardConductor)) > 0) {
@@ -147,13 +142,6 @@ public final class VanillaQuasiConnectivityRule implements Rule {
     private static Step step(Bands bands, Position origin, Direction face) {
         var target = BandSteps.adjacent(bands, origin, face);
         return new Step(target, bands.stateAt(target));
-    }
-
-    private BlockState resolve(Bands bands, String token) {
-        if (AIR.equals(token)) return Blocks.AIR.defaultBlockState(); // Omitted summary cells are known air.
-        var state = resolver.resolve(token);
-        if (state == null) throw bands.unsupported();
-        return state;
     }
 
     /** Quasi-connectivity belongs to these four mechanisms only until a supported rule says otherwise. */
