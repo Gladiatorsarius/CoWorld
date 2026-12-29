@@ -11,6 +11,7 @@ import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.gametest.support.HeldChunk;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
 import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
@@ -20,19 +21,15 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -48,36 +45,21 @@ public final class SnapshotGeneralInstallGameTest {
 	/**
 	 * How long the test may take. The framework's default is 20 ticks, and the install cannot finish inside it: the
 	 * first tail only writes the chunk and queues its light, the engine publishes that light on its own worker, and
-	 * a later tail verifies it. A loaded runner can take many tails to publish, so the bound here is twice the
-	 * production verdict bound ({@code SubServerSnapshotInstall.MAX_VERIFY_ATTEMPTS}, 100 tails) rather than a
-	 * number that happens to pass on an idle machine.
+	 * a later tail verifies it. A loaded runner can take many tails to publish, and the destination has to generate
+	 * and load before the first of them, so the bound is the hold's load wait plus twice the production verdict bound
+	 * ({@code SubServerSnapshotInstall.MAX_VERIFY_ATTEMPTS}, 100 tails) rather than a number that happens to pass on
+	 * an idle machine. It stays inside the hold's own timeout, which is what releases the chunk.
 	 */
-	private static final int VERDICT_TICKS = 200;
-	/**
-	 * How far the destination chunk sits from this test's plot, in chunks. The gametest area lays 16x16 plots out from
-	 * an origin that is not chunk-aligned, so every chunk inside it holds parts of up to four plots and a neighbouring
-	 * plot's writes land in the chunk an install owns. This is dozens of plots away in both directions, so no plot is in
-	 * it and no test but this one writes there.
-	 */
-	private static final int EXCLUSIVE_CHUNK_OFFSET = 48;
-	/**
-	 * The hold the destination chunk is loaded with: the same hold the rejoin capture's test takes on a chunk it means to
-	 * hash. It loads the chunk and keeps it resident without ticking it, so nothing the level does can change it under
-	 * the capture, and the only writes it sees are this test's.
-	 */
-	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
-	/** How long the destination may take to generate and load before the test reports that instead of timing out. */
-	private static final int LOAD_TICKS = 120;
+	private static final int VERDICT_TICKS = 320;
 
 	@GameTest(maxTicks = VERDICT_TICKS)
-	public void aChunkThatDiffersEverywhereIsReplacedByTheSnapshot(GameTestHelper helper) {
-		var chunk = exclusiveChunk(helper);
+	public void aHeldChunkThatDiffersFromTheSnapshotIsReplacedByIt(GameTestHelper helper) {
+		var held = HeldChunk.of(helper);
+		var chunk = held.position();
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
 		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
-		var holding = new AtomicBoolean();
-		var waited = new AtomicInteger();
 		// What the install wrote is proved by the install's own verdict, which the assertion below asks for. What the
 		// engine published is proved here, at the tail that owns it: the snapshot's own light rows and the flag.
 		var atVerdict = new AtomicReference<List<String>>();
@@ -87,18 +69,9 @@ public final class SnapshotGeneralInstallGameTest {
 			if (problem.get() != null || (result.get() != null && atVerdict.get() != null)) return;
 			try {
 				var level = helper.getLevel();
-				if (!holding.get()) {
-					// The destination is a chunk no plot shares, held so that it stays resident without ticking: this test's
-					// own writes are the only ones that reach it, and nothing the level ticks can move under the capture.
-					level.getChunkSource().addTicketWithRadius(HOLD, chunk, 0);
-					holding.set(true);
-					return;
-				}
-				if (held(level, chunk) == null) {
-					// The ticket generates and loads it on the workers, so this tail asks instead of blocking on it.
-					if (waited.incrementAndGet() > LOAD_TICKS) problem.set("the held chunk never loaded: " + chunk);
-					return;
-				}
+				var ready = held.at(level);
+				if (ready.problem() != null) problem.set(ready.problem());
+				if (ready.chunk() == null) return;
 				if (snapshotBytes.get() == null) {
 					// The source state the snapshot carries: whatever the test's structure left in the chunk, with the
 					// entities it holds, which the install and the recapture both compare as part of it. A capture that
@@ -128,7 +101,7 @@ public final class SnapshotGeneralInstallGameTest {
 					atVerdict.set(ResidentChunkGeneralInstall.differingVerdictFields(recaptured, snapshotBytes.get(),
 						LIMITS));
 				}
-			} catch (RuntimeException failure) {
+			} catch (Throwable failure) {
 				// This runs inside the server's tick loop: a refusal the capture or the install raises - a queued light
 				// layer, a publication that moved under it - is this test's failure, and must not escape into the tick.
 				problem.set(failure.getClass().getName() + ": " + failure.getMessage());
@@ -140,8 +113,10 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
-			helper.assertTrue(install.installed(), "the general install refused: " + install.outcome()
-				+ " fields=" + differingOrNone(helper.getLevel(), chunk, snapshotBytes.get()));
+			if (!install.installed()) {
+				helper.fail("the general install refused: " + install.outcome() + " fields="
+					+ differingOrNone(helper.getLevel(), chunk, snapshotBytes.get()));
+			}
 			// The proof is the pair of comparisons the install's own verdict makes: what it wrote, at the tail it
 			// wrote it, and the light it published, at the tail that published it.
 			var fields = atVerdict.get();
@@ -158,14 +133,13 @@ public final class SnapshotGeneralInstallGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theSnapshotReplacesTheChunkEntities(GameTestHelper helper) {
-		var chunk = exclusiveChunk(helper);
+		var held = HeldChunk.of(helper);
+		var chunk = held.position();
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
 		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
 		var carried = new AtomicReference<UUID>();
-		var holding = new AtomicBoolean();
-		var waited = new AtomicInteger();
 		// Both lookups, taken at the tail that produced the verdict: the entity manager's UUID lookup and the chunk
 		// query the install itself verifies with. Taken here because the level keeps ticking afterwards, and an entity
 		// that is present at the verdict can be gone from the world by a later check for reasons the install did not
@@ -177,17 +151,9 @@ public final class SnapshotGeneralInstallGameTest {
 			if (result.get() != null || problem.get() != null) return;
 			try {
 				var level = helper.getLevel();
-				if (!holding.get()) {
-					// The same exclusive destination as the first test: a held chunk no plot shares, so no neighbouring
-					// plot's write can change the chunk this install compares.
-					level.getChunkSource().addTicketWithRadius(HOLD, chunk, 0);
-					holding.set(true);
-					return;
-				}
-				if (held(level, chunk) == null) {
-					if (waited.incrementAndGet() > LOAD_TICKS) problem.set("the held chunk never loaded: " + chunk);
-					return;
-				}
+				var ready = held.at(level);
+				if (ready.problem() != null) problem.set(ready.problem());
+				if (ready.chunk() == null) return;
 				if (snapshotBytes.get() == null) {
 					// The snapshot carries this armor stand: it exists before the capture and is gone by the install. It
 					// stands on the surface, like the refusal helper's stand, so it is not falling while the install runs.
@@ -217,7 +183,7 @@ public final class SnapshotGeneralInstallGameTest {
 					byChunkQuery.set(seen);
 					atVerdict.set("byId=" + (found == null ? "null" : found.position().toString()) + " inChunk=" + seen);
 				}
-			} catch (RuntimeException failure) {
+			} catch (Throwable failure) {
 				problem.set(failure.getClass().getName() + ": " + failure.getMessage());
 			}
 		});
@@ -228,8 +194,10 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
-			helper.assertTrue(install.installed(), "the entity install refused: " + install.outcome()
-				+ " fields=" + differingOrNone(helper.getLevel(), chunk, snapshotBytes.get()));
+			if (!install.installed()) {
+				helper.fail("the entity install refused: " + install.outcome() + " fields="
+					+ differingOrNone(helper.getLevel(), chunk, snapshotBytes.get()));
+			}
 			// Checked at the verdict tail, where the install was true: the chunk query the install verifies with, and
 			// the UUID lookup a caller would use. A later re-read would only say what the level did next.
 			helper.assertTrue(atVerdict.get() != null, "the verdict never recorded the entity");
@@ -305,7 +273,7 @@ public final class SnapshotGeneralInstallGameTest {
 					line.append(entry.getKey()).append('=').append(entry.getValue()).append(' ');
 				}
 				if (pending.isEmpty()) outcomes.set(line.toString());
-			} catch (RuntimeException failure) {
+			} catch (Throwable failure) {
 				problem.set(failure.toString());
 			}
 		});
@@ -388,30 +356,27 @@ public final class SnapshotGeneralInstallGameTest {
 	/**
 	 * One install driven to its verdict across tails: the tail that installs writes the chunk and queues the light,
 	 * and a later tail verifies it once the engine has published that light.
-	 *
-	 * @return whether this call made the install, which is the tail that wrote the chunk
 	 */
-	private static boolean installThenVerify(ServerLevel level, ChunkPos chunk, byte[] source,
+	private static void installThenVerify(ServerLevel level, ChunkPos chunk, byte[] source,
 			java.util.List<? extends net.minecraft.world.entity.Entity> entities,
 			AtomicReference<SubServerSnapshotInstall.Result> result,
 			AtomicReference<SubServerSnapshotInstall.Pending> pending) {
-		if (result.get() != null) return false;
+		if (result.get() != null) return;
 		if (pending.get() == null) {
 			var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)),
 				snapshot(level, chunk, source), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, entities,
 				new SubServerChunkRandoms());
 			if (install.awaitsVerification()) {
 				pending.set(install.pending());
-				return true;
+				return;
 			}
 			result.set(install);
-			return true;
+			return;
 		}
 		var verified = SubServerSnapshotInstall.verify(level, pending.get());
 		if (!verified.awaitsVerification()) {
 			result.set(verified);
 		}
-		return false;
 	}
 
 	/** The entities the destination chunk holds now, which a capture and the install both compare as part of it. */
@@ -419,27 +384,6 @@ public final class SnapshotGeneralInstallGameTest {
 			ChunkPos position) {
 		return level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(
 			net.minecraft.world.entity.Entity.class), entity -> entity.chunkPosition().equals(position));
-	}
-
-	/**
-	 * The chunk these tests install into: no plot shares it. The gametest area lays 16x16 plots out from an origin that
-	 * is not chunk-aligned, so every chunk inside the area holds parts of up to four plots, and a neighbouring plot's
-	 * writes land in the chunk an install owns: they change its blocks and requeue the light of its sections, which is
-	 * the flake. A chunk this far out holds no plot at all, which is the only chunk an install owns exclusively.
-	 */
-	private static ChunkPos exclusiveChunk(GameTestHelper helper) {
-		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
-		return new ChunkPos((origin.getX() >> 4) + EXCLUSIVE_CHUNK_OFFSET,
-			(origin.getZ() >> 4) + EXCLUSIVE_CHUNK_OFFSET);
-	}
-
-	/**
-	 * The chunk the hold has loaded, or null while the workers are still generating it. The tail asks rather than
-	 * blocking the server thread on a generation it does not have to wait for.
-	 */
-	private static LevelChunk held(ServerLevel level, ChunkPos position) {
-		return level.getChunkSource().getChunk(position.x(), position.z(), ChunkStatus.FULL, false)
-			instanceof LevelChunk chunk ? chunk : null;
 	}
 
 	private static byte[] capture(ServerLevel level, ChunkPos position) {

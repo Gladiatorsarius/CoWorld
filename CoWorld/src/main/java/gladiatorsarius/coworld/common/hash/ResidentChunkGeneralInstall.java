@@ -303,7 +303,9 @@ public final class ResidentChunkGeneralInstall {
 	 * never had. Every other field belongs to the install tail, where the chunk is still the snapshot's.
 	 *
 	 * <p>A row is compared by its layer data alone, keyed by the section and layer it names: that is what the verdict's
-	 * own publication check compares, and a row's other keys are the row's own bookkeeping rather than the light.
+	 * own publication check compares, and a row's other keys are the row's own bookkeeping rather than the light. Two
+	 * rows for one section and layer cannot reach here, because the capture and the engine's own staging both refuse a
+	 * row set that repeats one.
 	 */
 	public static List<String> differingVerdictFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
 		var recaptured = CanonicalReader.decodeRoot(after, limits);
@@ -326,20 +328,27 @@ public final class ResidentChunkGeneralInstall {
 		for (var row : expectedRows.entrySet()) {
 			var published = recapturedRows.get(row.getKey());
 			if (published == null || !Arrays.equals(published, row.getValue())) {
-				differing.add("extra.light[" + row.getKey() + "]");
+				differing.add("extra.light[" + row.getKey().name() + "]");
 			}
 		}
 		return List.copyOf(differing);
 	}
 
+	/** One light row's identity: the section it covers and the layer it belongs to. */
+	private record LightRow(int y, String layer) {
+		String name() {
+			return y + "/" + layer;
+		}
+	}
+
 	/** One capture's light rows, keyed by the section and the layer they name, holding the layer's data alone. */
-	private static Map<String, byte[]> layerDataBySectionAndLayer(CompoundTag extra) {
-		var rows = new LinkedHashMap<String, byte[]>();
+	private static Map<LightRow, byte[]> layerDataBySectionAndLayer(CompoundTag extra) {
+		var rows = new LinkedHashMap<LightRow, byte[]>();
 		var list = extra.getList("light").orElse(null);
 		if (list == null) return rows;
 		for (var row : list) {
 			if (!(row instanceof CompoundTag compound)) continue;
-			rows.put(compound.getIntOr("y", Integer.MIN_VALUE) + "/" + compound.getStringOr("layer", "?"),
+			rows.put(new LightRow(compound.getIntOr("y", Integer.MIN_VALUE), compound.getStringOr("layer", "?")),
 				compound.get("data") instanceof ByteArrayTag data ? data.getAsByteArray() : null);
 		}
 		return rows;
