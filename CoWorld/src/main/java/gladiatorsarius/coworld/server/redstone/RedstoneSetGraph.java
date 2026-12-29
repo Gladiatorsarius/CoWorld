@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.redstone;
 
+import gladiatorsarius.coworld.server.redstone.capture.PistonProposalHold;
+
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -160,6 +162,11 @@ public final class RedstoneSetGraph {
                 return prior.evaluation();
             }
             evaluation = index.evaluateValidated(firstBand.summary(), secondBand.summary());
+            if (evaluation.status() == Status.RESOLVED) {
+                // A resolved evaluation bound the proposals the capture carried, so the hold stops handing them to new
+                // captures. The stored summaries keep their own layer: this spends the hold's copy, not theirs.
+                PistonProposalHold.consumed(firstBand.summary().dimension(), boundary);
+            }
             result = evaluation;
         } else {
             result = refuse(worst(firstBand == null ? firstStatus : Status.RESOLVED,

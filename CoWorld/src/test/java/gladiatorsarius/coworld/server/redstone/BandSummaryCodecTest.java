@@ -3,12 +3,14 @@ package gladiatorsarius.coworld.server.redstone;
 import gladiatorsarius.coworld.common.redstone.BandSummary;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
 import static gladiatorsarius.coworld.server.redstone.BorderRuleFixtures.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BandSummaryCodecTest {
     private static final Boundary EAST = new Boundary(A, B);
@@ -39,12 +41,46 @@ class BandSummaryCodecTest {
     }
 
     @Test
+    void roundTripsTheProposalLayer() {
+        var head = new Position(SOURCE.x() + 1, SOURCE.y(), SOURCE.z());
+        var footprint = VanillaPistonMoveFootprint.restore(-64, 320, SOURCE, head,
+                List.of(new VanillaPistonMoveFootprint.Move(head, new Position(head.x() + 1, head.y(), head.z()))),
+                List.of(new Position(head.x(), head.y() - 1, head.z())));
+        var summary = new Summary(DIMENSION, EAST, A, FIRST, ID, -64, 320, Map.of(SOURCE, "minecraft:stone"),
+                BandFacts.NONE, List.of(footprint));
+
+        var decoded = BandSummaryCodec.unpack(BandSummary.fromBytes(BandSummaryCodec.pack(summary).toBytes()));
+
+        assertEquals(List.of(footprint), decoded.proposals());
+        assertEquals(summary, decoded);
+    }
+
+    @Test
     void keepsEveryCapturedFactAndProposalCell() {
         var decoded = BandSummaryCodec.unpack(BandSummary.fromBytes(BandSummaryCodec.pack(captured()).toBytes()));
 
         assertEquals(2, decoded.facts().answers().size());
         assertEquals(1, decoded.facts().blockEntities().size());
         assertEquals(1, decoded.facts().proposed().size());
+    }
+
+    @Test
+    void aProposalThatNamesSeveralBoundariesTravelsOnAnyOfThem() {
+        // A piston in a chunk's corner names the boundary it pushes across and both boundaries of that corner column,
+        // so a layer's cells are not all inside the two chunks of every summary that carries it.
+        var base = new Position(A.x() * 16 + 15, 3, A.z() * 16 + 15);
+        var head = new Position(base.x() + 1, base.y(), base.z());
+        var footprint = VanillaPistonMoveFootprint.restore(-64, 320, base, head,
+                List.of(new VanillaPistonMoveFootprint.Move(head, new Position(head.x() + 1, head.y(), head.z()))),
+                List.of());
+        var corner = new Boundary(A, new Chunk(A.x(), A.z() + 1));
+        assertTrue(footprint.bands().containsKey(corner), "the corner column names this boundary too");
+        var summary = new Summary(DIMENSION, corner, A, FIRST, ID, -64, 320, Map.of(), BandFacts.NONE,
+                List.of(footprint));
+
+        var decoded = BandSummaryCodec.unpack(BandSummary.fromBytes(BandSummaryCodec.pack(summary).toBytes()));
+
+        assertEquals(List.of(footprint), decoded.proposals());
     }
 
     private static Summary captured() {

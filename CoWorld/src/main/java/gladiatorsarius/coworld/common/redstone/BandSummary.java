@@ -33,15 +33,19 @@ public record BandSummary(String dimension,
                           String gameVersion, String modSetIdentity, int ruleVersion,
                           int minY, int maxYExclusive, boolean factsCaptured,
                           List<String> palette, int[] indices,
-                          List<Fact> facts, List<Shape> shapes, List<Proposed> proposed) {
+                          List<Fact> facts, List<Shape> shapes, List<Proposed> proposed,
+                          List<Proposal> proposals) {
     /** Wire format version. A change to the encoding needs a new one. */
-    public static final int FORMAT_VERSION = 1;
+    public static final int FORMAT_VERSION = 2;
     /** Bound for one summary, well below the link's frame limit, so one band never needs fragmenting. */
     public static final int MAX_SUMMARY_BYTES = 256 * 1024;
     public static final int MAX_PALETTE_TOKENS = 4096;
     public static final int MAX_FACTS = 65536;
     public static final int MAX_SHAPES = 16384;
     public static final int MAX_PROPOSED_CELLS = 16384;
+    public static final int MAX_PROPOSALS = 8;
+    public static final int MAX_PROPOSAL_MOVES = 64;
+    public static final int MAX_PROPOSAL_DESTROYED = 64;
     public static final int MAX_DIMENSION_CHARS = 256;
     public static final int MAX_VERSION_CHARS = 64;
     public static final int MAX_IDENTITY_CHARS = 128;
@@ -83,12 +87,51 @@ public record BandSummary(String dimension,
         }
     }
 
+    /**
+     * One resolved piston proposal a capture was taken beside: the base, the head, every move in the proposal's own
+     * order and every cell it destroys rather than moves. The boundaries it touches are not carried, because they are
+     * geometry the reader recomputes rather than a second claim to trust, and neither is the band's own extent: a
+     * proposal is one move, so every row is one block step and its cells may sit on either side of any boundary the
+     * move reaches.
+     */
+    public record Proposal(int baseX, int baseY, int baseZ, int headX, int headY, int headZ,
+                           List<Move> moves, List<Cell> destroyed) {
+        public Proposal {
+            Objects.requireNonNull(moves);
+            Objects.requireNonNull(destroyed);
+            moves = List.copyOf(moves);
+            destroyed = List.copyOf(destroyed);
+            if (moves.size() > MAX_PROPOSAL_MOVES || destroyed.size() > MAX_PROPOSAL_DESTROYED) {
+                throw new IllegalArgumentException("Band proposal is too large");
+            }
+        }
+    }
+
+    /** One source-to-destination move of a proposal. */
+    public record Move(int sourceX, int sourceY, int sourceZ, int destinationX, int destinationY, int destinationZ) {
+    }
+
+    /** One cell a proposal destroys instead of moving. */
+    public record Cell(int x, int y, int z) {
+    }
+
     /** Post-change facts for one cell, carried beside the completed facts they replace. */
     public record Proposed(int x, int y, int z, String state, Shape blockEntity, List<Fact> answers) {
         public Proposed {
             Objects.requireNonNull(state);
             answers = List.copyOf(answers);
         }
+    }
+
+    /** A summary whose capture carried no proposal layer: every capture no piston move was waiting for. */
+    public BandSummary(String dimension, int boundaryFirstX, int boundaryFirstZ, int boundarySecondX,
+                       int boundarySecondZ, int chunkX, int chunkZ, long generation, long version,
+                       String gameVersion, String modSetIdentity, int ruleVersion, int minY, int maxYExclusive,
+                       boolean factsCaptured, List<String> palette, int[] indices, List<Fact> facts,
+                       List<Shape> shapes, List<Proposed> proposed) {
+        this(dimension, boundaryFirstX, boundaryFirstZ, boundarySecondX, boundarySecondZ, chunkX, chunkZ,
+                generation, version, gameVersion, modSetIdentity, ruleVersion, minY, maxYExclusive, factsCaptured,
+                palette, indices, facts, shapes, proposed, List.of());
     }
 
     public BandSummary {
@@ -139,6 +182,29 @@ public record BandSummary(String dimension,
         }
         if (facts.size() > MAX_FACTS || shapes.size() > MAX_SHAPES || proposed.size() > MAX_PROPOSED_CELLS) {
             throw new IllegalArgumentException("Band summary is too large");
+        }
+        Objects.requireNonNull(proposals);
+        if (proposals.size() > MAX_PROPOSALS) {
+            throw new IllegalArgumentException("Too many band proposals");
+        }
+        proposals = List.copyOf(proposals);
+        for (var proposal : proposals) {
+            if (proposal == null) throw new IllegalArgumentException("Incomplete band proposal");
+            proposalCell(proposal.baseX(), proposal.baseY(), proposal.baseZ(), minY, maxYExclusive);
+            proposalCell(proposal.headX(), proposal.headY(), proposal.headZ(), minY, maxYExclusive);
+            proposalStep(proposal.baseX(), proposal.baseY(), proposal.baseZ(), proposal.headX(), proposal.headY(),
+                    proposal.headZ());
+            for (var move : proposal.moves()) {
+                if (move == null) throw new IllegalArgumentException("Incomplete band proposal move");
+                proposalCell(move.sourceX(), move.sourceY(), move.sourceZ(), minY, maxYExclusive);
+                proposalCell(move.destinationX(), move.destinationY(), move.destinationZ(), minY, maxYExclusive);
+                proposalStep(move.sourceX(), move.sourceY(), move.sourceZ(), move.destinationX(), move.destinationY(),
+                        move.destinationZ());
+            }
+            for (var cell : proposal.destroyed()) {
+                if (cell == null) throw new IllegalArgumentException("Incomplete band proposal cell");
+                proposalCell(cell.x(), cell.y(), cell.z(), minY, maxYExclusive);
+            }
         }
         facts = List.copyOf(facts);
         shapes = List.copyOf(shapes);
@@ -276,6 +342,30 @@ public record BandSummary(String dimension,
                 writeFact(out, answer);
             }
         }
+        out.writeInt(proposals.size());
+        for (var proposal : proposals) {
+            out.writeInt(proposal.baseX());
+            out.writeInt(proposal.baseY());
+            out.writeInt(proposal.baseZ());
+            out.writeInt(proposal.headX());
+            out.writeInt(proposal.headY());
+            out.writeInt(proposal.headZ());
+            out.writeInt(proposal.moves().size());
+            for (var move : proposal.moves()) {
+                out.writeInt(move.sourceX());
+                out.writeInt(move.sourceY());
+                out.writeInt(move.sourceZ());
+                out.writeInt(move.destinationX());
+                out.writeInt(move.destinationY());
+                out.writeInt(move.destinationZ());
+            }
+            out.writeInt(proposal.destroyed().size());
+            for (var cell : proposal.destroyed()) {
+                out.writeInt(cell.x());
+                out.writeInt(cell.y());
+                out.writeInt(cell.z());
+            }
+        }
     }
 
     private static BandSummary read(DataInputStream in) throws IOException {
@@ -336,9 +426,55 @@ public record BandSummary(String dimension,
             }
             proposed.add(new Proposed(position[0], position[1], position[2], state, blockEntity, factsOfCell));
         }
+        int proposalCount = readCount(in, MAX_PROPOSALS);
+        var proposals = new ArrayList<Proposal>(proposalCount);
+        for (int i = 0; i < proposalCount; i++) {
+            proposals.add(readProposal(in, minY, maxYExclusive));
+        }
         return new BandSummary(dimension, firstX, firstZ, secondX, secondZ, chunkX, chunkZ, generation, version,
                 gameVersion, modSetIdentity, ruleVersion, minY, maxYExclusive, factsCaptured, palette, indices,
-                facts, shapes, proposed);
+                facts, shapes, proposed, proposals);
+    }
+
+    private static Proposal readProposal(DataInputStream in, int minY, int maxYExclusive) throws IOException {
+        int[] base = readProposalCell(in, minY, maxYExclusive);
+        int[] head = readProposalCell(in, minY, maxYExclusive);
+        int moveCount = readCount(in, MAX_PROPOSAL_MOVES);
+        var moves = new ArrayList<Move>(moveCount);
+        for (int i = 0; i < moveCount; i++) {
+            int[] source = readProposalCell(in, minY, maxYExclusive);
+            int[] destination = readProposalCell(in, minY, maxYExclusive);
+            moves.add(new Move(source[0], source[1], source[2], destination[0], destination[1], destination[2]));
+        }
+        int destroyedCount = readCount(in, MAX_PROPOSAL_DESTROYED);
+        var destroyed = new ArrayList<Cell>(destroyedCount);
+        for (int i = 0; i < destroyedCount; i++) {
+            int[] cell = readProposalCell(in, minY, maxYExclusive);
+            destroyed.add(new Cell(cell[0], cell[1], cell[2]));
+        }
+        return new Proposal(base[0], base[1], base[2], head[0], head[1], head[2], moves, destroyed);
+    }
+
+    private static int[] readProposalCell(DataInputStream in, int minY, int maxYExclusive) throws IOException {
+        int x = in.readInt();
+        int y = in.readInt();
+        int z = in.readInt();
+        proposalCell(x, y, z, minY, maxYExclusive);
+        return new int[]{x, y, z};
+    }
+
+    /** A proposal cell is inside the dimension's build height: the move decides where it sits, not the band. */
+    private static void proposalCell(int x, int y, int z, int minY, int maxYExclusive) {
+        if (y < minY || y >= maxYExclusive) {
+            throw new IllegalArgumentException("Band proposal cell outside the build height");
+        }
+    }
+
+    /** Every proposal row is one block step, which is what makes the cells a move rather than a second claim. */
+    private static void proposalStep(int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
+        if (Math.abs(toX - fromX) + Math.abs(toY - fromY) + Math.abs(toZ - fromZ) != 1) {
+            throw new IllegalArgumentException("Band proposal row is not one block step");
+        }
     }
 
     private void writeFact(DataOutputStream out, Fact fact) throws IOException {

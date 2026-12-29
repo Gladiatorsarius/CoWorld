@@ -1,7 +1,9 @@
 package gladiatorsarius.coworld.server.redstone.capture;
 
+import gladiatorsarius.coworld.common.redstone.BandSummary;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
+import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import net.minecraft.core.BlockPos;
@@ -11,6 +13,7 @@ import net.minecraft.world.level.Level;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,10 +33,33 @@ import java.util.Set;
 public final class PistonProposalHold {
     /** How long one proposal holds its boundaries. A piston move finishes within a few ticks. */
     public static final int HOLD_TICKS = 4;
+    /**
+     * How long a proven proposal stays readable. It has to outlive the hold it was proven under: the release path
+     * recaptures the released boundary, and that capture is the one that carries the proposal as its layer.
+     */
+    public static final int PROPOSAL_TICKS = HOLD_TICKS + 20;
+    /**
+     * How many proposals one boundary keeps at once. Two pistons on one border are ordinary and both have to reach
+     * the evaluation, so they are kept as a list rather than one overwriting the other; the bound is what keeps a
+     * pathological tick from growing it without limit. The wire form bounds the same list, so a layer that cannot
+     * travel is never built.
+     */
+    public static final int MAX_PROPOSALS = BandSummary.MAX_PROPOSALS;
 
     private static volatile PistonProposalHold installed;
 
     private final Map<Held, Long> held = new HashMap<>();
+    /**
+     * The footprint the adapter proved for each proposal, keyed by the boundaries it names, so two pistons resolving
+     * in one tick keep their own footprints. It outlives the hold on purpose and is dropped when a boundary's
+     * evaluation binds it, or when it has sat longer than {@link #PROPOSAL_TICKS}.
+     */
+    private final Map<Held, List<Proven>> proven = new HashMap<>();
+    /**
+     * Boundaries whose proposals did not all fit. A move whose footprint was not kept would be missing from the
+     * evaluation's edges, so the boundary refuses while this marker is live instead of resolving short a move.
+     */
+    private final Map<Held, Long> overflowed = new HashMap<>();
     private long now;
 
     /** Makes the native entry point report to this hold. Call once the border capture exists. */
@@ -55,19 +81,102 @@ public final class PistonProposalHold {
     public record Held(String dimension, Boundary boundary) {
     }
 
+    /** One proven proposal and the tick it stops being readable at. */
+    private record Proven(VanillaPistonMoveFootprint.Footprint footprint, long until) {
+    }
+
+    /**
+     * Keeps the footprint the adapter proved for the proposal that was just resolved, so the band capture of a
+     * boundary the move touches carries it as that summary's proposal layer. A refused proposal stores nothing: the
+     * boundaries it holds stay held, and their captures carry no layer.
+     */
+    public static void proven(String dimension, VanillaPistonMoveFootprint.Result result, long now) {
+        var hold = installed;
+        if (hold == null || dimension == null
+                || !(result instanceof VanillaPistonMoveFootprint.Footprint footprint)) {
+            return;
+        }
+        long until = now + PROPOSAL_TICKS;
+        for (var boundary : footprint.bands().keySet()) {
+            var key = new Held(dimension, boundary);
+            var kept = hold.proven.computeIfAbsent(key, ignored -> new ArrayList<>());
+            if (kept.size() >= MAX_PROPOSALS) {
+                // Refused rather than dropped: a move missing from the evaluation's edges would publish a boundary
+                // short a connection, so the boundary refuses while this marker is live and the overflow is named.
+                hold.overflowed.put(key, until);
+                CoWorldLog.warn("[redstone] piston proposal overflow boundary={} kept={} reason=too many on one boundary",
+                    boundary, kept.size());
+                continue;
+            }
+            kept.add(new Proven(footprint, until));
+        }
+    }
+
+    /** Whether a proposal of this boundary could not be kept, which keeps the boundary unresolved while live. */
+    public static boolean overflowed(String dimension, Boundary boundary) {
+        var hold = installed;
+        if (hold == null || dimension == null || boundary == null) {
+            return false;
+        }
+        var key = new Held(dimension, boundary);
+        var until = hold.overflowed.get(key);
+        if (until == null) {
+            return false;
+        }
+        if (until <= hold.now) {
+            hold.overflowed.remove(key);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Drops the proven proposal of one boundary, once an evaluation has bound it. The layer describes a move that is
+     * in the bands by then, so a later evaluation of the same boundary must not publish it again.
+     */
+    public static void consumed(String dimension, Boundary boundary) {
+        var hold = installed;
+        if (hold != null && dimension != null && boundary != null) {
+            var key = new Held(dimension, boundary);
+            hold.proven.remove(key);
+            hold.overflowed.remove(key);
+        }
+    }
+
+    /** Every proven footprint naming this boundary, empty when no proposal is waiting for its capture. */
+    public static List<VanillaPistonMoveFootprint.Footprint> proposalsFor(String dimension, Boundary boundary) {
+        var hold = installed;
+        return hold == null ? List.of() : hold.proposals(dimension, boundary);
+    }
+
+    List<VanillaPistonMoveFootprint.Footprint> proposals(String dimension, Boundary boundary) {
+        if (proven.isEmpty() || dimension == null || boundary == null) {
+            return List.of();
+        }
+        var stored = proven.get(new Held(dimension, boundary));
+        if (stored == null) {
+            return List.of();
+        }
+        var live = new ArrayList<VanillaPistonMoveFootprint.Footprint>(stored.size());
+        for (var proposal : stored) {
+            if (proposal.until() > now) live.add(proposal.footprint());
+        }
+        return List.copyOf(live);
+    }
+
     /**
      * One resolved native proposal: the piston, its facing, the direction it pushes and both lists the resolver
      * completed. The cells the move changes are the base, the head, every pushed block and its destination, and every
      * destroyed cell; each one holds the boundaries its own chunk band belongs to.
      */
-    public static void resolved(Level level, BlockPos base, Direction facing, Direction pushDirection,
+    public static boolean resolved(Level level, BlockPos base, Direction facing, Direction pushDirection,
                                 List<BlockPos> toPush, List<BlockPos> toDestroy, long now) {
         var hold = installed;
         if (hold == null || level == null || base == null || facing == null || pushDirection == null
                 || toPush == null || toDestroy == null) {
-            return;
+            return false;
         }
-        hold.record(level, base, facing, pushDirection, toPush, toDestroy, now);
+        return hold.record(level, base, facing, pushDirection, toPush, toDestroy, now) > 0;
     }
 
     /**
@@ -78,20 +187,26 @@ public final class PistonProposalHold {
      */
     public List<Held> advance(long now) {
         this.now = now;
-        if (held.isEmpty()) {
-            return List.of();
-        }
-        var released = new ArrayList<Held>();
+        proven.entrySet().removeIf(entry -> {
+            entry.getValue().removeIf(proposal -> proposal.until() <= now);
+            return entry.getValue().isEmpty();
+        });
+        var released = new LinkedHashSet<Held>();
         for (var entry : held.entrySet()) {
             if (entry.getValue() <= now) {
                 released.add(entry.getKey());
             }
         }
-        if (released.isEmpty()) {
-            return List.of();
-        }
         held.entrySet().removeIf(entry -> entry.getValue() <= now);
-        return List.copyOf(released);
+        // An overflow marker that expires is a refusal that has outlived its cause: the boundary was refused for a
+        // move the hold could not keep, and only a recapture reads it again. So it is released like a held boundary.
+        for (var entry : overflowed.entrySet()) {
+            if (entry.getValue() <= now) {
+                released.add(entry.getKey());
+            }
+        }
+        overflowed.entrySet().removeIf(entry -> entry.getValue() <= now);
+        return released.isEmpty() ? List.of() : List.copyOf(released);
     }
 
     /** Whether a pending proposal holds this boundary. */
@@ -108,8 +223,8 @@ public final class PistonProposalHold {
         return held.size();
     }
 
-    void record(Level level, BlockPos base, Direction facing, Direction pushDirection, List<BlockPos> toPush,
-                List<BlockPos> toDestroy, long now) {
+    int record(Level level, BlockPos base, Direction facing, Direction pushDirection, List<BlockPos> toPush,
+               List<BlockPos> toDestroy, long now) {
         this.now = now;
         var dimension = level.dimension().identifier().toString();
         var cells = new HashSet<Position>();
@@ -136,6 +251,7 @@ public final class PistonProposalHold {
         }
         CoWorldLog.debug("[redstone] piston proposal holds boundaries cells={} marks={} until={}", cells.size(),
             marks, until);
+        return marks;
     }
 
     private static void add(Set<Position> cells, BlockPos pos) {
