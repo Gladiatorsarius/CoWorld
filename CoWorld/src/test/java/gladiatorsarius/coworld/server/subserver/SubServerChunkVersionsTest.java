@@ -53,6 +53,30 @@ class SubServerChunkVersionsTest {
 	}
 
 	@Test
+	void aProducedBoundaryThatWouldMoveTheChunkBackIsRefused() {
+		assertTrue(versions.anchor(WORLD, CHUNK, 100, 5));
+		assertTrue(versions.produced(WORLD, CHUNK, 105, 6));
+
+		assertFalse(versions.produced(WORLD, CHUNK, 104, 6), "production cannot move a chunk back");
+		assertFalse(versions.produced(WORLD, CHUNK, 105, 5), "production cannot take a version back");
+
+		assertEquals(new SubServerChunkVersions.Boundary(105, 6), versions.boundary(WORLD, CHUNK).orElseThrow());
+		assertEquals(new SubServerChunkVersions.Boundary(100, 5),
+			versions.installedAnchor(WORLD, CHUNK).orElseThrow(), "production moved the install anchor");
+	}
+
+	@Test
+	void aDroppedChunkLosesItsInstallAnchorToo() {
+		assertTrue(versions.anchor(WORLD, CHUNK, 100, 5));
+		assertTrue(versions.produced(WORLD, CHUNK, 105, 6));
+
+		assertTrue(versions.drop(WORLD, CHUNK));
+
+		assertTrue(versions.boundary(WORLD, CHUNK).isEmpty());
+		assertTrue(versions.installedAnchor(WORLD, CHUNK).isEmpty(), "the dropped chunk kept its install anchor");
+	}
+
+	@Test
 	void theCatchUpBoundaryIsTheSamePair() {
 		versions.anchor(WORLD, CHUNK, 100, 5);
 

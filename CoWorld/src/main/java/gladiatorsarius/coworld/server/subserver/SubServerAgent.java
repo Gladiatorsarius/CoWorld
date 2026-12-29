@@ -856,7 +856,7 @@ public final class SubServerAgent {
 				new ResendHistory(config.resendHistoryTicks(), config.resendHistoryBytes()))),
 			// A chunk with no lane answers zero rather than nothing: the driver reads "no answer" as a regression and
 			// drops the chunk as lost, which would stop a chunk that never received a delivery from ever producing.
-			chunk -> java.util.OptionalLong.of(inputs.appliedFloor(key, chunk))));
+			chunk -> java.util.OptionalLong.of(inputs.appliedFloor(key, chunk)), versions));
 	}
 
 	/** The entities of one chunk, which a capture and a producer both compare as part of it. */
@@ -935,7 +935,7 @@ public final class SubServerAgent {
 			stopReport.restore(back);
 		}
 		if (stops.isEmpty()) return;
-		int captured = stops.capture(this::completedBoundary, versions::boundary, inputs, tick);
+		int captured = stops.capture(this::completedBoundary, versions::installedAnchor, inputs, tick);
 		if (captured > 0) {
 			CoWorldLog.debug("[subserver] stops captured count={}", captured);
 		}
@@ -947,8 +947,13 @@ public final class SubServerAgent {
 
 	/**
 	 * The boundary the driver for one dimension last advertised for a chunk, which is the tick the child actually
-	 * reached. It comes from the driver rather than a per-tick mirror of it: the driver already holds this, and a
-	 * boundary read here is read once, when a stop needs it, instead of written for every chunk on every tick.
+	 * reached: the produced boundary, which is what a snapshot's stale check is measured against. It comes from the
+	 * driver rather than a per-tick mirror of it: the driver already holds this, and a boundary read here is read once,
+	 * when a stop needs it, instead of written for every chunk on every tick.
+	 *
+	 * <p>The other record is the install anchor, {@link SubServerChunkVersions#installedAnchor}: the boundary the
+	 * install itself put the chunk at, which no produced cycle moves. {@link #reportStops} freezes both for a stop,
+	 * because a reply needs the produced tick and the anchor it is compared against.
 	 */
 	private java.util.Optional<SubServerChunkVersions.Boundary> completedBoundary(Identifier dimension,
 			ChunkPos position) {

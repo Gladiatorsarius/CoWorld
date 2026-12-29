@@ -197,7 +197,7 @@ server/
 ├── subserver/                          # client-server-bootstrap.md, the child process's own role
 │   ├── SubServerAgent.java             # role switch, loopback link, login rejection, failure report
 │   ├── OwnedChunkTickets.java          # owned chunk set per dimension as forced tickets, no player needed
-│   ├── SubServerChunkVersions.java     # version and completed tick of every chunk this child owns
+│   ├── SubServerChunkVersions.java     # produced boundary and install anchor of every chunk this child owns
 │   ├── SubServerChunkRandoms.java      # the random partitions this child owns, one per installed baseline
 │   ├── SubServerCycleDriver.java       # one restricted source per owned chunk and one heartbeat per tick
 │   ├── SubServerInputChannel.java      # the child's input lanes: a delivery frame in, watermarks out

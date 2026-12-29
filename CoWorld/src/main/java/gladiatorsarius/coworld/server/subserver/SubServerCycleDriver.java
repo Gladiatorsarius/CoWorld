@@ -86,21 +86,25 @@ public final class SubServerCycleDriver {
 	private final Source source;
 	private final HeartbeatEmitter emitter;
 	private final AppliedInputs applied;
+	private final SubServerChunkVersions versions;
 	private final Map<ChunkPos, Tracked> tracked = new LinkedHashMap<>();
 	private final Map<History, Frontier> frontiers = new LinkedHashMap<>();
 
 	/** A driver producing from one child level. */
 	public static SubServerCycleDriver forLevel(ServerLevel level, CanonicalReader.Limits limits,
-			SubServerChunkRandoms randoms, HeartbeatEmitter emitter, AppliedInputs applied) {
+			SubServerChunkRandoms randoms, HeartbeatEmitter emitter, AppliedInputs applied,
+			SubServerChunkVersions versions) {
 		Objects.requireNonNull(level, "level");
 		Objects.requireNonNull(limits, "limits");
-		return new SubServerCycleDriver(new StagingSource(level, limits, randoms), emitter, applied);
+		return new SubServerCycleDriver(new StagingSource(level, limits, randoms), emitter, applied, versions);
 	}
 
-	SubServerCycleDriver(Source source, HeartbeatEmitter emitter, AppliedInputs applied) {
+	SubServerCycleDriver(Source source, HeartbeatEmitter emitter, AppliedInputs applied,
+			SubServerChunkVersions versions) {
 		this.source = source;
 		this.emitter = emitter;
 		this.applied = Objects.requireNonNull(applied, "applied");
+		this.versions = Objects.requireNonNull(versions, "versions");
 	}
 
 	/**
@@ -182,7 +186,31 @@ public final class SubServerCycleDriver {
 		if (emitted.isEmpty()) return Optional.empty();
 		frontiers.clear();
 		frontiers.putAll(collected.get().frontiers());
-		return Optional.of(new Produced(emitted.get().sequence(), collected.get().frontiers(), byTarget(records)));
+		var produced = new Produced(emitted.get().sequence(), collected.get().frontiers(), byTarget(records));
+		noteProduced(produced);
+		return Optional.of(produced);
+	}
+
+	/**
+	 * Records the boundary each produced chunk reached in the cycle just emitted, so the produced boundary moves with
+	 * production rather than staying at the anchor: without it the stale check accepts a snapshot older than the state
+	 * this child already produced and re-baselines the chunk backwards, and the frontier the child then advertises goes
+	 * backwards too, which the real server refuses. The install anchor is deliberately left alone, because a stop reply
+	 * compares a produced tick with it to tell a produced cycle from an anchored one.
+	 *
+	 * <p>One {@link Identifier} per frontier rather than one per chunk: every chunk of a frontier is in that frontier's
+	 * own dimension, which the history already names, so only the position is read per chunk.
+	 */
+	private void noteProduced(Produced cycle) {
+		for (var entry : cycle.frontiers().entrySet()) {
+			var frontier = entry.getValue();
+			var dimension = Identifier.parse(entry.getKey().dimension());
+			for (var chunk : frontier.chunks().entrySet()) {
+				var target = chunk.getKey();
+				versions.produced(dimension, new ChunkPos(target.x(), target.z()), frontier.tick(),
+					chunk.getValue().version());
+			}
+		}
 	}
 
 	/** Stop producing this chunk; the caller has decided it no longer owns it or it needs a fresh baseline. */
