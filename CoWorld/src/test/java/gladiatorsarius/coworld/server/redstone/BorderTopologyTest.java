@@ -42,6 +42,31 @@ class BorderTopologyTest {
     }
 
     @Test
+    void aBlockChangeKeepsTheTrackedBoundaryListTheClaimRoundReads() {
+        // The claim round asks for this list every round over a world that changes constantly, so a revision must not
+        // throw the cached list away: the tracked set did not change, only a chunk's revision did.
+        observe(A);
+        observe(B);
+        var before = topology.tracked(DIMENSION);
+
+        assertNotNull(topology.revise(DIMENSION, A));
+        var after = topology.tracked(DIMENSION);
+
+        assertEquals(before, after);
+        assertTrue(before == after, "a revision must not rebuild the tracked boundary list");
+    }
+
+    @Test
+    void trackingAChunkRebuildsTheTrackedBoundaryList() {
+        observe(A);
+        assertTrue(topology.tracked(DIMENSION).isEmpty());
+
+        observe(B);
+
+        assertEquals(List.of(EAST), topology.tracked(DIMENSION));
+    }
+
+    @Test
     void dropsASummaryOfAnUntrackedChunk() {
         observe(A);
 

@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.server.redstone.capture;
 
-import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint.Footprint;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -21,10 +20,11 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
  * band shows, so it marks nothing. The four band columns of a chunk are the cells at local {@code 0}, {@code
  * 1}, {@code 14} and {@code 15} on each axis, which is exactly what {@link Boundary#includes} answers.
  *
- * <p>Three native entry points feed it, all on the server thread: a block state change inside a resident
- * chunk, a block event at a cell (a block entity whose shape changed without a block-state change), and a
- * resolved piston proposal, whose footprint already names every boundary the move touches. Marking a
- * boundary that turns out not to matter costs one budgeted capture and never a wrong verdict.
+ * <p>Two native entry points feed it, both on the server thread: a block state change inside a resident
+ * chunk and a block event at a cell (a block entity whose shape changed without a block-state change). A
+ * resolved piston proposal is not one of them: no block has changed yet, so {@link PistonProposalHold} holds
+ * the boundaries the move is about to change instead of marking them. Marking a boundary that turns out not
+ * to matter costs one budgeted capture and never a wrong verdict.
  *
  * <p>The static entry points exist because the mixins that call them cannot hold an instance. They do
  * nothing until {@link #install} runs and nothing again after {@link #clear}.
@@ -67,16 +67,20 @@ public final class BandChangeTrigger {
         trigger.changed(dimension(level), pos.getX() >> 4, pos.getZ() >> 4, pos.getX(), pos.getY(), pos.getZ());
     }
 
-    /** A resolved piston proposal: every boundary its footprint names is re-read. */
-    public void proposal(String dimension, Footprint footprint) {
-        for (var boundary : footprint.bands().keySet()) {
-            driver.markDirty(dimension, boundary);
-        }
-    }
-
     void changed(String dimension, int chunkX, int chunkZ, int x, int y, int z) {
         var chunk = new Chunk(chunkX, chunkZ);
-        for (var boundary : touched(chunk, new Position(x, y, z))) {
+        var cell = new Position(x, y, z);
+        // A cell in the chunk interior belongs to no band, so nothing it changes can alter what a band shows.
+        // Revising the chunk for it would drop this chunk's side of all four boundaries with nothing to mark
+        // them, which leaves every component around the chunk unresolvable until some unrelated change lands.
+        if (touched(chunk, cell).isEmpty()) {
+            return;
+        }
+        // The revision is per chunk, so revising it drops this chunk's side of all four boundaries, not only the
+        // ones this cell belongs to. Every side the revision drops has to be marked: a sibling boundary left with
+        // a dropped side and no mark never resolves again, because nothing about it changed to mark it later.
+        driver.revise(dimension, chunk);
+        for (var boundary : Boundary.around(chunk)) {
             driver.markDirty(dimension, boundary);
         }
     }

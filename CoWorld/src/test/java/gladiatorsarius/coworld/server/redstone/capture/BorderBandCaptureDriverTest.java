@@ -326,6 +326,63 @@ class BorderBandCaptureDriverTest {
     }
 
     @Test
+    void aChangedEdgeCellMarksEveryBoundaryItsRevisionDrops() {
+        // A revision is per chunk, so revising it drops that chunk's side of all four boundaries around it. Marking
+        // only the boundaries the cell belongs to leaves the other three with a dropped side and no mark, and they
+        // never resolve again: nothing about them changed, so nothing would mark them later.
+        observeTheCorner();
+        capture();
+
+        var trigger = new BandChangeTrigger(driver);
+        trigger.changed(DIMENSION, A.x(), A.z(), A.x() * 16 + 15, 5, A.z() * 16 + 8);
+        capture();
+
+        for (var boundary : CORNER) {
+            assertEquals(Status.RESOLVED, topology.status(DIMENSION, boundary),
+                "a change in an edge cell of one chunk must leave every boundary of that chunk resolvable, "
+                    + boundary + " did not");
+        }
+    }
+
+    @Test
+    void anInteriorCellChangeLeavesEveryBoundaryAlone() {
+        // An interior cell belongs to no band, so it cannot change what a band shows. Revising the chunk for it would
+        // drop the summaries of all four boundaries with nothing to mark them, and claiming around that chunk stops.
+        observeTheCorner();
+        capture();
+        int capturedBefore = requests.size();
+
+        var trigger = new BandChangeTrigger(driver);
+        trigger.changed(DIMENSION, A.x(), A.z(), A.x() * 16 + 8, 5, A.z() * 16 + 8);
+        capture();
+
+        assertEquals(capturedBefore, requests.size(), "an interior change must not re-read a band");
+        for (var boundary : CORNER) {
+            assertEquals(Status.RESOLVED, topology.status(DIMENSION, boundary),
+                "an interior change must not disturb " + boundary);
+        }
+    }
+
+    private static final List<Boundary> CORNER = List.of(EAST, new Boundary(A, C), new Boundary(B, D),
+        new Boundary(C, D));
+
+    /** Four chunks round a corner, so every one of them takes part in two boundaries. */
+    private void observeTheCorner() {
+        for (var chunk : List.of(A, B, C, D)) {
+            driver.observe(DIMENSION, MIN_Y, HEIGHT, chunk);
+            driver.markDirty(DIMENSION, chunk);
+        }
+    }
+
+    /** Runs the capture until its queue drains, the way the server's tick does. */
+    private void capture() {
+        for (int pass = 0; pass < 200 && driver.queued() > 0; pass++) {
+            driver.tick(null);
+        }
+        assertEquals(0, driver.queued(), "the capture left boundaries queued");
+    }
+
+    @Test
     void forgetsABoundaryWhenItsOtherSideIsRetired() {
         driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
         driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
