@@ -65,7 +65,8 @@ public final class HeldChunk {
 	private static final int LOAD_TICKS = 120;
 	/**
 	 * How many captures the settle may take before the hold leaves the candidate: it is a budget, not a wait, and the
-	 * settle ends the first time a capture carries no scheduled rows.
+	 * settle ends the first time a capture carries no scheduled rows. It is shared across candidates, like the load
+	 * budget, so the prologue cannot spend more tails than the test's deadline allows.
 	 */
 	private static final int SETTLE_TICKS = 60;
 	/** How many chunks out from {@link #OFFSET} the hold tries before it reports the last reason it had. */
@@ -206,7 +207,12 @@ public final class HeldChunk {
 		var root = CanonicalReader.decodeRoot(snapshot, limits);
 		int blocks = root.getList("block_ticks").map(ListTag::size).orElse(0);
 		int fluids = root.getList("fluid_ticks").map(ListTag::size).orElse(0);
-		return blocks == 0 && fluids == 0 ? null : "block_ticks=" + blocks + " fluid_ticks=" + fluids;
+		var extra = root.getCompound("extra").orElse(null);
+		// Block events go back into the level's own queue on the install, so one pending here fires after it exactly as
+		// a scheduled tick does.
+		int events = extra == null ? 0 : extra.getList("block_events").map(ListTag::size).orElse(0);
+		return blocks == 0 && fluids == 0 && events == 0 ? null
+			: "block_ticks=" + blocks + " fluid_ticks=" + fluids + " block_events=" + events;
 	}
 
 	/** Why this candidate's columns cannot hold the fixture, or null when they can, recording the ground it found. */
@@ -235,18 +241,20 @@ public final class HeldChunk {
 		return null;
 	}
 
-	/** Leaves this candidate for the next one, and answers the reason once there is none left. */
+	/**
+	 * Leaves this candidate for the next one, and answers the reason once there is none left. The position stays on the
+	 * last chunk that was tried, so a fixture reporting the hold's answer still names a chunk that exists.
+	 */
 	private Ready next(String reason) {
 		lastProblem = reason;
-		candidate++;
 		holding = false;
 		ready = null;
-		settled = 0;
 		grounds.clear();
-		if (candidate >= CANDIDATES) {
+		if (candidate + 1 >= CANDIDATES) {
 			exhausted = true;
 			return new Ready(null, reason + " (" + CANDIDATES + " chunks tried)");
 		}
+		candidate++;
 		return new Ready(null, null);
 	}
 

@@ -168,7 +168,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var byId = new AtomicReference<Boolean>();
 		var byChunkQuery = new AtomicReference<Boolean>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null || problem.get() != null) return;
+			if (problem.get() != null || (result.get() != null && atVerdict.get() != null)) return;
 			if (tick.incrementAndGet() > VERDICT_TICKS - 10) {
 				// The deadline, which the framework would otherwise report as the test running out of ticks.
 				var install = result.get();
@@ -302,7 +302,7 @@ public final class SnapshotGeneralInstallGameTest {
 							root -> root.getList("entities").orElseThrow().getCompound(0).orElseThrow()
 								.getCompound("data").orElseThrow().putString("id", "coworld:missing_type"), null),
 						new Case("verification", new ChunkPos(base.x() + 6, base.z() + 4), false, root -> { },
-							capture(level, base)));
+							capture(level, level.getChunk(base.x(), base.z()), List.of())));
 					for (var one : cases) {
 						var refusal = installWith(level, one.position(), one.withEntity(), one.damage(),
 							one.wantedOverride());
@@ -439,22 +439,13 @@ public final class SnapshotGeneralInstallGameTest {
 			net.minecraft.world.entity.Entity.class), entity -> entity.chunkPosition().equals(position));
 	}
 
-	private static byte[] capture(ServerLevel level, ChunkPos position) {
-		return capture(level, position, List.of());
-	}
-
 	/**
-	 * A capture, or null when the engine's worker holds the publication gate at this tail. A capture reads the light, so
-	 * a tick that takes one can meet a publication in progress; that is a tail to try again at, not a failure of the
-	 * test, and the tick callbacks retry on the next tick when this answers null. What is retried is a read: the capture
-	 * queues no light and writes nothing, which is what makes the retry legal beside a publication.
+	 * A capture, or null when this tail cannot read the light: the engine's worker holds the publication gate, a
+	 * section this column queued has not been published, or the publication moved under the read. All three are a tail
+	 * to try again at, not a failure of the test, and the tick callbacks retry on the next tick when this answers null.
+	 * What is retried is a read: the capture queues no light and writes nothing, which is what makes the retry legal
+	 * beside a publication.
 	 */
-	private static byte[] captureOrNull(ServerLevel level, ChunkPos position,
-			java.util.List<? extends net.minecraft.world.entity.Entity> entities) {
-		return captureOrNull(level, level.getChunk(position.x(), position.z()), entities);
-	}
-
-	/** The same retry for a caller that already holds the chunk. */
 	private static byte[] captureOrNull(ServerLevel level, LevelChunk chunk,
 			java.util.List<? extends net.minecraft.world.entity.Entity> entities) {
 		try {
@@ -469,17 +460,13 @@ public final class SnapshotGeneralInstallGameTest {
 	 * publication in progress, and a message is not the place to turn that into a second, misleading failure.
 	 */
 	private static List<String> differingOrNone(ServerLevel level, ChunkPos position, byte[] wanted) {
-		var recaptured = captureOrNull(level, position, entitiesOf(level, position));
+		var recaptured = captureOrNull(level, level.getChunk(position.x(), position.z()),
+			entitiesOf(level, position));
 		if (recaptured == null) return List.of("<a publication was in progress>");
 		return ResidentChunkGeneralInstall.differingFieldsAsInstalled(level, recaptured, wanted, LIMITS);
 	}
 
-	private static byte[] capture(ServerLevel level, ChunkPos position,
-			java.util.List<? extends net.minecraft.world.entity.Entity> entities) {
-		return capture(level, level.getChunk(position.x(), position.z()), entities);
-	}
-
-	/** The same capture for a caller that already holds the chunk, so the fixture does not resolve it again. */
+	/** The capture a fixture takes, on the chunk its hold already handed it. */
 	private static byte[] capture(ServerLevel level, LevelChunk chunk,
 			java.util.List<? extends net.minecraft.world.entity.Entity> entities) {
 		var position = chunk.getPos();

@@ -110,6 +110,60 @@ class ResidentChunkGeneralInstallTest {
 	}
 
 	@Test
+	void aRootWithoutExtraIsADifferenceAtTheVerdictTail() {
+		// Both sides have to carry the extra compound before the light and the flag can be compared at all, whichever
+		// side is missing it.
+		var snapshot = lightRoot(4L, true, 0, 0);
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginList("entities").end();
+		var withoutExtra = writer.end().toByteArray();
+
+		assertEquals(List.of("extra"),
+			ResidentChunkGeneralInstall.differingVerdictFields(withoutExtra, snapshot, LIMITS));
+		assertEquals(List.of("extra"),
+			ResidentChunkGeneralInstall.differingVerdictFields(snapshot, withoutExtra, LIMITS));
+	}
+
+	@Test
+	void aLightRowThatIsNotACompoundIsARowTheCaptureDoesNotCarry() {
+		// A row of another shape cannot be read as a layer, so the snapshot's row has no counterpart in the capture.
+		var snapshot = lightRoot(4L, true, 0, 0);
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginCompound("extra")
+			.putLong("sub_tick_count", 4L)
+			.putByte("light_correct", (byte) 1)
+			.beginList("light");
+		writer.addInt(7);
+		writer.end().end();
+		writer.beginList("entities").end();
+		var recaptured = writer.end().toByteArray();
+
+		assertEquals(List.of("extra.light[0/sky]"),
+			ResidentChunkGeneralInstall.differingVerdictFields(recaptured, snapshot, LIMITS));
+	}
+
+	@Test
+	void aRowWithoutDataIsADifferenceAtTheVerdictTail() {
+		// A row that names a layer but carries no data is not the snapshot's row: there is nothing to compare.
+		var snapshot = lightRoot(4L, true, 0, 0);
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginCompound("extra")
+			.putLong("sub_tick_count", 4L)
+			.putByte("light_correct", (byte) 1)
+			.beginList("light");
+		writer.addCompound()
+			.putInt("y", 0)
+			.putString("layer", "sky")
+			.end();
+		writer.end().end();
+		writer.beginList("entities").end();
+		var recaptured = writer.end().toByteArray();
+
+		assertEquals(List.of("extra.light[0/sky]"),
+			ResidentChunkGeneralInstall.differingVerdictFields(recaptured, snapshot, LIMITS));
+	}
+
+	@Test
 	void aSnapshotWithNoLightRowsIsNotVouchedFor() {
 		// An empty expectation would let every capture pass, so a snapshot that carries no light rows is a difference
 		// rather than a vacuous yes.

@@ -71,8 +71,16 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 		LevelChunk loaded = level.getChunkSource().getChunkNow(chunk.position().x(), chunk.position().z());
 		if (loaded == null) return Optional.empty();
 		randoms.adopt(chunk);
-		return Optional.of(ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
-			withoutEntities(entities.entities(level, chunk.position()), carriedMembers), randoms.partitions(chunk.dimension())));
+		try {
+			return Optional.of(ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
+				withoutEntities(entities.entities(level, chunk.position()), carriedMembers),
+				randoms.partitions(chunk.dimension())));
+		} catch (PublishedLightGate.Busy busy) {
+			// A column whose light has not settled is a tail this capture cannot read, and the sender asks again on a
+			// later tick. Letting it out would abort the whole tick's snapshot planning for every session over one
+			// column.
+			return Optional.empty();
+		}
 	}
 
 	/**

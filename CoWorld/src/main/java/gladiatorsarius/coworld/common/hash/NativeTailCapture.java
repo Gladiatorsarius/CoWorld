@@ -97,7 +97,13 @@ public final class NativeTailCapture {
 				bytes = ChunkSnapshotCapture.captureAtTickTail(level, request.chunk, request.expectedGameTime,
 					request.entities, request.partitions);
 			} catch (PublishedLightGate.Busy busy) {
-				CoWorldLog.debug("[adapter] native tail capture declined: light publication busy");
+				if (busy.gate()) {
+					CoWorldLog.debug("[adapter] native tail capture declined: light publication busy");
+				} else {
+					// A column that has not settled is not the gate's expected one-shot refusal: at debug, a section that
+					// stays queued would decline every tail without ever saying so.
+					CoWorldLog.warn("[adapter] native tail capture declined: {}", busy.getMessage());
+				}
 				return;
 			}
 			if (matches(level, request) && request.eligible.getAsBoolean()) {
