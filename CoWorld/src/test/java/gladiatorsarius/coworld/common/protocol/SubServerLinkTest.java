@@ -78,6 +78,11 @@ class SubServerLinkTest {
 		assertEquals(-1, SubServerLink.parseAnnouncement("coworld-link port=zero"));
 		assertEquals(-1, SubServerLink.parseAnnouncement("coworld-link port=0"));
 		assertEquals(-1, SubServerLink.parseAnnouncement("coworld-link port=65536"));
+		// A port field longer than an int: every character is a digit, so the parse is the only thing that can refuse
+		// it, and the catch behind it is the one path in this method nothing else reaches.
+		assertEquals(-1, SubServerLink.parseAnnouncement("coworld-link port=99999999999"));
+		assertEquals(-1, SubServerLink.parseAnnouncement(
+			"[07:57:02] [main/INFO]: [STDOUT]: coworld-link port=99999999999"));
 	}
 
 	@Test
