@@ -14,6 +14,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,6 +33,23 @@ class SubServerSnapshotInstallTest {
 		public void release(TransferUnit unit) {
 		}
 	});
+
+	@Test
+	void anInstallerThatThrowsIsAFailedAttemptRatherThanTheEndOfTheTail() {
+		var result = SubServerSnapshotInstall.Intake.installWith((snapshot, session) -> {
+			throw new IllegalStateException("install exploded");
+		}, SNAPSHOT, SESSION);
+
+		assertEquals(SubServerSnapshotInstall.Outcome.FAILED, result.outcome());
+	}
+
+	@Test
+	void anInstallerThatAnswersIsPassedThroughUntouched() {
+		var answered = new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.INSTALLED, null);
+
+		assertSame(answered, SubServerSnapshotInstall.Intake.installWith((snapshot, session) -> answered, SNAPSHOT,
+			SESSION));
+	}
 
 	@Test
 	void everyMissingArgumentIsMalformedRatherThanAnInstall() {
