@@ -35,6 +35,8 @@ class TestingRulesTest {
 	private static final Path UNIT_TESTS = Path.of("src", "test", "java");
 	private static final Path GAME_TESTS = Path.of("src", "gametest", "java");
 	private static final String JUNIT_FIVE = "org.junit.jupiter.api";
+	/** This test names the patterns it refuses, so it is the one source the scans skip. */
+	private static final String THIS_TEST = "TestingRulesTest.java";
 
 	/** The fixtures that wait on a child process or a thread, where the clock is the only thing to wait on. */
 	private static final Set<String> CLOCK_WAITING_FIXTURES = Set.of(
@@ -90,6 +92,9 @@ class TestingRulesTest {
 	void noTestSleeps() throws IOException {
 		List<String> sleeps = new ArrayList<>();
 		for (Path file : testSources()) {
+			if (file.getFileName().toString().equals(THIS_TEST)) {
+				continue;
+			}
 			String source = Files.readString(file, StandardCharsets.UTF_8);
 			for (String sleeper : new String[] {"Thread.sleep(", ".sleep(", "LockSupport.park("}) {
 				if (source.contains(sleeper)) {
@@ -105,6 +110,9 @@ class TestingRulesTest {
 	void onlyTheChildProcessFixturesSpinOnTheClock() throws IOException {
 		Set<String> waiting = new TreeSet<>();
 		for (Path file : testSources()) {
+			if (file.getFileName().toString().equals(THIS_TEST)) {
+				continue;
+			}
 			String source = Files.readString(file, StandardCharsets.UTF_8);
 			if (source.contains("while (System.nanoTime()") || source.contains("while (System.currentTimeMillis()")) {
 				waiting.add(file.getFileName().toString());
