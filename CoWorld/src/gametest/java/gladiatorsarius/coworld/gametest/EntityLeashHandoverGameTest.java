@@ -44,13 +44,16 @@ public final class EntityLeashHandoverGameTest {
 		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
 		var result = new AtomicReference<String>();
 		var phase = new AtomicInteger();
+		var trace = new StringBuilder();
+		var payloadLeash = new AtomicReference<String>("not read");
 		var boatId = new AtomicReference<UUID>();
 		var cowId = new AtomicReference<UUID>();
 		var probe = TickProbe.open(200, server -> {
 			if (result.get() != null) return true;
+			var step = phase.getAndIncrement();
 			try {
 				var level = helper.getLevel();
-				switch (phase.getAndIncrement()) {
+				switch (step) {
 					case 0 -> {
 						var boat = EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.STRUCTURE);
 						var cow = EntityTypes.COW.create(level, EntitySpawnReason.STRUCTURE);
@@ -93,7 +96,9 @@ public final class EntityLeashHandoverGameTest {
 							new ServerEntityStates(level)).orElseThrow(() -> new IllegalStateException("refused"));
 						var cowData = produced.members().stream().filter(member -> member.uuid().equals(cowUuid))
 							.findFirst().orElseThrow(() -> new IllegalStateException("no cow")).data();
-						if (EntityRestoreCore_leash(cowData) == null) {
+						var payloadHolder = EntityRestoreCore_leash(cowData);
+						payloadLeash.set(String.valueOf(payloadHolder));
+						if (payloadHolder == null) {
 							result.set("the cow's state does not carry its leash: leash="
 								+ EntityStateBytes.decode(cowData, LIMITS).get("leash") + " fields="
 								+ EntityStateBytes.decode(cowData, LIMITS).keySet());
@@ -142,7 +147,8 @@ public final class EntityLeashHandoverGameTest {
 								+ " cowCanInteract=" + (cow != null && cow.canInteractWithLevel())
 								+ " boatCanInteract=" + (boat != null && boat.canInteractWithLevel())
 								+ " leashData=" + (leashData == null ? "none"
-									: "holder=" + leashData.leashHolder + " delayed=" + leashData.delayedLeashInfo));
+									: "holder=" + leashData.leashHolder + " delayed=" + leashData.delayedLeashInfo)
+								+ " payloadLeash=" + payloadLeash.get() + trace);
 							return true;
 						}
 						result.set("ok");
@@ -151,9 +157,19 @@ public final class EntityLeashHandoverGameTest {
 					}
 				}
 			} catch (RuntimeException failed) {
-				result.set("failed: " + failed);
+				result.set("failed: " + failed + trace);
 				return true;
 			}
+			// The link on every probe tick, so a drop names the tick it happened on rather than the tick it was
+			// noticed on.
+			var member = helper.getLevel().getEntity(cowId.get());
+			var data = member instanceof Leashable linked ? linked.getLeashData() : null;
+			trace.append(" [p").append(step)
+				.append(" age=").append(member == null ? -1 : member.tickCount)
+				.append(" leashed=").append(member instanceof Leashable leashable && leashable.isLeashed())
+				.append(" data=").append(data == null ? "none"
+					: "holder=" + data.leashHolder + " delayed=" + data.delayedLeashInfo)
+				.append("]");
 			return "ok".equals(result.get());
 		});
 
