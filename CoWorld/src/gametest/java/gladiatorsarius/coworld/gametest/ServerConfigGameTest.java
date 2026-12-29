@@ -165,6 +165,7 @@ public final class ServerConfigGameTest {
 		helper.succeed();
 	}
 
+	/**
 	 * {@code disconnect_timeout_ticks} is the window a vanished owner gets: the chunks are still its one tick before the
 	 * configured count is reached and reclaimed at it. The first lane is the one the server builds, through
 	 * {@link ServerCycleLanes#from}, which is the only way {@code CoWorldServer} builds one; the second is built 50 ticks
