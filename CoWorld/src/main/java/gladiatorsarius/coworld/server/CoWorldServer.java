@@ -1619,6 +1619,24 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static final WorldTransferHandoff worldTransfers = new WorldTransferHandoff();
 
 	/**
+	 * Builds the world manifests off the server thread: the capture hashes the world's metadata, datapacks and player
+	 * data, and a tick that waits for that is a tick every player pays for.
+	 */
+	private static final java.util.concurrent.ExecutorService WORLD_MANIFESTS =
+		java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+			Thread thread = new Thread(task, "coworld-world-manifest");
+			thread.setDaemon(true);
+			return thread;
+		});
+
+	/**
+	 * How much of one have-list's plan a single answer carries. A whole world read into packets in one packet handler
+	 * holds the server thread for as long as the world is large, so an answer is bounded and the client asks for the
+	 * rest; the bytes per answer and the client's retry cadence together cap the transfer at the sync speed limit.
+	 */
+	private static final long WORLD_TRANSFER_ANSWER_BYTES = 8L * 1024 * 1024;
+
+	/**
 	 * One session's world manifest. A server that cannot build it sends nothing: the client then stages nothing, its
 	 * child runs the world it generates, and nothing of that world is ever declared or published.
 	 *
@@ -1629,12 +1647,27 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		MinecraftServer server = player.level().getServer();
 		if (server == null) return;
 		String name = player.getGameProfile().name();
-		WorldManifestSend.send(() -> WorldManifestSource.capture(server, sessionId),
-			captured -> {
-				worldTransfers.remember(sessionId, captured.manifest(), captured.wire().revisionId());
-				sendPayload(player, sender, captured.wire());
-			},
-			reason -> CoWorldLog.warn("[sync] world manifest unavailable player={} reason={}", name, reason));
+		// The capture reads and hashes the save's metadata, datapacks and player data, so it runs on its own thread;
+		// the session is remembered and the packet sent on the server thread, in that order, so an answer can never
+		// name a revision this server has not recorded yet.
+		try {
+			WORLD_MANIFESTS.execute(() -> WorldManifestSend.send(
+				() -> WorldManifestSource.capture(server, sessionId),
+				captured -> {
+					try {
+						server.execute(() -> {
+							worldTransfers.remember(sessionId, captured.manifest(), captured.wire().revisionId());
+							sendPayload(player, sender, captured.wire());
+						});
+					} catch (java.util.concurrent.RejectedExecutionException stopping) {
+						// The server is on its way down; a session that is closing needs no manifest.
+						CoWorldLog.warn("[sync] world manifest unavailable player={} reason=server stopping", name);
+					}
+				},
+				reason -> CoWorldLog.warn("[sync] world manifest unavailable player={} reason={}", name, reason)));
+		} catch (java.util.concurrent.RejectedExecutionException full) {
+			CoWorldLog.warn("[sync] world manifest unavailable player={} reason=queue full", name);
+		}
 	}
 
 	/**
@@ -1657,14 +1690,18 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		MinecraftServer server = player.level().getServer();
 		if (server == null) return;
 		try {
-			var roots = WorldRoots.forSave(server.getWorldPath(LevelResource.ROOT));
+			// A save root is only meaningful absolute: a dedicated server started with a relative level name hands
+			// back a relative path, and the root selection refuses one instead of resolving it against the process.
+			var roots = WorldRoots.forSave(server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize());
 			var sent = WorldPartSender.send(held.get().manifest(), held.get().revisionId(), session,
 				have.entryIndexes(), WorldPartSource.of(roots),
-				part -> sendPayload(player, sender, part), SyncPackets.MAX_PART_BYTES);
-			CoWorldLog.debug("[sync] world parts sent session={} held={} parts={} bytes={}", session,
-				have.entryIndexes().length, sent.parts(), sent.bytes());
-		} catch (IOException | SyncFailure stopped) {
-			// The client keeps what arrived and asks for the rest again; nothing is declared from a partial staging.
+				part -> sendPayload(player, sender, part), SyncPackets.MAX_PART_BYTES,
+				WORLD_TRANSFER_ANSWER_BYTES);
+			CoWorldLog.debug("[sync] world parts sent session={} held={} parts={} bytes={} remaining={}", session,
+				have.entryIndexes().length, sent.parts(), sent.bytes(), sent.remaining());
+		} catch (IOException | SyncFailure | RuntimeException stopped) {
+			// The client keeps what arrived and asks again for the rest; nothing is declared from a partial staging.
+			// A runtime failure is caught too: this runs on the server thread, and a have-list is a client's claim.
 			CoWorldLog.warn("[sync] world transfer stopped session={} reason={}", session, stopped.getMessage());
 		}
 	}
