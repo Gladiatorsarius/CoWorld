@@ -226,13 +226,6 @@ public final class PlayerFreeze {
 		return cancelled.getOrDefault(Objects.requireNonNull(playerId, "playerId"), 0);
 	}
 
-	/**
-	 * Whether this server already has a player frozen for that session.
-	 *
-	 * <p>A child simulates one player. Two frozen players for one session is a state this server cannot represent -
-	 * the child holds one, and the other's state has nowhere to go - so the freeze path asks this before it freezes
-	 * anyone.
-	 */
 	/** Tell the listener, and do not let one failing report stop the rest of them. */
 	private static void report(LiftListener listener, UUID playerId, UUID sessionId, Reason reason) {
 		try {
@@ -243,6 +236,13 @@ public final class PlayerFreeze {
 		}
 	}
 
+	/**
+	 * Whether this server already has a player frozen for that session.
+	 *
+	 * <p>A child simulates one player. Two frozen players for one session is a state this server cannot represent -
+	 * the child holds one, and the other's state has nowhere to go - so the freeze path asks this before it freezes
+	 * anyone.
+	 */
 	public boolean ownsFrozenPlayer(UUID sessionId) {
 		Objects.requireNonNull(sessionId, "sessionId");
 		for (Frozen current : frozen.values()) {

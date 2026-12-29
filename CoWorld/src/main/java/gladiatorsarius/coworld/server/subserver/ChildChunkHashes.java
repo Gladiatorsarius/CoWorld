@@ -24,7 +24,7 @@ import java.util.function.LongSupplier;
  * asked chunk, and both are bounded here:
  *
  * <ul>
- * <li>at most {@link #MAX_HELD} chunks are in flight at once, whatever the client asks for;</li>
+ * <li>at most {@link #MAX_HELD} chunks are in flight per dimension, whatever the client asks for;</li>
  * <li>at most {@link #LOADS_PER_TICK} chunks are started per tick, so a rejoin cannot stall the child's own tick;</li>
  * <li>a chunk is only ever loaded when the source says it already exists, so a missing chunk is never generated -
  * it is simply left out of the answer and the real server sends it;</li>
@@ -39,7 +39,7 @@ import java.util.function.LongSupplier;
  * <p>Child thread only. It loads nothing itself and sends nothing itself beyond handing the reply to the caller.
  */
 public final class ChildChunkHashes {
-	/** The most chunks in flight at once, so one client cannot make a child hold an unbounded number of chunks. */
+	/** The most chunks in flight per dimension, so one client cannot make a child hold an unbounded number of them. */
 	public static final int MAX_HELD = 256;
 	/** The most chunks started in one tick: a load and a capture are not free, and the child has a tick to finish. */
 	public static final int LOADS_PER_TICK = 2;
