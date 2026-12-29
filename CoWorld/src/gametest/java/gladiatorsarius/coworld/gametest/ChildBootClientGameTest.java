@@ -36,8 +36,11 @@ public final class ChildBootClientGameTest implements FabricClientGameTest {
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED,
 					ClientChain.SNAPSHOT_RELAY_FAILED),
 				List.of(ClientChain.SNAPSHOT_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
-				"child boot: the child's world was decided but its loopback link never came up, so this client has no"
-					+ " child to relay a handover to");
+				// Two failures end this wait and they are not the same one: the link never coming up, and the child
+				// refusing the snapshots that arrived over a link that is up. The sentence names both, and the line
+				// quoted after it says which happened.
+				"child boot: the child's loopback link never came up, or the child refused the snapshots it received"
+					+ " over it, so this client has no child to relay a handover to");
 			String properties = ClientChain.stagedServerProperties();
 			if (properties == null) {
 				throw new AssertionError("child boot: the child's working directory under " + ClientChain.cacheRoot()
