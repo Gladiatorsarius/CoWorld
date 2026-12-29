@@ -198,6 +198,15 @@ public final class EntityTransferCoordinator {
 			if (!gone && !regrouped && !expired) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
 			if (gone) continue;
+			Ownership settled = destinations.get(lead);
+			if (settled != null && settled.generation() != held.generation()) {
+				// The lead chunk's committed ownership moved while the payload was in flight, so the destination it was
+				// sent to no longer owns it: the answer can only be a generation refusal. The group is planned again
+				// from the topology at the next boundary instead of costing a capture and the transfer window.
+				CoWorldLog.debug("[entity] group released dimension={} lead={} reason=destination moved", dimension,
+					lead);
+				continue;
+			}
 			if (regrouped) {
 				// A changed group is not a failed attempt: it waits one window and is planned again from the topology.
 				refusals.put(lead,
