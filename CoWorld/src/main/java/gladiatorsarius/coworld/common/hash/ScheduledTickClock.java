@@ -37,15 +37,26 @@ public final class ScheduledTickClock {
 		Objects.requireNonNull(limits, "limits");
 		if (delta == 0) return canonical.clone();
 		CompoundTag root = CanonicalReader.decodeRoot(canonical, limits);
-		shift(root, delta);
+		if (!shift(root, delta)) return canonical.clone();
+		return encode(root);
+	}
+
+	/** The canonical bytes of a root that is already decoded, for a caller that moved it in place. */
+	public static byte[] encode(CompoundTag root) {
+		Objects.requireNonNull(root, "root");
 		var writer = new CanonicalWriter().rootCompound();
 		CanonicalNbt.putAll(root, writer);
 		return writer.end().toByteArray();
 	}
 
-	/** Shifts every due time in this root in place. A root without both lists is refused rather than guessed at. */
-	public static void shift(CompoundTag root, long delta) {
+	/**
+	 * Shifts every due time in this root in place. A root without both lists is refused rather than guessed at.
+	 *
+	 * @return whether any due time actually moved, so a caller that only needs the bytes can keep the ones it has
+	 */
+	public static boolean shift(CompoundTag root, long delta) {
 		Objects.requireNonNull(root, "root");
+		boolean moved = false;
 		for (String name : ROOTS) {
 			ListTag ticks = root.getList(name)
 				.orElseThrow(() -> new IllegalArgumentException("chunk root has no " + name));
@@ -56,8 +67,12 @@ public final class ScheduledTickClock {
 				if (due == Long.MIN_VALUE) {
 					throw new IllegalArgumentException("scheduled tick has no due time");
 				}
-				entry.putLong("due_tick", Math.addExact(due, delta));
+				if (delta != 0) {
+					entry.putLong("due_tick", Math.addExact(due, delta));
+					moved = true;
+				}
 			}
 		}
+		return moved;
 	}
 }

@@ -215,10 +215,15 @@ public final class SubServerSnapshotInstall {
 			var scope = new ChunkCatchUp.Scope(session.attempt(), snapshot.dimension(), position, snapshot.generation());
 			long captureTick = level.getGameTime();
 			// The snapshot states its scheduled due times on the source's logical clock; this level reads them on its
-			// own, so they move by the offset this install fixes: logical = child tick + offset.
+			// own, so they move by the offset this install fixes: logical = child tick + offset. The root is decoded once
+			// and moved in place: a shift that re-encoded the whole chunk only to decode it again would pay for two
+			// passes over every block row to change a handful of due times.
 			long offset = Math.subtractExact(snapshot.completedTick(), captureTick);
-			byte[] wanted = ScheduledTickClock.shifted(snapshot.canonical(), -offset, limits);
-			var wantedRoot = SnapshotAdapter.decodeRoot(wanted, limits, snapshot.dimension(), position);
+			var wantedRoot = SnapshotAdapter.decodeRoot(snapshot.canonical(), limits, snapshot.dimension(), position);
+			boolean shifted = ScheduledTickClock.shift(wantedRoot, -offset);
+			// Only a due time that actually moved needs the bytes rewritten; without one the snapshot's own bytes are
+			// the clock-corrected bytes, and re-encoding them would be the same document at the cost of a full pass.
+			byte[] wanted = shifted ? ScheduledTickClock.encode(wantedRoot) : snapshot.canonical();
 			var partition = RngCapture.PartitionState.read(wantedRoot.getCompound("random")
 				.orElseThrow(() -> new IllegalArgumentException("the snapshot carries no random root")));
 			var partitions = new RngCapture.Partitions();
