@@ -65,8 +65,7 @@ public final class ChildSidePlayer {
 		var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
 		((gladiatorsarius.coworld.server.mixin.ConnectionChannelAccessor) connection)
 			.coworld$setChannel(new io.netty.channel.embedded.EmbeddedChannel());
-		player.connection = new net.minecraft.server.network.ServerGamePacketListenerImpl(level.getServer(),
-			connection, player,
+		player.connection = new SimulatedPlayerConnection(level.getServer(), connection, player,
 			net.minecraft.server.network.CommonListenerCookie.createInitial(player.getGameProfile(), false));
 		return Optional.of(player);
 	}
