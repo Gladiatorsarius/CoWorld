@@ -168,10 +168,11 @@ public final class SnapshotGeneralInstallGameTest {
 		var settled = new AtomicInteger();
 		var destination = new AtomicReference<UUID>();
 		var inSnapshot = new AtomicReference<net.minecraft.world.entity.Entity>();
-		// Both lookups, taken at the tail that produced the verdict: the entity manager's UUID lookup and the chunk
-		// query the install itself verifies with. Taken here because the level keeps ticking afterwards, and an entity
-		// that is present at the verdict can be gone from the world by a later check for reasons the install did not
-		// cause. A real install bug still fails: the UUID lookup must resolve at the verdict tail.
+		// Both lookups, taken at the first tail after the verdict that finds them: the entity manager's UUID lookup and
+		// the chunk query the install itself verifies with. They are asked on every tail until the deadline rather
+		// than once, because the level keeps ticking and an entity that is present at the verdict can be gone from the
+		// world by a later check for reasons the install did not cause. A real install bug still fails: the UUID
+		// lookup must resolve before the deadline.
 		var atVerdict = new AtomicReference<String>();
 		var byId = new AtomicReference<Boolean>();
 		var byChunkQuery = new AtomicReference<Boolean>();
