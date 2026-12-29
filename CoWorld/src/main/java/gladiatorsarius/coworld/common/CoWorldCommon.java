@@ -8,6 +8,7 @@ import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
+import gladiatorsarius.coworld.common.protocol.ConsolidationPackets;
 import gladiatorsarius.coworld.common.protocol.RedstonePackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.RejoinPackets;
@@ -92,6 +93,12 @@ public class CoWorldCommon implements ModInitializer {
 			RedstonePackets.Band.CODEC, RedstonePackets.BAND_SUMMARY_LIMIT);
 		PayloadTypeRegistry.serverboundPlay().registerLarge(RedstonePackets.Band.TYPE,
 			RedstonePackets.Band.CODEC, RedstonePackets.BAND_SUMMARY_LIMIT);
+		// The consolidation preparation pair: the source's prepared observation up, the destination's receipt back.
+		// Both are bounded by their own member counts, so neither needs the band's byte limit.
+		PayloadTypeRegistry.serverboundPlay().register(ConsolidationPackets.Prepared.TYPE,
+			ConsolidationPackets.Prepared.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(ConsolidationPackets.Applied.TYPE,
+			ConsolidationPackets.Applied.CODEC);
 		PayloadTypeRegistry.clientboundPlay().registerLarge(GroupPackets.EntityGroupState.TYPE,
 			GroupPackets.EntityGroupState.CODEC, GroupPackets.GROUP_PAYLOAD_LIMIT);
 		PayloadTypeRegistry.serverboundPlay().register(GroupPackets.GroupInstalled.TYPE,
