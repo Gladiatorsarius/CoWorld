@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Objects;
 
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.redstone.capture.PistonProposalHold;
 
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
@@ -272,7 +273,14 @@ public final class BorderTopology {
             var previous = store.connected.put(boundary, detection.connected());
             var listener = setChange;
             if (listener != null && previous != null && previous != detection.connected()) {
-                listener.boundaryChanged(first.dimension(), boundary, first, second);
+                try {
+                    listener.boundaryChanged(first.dimension(), boundary, first, second);
+                } catch (RuntimeException failure) {
+                    // The verdict is already stored, and a listener that throws must not take the capture pass down
+                    // with it: a lost merge report costs one late reaction, a throw out of the tick costs the server.
+                    CoWorldLog.warn("[redstone] set change listener failed boundary={} error={}", boundary,
+                        failure.toString(), failure);
+                }
             }
         }
         return detection.status();

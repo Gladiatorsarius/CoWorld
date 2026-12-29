@@ -233,13 +233,8 @@ public final class RedstoneDependencyGameTest {
 			Blocks.PISTON.defaultBlockState().setValue(DirectionalBlock.FACING, Direction.EAST));
 		level.setBlockAndUpdate(new BlockPos(borderX, y, z), Blocks.STONE.defaultBlockState());
 		level.setBlockAndUpdate(new BlockPos(borderX + 1, y, z), Blocks.AIR.defaultBlockState());
-		var resolver = new PistonStructureResolver(level, pistonPos, Direction.EAST, true);
-		helper.assertTrue(resolver.resolve(), "the live piston proposal must resolve");
-		helper.assertTrue(!resolver.getToPush().isEmpty(),
-			"the resolved proposal must push the block across the border, got " + resolver.getToPush());
-
-		// The server's own hold saw the resolver run above, so it has to go before the baseline: nothing may hold
-		// these bands while the verdict the rules give them is being measured.
+		// The server's own hold is installed at start; nothing may hold these bands while the verdict the rules give
+		// them is being measured, so it goes before the baseline.
 		PistonProposalHold.clear();
 		// What the rule set makes of these bands on its own, with the piston in them and no hold installed. A band
 		// holding a piston is a case the rules are allowed to refuse, so this is the verdict the hold has to give
@@ -252,11 +247,16 @@ public final class RedstoneDependencyGameTest {
 		var hold = new PistonProposalHold();
 		PistonProposalHold.install(hold);
 		try {
+			// The resolver is the production entry point: the mixin reports the proposal it resolved, so this call is
+			// what has to record the hold. Nothing here calls PistonProposalHold.resolved directly, so the assertion
+			// below fails if the mixin does not fire.
+			var resolver = new PistonStructureResolver(level, pistonPos, Direction.EAST, true);
+			helper.assertTrue(resolver.resolve(), "the live piston proposal must resolve");
+			helper.assertTrue(!resolver.getToPush().isEmpty(),
+				"the resolved proposal must push the block across the border, got " + resolver.getToPush());
 			long tick = helper.getLevel().getServer().getTickCount();
-			PistonProposalHold.resolved(level, pistonPos, Direction.EAST, resolver.getPushDirection(),
-				resolver.getToPush(), resolver.getToDestroy(), tick);
 			helper.assertTrue(hold.pending(fixture.dimension(), boundary),
-				"a resolved piston proposal must hold the boundary it crosses");
+				"the native resolver must report the proposal through the mixin, so the boundary it crosses is held");
 			// The move changes a cell in each chunk, and that is what production reports: BandChangeTrigger.changed
 			// advances the changed chunk's revision and marks its boundaries, and nothing else. The capture is never
 			// handed a blanket revision, which is what hid the release bug this test now covers.
