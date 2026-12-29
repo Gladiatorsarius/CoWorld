@@ -12,6 +12,7 @@
 		"PistonStructureResolverMixin",
 		"ServerKeepAliveMixin",
 		"ServerLevelEntityCallbacksMixin",
+		"ServerEntityTickHoldMixin",
 		"ServerLevelTickSourcesMixin",
 		"ServerPlayerInputMixin",
 		"ConnectionChannelAccessor",

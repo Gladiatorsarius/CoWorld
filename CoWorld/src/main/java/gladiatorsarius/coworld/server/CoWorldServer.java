@@ -97,6 +97,7 @@ import gladiatorsarius.coworld.server.playerborder.PlayerReleaseOnLift;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
+import gladiatorsarius.coworld.server.entity.EntityTickHold;
 import gladiatorsarius.coworld.server.entity.EntityTransferCoordinator;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupDelivery;
@@ -166,6 +167,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static LocalDestination localDestination;
 	/** The entity groups on their way to another owner, reconciled once per completed tick per owned level. */
 	private static EntityTransferCoordinator entityTransfers;
+	/** The members a group in flight holds out of the tick, shared with {@link EntityTickHold}. */
+	private static EntityGroupInstalls entityInstalls;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
@@ -349,12 +352,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				handovers.handBackEligibility(new HandBackEligibility(ownership.ledger(), handBackFacts(server),
 					HandBackEligibility.Reason.ROUTINE, config.vanillaPlayerHandoverReleaseDistance()));
 			}
-			entityTransfers = ownership == null || ownershipSessions == null ? null
-				: new EntityTransferCoordinator(new EntityGroupInstalls(),
+			entityInstalls = ownership == null || ownershipSessions == null ? null : new EntityGroupInstalls();
+			entityTransfers = entityInstalls == null ? null
+				: new EntityTransferCoordinator(entityInstalls,
 					new ServerEntityGroupDelivery(
 						playerId -> server.getPlayerList().getPlayer(playerId), ownershipSessions,
 						ServerPlayNetworking::send),
 					(dimension, members) -> dropSourceCopies(server, dimension, members));
+			// A group in flight holds its members out of the entity tick from this point on.
+			if (entityInstalls != null) EntityTickHold.arm(entityInstalls);
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
 				cycleRelays = new ResultBroadcaster();
@@ -406,6 +412,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			localDestination = null;
 			if (entityTransfers != null) entityTransfers.clear();
 			entityTransfers = null;
+			EntityTickHold.clear();
+			entityInstalls = null;
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
