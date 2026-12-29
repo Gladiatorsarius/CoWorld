@@ -8,6 +8,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -38,14 +39,12 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	}
 
 	@Override
-	public void install(List<Member> members) {
+	public List<CompoundTag> admit(List<Member> members) {
 		Objects.requireNonNull(members, "members");
-		var created = new ArrayList<Entity>();
-		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
 		var decoded = new ArrayList<CompoundTag>(members.size());
-		// Every member is read and checked before anything is created, because one member that must not be here has to
-		// leave the level exactly as it was: a player is never a group member (docs/entity-handover.md), and a payload
-		// that names one is refused here rather than created and then undone.
+		// Every member is read and checked before anything is created or removed, because one member that must not be
+		// here has to leave the level exactly as it was: a player is never a group member (docs/entity-handover.md), and
+		// a payload that names one is refused here rather than created and then undone.
 		for (Member member : members) {
 			var data = EntityStateBytes.decode(member.data(), limits);
 			var type = Identifier.tryParse(data.getStringOr("id", ""));
@@ -55,6 +54,15 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 			}
 			decoded.add(data);
 		}
+		return decoded;
+	}
+
+	@Override
+	public void install(List<Member> members, List<CompoundTag> decoded) {
+		Objects.requireNonNull(members, "members");
+		Objects.requireNonNull(decoded, "decoded");
+		var created = new ArrayList<Entity>();
+		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
 		try {
 			for (int index = 0; index < members.size(); index++) {
 				var member = members.get(index);
@@ -105,7 +113,19 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	public boolean holds(UUID member) {
 		Objects.requireNonNull(member, "member");
 		var entity = level.getEntity(member);
-		return entity != null && !entity.isRemoved();
+		// A player is not a member: answering true would let a repeated attempt for a group whose identity a player holds
+		// answer installed, when nothing of that group is here.
+		return entity != null && !entity.isRemoved() && !(entity instanceof Player);
+	}
+
+	@Override
+	public boolean holdsPlayer(UUID member) {
+		Objects.requireNonNull(member, "member");
+		if (level.getEntity(member) instanceof Player) return true;
+		// A player this level does not hold is still a player: one standing in another dimension is not in this level's
+		// entity map at all, and the server's own list is what knows it. A player who is offline is in neither, which is
+		// the case this cannot reach.
+		return level.getServer().getPlayerList().getPlayer(member) != null;
 	}
 
 	@Override
@@ -121,8 +141,10 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 		Objects.requireNonNull(member, "member");
 		var entity = level.getEntity(member);
 		if (entity == null) return;
+		// A player is never a group's to remove: it has its own authority path, and nothing here could restore it.
+		if (entity instanceof Player) return;
 		// The member only. A passenger it carries is not this group's to delete: a player riding it stays in the
-		// level, and a member passenger is removed by its own call. restore() attaches back what is still here.
+		// level, and a member passenger is removed by its own call. restoreAll() attaches back what is still here.
 		for (var passenger : List.copyOf(entity.getPassengers())) {
 			passenger.stopRiding();
 		}
