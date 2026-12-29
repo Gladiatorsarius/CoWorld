@@ -50,6 +50,10 @@ public final class GameTestScan {
 	public record Result(List<String> server, List<String> client, List<String> ids) {
 	}
 
+	/** A test a class declares: its name, and the line its {@code @GameTest} sits on. */
+	private record Declared(String name, int line) {
+	}
+
 	public static Result scan(Path sourceRoot, List<File> sources, String modId) {
 		List<File> ordered = new ArrayList<>(sources);
 		ordered.sort(Comparator.comparing(File::getPath));
@@ -60,10 +64,10 @@ public final class GameTestScan {
 			codes.put(className, code(read(source)));
 		}
 
-		Map<String, List<String>> declared = new LinkedHashMap<>();
+		Map<String, List<Declared>> declared = new LinkedHashMap<>();
 		Set<String> testClasses = new TreeSet<>();
 		for (Map.Entry<String, String> entry : codes.entrySet()) {
-			List<String> methods = methods(entry.getKey(), entry.getValue());
+			List<Declared> methods = methods(entry.getKey(), entry.getValue());
 			declared.put(entry.getKey(), methods);
 			if (!methods.isEmpty()) testClasses.add(simpleName(entry.getKey()));
 		}
@@ -75,25 +79,25 @@ public final class GameTestScan {
 		for (Map.Entry<String, String> entry : codes.entrySet()) {
 			String className = entry.getKey();
 			String text = entry.getValue();
-			List<String> methods = declared.get(className);
+			List<Declared> methods = declared.get(className);
 			if (ABSTRACT_CLASS.matcher(text).find()) {
 				if (!methods.isEmpty()) {
 					throw new IllegalStateException(className + " is abstract and declares a game test on line "
-						+ lineNumber(text, text.indexOf("@GameTest")) + ": the server instantiates every entrypoint class,"
+						+ methods.get(0).line() + ": the server instantiates every entrypoint class,"
 						+ " so declare the test in a concrete class");
 				}
 				continue;
 			}
 			Matcher parent = EXTENDS.matcher(text);
-			if (parent.find() && testClasses.contains(lastSegment(parent.group(1)))) {
+			if (parent.find() && testClasses.contains(simpleName(parent.group(1)))) {
 				throw new IllegalStateException(className + " extends " + parent.group(1) + ", which declares game"
 					+ " tests, on line " + lineNumber(text, parent.start()) + ": the scan does not follow inherited"
 					+ " @GameTest methods, so declare the test in the class that is registered");
 			}
 			if (!methods.isEmpty()) server.add(className);
 			if (CLIENT_TEST.matcher(text).find()) client.add(className);
-			for (String method : methods) {
-				String id = modId + ":" + camelToSnake(simpleName(className) + "_" + method);
+			for (Declared method : methods) {
+				String id = modId + ":" + camelToSnake(simpleName(className) + "_" + method.name());
 				String owner = idOwners.putIfAbsent(id, className);
 				if (owner != null) {
 					throw new IllegalStateException(className + " and " + owner + " both produce the id " + id
@@ -113,9 +117,9 @@ public final class GameTestScan {
 			.replaceAll("(?m)//.*$", "");
 	}
 
-	/** The test method names a class declares, in source order. */
-	private static List<String> methods(String className, String code) {
-		List<String> methods = new ArrayList<>();
+	/** The tests a class declares, in source order. */
+	private static List<Declared> methods(String className, String code) {
+		List<Declared> methods = new ArrayList<>();
 		Matcher annotation = ANNOTATION.matcher(code);
 		while (annotation.find()) {
 			int lineEnd = code.indexOf('\n', annotation.end());
@@ -156,7 +160,7 @@ public final class GameTestScan {
 				throw new IllegalStateException(className + ": no method signature after @GameTest on line "
 					+ lineNumber(code, annotation.start()) + "; put the signature on the annotation's line or the next one");
 			}
-			methods.add(method);
+			methods.add(new Declared(method, lineNumber(code, annotation.start())));
 		}
 		return methods;
 	}
@@ -217,10 +221,6 @@ public final class GameTestScan {
 
 	private static String simpleName(String className) {
 		return className.substring(className.lastIndexOf('.') + 1);
-	}
-
-	private static String lastSegment(String name) {
-		return name.substring(name.lastIndexOf('.') + 1);
 	}
 
 	/** The id the server derives from an entrypoint class and a method, in the mod's namespace. */
