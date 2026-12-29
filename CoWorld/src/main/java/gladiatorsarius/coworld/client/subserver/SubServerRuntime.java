@@ -30,7 +30,8 @@ import gladiatorsarius.coworld.common.sync.SyncFailure;
 /**
  * Builds the launch plan for one sub-server process from the synced execution revision
  * ({@code docs/client-server-bootstrap.md}): the running client's own {@code java.home}, the main
- * class and classpath taken from the revision's {@code versions/} and {@code libraries/} entries,
+ * class and classpath taken from the revision's {@code libraries/} entries and, when the installation had them,
+ * its {@code versions/} entries,
  * the revision's mods as {@code -Dfabric.addMods}, its config staged into the game directory, the
  * per-server/world cache directory as working directory, a heap cap, the sub-server role and a
  * per-launch link token.
@@ -185,12 +186,18 @@ public final class SubServerRuntime {
 		return revisionDirectory;
 	}
 
+	/**
+	 * The classpath the child starts with: the loader's libraries, the runtime artifact, and the launcher-side version
+	 * entries when the installation had them.
+	 *
+	 * <p>{@code versions} belongs to the vanilla launcher layout, so a dedicated server has none and a revision synced
+	 * from one carries no such entries; refusing that would refuse every dedicated server at launch. {@code libraries}
+	 * is what a launch cannot do without, so an empty set still refuses here rather than starting a child that cannot
+	 * load the game.
+	 */
 	private static List<String> classpath(Path revisionDirectory, SyncManifest manifest) throws SyncFailure {
 		List<String> versions = entryPaths(revisionDirectory, manifest, ExecutionRoot.VERSIONS);
 		List<String> libraries = entryPaths(revisionDirectory, manifest, ExecutionRoot.LIBRARIES);
-		if (versions.isEmpty()) {
-			throw SyncFailure.unsupported("execution revision has no versions entries");
-		}
 		if (libraries.isEmpty()) {
 			throw SyncFailure.unsupported("execution revision has no libraries entries");
 		}
