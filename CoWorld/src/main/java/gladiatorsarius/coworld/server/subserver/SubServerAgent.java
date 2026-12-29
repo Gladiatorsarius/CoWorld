@@ -96,14 +96,21 @@ public final class SubServerAgent {
 	});
 	private final Map<String, OwnedChunkTickets> owned = new ConcurrentHashMap<>();
 	/** Outside inputs for the chunks this child owns: a delivery frame in, the applied watermark back. */
-	private final SubServerInputChannel inputs = new SubServerInputChannel(
-		new OwnedChunkLanes(ownership, new LevelBlockEdit(this::levelFor)));
+	private final SubServerInputLane.WorldEdit worldEdit = new LevelBlockEdit(this::levelFor);
+	/** The child's own ownership, asked for a lane: the channel asks it before a delivery and a restore asks it too. */
+	private final OwnedChunkLanes lanes = new OwnedChunkLanes(ownership, worldEdit);
+	private final SubServerInputChannel inputs = new SubServerInputChannel(lanes);
 	/** The offers this child is preparing a unit under, which authorize an install before the commit. */
 	private final SubServerOffers offers = new SubServerOffers();
 	/** The boundary every chunk this child installed continues from. */
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	/** The stops waiting for the tail that reports them: captured at one tail, answered at the next. */
 	private final SubServerStops stops = new SubServerStops();
+	/**
+	 * Units whose lanes a stop froze that stay this child's after all - an aborted attempt, or a reply this child could
+	 * not send - waiting for the tail that puts them back, because a lane is built on the server thread.
+	 */
+	private final java.util.Queue<SubServerStops.Pending> restoring = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
 	/** The random partitions those baselines carry, one per installed chunk. */
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
@@ -378,7 +385,11 @@ public final class SubServerAgent {
 				offers.retire(abort.attemptId());
 				// An aborted attempt has no reply to give: its lanes went with the capture, and a marker after the
 				// abort would report a handover the source already took back.
-				stops.abort(abort.attemptId());
+				var dropped = stops.abort(abort.attemptId());
+				if (dropped != null) {
+					// The unit is still this child's, so its lanes go back at the next tail rather than staying gone.
+					restoring.add(dropped);
+				}
 				CoWorldLog.debug("[subserver] abort attempt={}", abort.attemptId());
 			}
 			default -> CoWorldLog.debug("[subserver] handover step ignored kind={}", payload.type().id());
@@ -623,6 +634,26 @@ public final class SubServerAgent {
 		while ((next = stops.nextToReport(tick)) != null) {
 			reportStop(next.getKey(), next.getValue());
 		}
+		SubServerStops.Pending back;
+		while ((back = restoring.poll()) != null) {
+			restoreFrozen(back);
+		}
+	}
+
+	/** Puts a frozen unit's lanes back: the unit stayed this child's, so it goes on applying its outside inputs. */
+	private void restoreFrozen(SubServerStops.Pending pending) {
+		int restored = 0;
+		for (var entry : pending.frozen().entrySet()) {
+			var frozen = entry.getValue();
+			var key = new ChunkHashComparer.ChunkKey(pending.unit().dimension(), entry.getKey());
+			// The ownership check comes first: a commit that moved the unit away in the meantime means this child must
+			// not resume applying its inputs.
+			if (lanes.laneFor(key, frozen.ownerSession(), frozen.generation()).isEmpty()) continue;
+			var lane = SubServerInputLane.restore(key, frozen.ownerSession(), frozen.generation(), worldEdit,
+				frozen.window());
+			if (inputs.restore(key, lane)) restored++;
+		}
+		CoWorldLog.info("[subserver] stop lanes restored unit={} members={}", pending.unit(), restored);
 	}
 
 	/** Builds and sends the reply for one frozen unit, or says loudly why this child cannot. */
@@ -630,6 +661,8 @@ public final class SubServerAgent {
 		if (pending.refusal() != null) {
 			CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId,
 				pending.unit(), pending.refusal());
+			// Nothing was handed over, so the unit is still this child's and its lanes go back.
+			restoring.add(pending);
 			return;
 		}
 		var frontier = new HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
@@ -654,13 +687,16 @@ public final class SubServerAgent {
 					send(HandoverRelay.frame(new HandoverPackets.FinalMarker(attemptId, sent.state())));
 					CoWorldLog.debug("[subserver] stop reported attempt={} unit={}", attemptId, pending.unit());
 				}
-				case SubServerStopReply.Reply.Refused refused -> CoWorldLog.warn(
-					"[subserver] stop reply refused attempt={} unit={} reason={}", attemptId, pending.unit(),
-					refused.reason());
+				case SubServerStopReply.Reply.Refused refused -> {
+					CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId,
+						pending.unit(), refused.reason());
+					restoring.add(pending);
+				}
 			}
 		} catch (RuntimeException refused) {
 			// A reply that cannot be built or framed is a refusal, never a reason to stop reading the link.
 			CoWorldLog.warn("[subserver] stop reply refused attempt={} reason={}", attemptId, refused.getMessage());
+			restoring.add(pending);
 		}
 	}
 

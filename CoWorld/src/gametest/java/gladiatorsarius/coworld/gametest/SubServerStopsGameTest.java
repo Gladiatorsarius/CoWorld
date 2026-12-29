@@ -64,8 +64,13 @@ public final class SubServerStopsGameTest {
 		helper.assertTrue(channel.snapshot(key).isEmpty(), "and the lane is gone, so nothing applies behind the reply");
 
 		helper.assertTrue(stops.stop(8L, unit), "a second attempt stops on its own");
-		helper.assertTrue(stops.abort(8L), "and an abort drops it");
-		helper.assertTrue(stops.isEmpty(), "so no reply is built for an attempt the source took back");
+		var dropped = stops.abort(8L);
+		helper.assertTrue(dropped != null, "and an abort drops it");
+		helper.assertTrue(stops.nextToReport(42L) == null,
+			"so no reply is built for an attempt the source took back");
+		helper.assertTrue(dropped.frozen().containsKey(chunk),
+			"and the lane it froze comes back with it, because the unit is still this child's");
+		helper.assertTrue(stops.abort(7L) != null, "an answered attempt leaves the book on abort too");
 
 		helper.succeed();
 	}

@@ -29,12 +29,20 @@ import java.util.concurrent.ConcurrentHashMap;
  * entry is only ever touched by the tick thread after it was put.
  */
 public final class SubServerStops {
+	/** One member's frozen lane: the scope it was at and the window it held. */
+	public record Frozen(java.util.UUID ownerSession, long generation,
+			gladiatorsarius.coworld.common.inputsync.InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey,
+				gladiatorsarius.coworld.common.protocol.InputPackets.BlockUpdate> window) {
+	}
+
 	/** One stop in flight: the unit, the boundary each member had, and the bookkeeping its lane held. */
 	public static final class Pending {
 		private final TransferUnit unit;
 		private final Map<ChunkPos, Long> stoppedAt = new HashMap<>();
 		private final Map<ChunkPos, SubServerChunkVersions.Boundary> frontier = new HashMap<>();
 		private final Map<ChunkPos, byte[]> windows = new HashMap<>();
+		/** What each member's lane held at the freeze, kept so an abort or a refused reply can put the lane back. */
+		private final Map<ChunkPos, Frozen> frozen = new HashMap<>();
 		private final List<ChunkPos> unbound = new ArrayList<>();
 		private String refusal;
 		private long capturedTick = Long.MIN_VALUE;
@@ -48,7 +56,10 @@ public final class SubServerStops {
 		public TransferUnit unit() { return unit; }
 		public Map<ChunkPos, Long> stoppedAt() { return stoppedAt; }
 		public Map<ChunkPos, SubServerChunkVersions.Boundary> frontier() { return frontier; }
-		public Map<ChunkPos, byte[]> windows() { return windows; }
+		public Map<ChunkPos, byte[]> windows() { return Map.copyOf(windows); }
+
+		/** The lane each member held when the unit was frozen, which is what an abort puts back. */
+		public Map<ChunkPos, Frozen> frozen() { return Map.copyOf(frozen); }
 		public String refusal() { return refusal; }
 
 		/** Whether this attempt has been frozen, which is what {@link #capturedTick()} dates. */
@@ -68,9 +79,15 @@ public final class SubServerStops {
 		return stops.putIfAbsent(attemptId, new Pending(unit)) == null;
 	}
 
-	/** @return true when an attempt was waiting, false when there was nothing to drop */
-	public boolean abort(long attemptId) {
-		return stops.remove(attemptId) != null;
+	/**
+	 * Drops an aborted attempt and hands back what it froze, so the caller can put the unit's lanes back: an aborted
+	 * hand-back leaves the unit this child's, and a lane that was never restored would stop applying outside inputs for
+	 * good.
+	 *
+	 * @return the frozen attempt, or null when there was nothing to drop
+	 */
+	public Pending abort(long attemptId) {
+		return stops.remove(attemptId);
 	}
 
 	public boolean isEmpty() {
@@ -109,6 +126,9 @@ public final class SubServerStops {
 				} catch (java.io.IOException | RuntimeException notEncodable) {
 					pending.refusal = "bookkeeping for " + chunk + " does not encode: " + notEncodable.getMessage();
 				}
+				var lane = inputs.lane(key);
+				lane.ifPresent(held -> pending.frozen.put(chunk,
+					new Frozen(held.ownerSession(), held.generation(), window.get())));
 			}
 			inputs.forget(key);
 		}

@@ -140,6 +140,25 @@ public final class SubServerInputChannel {
 		return lane == null ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(lane.appliedSequence());
 	}
 
+	/**
+	 * Put back a lane a stop froze, so a unit that stays this child's - an aborted attempt, or a reply this child could
+	 * not send - goes on applying its outside inputs from where it was rather than starting again at zero. The caller
+	 * builds the lane, because only it has the child's own world edit; this only refuses to hide one already held.
+	 *
+	 * @return whether the lane was restored
+	 */
+	public synchronized boolean restore(ChunkHashComparer.ChunkKey chunk, SubServerInputLane lane) {
+		Objects.requireNonNull(chunk, "chunk");
+		Objects.requireNonNull(lane, "lane");
+		if (!chunk.equals(lane.chunk())) throw new IllegalArgumentException("a lane for another chunk");
+		return open.putIfAbsent(chunk, lane) == null;
+	}
+
+	/** The lane this channel holds for one chunk, or empty when it holds none. */
+	public synchronized Optional<SubServerInputLane> lane(ChunkHashComparer.ChunkKey chunk) {
+		return Optional.ofNullable(open.get(Objects.requireNonNull(chunk, "chunk")));
+	}
+
 	/** Stop keeping this chunk's lane; the caller has already decided it no longer owns the chunk. */
 	public synchronized void forget(ChunkHashComparer.ChunkKey chunk) {
 		var lane = open.remove(Objects.requireNonNull(chunk, "chunk"));
