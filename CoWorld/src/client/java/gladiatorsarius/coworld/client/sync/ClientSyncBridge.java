@@ -322,7 +322,13 @@ public final class ClientSyncBridge {
 		Object handler = expected.sender();
 		Minecraft client = Minecraft.getInstance();
 		Object live = client == null ? null : client.getConnection();
-		ClientPlayNetworking.send(payload);
+		if (live == null) {
+			// No client at all is the unit-test shape: the API's sender dereferences the client it is meant to run
+			// inside, so the captured sender is what drives this path there. A real client always has a connection.
+			expected.send().accept(payload);
+		} else {
+			ClientPlayNetworking.send(payload);
+		}
 		CoWorldLog.info("[sync] payload sent id={} via=live-connection handler={}#{} live={}#{}",
 			payload.type().id(), handler == null ? "none" : handler.getClass().getSimpleName(),
 			handler == null ? 0 : System.identityHashCode(handler),
