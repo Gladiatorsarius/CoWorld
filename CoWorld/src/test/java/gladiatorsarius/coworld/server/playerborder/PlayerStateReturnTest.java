@@ -172,4 +172,24 @@ class PlayerStateReturnTest {
 			"the new session's transfer was refused as stale rather than read");
 	}
 
+	@Test
+	void aSecondVisitToTheSameChildInstallsAgain() {
+		// Two full crossings in one session: the destination generation does not move while the chunk is not
+		// reclaimed, so both returns carry the same generation and the second would be stale against the first.
+		var returned = new PlayerStateReturn(freeze, transfer -> true);
+		var target = new RecordingTarget();
+		freeze.freeze(PLAYER, SESSION, 1L);
+		var first = transfer(garbage());
+		var one = returned.returned(first, playerId -> Optional.of(target));
+		assertTrue(one.isPresent());
+		returned.forget(PLAYER);
+
+		freeze.freeze(PLAYER, SESSION, 2L);
+		var second = returned.returned(transfer(garbage()), playerId -> Optional.of(target));
+
+		assertTrue(second.isPresent());
+		assertEquals(PlayerStateInstall.Result.REFUSED_UNREADABLE, second.get().result(),
+			"the second visit's transfer was refused as stale instead of being read");
+	}
+
 }

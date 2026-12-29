@@ -53,6 +53,18 @@ public final class PlayerStateReturn {
 	}
 
 	/**
+	 * Forget what was applied for this player, because the freeze it belonged to has ended.
+	 *
+	 * <p>Staleness is about one freeze, not about a player for ever: a player who crosses into the same child twice
+	 * gets the same destination generation both times - it does not move while the chunk is not reclaimed - so the
+	 * second return would be refused as stale against the first one's record. Clearing it when the freeze ends makes
+	 * each freeze its own chain.
+	 */
+	public void forget(UUID playerId) {
+		install.clear(Objects.requireNonNull(playerId, "playerId"));
+	}
+
+	/**
 	 * Apply one arrived transfer and, when it landed, lift the freeze it belonged to.
 	 *
 	 * @return what happened; empty when the transfer names a player this server does not have

@@ -533,6 +533,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 							// session's return would be checked against a chain nobody is on.
 							var transfers = playerStateTransfers;
 							if (transfers != null) transfers.forget(transfer.playerId());
+							// The install record belongs to the freeze that just ended, for the same reason: a player
+							// who crosses into the same child again is stamped with the same destination generation,
+							// so a record kept from this freeze would refuse the next one's return as stale.
+							var stateReturns = playerStateReturns;
+							if (stateReturns != null) stateReturns.forget(transfer.playerId());
 						}
 					});
 				});
