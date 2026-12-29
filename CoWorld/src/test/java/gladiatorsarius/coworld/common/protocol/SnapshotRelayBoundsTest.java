@@ -53,6 +53,26 @@ class SnapshotRelayBoundsTest {
 		}
 	}
 
+	/**
+	 * The header is not a constant: the ids, the tick and the version are varints, so a part whose values are large
+	 * carries a longer header than a probe built from zeros measures. The probe used to size parts from zeros, and a
+	 * real snapshot with a large id then produced a part frame one byte over the link bound - the send failed every
+	 * two seconds for six minutes with "snapshot part does not fit a link frame".
+	 */
+	@Test
+	void aPartFitsTheLinkWhenItsHeaderIsAsLargeAsItsValuesAllow() {
+		var snapshot = new Snapshot(SESSION, WORLD, Integer.MIN_VALUE, Integer.MAX_VALUE, Long.MAX_VALUE - 1,
+			Integer.MAX_VALUE, Long.MAX_VALUE - 2, new byte[contentFor(3 * SubServerLink.MAX_FRAME_BYTES)]);
+
+		var frames = SnapshotRelay.frames(snapshot, Long.MAX_VALUE);
+
+		assertTrue(frames.size() > 1, "a body of three frames is split");
+		for (byte[] frame : frames) {
+			assertTrue(frame.length <= SubServerLink.MAX_FRAME_BYTES,
+				"a part whose header carries large values still fits the link bound");
+		}
+	}
+
 	// ---- the part count ----
 
 	@Test

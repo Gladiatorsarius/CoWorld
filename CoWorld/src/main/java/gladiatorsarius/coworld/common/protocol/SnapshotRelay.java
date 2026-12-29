@@ -61,7 +61,7 @@ public final class SnapshotRelay {
 			return List.of(tagged(SNAPSHOT, body));
 		}
 		byte[] canonical = snapshot.canonical();
-		int partBytes = maxPartBytes(snapshot);
+		int partBytes = maxPartBytes(snapshot, snapshotId);
 		int total = (canonical.length + partBytes - 1) / partBytes;
 		// No separate count check: the snapshot bound and the frame bound keep a legal snapshot at 17 parts at most,
 		// and the part itself refuses a total above MAX_PARTS.
@@ -339,13 +339,19 @@ public final class SnapshotRelay {
 	 * The most bytes one part may carry for this snapshot. The header is measured by encoding a part with a one-byte
 	 * payload, so a long dimension identifier costs its own room instead of a guessed margin.
 	 */
-	private static int maxPartBytes(Snapshot snapshot) {
-		int probe = partFrame(new Part(snapshot.sessionId(), 0L, 0, 1, snapshot.dimension(), snapshot.x(),
-			snapshot.z(), snapshot.completedTick(), snapshot.version(), snapshot.generation(), new byte[]{0})).length;
+	private static int maxPartBytes(Snapshot snapshot, long snapshotId) {
+		// The probe carries this part's real header, down to the id and the values that are varints: their width grows
+		// with the value, so a probe built from zeros measured a header several bytes shorter than the part it was
+		// sizing, and a real part then overflowed the frame it was supposed to fit. The index and the total are probed
+		// at their largest legal values for the same reason.
+		int probe = partFrame(new Part(snapshot.sessionId(), snapshotId, MAX_PARTS, MAX_PARTS, snapshot.dimension(),
+			snapshot.x(), snapshot.z(), snapshot.completedTick(), snapshot.version(), snapshot.generation(),
+			new byte[]{0})).length;
 		// The probe is the tag, the header, a one-byte length prefix and one payload byte. A full part replaces that
-		// one-byte prefix with at most a three-byte one for the sizes this bound allows, which the margin covers. A
-		// header that ate the whole frame would leave one byte per part, which the part count then refuses.
-		return Math.max(1, SubServerLink.MAX_FRAME_BYTES - probe - 1);
+		// one-byte prefix with up to a three-byte one for the sizes this bound allows, so two bytes are reserved for
+		// that growth on top of the probe. A header that ate the whole frame would leave one byte per part, which the
+		// part count then refuses.
+		return Math.max(1, SubServerLink.MAX_FRAME_BYTES - probe - 2);
 	}
 
 	private static void encodePart(FriendlyByteBuf buf, Part part) {

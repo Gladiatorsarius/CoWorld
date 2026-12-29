@@ -23,7 +23,8 @@ public final class ClaimHandoverClientGameTest implements FabricClientGameTest {
 		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
 			ClientChain.joinAndSync(context, capture);
 			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
-				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
+				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED,
+					ClientChain.SNAPSHOT_RELAY_FAILED), ClientChain.CHILD_TIMEOUT_TICKS,
 				"claim: the client never brought a child up, so there is nothing that could be given a chunk");
 			ClientChain.awaitChildLine(context, capture,
 				List.of(ClientChain.CHILD_SNAPSHOT_INSTALLED, ClientChain.CHILD_COMMIT), ClientChain.CLAIM_TIMEOUT_TICKS,

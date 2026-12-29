@@ -33,7 +33,8 @@ public final class ChildBootClientGameTest implements FabricClientGameTest {
 				"child boot: the client never decided what world its child runs, so the launch stopped before the"
 					+ " process started");
 			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
-				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
+				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED,
+					ClientChain.SNAPSHOT_RELAY_FAILED), ClientChain.CHILD_TIMEOUT_TICKS,
 				"child boot: the child's world was decided but its loopback link never came up, so this client has no"
 					+ " child to relay a handover to");
 			String properties = ClientChain.stagedServerProperties();

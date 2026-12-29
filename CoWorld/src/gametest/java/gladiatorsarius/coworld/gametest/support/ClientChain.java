@@ -79,6 +79,12 @@ public final class ClientChain {
 	 * it may ever be declared as synced data. This is the decision, not a failure.
 	 */
 	public static final String CHILD_GENERATES_ITS_WORLD = "[subserver] no integrated save to stage";
+	/**
+	 * The client could not frame a snapshot for its child's link. The relay retries, so this is a line that repeats
+	 * every couple of seconds rather than a single failure - and a test that only waits for its own link line reports
+	 * the wait expiring instead of this, which is the actual reason nothing arrived.
+	 */
+	public static final String SNAPSHOT_RELAY_FAILED = "[subserver] snapshot to the child failed reason=";
 	/** The child's loopback link is up, so this client has a child it can relay to. */
 	public static final String LINK_ESTABLISHED = "[subserver] link established port=";
 	public static final String CHILD_EXITED = "[subserver] child exited";
