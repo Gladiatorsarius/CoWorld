@@ -160,6 +160,17 @@ def breaking_trailer(body):
     return False
 
 
+def commit_summary(subject, body):
+    """The one line a commit stands for when it carries no version description.
+
+    GitHub's default merge message keeps only the pull request title and records it on the first body
+    line, so a merge commit stands for that title rather than for the message's first line.
+    """
+    if subject.startswith('Merge pull request #'):
+        return next((line for line in body.splitlines() if line.strip()), subject)
+    return subject
+
+
 def next_version(repository, anchor, base):
     version = version_at(repository, base)
     major, minor, patch = map(int, version.removesuffix('-alpha').split('.'))
@@ -170,9 +181,7 @@ def next_version(repository, anchor, base):
         # description carries its trailers too; GitHub's default message carries only the title.
         if breaking_trailer(body):
             bump = 3
-        if subject.startswith('Merge pull request #'):
-            # GitHub's default merge message records the PR title on its first body line.
-            subject = next((line for line in body.splitlines() if line.strip()), '')
+        subject = commit_summary(subject, body)
         header, sep, _ = subject.partition(':')
         if sep:
             kind = header.split('(', 1)[0].lower()
@@ -517,15 +526,23 @@ def version_description(message):
 
 
 def release_notes(repository, previous, base):
-    """The release body: the "Version description" section of every commit main received for this version."""
+    """The release body: the "Version description" section of every commit main received for this version.
+
+    A commit that carries no section contributes its own summary line instead. Publishing must not depend
+    on every pull request having filled that section in: GitHub's default merge message keeps only the
+    title, and its default squash message lists the branch's commits instead of the pull request body, so
+    the section is often absent from main even when the pull request carried it. The version has already
+    landed by the time these notes are built, and a missing section would strand it as an unpublished
+    draft. Every commit that falls back is named in the job log.
+    """
     blocks = []
     for commit in git(repository, 'rev-list', '--first-parent', '--reverse', f'{previous}..{base}').splitlines():
         message = git(repository, 'show', '-s', '--format=%B', commit)
         description = version_description(message)
         if not description:
-            subject = git(repository, 'show', '-s', '--format=%s', commit)
-            raise ReleaseError(f'{commit[:8]} "{subject}" carries no "Version description" section; '
-                               'the release body is only that section and is never filled in from the rest')
+            subject, _, body = message.partition('\n')
+            description = commit_summary(subject, body)
+            print(f'{commit[:8]} carries no "Version description" section; the release body uses "{description}"')
         blocks.append(description)
     notes = '\n\n'.join(blocks)
     if len(notes) > NOTES_LIMIT:
