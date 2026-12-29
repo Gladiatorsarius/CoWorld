@@ -61,9 +61,10 @@ public final class PlayerFreezeRespawnGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aPlayerReturningThroughTheEndStaysFrozen(GameTestHelper helper) {
-		// The same command comes back from the end portal with the player alive and wonGame set. That player is not
-		// dead, so their freeze stands: ending it here would hand a live player back to this server while the child
-		// still owns the chunk they stand in.
+		// The same command comes back from the end portal with the player alive. That player is not dead, so their
+		// freeze stands: ending it here would hand a live player back to this server while the child still owns the
+		// chunk they stand in. wonGame is set to show it is not what the lift looks at - a dead player who has won is
+		// still dead, and freezing them for ever would be the bug.
 		ServerPlayer player = GametestPlayers.unregistered(helper);
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
