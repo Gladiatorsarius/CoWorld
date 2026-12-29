@@ -75,6 +75,13 @@ public final class EntityTransferCoordinator {
 	 * not freeze its members forever, so the hold ends and the group is planned again after a short backoff.
 	 */
 	static final long TRANSFER_TIMEOUT_TICKS = 200;
+	/**
+	 * How long a member's settled owner is kept after the level stopped showing that member. A group can be missing
+	 * from one boundary's roster without having left the level - a chunk that was unloaded, a read that came back
+	 * short - and the owner it was last settled with is what makes its return a crossing instead of an adoption.
+	 * A member absent for longer than this has left, and its old owner says nothing about where it is now.
+	 */
+	static final long AUTHORITY_WINDOW_TICKS = 2 * TRANSFER_TIMEOUT_TICKS;
 	/** How long a group waits after a refused or incomplete send, so one boundary cannot retry it every tick. */
 	static final long RETRY_TICKS = 20;
 	/**
@@ -133,6 +140,8 @@ public final class EntityTransferCoordinator {
 	 * joins another group keeps its own owner, which is what makes that member's crossing visible.
 	 */
 	private final Map<Identifier, Map<UUID, Owner>> authority = new HashMap<>();
+	/** When each member was last in its level's roster, per dimension, so a member that left is forgotten. */
+	private final Map<Identifier, Map<UUID, Long>> lastSeen = new HashMap<>();
 	/** How many times a group has been refused, and when it may try again, per dimension and lead. */
 	private final Map<Identifier, Map<UUID, Refused>> refused = new HashMap<>();
 	/** The attempt id of the payloads this server has sent, which the destination echoes back. */
@@ -158,6 +167,7 @@ public final class EntityTransferCoordinator {
 		Topology topology = EntityGroupMath.resolve(roster.nonPlayers(), roster.players(), roster.riding(),
 			roster.leashes());
 		var owners = authority.computeIfAbsent(dimension, unused -> new HashMap<>());
+		var seen = lastSeen.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var refusals = refused.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var byChunk = new HashMap<ChunkPos, Ownership>();
 		var destinations = new HashMap<UUID, Ownership>();
@@ -166,7 +176,10 @@ public final class EntityTransferCoordinator {
 			byChunk.put(group.chunk(), destination);
 			destinations.put(group.lead(), destination);
 			// A member nobody has seen yet is where its group is: spawning or joining is not a crossing.
-			for (UUID member : group.members()) owners.putIfAbsent(member, destination.owner());
+			for (UUID member : group.members()) {
+				owners.putIfAbsent(member, destination.owner());
+				seen.put(member, completedTick);
+			}
 		}
 		// A hold ends when the group it carries is no longer the group the level has, or when the destination never
 		// answered it. One walk over the holds decides both: a group whose entities are gone is not waiting for an
@@ -275,14 +288,21 @@ public final class EntityTransferCoordinator {
 		}
 		// Everything that is not on its way belongs to the owner of its lead chunk; a group on its way keeps the
 		// authority it is leaving until the destination reports the install.
-		var live = new HashSet<UUID>();
 		for (Group group : topology.groups().values()) {
-			live.addAll(group.members());
 			if (plan.transfers().containsKey(group.lead())) continue;
 			Owner destination = destinations.get(group.lead()).owner();
 			for (UUID member : group.members()) owners.put(member, destination);
 		}
-		owners.keySet().retainAll(live);
+		// A member is forgotten by the window, not by presence: a group that misses one boundary's roster keeps the
+		// authority its return is judged against, and a member gone for longer than the window stops being kept.
+		for (var member = owners.keySet().iterator(); member.hasNext();) {
+			UUID id = member.next();
+			long seenAt = seen.getOrDefault(id, completedTick);
+			if (completedTick - seenAt <= AUTHORITY_WINDOW_TICKS) continue;
+			member.remove();
+			seen.remove(id);
+		}
+		seen.keySet().retainAll(owners.keySet());
 		refusals.keySet().retainAll(topology.groups().keySet());
 		return begun;
 	}
@@ -337,7 +357,11 @@ public final class EntityTransferCoordinator {
 		if (held == null || !held.answers(attemptId, generation, tick, destination)) return false;
 		transfers.release(key, generation, tick);
 		var owners = authority.computeIfAbsent(dimension, unused -> new HashMap<>());
-		for (UUID member : held.members()) owners.put(member, destination);
+		var seen = lastSeen.computeIfAbsent(dimension, unused -> new HashMap<>());
+		for (UUID member : held.members()) {
+			owners.put(member, destination);
+			seen.put(member, tick);
+		}
 		var failures = refused.get(dimension);
 		if (failures != null) failures.remove(lead);
 		return true;
@@ -397,6 +421,7 @@ public final class EntityTransferCoordinator {
 	/** Forget everything, for a shutdown that ends the server rather than a transfer that ended. */
 	public void clear() {
 		authority.clear();
+		lastSeen.clear();
 		refused.clear();
 		transfers.clear();
 		installs.clear();

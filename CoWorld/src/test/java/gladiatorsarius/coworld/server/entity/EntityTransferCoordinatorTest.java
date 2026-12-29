@@ -130,6 +130,40 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
+	void aGroupMissingFromOneBoundaryKeepsItsAuthoritySoItsReturnCrossesAgain() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+
+		// The level does not show the group at this boundary: a chunk that was unloaded, a read that came back short.
+		assertEquals(0, coordinator.tick(OVERWORLD, 42, new Roster(), committed, states(true)));
+
+		// It is back, in the chunk the sub-server owns, and the owner it was last settled with is remembered.
+		assertEquals(1, coordinator.tick(OVERWORLD, 43, horseAndRider(), committed, states(true)));
+		assertEquals(2, delivery.sent.size());
+	}
+
+	@Test
+	void aGroupGoneLongerThanTheAuthorityWindowIsAdoptedWhereItIsOnItsReturn() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+
+		long past = 41 + EntityTransferCoordinator.AUTHORITY_WINDOW_TICKS + 1;
+		assertEquals(0, coordinator.tick(OVERWORLD, past, new Roster(), committed, states(true)));
+
+		assertEquals(0, coordinator.tick(OVERWORLD, past + 1, horseAndRider(), committed, states(true)));
+		assertEquals(1, delivery.sent.size(),
+			"a member gone past the window is not remembered, so its return is an adoption and not a crossing");
+	}
+
+	@Test
 	void aLeadCrossingSendsTheWholeGroupOnceAndHoldsEveryMember() {
 		var delivery = new Delivery();
 		var committed = new Committed();
