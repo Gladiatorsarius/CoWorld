@@ -12,7 +12,6 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.playerborder.PlayerAuthorityTracker.Transfer;
 import gladiatorsarius.coworld.server.playerborder.PlayerBorderCoordinator;
 import gladiatorsarius.coworld.server.playerborder.PlayerBorderCoordinator.Standing;
-import gladiatorsarius.coworld.server.playerborder.PlayerBorderCoordinator.View;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -172,8 +171,10 @@ public final class PlayerBorderHandoverGameTest {
 		helper.assertTrue(ticket.completedTick() == 21,
 			"the ticket names the tick the source finished, including the movement that crossed, got " + ticket);
 		helper.assertFalse(ticket.teleport(), "a walk across a border is not a teleport, got " + ticket);
-		helper.assertTrue(again.completedTick() == 21,
+		helper.assertTrue(again == ticket,
 			"the destination starting on tick 22 must not produce a second ticket, got " + again);
+		helper.assertTrue(again.completedTick() == 21,
+			"the second answer is the same ticket at the same tick, got " + again);
 		helper.succeed();
 	}
 
@@ -187,19 +188,25 @@ public final class PlayerBorderHandoverGameTest {
 		var ledger = new OwnershipLedger(TIMEOUT_TICKS);
 		commit(ledger, dimension, chunk, session, 10);
 		var coordinator = coordinator(ledger, level.getServer());
-		var player = standing(dimension, chunk.x() * 16 - 40.0, chunk.z() * 16 + 8.0);
+		var player = standing(dimension, chunk.x() * 16 - 8.0, chunk.z() * 16 + 8.0);
+		// The approach: walking toward the border warms the destination's standby, which the jump then cancels.
+		var approaching = step(player, 0.25);
 		// The same player, landed inside the chunk: a teleport is one player jumping, not two players standing.
 		var landed = new Standing(player.playerId(), dimension, chunk.x() * 16 + 2.0, chunk.z() * 16 + 8.0);
 
 		coordinator.tick(30, List.of(player));
-		coordinator.tick(31, List.of(landed));
+		coordinator.tick(31, List.of(approaching));
+		helper.assertTrue(session.equals(coordinator.view(player.playerId()).standby()),
+			"the approach must warm the destination owner before the jump, got "
+				+ coordinator.view(player.playerId()));
+		coordinator.tick(32, List.of(landed));
 
 		Transfer<Owner> ticket = coordinator.owedTransfer(player.playerId());
 		helper.assertTrue(ticket != null, "a teleport into another owner's chunk must ticket that owner");
 		helper.assertTrue(ticket.teleport(), "a step no player could walk completes as a teleport, got " + ticket);
 		helper.assertTrue(session.equals(ticket.destination()),
 			"a teleport needs no warmup distance, only the destination's ownership, got " + ticket);
-		helper.assertTrue(ticket.completedTick() == 31,
+		helper.assertTrue(ticket.completedTick() == 32,
 			"the teleport's authority changes at the boundary it completed on, got " + ticket);
 		helper.assertTrue(coordinator.view(player.playerId()).standby() == null,
 			"a teleport is not a direction to predict along, got " + coordinator.view(player.playerId()));
