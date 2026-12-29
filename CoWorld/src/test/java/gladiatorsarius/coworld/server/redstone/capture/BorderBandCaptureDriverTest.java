@@ -101,7 +101,7 @@ class BorderBandCaptureDriverTest {
     }
 
     @Test
-    void clearingOneSidesRecordLetsItsNextThrowReportAgain() {
+    void clearingABoundarysRecordsLetsItsNextThrowReportAgain() {
         var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
         assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
         assertFalse(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
@@ -109,7 +109,7 @@ class BorderBandCaptureDriverTest {
         driver.forgetBoundaryThrows(tracked);
 
         assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)),
-            "a boundary that recovered reports the same failure again");
+            "a cleared boundary reports the same failure again");
     }
 
     /** A throw whose stack starts inside this mod, so the frame and line in the key are the test's own. */
