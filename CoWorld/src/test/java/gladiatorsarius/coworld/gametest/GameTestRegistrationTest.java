@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -92,7 +93,7 @@ class GameTestRegistrationTest {
 	}
 
 	/** What one list has that the other does not, so a failure names the class and not only the two sets. */
-	private static Set<String> difference(List<String> left, List<String> right) {
+	private static Set<String> difference(Collection<String> left, Collection<String> right) {
 		Set<String> only = new TreeSet<>(left);
 		only.removeAll(right);
 		return only;
