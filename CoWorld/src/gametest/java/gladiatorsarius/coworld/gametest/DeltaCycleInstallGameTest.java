@@ -467,14 +467,19 @@ public final class DeltaCycleInstallGameTest {
 			var offer = ledger.offer(unit, OwnershipLedger.RealServer.INSTANCE, session, 0)
 				.orElseThrow(() -> new IllegalStateException("the ledger reserved no offer"));
 			var boundaries = new HashMap<ChunkPos, OwnershipLedger.Frontier>();
+			var readyBoundaries = new HashMap<ChunkPos, OwnershipLedger.Frontier>();
 			var stoppedTicks = new HashMap<ChunkPos, Long>();
 			for (var member : chunks) {
+				// The commit hands the destination the frontier one tick past the tick the source last completed, and
+				// the readiness the source advertised before the stop sits at or behind that completed tick.
+				readyBoundaries.put(member, new OwnershipLedger.Frontier(baseTick - 1, baseVersion));
 				boundaries.put(member, new OwnershipLedger.Frontier(baseTick, baseVersion));
-				stoppedTicks.put(member, baseTick);
+				stoppedTicks.put(member, baseTick - 1);
 			}
 			var boundary = new OwnershipLedger.Boundary(boundaries);
+			var ready = new OwnershipLedger.Boundary(readyBoundaries);
 			var stopped = new OwnershipLedger.FinalState(stoppedTicks, boundary, new UUID(0L, 0x77));
-			if (!ledger.ready(offer, session, boundary, 0)) throw new IllegalStateException("not ready");
+			if (!ledger.ready(offer, session, ready, 0)) throw new IllegalStateException("not ready");
 			if (!ledger.requestStop(offer, true, 0)) throw new IllegalStateException("no stop");
 			if (!ledger.sourceStopped(offer, OwnershipLedger.RealServer.INSTANCE, stopped, 1)) {
 				throw new IllegalStateException("the source did not stop");

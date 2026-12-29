@@ -34,7 +34,7 @@ import java.util.UUID;
 public final class DeltaLinkFrameGameTest {
 	private static final String DIMENSION = "minecraft:overworld";
 	private static final Chunk CHUNK = new Chunk(DIMENSION, 3, 4);
-	private static final String DIGEST = "3f786850e387550fdab836ed7e6dc881de23001b";
+	private static final String DIGEST = "3f786850e387550fdab836ed7e6dc881de23001b4a1e2c9d7f6b8a0c5d3e1f2b";
 
 	@GameTest
 	public void aCycleCrossesTheLinkAsItsOwnFrameKind(GameTestHelper helper) {
