@@ -15,6 +15,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SubServerLinkTest {
+	@Test
+	void linkVersionIsIndependentOfThePlayWire() {
+		// A child launches from the synced revision's build, so the link version is its own format guard. Bumping the
+		// play wire must never move it silently.
+		assertEquals(2, SubServerLink.VERSION,
+			"the loopback link version is its own contract, not ProtocolVersion.CURRENT");
+	}
+
 	private static byte[] token() {
 		byte[] token = new byte[SubServerLink.TOKEN_BYTES];
 		for (int index = 0; index < token.length; index++) {
