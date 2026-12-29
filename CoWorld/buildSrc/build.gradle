@@ -1,0 +1,34 @@
+// Build logic for the game test scan, the selector and the entrypoint filter. It lives here rather than in
+// build.gradle so a task's state is a typed class with typed inputs, which the configuration cache can
+// serialize: a closure held in task configuration cannot be.
+plugins {
+	id 'java'
+}
+
+repositories {
+	mavenCentral()
+}
+
+// The build logic is tested with the same JUnit the mod uses, so the version is read from the mod's properties
+// file, through a provider: a change to it is a configuration input the configuration cache notices.
+def junitVersion = providers.fileContents(layout.projectDirectory.file('../gradle.properties')).asText.map { text ->
+	def properties = new Properties()
+	properties.load(new StringReader(text))
+	properties.getProperty('junit_version')
+}
+
+dependencies {
+	implementation gradleApi()
+	testImplementation "org.junit.jupiter:junit-jupiter:${junitVersion.get()}"
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+	// The build logic loads inside Gradle's own JVM, not the mod's Java 25 toolchain, so it is compiled to a
+	// release that JVM can run; 21 is the LTS this Gradle recommends.
+	options.release = 21
+}
+
+tasks.withType(Test).configureEach {
+	useJUnitPlatform()
+}
