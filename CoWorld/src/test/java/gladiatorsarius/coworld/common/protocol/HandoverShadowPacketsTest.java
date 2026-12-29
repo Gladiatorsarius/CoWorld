@@ -309,12 +309,11 @@ class HandoverShadowPacketsTest {
 
 	@Test
 	void membersAreWrittenInCanonicalOrderWhateverTheSetIterates() {
-		// This set's own order is not the canonical one, which the assertion below checks: without the sort the
-		// members would travel in this order and a receiver would pair each boundary with another member.
-		var spread = Set.of(new ChunkPos(0, 0), new ChunkPos(1, 1), new ChunkPos(2, 2));
-		var unit = new TransferUnit(OVERWORLD, spread);
-		var canonical = new ArrayList<>(spread);
-		canonical.sort(java.util.Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
+		// The unit's own order is the set's iteration order, which depends on the runtime's set layout, so this picks
+		// the first candidate whose order is not the canonical one instead of assuming one. Without the sort the
+		// members would travel in that order and a receiver would pair each boundary with another member.
+		var unit = unitWhoseOwnOrderIsNotCanonical();
+		var canonical = canonicalOrder(unit.chunks());
 		assertFalse(new ArrayList<>(unit.chunks()).equals(canonical),
 			"this test needs a unit whose own order is not the canonical one, got " + unit.chunks());
 
@@ -468,5 +467,27 @@ class HandoverShadowPacketsTest {
 		Arrays.fill(mutable.getFirst(), (byte) 9);
 
 		assertArrayEquals(DIGEST, report.digest(FIRST));
+	}
+
+	/** The first candidate unit whose own iteration order is not the canonical one. */
+	private static TransferUnit unitWhoseOwnOrderIsNotCanonical() {
+		var candidates = List.of(
+			List.of(new ChunkPos(0, 0), new ChunkPos(1, 1), new ChunkPos(2, 2)),
+			List.of(new ChunkPos(0, 0), new ChunkPos(1, 1), new ChunkPos(2, 2), new ChunkPos(-1, -1)),
+			List.of(new ChunkPos(0, 0), new ChunkPos(1, 1), new ChunkPos(2, 2), new ChunkPos(-1, -1),
+				new ChunkPos(3, -2)),
+			List.of(new ChunkPos(0, 0), new ChunkPos(1, 1), new ChunkPos(2, 2), new ChunkPos(-1, -1),
+				new ChunkPos(3, -2), new ChunkPos(-4, 5), new ChunkPos(7, 7), new ChunkPos(-8, -9)));
+		for (var candidate : candidates) {
+			var unit = new TransferUnit(OVERWORLD, Set.copyOf(candidate));
+			if (!new ArrayList<>(unit.chunks()).equals(canonicalOrder(unit.chunks()))) return unit;
+		}
+		throw new IllegalStateException("no candidate set iterates in a non-canonical order");
+	}
+
+	private static List<ChunkPos> canonicalOrder(Set<ChunkPos> members) {
+		var canonical = new ArrayList<>(members);
+		canonical.sort(java.util.Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
+		return canonical;
 	}
 }
