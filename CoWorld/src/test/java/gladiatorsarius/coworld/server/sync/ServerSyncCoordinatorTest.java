@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.sync;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -149,5 +150,41 @@ class ServerSyncCoordinatorTest {
 		return new CacheDeclaration(IDENTITY.serverId(), IDENTITY.worldId(), "0.106.0-alpha", "26.3",
 			1, 1, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 			List.of(new ManifestEntry(1, "a.jar", bytes, HASH)));
+	}
+
+	@Test
+	void aSessionIsFoundByItsIdUntilItCloses() {
+		var coordinator = new ServerSyncCoordinator();
+		UUID sessionId = new UUID(0, 501);
+		try {
+			var session = ServerSyncCoordinator.detachedSession(sessionId, 1024L, 32);
+
+			coordinator.bindSession(session);
+			assertSame(session, coordinator.sessionById(sessionId), "a started session is found by its id");
+
+			coordinator.close(session);
+
+			assertNull(coordinator.sessionById(sessionId), "a closed session is not found, so the index cannot grow");
+		} finally {
+			coordinator.stop();
+		}
+	}
+
+	@Test
+	void aClosingSessionDoesNotDropTheSessionThatTookItsId() {
+		var coordinator = new ServerSyncCoordinator();
+		UUID sessionId = new UUID(0, 502);
+		try {
+			var first = ServerSyncCoordinator.detachedSession(sessionId, 1024L, 32);
+			var second = ServerSyncCoordinator.detachedSession(sessionId, 1024L, 32);
+			coordinator.bindSession(first);
+			coordinator.bindSession(second);
+
+			coordinator.unbindSession(first);
+
+			assertSame(second, coordinator.sessionById(sessionId), "the session that took the id stays bound");
+		} finally {
+			coordinator.stop();
+		}
 	}
 }

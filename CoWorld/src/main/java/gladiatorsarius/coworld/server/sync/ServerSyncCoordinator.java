@@ -80,6 +80,16 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/**
+	 * A session bound to nothing yet, so the index's lifecycle can be exercised without a server: what it guarantees
+	 * is that a session is findable by its id from the moment it starts until it closes, and nothing else.
+	 */
+	static Session detachedSession(UUID sessionId, long limit, int maxPart) {
+		Session session = new Session(new TokenBucket(limit, System::nanoTime), limit, maxPart);
+		session.sessionId = sessionId;
+		return session;
+	}
+
+	/**
 	 * The session-id lookup a claim makes, without walking every live session.
 	 *
 	 * <p>A claim asks this once per candidate per unit, so the answer has to be a map get rather than a scan of every
@@ -106,7 +116,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		}
 	}
 
-	private static final class Session {
+	static final class Session {
 		private UUID sessionId;
 		private volatile SyncAdmission admission;
 		private final int maxPart;
@@ -163,7 +173,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	 */
 	@Override
 	public boolean caughtUp(UUID sessionId, TransferUnit unit) {
-		Session session = sessionsById.get(sessionId);
+		Session session = sessionById(sessionId);
 		if (session == null || session.closed) {
 			return false;
 		}
@@ -191,7 +201,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		session.declared = declared;
 		session.sessionId = sessionId;
 		close(sessions.put(player, session));
-		sessionsById.bind(sessionId, session);
+		bindSession(session);
 		snapshotSessions.put(player, new SnapshotSession(sessionId,
 			new TokenBucket(syncSpeedLimit, System::nanoTime), syncSpeedLimit));
 		try {
@@ -297,7 +307,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		}
 		session.closed = true;
 		sessions.remove(player, session);
-		sessionsById.unbind(session.sessionId, session);
+		unbindSession(session);
 		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
 		return true;
 	}
@@ -539,14 +549,12 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		readExecutor.shutdownNow();
 	}
 
-	private void close(Session session) {
+	void close(Session session) {
 		if (session == null) {
 			return;
 		}
 		session.closed = true;
-		if (session.sessionId != null) {
-			sessionsById.unbind(session.sessionId, session);
-		}
+		unbindSession(session);
 		if (session.readTask != null) {
 			session.readTask.cancel(true);
 		}
@@ -558,6 +566,27 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		if (admission != null) {
 			admission.abort();
 		}
+	}
+
+	/**
+	 * Binds a session under its id. Every session a claim may find is bound here and nowhere else, so the bind and the
+	 * unbind below are the whole of the index's lifecycle.
+	 */
+	void bindSession(Session session) {
+		sessionsById.bind(session.sessionId, session);
+	}
+
+	/** Unbinds a session, naming the instance so a session that closed cannot drop the one that took its id. */
+	void unbindSession(Session session) {
+		if (session.sessionId == null) {
+			return;
+		}
+		sessionsById.unbind(session.sessionId, session);
+	}
+
+	/** The session bound under this id, or null once it has closed. */
+	Session sessionById(UUID sessionId) {
+		return sessionsById.get(sessionId);
 	}
 
 	private void abort(ServerPlayer player, Session session, int reason) {
