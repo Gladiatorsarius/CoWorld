@@ -133,4 +133,51 @@ class PlayerBorderFreezesTest {
 			}
 		};
 	}
+	@Test
+	void aCrossingWithNoStateToSendFreezesNobody() {
+		var sent = new ArrayList<Long>();
+		var freezes = new PlayerBorderFreezes(freeze,
+			playerId -> crossing(13L, OwnershipLedger.RealServer.INSTANCE,
+				new OwnershipLedger.SubServer(SESSION)),
+			transfers(sent, false));
+
+		assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()),
+			"a crossing with no state to send was treated as a freeze");
+		assertFalse(freeze.frozen(PLAYER),
+			"the player was frozen with no state anywhere, which nothing but a deadline could end");
+		assertTrue(sent.isEmpty(), "a state went down for a crossing that froze nobody");
+	}
+
+	@Test
+	void aStateThatCannotBeSentLiftsTheFreezeAgain() {
+		var freezes = new PlayerBorderFreezes(freeze,
+			playerId -> crossing(14L, OwnershipLedger.RealServer.INSTANCE,
+				new OwnershipLedger.SubServer(SESSION)),
+			new PlayerBorderFreezes.Transfers() {
+				@Override
+				public java.util.Optional<gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer> stateFor(
+						UUID playerId, UUID sessionId, long destinationGeneration) {
+					return java.util.Optional.of(new gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer(
+						playerId, sessionId, 40L, OVERWORLD, 0.0, 0.0, 0.0, destinationGeneration, false,
+						new byte[] {1}, new byte[] {2}));
+				}
+
+				@Override
+				public void send(UUID playerId,
+						gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer transfer) {
+					throw new IllegalStateException("the link is gone");
+				}
+			});
+
+		boolean threw = false;
+		try {
+			freezes.accept(moved());
+		} catch (IllegalStateException expected) {
+			threw = true;
+		}
+
+		assertTrue(threw, "a failed send was swallowed");
+		assertFalse(freeze.frozen(PLAYER), "a player stayed frozen after the state never reached the child");
+	}
+
 }

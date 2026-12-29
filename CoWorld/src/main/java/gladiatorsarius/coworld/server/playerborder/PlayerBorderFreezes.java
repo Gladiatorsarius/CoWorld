@@ -89,12 +89,29 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 		if (decided == null) return Outcome.UNCHANGED;
 		Optional<UUID> destination = sessionOf(decided.destination());
 		if (destination.isPresent()) {
-			boolean froze = freeze.freeze(moved.playerId(), destination.get(), decided.id());
-			if (froze && transfers != null) {
-				transfers.stateFor(moved.playerId(), destination.get(), decided.destinationGeneration())
-					.ifPresent(state -> transfers.send(moved.playerId(), state));
+			UUID session = destination.get();
+			// The state is built first, because a freeze without one is a player nobody publishes: this server has
+			// stopped, the child has nothing to simulate, and no deadline ends it. A crossing whose state cannot be
+			// read therefore changes nothing and the player keeps publishing from here, which is the state they were
+			// in before the crossing.
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer state = null;
+			if (transfers != null) {
+				state = transfers.stateFor(moved.playerId(), session, decided.destinationGeneration()).orElse(null);
+				if (state == null) return Outcome.UNCHANGED;
 			}
-			return froze ? Outcome.FROZE : Outcome.UNCHANGED;
+			boolean froze = freeze.freeze(moved.playerId(), session, decided.id());
+			if (!froze) return Outcome.UNCHANGED;
+			if (state == null) return Outcome.FROZE;
+			try {
+				transfers.send(moved.playerId(), state);
+			} catch (RuntimeException unsendable) {
+				// The child never got the state, so it is not simulating this player and this server must keep doing
+				// it: the freeze is lifted before the failure goes on, because a frozen player with no owner is the
+				// one state nothing recovers from.
+				freeze.unfreeze(moved.playerId(), PlayerFreeze.Reason.RETURNED);
+				throw unsendable;
+			}
+			return Outcome.FROZE;
 		}
 		boolean lifted = freeze.unfreeze(moved.playerId(), PlayerFreeze.Reason.RETURNED);
 		return lifted ? Outcome.LIFTED : Outcome.UNCHANGED;
