@@ -12,9 +12,9 @@ import java.util.UUID;
  * static the mixin consults, which makes the ordinary case - nothing in flight anywhere - one volatile read and no map
  * lookup at all.
  *
- * <p>Armed only while a transfer is in flight, by the real server that took the hold, and disarmed when it lets go.
- * A hold released by one transfer never lifts another transfer's, because the installs object is compared, not just
- * cleared.
+ * <p>Armed once, by the real server that owns the coordinator, and cleared when that server stops. Being armed costs
+ * one volatile read per entity tick and nothing more: the answer comes from the installs object's own concurrent map
+ * of held members, which is empty whenever nothing is in flight.
  *
  * <p>Server thread only, like the holds it reads.
  */
@@ -29,14 +29,14 @@ public final class EntityTickHold {
 		armed = Objects.requireNonNull(installs, "installs");
 	}
 
-	/** Stop answering for the holds that are armed, when it is this object: another transfer's hold is left alone. */
-	public static void release(EntityGroupInstalls installs) {
-		if (armed == installs) armed = null;
-	}
-
-	/** Stop answering, whatever is armed: the server is stopping, so nothing is in flight anywhere. */
+	/** Stop answering: the server is stopping, so nothing is in flight anywhere. */
 	public static void clear() {
 		armed = null;
+	}
+
+	/** What is armed, so a caller that has to put back what it found - a game test - can. */
+	public static EntityGroupInstalls armed() {
+		return armed;
 	}
 
 	/** Whether this entity must not tick because a group holding it is on its way to another owner. */

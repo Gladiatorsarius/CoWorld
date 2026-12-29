@@ -1510,10 +1510,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 */
 	private static void tickEntityTransfers(MinecraftServer server) {
 		var coordinator = entityTransfers;
+		if (coordinator == null) return;
+		long tick = server.getTickCount();
+		// A hold is expired here, not in the per-level reconcile below: a level that is gone, or a reconcile that
+		// throws, must not keep its members frozen for as long as the server runs.
+		coordinator.expire(tick);
 		var spine = ownership;
 		var owned = ownershipSessions;
-		if (coordinator == null || spine == null || owned == null || !offloadEnabled) return;
-		long tick = server.getTickCount();
+		if (spine == null || owned == null || !offloadEnabled) return;
 		// The levels some session owns a chunk in, read once per commit rather than once per tick: the committed map
 		// keeps every chunk it has ever handed over, and only a commit can change a level's answer.
 		long version = spine.ledger().commits();

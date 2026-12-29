@@ -14,7 +14,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * <p>{@code docs/entity-handover.md} has the source stop every group member after its final tick N and the destination
  * install the whole group before any member starts N+1, so a member of a group mid-transfer must not tick anywhere.
  * The server ticks an entity with no vehicle through {@code tickNonPassenger}, and a passenger ticks inside its
- * vehicle's tick, so cancelling the vehicle's tick holds the whole riding tree without a second hook.
+ * vehicle's tick, so cancelling a non-player vehicle's tick holds its whole riding tree without a second hook.
+ *
+ * <p>A player is the one vehicle this misses: a player is ticked by the connection's own path, never through
+ * {@code tickNonPassenger}, and its passengers are ticked there too, so a member riding a player is not held here.
+ * {@code docs/entity-handover.md} records that as not done.
  *
  * <p>When nothing is in flight the check is one volatile read of a null, which is the ordinary case on a server that is
  * not moving an entity group.
