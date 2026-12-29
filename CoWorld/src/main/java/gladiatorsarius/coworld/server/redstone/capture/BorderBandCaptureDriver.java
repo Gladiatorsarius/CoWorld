@@ -197,6 +197,11 @@ public final class BorderBandCaptureDriver {
             captured += outcome.captured;
             refused += outcome.refused;
             budget -= outcome.captured;
+            if (!outcome.complete()) {
+                // The budget ran out between the two sides. The entry keeps its place instead of vanishing with a
+                // boundary only half read, which no later pass would ever finish.
+                queue.add(next);
+            }
         }
         if (captured > 0 || refused > 0) {
             CoWorldLog.debug("[redstone] bands captured count={} refused={} queued={} elapsed_us={}",
@@ -204,7 +209,12 @@ public final class BorderBandCaptureDriver {
         }
     }
 
-    private record Outcome(int captured, int refused) {
+    /**
+     * What one visit spent, and whether it read both sides. A visit the budget cut short has read only one side of
+     * its boundary, so the entry goes back in the queue: the boundary it belongs to is not resolved, and nothing else
+     * marks it again.
+     */
+    private record Outcome(int captured, int refused, boolean complete) {
     }
 
     /** The chunk each connected player stands in, which is what the drain order is measured from. */
@@ -315,12 +325,14 @@ public final class BorderBandCaptureDriver {
         var boundary = tracked.boundary();
         var height = buildHeights.get(dimension);
         if (height == null) {
-            return new Outcome(0, 0);
+            return new Outcome(0, 0, true);
         }
         int captured = 0;
         int refused = 0;
+        boolean complete = true;
         for (var chunk : new Chunk[]{boundary.first(), boundary.second()}) {
             if (captured == budget) {
+                complete = false;
                 break;
             }
             var revision = topology.revision(dimension, chunk);
@@ -352,7 +364,7 @@ public final class BorderBandCaptureDriver {
         if (logged.put(tracked, status) != status) {
             CoWorldLog.debug("[redstone] band evaluated dimension={} boundary={} status={}", dimension, boundary, status);
         }
-        return new Outcome(captured, refused);
+        return new Outcome(captured, refused, complete);
     }
 
     /**
