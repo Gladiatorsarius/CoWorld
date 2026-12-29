@@ -58,11 +58,15 @@ public final class WorldBootstrapGameTest {
 			if (playerEntries > 0) {
 				Path installedPlayers = level.resolve("playerdata");
 				helper.assertTrue(Files.isDirectory(installedPlayers), "player data went where a server reads it");
-				try (var installed = Files.list(installedPlayers)) {
-					long written = installed.count();
-					helper.assertTrue(written == playerEntries,
-						"every player file was installed: " + written + " written for " + playerEntries + " staged");
+				// Counted the same way the staging counted the save: every file in the installed tree. A one-level list
+				// would agree only with a flat player-data layout, and a save that keeps players as directories under
+				// players/<uuid>/ stages several files per player, all of which are installed and all of which count.
+				long installedFiles;
+				try (var installed = Files.walk(installedPlayers)) {
+					installedFiles = installed.filter(Files::isRegularFile).count();
 				}
+				helper.assertTrue(installedFiles == playerEntries,
+					"every player file was installed: " + installedFiles + " written for " + playerEntries + " staged");
 			}
 			helper.succeed();
 		} catch (Exception failure) {
