@@ -691,6 +691,23 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		return sessionsById.get(sessionId);
 	}
 
+	/**
+	 * Where one session's admission stands, in one word, for a caller that has to say why nothing was offered for
+	 * it. A session the index does not hold is {@code none}, one whose admission ended is {@code ended}, one whose
+	 * manifest is still being built is {@code preparing}, and the rest answer the admission's own phase.
+	 */
+	public String phaseOf(UUID sessionId) {
+		Session session = sessionById(sessionId);
+		if (session == null) {
+			return "none";
+		}
+		if (session.admissionEnded) {
+			return "ended";
+		}
+		var admission = session.admission;
+		return admission == null ? "preparing" : admission.phase().name().toLowerCase(java.util.Locale.ROOT);
+	}
+
 	private void abort(ServerPlayer player, Session session, int reason) {
 		CoWorldLog.warn("[sync] admission aborted player={} reason={}",
 			player.getGameProfile().name(), reason);

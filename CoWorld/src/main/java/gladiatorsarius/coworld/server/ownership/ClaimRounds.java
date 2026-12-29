@@ -82,6 +82,14 @@ public final class ClaimRounds {
         }
     }
 
+    /**
+     * What the round that ran last found before it reserved anything, so a server that reserves nothing can say
+     * where it lost the round instead of only that it did. Every counter describes the same single round.
+     */
+    public record Measure(int units, int noGraph, int unresolved, int noRevision, int readyCandidates,
+                          boolean refused, int offers) {
+    }
+
     private final OwnershipLedger ledger;
     private final ClaimArbiter arbiter;
     private final BorderTopology topology;
@@ -92,6 +100,14 @@ public final class ClaimRounds {
     /** The seed list and dimension set of the previous round, so a repeat round over the same list rebuilds neither. */
     private List<Seed> lastSeeds;
     private Set<Identifier> lastDimensions = Set.of();
+    /** The counters of the round that ran last, reset at its start and read by the caller afterwards. */
+    private int measureUnits;
+    private int measureNoGraph;
+    private int measureUnresolved;
+    private int measureNoRevision;
+    private boolean measureRefused;
+    private int measureOffers;
+    private final Set<UUID> measureReady = new HashSet<>();
 
     /** One dimension's seeds, with the tracked boundary list they were built from. */
     private record TrackedSeeds(java.util.List<gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary> tracked,
@@ -155,6 +171,7 @@ public final class ClaimRounds {
     public Optional<List<Won>> round(long tick, boolean completeAndJoinFree, List<Seed> seeds, Facts facts) {
         Objects.requireNonNull(seeds);
         Objects.requireNonNull(facts);
+        resetMeasure();
         var round = new RoundFacts(facts);
         var samples = new ArrayList<Sample>(seeds.size());
         var byUnit = new HashMap<TransferUnit, Sample>(seeds.size());
@@ -168,20 +185,44 @@ public final class ClaimRounds {
             var sample = sample(tick, seed, component, round);
             if (sample != null && byUnit.putIfAbsent(sample.unit(), sample) == null) {
                 samples.add(sample);
+                measureReady.addAll(sample.caughtUpSessions());
             }
         }
+        measureUnits = samples.size();
         if (samples.isEmpty()) {
             return Optional.empty();
         }
-        return reservations(seeds).reserve(new Round(tick, completeAndJoinFree, samples))
-            .map(offers -> {
-                var won = new ArrayList<Won>(offers.size());
-                for (var offer : offers) {
-                    var sample = byUnit.get(offer.unit());
-                    if (sample != null) won.add(new Won(offer, sample));
-                }
-                return List.copyOf(won);
-            });
+        var reserved = reservations(seeds).reserve(new Round(tick, completeAndJoinFree, samples));
+        if (reserved.isEmpty()) {
+            measureRefused = true;
+            return Optional.empty();
+        }
+        var won = new ArrayList<Won>(reserved.get().size());
+        for (var offer : reserved.get()) {
+            var sample = byUnit.get(offer.unit());
+            if (sample != null) won.add(new Won(offer, sample));
+        }
+        measureOffers = won.size();
+        return Optional.of(List.copyOf(won));
+    }
+
+    /**
+     * The counters of the round that ran last. The caller reads this right after {@link #round}, which is what makes
+     * the counters describe one round: a later round resets them.
+     */
+    public Measure measure() {
+        return new Measure(measureUnits, measureNoGraph, measureUnresolved, measureNoRevision, measureReady.size(),
+            measureRefused, measureOffers);
+    }
+
+    private void resetMeasure() {
+        measureUnits = 0;
+        measureNoGraph = 0;
+        measureUnresolved = 0;
+        measureNoRevision = 0;
+        measureRefused = false;
+        measureOffers = 0;
+        measureReady.clear();
     }
 
     /**
@@ -217,18 +258,24 @@ public final class ClaimRounds {
     /** The component a seed ranks, or null when this server has no graph for its dimension. */
     private RedstoneSetGraph.Component component(Seed seed, RoundFacts round) {
         var graph = topology.graph(round.dimensionKey(seed.dimension()));
-        return graph == null ? null : graph.component(new Chunk(seed.member().x(), seed.member().z()));
+        if (graph == null) {
+            measureNoGraph++;
+            return null;
+        }
+        return graph.component(new Chunk(seed.member().x(), seed.member().z()));
     }
 
     private Sample sample(long tick, Seed seed, RedstoneSetGraph.Component component, RoundFacts round) {
         var dimension = seed.dimension();
         var key = round.dimensionKey(dimension);
         if (component.status() != Status.RESOLVED || component.chunks().isEmpty()) {
+            measureUnresolved++;
             return null;
         }
         var chunks = new HashSet<ChunkPos>(component.chunks().size() * 2);
         for (var chunk : component.chunks()) {
             if (topology.revision(key, chunk) == null) {
+                measureNoRevision++;
                 return null;
             }
             chunks.add(new ChunkPos(chunk.x(), chunk.z()));

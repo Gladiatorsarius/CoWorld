@@ -241,6 +241,32 @@ class ServerSyncCoordinatorTest {
 		}
 	}
 
+	/**
+	 * The round line has to be able to say where a candidate's admission stands, because a session that is not
+	 * admitted is not ranked and the round then reserves nothing.
+	 */
+	@Test
+	void thePhaseOfASessionSaysWhereItsAdmissionStands() {
+		var coordinator = new ServerSyncCoordinator();
+		UUID sessionId = new UUID(0, 506);
+		try {
+			assertEquals("none", coordinator.phaseOf(sessionId), "an id the index does not hold has no admission");
+
+			var session = ServerSyncCoordinator.detachedSession(sessionId, 1024L, 32);
+			coordinator.bindSession(session);
+			assertEquals("preparing", coordinator.phaseOf(sessionId),
+				"a session whose manifest is still being built is preparing");
+
+			coordinator.admit(session);
+			assertEquals("ended", coordinator.phaseOf(sessionId), "an admitted session has ended its admission");
+
+			coordinator.close(session);
+			assertEquals("none", coordinator.phaseOf(sessionId), "a closed session is unbound, so it has none");
+		} finally {
+			coordinator.stop();
+		}
+	}
+
 	/** A session that is gone owns nothing, however its admission ended. */
 	@Test
 	void aSessionThatLeftIsNeverCaughtUp() {

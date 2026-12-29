@@ -665,10 +665,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 		}
 		if (seeds > 0) {
-			// The candidate count is what a round with seeds and no offers turns on: a round with nobody to offer to
-			// ranks its samples and wins nothing, which reads exactly like a round that found nothing to rank.
-			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={} candidates={}",
-				tick, seeds, offers, complete, facts.candidates().size());
+			// A round that reserves nothing has to say where it lost it: how many units it sampled, how many it
+			// could not (an unresolved component, a member without a revision, a dimension with no graph), how many
+			// candidates its readiness answered for, and whether the reservation itself was refused.
+			var measured = rounds.measure();
+			var candidates = facts.candidates();
+			var phase = sync == null || candidates.isEmpty() ? "none" : sync.phaseOf(candidates.getFirst().sessionId());
+			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={} units={} no_graph={}"
+					+ " unresolved={} no_revision={} ready={} refused={} phase={}",
+				tick, seeds, offers, complete, measured.units(), measured.noGraph(), measured.unresolved(),
+				measured.noRevision(), measured.readyCandidates(), measured.refused(), phase);
 		}
 	}
 
