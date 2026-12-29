@@ -126,6 +126,7 @@ class GameTestScanTest {
 			""");
 		IllegalStateException error = assertThrows(IllegalStateException.class, this::scan);
 		assertTrue(error.getMessage().contains("is abstract and declares a game test"), error.getMessage());
+		assertTrue(error.getMessage().contains("on line 4"), error.getMessage());
 	}
 
 	@Test
@@ -147,6 +148,7 @@ class GameTestScanTest {
 			""");
 		IllegalStateException error = assertThrows(IllegalStateException.class, this::scan);
 		assertTrue(error.getMessage().contains("declares game tests"), error.getMessage());
+		assertTrue(error.getMessage().contains("on line 3"), error.getMessage());
 	}
 
 	@Test
@@ -175,7 +177,22 @@ class GameTestScanTest {
 			}
 			""");
 		IllegalStateException error = assertThrows(IllegalStateException.class, this::scan);
-		assertTrue(error.getMessage().contains("manualOnly is not supported"), error.getMessage());
+		assertTrue(error.getMessage().contains("manualOnly = true is not supported"), error.getMessage());
+		assertTrue(error.getMessage().contains("on line 4"), error.getMessage());
+	}
+
+	@Test
+	void manualOnlyFalseIsAnOrdinaryTest() throws IOException {
+		source("demo/NotManualGameTest.java", """
+			package demo;
+
+			public final class NotManualGameTest {
+				@GameTest(manualOnly = false)
+				public void runsWithTheRest(GameTestHelper helper) {
+				}
+			}
+			""");
+		assertEquals(List.of("coworld-gametest:not_manual_game_test_runs_with_the_rest"), scan().ids());
 	}
 
 	@Test
@@ -190,7 +207,8 @@ class GameTestScanTest {
 				}
 			}
 			""");
-		assertThrows(IllegalStateException.class, this::scan);
+		IllegalStateException error = assertThrows(IllegalStateException.class, this::scan);
+		assertTrue(error.getMessage().contains("on line 5"), error.getMessage());
 	}
 
 	@Test
@@ -204,6 +222,7 @@ class GameTestScanTest {
 			""");
 		IllegalStateException error = assertThrows(IllegalStateException.class, this::scan);
 		assertTrue(error.getMessage().contains("demo.BrokenGameTest"), error.getMessage());
+		assertTrue(error.getMessage().contains("on line 4"), error.getMessage());
 	}
 
 	private GameTestScan.Result scan() {

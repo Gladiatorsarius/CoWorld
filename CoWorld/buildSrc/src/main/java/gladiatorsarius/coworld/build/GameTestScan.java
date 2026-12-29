@@ -22,8 +22,9 @@ import java.util.regex.Pattern;
  * server, the classes registered with the client, and the test ids.
  *
  * <p>The shape it reads is the shape the sources use: {@code @GameTest} at the start of a line, optional arguments on
- * that line, and the method signature on that line or on the next one. Anything else fails with the file and the line
- * instead of being read the wrong way, so a source that grows a shape the scan does not know is a build error rather
+ * that line, and the method signature on that line or on the next one. The class rules are read at column 0, so a
+ * declaration inside a method body or a string is not taken for the class the file declares. Anything else fails
+ * with the class and the line instead of being read the wrong way, so a source that grows a shape the scan does not know is a build error rather
  * than a test that quietly stops running.
  */
 public final class GameTestScan {
@@ -38,6 +39,8 @@ public final class GameTestScan {
 		"(?m)^(?:(?:public|protected|private|final|sealed|non-sealed|strictfp|abstract)\\s+)*class\\s+"
 			+ "[A-Za-z0-9_$]+(?:\\s*<[^>]*>)?\\s+extends\\s+([A-Za-z0-9_$.]+)");
 	private static final Pattern CLIENT_TEST = Pattern.compile("implements\\s+[^{]*\\bFabricClientGameTest\\b");
+	private static final Pattern MANUAL_ONLY = Pattern.compile("manualOnly\\s*=\\s*true");
+	private static final Pattern COMMENT = Pattern.compile("(?s)/\\*.*?\\*/");
 
 	private GameTestScan() {
 	}
@@ -95,7 +98,7 @@ public final class GameTestScan {
 
 	/** The source without its comments, with the line structure kept: a comment cannot be read as code. */
 	private static String code(String text) {
-		Matcher comment = Pattern.compile("(?s)/\\*.*?\\*/").matcher(text);
+		Matcher comment = COMMENT.matcher(text);
 		return comment.replaceAll(found -> found.group().replaceAll("[^\\n]", " "))
 			.replaceAll("(?m)//.*$", "");
 	}
@@ -116,10 +119,11 @@ public final class GameTestScan {
 						+ " as the annotation, on line " + lineNumber(code, annotation.start()));
 				}
 				String args = line.substring(cursor, close + 1);
-				if (args.contains("manualOnly")) {
-					throw new IllegalStateException(className + ": manualOnly is not supported, because the build writes"
-						+ " an id for every @GameTest method and the server leaves a manual test out of a selection;"
-						+ " drop the argument or teach the scan to skip it");
+				if (MANUAL_ONLY.matcher(args).find()) {
+					throw new IllegalStateException(className + ": manualOnly = true is not supported, because the build"
+						+ " writes an id for every @GameTest method and the server leaves a manual test out of a selection,"
+						+ " on line " + lineNumber(code, annotation.start())
+						+ ": drop the argument or teach the scan to skip it");
 				}
 				cursor = close + 1;
 			}
