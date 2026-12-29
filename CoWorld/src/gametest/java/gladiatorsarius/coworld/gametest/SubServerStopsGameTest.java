@@ -62,7 +62,7 @@ public final class SubServerStopsGameTest {
 			"and a retransmitted stop is not answered a second time with a second state id");
 		helper.assertTrue(captured.getValue().windows().containsKey(chunk),
 			"with the bookkeeping its lane held at the freeze");
-		helper.assertTrue(channel.snapshot(key).isEmpty(), "and the lane is gone, so nothing applies behind the reply");
+		helper.assertTrue(channel.lane(key).isEmpty(), "and the lane is gone, so nothing applies behind the reply");
 
 		helper.assertTrue(stops.stop(8L, unit) == SubServerStops.Admission.NEW, "a second attempt stops on its own");
 		var dropped = stops.abort(8L);

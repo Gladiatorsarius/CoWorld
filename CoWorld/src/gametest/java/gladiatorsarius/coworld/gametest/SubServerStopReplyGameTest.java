@@ -69,7 +69,7 @@ public final class SubServerStopReplyGameTest {
 
 		var windows = new HashMap<ChunkPos, byte[]>();
 		try {
-			windows.put(chunk, InputSnapshotCodecs.BLOCK_UPDATES.encode(channel.snapshot(key).orElseThrow()));
+			windows.put(chunk, InputSnapshotCodecs.BLOCK_UPDATES.encode(channel.takeSnapshotAndForget(key).orElseThrow().window()));
 		} catch (java.io.IOException notEncodable) {
 			helper.fail("the lane's window does not encode: " + notEncodable.getMessage());
 			return;
@@ -77,7 +77,7 @@ public final class SubServerStopReplyGameTest {
 		// The unit is stopping, so its lane goes: the window the reply carries is the one frozen here, and nothing
 		// this child applies afterwards can change it.
 		channel.forget(key);
-		helper.assertTrue(channel.snapshot(key).isEmpty(),
+		helper.assertTrue(channel.lane(key).isEmpty(),
 			"a stopped unit's lane is gone, so it cannot apply an action the reply reported as pending");
 
 		var reply = SubServerStopReply.stateFor(unit, stoppedAt, stoppedFrontier, windows, STATE_ID);

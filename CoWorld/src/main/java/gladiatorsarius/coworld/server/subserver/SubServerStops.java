@@ -138,14 +138,13 @@ public final class SubServerStops {
 				pending.frontier.put(chunk, member);
 			}, () -> pending.unbound.add(chunk));
 			var key = new ChunkHashComparer.ChunkKey(pending.unit.dimension(), chunk);
-			var lane = inputs.lane(key);
-			var window = inputs.takeSnapshotAndForget(key);
-			if (window.isPresent()) {
-				lane.ifPresent(held -> pending.frozen.put(chunk,
-					new Frozen(held.ownerSession(), held.generation(), window.get())));
+			var taken = inputs.takeSnapshotAndForget(key);
+			if (taken.isPresent()) {
+				var window = taken.get();
+				pending.frozen.put(chunk, new Frozen(window.ownerSession(), window.generation(), window.window()));
 				if (pending.refusal != null) continue;
 				try {
-					byte[] bytes = InputSnapshotCodecs.BLOCK_UPDATES.encode(window.get());
+					byte[] bytes = InputSnapshotCodecs.BLOCK_UPDATES.encode(window.window());
 					encoded += bytes.length;
 					if (encoded > budget) {
 						pending.refusal = "bookkeeping does not fit the frame: " + encoded + " bytes";

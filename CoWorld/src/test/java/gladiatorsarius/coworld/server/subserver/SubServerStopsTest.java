@@ -66,7 +66,7 @@ class SubServerStopsTest {
 		assertTrue(pending.getValue().windows().containsKey(CHUNK),
 			"the bookkeeping its lane held travels with the reply");
 		assertTrue(pending.getValue().frozen().containsKey(CHUNK), "and the lane itself is kept for a hand-back");
-		assertTrue(channel.snapshot(KEY).isEmpty(), "while the lane is gone, so nothing applies behind the reply");
+		assertTrue(channel.lane(KEY).isEmpty(), "while the lane is gone, so nothing applies behind the reply");
 	}
 
 	@Test

@@ -155,20 +155,25 @@ public final class SubServerInputChannel {
 		return open.putIfAbsent(chunk, lane) == null;
 	}
 
+	/** What a lane held when it was taken: the scope it was at and the window itself, both needed to rebuild it. */
+	public record Taken(java.util.UUID ownerSession, long generation,
+			gladiatorsarius.coworld.common.inputsync.InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey,
+				InputPackets.BlockUpdate> window) {
+	}
+
 	/**
 	 * Take this chunk's window and stop holding its lane in one step. Two calls would leave a delivery accepted between
 	 * them holding a lane that is no longer in the map, so its action would vanish from the bookkeeping.
 	 *
 	 * @return the window the lane held, or empty when this child had no lane for the chunk
 	 */
-	public synchronized Optional<gladiatorsarius.coworld.common.inputsync.InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey,
-			InputPackets.BlockUpdate>> takeSnapshotAndForget(ChunkHashComparer.ChunkKey chunk) {
+	public synchronized Optional<Taken> takeSnapshotAndForget(ChunkHashComparer.ChunkKey chunk) {
 		var lane = open.remove(Objects.requireNonNull(chunk, "chunk"));
 		if (lane == null) return Optional.empty();
-		// The lane's own window, not the map's: it was just taken out of the map, so asking the map would answer empty
-		// and every stop would travel with no bookkeeping at all.
+		// The lane's own window and scope, read once here: asking the map would answer empty for the lane it just gave
+		// up, and reading the scope separately would be a second look at a lane that is already on its way out.
 		try {
-			return Optional.of(lane.snapshot());
+			return Optional.of(new Taken(lane.ownerSession(), lane.generation(), lane.snapshot()));
 		} catch (IllegalStateException retired) {
 			return Optional.empty();
 		} finally {
@@ -185,23 +190,6 @@ public final class SubServerInputChannel {
 	public synchronized void forget(ChunkHashComparer.ChunkKey chunk) {
 		var lane = open.remove(Objects.requireNonNull(chunk, "chunk"));
 		if (lane != null) lane.retire();
-	}
-
-	/**
-	 * The window this child's lane for one chunk holds, which is the bookkeeping a stop hands over. Empty when this
-	 * child has no lane for the chunk: a member it never received an action for carries none.
-	 */
-	public synchronized Optional<InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate>> snapshot(
-			ChunkHashComparer.ChunkKey chunk) {
-		var lane = open.get(Objects.requireNonNull(chunk, "chunk"));
-		if (lane == null) return Optional.empty();
-		try {
-			return Optional.of(lane.snapshot());
-		} catch (IllegalStateException retired) {
-			// A retired history is not a starting point for anyone else, so it is refused here rather than thrown at
-			// the caller that is building a handover reply.
-			return Optional.empty();
-		}
 	}
 
 	/** How many chunks this child currently holds a lane for, so a caller can skip the work of a child with none. */

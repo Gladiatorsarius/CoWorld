@@ -110,10 +110,12 @@ class SubServerInputChannelTest {
 		var channel = new SubServerInputChannel(owned);
 		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
 
-		var window = channel.takeSnapshotAndForget(CHUNK);
+		var taken = channel.takeSnapshotAndForget(CHUNK);
 
-		assertTrue(window.isPresent(), "the lane's own window comes back, not an empty one");
-		assertEquals(1, window.get().pendingInputs().size(), "with the action it was still holding");
+		assertTrue(taken.isPresent(), "the lane's own window comes back, not an empty one");
+		assertEquals(1, taken.get().window().pendingInputs().size(), "with the action it was still holding");
+		assertEquals(OWNER, taken.get().ownerSession(), "and the scope it has to be rebuilt at");
+		assertEquals(GENERATION, taken.get().generation());
 		assertEquals(0, channel.laneCount(), "and the lane is gone, so nothing applies behind the reply");
 		assertTrue(channel.takeSnapshotAndForget(CHUNK).isEmpty(), "a second take finds nothing to take");
 	}
