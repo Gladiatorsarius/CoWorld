@@ -44,8 +44,12 @@ public final class WorldManifestSource {
 	public static Captured capture(MinecraftServer server, UUID sessionId) throws IOException, SyncFailure {
 		Objects.requireNonNull(server, "server");
 		Objects.requireNonNull(sessionId, "session id");
-		Path save = server.getWorldPath(LevelResource.ROOT);
-		SyncIdentity identity = new IdentityStore(server.getServerDirectory(), save).loadOrCreate();
+		// The server's own storage can hand back a relative path - a game test server does, and so does a dedicated
+		// server started with a relative level name - and a world root selection is only meaningful absolute, because
+		// every path in the manifest is resolved against it.
+		Path save = server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize();
+		SyncIdentity identity = new IdentityStore(server.getServerDirectory().toAbsolutePath().normalize(), save)
+			.loadOrCreate();
 		WorldManifest captured = new ManifestBuilder().buildWorld(WorldRoots.forSave(save));
 		return new Captured(captured, WorldManifestWire.forSession(captured, sessionId, identity.serverId(),
 			identity.worldId(), generation(save)));
