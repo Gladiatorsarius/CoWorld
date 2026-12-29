@@ -39,6 +39,13 @@ public final class EntityGroupInstall {
 		/** Whether the destination holds this member at all, which is cheaper than reading its state. */
 		boolean holds(UUID member);
 
+		/**
+		 * Whether this member's saved state names something that must never be installed here and never removed here -
+		 * a player, which has its own authority path and cannot be restored from a group's bytes. It is asked before
+		 * any member is removed, so a group that carries one changes nothing at the destination.
+		 */
+		boolean forbidden(byte[] state);
+
 		/** The complete state this member has here now, or empty when the destination does not hold it. */
 		Optional<byte[]> resident(UUID member);
 

@@ -47,6 +47,11 @@ class EntityGroupInstallTest {
 		}
 
 		@Override
+		public boolean forbidden(byte[] state) {
+			return false;
+		}
+
+		@Override
 		public Optional<byte[]> resident(UUID member) {
 			return Optional.ofNullable(held.get(member));
 		}

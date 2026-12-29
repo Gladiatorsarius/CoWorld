@@ -168,6 +168,8 @@ class SubServerAgentTest {
 
 	private static final Identifier OVERWORLD = Identifier.parse("minecraft:overworld");
 	private static final UUID LEAD = new UUID(0L, 0x11);
+	/** The first byte of a member state that the destination's rule refuses, so a group can carry one on purpose. */
+	private static final byte FORBIDDEN = (byte) 0x7F;
 
 	private static GroupPackets.EntityGroupState group(long generation, long attempt, long completedTick) {
 		return new GroupPackets.EntityGroupState(attempt, OVERWORLD, LEAD, new ChunkPos(0, 0), generation,
@@ -332,9 +334,30 @@ class SubServerAgentTest {
 		assertEquals(Set.of(), SubServerAgent.presentMembers(slots, group(7, 3, 41).members()).keySet());
 	}
 
+	@Test
+	void aGroupCarryingAPlayerIsRefusedBeforeAnyMemberIsRemoved() {
+		// The destination already holds what the group would replace, and the group also carries a player: the refusal
+		// has to come before the removal, or the destination is left short of entities nothing here can put back.
+		var slots = new InstallingSlots();
+		SubServerAgent.installAt(slots, List.of(new GroupPackets.Member(LEAD, new byte[] {1}),
+			new GroupPackets.Member(new UUID(0L, 0x22), new byte[] {2})));
+		slots.removed.clear();
+
+		var withPlayer = List.of(new GroupPackets.Member(LEAD, new byte[] {1}),
+			new GroupPackets.Member(new UUID(0L, 0x22), new byte[] {2}),
+			new GroupPackets.Member(new UUID(0L, 0x33), new byte[] {FORBIDDEN}));
+		var outcome = SubServerAgent.installAt(slots, withPlayer);
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED, outcome);
+		assertTrue(slots.removed.isEmpty(), "nothing was taken out for a group that cannot be installed");
+		assertTrue(slots.holds(LEAD), "the destination still holds what it held");
+		assertTrue(slots.holds(new UUID(0L, 0x22)));
+	}
+
 	/** Slots that keep what they install, so two installs into one chunk can be observed side by side. */
 	private static final class InstallingSlots implements EntityGroupInstall.Slots {
 		private final Set<UUID> held = new HashSet<>();
+		private final List<UUID> removed = new ArrayList<>();
 
 		@Override
 		public void install(List<GroupPackets.Member> members) {
@@ -347,12 +370,18 @@ class SubServerAgentTest {
 		}
 
 		@Override
+		public boolean forbidden(byte[] state) {
+			return state.length > 0 && state[0] == FORBIDDEN;
+		}
+
+		@Override
 		public Optional<byte[]> resident(UUID member) {
 			return held.contains(member) ? Optional.of(new byte[] {1}) : Optional.empty();
 		}
 
 		@Override
 		public void remove(UUID member) {
+			removed.add(member);
 			held.remove(member);
 		}
 

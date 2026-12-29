@@ -500,6 +500,12 @@ public final class SubServerAgent {
 	 */
 	static EntityGroupInstall.Outcome installAt(EntityGroupInstall.Slots slots,
 			List<GroupPackets.Member> members) {
+		// A member that must never be here is refused before anything is touched: the members this destination already
+		// holds are removed before an install, and removing them for a group that will be refused would leave the
+		// destination short of entities nothing here can put back - a player among them, which cannot be restored at all.
+		for (GroupPackets.Member member : members) {
+			if (slots.forbidden(member.data())) return EntityGroupInstall.Outcome.FAILED;
+		}
 		// Presence is asked before any state is read: a group that is all here - the repeated attempt whose answer was
 		// lost - costs one lookup per member and no capture at all.
 		boolean allPresent = true;

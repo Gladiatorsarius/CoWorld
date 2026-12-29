@@ -8,6 +8,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -109,6 +110,13 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	}
 
 	@Override
+	public boolean forbidden(byte[] state) {
+		Objects.requireNonNull(state, "state");
+		return EntityRestoreCore.isPlayerType(Identifier.tryParse(
+			EntityStateBytes.decode(state, limits).getStringOr("id", "")));
+	}
+
+	@Override
 	public Optional<byte[]> resident(UUID member) {
 		Objects.requireNonNull(member, "member");
 		var entity = level.getEntity(member);
@@ -121,8 +129,10 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 		Objects.requireNonNull(member, "member");
 		var entity = level.getEntity(member);
 		if (entity == null) return;
+		// A player is never a group's to remove: it has its own authority path, and nothing here could restore it.
+		if (entity instanceof Player) return;
 		// The member only. A passenger it carries is not this group's to delete: a player riding it stays in the
-		// level, and a member passenger is removed by its own call. restore() attaches back what is still here.
+		// level, and a member passenger is removed by its own call. restoreAll() attaches back what is still here.
 		for (var passenger : List.copyOf(entity.getPassengers())) {
 			passenger.stopRiding();
 		}
