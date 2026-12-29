@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
@@ -127,8 +128,12 @@ class ChildTakeoverChainTest {
 		// answers it instead of leaving the coordinator to time the attempt out.
 		child.tail(cycle(1L, STOP_TICK + 1, 3L));
 
-		assertInstanceOf(HandoverPackets.Installed.class, child.lastSent(),
-			"the attestation goes out at the tail that finally holds the state");
+		assertEquals(Optional.of(new SubServerCatchUp.Reached(STOP_TICK + 1, 3L)),
+			child.catchUp.reached(OVERWORLD, CHUNK),
+			"the source's results moved this child's frontier to the boundary the marker names");
+		assertEquals(List.of("Ready", "Installed"),
+			child.sent().stream().map(sent -> sent.getClass().getSimpleName()).toList(),
+			"so the tail that holds the state answers the installation");
 		assertEquals(CLIENT, ledger.ownership(OVERWORLD, CHUNK).owner());
 	}
 
@@ -154,12 +159,11 @@ class ChildTakeoverChainTest {
 		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
 		child.install(SOURCE_GENERATION, STOP_TICK, 2L);
 		assertTrue(child.destination.holding(offer.id()));
-		assertEquals(Set.of(offer.id()), child.ownership.pendingAttempts(), "the stop named the unit for this attempt");
 
 		assertTrue(coordinator.abort(offer.id(), now++));
 
 		assertFalse(child.destination.holding(offer.id()), "the destination hold is released");
-		assertTrue(child.ownership.pendingAttempts().isEmpty(), "and the unit it stopped for is no longer pending");
+		assertTrue(child.ownership.units().isEmpty(), "and the unit it prepared is not owned");
 		assertEquals(SubServerOffers.Verdict.UNKNOWN_ATTEMPT,
 			child.offers.authorize(SESSION, offer.id(), CHUNK, SOURCE_GENERATION),
 			"an aborted attempt authorizes nothing afterwards");
@@ -192,9 +196,6 @@ class ChildTakeoverChainTest {
 				retained.remove(unit);
 			}
 		});
-		/** The attempt whose marker just arrived, which is the one the next tail answers. */
-		private Long marker;
-
 		/** One frame off the link, handled the way the child's reader handles it. */
 		void deliver(byte[] frame) {
 			switch (HandoverRelay.payload(frame)) {
@@ -207,13 +208,12 @@ class ChildTakeoverChainTest {
 					ownership.stopped(stop.attemptId(), stop.unit());
 					offers.retire(stop.attemptId());
 				}
-				case HandoverPackets.FinalMarker finalMarker -> {
-					if (destination.finalState(finalMarker.attemptId(), finalMarker.state())) {
-						marker = finalMarker.attemptId();
-					}
-				}
+				case HandoverPackets.FinalMarker finalMarker ->
+					destination.finalState(finalMarker.attemptId(), finalMarker.state());
 				case HandoverPackets.Commit commit -> {
-					ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
+					// A destination child never sees the stop, so the unit is the one its offer named.
+					ownership.committed(commit.attemptId(), offers.offered(commit.attemptId()).orElse(null),
+						commit.owner(), commit.generation());
 					offers.retire(commit.attemptId());
 					destination.forget(commit.attemptId());
 				}
@@ -238,15 +238,16 @@ class ChildTakeoverChainTest {
 				.ifPresent(this::send);
 		}
 
-		/** One paused tail: the relayed results land, and the attempt the marker named is answered once. */
+		/** One paused tail: the relayed results land, and every installation this child owes is attested. */
 		void tail(Cycle... cycles) {
 			for (Cycle cycle : cycles) {
 				catchUp.apply(cycle, SLOTS);
 			}
-			if (marker == null) return;
-			long attempt = marker;
-			marker = null;
-			destination.finalInstalled(attempt, this::reached).ifPresent(this::send);
+			// The answers are asked for at every tail, not only at the one a marker arrived on: the state a marker
+			// names travels its own way and can land a tail later.
+			for (var installed : destination.attest(this::reached)) {
+				send(installed);
+			}
 		}
 
 		/** Where this child's copy of the member stands: only what it has applied counts. */

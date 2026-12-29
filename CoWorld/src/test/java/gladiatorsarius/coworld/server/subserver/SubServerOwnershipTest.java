@@ -91,6 +91,17 @@ class SubServerOwnershipTest {
 	}
 
 	@Test
+	void aDestinationChildTakesTheUnitItsOfferNamed() {
+		// The real server sends the stop to the source only, so a destination child has no stopped unit: the offer it
+		// prepared under is where the unit the commit names comes from.
+		assertTrue(ownership.committed(3, UNIT, CHILD, 7));
+
+		assertEquals(OptionalLong.of(7), ownership.generation(UNIT));
+		assertEquals(Set.of(UNIT), ownership.units());
+		assertEquals(List.of(UNIT), retained, "and it is loaded, which is what keeps it simulating");
+	}
+
+	@Test
 	void aCommitForAnAttemptThisChildWasNeverStoppedForIsIgnored() {
 		assertFalse(ownership.committed(9, CHILD, 4));
 

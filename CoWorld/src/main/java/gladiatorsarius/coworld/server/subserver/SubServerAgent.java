@@ -515,7 +515,10 @@ public final class SubServerAgent {
 				CoWorldLog.debug("[subserver] final marker attempt={}", marker.attemptId());
 			}
 			case HandoverPackets.Commit commit -> {
-				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
+				// The unit comes from the offer when this child prepared the unit under one: the stop names it only
+				// for the source, and a destination child never sees a stop.
+				ownership.committed(commit.attemptId(), offers.offered(commit.attemptId()).orElse(null),
+					commit.owner(), commit.generation());
 				offers.retire(commit.attemptId());
 				destination.forget(commit.attemptId());
 				stops.commit(commit.attemptId());
@@ -951,9 +954,10 @@ public final class SubServerAgent {
 	}
 
 	/**
-	 * Every final marker this child has taken: the state the source stopped at, and the installation answer when this
-	 * child holds every member of the unit at or after the frontier that marker names. A marker for an attempt this
-	 * child never prepared attests nothing.
+	 * Every final marker this child has taken, and the installation answer for each attempt that holds one. The answer
+	 * goes out once this child holds every member of the unit at or after the frontier that marker names, at the tail
+	 * that first does - the state can arrive after the marker, so the answer is asked for again on every tail until it
+	 * is here. A marker for an attempt this child never prepared attests nothing.
 	 */
 	private void applyFinalMarkers() {
 		HandoverPackets.FinalMarker marker;
@@ -961,14 +965,17 @@ public final class SubServerAgent {
 			if (!destination.finalState(marker.attemptId(), marker.state())) {
 				CoWorldLog.debug("[subserver] final marker for an attempt this child does not hold attempt={}",
 					marker.attemptId());
-				continue;
 			}
-			destination.finalInstalled(marker.attemptId(), this::reachedFrontier).ifPresent(installed -> {
-				if (send(HandoverRelay.frame(installed))) {
-					CoWorldLog.debug("[subserver] installed attempt={} members={}", installed.attemptId(),
-						installed.state().boundary().chunks().size());
-				}
-			});
+		}
+		// The marker names the state the source stopped at, and that state is made of results that travel their own
+		// way: the source's cycle for the boundary it reports leaves on the source's own tail while the marker goes
+		// through the coordinator, so the marker can arrive first. Every tail therefore asks which installations are
+		// owed, so an attempt whose state lands a tail later is answered then rather than timing out.
+		for (var installed : destination.attest(this::reachedFrontier)) {
+			if (send(HandoverRelay.frame(installed))) {
+				CoWorldLog.debug("[subserver] installed attempt={} members={}", installed.attemptId(),
+					installed.state().boundary().chunks().size());
+			}
 		}
 	}
 
