@@ -25,6 +25,10 @@ import net.minecraft.world.level.ChunkPos;
  * single tick; {@link Started#remaining()} says how many units are left for a later tick, and a unit the ledger already
  * has a live attempt for is not begun twice.
  *
+ * <p>One call walks the session's owned chunks once, with one ledger lookup each; a continuing hand-back walks them
+ * again on the next tick, and the drain stops queueing the session as soon as a call finds nothing left to begin, so
+ * the walks per hand-back are its batches plus one rather than one per tick forever.
+ *
  * <p>It decides no eligibility beyond ownership and grants no authority. Server thread only.
  */
 public final class SessionHandBack {

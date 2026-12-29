@@ -26,8 +26,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * only a completed sample moves the counter.
  *
  * <p>The monitor owns no ownership authority. Reaching the threshold reports one hand-back request through
- * {@link HandBackRequest}; the ownership path that acts on it is not live yet, so the default sink does
- * nothing and the event is a debug line.
+ * {@link HandBackRequest}, and the server installs a sink that only records the session: the tick that drains it
+ * starts the hand-back, so every reservation and ownership change stays on the serialized thread.
  */
 public final class PingMonitor {
 	public static final int SAMPLE_INTERVAL_TICKS = 20;

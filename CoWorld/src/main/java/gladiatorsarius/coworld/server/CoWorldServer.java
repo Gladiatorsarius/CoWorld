@@ -768,38 +768,36 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var spine = ownership;
 		var coordinator = handovers;
 		if (requests == null || spine == null || coordinator == null) return;
-		var started = gladiatorsarius.coworld.server.handover.RequestedHandBacks.start(spine.ledger(), coordinator,
+		gladiatorsarius.coworld.server.handover.RequestedHandBacks.start(spine.ledger(), coordinator,
 			CoWorldServer::unitOf, requests, tick, HAND_BACK_ATTEMPTS_PER_TICK);
-		for (var sessionId : started.sessions()) {
-			CoWorldLog.debug("[handover] hand-back started session={} attempts={} remaining={} tick={}", sessionId,
-				started.attempts(), started.remaining(), tick);
-		}
 	}
 
 	/**
-	 * The whole unit a chunk belongs to, as the topology proves it, or null when this server cannot place the chunk in a
-	 * unit. A unit is never split: a partial redstone set is what docs/redstone.md forbids.
+	 * The whole unit a chunk was committed under, which is the unit a hand-back has to return: null when the ledger
+	 * has never committed that chunk under one.
+	 *
+	 * <p>The committed unit, not the live topology: a component the topology cannot resolve would otherwise count as a
+	 * unit of its own and hand a partial redstone set back, a dimension the topology does not track would never hand
+	 * anything back at all, and a set that merged or split since the commit would hand back members the session does
+	 * not own.
 	 */
 	private static gladiatorsarius.coworld.common.types.TransferUnit unitOf(Identifier dimension, ChunkPos chunk) {
-		var driver = borders;
-		if (driver == null) return null;
-		var graph = driver.topology().graph(dimension.toString());
-		if (graph == null) return null;
-		var component = graph.component(new gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk(chunk.x(),
-			chunk.z()));
-		if (component == null || component.chunks().isEmpty()) return null;
-		var members = new java.util.HashSet<ChunkPos>();
-		for (var member : component.chunks()) {
-			members.add(new ChunkPos(member.x(), member.z()));
-		}
-		return new gladiatorsarius.coworld.common.types.TransferUnit(dimension, members);
+		var spine = ownership;
+		if (spine == null) return null;
+		return spine.ledger().unitAt(dimension, chunk).orElse(null);
 	}
 
+	/**
+	 * Measure every owning session's sub-server TPS over its own window and apply the reduction a failed window
+	 * earns. A reduction lowers the radius the session may claim next, so a child that cannot keep up offloads
+	 * less without any transfer: nothing moves here, and the chunks it already owns keep their owner.
+	 */
 	private static void guardSubServerTps(long tick) {
 		var windows = tpsWindows;
 		var lanes = cycleLanes;
 		var live = sessions;
-		if (windows == null || lanes == null || live == null) return;
+		var spine = ownership;
+		if (windows == null || lanes == null || live == null || spine == null) return;
 		var closed = windows.tick(tick, System.nanoTime(), lanes.sessions(), lanes::installedTick);
 		for (var window : closed) {
 			var session = live.session(window.sessionId());
@@ -813,7 +811,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (requests == null) return;
 		// A session the guard has taken all reach from cannot claim, so the units it owns go back: recorded on the same
 		// queue the ping trigger uses, and started by the same drain with the same per-tick bound.
-		int exhausted = gladiatorsarius.coworld.server.handover.ZeroReachHandBacks.record(live, closed, requests);
+		int exhausted = gladiatorsarius.coworld.server.handover.ZeroReachHandBacks.record(spine.ledger(), live, closed,
+			requests);
 		if (exhausted > 0) {
 			CoWorldLog.debug("[tps] reach exhausted sessions={} handed back on this tick's drain", exhausted);
 		}

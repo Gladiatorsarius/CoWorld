@@ -62,6 +62,9 @@ class RequestedHandBacksTest {
 		var second = start(31L, requests);
 		assertEquals(PER_TICK, second.attempts(), "the hand-back did not continue: " + second);
 		assertEquals(UNITS - 2 * PER_TICK, second.remaining());
+		// The second tick must return the units the first one did not, not offer the same four again.
+		assertEquals(List.of(unit(4), unit(5), unit(6), unit(7)), List.copyOf(offered.subList(PER_TICK,
+			offered.size())), "the continuation did not move on to the next units: " + offered);
 
 		var third = start(32L, requests);
 		assertEquals(UNITS - 2 * PER_TICK, third.attempts(), "the last units were not handed back: " + third);

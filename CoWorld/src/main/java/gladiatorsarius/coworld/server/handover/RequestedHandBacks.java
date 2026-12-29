@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 
 /**
@@ -51,6 +52,8 @@ public final class RequestedHandBacks {
 			var started = SessionHandBack.start(ledger, handovers, units, session, tick, maxAttempts);
 			sessions.add(sessionId);
 			attempts += started.begun();
+			CoWorldLog.debug("[handover] hand-back started session={} attempts={} remaining={} tick={}", sessionId,
+				started.begun(), started.remaining(), tick);
 			remaining += started.remaining();
 			// The per-tick bound is what keeps one trigger from reserving a whole radius at once, so a session with
 			// more units than that keeps its place in the queue until it has none left to begin.

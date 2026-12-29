@@ -59,7 +59,7 @@ public final class ZeroReachHandBackGameTest {
 		var closed = window(windows, sessionId, 0L, 0L, 0L, FIVE_SECONDS, 0L);
 		session.applyReduction(closed.reduction());
 		helper.assertTrue(session.requestedRadius() == 0, "the session still has reach: " + session.requestedRadius());
-		helper.assertTrue(ZeroReachHandBacks.record(sessions, List.of(closed), requests) == 1,
+		helper.assertTrue(ZeroReachHandBacks.record(ledger, sessions, List.of(closed), requests) == 1,
 			"a session with no reach left recorded no hand-back request");
 		helper.assertTrue(requests.waiting(), "the request is not on the queue the tick drains");
 
@@ -81,11 +81,12 @@ public final class ZeroReachHandBackGameTest {
 		var session = sessions.session(sessionId);
 		var windows = new SessionTpsWindows(new TpsGuard(MIN_TPS, WINDOW_TICKS));
 		var requests = new HandBackRequests();
+		var ledger = new OwnershipLedger(10);
 
 		var closed = window(windows, sessionId, 0L, 0L, 0L, FIVE_SECONDS, 0L);
 		session.applyReduction(closed.reduction());
 		helper.assertTrue(session.requestedRadius() > 0, "the session lost all its reach: " + session.requestedRadius());
-		helper.assertTrue(ZeroReachHandBacks.record(sessions, List.of(closed), requests) == 0,
+		helper.assertTrue(ZeroReachHandBacks.record(ledger, sessions, List.of(closed), requests) == 0,
 			"a session that still has reach recorded a hand-back request");
 		helper.assertTrue(!requests.waiting(), "a request was queued for a session that can still claim");
 		helper.succeed();
