@@ -205,6 +205,82 @@ class SubServerSnapshotIntakeTest {
 	}
 
 	@Test
+	void aNewerQueuedSnapshotSupersedesAnOlderOne() {
+		own(CHUNK);
+		var intake = intake(4);
+		var older = snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION);
+		var newer = snapshot(SESSION, CHUNK, TICK + 5, VERSION + 3, GENERATION);
+
+		assertTrue(intake.accept(older));
+		assertTrue(intake.accept(newer));
+		assertEquals(1, intake.waiting(), "the older snapshot is superseded, not kept beside the newer one");
+
+		var installed = intake.drainAtTickTail(installer());
+
+		assertEquals(1, installed.stream().filter(attempt -> attempt.installed() != null).count());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 3), versions.boundary(CHUNK).orElseThrow());
+		assertEquals(1, attempted.size(), "the older snapshot never reaches the install path");
+	}
+
+	@Test
+	void anOlderSnapshotIsRefusedOnceANewerBoundaryIsInstalled() {
+		own(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(SESSION, CHUNK, TICK + 5, VERSION + 3, GENERATION));
+		intake.drainAtTickTail(installer());
+		var attemptsAfterTheNewer = attempted.size();
+
+		// A snapshot that arrives after a newer boundary anchored: installing it would write stale state over the newer
+		// state, and the boundary would refuse to move back.
+		assertTrue(intake.accept(snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION)));
+		var settled = intake.drainAtTickTail(installer());
+
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_STALE, settled.getFirst().refusal());
+		assertFalse(settled.getFirst().untrustworthy(), "nothing was written, so the chunk is not dropped");
+		assertEquals(attemptsAfterTheNewer, attempted.size(), "the stale snapshot never reaches the install path");
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 3), versions.boundary(CHUNK).orElseThrow());
+	}
+
+	@Test
+	void aDeferralThatNeverClearsAbandonsTheChunk() {
+		own(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		for (var tail = 0; tail < SubServerSnapshotInstall.Intake.MAX_DEFERRALS - 1; tail++) {
+			var deferred = intake.drainAtTickTail((snapshot, session) -> new SubServerSnapshotInstall.Result(
+				SubServerSnapshotInstall.Outcome.DEFERRED_PUBLICATION, null));
+			assertEquals(SubServerSnapshotInstall.Outcome.DEFERRED_PUBLICATION, deferred.getFirst().refusal());
+			assertFalse(deferred.getFirst().untrustworthy(), "a deferral is a wait, so the chunk is not dropped");
+			assertEquals(1, intake.waiting(), "the snapshot is still queued for the next tail");
+		}
+
+		var abandoned = intake.drainAtTickTail((snapshot, session) -> new SubServerSnapshotInstall.Result(
+			SubServerSnapshotInstall.Outcome.DEFERRED_PUBLICATION, null));
+
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_UNVERIFIED, abandoned.getFirst().refusal());
+		assertTrue(abandoned.getFirst().untrustworthy(), "a chunk this child can never install is abandoned");
+		assertEquals(0, intake.waiting());
+	}
+
+	@Test
+	void aDeferredSnapshotIsNotQueuedTwice() {
+		own(CHUNK);
+		var intake = intake(4);
+		var only = snapshot(CHUNK);
+		intake.accept(only);
+
+		intake.drainAtTickTail((snapshot, session) -> {
+			// The queue is drained while this runs, so a snapshot the link accepts now lands in the same queue the
+			// deferral is about to re-add to.
+			assertTrue(intake.accept(snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION)));
+			return new SubServerSnapshotInstall.Result(
+				SubServerSnapshotInstall.Outcome.DEFERRED_PUBLICATION, null);
+		});
+
+		assertEquals(1, intake.waiting(), "the same snapshot is queued once, not twice");
+	}
+
+	@Test
 	void aRepeatOfAWaitingSnapshotIsRefused() {
 		own(CHUNK);
 		var intake = intake(4);

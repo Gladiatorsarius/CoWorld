@@ -43,6 +43,9 @@ public final class ChunkSnapshotCapture {
 	 * <p>The light read takes the engine's publication gate, and the engine's worker holds it while it publishes any
 	 * column of the level; a capture taken then is refused. A caller that never compares the light - the install's own
 	 * comparison at the tail that wrote the chunk - must not be refused for a publication it does not read.
+	 *
+	 * <p>Comparison only: the bytes are a valid envelope with an empty light list, which is not any chunk's light.
+	 * Never install them, send them, anchor from them or store them as a snapshot.
 	 */
 	public static byte[] captureAtTickTailWithoutPublishedLight(ServerLevel level, LevelChunk chunk,
 			long completedTick, List<? extends Entity> entities, RngCapture.Partitions partitions) {

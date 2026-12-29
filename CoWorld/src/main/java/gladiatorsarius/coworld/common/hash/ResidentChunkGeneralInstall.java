@@ -168,11 +168,13 @@ public final class ResidentChunkGeneralInstall {
 			byte[] expectedSettled = withEntities(
 				withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), settled, limits);
 			if (!Arrays.equals(withoutDeferredLight(settled, limits), withoutDeferredLight(expectedSettled, limits))) {
+				// Named from the same two roots the comparison just compared: this capture carries no light, so the
+				// snapshot's light rows would otherwise be reported as a difference the install never judged.
 				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
 					position.x() + "," + position.z(),
-					differingFields(settled, withEntities(withSubTickCount(wanted,
-						ExtraCapture.currentSubTickCount(level), limits), settled, limits), limits),
-					ExtraCapture.currentSubTickCount(level), subTickCountOf(settled, limits));
+					differingFields(withoutDeferredLight(settled, limits),
+						withoutDeferredLight(expectedSettled, limits), limits),
+					subTickCountOf(expectedSettled, limits), subTickCountOf(settled, limits));
 				return Outcome.REFUSED_VERIFICATION;
 			}
 		} catch (RuntimeException failure) {
@@ -238,7 +240,6 @@ public final class ResidentChunkGeneralInstall {
 			var published = ResidentChunkLightBoundary.publication(level, position, lightRows);
 			if (published == ResidentChunkLightBoundary.Publication.PUBLISHED) return Outcome.INSTALLED;
 			if (published == ResidentChunkLightBoundary.Publication.QUEUED) return Outcome.PENDING_VERIFICATION;
-			byte[] expected = withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits);
 			byte[] after = null;
 			try {
 				after = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), entities, partitions);
@@ -249,11 +250,16 @@ public final class ResidentChunkGeneralInstall {
 			}
 			// The bytes differ and the caller has to drop the chunk, so say which part of the snapshot the recapture
 			// disagrees with: without it a refusal is one opaque answer.
-			CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
-				position.x() + "," + position.z(),
-				after == null ? "unreadable: native light publication in progress"
-					: differingFields(after, expected, limits),
-				subTickCountOf(expected, limits), after == null ? "unreadable" : subTickCountOf(after, limits));
+			if (after == null) {
+				CoWorldLog.info("[install] recapture differs chunk={} fields=unreadable sub_tick expected=unreadable"
+						+ " captured=unreadable reason=native light publication in progress",
+					position.x() + "," + position.z());
+			} else {
+				byte[] expected = withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits);
+				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
+					position.x() + "," + position.z(), differingFields(after, expected, limits),
+					subTickCountOf(expected, limits), subTickCountOf(after, limits));
+			}
 			return Outcome.REFUSED_VERIFICATION;
 		} catch (RuntimeException failure) {
 			CoWorldLog.info("[install] verification failed chunk={} reason={}",

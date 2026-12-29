@@ -56,6 +56,9 @@ public final class ExtraCapture {
 	 * any column of the level, so a capture taken then is refused. A comparison that leaves the light to a later tail
 	 * - the install's own comparison at the tail that wrote the chunk - has nothing to learn from that read and must
 	 * not be refused for it: a publication in progress would otherwise decline a read that never looks at the light.
+	 *
+	 * <p>Comparison only: the compound has an empty light list, which is not any chunk's light. Never restore it,
+	 * install it, send it or store it as a snapshot.
 	 */
 	public static void captureWithoutPublishedLight(LevelChunk chunk, CanonicalWriter writer) {
 		capture(chunk, writer, false);
