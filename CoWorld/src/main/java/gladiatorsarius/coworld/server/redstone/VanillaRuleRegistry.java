@@ -30,7 +30,7 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.van
  */
 public final class VanillaRuleRegistry {
     /** The rule source's own version. Bump it whenever a rule's published dependencies change. */
-    public static final int RULE_VERSION = 1;
+    public static final int RULE_VERSION = 2;
 
     private final BandTokens tokens;
     private final VanillaPistonMoveRule pistonMoves;

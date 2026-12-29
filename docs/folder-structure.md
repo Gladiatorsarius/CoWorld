@@ -297,7 +297,7 @@ server/
 │   ├── RedstoneRuleGate.java           # the server's one bound registry, built at start from the execution manifest's mod-set identity
 │   ├── VanillaObserverRule.java        # partial vanilla observer watched-face update rule
 │   ├── VanillaObserverRearNotificationRule.java # partial vanilla observer rear update paths
-│   ├── VanillaDirectedSignalRule.java  # partial vanilla signal edges into diode inputs (incl. dust rear, comparator side); other receivers unresolved
+│   ├── VanillaDirectedSignalRule.java  # partial vanilla signal edges into diode inputs (incl. dust rear, comparator side), plus a torch's or redstone block's edge into any other receiver; the rest unresolved
 │   ├── VanillaQuasiConnectivityRule.java # partial vanilla QC node above piston/sticky piston/dispenser/dropper, its eligible reads and separate notifications
 │   ├── VanillaConductorRule.java       # partial vanilla conductor paths: a source's direct signal into a conductor, its weak power into dust, mechanisms and diode rear inputs, wall-attached support changes
 │   ├── VanillaDustRule.java            # partial vanilla dust links: the horizontal link and the one-up/one-down links through the corner beside a wire

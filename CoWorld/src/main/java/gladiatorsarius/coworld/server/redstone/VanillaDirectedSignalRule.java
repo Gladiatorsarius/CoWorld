@@ -19,9 +19,14 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 
 /**
  * Partial Minecraft 26.3 rule for horizontal signal edges from diodes, observers, redstone blocks,
- * torches and dust into diode inputs.
- * A source it does not model at a diode input refuses the boundary. No matches does not establish
- * that the boundary is disconnected.
+ * torches and dust into diode inputs, plus the potential edge a standing torch, a wall torch or a
+ * redstone block makes into any other receiver across the seam.
+ *
+ * <p>A receiver that is not a diode refuses the boundary, with one exception: a standing torch, a
+ * wall torch or a redstone block publishes its own potential edge into it. Those three sources are
+ * constant or already face-checked, so a mechanism across the seam reads them whatever the
+ * contraption is doing, and no other rule publishes that edge. A source this rule does not model at
+ * a diode input refuses too. No matches does not establish that the boundary is disconnected.
  */
 public final class VanillaDirectedSignalRule implements Rule {
     @Override
@@ -84,7 +89,25 @@ public final class VanillaDirectedSignalRule implements Rule {
                 if (dustLinksModelled) continue;
                 throw bands.unsupported();
             }
-            if (!isVanillaDiode(receiver)) throw bands.unsupported();
+            // The receiver is neither air nor a diode, so this rule cannot characterise its read: a mechanism reads a
+            // source's signal on its own face, a conductor carries it, and a block that reads nothing is inert.
+            if (!isVanillaDiode(receiver)) {
+                // A wire's power into a non-diode keeps refusing: the dust rule publishes only a wire's own drawn
+                // connection, and what a wire does to a mechanism or a conductor across the seam is the read this
+                // rule cannot prove, so it stays refused rather than guessed (docs/redstone.md).
+                // A torch and a redstone block publish their own potential edge: a standing torch gives its signal
+                // to every face of the cell beside it, a wall torch to every face except the one it is attached to
+                // (which outputAcross already checks), and a redstone block fifteen to every face. A mechanism
+                // across the seam reads one of them whatever the contraption is doing, and no other rule publishes
+                // that edge, so publishing it widens the dependency set where refusing would leave the border
+                // unresolved for as long as the block stands.
+                if (source.is(Blocks.REDSTONE_TORCH) || source.is(Blocks.REDSTONE_WALL_TORCH)
+                        || source.is(Blocks.REDSTONE_BLOCK)) {
+                    edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(from), Node.block(to))));
+                    continue;
+                }
+                throw bands.unsupported();
+            }
 
             var rear = BandSteps.facing(bands, receiver, DiodeBlock.FACING);
             if (rear == across) continue; // A diode does not read input from its output face.
