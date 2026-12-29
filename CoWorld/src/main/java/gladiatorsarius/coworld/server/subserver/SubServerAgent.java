@@ -161,6 +161,9 @@ public final class SubServerAgent {
 		// that was still waiting for its light is no longer this child's to verify or to publish.
 		var position = new ChunkPos(chunkX, chunkZ);
 		snapshots.dropPending(dimension, position);
+		// The lane goes with the ownership: a lane left behind would keep applying outside inputs into a chunk another
+		// owner now writes.
+		inputs.forget(new ChunkHashComparer.ChunkKey(Identifier.parse(dimension), position));
 		versions.drop(Identifier.parse(dimension), position);
 		if (randoms.holds(position)) {
 			randoms.release(position);
@@ -359,11 +362,19 @@ public final class SubServerAgent {
 				CoWorldLog.debug("[subserver] offer attempt={} held={}", offer.attemptId(), held);
 			}
 			case HandoverPackets.Stop stop -> {
+				// Admit first: a stop the book refuses for room must leave ownership and the offers exactly as they
+				// were, or the child would hold an attempt it never answers while still owning the unit.
+				var admission = stops.stop(stop.attemptId(), stop.unit());
+				if (admission == SubServerStops.Admission.FULL) {
+					CoWorldLog.warn("[subserver] stop dropped attempt={} reason=book full", stop.attemptId());
+					return;
+				}
 				if (!ownership.stopped(stop.attemptId(), stop.unit())) {
 					// The attempt is not this child's, or it already names another unit: a stop for it is not one this
 					// child can answer, and capturing it would report a unit nobody offered.
 					CoWorldLog.warn("[subserver] stop dropped attempt={} reason=not this child's attempt",
 						stop.attemptId());
+					if (admission == SubServerStops.Admission.NEW) stops.abort(stop.attemptId());
 					return;
 				}
 				offers.retire(stop.attemptId());
@@ -373,13 +384,10 @@ public final class SubServerAgent {
 				}
 				// The reply is built and sent at a tick tail, never here: this is the link reader's thread, and the
 				// boundaries belong to the server thread.
-				switch (stops.stop(stop.attemptId(), stop.unit())) {
+				if (admission == SubServerStops.Admission.DUPLICATE) {
 					// A retransmitted stop names the same attempt and the same unit: the capture already in hand is
 					// the one to answer, because a second capture would select a second stop tick.
-					case DUPLICATE -> CoWorldLog.debug("[subserver] stop repeated attempt={}", stop.attemptId());
-					case FULL -> CoWorldLog.warn("[subserver] stop dropped attempt={} reason=book full",
-						stop.attemptId());
-					case NEW -> { }
+					CoWorldLog.debug("[subserver] stop repeated attempt={}", stop.attemptId());
 				}
 				CoWorldLog.debug("[subserver] stop attempt={} unit={}", stop.attemptId(), stop.unit());
 			}

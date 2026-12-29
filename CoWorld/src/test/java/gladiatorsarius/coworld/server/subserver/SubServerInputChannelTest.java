@@ -11,8 +11,10 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -42,7 +44,20 @@ class SubServerInputChannelTest {
 	private static final class Owned implements SubServerInputChannel.Lanes {
 		private final List<InputPackets.BlockUpdate> applied = new ArrayList<>();
 		private final Map<ChunkHashComparer.ChunkKey, SubServerInputLane> lanes = new HashMap<>();
+		private final Set<ChunkHashComparer.ChunkKey> left = new HashSet<>();
 		private final boolean refuseEverything;
+
+		/** The unit this chunk was in leaves, the way a commit to another owner takes it away. */
+		private void disown(ChunkHashComparer.ChunkKey chunk) {
+			left.add(chunk);
+		}
+
+		@Override
+		public boolean owns(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+			if (left.contains(chunk)) return false;
+			if (!OWNER.equals(ownerSession) || generation != GENERATION) return false;
+			return chunk.equals(CHUNK) || chunk.equals(SECOND);
+		}
 
 		private Owned(boolean refuseEverything) {
 			this.refuseEverything = refuseEverything;
@@ -189,6 +204,19 @@ class SubServerInputChannelTest {
 		assertEquals(1, channel.laneCount());
 		channel.tick(100L);
 		assertEquals(List.of(UPDATE), owned.applied);
+	}
+
+	@Test
+	void aLaneWhoseUnitLeftIsRefusedAndDropped() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+
+		owned.disown(CHUNK);
+
+		assertEquals(Routed.UNOWNED, channel.receive(frame(CHUNK, 2L, new UUID(0L, 84L), OWNER, GENERATION)),
+			"a lane left behind by a unit that left does not apply into a chunk another owner writes");
+		assertEquals(0, channel.laneCount(), "and it is gone rather than held for the next delivery");
 	}
 
 	@Test

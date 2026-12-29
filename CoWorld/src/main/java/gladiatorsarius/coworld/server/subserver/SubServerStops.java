@@ -7,6 +7,7 @@ import gladiatorsarius.coworld.server.deltasync.InputSnapshotCodecs;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.world.level.ChunkPos;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -35,11 +36,11 @@ public final class SubServerStops {
 			InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate> window) {
 	}
 
-	/** One member of a stopping unit, as it was frozen: what it had reached, and the lane and window it held. */
-	public record Member(long stoppedAt, SubServerChunkVersions.Boundary frontier, Frozen lane, byte[] window) {
-		public Member {
-			Objects.requireNonNull(frontier, "frontier");
-		}
+	/**
+	 * One member of a stopping unit that had a completed boundary when it was frozen: the tick it had reached, the lane
+	 * it held and that lane's encoded window.
+	 */
+	public record Member(long stoppedAt, Frozen lane, byte[] window) {
 	}
 
 	/**
@@ -51,6 +52,8 @@ public final class SubServerStops {
 	public static final class Pending {
 		private final TransferUnit unit;
 		private final Map<ChunkPos, Member> members = new HashMap<>();
+		/** Every lane the freeze took, including members with no boundary: a hand-back has to put all of them back. */
+		private final Map<ChunkPos, Frozen> lanes = new HashMap<>();
 		private String refusal;
 		private long capturedTick = Long.MIN_VALUE;
 		/** The state id this attempt was answered with, so a retransmitted stop is not answered a second time. */
@@ -72,13 +75,6 @@ public final class SubServerStops {
 			return ticks;
 		}
 
-		/** The boundary each member had reached, in the shape the reply is built from. */
-		public Map<ChunkPos, SubServerChunkVersions.Boundary> frontier() {
-			var boundaries = new HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
-			members.forEach((chunk, member) -> boundaries.put(chunk, member.frontier()));
-			return boundaries;
-		}
-
 		/** The encoded window each member's lane held, for the members whose lane had one. */
 		public Map<ChunkPos, byte[]> windows() {
 			var windows = new HashMap<ChunkPos, byte[]>();
@@ -88,14 +84,8 @@ public final class SubServerStops {
 			return windows;
 		}
 
-		/** The lane each member held when the unit was frozen, which is what an abort puts back. */
-		public Map<ChunkPos, Frozen> frozen() {
-			var lanes = new HashMap<ChunkPos, Frozen>();
-			members.forEach((chunk, member) -> {
-				if (member.lane() != null) lanes.put(chunk, member.lane());
-			});
-			return lanes;
-		}
+		/** Every lane the freeze took, which is what an abort or a refused reply puts back. */
+		public Map<ChunkPos, Frozen> frozen() { return Map.copyOf(lanes); }
 
 		public String refusal() { return refusal; }
 
@@ -192,11 +182,21 @@ public final class SubServerStops {
 					}
 				}
 			}
+			// The lane is kept whether or not this member has a boundary: a member with no boundary refuses the reply,
+			// and a refusal hands the unit back, so its lane has to come back too.
+			if (lane != null) pending.lanes.put(chunk, lane);
 			if (boundary.isEmpty()) {
 				// No entry is the record of "this member cannot be reported"; the report refuses on the missing entry.
 				continue;
 			}
-			pending.members.put(chunk, new Member(boundary.get().completedTick(), boundary.get(), lane, window));
+			pending.members.put(chunk, new Member(boundary.get().completedTick(), lane, window));
+		}
+		if (pending.members.size() != pending.unit.chunks().size()) {
+			// A member with no boundary refuses the whole reply, and it says so here rather than leaving the report to
+			// discover it from a map that is one entry short.
+			var unbound = new ArrayList<ChunkPos>(pending.unit.chunks());
+			unbound.removeAll(pending.members.keySet());
+			pending.refusal = "no completed boundary for " + unbound;
 		}
 	}
 

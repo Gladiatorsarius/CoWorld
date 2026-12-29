@@ -145,6 +145,31 @@ class SubServerStopsTest {
 	}
 
 	@Test
+	void aMemberWithNoBoundaryStillKeepsItsLaneForTheHandBack() {
+		var second = new ChunkPos(6, 3);
+		var secondKey = new ChunkHashComparer.ChunkKey(WORLD, second);
+		var unit = new TransferUnit(WORLD, Set.of(CHUNK, second));
+		var channel = new SubServerInputChannel((chunk, session, generation) ->
+			chunk.equals(KEY) || chunk.equals(secondKey)
+				? Optional.of(new SubServerInputLane(chunk, SESSION, GENERATION, (edited, update) -> { }))
+				: Optional.empty());
+		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE)));
+		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(second, 1L, new UUID(0L, 901L))));
+		var versions = new SubServerChunkVersions();
+		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L), "only one member has a boundary");
+		var stops = new SubServerStops();
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(12L, unit));
+
+		stops.capture(versions, channel, 40L);
+		var pending = stops.nextToReport(41L);
+
+		assertNotNull(pending);
+		assertNotNull(pending.getValue().refusal(), "a unit with an unbound member cannot be reported");
+		assertTrue(pending.getValue().frozen().keySet().containsAll(Set.of(CHUNK, second)),
+			"and the lane of the member with no boundary still comes back with the refusal");
+	}
+
+	@Test
 	void anAbortedAttemptHandsItsFrozenLaneBack() {
 		var channel = channel();
 		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(1L, CAUSE)));

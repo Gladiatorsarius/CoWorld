@@ -64,6 +64,16 @@ public final class SubServerInputChannel {
 		 */
 		Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, java.util.UUID ownerSession,
 			long generation);
+
+		/**
+		 * Whether this child still owns the chunk at that session and generation, asked before a held lane is used
+		 * again: a lane left behind by a unit that left would otherwise keep applying inputs into a chunk another owner
+		 * now writes. The default answers through {@link #laneFor}, which allocates; a factory that can answer cheaply
+		 * overrides it.
+		 */
+		default boolean owns(ChunkHashComparer.ChunkKey chunk, java.util.UUID ownerSession, long generation) {
+			return laneFor(chunk, ownerSession, generation).isPresent();
+		}
 	}
 
 	private final Lanes lanes;
@@ -93,6 +103,13 @@ public final class SubServerInputChannel {
 		var chunk = new ChunkHashComparer.ChunkKey(scope.dimension(),
 			new net.minecraft.world.level.ChunkPos(scope.x(), scope.z()));
 		SubServerInputLane lane = open.get(chunk);
+		if (lane != null && !lanes.owns(chunk, lane.ownerSession(), lane.generation())) {
+			// The unit this lane belonged to is gone, so the lane goes with it rather than applying into a chunk another
+			// owner writes. The question is about the lane's own scope, not the delivery's: a delivery naming another
+			// session is still the lane's to refuse as the wrong scope, not a reason to drop a lane this child holds.
+			forget(chunk);
+			return Routed.UNOWNED;
+		}
 		if (lane == null) {
 			var found = lanes.laneFor(chunk, scope.ownerSession(), scope.generation());
 			if (found.isEmpty()) return Routed.UNOWNED;
