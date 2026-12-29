@@ -76,18 +76,26 @@ public final class ChunkSnapshotCapture {
 		for (Entity entity : entities) {
 			if (entity.level() != level) throw new IllegalStateException("entity from another level");
 		}
-		return encodeRoot(level.dimension().identifier(), position, partition, writer -> {
-			BlockCapture.capture(chunk, writer);
-			BlockEntityCapture.capture(chunk, writer);
-			EntityCapture.capture(entities, writer);
-			ScheduledTickCapture.captureBlockTicks(chunk, completedTick, writer);
-			ScheduledTickCapture.captureFluidTicks(chunk, completedTick, writer);
+		Identifier dimension = level.dimension().identifier();
+		long started = System.nanoTime();
+		AdapterLog.logCaptureStart(dimension, completedTick);
+		// The five counts are what each section wrote, in the order adapter.md's capture-end line names them.
+		int[] written = new int[5];
+		byte[] root = encodeRoot(dimension, position, partition, writer -> {
+			written[0] = BlockCapture.capture(chunk, writer);
+			written[1] = BlockEntityCapture.capture(chunk, writer);
+			written[2] = EntityCapture.capture(entities, writer);
+			written[3] = ScheduledTickCapture.captureBlockTicks(chunk, completedTick, writer);
+			written[4] = ScheduledTickCapture.captureFluidTicks(chunk, completedTick, writer);
 			if (publishedLight) {
 				ExtraCapture.capture(chunk, writer);
 			} else {
 				ExtraCapture.captureWithoutPublishedLight(chunk, writer);
 			}
 		});
+		AdapterLog.logCaptureEnd(dimension, completedTick, written[0], written[1], written[2], written[3], written[4],
+			(System.nanoTime() - started) / 1_000L);
+		return root;
 	}
 
 	// The native section writers remain the only production source of these six sections.

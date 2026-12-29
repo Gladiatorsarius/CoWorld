@@ -50,13 +50,13 @@ public final class ScheduledTickCapture {
 		verified = true;
 	}
 
-	public static void captureBlockTicks(LevelChunk chunk, long captureTick, CanonicalWriter writer) {
-		capture("block_ticks", (LevelChunkTicks<Block>) chunk.getBlockTicks(), captureTick,
+	public static int captureBlockTicks(LevelChunk chunk, long captureTick, CanonicalWriter writer) {
+		return capture("block_ticks", (LevelChunkTicks<Block>) chunk.getBlockTicks(), captureTick,
 			ScheduledTickCapture::blockId, writer);
 	}
 
-	public static void captureFluidTicks(LevelChunk chunk, long captureTick, CanonicalWriter writer) {
-		capture("fluid_ticks", (LevelChunkTicks<Fluid>) chunk.getFluidTicks(), captureTick,
+	public static int captureFluidTicks(LevelChunk chunk, long captureTick, CanonicalWriter writer) {
+		return capture("fluid_ticks", (LevelChunkTicks<Fluid>) chunk.getFluidTicks(), captureTick,
 			ScheduledTickCapture::fluidId, writer);
 	}
 
@@ -138,12 +138,12 @@ public final class ScheduledTickCapture {
 	}
 
 	@SuppressWarnings("unchecked")
-	static <T> void capture(String root, LevelChunkTicks<T> ticks, long captureTick,
+	static <T> int capture(String root, LevelChunkTicks<T> ticks, long captureTick,
 							Function<T, String> target, CanonicalWriter writer) {
 		ensureVerified();
 		List<ScheduledTick<T>> all = new ArrayList<>((Queue<ScheduledTick<T>>) tickQueue.get(ticks));
 		addPending(all, (List<SavedTick<T>>) pendingTicks.get(ticks), captureTick);
-		write(root, all, target, writer);
+		return write(root, all, target, writer);
 	}
 
 	static <T> void addPending(List<ScheduledTick<T>> out, List<SavedTick<T>> pending,
@@ -155,7 +155,7 @@ public final class ScheduledTickCapture {
 		}
 	}
 
-	static <T> void write(String root, List<ScheduledTick<T>> ticks, Function<T, String> target,
+	static <T> int write(String root, List<ScheduledTick<T>> ticks, Function<T, String> target,
 						  CanonicalWriter writer) {
 		sort(ticks);
 		writer.beginList(root);
@@ -165,6 +165,7 @@ public final class ScheduledTickCapture {
 			writeEntry(writer, id, tick);
 		}
 		writer.end();
+		return ticks.size();
 	}
 
 	static void writeEntry(CanonicalWriter writer, String target, ScheduledTick<?> tick) {

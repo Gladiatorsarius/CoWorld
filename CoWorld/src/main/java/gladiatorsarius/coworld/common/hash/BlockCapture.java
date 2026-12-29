@@ -35,19 +35,25 @@ public final class BlockCapture {
 	private BlockCapture() {
 	}
 
-	public static void capture(LevelChunk chunk, CanonicalWriter writer) {
-		capture(chunk.getSections(), chunk.getMinY(), writer);
+	public static int capture(LevelChunk chunk, CanonicalWriter writer) {
+		return capture(chunk.getSections(), chunk.getMinY(), writer);
 	}
 
-	/** Writes the sections of one chunk whose lowest section starts at {@code minY}. */
-	public static void capture(LevelChunkSection[] sections, int minY, CanonicalWriter writer) {
+	/**
+	 * Writes the sections of one chunk whose lowest section starts at {@code minY}, and answers how many sections it
+	 * wrote, which is the number of rows the root's {@code blocks} list carries.
+	 */
+	public static int capture(LevelChunkSection[] sections, int minY, CanonicalWriter writer) {
 		writer.beginList("blocks");
+		int written = 0;
 		for (int index = 0; index < sections.length; index++) {
 			LevelChunkSection section = sections[index];
 			if (section.hasOnlyAir()) continue;
 			writeSection(writer, minY + index * BlockSectionFormat.SECTION_HEIGHT, section);
+			written++;
 		}
 		writer.end();
+		return written;
 	}
 
 	private static void writeSection(CanonicalWriter writer, int sectionY, LevelChunkSection section) {
