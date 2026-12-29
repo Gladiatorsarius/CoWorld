@@ -178,6 +178,7 @@ server/
 ├── ownership/                          # coremodel.md
 │   ├── OwnershipSpine.java             # the real server's one ledger, arbiter and TPS guard, built from the config
 │   ├── OwnershipSessions.java          # which accepted session, and so which owner, stands behind a connected player
+│   ├── ChunkOwnership.java             # who owns one chunk, as the tick policy and the topology filter ask it
 │   ├── OwnershipLedger.java            # committed owner + generation per chunk
 │   ├── ConsolidationReservations.java  # detached whole-set reservation from exact redstone evidence
 │   ├── ConsolidationReadiness.java     # detached preparation evidence bound to a live consolidation hold
@@ -242,8 +243,17 @@ server/
 │   └── VerificationShadowManager.java  # optional post-commit shadow comparison
 ├── entity/                             # entity-handover.md
 │   ├── EntityOwnershipTracker.java     # entity/group to chunk-owner mapping
-│   ├── EntityGroupGraph.java           # riding/leash components (common math)
-│   └── EntityTransferCoordinator.java  # final-tick group transfers via real server
+│   ├── EntityGroupMath.java           # riding/leash components (common math)
+│   ├── EntityGroupOrder.java           # the order one group's members are written in
+│   ├── EntityGroupInstall.java         # installs one group's members into a chunk's entity slots
+│   ├── EntityGroupInstalls.java        # the groups mid-transfer, and which members are held
+│   ├── EntityGroupStateProducer.java   # reads one group's complete state for a payload
+│   ├── EntityGroupTransfers.java       # which group is on its way where, at which attempt
+│   ├── EntityTransferCoordinator.java  # one dimension's group reconcile at a completed tick
+│   ├── ServerEntityGroupDelivery.java  # routes a group payload to the destination session's connection
+│   ├── ServerEntityGroupSlots.java     # the entity slots an install reads and writes
+│   ├── ServerEntityRoster.java         # one dimension's entities at a completed boundary
+│   └── ServerEntityStates.java         # one member's complete state, read out of the level
 ├── playerborder/                       # player-border-handover.md
 │   ├── PlayerAuthorityTracker.java     # which simulator owns each player
 │   ├── CrossingPredictor.java          # speed/direction prediction, warm standby trigger
