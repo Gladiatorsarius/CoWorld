@@ -49,25 +49,22 @@ public final class PlayerFreezeGameTest {
 	public void theServersTicksDoNotMoveAFrozenPlayer(GameTestHelper helper) {
 		ServerPlayer frozen = helper.makeMockServerPlayerInLevel();
 		ServerPlayer control = helper.makeMockServerPlayerInLevel();
-		// Held clear of the floor so gravity is what would move them, and nothing else.
-		frozen.setPos(frozen.getX(), frozen.getY() + 5.0, frozen.getZ());
-		control.setPos(control.getX(), control.getY() + 5.0, control.getZ());
-		frozen.setDeltaMovement(0.0, 0.0, 0.0);
-		control.setDeltaMovement(0.0, 0.0, 0.0);
-		double frozenStart = frozen.getY();
-		double controlStart = control.getY();
+		int frozenTicks = frozen.tickCount;
+		int controlTicks = control.tickCount;
 		var freeze = PlayerFreeze.server();
 		// The table is off in production until the whole player round trip exists; a gametest switches it on.
 		freeze.setEnabled(true);
 		freeze.freeze(frozen.getUUID(), new UUID(0, 71), 12L);
 
+		// The count of ticks each player actually received, not where they ended up: a player who is not ticked and a
+		// player who is ticked but has nowhere to fall look identical in a position, and only one of them is the guard.
 		helper.runAfterDelay(FALL_TICKS, () -> {
 			helper.assertTrue(freeze.frozen(frozen.getUUID()), "the freeze was lifted while the child still owns them");
-			helper.assertTrue(frozen.getY() == frozenStart,
-				"the server ticked a frozen player: y moved from " + frozenStart + " to " + frozen.getY());
-			helper.assertTrue(control.getY() < controlStart,
-				"the control player did not fall, so the ticks never reached the players and this proves nothing: y is "
-					+ control.getY());
+			helper.assertTrue(frozen.tickCount == frozenTicks,
+				"the server ticked a frozen player: " + frozen.tickCount + " ticks from " + frozenTicks);
+			helper.assertTrue(control.tickCount > controlTicks,
+				"the control player was not ticked either, so the ticks never reached the players and this proves "
+					+ "nothing: " + control.tickCount + " ticks from " + controlTicks);
 			freeze.unfreeze(frozen.getUUID(), PlayerFreeze.Reason.RETURNED);
 			helper.succeed();
 		});
