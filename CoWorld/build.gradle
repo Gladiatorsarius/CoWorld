@@ -36,7 +36,7 @@ fabricApi {
 // A game test that captures and installs a whole chunk root decodes more state than the default heap
 // holds, so the run carries 2G unless -PgameTestHeap asks for another size. A box with 2G of memory
 // runs one small test with a smaller heap instead of failing to start.
-def gameTestHeap = providers.gradleProperty('gameTestHeap').getOrElse('2G')
+def gameTestHeap = providers.gradleProperty('gameTestHeap').map { it.trim() }.filter { !it.isEmpty() }.getOrElse('2G')
 def gameTestFilter = providers.gradleProperty('gameTestFilter')
 
 loom {
@@ -57,15 +57,17 @@ def gameTestSources = fileTree('src/gametest/java').matching { include '**/*.jav
 def generatedGameTestFiles = layout.buildDirectory.dir('generated/gametest')
 // The id in src/gametest/resources/fabric.mod.json, which is the namespace of every test id.
 def gameTestModId = 'coworld-gametest'
+def gameTestModJson = file('src/gametest/resources/fabric.mod.json')
 def serverEntrypointMarker = '"__coworld_gametest_entrypoints__"'
 def clientEntrypointMarker = '"__coworld_client_gametest_entrypoints__"'
 
-// The method names a class declares with @GameTest, read across wrapped declarations: the annotation
-// may carry arguments over several lines, another annotation may follow it, and the signature may
-// start on a later line. A method the annotation marks manualOnly is left out, because the server
-// filters those out of a selection and the count comparison would otherwise be off by one.
+// The methods a class declares with @GameTest, read across wrapped declarations: the annotation may
+// carry arguments over several lines, another annotation may follow it, and the signature may start on
+// a later line. Each method carries the annotation's manualOnly flag: a class with such a method is
+// still registered, because it is an entrypoint and a person can still run it by name, but the server
+// filters it out of a selector match, so it gets no id and the count comparison stays true.
 def gameTestMethods = { String text ->
-	def names = []
+	def methods = []
 	def lines = text.readLines()
 	for (int i = 0; i < lines.size(); i++) {
 		if (!(lines[i] ==~ /\s*@GameTest\b.*/)) continue
@@ -79,18 +81,23 @@ def gameTestMethods = { String text ->
 			open += lines[end].count('(')
 			close += lines[end].count(')')
 		}
-		if (annotation =~ /manualOnly\s*=\s*true/) {
-			i = end
-			continue
-		}
 		def signature = lines[(end + 1)..<lines.size()].join(' ').trim()
 		while (signature.startsWith('@')) {
 			signature = signature.replaceFirst(/^@[A-Za-z0-9_.]+\s*(\((?:[^()]|\([^()]*\))*\))?\s*/, '')
 		}
 		def method = (signature =~ /([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/)
-		if (method.find()) names << method.group(1)
+		if (method.find()) {
+			methods << [name: method.group(1), manualOnly: (annotation =~ /manualOnly\s*=\s*true/).find()]
+		}
+		i = end
 	}
-	names
+	methods
+}
+
+// An abstract class cannot be an entrypoint: Fabric instantiates every entrypoint class, so registering
+// one kills the run at boot. Its methods belong to whatever concrete class carries them.
+def gameTestIsAbstract = { String text ->
+	(text =~ /(?m)\babstract\s+class\b/).find()
 }
 
 // The one scan. A class name comes from its source path, which is the same name the entrypoint list
@@ -99,17 +106,30 @@ def scanGameTests = { FileCollection sources ->
 	def server = [] as Set
 	def client = [] as Set
 	def ids = [] as Set
+	def texts = [:]
 	sources.files.sort { it.path }.each { source ->
 		def relative = gameTestSourceRoot.toPath().relativize(source.toPath()).toString().replace(File.separator, '/')
 		def className = relative.substring(0, relative.length() - '.java'.length()).replace('/', '.')
 		if (className.contains('.support.')) return
-		def text = source.getText('UTF-8')
+		texts[className] = source.getText('UTF-8')
+	}
+	def known = texts.keySet().collect { it.substring(it.lastIndexOf('.') + 1) } as Set
+	texts.each { className, text ->
+		if (gameTestIsAbstract(text)) return
+		// The server registers the entrypoint class and attributes an inherited test method to it, so a
+		// subclass of a game test class would get ids this scan cannot produce. Fail instead of writing a
+		// list that runs a subset and still reports success.
+		def parent = (text =~ /(?m)^.*\bclass\s+[A-Za-z0-9_$]+[^{]*\bextends\s+([A-Za-z0-9_$.]+)/)
+		if (parent.find() && known.contains(parent.group(1).tokenize('.').last())) {
+			throw new GradleException("${className} extends the game test class ${parent.group(1)}: the scan does not "
+				+ 'follow inherited @GameTest methods, so declare the test in the class that is registered')
+		}
 		def methods = gameTestMethods(text)
 		if (!methods.isEmpty()) server << className
 		if (text =~ /(?m)^.*\bimplements\b[^{]*\bFabricClientGameTest\b/) client << className
 		def simple = className.substring(className.lastIndexOf('.') + 1)
-		methods.each { method ->
-			ids << "${gameTestModId}:" + (simple + '_' + method).replaceAll(/([a-z])([A-Z])/, '$1_$2').toLowerCase()
+		methods.findAll { !it.manualOnly }.each { method ->
+			ids << "${gameTestModId}:" + (simple + '_' + method.name).replaceAll(/([a-z])([A-Z])/, '$1_$2').toLowerCase(Locale.ROOT)
 		}
 	}
 	[server: server.sort(), client: client.sort(), ids: ids.sort()]
@@ -144,6 +164,10 @@ def gameTestGlob = { String pattern ->
 def gameTestList = { String name ->
 	new File(generatedGameTestFiles.get().asFile, name).readLines('UTF-8').findAll { it.trim() }
 }
+
+// The selection belongs to checkGameTestFilter, not to the generated lists: writing it into that
+// directory would make the generator and every consumer of it out of date after a filtered run.
+def gameTestSelected = layout.buildDirectory.file('gametest/selected.txt')
 
 tasks.register('generateGameTestFiles') {
 	group = 'verification'
@@ -194,9 +218,15 @@ tasks.register('checkGameTestFilter') {
 	group = 'verification'
 	description = 'Fail before the server boots when -PgameTestFilter selects no game test, and record what it selects.'
 	dependsOn 'generateGameTestFiles'
+	// The selection is an output, so a different selector or a different id list has to re-run this
+	// instead of reusing the file it wrote last time.
+	inputs.property('gameTestFilter', gameTestFilter.orElse(''))
+	inputs.dir(generatedGameTestFiles).withPropertyName('gameTestFiles')
+	outputs.file(gameTestSelected)
 	doLast {
 		def selector = gameTestFilter.getOrNull()
-		def selected = new File(generatedGameTestFiles.get().asFile, 'selected.txt')
+		def selected = gameTestSelected.get().asFile
+		selected.parentFile.mkdirs()
 		if (selector == null) {
 			selected.setText('', 'UTF-8')
 			return
@@ -226,7 +256,7 @@ tasks.register('verifyGameTestFilter') {
 	doLast {
 		def selector = gameTestFilter.getOrNull()
 		if (selector == null) return
-		def selected = gameTestList('selected.txt')
+		def selected = gameTestSelected.get().asFile.readLines('UTF-8').findAll { it.trim() }
 		def log = gameTestLogFile.get().asFile
 		if (!log.isFile()) {
 			throw new GradleException("the game test server wrote no log at ${log}, so -PgameTestFilter=${selector} is unverified")
@@ -235,13 +265,17 @@ tasks.register('verifyGameTestFilter') {
 		if (line == null) {
 			throw new GradleException("the game test server never reported which tests it would run, so -PgameTestFilter=${selector} is unverified")
 		}
-		def count = (line =~ /Will run tests matching .* \((\d+) tests\)/)
-		if (!count.find()) {
-			throw new GradleException('the server log line carries no test count: ' + line.trim())
+		def reported = (line =~ /Will run tests matching (.*) \((\d+) tests\)/)
+		if (!reported.find()) {
+			throw new GradleException('the server log line carries no selector and test count: ' + line.trim())
 		}
-		if ((count.group(1) as int) != selected.size()) {
+		// The selector itself, not only the count: this is the proof that the filter reached the server.
+		if (reported.group(1) != selector) {
+			throw new GradleException("-PgameTestFilter=${selector} reached the server as ${reported.group(1)}: " + line.trim())
+		}
+		if ((reported.group(2) as int) != selected.size()) {
 			throw new GradleException("-PgameTestFilter=${selector} selects ${selected.size()} ids here but the server "
-				+ "ran ${count.group(1)} tests, so the selector model and the server disagree: " + line.trim())
+				+ "ran ${reported.group(2)} tests, so the selector model and the server disagree: " + line.trim())
 		}
 		println "the game test server ran ${selected.size()} tests for -PgameTestFilter=${selector}"
 	}
@@ -250,6 +284,11 @@ tasks.register('verifyGameTestFilter') {
 tasks.named('runGameTest') {
 	dependsOn 'checkGameTestFilter'
 	finalizedBy 'verifyGameTestFilter'
+	doFirst {
+		// verifyGameTestFilter reads the server's log, and a log left by an earlier run would pass its
+		// check without this run having written one.
+		delete gameTestLogFile.get().asFile
+	}
 	if (gameTestFilter.isPresent()) {
 		systemProperty 'fabric-api.gametest.filter', gameTestFilter.get()
 	}
@@ -261,6 +300,7 @@ tasks.named('test') {
 	// re-run it. Without these inputs an up-to-date build skips the guard exactly when a class was added.
 	inputs.files(gameTestSources).withPropertyName('gameTestSources')
 	inputs.dir(generatedGameTestFiles).withPropertyName('gameTestFiles')
+	inputs.file(gameTestModJson).withPropertyName('gameTestModJson')
 	systemProperty 'coworld.gametest.files', generatedGameTestFiles.get().asFile.absolutePath
 }
 
