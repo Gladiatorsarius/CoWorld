@@ -164,13 +164,19 @@ class HandBackSnapshotIntakeTest {
 		int limit = SnapshotPackets.SNAPSHOT_LIMIT;
 		var large = new byte[limit];
 
-		assertTrue(intake.chunk(ALICE.sessionId(), ALICE.sessionId(), OVERWORLD, WEST.x(), WEST.z(), 40, 20, 1, large,
-			101).accepted());
-		assertTrue(intake.chunk(ALICE.sessionId(), ALICE.sessionId(), OVERWORLD, EAST.x(), EAST.z(), 40, 20, 1, large,
-			101).accepted());
+		// A member travels twice, at two boundaries: its preparation while the source still ticks, and the state at the
+		// completed tick the stop named. Both are whole states of that member, not a repeat of one.
+		for (int state = 0; state < HandBackSnapshotIntake.STATES_PER_MEMBER; state++) {
+			long tick = 40 + state;
+			long version = 20 + state;
+			assertTrue(intake.chunk(ALICE.sessionId(), ALICE.sessionId(), OVERWORLD, WEST.x(), WEST.z(), tick, version,
+				1, large, 101).accepted());
+			assertTrue(intake.chunk(ALICE.sessionId(), ALICE.sessionId(), OVERWORLD, EAST.x(), EAST.z(), tick, version,
+				1, large, 101).accepted());
+		}
 
 		assertEquals(Decision.OVER_BUDGET, intake.chunk(ALICE.sessionId(), ALICE.sessionId(), OVERWORLD, EAST.x(),
-			EAST.z(), 40, 20, 1, STATE, 101).decision());
+			EAST.z(), 42, 22, 1, STATE, 101).decision());
 	}
 
 	@Test

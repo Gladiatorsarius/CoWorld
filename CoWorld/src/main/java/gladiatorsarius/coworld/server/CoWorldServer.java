@@ -109,6 +109,7 @@ import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
 import gladiatorsarius.coworld.server.entity.ServerEntityStates;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
+import gladiatorsarius.coworld.server.handover.HandBackInstalls;
 import gladiatorsarius.coworld.server.handover.HandBackEligibility;
 import gladiatorsarius.coworld.server.handover.LocalDestination;
 
@@ -179,6 +180,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static HandBackSnapshotIntake handBackIntake;
 	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
 	private static LocalDestination localDestination;
+	/** The seam that writes an accepted hand-back member into the real server's own copy at a paused tick tail. */
+	private static HandBackInstalls handBackInstalls;
 	/** The entity groups on their way to another owner, reconciled once per completed tick per owned level. */
 	private static EntityTransferCoordinator entityTransfers;
 	/** The members a group in flight holds out of the tick, shared with {@link EntityTickHold}. */
@@ -357,6 +360,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			localDestination = ownership == null ? null
 				: new LocalDestination(payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server));
+			handBackInstalls = localDestination == null ? null
+				: new HandBackInstalls(localDestination, HandBackInstalls.Member.production(
+						dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)),
+						new ServerChunkEntities()::entities));
 			var eligibility = claimEligibility;
 			handoverPeers = new HandoverPeers<ServerPlayer>(ownershipSessions,
 					id -> server.getPlayerList().getPlayer(id),
@@ -437,6 +444,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			tpsWindows = null;
 			if (handBackIntake != null) handBackIntake.clear();
 			handBackIntake = null;
+			if (handBackInstalls != null) handBackInstalls.clear();
+			handBackInstalls = null;
 			if (localDestination != null) localDestination.clear();
 			localDestination = null;
 			if (entityTransfers != null) entityTransfers.clear();
@@ -563,6 +572,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		});
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			tickChunkSnapshots();
+			// A hand-back member is written at this tail, before anything else this tick publishes: the level is not in
+			// the middle of its own tick here, which is the boundary the install requires.
+			var installs = handBackInstalls;
+			if (installs != null) installs.tick();
 			var spine = ownership;
 			if (spine != null) spine.tick(server.getTickCount());
 			var coordinator = handovers;
@@ -1092,9 +1105,50 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * coordinator's, exactly as a remote role's message is.
 	 */
 	private static void receiveLocal(CustomPacketPayload payload, MinecraftServer server) {
-		var destination = localDestination;
-		if (destination != null && destination.accept(payload)) return;
-		receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server);
+		routeLocal(payload, localDestination, CoWorldServer::forgetHandBack, CoWorldServer::stoppedHandBack,
+			handOver -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, handOver, server));
+	}
+
+	/**
+	 * The order one locally received payload is handled in, with every effect passed in so it can be driven without a
+	 * server.
+	 *
+	 * <p>The destination is asked first, because what a payload means depends on what it just did: a final marker is
+	 * only held once the destination has taken it, so the seam can only be told of the stop tick after that. The
+	 * attempt's own ending is then acted on whether or not the destination still held the attempt - the installation
+	 * attestation drops it before the commit reaches the real server, so a forget gated on the destination's answer
+	 * would leave the seam's installed members and the buffer's bytes behind for good - and everything the destination
+	 * did not consume is the coordinator's, exactly as a remote role's message is.
+	 *
+	 * @return whether the destination consumed the payload, so the coordinator must not see it
+	 */
+	static boolean routeLocal(CustomPacketPayload payload, LocalDestination destination,
+			java.util.function.LongConsumer forget, java.util.function.LongConsumer stopped,
+			java.util.function.Consumer<CustomPacketPayload> coordinator) {
+		boolean consumed = destination != null && destination.accept(payload);
+		if (payload instanceof HandoverPackets.Commit commit) forget.accept(commit.attemptId());
+		else if (payload instanceof HandoverPackets.Abort abort) forget.accept(abort.attemptId());
+		else if (payload instanceof HandoverPackets.FinalMarker marker) stopped.accept(marker.attemptId());
+		if (consumed) return true;
+		coordinator.accept(payload);
+		return false;
+	}
+
+	/**
+	 * The attempt's marker is held, so a member that already landed at the tick it names is the installation. The seam
+	 * settles exactly that attempt and nothing else, which is why it is told here rather than asking every tail.
+	 */
+	private static void stoppedHandBack(long attemptId) {
+		var installs = handBackInstalls;
+		if (installs != null) installs.stopped(attemptId);
+	}
+
+	/** Drop the seam's and the buffer's members for an attempt that committed or aborted. */
+	private static void forgetHandBack(long attemptId) {
+		var installs = handBackInstalls;
+		if (installs != null) installs.forget(attemptId);
+		var intake = handBackIntake;
+		if (intake != null) intake.assembly().forget(attemptId);
 	}
 
 	/**
@@ -1558,8 +1612,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/**
 	 * One chunk state a child sent back for a hand-back attempt it sources. The gate decides whether this connection
 	 * may write that chunk at all: the session has to be the committed source of a live attempt, at the generation
-	 * that attempt recorded for the member. The install seam that would consume an accepted state is not wired yet,
-	 * so an accepted payload is counted against the attempt's budget and dropped instead of buffered.
+	 * that attempt recorded for the member. A payload that completes its member is handed to the install seam, which
+	 * writes it at the next paused tail and attests the result.
 	 */
 	private static void receiveHandBackSnapshot(ServerPlayer player, SnapshotPackets.Snapshot snapshot) {
 		var intake = handBackIntake;
@@ -1569,6 +1623,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var verdict = intake.chunk(session, snapshot.sessionId(), snapshot.dimension(), snapshot.x(), snapshot.z(),
 			snapshot.completedTick(), snapshot.version(), snapshot.generation(), snapshot.canonical(), serverTick);
 		logHandBackVerdict("chunk", session, verdict, snapshot.dimension(), snapshot.x(), snapshot.z());
+		handBackMember(verdict, snapshot.dimension(), snapshot.x(), snapshot.z());
 	}
 
 	/** One part of a chunk state a child sent back; the same gate, with the payload's own part bound. */
@@ -1580,6 +1635,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var verdict = intake.part(session, part.sessionId(), part.dimension(), part.x(), part.z(), part.index(),
 			part.total(), part.completedTick(), part.version(), part.generation(), part.part(), serverTick);
 		logHandBackVerdict("part", session, verdict, part.dimension(), part.x(), part.z());
+		handBackMember(verdict, part.dimension(), part.x(), part.z());
+	}
+
+	/**
+	 * Hand one member the gate accepted and the assembly completed to the install seam. The member leaves the buffer
+	 * here, so the seam is the only holder and a second payload for it has to be a fresh state.
+	 */
+	private static void handBackMember(HandBackSnapshotIntake.Verdict verdict, Identifier dimension, int x, int z) {
+		var installs = handBackInstalls;
+		var intake = handBackIntake;
+		if (installs == null || intake == null || !verdict.complete()) return;
+		var state = intake.assembly().take(verdict.offer(), dimension, x, z);
+		if (state != null) installs.accept(verdict.offer(), state);
 	}
 
 	private static void logHandBackVerdict(String kind, UUID session, HandBackSnapshotIntake.Verdict verdict,

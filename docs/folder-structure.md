@@ -243,6 +243,7 @@ server/
 │   ├── HandoverCoordinator.java        # offer and adopt driver: readiness, stop, marker, install, commit, abort and its retry
 │   ├── LocalDestination.java           # the real server's own destination role: holds the offer, attests readiness and installation
 │   ├── HandBackMemberInstall.java      # writes one hand-back member into the real server's chunk and verifies it
+│   ├── HandBackInstalls.java           # the real server's hand-back install seam: write at a paused tail, attest to the destination role
 │   ├── HandBackRequests.java           # the hand-backs a trigger asked for, recorded off the tick thread and drained on it
 │   ├── RequestedHandBacks.java         # the tick that drains them: one session once, bounded attempts per tick
 │   ├── SessionHandBack.java            # begins the attempts that return everything one session owns, whole units only

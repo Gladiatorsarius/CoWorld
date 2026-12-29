@@ -23,13 +23,22 @@ import net.minecraft.world.level.ChunkPos;
  *
  * <p>The bytes a session may send for one attempt are bounded by that unit's own size: a member may not send more
  * than {@link SnapshotPackets#SNAPSHOT_LIMIT} across its chunk payload and its parts together, so a client cannot
- * use a small unit to buffer an unbounded stream. A part's count bound is the payload's own ({@link
- * SnapshotPackets#MAX_PARTS}).
+ * use a small unit to buffer an unbounded stream. A member travels twice, though - its state while the source keeps
+ * ticking, and the state at the completed tick the stop named - so the attempt's own allowance is
+ * {@link #STATES_PER_MEMBER} states per member and nothing beyond that. A part's count bound is the payload's own
+ * ({@link SnapshotPackets#MAX_PARTS}).
  *
  * <p>This class decides acceptance only. It installs nothing, so it does not attest a boundary and does not answer
  * readiness; the caller that holds the destination's install seam does that. Server thread only.
  */
 public final class HandBackSnapshotIntake {
+	/**
+	 * How many complete states one member of an attempt may send: its preparation while the source still ticks, and
+	 * the state at the completed tick the stop named. Nothing else is expected of a source, and the attempt's byte
+	 * allowance is this many states per member.
+	 */
+	public static final int STATES_PER_MEMBER = 2;
+
 	/** What the gate decided about one inbound payload. */
 	public enum Decision {
 		/** The payload comes from the source of a live attempt, at that attempt's generation, for one of its chunks. */
@@ -161,7 +170,7 @@ public final class HandBackSnapshotIntake {
 			if (!unit.dimension().equals(dimension) || !unit.chunks().contains(chunk)) continue;
 			Long recorded = offer.sourceGenerations().get(chunk);
 			if (recorded == null || recorded != generation) return new Verdict(Decision.WRONG_GENERATION, offer);
-			long allowance = (long) unit.chunks().size() * SnapshotPackets.SNAPSHOT_LIMIT;
+			long allowance = (long) unit.chunks().size() * STATES_PER_MEMBER * SnapshotPackets.SNAPSHOT_LIMIT;
 			long used = spendingOn.getOrDefault(connectionSession, -1L) == offer.id()
 				? spent.getOrDefault(connectionSession, 0L) : 0L;
 			if (used + bytes > allowance) {

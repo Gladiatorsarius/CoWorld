@@ -146,6 +146,19 @@ public final class LocalDestination {
 		return finalStateInstalled(attemptId);
 	}
 
+	/**
+	 * The completed tick this attempt's source named for one member when it stopped, or empty while no final marker is
+	 * held for the attempt or the member is not in its unit. The install seam compares a state it wrote against it: the
+	 * state at that tick is the attempt's final state, and every earlier one is preparation.
+	 */
+	public java.util.OptionalLong stoppedTick(long attemptId, net.minecraft.world.level.ChunkPos member) {
+		var attempt = held.get(attemptId);
+		if (attempt == null || attempt.finalState() == null || member == null) return java.util.OptionalLong.empty();
+		if (!attempt.unit().chunks().contains(member)) return java.util.OptionalLong.empty();
+		Long stopped = attempt.finalState().lastCompletedTicksAtStop().get(member);
+		return stopped == null ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(stopped);
+	}
+
 	/** Whether this destination holds the attempt at all. */
 	public boolean holding(long attemptId) {
 		return held.containsKey(attemptId);
