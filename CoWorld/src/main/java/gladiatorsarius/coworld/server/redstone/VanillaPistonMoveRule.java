@@ -77,8 +77,7 @@ public final class VanillaPistonMoveRule {
     public Family family() {
         return Family.PISTONS_MOVING_BLOCKS;
     }
-    private static final Direction[] FACES = Direction.values();
-    private static final String AIR = "minecraft:air";
+    private static final Direction[] FACES = BandSteps.FACES;
 
     private final VanillaObserverRule.StateResolver resolver;
 
@@ -188,7 +187,7 @@ public final class VanillaPistonMoveRule {
         for (var face : FACES) {
             var observer = step(position, face);
             if (observer == null || !inside(bands, observer) || affected.contains(observer)) continue;
-            var state = resolve(bands, bands.stateAt(observer));
+            var state = BandSteps.state(bands, bands.stateAt(observer), resolver);
             if (!state.is(Blocks.OBSERVER)) continue;
             if (!position.equals(step(observer, facing(state)))) continue;
             if (!spans(boundary, position, observer)) continue;
@@ -233,13 +232,6 @@ public final class VanillaPistonMoveRule {
         if (x != (int) x || y != (int) y || z != (int) z) return null;
         var target = new Position((int) x, (int) y, (int) z);
         return origin.isFaceAdjacent(target) ? target : null;
-    }
-
-    private BlockState resolve(Bands bands, String token) {
-        if (AIR.equals(token)) return Blocks.AIR.defaultBlockState(); // Omitted summary cells are known air.
-        var state = resolver.resolve(token);
-        if (state == null) throw bands.unsupported();
-        return state;
     }
 
     private static Direction facing(BlockState state) {
