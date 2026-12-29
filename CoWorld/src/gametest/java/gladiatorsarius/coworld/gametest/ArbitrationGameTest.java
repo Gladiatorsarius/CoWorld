@@ -48,6 +48,13 @@ public final class ArbitrationGameTest {
 	private static final int HEIGHT = 384;
 	/** Above the terrain the fixture builds on, so nothing natural reaches into the seam columns. */
 	private static final int DUST_Y = 200;
+	/**
+	 * The row inside its chunk the line is built on. The notification rule keeps a boundary together when a receiver
+	 * sits in a seam column, and a redstone wire is one of the receivers, so a line on its chunk row's first or last
+	 * row connects every member to the row above or below: a three-chunk line then resolves as six. The middle row of
+	 * the chunk is never a seam column of the boundary between two chunk rows.
+	 */
+	private static final int LINE_ROW = 8;
 	/** A refused capture drops its boundary until something marks it again, so the fixture retries a few times. */
 	private static final int CAPTURE_ATTEMPTS = 4;
 	/** How many locations the fixture tries before it gives up on finding bands the rules accept. */
@@ -467,7 +474,8 @@ public final class ArbitrationGameTest {
 		// Away from the structure itself: the framework's own blocks in a band are unknown states to the
 		// vanilla rules, and an unknown cell legitimately refuses the boundary.
 		var origin = helper.absolutePos(new BlockPos(offset, DUST_Y, offset + row));
-		var first = new Chunk(origin.getX() >> 4, origin.getZ() >> 4);
+		int lineZ = (origin.getZ() & ~15) + LINE_ROW;
+		var first = new Chunk(origin.getX() >> 4, lineZ >> 4);
 		var chunks = new ArrayList<Chunk>(count);
 		for (int index = 0; index < count; index++) {
 			chunks.add(new Chunk(first.x() + index, first.z()));
@@ -486,7 +494,7 @@ public final class ArbitrationGameTest {
 		for (int index = 1; index < count; index++) {
 			int borderX = (first.x() + index) * 16;
 			for (int dx = -2; dx <= 1; dx++) {
-				var pos = new BlockPos(borderX + dx, DUST_Y, origin.getZ());
+				var pos = new BlockPos(borderX + dx, DUST_Y, lineZ);
 				place(helper, pos.below(), Blocks.STONE.defaultBlockState());
 				place(helper, pos, Blocks.REDSTONE_WIRE.defaultBlockState());
 			}
