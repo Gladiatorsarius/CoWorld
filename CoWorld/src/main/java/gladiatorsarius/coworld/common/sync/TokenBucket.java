@@ -62,6 +62,21 @@ public final class TokenBucket {
 		return true;
 	}
 
+	/**
+	 * Gives back credit a caller took but did not spend, so an answer that filled less than its allowance does not
+	 * lose it. The balance never rises above the limit: one second of allowance is all the bucket holds.
+	 */
+	public synchronized void refund(long bytes) {
+		if (bytes < 0) {
+			throw new IllegalArgumentException("negative refund");
+		}
+		if (limit == 0 || bytes == 0) {
+			return;
+		}
+		refill();
+		credit = Math.min((double) limit, credit + (double) bytes);
+	}
+
 	private void refill() {
 		long now = nanoTime.getAsLong();
 		long elapsed = now - lastNanos;

@@ -13,7 +13,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ProtocolVersionTest {
 	@Test
 	void announcedIsTheNumberEveryDeployedPeerSees() {
-		assertEquals(1, ProtocolVersion.ANNOUNCED, "a session needs both sides on this number, so it is pinned");
+		// Pinned because a session needs both sides on this number, and because the world transfer is offered only to
+		// a peer that announced it: a build that announced V1 would offer no manifest at all.
+		assertEquals(3, ProtocolVersion.ANNOUNCED);
+		assertEquals(ProtocolVersion.V3, ProtocolVersion.ANNOUNCED, "the world transfer's version is what is announced");
 	}
 
 	@Test

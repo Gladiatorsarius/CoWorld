@@ -7,6 +7,13 @@
 
 # Bugs
 
+## A received world part was written out of order and refused the child launch
+
+- **Bug:** A client receiving the server's world wrote one of the parts on the client thread while earlier parts were still queued. The part did not start where its entry ended, the receiver refused it, and that refusal refused the whole transfer and the child launch that waited on the world: the client could not start at all.
+- **Cause:** `ClientNetworkBridge.onWorldPart` handed each part to the shared sync worker, and when that worker's queue was full it wrote the part where it arrived instead. The worker is serial, so the queued parts kept their order - the fallback was the one write outside it.
+- **Fix:** The parts have a serial worker of their own (`WorldPartWriter`). Every part is queued there, none is written on the thread that received it, and none is dropped when a queue is full, because a part dropped mid-entry makes every later part of that entry out of order. The writer says when it holds more than 32 MiB, which stops the transfer asking the server for another answer until the disk catches up, and it refuses the transfer itself when a part cannot be written instead of posting that discard to the client thread. A launch the deadline refuses now refuses its transfer too, so a world that ran out of time is not left staged on the client's disk. The server gives back the part of an answer's speed allowance that a send stopped part way never carried.
+- **Test:** `WorldPartWriterTest` drives the writer with a queue the test runs itself: a part is not written where it arrived, a part that arrives while an earlier one is queued is written after it and the transfer completes, a part of another revision is ignored, a part that cannot be written refuses the transfer and the parts queued behind it, and the writer stops the transfer queueing more once it holds enough. The transfer's own cases still pass in `ClientWorldTransferTest`. No live client or server run was performed.
+
 ## A band capture crashed the server on a block entity with no collision box
 
 - **Bug:** A live server died in the server tick loop with `java.lang.UnsupportedOperationException: No bounds for empty shape` at `VanillaBandFacts.blockEntity`, reached through `ResidentBorderBandCapture.captureFacts` -> `captureBand` -> `captureAtTickTail` -> `BorderBandCaptureDriver.tick` on `END_SERVER_TICK`. The log before it showed the capture working normally ("bands captured count=4 refused=0 queued=328"), so any band containing such a cell killed the whole server on the tick it was captured.

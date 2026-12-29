@@ -28,6 +28,15 @@ class WorldPartStreamTest {
 		return new WorldManifest(List.of(entries), List.of(), total);
 	}
 
+	/** A have-list naming these entries in full, which is what a client that holds them answers with. */
+	private static WorldHave held(WorldManifest manifest, int... indexes) {
+		long[] counts = new long[indexes.length];
+		for (int position = 0; position < indexes.length; position++) {
+			counts[position] = manifest.entries().get(indexes[position]).storedLength();
+		}
+		return new WorldHave(indexes, counts);
+	}
+
 	private static byte[] bytes(int length) {
 		byte[] data = new byte[length];
 		for (int i = 0; i < length; i++) {
@@ -40,7 +49,7 @@ class WorldPartStreamTest {
 	void everyByteOfAnEntryIsPlannedExactlyOnce() throws Exception {
 		WorldManifest manifest = manifest(entry(WorldRoot.WORLD, "level.dat", 100L));
 
-		List<WorldPartStream.Part> parts = WorldPartStream.plan(manifest, new int[0], 32);
+		List<WorldPartStream.Part> parts = WorldPartStream.plan(manifest, WorldHave.none(), 32);
 
 		assertEquals(4, parts.size());
 		assertEquals(List.of(
@@ -58,7 +67,7 @@ class WorldPartStreamTest {
 			entry(WorldRoot.DATAPACKS, "pack.zip", 10L),
 			entry(WorldRoot.STATISTICS, "player.json", 10L));
 
-		List<WorldPartStream.Part> parts = WorldPartStream.plan(manifest, new int[] {0, 2}, 32);
+		List<WorldPartStream.Part> parts = WorldPartStream.plan(manifest, held(manifest, 0, 2), 32);
 
 		assertEquals(1, parts.size());
 		assertEquals(new WorldPartStream.Part(1, 0L, 10), parts.get(0));
@@ -70,7 +79,7 @@ class WorldPartStreamTest {
 			entry(WorldRoot.WORLD, "level.dat", 10L),
 			entry(WorldRoot.PLAYERS, "player.dat", 10L));
 
-		assertTrue(WorldPartStream.plan(manifest, new int[] {0, 1}, 32).isEmpty());
+		assertTrue(WorldPartStream.plan(manifest, held(manifest, 0, 1), 32).isEmpty());
 	}
 
 	@Test
@@ -78,7 +87,7 @@ class WorldPartStreamTest {
 		// A zero-length file needs no bytes: the client creates it from the manifest, since a part never carries none.
 		WorldManifest manifest = manifest(entry(WorldRoot.WORLD, "empty.dat", 0L));
 
-		assertTrue(WorldPartStream.plan(manifest, new int[0], 32).isEmpty());
+		assertTrue(WorldPartStream.plan(manifest, WorldHave.none(), 32).isEmpty());
 	}
 
 	@Test
@@ -87,7 +96,7 @@ class WorldPartStreamTest {
 			entry(WorldRoot.WORLD, "level.dat", 40L),
 			entry(WorldRoot.DATAPACKS, "pack.zip", 5L));
 
-		List<WorldPartStream.Part> parts = WorldPartStream.plan(manifest, new int[0], 20);
+		List<WorldPartStream.Part> parts = WorldPartStream.plan(manifest, WorldHave.none(), 20);
 
 		assertEquals(List.of(
 			new WorldPartStream.Part(0, 0L, 20),
@@ -100,7 +109,7 @@ class WorldPartStreamTest {
 		byte[] original = bytes(70);
 		WorldManifest manifest = manifest(entry(WorldRoot.WORLD, "level.dat", 70L));
 
-		List<WorldPartStream.Part> parts = WorldPartStream.plan(manifest, new int[0], 32);
+		List<WorldPartStream.Part> parts = WorldPartStream.plan(manifest, WorldHave.none(), 32);
 		byte[] rebuilt = new byte[70];
 		for (WorldPartStream.Part part : parts) {
 			byte[] data = WorldPartStream.read(new ByteArrayInputStream(original), part);
@@ -142,17 +151,19 @@ class WorldPartStreamTest {
 	void aPlanRefusesAHeldListItCouldNotHaveReceived() throws Exception {
 		WorldManifest manifest = manifest(entry(WorldRoot.WORLD, "level.dat", 10L));
 
-		assertThrows(IllegalArgumentException.class, () -> WorldPartStream.plan(manifest, new int[] {1}, 32));
-		assertThrows(IllegalArgumentException.class, () -> WorldPartStream.plan(manifest, new int[] {-1}, 32));
+		assertThrows(IllegalArgumentException.class,
+			() -> WorldPartStream.plan(manifest, new WorldHave(new int[] {1}, new long[] {0L}), 32));
+		assertThrows(IllegalArgumentException.class, () -> WorldPartStream.plan(manifest, new WorldHave(new int[] {-1}, new long[] {0L}), 32));
 	}
 
 	@Test
 	void aPlanRefusesAPartSizeTheWireCannotCarry() throws Exception {
 		WorldManifest manifest = manifest(entry(WorldRoot.WORLD, "level.dat", 10L));
 
-		assertThrows(IllegalArgumentException.class, () -> WorldPartStream.plan(manifest, new int[0], 0));
+		assertThrows(IllegalArgumentException.class, () -> WorldPartStream.plan(manifest, WorldHave.none(), 0));
 		assertThrows(IllegalArgumentException.class,
-			() -> WorldPartStream.plan(manifest, new int[0], gladiatorsarius.coworld.common.protocol.SyncPackets.MAX_PART_BYTES + 1));
+			() -> WorldPartStream.plan(manifest, WorldHave.none(),
+				gladiatorsarius.coworld.common.protocol.SyncPackets.MAX_PART_BYTES + 1));
 	}
 
 	@Test
@@ -163,7 +174,7 @@ class WorldPartStreamTest {
 		}
 		WorldManifest manifest = new WorldManifest(List.copyOf(entries), List.of(), 24L);
 
-		List<WorldPartStream.Part> parts = WorldPartStream.plan(manifest, new int[] {1, 4}, 4);
+		List<WorldPartStream.Part> parts = WorldPartStream.plan(manifest, held(manifest, 1, 4), 4);
 
 		assertEquals(List.of(
 			new WorldPartStream.Part(0, 0L, 4),

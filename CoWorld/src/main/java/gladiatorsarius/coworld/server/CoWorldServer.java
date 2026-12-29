@@ -22,6 +22,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
 
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.storage.LevelResource;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
@@ -32,12 +33,19 @@ import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.config.ModStateDomains;
 import gladiatorsarius.coworld.server.ownership.ChunkStateMods;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
+import gladiatorsarius.coworld.server.handshake.HandshakeTick;
 import gladiatorsarius.coworld.server.handshake.ServerSettings;
 import java.io.IOException;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
 import gladiatorsarius.coworld.common.sync.ManifestBuilder;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
+import gladiatorsarius.coworld.common.sync.WorldRoots;
 import gladiatorsarius.coworld.server.sync.ModStateEvidence;
+import gladiatorsarius.coworld.server.sync.WorldManifestSend;
+import gladiatorsarius.coworld.server.sync.WorldPartSender;
+import gladiatorsarius.coworld.server.sync.WorldPartSource;
+import gladiatorsarius.coworld.server.sync.WorldTransferHandoff;
+import gladiatorsarius.coworld.server.sync.WorldManifestSource;
 import gladiatorsarius.coworld.server.sync.TableModStateEvidence;
 import gladiatorsarius.coworld.server.sync.ModStateTable;
 import gladiatorsarius.coworld.server.handshake.Rejection;
@@ -462,6 +470,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (session != null && coordinator != null) coordinator.abandon(session);
 				var lanes = cycleLanes;
 				if (session != null && lanes != null) lanes.disconnect(session.sessionId());
+				if (session != null) worldTransfers.forget(session.sessionId());
 				// A session id is never reused, so its failure history ends with the connection.
 				if (session != null) childFailures.forget(session.sessionId());
 				// Its chunks are not the real server's again yet: the grace runs first, and the return happens on a
@@ -475,15 +484,18 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			long tick = server.getTickCount();
 			sync.tick();
 			HANDSHAKES.forEach((player, handler) -> {
-				if (handler.state() == HandshakeHandler.State.NORMAL_PLAY) return;
-				handler.tick(tick);
-				sendHandshakeResult(player, null, handler.pollKeepAlive());
-				Object expired = handler.expiredResult();
+				// The accept this session gets is decided here, so the peer facts it carries are read here: the tick
+				// loop is the only path that produces one.
+				HandshakeTick.Result probed = HandshakeTick.poll(handler, tick);
+				if (probed != null) sendHandshakeResult(player, null, probed);
+				HandshakeTick.Result expired = HandshakeTick.expired(handler);
 				if (expired != null) sendHandshakeResult(player, null, expired);
 			});
 		});
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncCacheStatus.TYPE,
 			(payload, context) -> sync.onCacheStatus(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncWorldHave.TYPE,
+			(payload, context) -> receiveWorldHave(context.player(), context.responseSender(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncAdmissionResult.TYPE,
 			(payload, context) -> sync.onResult(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.Hello.TYPE, (payload, context) -> {
@@ -492,8 +504,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 					modStateEvidence, carriedSettings));
 			Object result = handler.receiveHello(payload);
-		sendHandshakeResult(context.player(), context.responseSender(), result,
-			handler.declaredCache());
+			sendHandshakeResult(context.player(), context.responseSender(), HandshakeTick.of(handler, result));
 		});
 		ServerChunkEvents.CHUNK_LOAD.register((level, chunk, status) -> {
 			var driver = borders;
@@ -1617,15 +1628,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		}
 	}
 
-	private static void sendHandshakeResult(ServerPlayer player, PacketSender sender, Object result) {
-		sendHandshakeResult(player, sender, result, null);
-	}
-
-	private static void sendHandshakeResult(ServerPlayer player, PacketSender sender, Object result,
-											CoWorldPackets.CacheDeclaration declared) {
-		switch (result) {
-			case null -> { }
-			case CoWorldPackets.Accept accept -> sendAccepted(player, sender, accept, declared);
+	/**
+	 * Send one handshake result, with the peer facts it was produced with.
+	 *
+	 * <p>There is no overload without those facts: an accept carries the cache the client declared and the version it
+	 * announced, and a result sent without them is an accept that offers no world manifest and starts a sync that
+	 * declares nothing.
+	 */
+	private static void sendHandshakeResult(ServerPlayer player, PacketSender sender, HandshakeTick.Result result) {
+		if (result == null) return;
+		switch (result.payload()) {
+			case CoWorldPackets.Accept accept -> sendAccepted(player, sender, accept, result);
 			case CoWorldPackets.Decline decline -> sendDeclined(player, sender, decline);
 			case Rejection rejection -> rejectPlayer(player, rejection);
 			case ClientboundKeepAlivePacket keepAlive -> sendPacket(player, sender, keepAlive);
@@ -1634,7 +1647,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	private static void sendAccepted(ServerPlayer player, PacketSender sender, CoWorldPackets.Accept accept,
-									 CoWorldPackets.CacheDeclaration declared) {
+									 HandshakeTick.Result peerFacts) {
 		CoWorldLog.info("[handshake] accepted player={} radius={}", player.getGameProfile().name(), accept.requestedRadius());
 		var owned = ownershipSessions;
 		if (owned != null) owned.bind(player.getUUID(), accept.sessionId());
@@ -1646,9 +1659,138 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var server = player.level().getServer();
 		if (exchange != null && server != null) exchange.join(accept.sessionId(), server.getTickCount());
 		sendPayload(player, sender, accept);
+		// The world this session will stage before its child ticks, sent right after the accept so the client has it
+		// while the execution files are still arriving. The world transfer is a V3 payload, so a peer that agreed an
+		// older version is offered no manifest at all rather than a manifest whose parts it could not read.
+		if (peerFacts.offersWorldManifest()) {
+			sendWorldManifest(player, sender, accept.sessionId(), accept.syncSpeedLimit());
+		} else {
+			CoWorldLog.debug("[sync] no world manifest offered player={} peer_protocol={}",
+				player.getGameProfile().name(), peerFacts.peerProtocolVersion());
+		}
 		if (player.level().getServer() != null) {
 			sync.start(player.level().getServer(), player, accept.sessionId(), accept.syncSpeedLimit(),
-				declared);
+				peerFacts.declared());
+		}
+	}
+
+	/** What each live session was sent, so its have-list can be answered against that revision. */
+	private static final WorldTransferHandoff worldTransfers = new WorldTransferHandoff();
+
+	/**
+	 * Builds the world manifests off the server thread: the capture hashes the world's metadata, datapacks and player
+	 * data, and a tick that waits for that is a tick every player pays for.
+	 */
+	private static final java.util.concurrent.ExecutorService WORLD_MANIFESTS =
+		java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+			Thread thread = new Thread(task, "coworld-world-manifest");
+			thread.setDaemon(true);
+			return thread;
+		});
+
+	/**
+	 * The most one answer may carry, whatever the session's limit pays. A whole world read into packets in one packet
+	 * handler holds the server thread for as long as the world is large, so an answer is bounded and the client asks
+	 * again for the rest.
+	 *
+	 * <p>What the answer may actually carry is what the session's {@code sync_speed_limit} has paid for, taken from the
+	 * session's bucket before anything is read ({@link WorldTransferHandoff#takeAnswerAllowance}); this ceiling only
+	 * caps that. The limit is what paces the transfer, so a client cannot be sent its world faster than the number its
+	 * accept named.
+	 */
+	private static final int WORLD_TRANSFER_ANSWER_CEILING = 8 * 1024 * 1024;
+
+	/**
+	 * One session's world manifest. A server that cannot build it sends nothing: the client then stages nothing, its
+	 * child runs the world it generates, and nothing of that world is ever declared or published.
+	 *
+	 * <p>The captured manifest is kept for the session, because the transfer that follows is planned from it rather
+	 * than from a second build, and a have-list naming another revision is answered with nothing.
+	 */
+	private static void sendWorldManifest(ServerPlayer player, PacketSender sender, java.util.UUID sessionId,
+										  long syncSpeedLimit) {
+		MinecraftServer server = player.level().getServer();
+		if (server == null) return;
+		String name = player.getGameProfile().name();
+		// The capture reads and hashes the save's metadata, datapacks and player data, so it runs on its own thread;
+		// the session is remembered and the packet sent on the server thread, in that order, so an answer can never
+		// name a revision this server has not recorded yet.
+		WORLD_MANIFESTS.execute(() -> WorldManifestSend.send(
+			() -> WorldManifestSource.capture(server, sessionId),
+			captured -> {
+				try {
+					server.execute(() -> {
+						// The capture runs on its own thread, so the player may be gone by the time it lands:
+						// a session that has disconnected is remembered for nobody and sent nothing.
+						if (player.hasDisconnected()) return;
+						worldTransfers.remember(sessionId, captured.manifest(), captured.wire().revisionId(),
+							syncSpeedLimit);
+						sendPayload(player, sender, captured.wire());
+					});
+				} catch (java.util.concurrent.RejectedExecutionException stopping) {
+					// The server is on its way down; a session that is closing needs no manifest.
+					CoWorldLog.warn("[sync] world manifest unavailable player={} reason=server stopping", name);
+				}
+			},
+			reason -> CoWorldLog.warn("[sync] world manifest unavailable player={} reason={}", name, reason)));
+	}
+
+	/**
+	 * A client's answer to its world manifest: the entries it already holds, verified by hash. Only the rest travels,
+	 * and the parts are read from the live save off the tick path.
+	 *
+	 * <p>The answer has to name the session's own revision. One that names another revision is a client that moved or
+	 * an old message, and it is ignored rather than answered from a world the server has left behind. Each answer also
+	 * reads and sends part of the save on the server thread, so a session is answered at most once per
+	 * {@link WorldTransferHandoff#MIN_ANSWER_INTERVAL_MILLIS}: a client that asks faster than it can be served is
+	 * asking for a stalled tick, not for its world sooner.
+	 */
+	private static void receiveWorldHave(ServerPlayer player, PacketSender sender, SyncPackets.SyncWorldHave have) {
+		var owned = ownershipSessions;
+		if (owned == null) return;
+		java.util.UUID session = owned.session(player.getUUID());
+		if (session == null || !session.equals(have.sessionId())) return;
+		var held = worldTransfers.answer(session, have.revisionId());
+		if (held.isEmpty()) {
+			CoWorldLog.debug("[sync] world have-list ignored session={} reason=unknown revision", session);
+			return;
+		}
+		if (!worldTransfers.allowAnswer(session, System.nanoTime() / 1_000_000L)) {
+			CoWorldLog.debug("[sync] world have-list ignored session={} reason=answered too recently", session);
+			return;
+		}
+		MinecraftServer server = player.level().getServer();
+		if (server == null) return;
+		// The session's limit pays for this answer before a byte of the save is read, so the transfer is paced by the
+		// number its accept named rather than by what the save happens to hold.
+		int allowance = worldTransfers.takeAnswerAllowance(session, WORLD_TRANSFER_ANSWER_CEILING);
+		if (allowance <= 0) {
+			CoWorldLog.debug("[sync] world have-list deferred session={} reason=no sync allowance", session);
+			return;
+		}
+		// What this answer actually put on the wire, so an answer that stops part way gives back what it never spent.
+		int[] carried = {0};
+		try {
+			// A save root is only meaningful absolute: a dedicated server started with a relative level name hands
+			// back a relative path, and the root selection refuses one instead of resolving it against the process.
+			var roots = WorldRoots.forSave(server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize());
+			var sent = WorldPartSender.send(held.get().manifest(), held.get().revisionId(), session,
+				have.have(), WorldPartSource.of(roots),
+				part -> {
+					sendPayload(player, sender, part);
+					carried[0] += part.length();
+				}, SyncPackets.MAX_PART_BYTES, allowance);
+			CoWorldLog.debug("[sync] world parts sent session={} held={} parts={} bytes={} allowance={} remaining={}",
+				session, have.have().count(), sent.parts(), sent.bytes(), allowance, sent.remaining());
+			// Whatever the answer did not carry stays available: the bytes an answer left are not spent by asking.
+			worldTransfers.returnUnspent(session, (int) (allowance - sent.bytes()));
+		} catch (IOException | SyncFailure | RuntimeException stopped) {
+			// The client keeps what arrived and asks again for the rest; nothing is declared from a partial staging.
+			// A runtime failure is caught too: this runs on the server thread, and a have-list is a client's claim.
+			// What the answer carried is spent, and the rest of its allowance goes back to the bucket rather than
+			// waiting for the next second, which is what a transfer stopped by one unreadable file would otherwise do.
+			worldTransfers.returnUnspent(session, (int) (allowance - carried[0]));
+			CoWorldLog.warn("[sync] world transfer stopped session={} reason={}", session, stopped.getMessage());
 		}
 	}
 
