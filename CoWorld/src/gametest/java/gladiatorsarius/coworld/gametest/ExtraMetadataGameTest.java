@@ -68,7 +68,9 @@ public final class ExtraMetadataGameTest {
 			var capturedLayers = new HashMap<String, byte[]>();
 			for (Tag tag : light) {
 				var row = (CompoundTag) tag;
-				capturedLayers.put(row.getInt("y").orElseThrow() + "/" + row.getString("layer").orElseThrow(),
+				// The row carries the section's lowest block y, which is the section index shifted by four: the stage
+				// reports the index, so the key is the index on both sides.
+				capturedLayers.put((row.getInt("y").orElseThrow() >> 4) + "/" + row.getString("layer").orElseThrow(),
 					((ByteArrayTag) row.get("data")).getAsByteArray());
 			}
 			var stagedLayers = new HashMap<String, byte[]>();
