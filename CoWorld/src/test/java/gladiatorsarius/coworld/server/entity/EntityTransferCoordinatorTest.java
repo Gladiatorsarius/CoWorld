@@ -189,6 +189,24 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
+	void aLevelThatStopsBeingOffloadedKeepsNoAuthorityOrRefusalBudget() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		// Adopted in the nether, where the group already is: nothing crosses and nothing is sent.
+		coordinator.tick(NETHER, 40, horseAndRider(), committed, states(true));
+
+		// The level stops being offloaded, so the reconcile stops running for it and remembers nothing about it.
+		coordinator.releaseDimensionsNotIn(Set.of());
+
+		// Its chunk now belongs to the sub-server. With the authority dropped, the group is adopted where it is; a kept
+		// authority would make this a crossing and send it.
+		assertEquals(0, coordinator.tick(NETHER, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		assertTrue(delivery.sent.isEmpty());
+	}
+
+	@Test
 	void aBoundaryWithoutTheGroupDoesNotHandItsRefusalsAFreshBudget() {
 		var delivery = new Delivery();
 		var committed = new Committed();
