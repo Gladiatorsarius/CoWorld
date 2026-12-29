@@ -138,7 +138,11 @@ jobs:
             xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libgles2 \
             mesa-vulkan-drivers libopenal1
       - name: build the mod jar the server runs
-        run: ./gradlew build -x test --no-configuration-cache
+        # Only the jar: `build` drags the whole server game test suite in here as well, and that suite belongs to
+        # the gametest job. It also cannot run in this job as it stands, because the generated game test lists come
+        # from a dependency of `test`, which this step excludes - so the run fails on its own filter check instead of
+        # on anything about the client. `assemble` is what produces build/libs/coworld-*-alpha.jar, nothing more.
+        run: ./gradlew assemble -x test --no-configuration-cache
       - name: install a real fabric server for the client to sync from
         # A dev-run server has no versions/ or libraries/ to sync: loom puts the game on the Gradle classpath, so the
         # execution revision the client receives would be empty and its child could never be launched from it. A real
