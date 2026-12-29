@@ -52,6 +52,7 @@ import gladiatorsarius.coworld.client.subserver.CleanShutdownGate;
 import gladiatorsarius.coworld.client.subserver.ClientSubServerLane;
 import gladiatorsarius.coworld.client.subserver.ClientSubServerHost;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
@@ -796,6 +797,10 @@ public final class ClientNetworkBridge {
 		});
 		ClientPlayNetworking.registerGlobalReceiver(SyncPackets.SyncWorldPart.TYPE, (payload, context) ->
 			context.client().execute(() -> onWorldPart(payload)));
+		// The optional shadow verification's question is for the child that holds the unit: the client relays it down
+		// the same link, and the answer comes back up through this same relay.
+		ClientPlayNetworking.registerGlobalReceiver(HandoverShadowPackets.ShadowHashRequest.TYPE,
+			(payload, context) -> handovers.toChild(payload));
 		// A player's state going down to the child that has to simulate them crosses this client like any other
 		// handover message: the real server reaches the connection, the child is only reachable over its link.
 		ClientPlayNetworking.registerGlobalReceiver(

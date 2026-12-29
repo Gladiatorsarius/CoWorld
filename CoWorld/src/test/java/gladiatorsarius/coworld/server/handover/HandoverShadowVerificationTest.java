@@ -17,6 +17,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HandoverShadowVerificationTest {
@@ -71,12 +72,13 @@ class HandoverShadowVerificationTest {
 
 		assertFalse(verification.enabled());
 		assertTrue(verification.committed(commit(UNIT), 0L).isEmpty());
-		assertTrue(verification.awaitingRequest().isEmpty());
-		assertEquals(HandoverShadowVerification.Verdict.STALE, verification.report(1L, Map.of(MEMBER, AGREED), 1L));
+		assertTrue(verification.live().isEmpty());
+		assertEquals(HandoverShadowVerification.Verdict.STALE,
+			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 1L));
 	}
 
 	@Test
-	void aCommitStartsAShadowAtTheInstalledBoundary() {
+	void aCommitKeepsTheBaselineAndTheBoundaryItInstalled() {
 		var verification = verification((int) WINDOW);
 
 		var shadow = verification.committed(commit(UNIT), 100L).orElseThrow();
@@ -85,10 +87,21 @@ class HandoverShadowVerificationTest {
 		assertEquals(SERVER, shadow.formerOwner());
 		assertEquals(CHILD, shadow.newOwner());
 		assertEquals(new HandoverPackets.Frontier(7, 2), shadow.boundary().get(MEMBER));
+		assertArrayEquals(AGREED, shadow.baseline().get(MEMBER), "the baseline is taken at the commit");
 		assertEquals(140L, shadow.expiresAt());
-		assertEquals(1, verification.awaitingRequest().size());
-		assertTrue(verification.requested(1L), "the request for a live shadow must be recordable");
-		assertTrue(verification.awaitingRequest().isEmpty(), "a shadow is asked once, not every tick");
+		assertEquals(1, verification.live().size());
+	}
+
+	@Test
+	void aMemberTheServerCannotHashIsNotCompared() {
+		var verification = verification((int) WINDOW);
+		expected.clear();
+
+		var shadow = verification.committed(commit(UNIT), 0L).orElseThrow();
+
+		assertTrue(shadow.baseline().isEmpty());
+		assertEquals(HandoverShadowVerification.Verdict.MATCH,
+			verification.report(1L, CHILD, Map.of(MEMBER, DIFFERENT), 5L));
 	}
 
 	@Test
@@ -97,7 +110,7 @@ class HandoverShadowVerificationTest {
 		verification.committed(commit(UNIT), 0L);
 
 		assertEquals(HandoverShadowVerification.Verdict.MATCH,
-			verification.report(1L, Map.of(MEMBER, AGREED), 5L));
+			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 5L));
 		assertTrue(recoveredTo.isEmpty(), "an agreeing report must not start a recovery");
 		assertTrue(verification.live().isEmpty(), "a compared shadow is finished");
 	}
@@ -108,7 +121,7 @@ class HandoverShadowVerificationTest {
 		verification.committed(commit(UNIT), 0L);
 
 		assertEquals(HandoverShadowVerification.Verdict.MISMATCH,
-			verification.report(1L, Map.of(MEMBER, DIFFERENT), 5L));
+			verification.report(1L, CHILD, Map.of(MEMBER, DIFFERENT), 5L));
 		assertEquals(List.of(CHILD), recoveredFrom);
 		assertEquals(List.of(SERVER), recoveredTo);
 	}
@@ -120,7 +133,7 @@ class HandoverShadowVerificationTest {
 		verification.committed(commit(UNIT), 0L);
 
 		assertEquals(HandoverShadowVerification.Verdict.UNAVAILABLE,
-			verification.report(1L, Map.of(MEMBER, DIFFERENT), 5L));
+			verification.report(1L, CHILD, Map.of(MEMBER, DIFFERENT), 5L));
 	}
 
 	@Test
@@ -129,8 +142,18 @@ class HandoverShadowVerificationTest {
 		verification.committed(commit(new TransferUnit(OVERWORLD, Set.of(MEMBER, OTHER))), 0L);
 
 		assertEquals(HandoverShadowVerification.Verdict.STALE,
-			verification.report(1L, Map.of(MEMBER, AGREED), 5L));
+			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 5L));
 		assertTrue(recoveredTo.isEmpty(), "an unanswered member is not a mismatch either");
+	}
+
+	@Test
+	void aReportFromAnotherRoleIsRefused() {
+		var verification = verification((int) WINDOW);
+		verification.committed(commit(UNIT), 0L);
+
+		assertEquals(HandoverShadowVerification.Verdict.STALE,
+			verification.report(1L, SERVER, Map.of(MEMBER, DIFFERENT), 5L));
+		assertTrue(recoveredTo.isEmpty(), "a report from a role the shadow does not name is not a comparison");
 	}
 
 	@Test
@@ -142,6 +165,26 @@ class HandoverShadowVerificationTest {
 		assertEquals(1, verification.expire(40L));
 		assertTrue(verification.live().isEmpty());
 		assertEquals(HandoverShadowVerification.Verdict.STALE,
-			verification.report(1L, Map.of(MEMBER, AGREED), 41L));
+			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 41L));
+	}
+
+	@Test
+	void aDroppedShadowAnswersNothing() {
+		var verification = verification((int) WINDOW);
+		verification.committed(commit(UNIT), 0L);
+
+		assertTrue(verification.drop(1L));
+		assertFalse(verification.drop(1L));
+		assertEquals(HandoverShadowVerification.Verdict.STALE,
+			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 5L));
+	}
+
+	@Test
+	void aNegativeWindowIsRefused() {
+		assertThrows(IllegalArgumentException.class, () -> verification(-1));
+	}
+
+	private static void assertArrayEquals(byte[] expected, byte[] actual, String message) {
+		assertTrue(Arrays.equals(expected, actual), message);
 	}
 }

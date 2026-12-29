@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.common.handover;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
@@ -19,8 +20,9 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * act on a transfer nobody agreed to.
  *
  * <p>The handover messages cross here, and so do the two rejoin hash messages a client and its child exchange
- * when the child has to say which cached chunks it still holds. Nothing else rides this link, so a payload of any
- * other type is refused instead of being sent to a child that could not decode it.
+ * when the child has to say which cached chunks it still holds, and the two shadow hash messages of an optional
+ * verification, which the destination child answers. Nothing else rides this link, so a payload of any other type is
+ * refused instead of being sent to a child that could not decode it.
  */
 public final class HandoverRelay {
 	/** The real server's messages to the child. */
@@ -37,6 +39,9 @@ public final class HandoverRelay {
 	public static final byte PLAYER_POSITION = 12;
 	/** The child no longer simulates this player: the real server has their state back. */
 	public static final byte PLAYER_RELEASE = 13;
+	/** The shadow hash exchange of a committed handover: the real server asks, the destination answers. */
+	public static final byte SHADOW_REQUEST = 14;
+	public static final byte SHADOW_REPORT = 15;
 	/** The child's messages to the real server. */
 	public static final byte READY = 5;
 	public static final byte FINAL_MARKER = 6;
@@ -102,6 +107,8 @@ public final class HandoverRelay {
 			case gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer ignored -> PLAYER_STATE;
 			case gladiatorsarius.coworld.common.protocol.PlayerPosition ignored -> PLAYER_POSITION;
 			case gladiatorsarius.coworld.common.protocol.PlayerRelease ignored -> PLAYER_RELEASE;
+			case HandoverShadowPackets.ShadowHashRequest ignored -> SHADOW_REQUEST;
+			case HandoverShadowPackets.ShadowHashReport ignored -> SHADOW_REPORT;
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		};
 	}
@@ -124,6 +131,10 @@ public final class HandoverRelay {
 				gladiatorsarius.coworld.common.protocol.PlayerPosition.CODEC.encode(body, value);
 			case gladiatorsarius.coworld.common.protocol.PlayerRelease value ->
 				gladiatorsarius.coworld.common.protocol.PlayerRelease.CODEC.encode(body, value);
+			case HandoverShadowPackets.ShadowHashRequest value ->
+				HandoverShadowPackets.ShadowHashRequest.CODEC.encode(body, value);
+			case HandoverShadowPackets.ShadowHashReport value ->
+				HandoverShadowPackets.ShadowHashReport.CODEC.encode(body, value);
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		}
 	}
@@ -143,6 +154,8 @@ public final class HandoverRelay {
 			case PLAYER_STATE -> gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC.decode(body);
 			case PLAYER_POSITION -> gladiatorsarius.coworld.common.protocol.PlayerPosition.CODEC.decode(body);
 			case PLAYER_RELEASE -> gladiatorsarius.coworld.common.protocol.PlayerRelease.CODEC.decode(body);
+			case SHADOW_REQUEST -> HandoverShadowPackets.ShadowHashRequest.CODEC.decode(body);
+			case SHADOW_REPORT -> HandoverShadowPackets.ShadowHashReport.CODEC.decode(body);
 			default -> throw new IllegalArgumentException("unknown handover frame tag");
 		};
 	}

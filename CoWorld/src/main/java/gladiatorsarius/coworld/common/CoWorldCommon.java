@@ -6,6 +6,7 @@ import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.common.protocol.RedstonePackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
@@ -103,6 +104,10 @@ public class CoWorldCommon implements ModInitializer {
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.Installed.TYPE, HandoverPackets.Installed.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.AbortApplied.TYPE,
 			HandoverPackets.AbortApplied.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(HandoverShadowPackets.ShadowHashRequest.TYPE,
+			HandoverShadowPackets.ShadowHashRequest.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(HandoverShadowPackets.ShadowHashReport.TYPE,
+			HandoverShadowPackets.ShadowHashReport.CODEC);
 		NativeTailCapture.register();
 		CoWorldLog.info("Common loading");
 	}
