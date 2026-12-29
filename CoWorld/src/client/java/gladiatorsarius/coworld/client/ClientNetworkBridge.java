@@ -741,6 +741,20 @@ public final class ClientNetworkBridge {
 		}
 	}
 
+	/**
+	 * The same results go down to this client's child when one is running. A child preparing a unit has to carry the
+	 * source's changes itself before it can attest the state a stop asks for, and the real server has no route to it:
+	 * this connection is the only one both ends can reach. A cycle too large for one link frame is dropped here, which
+	 * costs the child that heartbeat rather than sending half of it.
+	 */
+	private void relayToChild(CyclePackets.Cycle cycle) {
+		try {
+			handovers.toChildFrame(CycleRelay.frame(cycle));
+		} catch (IllegalArgumentException refused) {
+			CoWorldLog.debug("[handover] relay to the child failed reason={}", refused.getMessage());
+		}
+	}
+
 	private void applyRelayed(CyclePackets.Cycle cycle, net.minecraft.client.Minecraft client) {
 		// A relayed result changed this client's copy of those chunks, so no digest for them survives.
 		noteChanges(cycle);
@@ -822,7 +836,10 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(Decline.TYPE, (payload, context) ->
 			CoWorldLog.info("[handshake] declined reason={}", payload.reasonName()));
 		ClientPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE, (payload, context) ->
-			context.client().execute(() -> applyRelayed(payload, context.client())));
+			context.client().execute(() -> {
+				applyRelayed(payload, context.client());
+				relayToChild(payload);
+			}));
 		// A forwarded action is for the child, never for this client: it is relayed into the link the child reads, and
 		// the child routes it to the lane for the chunk its own ownership gave it.
 		ClientPlayNetworking.registerGlobalReceiver(
