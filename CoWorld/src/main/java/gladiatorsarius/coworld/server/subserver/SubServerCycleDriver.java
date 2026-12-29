@@ -9,14 +9,12 @@ import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Target;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.FixedChunkCycleFacts;
-import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.ResidentChangeRecord;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSourceDriver;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSourceOutputStaging;
 import gladiatorsarius.coworld.common.hash.ResidentOutputCycleFacts;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
-import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -53,10 +51,8 @@ import java.util.function.Function;
  * a capture that failed, a chunk whose state moved outside the supported slot, a projection the frontier refuses -
  * stops this driver from emitting for the rest of the session rather than advertising a frontier that skips a chunk it
  * still holds. The real server then ages the session out and reclaims, which is the documented recovery for an owner
- * that cannot produce. A tail the engine's light publication interrupted is not one of those: nothing was captured or
- * lost, so that tick emits nothing and the next one produces, with every attempt still standing. Nothing here captures
- * a chunk on its own, installs anything, acknowledges an input or decides that a chunk is caught up. Server thread
- * only, and the child's agent drives one per level from its tick tail.
+ * that cannot produce. Nothing here captures a chunk on its own, installs anything, acknowledges an input or decides
+ * that a chunk is caught up. Server thread only, and the child's agent drives one per level from its tick tail.
  */
 public final class SubServerCycleDriver {
 	/** The input watermark this child has applied for a chunk, which the projection must be told. */
@@ -97,7 +93,8 @@ public final class SubServerCycleDriver {
 			SubServerChunkRandoms randoms, HeartbeatEmitter emitter, AppliedInputs applied) {
 		Objects.requireNonNull(level, "level");
 		Objects.requireNonNull(limits, "limits");
-		return new SubServerCycleDriver(new StagingSource(level, limits, randoms), emitter, applied);
+		return new SubServerCycleDriver(new StagingSource(level, limits,
+			randoms.partitions(level.dimension().identifier().toString())), emitter, applied);
 	}
 
 	SubServerCycleDriver(Source source, HeartbeatEmitter emitter, AppliedInputs applied) {
@@ -122,16 +119,7 @@ public final class SubServerCycleDriver {
 		Objects.requireNonNull(entities, "entities");
 		retire(scope.position());
 		Object attempt = source.begin(chunk, scope, selected, first, () -> true);
-		Optional<ResidentChunkSourceDriver.Output> baseline;
-		try {
-			baseline = source.onTail(attempt, first.completedTick(), entities);
-		} catch (PublishedLightGate.Busy busy) {
-			// The baseline is a capture, so it reads the light: a publication in progress at this tail means no baseline
-			// yet, not a chunk that cannot produce. The attempt is retired here rather than left active, because a retry
-			// starts a fresh one, and the caller decides when to try again.
-			source.retire(attempt);
-			throw busy;
-		}
+		var baseline = source.onTail(attempt, first.completedTick(), entities);
 		if (baseline.isEmpty() || !(baseline.get() instanceof ResidentChunkSourceDriver.Baseline)) {
 			source.retire(attempt);
 			return false;
@@ -158,34 +146,25 @@ public final class SubServerCycleDriver {
 		var rows = new ArrayList<ResidentOutputCycleFacts.Facts>();
 		var records = new ArrayList<Change>();
 		var lost = new ArrayList<ChunkPos>();
-		try {
-			for (var entry : tracked.entrySet()) {
-				var track = entry.getValue();
-				long logical = frontiers.get(track.history()).tick() + 1;
-				var output = source.onTail(track.attempt(), logical, entities.apply(entry.getKey()));
-				if (output.isEmpty()) {
-					lost.add(entry.getKey());
-					continue;
-				}
-				var facts = ResidentOutputCycleFacts.projectAccepted(output.get(), track.scope(), track.history(),
-					track.chunk(), frontiers, applied.appliedFor(entry.getKey()));
-				if (facts.isEmpty()) {
-					lost.add(entry.getKey());
-					continue;
-				}
-				if (output.get() instanceof ResidentChunkSourceDriver.Changed changed) {
-					records.add(ResidentChangeRecord.record(changed.change()));
-				}
-				rows.add(facts.get());
+		for (var entry : tracked.entrySet()) {
+			var track = entry.getValue();
+			long logical = frontiers.get(track.history()).tick() + 1;
+			var output = source.onTail(track.attempt(), logical, entities.apply(entry.getKey()));
+			if (output.isEmpty()) {
+				lost.add(entry.getKey());
+				continue;
 			}
-		} catch (PublishedLightGate.Busy busy) {
-			// The engine's worker held the light publication gate at this tail, so a chunk's capture could not be read.
-			// Nothing was captured, written or lost, and the attempts stand: this tick produces nothing and the next one
-			// produces it. Retiring the chunk here would end a producing session for a condition that lasts a fraction of
-			// a tick, and reporting a cycle without that chunk's row would advertise a frontier that skipped it.
-			CoWorldLog.debug("[subserver] cycle skipped reason={}", "a publication is in progress");
-			return Optional.empty();
-		}
+			var facts = ResidentOutputCycleFacts.projectAccepted(output.get(), track.scope(), track.history(),
+				track.chunk(), frontiers, applied.appliedFor(entry.getKey()));
+			if (facts.isEmpty()) {
+				lost.add(entry.getKey());
+				continue;
+			}
+			if (output.get() instanceof ResidentChunkSourceDriver.Changed changed) {
+				records.add(ResidentChangeRecord.record(changed.change()));
+			}
+			rows.add(facts.get());
+			}
 		if (!lost.isEmpty()) {
 			// A chunk that cannot produce its row cannot be advertised as having completed this tick, and a frontier
 			// that skips a chunk this child still holds would be a false progress claim. Stop emitting; the session
@@ -215,6 +194,23 @@ public final class SubServerCycleDriver {
 		}
 	}
 
+	/**
+	 * Records the boundary each produced chunk reached in the cycle a driver just emitted, so the record the installs
+	 * read moves with production rather than staying at the anchor: without it the stale check accepts a snapshot older
+	 * than the state this child already produced and re-baselines the chunk backwards.
+	 */
+	static void noteProduced(SubServerChunkVersions versions, Produced cycle) {
+		Objects.requireNonNull(versions, "versions");
+		Objects.requireNonNull(cycle, "cycle");
+		for (var frontier : cycle.frontiers().values()) {
+			for (var entry : frontier.chunks().entrySet()) {
+				var target = entry.getKey();
+				versions.anchor(target.dimension(), new ChunkPos(target.x(), target.z()), frontier.tick(),
+					entry.getValue().version(), frontier.generation());
+			}
+		}
+	}
+
 	/** How many chunks this driver is producing. */
 	public int trackedCount() {
 		return tracked.size();
@@ -240,17 +236,17 @@ public final class SubServerCycleDriver {
 	/** The production source: one restricted track per chunk, driven through the staging that owns the tail rules. */
 	private static final class StagingSource implements Source {
 		private final ResidentChunkSourceOutputStaging staging;
-		private final SubServerChunkRandoms randoms;
+		private final RngCapture.Partitions partitions;
 
-		StagingSource(ServerLevel level, CanonicalReader.Limits limits, SubServerChunkRandoms randoms) {
+		StagingSource(ServerLevel level, CanonicalReader.Limits limits, RngCapture.Partitions partitions) {
 			this.staging = new ResidentChunkSourceOutputStaging(level, limits);
-			this.randoms = randoms;
+			this.partitions = partitions;
 		}
 
 		@Override
 		public Object begin(LevelChunk chunk, ChunkCatchUp.Scope scope, BlockPos selected, ChunkCatchUp.Boundary first,
 				BooleanSupplier current) {
-			return staging.begin(chunk, scope, selected, first, randoms.partitions(), current);
+			return staging.begin(chunk, scope, selected, first, partitions, current);
 		}
 
 		@Override

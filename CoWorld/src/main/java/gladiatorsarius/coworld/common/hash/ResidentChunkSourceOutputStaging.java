@@ -44,8 +44,7 @@ public final class ResidentChunkSourceOutputStaging {
 	/**
 	 * Call on the actual level tail under the driver's native input and authority rules, with the logical tick this
 	 * tail completes. An empty result for the
-	 * active attempt or an exception retires it, except for a publication in progress: that one propagates and leaves
-	 * the attempt standing for the next tail. A stale call cannot consume or retire its replacement. Returning
+	 * active attempt or an exception retires it. A stale call cannot consume or retire its replacement. Returning
 	 * an output makes it available to this caller only; the caller owns any later delivery and recovery.
 	 */
 	public Optional<Output> onTail(Attempt attempt, long logical, List<? extends Entity> entities) {
@@ -100,23 +99,17 @@ public final class ResidentChunkSourceOutputStaging {
 			}
 			running = true;
 			boolean committed = false;
-			boolean refused = false;
 			try {
 				if (!drive.getAsBoolean() || provisional == null) return Optional.empty();
 				var result = Optional.of(provisional);
 				accepted = next;
 				committed = true;
 				return result;
-			} catch (PublishedLightGate.Busy busy) {
-				// The tail could not read its capture because the engine is publishing, so nothing was staged and nothing
-				// was lost: the attempt stays for the next tail instead of being retired with the failed ones.
-				refused = true;
-				throw busy;
 			} finally {
 				running = false;
 				provisional = null;
 				next = null;
-				if (!committed && !refused) retire();
+				if (!committed) retire();
 			}
 		}
 

@@ -89,11 +89,8 @@ public final class ResidentChunkSourceDriver {
 	 * completes and the complete eligible entities for it. The level is read at its own game time, which the offset
 	 * the baseline fixed turns into that logical tick; the caller establishes the exclusion and native input rules.
 	 * Returns false for a late token or declined/invalidated acceptance. Capture and callback exceptions propagate.
-	 * Every failure of the active attempt drops the track; a new attempt always needs a fresh baseline. The one
-	 * exception is a publication in progress: the light read at the tail throws {@code PublishedLightGate.Busy}, which
-	 * propagates as itself and leaves the attempt standing, because nothing was captured or written and the next tail
-	 * can take the same capture. The caller skips the tail without moving its logical tick on, so its next call asks for
-	 * the same one.
+	 * Every failure of the active attempt drops the track; a new attempt always needs a fresh baseline. The capture here
+	 * does not read the light, so a publication in progress cannot refuse it.
 	 */
 	public boolean onTail(Attempt attempt, long logical, List<? extends Entity> entities) {
 		requireThread();
@@ -102,7 +99,6 @@ public final class ResidentChunkSourceDriver {
 		rejectReentry();
 		inTail = true;
 		boolean accepted = false;
-		boolean refused = false;
 		try {
 			Output output;
 			if (pending.track == null) {
@@ -117,12 +113,9 @@ public final class ResidentChunkSourceDriver {
 			}
 			accepted = pending.sink.accept(attempt, output) && current(pending);
 			return accepted;
-		} catch (PublishedLightGate.Busy busy) {
-			refused = true;
-			throw busy;
 		} finally {
 			inTail = false;
-			if (!accepted && !refused) dropActive();
+			if (!accepted) dropActive();
 		}
 	}
 

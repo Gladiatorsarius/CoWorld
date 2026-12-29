@@ -290,10 +290,11 @@ public final class SubServerSnapshotInstall {
 			}
 			// The baseline's streams are the ones this chunk now draws from; a partition from the state it replaced
 			// belongs to that state and is handed back rather than kept beside it.
-			if (randoms.holds(position)) {
-				randoms.release(position);
+			var dimension = snapshot.dimension().toString();
+			if (randoms.holds(dimension, position)) {
+				randoms.release(dimension, position);
 			}
-			randoms.adopt(position, partition);
+			randoms.adopt(dimension, position, partition);
 			return new Result(Outcome.INSTALLED,
 				new Anchor(position, snapshot.completedTick(), snapshot.version(), snapshot.generation(), slot));
 		} catch (ResidentChunkBlockRestore.UnsupportedBlockPairException unsupported) {
@@ -380,10 +381,11 @@ public final class SubServerSnapshotInstall {
 		if (!pending.session().noteInstalled(pending.scope(), pending.boundary())) {
 			throw new IllegalStateException("resident snapshot session changed during install; keep the destination paused");
 		}
-		if (pending.randoms().holds(position)) {
-			pending.randoms().release(position);
+		var dimension = pending.snapshot().dimension().toString();
+		if (pending.randoms().holds(dimension, position)) {
+			pending.randoms().release(dimension, position);
 		}
-		pending.randoms().adopt(position, pending.partition());
+		pending.randoms().adopt(dimension, position, pending.partition());
 		var snapshot = pending.snapshot();
 		return new Result(Outcome.INSTALLED, new Anchor(position, snapshot.completedTick(), snapshot.version(),
 			snapshot.generation(), pending.selected()));

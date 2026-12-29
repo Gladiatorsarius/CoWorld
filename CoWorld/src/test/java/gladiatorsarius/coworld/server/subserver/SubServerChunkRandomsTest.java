@@ -14,6 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SubServerChunkRandomsTest {
+	private static final String DIMENSION = "minecraft:overworld";
+	private static final String NETHER = "minecraft:the_nether";
 	private static final ChunkPos CHUNK = new ChunkPos(2, -3);
 	private static final ChunkPos OTHER = new ChunkPos(3, -3);
 
@@ -32,18 +34,18 @@ class SubServerChunkRandomsTest {
 		var randoms = new SubServerChunkRandoms();
 		var state = state(41L, 7);
 
-		randoms.adopt(CHUNK, state);
+		randoms.adopt(DIMENSION, CHUNK, state);
 
-		assertEquals(state, randoms.capture(List.of(CHUNK)).get(CHUNK));
+		assertEquals(state, randoms.capture(DIMENSION, List.of(CHUNK)).get(CHUNK));
 	}
 
 	@Test
 	void eachChunkKeepsItsOwnStream() {
 		var randoms = new SubServerChunkRandoms();
-		randoms.adopt(CHUNK, state(41L, 7));
-		randoms.adopt(OTHER, state(42L, 9));
+		randoms.adopt(DIMENSION, CHUNK, state(41L, 7));
+		randoms.adopt(DIMENSION, OTHER, state(42L, 9));
 
-		var captured = randoms.capture(List.of(CHUNK, OTHER));
+		var captured = randoms.capture(DIMENSION, List.of(CHUNK, OTHER));
 
 		assertEquals(state(41L, 7), captured.get(CHUNK));
 		assertEquals(state(42L, 9), captured.get(OTHER));
@@ -52,47 +54,62 @@ class SubServerChunkRandomsTest {
 	@Test
 	void adoptingAChunkTwiceIsRefused() {
 		var randoms = new SubServerChunkRandoms();
-		randoms.adopt(CHUNK, state(41L, 7));
+		randoms.adopt(DIMENSION, CHUNK, state(41L, 7));
 
-		assertThrows(IllegalStateException.class, () -> randoms.adopt(CHUNK, state(42L, 9)));
+		assertThrows(IllegalStateException.class, () -> randoms.adopt(DIMENSION, CHUNK, state(42L, 9)));
 	}
 
 	@Test
 	void capturingAChunkThatWasNeverAdoptedIsRefused() {
 		var randoms = new SubServerChunkRandoms();
 
-		assertThrows(IllegalStateException.class, () -> randoms.capture(List.of(CHUNK)));
+		assertThrows(IllegalStateException.class, () -> randoms.capture(DIMENSION, List.of(CHUNK)));
 	}
 
 	@Test
 	void aReleasedChunkIsNoLongerOwned() {
 		var randoms = new SubServerChunkRandoms();
-		randoms.adopt(CHUNK, state(41L, 7));
+		randoms.adopt(DIMENSION, CHUNK, state(41L, 7));
 
-		assertEquals(state(41L, 7), randoms.release(CHUNK));
-		assertThrows(IllegalStateException.class, () -> randoms.capture(List.of(CHUNK)));
-		assertThrows(IllegalStateException.class, () -> randoms.release(CHUNK));
+		assertEquals(state(41L, 7), randoms.release(DIMENSION, CHUNK));
+		assertThrows(IllegalStateException.class, () -> randoms.capture(DIMENSION, List.of(CHUNK)));
+		assertThrows(IllegalStateException.class, () -> randoms.release(DIMENSION, CHUNK));
 	}
 
 	@Test
 	void refusesToWorkWithoutItsInputs() {
 		var randoms = new SubServerChunkRandoms();
-		assertThrows(NullPointerException.class, () -> randoms.adopt(null, state(41L, 7)));
-		assertThrows(NullPointerException.class, () -> randoms.adopt(CHUNK, null));
-		assertThrows(NullPointerException.class, () -> randoms.capture(null));
-		assertThrows(NullPointerException.class, () -> randoms.release(null));
-		assertNotNull(randoms.partitions());
+		assertThrows(NullPointerException.class, () -> randoms.adopt(null, CHUNK, state(41L, 7)));
+		assertThrows(NullPointerException.class, () -> randoms.adopt(DIMENSION, CHUNK, null));
+		assertThrows(NullPointerException.class, () -> randoms.capture(DIMENSION, null));
+		assertThrows(NullPointerException.class, () -> randoms.release(DIMENSION, null));
+		assertNotNull(randoms.partitions(DIMENSION));
+	}
+
+	@Test
+	void theSamePositionInTwoDimensionsIsTwoStreams() {
+		var randoms = new SubServerChunkRandoms();
+		randoms.adopt(DIMENSION, CHUNK, state(41L, 7));
+		randoms.adopt(NETHER, CHUNK, state(42L, 9));
+
+		assertEquals(state(41L, 7), randoms.capture(DIMENSION, List.of(CHUNK)).get(CHUNK));
+		assertEquals(state(42L, 9), randoms.capture(NETHER, List.of(CHUNK)).get(CHUNK));
+		assertEquals(state(42L, 9), randoms.release(NETHER, CHUNK));
+		assertEquals(state(41L, 7), randoms.capture(DIMENSION, List.of(CHUNK)).get(CHUNK),
+			"handing the nether chunk back leaves the overworld chunk's streams standing");
+		assertTrue(randoms.holds(DIMENSION, CHUNK));
+		assertFalse(randoms.holds(NETHER, CHUNK));
 	}
 
 	@Test
 	void aChunkHoldsAPartitionOnlyWhileItIsAdopted() {
 		var randoms = new SubServerChunkRandoms();
 
-		assertFalse(randoms.holds(CHUNK));
-		assertFalse(randoms.holds(null));
-		randoms.adopt(CHUNK, state(41L, 7));
-		assertTrue(randoms.holds(CHUNK));
-		randoms.release(CHUNK);
-		assertFalse(randoms.holds(CHUNK));
+		assertFalse(randoms.holds(DIMENSION, CHUNK));
+		assertFalse(randoms.holds(DIMENSION, null));
+		randoms.adopt(DIMENSION, CHUNK, state(41L, 7));
+		assertTrue(randoms.holds(DIMENSION, CHUNK));
+		randoms.release(DIMENSION, CHUNK);
+		assertFalse(randoms.holds(DIMENSION, CHUNK));
 	}
 }

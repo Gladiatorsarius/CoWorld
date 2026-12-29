@@ -54,22 +54,6 @@ class ResidentChunkSourceOutputStagingTest {
 	}
 
 	@Test
-	void aPublicationInProgressKeepsTheAttemptForTheNextTail() throws ReflectiveOperationException {
-		Attempt attempt = token();
-		Stage stage = stage(attempt, SCOPE);
-		Baseline baseline = baseline(SCOPE);
-		var busy = new PublishedLightGate.Busy();
-
-		assertSame(busy, assertThrows(PublishedLightGate.Busy.class, () -> stage.run(() -> {
-			throw busy;
-		})));
-
-		// The tail could not be read because the engine is publishing, not because the attempt failed: the attempt is
-		// still this stage's, and the next tail's output is the one it accepts.
-		assertSame(baseline, stage.run(() -> stage.accept(attempt, baseline)).orElseThrow());
-	}
-
-	@Test
 	void discardsStagedOutputWhenDriverThrowsAndAllowsCleanRestart() throws ReflectiveOperationException {
 		Attempt attempt = token();
 		Stage stage = stage(attempt, SCOPE);

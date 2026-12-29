@@ -225,7 +225,12 @@ public final class ResidentChunkSourceTrack {
 		Objects.requireNonNull(current, "current");
 		if (target.getClass() != LevelChunk.class) throw new IllegalArgumentException("not a plain native level chunk");
 		if (!current.getAsBoolean()) throw new IllegalStateException("native source authority or eligibility expired");
-		byte[] bytes = ChunkSnapshotCapture.captureAtTickTail(level, target, completed, List.copyOf(entities), partitions);
+		// Without the published light: this capture feeds a comparison and a digest, never a snapshot, and the light
+		// read would take the engine's publication gate - a refusal this path has no tail to retry at, thrown straight
+		// into the server tick. The light a chunk carries is the install's and the verify tail's business, and a delta
+		// carries one block slot, so light is not something this track can report as a change anyway.
+		byte[] bytes = ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(level, target, completed,
+			List.copyOf(entities), partitions);
 		if (!current.getAsBoolean()) throw new IllegalStateException("native source authority or eligibility expired");
 		return bytes;
 	}

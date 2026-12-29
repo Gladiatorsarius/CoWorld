@@ -10,8 +10,6 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +19,6 @@ import java.util.UUID;
 
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
-import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.InputRelay;
@@ -112,12 +109,6 @@ public final class SubServerAgent {
 		SubServerSnapshotInstall.ownedOrOffered(ownership, offers);
 	/** One producing driver per level, built the first time a chunk of that level is installed. */
 	private final Map<Identifier, SubServerCycleDriver> drivers = new HashMap<>();
-	/**
-	 * Chunks whose install succeeded at a tail where the engine's worker held the light publication gate for the
-	 * baseline capture. They are installed and owned, but not producing yet, so each is tried again at the next tail
-	 * rather than dropped for a condition that lasts a fraction of a tick.
-	 */
-	private final ArrayDeque<SubServerSnapshotInstall.Intake.Installed> awaitingBaseline = new ArrayDeque<>();
 	private volatile MinecraftServer server;
 	private volatile Socket link;
 	private volatile OutputStream linkOut;
@@ -158,8 +149,8 @@ public final class SubServerAgent {
 		var position = new ChunkPos(chunkX, chunkZ);
 		snapshots.dropPending(dimension, position);
 		versions.drop(dimension, position);
-		if (randoms.holds(position)) {
-			randoms.release(position);
+		if (randoms.holds(dimension, position)) {
+			randoms.release(dimension, position);
 		}
 		SubServerCycleDriver driver = drivers.get(Identifier.parse(dimension));
 		if (driver != null) {
@@ -405,9 +396,6 @@ public final class SubServerAgent {
 	private void applySnapshots() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
-			// A chunk whose baseline capture met a publication in progress is installed but not producing: it is tried
-			// again here, before this tick's cycles, so it produces at the first tail whose capture it can take.
-			retryAwaitingBaselines();
 			produceCycles(current);
 			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
 			// had a tick to publish the light it queued, so the verdict is the chunk's own state, and a chunk that
@@ -436,6 +424,9 @@ public final class SubServerAgent {
 				continue;
 			}
 			entry.getValue().tail(chunk -> entitiesOf(level, chunk), realTick).ifPresent(cycle -> {
+				// The boundaries this cycle advertised are the ones this child is now at, so the record the installs
+				// read moves with production rather than staying at the anchor.
+				SubServerCycleDriver.noteProduced(versions, cycle);
 				send(CycleRelay.frame(new CyclePackets.Cycle(cycle.sequence(), cycle.frontiers(),
 					cycle.records())));
 				CoWorldLog.debug("[subserver] cycle sent sequence={} histories={} records={}",
@@ -485,31 +476,6 @@ public final class SubServerAgent {
 
 	/** Starts producing one installed chunk from the boundary its install anchored it to. */
 	private void trackInstalled(SubServerSnapshotInstall.Intake.Installed installed) {
-		try {
-			trackInstalledAtTail(installed);
-		} catch (PublishedLightGate.Busy busy) {
-			// The baseline capture reads the light, so a publication in progress at this tail means no baseline yet.
-			// Nothing was written and the chunk is still installed and owned, so it keeps its place for the next tail
-			// instead of being given up for a condition that lasts a fraction of a tick.
-			awaitingBaseline.addLast(installed);
-			CoWorldLog.debug("[subserver] chunk tracking deferred chunk={} reason={}",
-				installed.anchor().position().x() + "," + installed.anchor().position().z(),
-				"a publication is in progress");
-		}
-	}
-
-	/** Every installed chunk whose baseline a publication in progress held off, tried once more at this tail. */
-	private void retryAwaitingBaselines() {
-		if (awaitingBaseline.isEmpty()) return;
-		var retry = new ArrayList<>(awaitingBaseline);
-		awaitingBaseline.clear();
-		for (var installed : retry) {
-			trackInstalled(installed);
-		}
-	}
-
-	/** Starts producing one installed chunk, taking the baseline its tracking begins from. */
-	private void trackInstalledAtTail(SubServerSnapshotInstall.Intake.Installed installed) {
 		var snapshot = installed.snapshot();
 		var anchor = installed.anchor();
 		ServerLevel level = levelFor(snapshot.dimension());
