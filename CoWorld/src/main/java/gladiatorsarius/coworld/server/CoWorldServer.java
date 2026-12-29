@@ -158,11 +158,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 */
 	static final int CLAIM_ROUND_INTERVAL_TICKS = 5;
 	/**
-	 * The decode budget a capture's reader would need to read the same snapshot back: the snapshot bound, the reader's
-	 * depth ceiling, and enough values for a chunk root. Validated here, outside bad-snapshot handling.
+	 * The decode budget a capture's reader would need to read the same snapshot back. It is the one snapshot budget,
+	 * so a limit change reaches this server path instead of leaving it validating under a stale bound.
 	 */
-	private static final CanonicalReader.Limits SNAPSHOT_LIMITS =
-		new CanonicalReader.Limits(SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
+	private static final CanonicalReader.Limits SNAPSHOT_LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 
 	@Override
 	public void onInitializeServer() {

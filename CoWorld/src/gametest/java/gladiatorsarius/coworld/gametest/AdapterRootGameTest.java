@@ -14,8 +14,8 @@ import java.util.List;
  * validation.
  *
  * <p>The capture reads a loaded chunk and refuses while the level is handling a tick, so the work runs at the
- * end-of-tick tail. The random partition comes from the production seed provider: a test that invents its own seed
- * cannot fail the way a real server does, which is exactly how a seed outside the legacy range survived in game.
+ * end-of-tick tail. The capture runs through the production seed provider with a fixed seed: the fixture stays
+ * deterministic while the provider path itself is the one under test.
  *
  * <p>The envelope check itself belongs to {@code SnapshotAdapter.decodeRoot}, which {@link GameTestCapture#rootAt}
  * runs, so the only thing left for this test to state is what the fixture put in the root: blocks from the structure

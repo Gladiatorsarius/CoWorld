@@ -66,9 +66,8 @@ public final class SubServerAgent {
 	private static final long LINK_ACCEPT_TIMEOUT_MILLIS = 120_000;
 	private static final long HANDSHAKE_TIMEOUT_MILLIS = 10_000;
 	private static final long HALT_WATCHDOG_MILLIS = 30_000;
-	/** The bounds a relayed snapshot is decoded under: one packet's snapshot, its nesting and its value count. */
-	private static final CanonicalReader.Limits SNAPSHOT_LIMITS =
-		new CanonicalReader.Limits(SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
+	/** The bounds a relayed snapshot is decoded under: the one snapshot budget every reader shares. */
+	private static final CanonicalReader.Limits SNAPSHOT_LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
 	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
 

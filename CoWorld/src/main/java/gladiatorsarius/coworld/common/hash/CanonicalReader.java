@@ -40,6 +40,14 @@ public final class CanonicalReader {
 		}
 	}
 
+	/**
+	 * The one decode budget a snapshot root is read under: one packet's snapshot, the reader's nesting ceiling, and
+	 * enough values for a chunk root. The server, the relayed-snapshot agent and every proof read a root through this
+	 * constant, so a limit change reaches all of them.
+	 */
+	public static final Limits SNAPSHOT_LIMITS =
+		new Limits(gladiatorsarius.coworld.common.protocol.SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
+
 	private final byte[] encoded;
 	private final ByteBuffer buffer;
 	private final CharsetDecoder utf8 = StandardCharsets.UTF_8.newDecoder();

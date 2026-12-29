@@ -10,18 +10,19 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * The empty-at-boundary invariant adapter.md intends for neighbor updates, checked at the real level tail.
  *
- * <p>adapter.md enables accessor category 8 only if a test shows the queue can be non-empty at the completed boundary,
- * and until now nothing asserted it, so that gate could never fire. This is the assertion: at the level tail the two
- * queue collections are empty and the native chain count is zero. A non-empty queue here means site 8 has to be
- * implemented, which is exactly the decision the doc wants a test to make. The read of the live updater is part of
- * this check rather than a smoke test of its own: a read that cannot reach the updater fails here.
+ * <p>On 26.3 the property cannot fail: a cascade is pushed and drained inside the same tick and the chain count returns
+ * to zero as the outermost cascade unwinds, so the queue only holds state while a cascade runs. The test asserts it as
+ * a canary for a version bump that changed that, which is the signal to define an encoding for site 8. The read of the
+ * live updater is part of the check rather than a smoke test of its own: a read that cannot reach it fails here.
  */
 public final class NeighborUpdateBoundaryGameTest {
 	@GameTest
 	public void theNeighborUpdateQueueIsEmptyAtTheLevelTail(GameTestHelper helper) {
 		var outcome = new AtomicReference<String>("not run");
+		// A timed-out test keeps its listener registered, so the listener stops for good once the assertion has run.
+		var finished = new java.util.concurrent.atomic.AtomicBoolean();
 		ServerTickEvents.END_LEVEL_TICK.register(fired -> {
-			if (!"not run".equals(outcome.get()) || fired != helper.getLevel()) return;
+			if (finished.get() || !"not run".equals(outcome.get()) || fired != helper.getLevel()) return;
 			try {
 				NeighborUpdateBoundary.requireEmpty(fired);
 				var counts = NeighborUpdateBoundary.counts(fired);
@@ -33,6 +34,7 @@ public final class NeighborUpdateBoundaryGameTest {
 		});
 
 		helper.runAfterDelay(4, () -> {
+			finished.set(true);
 			helper.assertTrue(outcome.get().startsWith("ok:"), "neighbor update boundary: " + outcome.get());
 			helper.succeed();
 		});

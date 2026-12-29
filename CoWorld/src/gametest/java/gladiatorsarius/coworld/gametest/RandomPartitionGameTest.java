@@ -14,8 +14,10 @@ import net.minecraft.world.level.levelgen.LegacyRandomSource;
  *
  * <p>adapter.md fixes the model: one partition per chunk keyed by dimension and chunk coordinates, created once from a
  * server-provided seed and then evolving, and a snapshot carries it in the {@code random} root. This runs that whole
- * path on a live server, which a unit test cannot: the seed provider draws from a real random source, the capture
- * refuses while the level is handling a tick, and the restore has to produce the same continuation.
+ * path on a live server, which a unit test cannot: the seed provider draws through the production code with a fixed
+ * seed so the fixture stays deterministic, the capture refuses while the level is handling a tick, and the restore has
+ * to produce the same continuation. The legacy range the provider must stay inside is a unit test's business, not
+ * this one's.
  */
 public final class RandomPartitionGameTest {
 	/** How many draws the restored stream has to repeat, per the continuation check in adapter.md. */
@@ -28,10 +30,6 @@ public final class RandomPartitionGameTest {
 			var position = GameTestCapture.chunkOf(target);
 			var key = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), position);
 			var state = new ServerChunkSeeds(new LegacyRandomSource(0x5EEDL)).seedFor(key);
-			if (state.draws().seed() < 0 || state.draws().seed() >= (1L << 48)) {
-				return "the server seed provider handed out " + state.draws().seed()
-					+ ", which no legacy random state can hold";
-			}
 			var partitions = new RngCapture.Partitions();
 			partitions.install(position, state);
 			var live = partitions.drawsAt(target);

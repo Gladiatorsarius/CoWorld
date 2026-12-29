@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * because that is the only place the install accepts - the level must not be handling a tick.
  */
 public final class SnapshotGeneralInstallGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	private static final long GENERATION = 5;
 	/**
 	 * How long the test may take. The framework's default is 20 ticks, and the install cannot finish inside it: the
@@ -228,6 +228,10 @@ public final class SnapshotGeneralInstallGameTest {
 						new Case("entities", new ChunkPos(base.x() + 5, base.z() + 4), true,
 							root -> root.getList("entities").orElseThrow().getCompound(0).orElseThrow()
 								.getCompound("data").orElseThrow().putString("id", "coworld:missing_type"), null),
+						new Case("block_events", new ChunkPos(base.x() + 7, base.z() + 4), false,
+							root -> root.getCompound("extra").orElseThrow().getList("block_events").orElseThrow()
+								.add(unknownBlockEvent(new BlockPos(base.x() + 7 * 16 + 4, 70, base.z() + 4 * 16 + 4))),
+							null),
 						new Case("verification", new ChunkPos(base.x() + 6, base.z() + 4), false, root -> { },
 							capture(level, base)));
 					for (var one : cases) {
@@ -255,7 +259,7 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(seen != null, "the refusals never ran");
 			for (var expected : List.of("terrain=REFUSED_TERRAIN", "metadata=REFUSED_METADATA",
 				"scheduled=REFUSED_SCHEDULED", "light=REFUSED_LIGHT", "entities=REFUSED_ENTITIES",
-				"verification=REFUSED_VERIFICATION")) {
+				"block_events=REFUSED_BLOCK_EVENTS", "verification=REFUSED_VERIFICATION")) {
 				helper.assertTrue(seen.contains(expected), "expected " + expected + " in: " + seen);
 			}
 		});
@@ -264,7 +268,7 @@ public final class SnapshotGeneralInstallGameTest {
 	/**
 	 * The boundary block-event section refuses a row that names a block the registry does not hold, and the refusal
 	 * leaves the live queue as it found it: the section stages before it writes, so a rejected row never reaches the
-	 * level's own queue and the event the fixture raised is still pending afterwards.
+	 * level's own queue and the event the fixture raised is still pending afterwards, unchanged.
 	 */
 	@GameTest
 	public void aBlockEventRowNamingAnUnknownBlockIsRefused(GameTestHelper helper) {
@@ -281,14 +285,7 @@ public final class SnapshotGeneralInstallGameTest {
 				level.blockEvent(target, Blocks.STONE, 7, 9);
 				var refusal = installWith(level, position, false, root -> {
 					var events = root.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
-					var row = new CompoundTag();
-					row.putInt("x", target.getX());
-					row.putInt("y", target.getY());
-					row.putInt("z", target.getZ());
-					row.putString("block", "coworld:not_a_block");
-					row.putInt("param_a", 7);
-					row.putInt("param_b", 9);
-					events.add(row);
+					events.add(unknownBlockEvent(target));
 				}, null);
 				if (refusal.outcome() != ResidentChunkGeneralInstall.Outcome.REFUSED_BLOCK_EVENTS) {
 					problem.set("the install answered " + refusal.outcome());
@@ -297,8 +294,12 @@ public final class SnapshotGeneralInstallGameTest {
 				var after = SnapshotAdapter.decodeRoot(capture(level, position), LIMITS,
 					level.dimension().identifier(), position);
 				var kept = after.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
-				outcome.set(kept.size() == 1 ? "ok"
-					: "the queue holds " + kept.size() + " events after the refusal, not the fixture's own");
+				if (kept.size() != 1) {
+					outcome.set("the queue holds " + kept.size() + " events after the refusal, not the fixture's own");
+					return;
+				}
+				outcome.set(sameEvent(kept.getCompound(0).orElseThrow(), target) ? "ok"
+					: "the surviving event is " + kept.getCompound(0).orElseThrow() + " instead of the fixture's");
 			} catch (RuntimeException failure) {
 				problem.set(failure.toString());
 			}
@@ -308,6 +309,28 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			helper.assertTrue("ok".equals(outcome.get()), "block event refusal: " + outcome.get());
 		});
+	}
+
+	/** A row the registry cannot resolve, with the six keys a block-event row carries. */
+	private static CompoundTag unknownBlockEvent(BlockPos target) {
+		var row = new CompoundTag();
+		row.putInt("x", target.getX());
+		row.putInt("y", target.getY());
+		row.putInt("z", target.getZ());
+		row.putString("block", "coworld:not_a_block");
+		row.putInt("param_a", 7);
+		row.putInt("param_b", 9);
+		return row;
+	}
+
+	/** The fixture's own event: stone at {@code target}, params 7 and 9. */
+	private static boolean sameEvent(CompoundTag row, BlockPos target) {
+		return row.getInt("x").orElse(Integer.MIN_VALUE) == target.getX()
+			&& row.getInt("y").orElse(Integer.MIN_VALUE) == target.getY()
+			&& row.getInt("z").orElse(Integer.MIN_VALUE) == target.getZ()
+			&& "minecraft:stone".equals(row.getString("block").orElse(""))
+			&& row.getInt("param_a").orElse(Integer.MIN_VALUE) == 7
+			&& row.getInt("param_b").orElse(Integer.MIN_VALUE) == 9;
 	}
 
 	/**

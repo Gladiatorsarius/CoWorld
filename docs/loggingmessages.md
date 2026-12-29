@@ -132,7 +132,6 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[adapter]` | `capture end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}` | Capture finished with field counts and elapsed time. |
 | `CoWorldCommon` | `[adapter]` | `restore start unit={} tick={}` | Restore began for a unit. |
 | `CoWorldCommon` | `[adapter]` | `restore end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}` | Restore finished with field counts and elapsed time. |
-| `CoWorldCommon` | `[adapter]` | `boundary block_events={} reschedule={} neighbor_updater_empty={} ticks_consistent={}` | Empty-at-boundary invariants checked for a captured unit. |
 | `CoWorldCommon` | `[adapter]` | `manifest entry used kind={} target={}` | A manifest entry was exercised. |
 | `CoWorldCommon` | `[adapter]` | `goal coverage miss goal_class={} entity_type={}` | A goal class had neither certified nor shared coverage. |
 | `CoWorldCommon` | `[adapter]` | `rng routing tick={} routed={} unscoped={}` | Per-tick RNG partition routing counts. |

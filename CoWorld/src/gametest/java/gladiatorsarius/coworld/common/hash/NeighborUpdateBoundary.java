@@ -11,13 +11,14 @@ import java.util.List;
  * The empty-at-boundary invariant for adapter.md's site 8, read from the pinned neighbor updater.
  *
  * <p>adapter.md intends {@code CollectingNeighborUpdater} to be empty at the completed boundary: {@code stack} and
- * {@code addedThisLayer} empty and {@code count} zero. A game test asserts that and capture itself does not, and
- * accessor category 8 is enabled only if a test shows the invariant can fail. Nothing asserted it before, so the gate
- * the doc describes could never fire.
+ * {@code addedThisLayer} empty and {@code count} zero. On 26.3 that cannot fail: a cascade is pushed and drained inside
+ * the same tick and {@code count} returns to zero as the outermost cascade unwinds, so the queue holds state only while
+ * a cascade runs. The game test asserts it anyway, as a canary: a vanilla version that left the queue populated across
+ * a tick would fail it, and that is the signal to define an encoding.
  *
- * <p>This is a diagnostic read, never on the capture path, so it costs nothing per tick or per chunk. Every member is
- * declared exactly and verified on first use, and a member that is missing or of another type fails closed rather than
- * reporting an empty queue.
+ * <p>The read lives in the game-test source set, not in production: nothing on a capture path claims site 8, so no
+ * accessor class in the mod reads the updater and the site stays off. Every member is declared exactly and verified on
+ * first use, and a member that is missing or of another type fails closed rather than reporting an empty queue.
  *
  * <p>Server thread only.
  */

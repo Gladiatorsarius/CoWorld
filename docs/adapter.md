@@ -125,7 +125,7 @@ Live block entities save through the native full-metadata `ValueOutput` overload
 | 5 | `LevelTicks` container maps and transient dispatch collections | Cross-check/consistency at capture; not authoritative content. |
 | 6 | `PistonMovingBlockEntity` transient fields | `progress`, `lastTicked`, `deathTicks` are not fully saved. |
 | 7 | `Entity` `random` and transient counters | Per-entity RNG and tick continuity. |
-| 8 | `CollectingNeighborUpdater` internals | Last resort only; see [neighbor updates](#neighbor-updates). The invariant test reads them as a diagnostic; that read encodes nothing. |
+| 8 | `CollectingNeighborUpdater` internals | Not used. The updater drains inside the tick, so the empty-at-boundary property cannot fail on 26.3; see [neighbor updates](#neighbor-updates). |
 | 9 | `Mob.target`, `GoalSelector`, `WrappedGoal`, `Goal` transient state | Target references and running or locked goals. |
 | 10 | `PathNavigation`, `Brain`, `Sensor`, `Sensing` transient state | Path, activity and sensing continuity. |
 
@@ -303,11 +303,9 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 
 ## Neighbor updates
 
-**Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. A game test asserts this; capture itself does not.
+**Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. On 26.3 that cannot fail: `addAndRun` pushes a cascade and drains it inside the same tick, and `count` returns to zero as the outermost cascade unwinds, so the collections hold state only while a cascade runs and never across a tick boundary. The game test asserts the property anyway, as a canary: a vanilla version that left the queue populated across a tick would fail it, and that is the signal to define an encoding. Capture reads none of it.
 
-If testing proves the invariant can fail, enable accessor category 8 for capture and capture `stack`, `addedThisLayer` and `count` in order, including each inner update type's fields. The exact per-type member encoding is **Unresolved** until that test exists. Until then, a non-empty updater at capture fails closed; it is never silently dropped.
-
-Category 8 has exactly one use today, and it is not capture: the invariant test reads the three fields itself, to say what the queue held when it was not empty. That read is a diagnostic inside a game test, it never runs on a capture path, and it encodes nothing. Enabling site 8 for capture still means defining the per-type member encoding first.
+Accessor category 8 has no production accessor. The canary reads the updater from the game-test source set, so nothing on a capture path claims site 8.
 
 ## Entities and AI
 
@@ -531,7 +529,6 @@ Debug:
 - `[adapter] capture end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}`
 - `[adapter] restore start unit={} tick={}`
 - `[adapter] restore end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}`
-- `[adapter] boundary block_events={} reschedule={} neighbor_updater_empty={} ticks_consistent={}`
 - `[adapter] manifest entry used kind={} target={}`
 - `[adapter] goal coverage miss goal_class={} entity_type={}`
 - `[adapter] rng routing tick={} routed={} unscoped={}`
@@ -549,7 +546,7 @@ Every message is listed in [loggingmessages](loggingmessages.md).
 
 ## Unresolved and open questions
 
-1. **Neighbor-update encoding (test-gated).** Keep site 8 off for capture unless the empty-at-boundary invariant fails. Its one use today is the invariant test's own diagnostic read, which encodes nothing. If the invariant fails, define the per-type member encoding before enabling it for capture.
+1. **Neighbor-update encoding (closed for V1).** Site 8 is off and no encoding is defined. On 26.3 the updater drains inside the tick, so the empty-at-boundary property cannot fail and capture needs nothing from it; the game test is a canary for a version bump that changes that.
 2. **Cross-chunk block-event ordering.** The field preserves within-unit order only. Confirm that [sync](sync.md) ordering is sufficient, or pin order-sensitive units.
 3. **Entity overlay completeness.** The overlay table is a starting point; the per-class save/load round-trip test is the authority. A class that fails the round trip is pinned until its overlay is declared.
 4. **`rejoin.md` wording change.** Replacing the "not yet specified" paragraph with a pointer to this document is a doc edit that should land with approval, not before.

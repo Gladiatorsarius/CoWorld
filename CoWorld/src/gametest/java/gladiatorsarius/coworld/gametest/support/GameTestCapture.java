@@ -33,8 +33,7 @@ import java.util.function.Function;
  * <p>This class lives in the {@code support} package, which the game-test scan leaves out, so it registers no test.
  */
 public final class GameTestCapture {
-	private static final CanonicalReader.Limits LIMITS =
-		new CanonicalReader.Limits(SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	private static final long SEED = 0x5EEDL;
 
 	private GameTestCapture() {
@@ -66,8 +65,11 @@ public final class GameTestCapture {
 	 */
 	public static void onceAtServerTail(GameTestHelper helper, String label, Function<ServerLevel, String> body) {
 		var outcome = new AtomicReference<String>("not run");
+		// A test that times out still has its listener registered, and the body of an install case writes a real chunk,
+		// so the listener stops for good once the assertion has had its say.
+		var finished = new java.util.concurrent.atomic.AtomicBoolean();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (!"not run".equals(outcome.get())) return;
+			if (finished.get() || !"not run".equals(outcome.get())) return;
 			try {
 				outcome.set(body.apply(helper.getLevel()));
 			} catch (RuntimeException failed) {
@@ -76,6 +78,7 @@ public final class GameTestCapture {
 		});
 
 		helper.runAfterDelay(4, () -> {
+			finished.set(true);
 			helper.assertTrue("ok".equals(outcome.get()), label + ": " + outcome.get());
 			helper.succeed();
 		});
