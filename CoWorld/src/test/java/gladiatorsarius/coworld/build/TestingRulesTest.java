@@ -13,6 +13,7 @@ import java.util.TreeSet;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -74,15 +75,43 @@ class TestingRulesTest {
 				+ "commit is never tested");
 		assertTrue(workflow.contains("github.event.pull_request.draft == false"),
 			WORKFLOW + " has no draft guard, so a draft pull request burns runners and can post a green a merge could read");
-		assertTrue(workflow.contains("./gradlew build"),
-			WORKFLOW + " never runs ./gradlew build, which is what runs the unit tests");
+
+		// The rule is that the unit tests run, so the checks are scoped to the job that runs them: a line elsewhere in
+		// the file cannot stand in for the build job, and the build job cannot skip the tests with -x.
+		String build = job(workflow, "build");
+		assertTrue(build.contains("./gradlew build"),
+			WORKFLOW + "'s build job never runs ./gradlew build, which is what runs the unit tests");
+		assertFalse(build.contains("-x test"),
+			WORKFLOW + "'s build job excludes the test task with -x test, so a pull request could be green without it");
+	}
+
+	/** One job's block of the workflow: its lines up to the next job at the same indentation. */
+	private static String job(String workflow, String name) {
+		String[] lines = workflow.split("\n", -1);
+		StringBuilder block = new StringBuilder();
+		boolean inside = false;
+		for (String line : lines) {
+			if (line.equals("  " + name + ":")) {
+				inside = true;
+				continue;
+			}
+			if (inside && line.length() > 2 && line.charAt(0) == ' ' && line.charAt(1) == ' '
+					&& line.charAt(2) != ' ' && line.endsWith(":") && !line.startsWith("    ")) {
+				break;
+			}
+			if (inside) {
+				block.append(line).append('\n');
+			}
+		}
+		assertTrue(!block.isEmpty(), WORKFLOW + " has no job named " + name);
+		return block.toString();
 	}
 
 	@Test
 	void theMutationCheckMeasuresTheSharedProtocolAtOneHundredPercent() throws IOException {
 		String build = Files.readString(BUILD_GRADLE, StandardCharsets.UTF_8);
 
-		assertTrue(build.contains("'gladiatorsarius.coworld.common.protocol.*'"),
+		assertTrue(build.contains("gladiatorsarius.coworld.common.protocol."),
 			"build.gradle does not put the shared protocol in pitest's target classes, so its mutants are unmeasured");
 		assertTrue(build.contains("mutationThreshold = 100"),
 			"build.gradle does not hold pitest at a mutation score of 100");
@@ -96,9 +125,11 @@ class TestingRulesTest {
 				continue;
 			}
 			String source = Files.readString(file, StandardCharsets.UTF_8);
-			// A fixed sleep, whichever way it is spelled. LockSupport.park() is not one of these: it waits for a
-			// signal from another thread, not for the clock, and the child-process fixtures use it that way.
-			for (String sleeper : new String[] {"Thread.sleep(", ".sleep("}) {
+			// A fixed sleep, whichever way it is spelled, including the timed parks. An untimed LockSupport.park() is
+			// not one of these: it waits for a signal from another thread, not for the clock, and the child-process
+			// fixtures use it that way.
+			for (String sleeper : new String[] {"Thread.sleep(", ".sleep(", "LockSupport.parkNanos(",
+					"LockSupport.parkUntil("}) {
 				if (source.contains(sleeper)) {
 					sleeps.add(file + " uses " + sleeper);
 				}
