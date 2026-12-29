@@ -204,14 +204,8 @@ public final class RedstoneDependencyGameTest {
 		// The dust rule asks the cell across the border for its conductor answer. A crafting table is not a certified
 		// state and has no block entity, so the band still captures but that answer is absent and the rule must refuse.
 		var cell = new BlockPos(borderX, FIXTURE_Y, z);
-		System.out.println("[diag] before set queued=" + fixture.driver().queued() + " live="
-			+ helper.getLevel().getBlockState(cell) + " cell=" + cell);
 		helper.getLevel().setBlockAndUpdate(cell, Blocks.CRAFTING_TABLE.defaultBlockState());
-		System.out.println("[diag] after set queued=" + fixture.driver().queued() + " live="
-			+ helper.getLevel().getBlockState(cell));
 		drain(helper, fixture);
-		System.out.println("[diag] after drain queued=" + fixture.driver().queued() + " live="
-			+ helper.getLevel().getBlockState(cell));
 		var summary = fixture.topology().summary(fixture.dimension(), boundary, east);
 		var token = summary == null ? null : summary.states().get(new Position(borderX, FIXTURE_Y, z));
 		helper.assertTrue(token != null && token.startsWith("minecraft:crafting_table"),
@@ -252,13 +246,21 @@ public final class RedstoneDependencyGameTest {
 				resolver.getToPush(), resolver.getToDestroy(), tick);
 			helper.assertTrue(hold.pending(fixture.dimension(), boundary),
 				"a resolved piston proposal must hold the boundary it crosses");
-			drain(helper, fixture);
+			// The move changes a cell in each chunk, and that is what production reports: BandChangeTrigger.changed
+			// advances the changed chunk's revision and marks its boundaries, and nothing else. The capture is never
+			// handed a blanket revision, which is what hid the release bug this test now covers.
+			changed(fixture, fixture.chunks().get(0));
+			changed(fixture, fixture.chunks().get(1));
+			capture(helper, fixture);
 			helper.assertTrue(fixture.topology().status(fixture.dimension(), boundary) != Status.RESOLVED,
 				"a held boundary must not be published as a completed band, got "
 					+ fixture.topology().status(fixture.dimension(), boundary));
 
 			hold.advance(tick + PistonProposalHold.HOLD_TICKS + 1);
-			drain(helper, fixture);
+			// The release path the server takes: both sides are read again, because nothing in the level changed
+			// while the hold stood and a side still holding a summary at its revision is skipped by the capture.
+			fixture.driver().recapture(fixture.dimension(), boundary);
+			capture(helper, fixture);
 			helper.assertTrue(fixture.topology().status(fixture.dimension(), boundary) == Status.RESOLVED,
 				"the boundary must resolve again once the proposal's hold expired, got "
 					+ fixture.topology().status(fixture.dimension(), boundary));
@@ -343,6 +345,27 @@ public final class RedstoneDependencyGameTest {
 			new Boundary(chunks.get(0), chunks.get(1)), originX, originZ, alongX);
 		drain(helper, fixture);
 		return fixture;
+	}
+
+	/**
+	 * One changed chunk, reported the way BandChangeTrigger reports it: the revision advances and then the chunk's
+	 * boundaries are marked. Only the chunks a case actually changed go through this, so no case is carried by a
+	 * revision nothing in production would advance.
+	 */
+	private static void changed(Fixture fixture, Chunk chunk) {
+		fixture.driver().revise(fixture.dimension(), chunk);
+		fixture.driver().markDirty(fixture.dimension(), chunk);
+	}
+
+	/** Runs the capture until its queue drains, the way the server's own tick does. */
+	private static void capture(GameTestHelper helper, Fixture fixture) {
+		MinecraftServer server = helper.getLevel().getServer();
+		for (int pass = 0; pass < 200 && fixture.driver().queued() > 0; pass++) {
+			fixture.driver().tick(server);
+		}
+		if (fixture.driver().queued() > 0) {
+			throw helper.assertionException("the capture left " + fixture.driver().queued() + " bands queued");
+		}
 	}
 
 	/** Marks the fixture's ring dirty and captures until the queue drains, retrying a refused band. */

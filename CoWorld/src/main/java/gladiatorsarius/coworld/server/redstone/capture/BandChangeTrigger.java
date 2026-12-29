@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.server.redstone.capture;
 
-import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint.Footprint;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -65,13 +64,6 @@ public final class BandChangeTrigger {
             return;
         }
         trigger.changed(dimension(level), pos.getX() >> 4, pos.getZ() >> 4, pos.getX(), pos.getY(), pos.getZ());
-    }
-
-    /** A resolved piston proposal: every boundary its footprint names is re-read. */
-    public void proposal(String dimension, Footprint footprint) {
-        for (var boundary : footprint.bands().keySet()) {
-            driver.markDirty(dimension, boundary);
-        }
     }
 
     void changed(String dimension, int chunkX, int chunkZ, int x, int y, int z) {

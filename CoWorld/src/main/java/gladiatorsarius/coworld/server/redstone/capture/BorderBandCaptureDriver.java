@@ -177,6 +177,19 @@ public final class BorderBandCaptureDriver {
         return topology.revise(dimension, chunk);
     }
 
+    /**
+     * Reads both sides of one boundary again after a refusal that changed nothing in the level. The capture skips a
+     * side it already holds at the current revision, so a boundary refused by something other than the bands
+     * themselves - a piston move that was still pending, and is not any more - is only read again when both sides
+     * get a newer revision. Without this the refusal outlives its cause: the status stays {@code UNSUPPORTED} with
+     * both bands holding summaries nobody will re-read.
+     */
+    public void recapture(String dimension, Boundary boundary) {
+        revise(dimension, boundary.first());
+        revise(dimension, boundary.second());
+        markDirty(dimension, boundary);
+    }
+
     /** How many boundaries are waiting; a debug counter for the tick line. */
     public int queued() {
         return queue.size();

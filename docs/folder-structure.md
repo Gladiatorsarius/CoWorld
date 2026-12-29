@@ -243,17 +243,8 @@ server/
 │   └── VerificationShadowManager.java  # optional post-commit shadow comparison
 ├── entity/                             # entity-handover.md
 │   ├── EntityOwnershipTracker.java     # entity/group to chunk-owner mapping
-│   ├── EntityGroupMath.java           # riding/leash components (common math)
-│   ├── EntityGroupOrder.java           # the order one group's members are written in
-│   ├── EntityGroupInstall.java         # installs one group's members into a chunk's entity slots
-│   ├── EntityGroupInstalls.java        # the groups mid-transfer, and which members are held
-│   ├── EntityGroupStateProducer.java   # reads one group's complete state for a payload
-│   ├── EntityGroupTransfers.java       # which group is on its way where, at which attempt
-│   ├── EntityTransferCoordinator.java  # one dimension's group reconcile at a completed tick
-│   ├── ServerEntityGroupDelivery.java  # routes a group payload to the destination session's connection
-│   ├── ServerEntityGroupSlots.java     # the entity slots an install reads and writes
-│   ├── ServerEntityRoster.java         # one dimension's entities at a completed boundary
-│   └── ServerEntityStates.java         # one member's complete state, read out of the level
+│   ├── EntityGroupGraph.java           # riding/leash components (common math)
+│   └── EntityTransferCoordinator.java  # final-tick group transfers via real server
 ├── playerborder/                       # player-border-handover.md
 │   ├── PlayerAuthorityTracker.java     # which simulator owns each player
 │   ├── CrossingPredictor.java          # speed/direction prediction, warm standby trigger

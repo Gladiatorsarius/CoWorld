@@ -36,9 +36,6 @@ import java.util.Objects;
  * only, like the topology, the ledger and the classifier it reads.
  */
 public final class ConsolidationDriver {
-    /** How long one resulting unit is held. Long enough for a hand-back to be decided, short enough to never pin a set. */
-    public static final int HOLD_TICKS = 40;
-
     private final OwnershipLedger ledger;
     private final int maxSetChunks;
     private final Map<Identifier, TopologyChangeDecision> decisions = new HashMap<>();
@@ -89,11 +86,6 @@ public final class ConsolidationDriver {
         holds.removeIf(hold -> ledger.expireConsolidation(hold, now).isPresent());
     }
 
-    /** How many resulting units this driver currently holds, for a caller that reports it. */
-    public int held() {
-        return holds.size();
-    }
-
     private void hold(TransferUnit unit, Plan plan, long serverTick) {
         var sources = plan.consolidations().get(unit);
         if (sources == null) {
@@ -109,8 +101,11 @@ public final class ConsolidationDriver {
             return;
         }
         holds.add(hold);
-        CoWorldLog.debug("[redstone] consolidation held unit={} owners={} members={} until={}",
+        // The expiry is the ledger's, not this driver's: the hold expires at the ledger's handover offer timeout
+        // (handover_offer_timeout_ticks, 100 ticks by default), so naming a tick count here would be a second,
+        // wrong answer to a question the ledger already owns.
+        CoWorldLog.debug("[redstone] consolidation held unit={} owners={} members={} granted_at={}",
             unit.chunks().size(), sources.remote().size() + (sources.local().isEmpty() ? 0 : 1),
-            unit.chunks().size(), serverTick + HOLD_TICKS);
+            unit.chunks().size(), serverTick);
     }
 }

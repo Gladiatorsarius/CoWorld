@@ -5,8 +5,10 @@ import org.junit.jupiter.api.Test;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SessionManagerTest {
 	private static final int CAP = 8;
@@ -31,6 +33,23 @@ class SessionManagerTest {
 
 		assertNull(manager.acceptSession(12, 8));
 		assertEquals(1, manager.reservedSlots());
+	}
+
+	@Test
+	void aChildStateReportThatDoesNotAdvanceTheSequenceChangesNothing() {
+		// The sequence is session-bound, so a replayed or reordered report cannot revive a child that stopped: a
+		// report at the same sequence or behind it is dropped and the running flag stays where it was.
+		SessionManager manager = new SessionManager(1);
+		var session = manager.session(manager.acceptSession(12, 8));
+
+		assertTrue(session.childState(5L, true));
+		assertTrue(session.childRunning());
+		assertFalse(session.childState(5L, false));
+		assertTrue(session.childRunning());
+		assertFalse(session.childState(4L, false));
+		assertTrue(session.childRunning());
+		assertTrue(session.childState(6L, false));
+		assertFalse(session.childRunning());
 	}
 
 	@Test

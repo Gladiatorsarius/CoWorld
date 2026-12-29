@@ -68,7 +68,6 @@ import gladiatorsarius.coworld.server.deltasync.ServerCycleLanes;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
-import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
@@ -86,17 +85,11 @@ import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
-import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
-import gladiatorsarius.coworld.server.entity.EntityTransferCoordinator;
-import gladiatorsarius.coworld.server.entity.ServerEntityGroupDelivery;
-import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
-import gladiatorsarius.coworld.server.entity.ServerEntityStates;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
 import gladiatorsarius.coworld.server.handover.HandBackEligibility;
 import gladiatorsarius.coworld.server.handover.LocalDestination;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -127,6 +120,7 @@ import gladiatorsarius.coworld.server.playerborder.PlayerStateReturn;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerPositionTarget;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerStateTransfer;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerTarget;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 
 public class CoWorldServer implements DedicatedServerModInitializer {
 	public static final String MOD_ID = "coworld";
@@ -150,8 +144,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static HandBackSnapshotIntake handBackIntake;
 	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
 	private static LocalDestination localDestination;
-	/** The entity groups on their way to another owner, reconciled once per completed tick per owned level. */
-	private static EntityTransferCoordinator entityTransfers;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
@@ -233,7 +225,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				BandChangeTrigger.install(borders);
 				PistonProposalHold.install(new PistonProposalHold());
 			}
-			var missingRoots = gladiatorsarius.coworld.server.sync.ServerSyncCoordinator.missingRoots(
+			var missingRoots = ServerSyncCoordinator.missingRoots(
 				server.getServerDirectory());
 			if (missingRoots.contains("mods")) {
 				// The mod set is the one root a session cannot be described without: the mod-state rule already treats
@@ -335,11 +327,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				handovers.handBackEligibility(new HandBackEligibility(ownership.ledger(), handBackFacts(server),
 					HandBackEligibility.Reason.ROUTINE, config.vanillaPlayerHandoverReleaseDistance()));
 			}
-			entityTransfers = ownership == null || ownershipSessions == null ? null
-				: new EntityTransferCoordinator(new EntityGroupInstalls(),
-					new ServerEntityGroupDelivery(
-						playerId -> server.getPlayerList().getPlayer(playerId), ownershipSessions,
-						ServerPlayNetworking::send));
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
 				cycleRelays = new ResultBroadcaster();
@@ -366,10 +353,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// written as the server last had them.
 			PlayerFreeze.server().reclaim(PlayerFreeze.Reason.RECLAIMED);
 			BandChangeTrigger.clear();
+			PistonProposalHold.clear();
 			ServerChunkMarks.clear();
-			offloaded = java.util.Set.of();
-			offloadedVersion = -1;
-			lastReconcileFailure.clear();
 			var snapshots = chunkSnapshots;
 			if (snapshots != null) snapshots.stop();
 			chunkSnapshots = null;
@@ -387,8 +372,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			handBackIntake = null;
 			if (localDestination != null) localDestination.clear();
 			localDestination = null;
-			if (entityTransfers != null) entityTransfers.clear();
-			entityTransfers = null;
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
@@ -502,8 +485,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (holds != null) {
 				var borderDriver = borders;
 				for (var released : holds.advance(server.getTickCount())) {
-					// The hold refused this boundary; now that the move is over it has to be read again.
-					if (borderDriver != null) borderDriver.markDirty(released.dimension(), released.boundary());
+					// The hold refused this boundary and nothing in the level changed since, so marking it dirty is
+					// not enough: the capture skips a side it already holds at the current revision. Both sides get a
+					// new revision, which is what makes the released boundary resolve again.
+					if (borderDriver != null) borderDriver.recapture(released.dimension(), released.boundary());
 				}
 			}
 			var consolidations = consolidation;
@@ -518,7 +503,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			guardSubServerTps(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 			tickPlayerBorders(server, server.getTickCount());
-			tickEntityTransfers(server);
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
@@ -536,23 +520,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveHandBackSnapshot(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE,
 			(payload, context) -> receiveHandBackPart(context.player(), payload));
-		ServerPlayNetworking.registerGlobalReceiver(GroupPackets.GroupInstalled.TYPE, (payload, context) -> {
-			var coordinator = entityTransfers;
-			var owned = ownershipSessions;
-			if (coordinator == null || owned == null) return;
-			var owner = owned.owner(context.player().getUUID());
-			// Only a session owns chunks, so a report from a player with no accepted session cannot end a hold.
-			if (!(owner instanceof OwnershipLedger.SubServer)) return;
-			boolean applied = payload.installed()
-				? coordinator.installed(payload.attemptId(), payload.dimension(), payload.lead(), payload.generation(),
-					payload.completedTick(), owner)
-				: coordinator.failed(payload.attemptId(), payload.dimension(), payload.lead(), payload.generation(),
-					payload.completedTick(), serverTick, owner);
-			if (!applied) {
-				CoWorldLog.debug("[entity] install report refused lead={} attempt={} installed={}",
-					payload.lead(), payload.attemptId(), payload.installed());
-			}
-		});
 		ServerPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE,
 			(payload, context) -> receiveCycle(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(InputPackets.Watermark.TYPE,
@@ -1377,65 +1344,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				return ledger.ownership(chunk.dimension(), chunk.position()).generation();
 			}
 		};
-	}
-
-	/** What a failure says about itself, which is its own class when it carries no message. */
-	private static String reason(RuntimeException failed) {
-		return failed.getMessage() == null ? failed.getClass().getName() : failed.getMessage();
-	}
-
-	/** The levels some session owned a chunk in at the last commit, and the commit count they were read at. */
-	private static java.util.Set<Identifier> offloaded = java.util.Set.of();
-	private static long offloadedVersion = -1;
-	/** The completed tick a dimension's reconcile failure was last said out loud at. */
-	private static final Map<Identifier, Long> lastReconcileFailure = new HashMap<>();
-	/** How long a level's reconcile failure waits before it is said again: 30 seconds at 20 ticks. */
-	private static final long RECONCILE_FAILURE_LOG_TICKS = 600;
-
-	/**
-	 * Reconcile entity authority for every level a session owns chunks in, at this completed tick
-	 * ([entity handover](../../../../../docs/entity-handover.md)).
-	 *
-	 * <p>Only a level that some accepted session owns a chunk in can have a group whose lead chunk belongs to that
-	 * session, so the others are skipped before the roster is read: the read is proportional to the entities in the
-	 * level, and a level nobody offloads in has nothing to reconcile.
-	 */
-	private static void tickEntityTransfers(MinecraftServer server) {
-		var coordinator = entityTransfers;
-		var spine = ownership;
-		var owned = ownershipSessions;
-		if (coordinator == null || spine == null || owned == null || !offloadEnabled) return;
-		long tick = server.getTickCount();
-		// The levels some session owns a chunk in, read once per commit rather than once per tick: the committed map
-		// keeps every chunk it has ever handed over, and only a commit can change a level's answer.
-		long version = spine.ledger().commits();
-		if (version != offloadedVersion) {
-			offloaded = spine.ledger().offloadedDimensions();
-			offloadedVersion = version;
-		}
-		// A hold in a level that stopped being offloaded has nothing left to answer for, so it ends here rather than
-		// waiting for a reconcile that no longer runs for it.
-		coordinator.releaseDimensionsNotIn(offloaded);
-		for (Identifier dimension : offloaded) {
-			ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
-			if (level == null) continue;
-			try {
-				coordinator.tick(dimension, tick, ServerEntityRoster.of(level),
-					position -> spine.ledger().ownership(dimension, position), new ServerEntityStates(level));
-			} catch (RuntimeException failed) {
-				// A topology that cannot be reconciled is retried at the next completed tick, not fatal to the tick.
-				// It is said at normal level, rate-limited, because one entity that cannot be described stops that
-				// level's whole reconcile and would otherwise be invisible.
-				long now = server.getTickCount();
-				Long last = lastReconcileFailure.get(dimension);
-				if (last == null || now - last >= RECONCILE_FAILURE_LOG_TICKS) {
-					lastReconcileFailure.put(dimension, now);
-					CoWorldLog.info("[entity] reconcile failed dimension={} reason={}", dimension, reason(failed));
-					continue;
-				}
-				CoWorldLog.debug("[entity] reconcile failed dimension={} reason={}", dimension, reason(failed));
-			}
-		}
 	}
 
 	/** One tick of the chunk snapshot chain: every tracked version moves, then one snapshot per joined session. */

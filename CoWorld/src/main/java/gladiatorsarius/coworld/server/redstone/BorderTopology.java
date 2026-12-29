@@ -81,7 +81,10 @@ public final class BorderTopology {
         private final Map<Boundary, Status> statuses = new HashMap<>();
         /** The last connectivity each resolved boundary reported, so a merge or a split is reported once. */
         private final Map<Boundary, Boolean> connected = new HashMap<>();
+        /** The last revision number handed out in this dimension; a block change moves it, the tracked set does not. */
         private long version;
+        /** How often a chunk started or stopped being tracked, which is the only thing the boundary list depends on. */
+        private long trackedSetVersion;
         /** The tracked boundaries of this dimension, rebuilt only when the tracked set changes. */
         private List<Boundary> trackedBoundaries = List.of();
         private long trackedVersion = -1;
@@ -107,16 +110,19 @@ public final class BorderTopology {
         var revision = new Revision(0, ++store.version);
         store.revisions.put(chunk, revision);
         store.graph.observe(chunk, revision);
+        store.trackedSetVersion++;
         return revision;
     }
 
     /**
      * The tracked boundaries of one dimension, in chunk order, rebuilt only when a chunk starts or stops being
      * tracked. The claim round asks for this list every round, and walking every tracked chunk to rebuild a list
-     * that cannot have changed is the one cost of the round that grows with the whole tracked world.
+     * that cannot have changed is the one cost of the round that grows with the whole tracked world. The stamp is
+     * the tracked set, not the revision counter: a block change revises a chunk and cannot add or remove a
+     * boundary, so it must not throw this list away and make the next round walk the whole tracked world again.
      */
     private List<Boundary> trackedBoundaries(DimensionStore store) {
-        if (store.trackedVersion == store.version) {
+        if (store.trackedVersion == store.trackedSetVersion) {
             return store.trackedBoundaries;
         }
         var seen = new HashSet<Boundary>();
@@ -130,14 +136,15 @@ public final class BorderTopology {
             }
         }
         store.trackedBoundaries = List.copyOf(boundaries);
-        store.trackedVersion = store.version;
+        store.trackedVersion = store.trackedSetVersion;
         return store.trackedBoundaries;
     }
 
     /**
      * Starts a new revision for a tracked chunk, so the next capture of its bands is not skipped as already held.
      * Call when something inside one of its bands changed: a band is only ever re-read at a revision newer than the
-     * summary the topology holds, which is what keeps a stale band from standing beside a current one.
+     * summary the topology holds, which is what keeps a stale band from standing beside a current one. A revision
+     * does not change the tracked set, so the cached boundary list of the claim round survives it.
      *
      * @return the new revision, or null when this dimension does not track the chunk
      */
@@ -162,7 +169,7 @@ public final class BorderTopology {
         if (store == null || store.revisions.remove(chunk) == null) {
             return;
         }
-        store.version++;
+        store.trackedSetVersion++;
         store.graph.retire(chunk);
         for (var boundary : Boundary.around(chunk)) {
             store.accepted.remove(new Band(boundary, chunk));

@@ -29,18 +29,7 @@ public final class EntityGroupStateProducer {
 		Optional<byte[]> state(UUID member);
 	}
 
-	/** A member whose captured state is larger than one link frame carries, which no retry can change. */
-	public static final class MemberTooLarge extends RuntimeException {
-		private MemberTooLarge(java.util.UUID member, RuntimeException cause) {
-			super("member state too large: " + member, cause);
-		}
-	}
-
-	/**
-	 * One group, ready to send. The order here is {@link EntityGroupOrder}'s topological one, which proves the group
-	 * has no cycle and lost no member; the wire carries the members in UUID order, so the destination writes them in
-	 * that order instead.
-	 */
+	/** One group, ready to send: its members in the order the destination must write them. */
 	public record Produced(Group group, List<Member> members) {
 		public Produced {
 			Objects.requireNonNull(group, "group");
@@ -58,8 +47,7 @@ public final class EntityGroupStateProducer {
 	/**
 	 * Read one group.
 	 *
-	 * @return the payload's members in the order the topology check worked out, or empty when the group cannot be
-	 *     sent whole
+	 * @return the payload's members in install order, or empty when the group cannot be sent whole
 	 * @throws IllegalArgumentException when the group itself is malformed
 	 */
 	public static Optional<Produced> produce(Group group, List<Riding> riding, List<Leash> leashes, States states) {
@@ -76,13 +64,7 @@ public final class EntityGroupStateProducer {
 			var state = states.state(member);
 			// One missing member refuses the group: a short group is not a transfer.
 			if (state.isEmpty()) return Optional.empty();
-			try {
-				members.add(new Member(member, state.get()));
-			} catch (IllegalArgumentException tooLarge) {
-				// The captured state is larger than one frame can carry. No retry can shrink it, so the caller must
-				// refuse the group as too large instead of counting it against the momentary-unreadable budget.
-				throw new MemberTooLarge(member, tooLarge);
-			}
+			members.add(new Member(member, state.get()));
 		}
 		return Optional.of(new Produced(group, members));
 	}
