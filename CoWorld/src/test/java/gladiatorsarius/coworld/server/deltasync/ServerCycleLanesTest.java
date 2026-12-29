@@ -317,7 +317,20 @@ class ServerCycleLanesTest {
 			new gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey(WORLD, WEST), SESSION,
 			fixture.generation(), (chunk, update) -> written.add(update));
 		var child = new gladiatorsarius.coworld.server.subserver.SubServerInputChannel(
-			(chunk, owner, generation) -> Optional.of(lane));
+			new gladiatorsarius.coworld.server.subserver.SubServerInputChannel.Lanes() {
+				@Override
+				public Optional<gladiatorsarius.coworld.server.subserver.SubServerInputLane> laneFor(
+						gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey chunk,
+						java.util.UUID ownerSession, long generation) {
+					return Optional.of(lane);
+				}
+
+				@Override
+				public boolean owns(gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey chunk,
+						java.util.UUID ownerSession, long generation) {
+					return true;
+				}
+			});
 
 		assertEquals(gladiatorsarius.coworld.server.subserver.SubServerInputChannel.Routed.ACCEPTED,
 			child.receive(frame));

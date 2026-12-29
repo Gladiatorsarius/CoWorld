@@ -16,10 +16,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.Queue;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
@@ -41,6 +41,7 @@ import gladiatorsarius.coworld.client.deltasync.HeartbeatEmitter;
 import gladiatorsarius.coworld.client.deltasync.ResendHistory;
 import gladiatorsarius.coworld.common.cyclesync.CycleEnvelopeCodec;
 import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -105,19 +106,36 @@ public final class SubServerAgent {
 
 		@Override
 		public void release(TransferUnit unit) {
-			for (ChunkPos chunk : unit.chunks()) {
-				releaseChunk(unit.dimension().toString(), chunk.x(), chunk.z());
-			}
+			// This runs on the link reader, and what a release drops belongs to the server thread: the lane, the
+			// boundary, the random partition and the driver's own track, which a tail iterates while it produces. The
+			// unit is queued here and dropped at the next tail, before that tail produces.
+			releases.release(unit);
 		}
 	});
 	private final Map<String, OwnedChunkTickets> owned = new ConcurrentHashMap<>();
 	/** Outside inputs for the chunks this child owns: a delivery frame in, the applied watermark back. */
-	private final SubServerInputChannel inputs = new SubServerInputChannel(
-		new OwnedChunkLanes(ownership, new LevelBlockEdit(this::levelFor)));
+	private final SubServerInputLane.WorldEdit worldEdit = new LevelBlockEdit(this::levelFor);
+	/** The child's own ownership, asked for a lane: the channel asks it before a delivery and a restore asks it too. */
+	private final OwnedChunkLanes lanes = new OwnedChunkLanes(ownership, worldEdit);
+	private final SubServerInputChannel inputs = new SubServerInputChannel(lanes);
 	/** The offers this child is preparing a unit under, which authorize an install before the commit. */
 	private final SubServerOffers offers = new SubServerOffers();
 	/** The boundary every chunk this child installed continues from. */
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
+	/** The stops waiting for the tail that reports them: captured at one tail, answered at the next. */
+	private final SubServerStops stops = new SubServerStops();
+	/** Answers one frozen stop: builds the state, sends the marker and puts the lanes back on every refusal. */
+	private final SubServerStopReport stopReport =
+		new SubServerStopReport(stops, this::completedBoundary, inputs, lanes, worldEdit, this::send);
+	/**
+	 * Aborted attempts whose lanes a stop froze, waiting for the tail that puts them back: the abort arrives on the
+	 * link reader and a lane is built on the server thread. A reply this child refuses needs no queue - the refusal
+	 * happens on the server thread and puts its own lanes back before it returns.
+	 */
+	private final Queue<SubServerStops.Pending> restoring = new ConcurrentLinkedQueue<>();
+	/** Units a commit took away, waiting for the tail that drops what this child held for them. */
+	private final SubServerReleases releases = new SubServerReleases();
+
 	/** The random partitions those baselines carry, one per installed chunk. */
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
 	/** Entity groups the client relayed, installed at the paused tail of this child's next tick. */
@@ -176,6 +194,11 @@ public final class SubServerAgent {
 		owned.computeIfAbsent(dimension, key -> new OwnedChunkTickets()).retain(ChunkPos.pack(chunkX, chunkZ));
 	}
 
+	/**
+	 * Drops everything this child held for one chunk of a unit that is no longer its own. Server thread only, which is
+	 * why the commit that takes a unit away queues it through {@link SubServerReleases} rather than calling this from
+	 * the link reader.
+	 */
 	public void releaseChunk(String dimension, int chunkX, int chunkZ) {
 		OwnedChunkTickets tickets = owned.get(dimension);
 		if (tickets != null) {
@@ -184,14 +207,26 @@ public final class SubServerAgent {
 		// A chunk this child no longer owns stops being produced and stops carrying a baseline, and an install of it
 		// that was still waiting for its light is no longer this child's to verify or to publish.
 		var position = new ChunkPos(chunkX, chunkZ);
+		// Parsed once: a unit can name a thousand chunks, and the identifier is the same for all of them.
+		Identifier parsed = Identifier.parse(dimension);
 		snapshots.dropPending(dimension, position);
-		versions.drop(position);
+		// The lane goes with the ownership: a lane left behind would keep applying outside inputs into a chunk another
+		// owner now writes.
+		inputs.forget(new ChunkHashComparer.ChunkKey(parsed, position));
+		versions.drop(parsed, position);
 		if (randoms.holds(position)) {
 			randoms.release(position);
 		}
-		SubServerCycleDriver driver = drivers.get(Identifier.parse(dimension));
+		SubServerCycleDriver driver = drivers.get(parsed);
 		if (driver != null) {
 			driver.retire(position);
+		}
+	}
+
+	/** Drops every chunk of a unit a commit took away, at the tail that takes it out of {@link SubServerReleases}. */
+	private void releaseUnit(TransferUnit unit) {
+		for (ChunkPos chunk : unit.chunks()) {
+			releaseChunk(unit.dimension().toString(), chunk.x(), chunk.z());
 		}
 	}
 
@@ -392,17 +427,46 @@ public final class SubServerAgent {
 				CoWorldLog.debug("[subserver] offer attempt={} held={}", offer.attemptId(), held);
 			}
 			case HandoverPackets.Stop stop -> {
-				ownership.stopped(stop.attemptId(), stop.unit());
+				// Admit first: a stop the book refuses for room must leave ownership and the offers exactly as they
+				// were, or the child would hold an attempt it never answers while still owning the unit.
+				var admission = stops.stop(stop.attemptId(), stop.unit());
+				if (admission == SubServerStops.Admission.FULL) {
+					CoWorldLog.warn("[subserver] stop dropped attempt={} reason=book full", stop.attemptId());
+					return;
+				}
+				if (!ownership.stopped(stop.attemptId(), stop.unit())) {
+					// The attempt is not this child's, or it already names another unit: a stop for it is not one this
+					// child can answer, and capturing it would report a unit nobody offered.
+					CoWorldLog.warn("[subserver] stop dropped attempt={} reason=not this child's attempt",
+						stop.attemptId());
+					if (admission == SubServerStops.Admission.NEW) {
+						// Admitted here and refused there. The tick thread may already have captured it, and a captured
+						// Pending's members belong to that thread, so this one does not read them: the entry is handed
+						// to the tail unconditionally, exactly as the abort handler does, and the tail restores what the
+						// freeze took - nothing at all, when it never got that far.
+						var captured = stops.abort(stop.attemptId());
+						if (captured != null) restoring.add(captured);
+					}
+					return;
+				}
 				offers.retire(stop.attemptId());
 				// The unit is handed back, so nothing installed under it is still this child's to verify.
 				for (var chunk : stop.unit().chunks()) {
 					snapshots.dropPending(stop.unit().dimension().toString(), chunk);
+				}
+				// The reply is built and sent at a tick tail, never here: this is the link reader's thread, and the
+				// boundaries belong to the server thread.
+				if (admission == SubServerStops.Admission.DUPLICATE) {
+					// A retransmitted stop names the same attempt and the same unit: the capture already in hand is
+					// the one to answer, because a second capture would select a second stop tick.
+					CoWorldLog.debug("[subserver] stop repeated attempt={}", stop.attemptId());
 				}
 				CoWorldLog.debug("[subserver] stop attempt={} unit={}", stop.attemptId(), stop.unit());
 			}
 			case HandoverPackets.Commit commit -> {
 				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
 				offers.retire(commit.attemptId());
+				stops.commit(commit.attemptId());
 				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
 					commit.attemptId(), commit.generation(), ownership.units().size());
 			}
@@ -425,6 +489,13 @@ public final class SubServerAgent {
 			case HandoverPackets.Abort abort -> {
 				ownership.aborted(abort.attemptId());
 				offers.retire(abort.attemptId());
+				// An aborted attempt has no reply to give: its lanes went with the capture, and a marker after the
+				// abort would report a handover the source already took back.
+				var dropped = stops.abort(abort.attemptId());
+				if (dropped != null) {
+					// The unit is still this child's, so its lanes go back at the next tail rather than staying gone.
+					restoring.add(dropped);
+				}
 				CoWorldLog.debug("[subserver] abort attempt={}", abort.attemptId());
 			}
 			default -> CoWorldLog.debug("[subserver] handover step ignored kind={}", payload.type().id());
@@ -611,6 +682,12 @@ public final class SubServerAgent {
 	private void applySnapshots() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
+			// A unit a commit took away is dropped before this tail produces, so a chunk this child no longer owns is
+			// not advertised in another cycle and its lane cannot apply an input into a chunk another owner writes.
+			int released = releases.drain(this::releaseUnit);
+			if (released > 0) {
+				CoWorldLog.debug("[subserver] units released count={}", released);
+			}
 			answerHashQuestions(current);
 			produceCycles(current);
 			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
@@ -655,7 +732,14 @@ public final class SubServerAgent {
 		}, ChildChunkHashes.CAPTURE_BUDGET_NANOS, System::nanoTime);
 	}
 
-	/** One cycle per completed tick per level, carrying that tick's changed records or the heartbeat alone. */
+	/**
+	 * One cycle per completed tick per level, carrying that tick's changed records or the heartbeat alone.
+	 *
+	 * <p>This must run before {@link #reportStops}: a stop's capture reads the boundary this driver advertised for the
+	 * tick that just completed, and a report reads it again for the tick after the stop. Register this listener after
+	 * the one that calls {@code reportStops}, and every reply refuses for want of a boundary that was about to be
+	 * produced - silently, forever, which is why the capture names that case in its refusal.
+	 */
 	private void produceCycles(MinecraftServer current) {
 		if (drivers.isEmpty()) {
 			return;
@@ -751,7 +835,9 @@ public final class SubServerAgent {
 		return drivers.computeIfAbsent(dimension, key -> SubServerCycleDriver.forLevel(level, CanonicalReader.SNAPSHOT_LIMITS,
 			randoms, new HeartbeatEmitter(new DeltaProducer(new CycleEnvelopeCodec(),
 				new ResendHistory(config.resendHistoryTicks(), config.resendHistoryBytes()))),
-			chunk -> inputs.appliedFor(key, chunk)));
+			// A chunk with no lane answers zero rather than nothing: the driver reads "no answer" as a regression and
+			// drops the chunk as lost, which would stop a chunk that never received a delivery from ever producing.
+			chunk -> java.util.OptionalLong.of(inputs.appliedFloor(key, chunk))));
 	}
 
 	/** The entities of one chunk, which a capture and a producer both compare as part of it. */
@@ -799,10 +885,15 @@ public final class SubServerAgent {
 	/**
 	 * Applies every input lane at the end of a server tick and sends back the watermarks that advanced. A child
 	 * with no lane, which is every child that has received no delivery for an owned chunk, does nothing here.
+	 *
+	 * <p>The stop report runs here, and it depends on {@link #produceCycles} having run for this tail first: the
+	 * boundary a stop reports is the one that loop just advertised. That order is a registration order, so this
+	 * listener is registered after it.
 	 */
 	private void applyInputs() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
+			reportStops(current.getTickCount());
 			if (inputs.laneCount() == 0) {
 				return;
 			}
@@ -810,6 +901,45 @@ public final class SubServerAgent {
 				send(frame);
 			}
 		});
+	}
+
+	/**
+	 * Report the stops that arrived since the last tail. A stop is captured at the first tail after it arrives and its
+	 * lanes are frozen there; the reply goes out at the next tail, which completes the tick the frontier names, because
+	 * the ledger refuses a state whose frontier is not exactly one past the stop tick.
+	 */
+	private void reportStops(long tick) {
+		// The queue is drained before the empty check: an attempt that was aborted is gone from the book, so a tail with
+		// nothing left to report is exactly the tail that has to put its lanes back.
+		SubServerStops.Pending back;
+		while ((back = restoring.poll()) != null) {
+			stopReport.restore(back);
+		}
+		if (stops.isEmpty()) return;
+		int captured = stops.capture(this::completedBoundary, versions::boundary, inputs, tick);
+		if (captured > 0) {
+			CoWorldLog.debug("[subserver] stops captured count={}", captured);
+		}
+		int answered = stops.drain(tick, this::reportStop);
+		if (answered > 0) {
+			CoWorldLog.debug("[subserver] stops answered count={}", answered);
+		}
+	}
+
+	/**
+	 * The boundary the driver for one dimension last advertised for a chunk, which is the tick the child actually
+	 * reached. It comes from the driver rather than a per-tick mirror of it: the driver already holds this, and a
+	 * boundary read here is read once, when a stop needs it, instead of written for every chunk on every tick.
+	 */
+	private java.util.Optional<SubServerChunkVersions.Boundary> completedBoundary(Identifier dimension,
+			ChunkPos position) {
+		var driver = drivers.get(dimension);
+		return driver == null ? java.util.Optional.empty() : driver.completed(dimension, position);
+	}
+
+	/** The reply path for one frozen stop: the rules live there, so a test can drive them. */
+	private boolean reportStop(long attemptId, SubServerStops.Pending pending) {
+		return stopReport.answer(attemptId, pending);
 	}
 
 	/**
@@ -877,18 +1007,25 @@ public final class SubServerAgent {
 		return current == null ? null : current.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
 	}
 
-	/** One frame to the real server. A closed link is not this method's to report; the reader sees it end. */
-	private void send(byte[] frame) {
+	/**
+	 * One frame to the real server. A closed link is not this method's to report; the reader sees it end. The answer
+	 * matters to a caller that has to know whether the bytes left - a stop reply is recorded as sent only when it was.
+	 *
+	 * @return whether the frame reached the link
+	 */
+	private boolean send(byte[] frame) {
 		OutputStream out = linkOut;
 		if (out == null) {
-			return;
+			return false;
 		}
 		try {
 			synchronized (out) {
 				SubServerLink.writeFrame(out, frame);
 			}
+			return true;
 		} catch (IOException closed) {
 			CoWorldLog.debug("[subserver] link write failed reason={}", closed.getMessage());
+			return false;
 		}
 	}
 

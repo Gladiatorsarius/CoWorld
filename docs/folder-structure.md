@@ -209,6 +209,10 @@ server/
 │   ├── SubServerInputLane.java         # one owned chunk's outside inputs, from the wire to the world edit
 │   ├── SubServerOffers.java            # the offers this child is preparing, and what they authorize
 │   ├── SubServerOwnership.java         # this child's committed units, sessions, generations and attempts
+│   ├── SubServerReleases.java          # units a commit took away, waiting for the tail that drops their state
+│   ├── SubServerStops.java             # the stops this child holds: captured at one tail, answered at the next
+│   ├── SubServerStopReport.java        # one answer to one frozen stop: build the state, send it, restore on refusal
+│   ├── SubServerStopReply.java         # the final state a stop reply carries, and the frame budget it spends
 │   └── SubServerSnapshotInstall.java   # refuses or installs one chunk snapshot at a paused tail
 ├── deltasync/                          # delta-sync.md
 │   ├── InputRouting.java               # real-server side: per-target sequencing, forwarding, acknowledged floors
