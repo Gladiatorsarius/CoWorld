@@ -5,7 +5,6 @@ import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
 import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import gladiatorsarius.coworld.server.redstone.VanillaRuleRegistry;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.management.ManagementFactory;
@@ -38,11 +37,6 @@ class BandChangeTriggerMeasurementTest {
     private final BorderBandCaptureDriver driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
         (server, request, tokens) -> Optional.empty(), (server, dimension, chunk) -> true);
 
-    @AfterEach
-    void stop() {
-        BandChangeTrigger.clear();
-    }
-
     @Test
     void measuresTheInteriorAndEdgePathsOfAChangedBlock() {
         for (int chunkX = -2; chunkX <= 0; chunkX++) {
@@ -51,7 +45,6 @@ class BandChangeTriggerMeasurementTest {
             }
         }
         var trigger = new BandChangeTrigger(driver);
-        BandChangeTrigger.install(driver);
         int queuedAfterObserve = driver.queued();
 
         long interior = measure(trigger, 8, 8);
