@@ -54,6 +54,12 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.entity.EntityTypeTest;
+import gladiatorsarius.coworld.common.protocol.PlayerRelease;
+import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
+import gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals;
+import gladiatorsarius.coworld.server.playerborder.ChildPlayerRelease;
+import gladiatorsarius.coworld.server.playerborder.ChildPositionSender;
+import gladiatorsarius.coworld.server.playerborder.ChildSidePlayer;
 
 /**
  * The sub-server role inside the child process ({@code docs/client-server-bootstrap.md}). The same
@@ -140,14 +146,14 @@ public final class SubServerAgent {
 	}
 
 	/** The player this child simulates, and the position frames it publishes for them. */
-	private final gladiatorsarius.coworld.server.playerborder.ChildPositionSender positionSender =
-		new gladiatorsarius.coworld.server.playerborder.ChildPositionSender();
+	private final ChildPositionSender positionSender =
+		new ChildPositionSender();
 	/** Releases that arrived for this child, applied at the next tick tail on the server thread. */
-	private final java.util.concurrent.ConcurrentLinkedQueue<gladiatorsarius.coworld.common.protocol.PlayerRelease>
+	private final java.util.concurrent.ConcurrentLinkedQueue<PlayerRelease>
 		releaseQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
 	/** Player states that arrived for this child and become players at the next tick tail. */
-	private final gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals playerArrivals =
-		new gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals();
+	private final ChildPlayerArrivals playerArrivals =
+		new ChildPlayerArrivals();
 
 	/** The running sub-server role, or null outside a launched child. */
 	public static SubServerAgent agent() {
@@ -381,13 +387,13 @@ public final class SubServerAgent {
 				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
 					commit.attemptId(), commit.generation(), ownership.units().size());
 			}
-			case gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer transfer -> {
+			case PlayerStatePackets.Transfer transfer -> {
 				// A player state arrived: it becomes this child's player at the next tail, never on this thread.
 				playerArrivals.arrived(transfer);
 				CoWorldLog.debug("[subserver] player state arrived player={} tick={}", transfer.playerId(),
 					transfer.completedTick());
 			}
-			case gladiatorsarius.coworld.common.protocol.PlayerRelease release -> {
+			case PlayerRelease release -> {
 				// Queued, not acted on here: this runs on the link's reader thread, and taking a player out of a level
 				// is not something that thread may do. The tick tail applies it.
 				releaseQueue.add(release);
@@ -648,7 +654,7 @@ public final class SubServerAgent {
 				// A new state for the player this child already simulates replaces that player: the old one is taken
 				// out of the level first, because two registered players cannot share a UUID.
 				positionSender.stop(this::send);
-				var made = gladiatorsarius.coworld.server.playerborder.ChildSidePlayer.spawn(level, state);
+				var made = ChildSidePlayer.spawn(level, state);
 				made.ifPresent(player -> positionSender.simulate(player, state.sessionId(), state.destinationGeneration()));
 				if (made.isEmpty()) {
 					CoWorldLog.debug("[subserver] player state did not read player={}", state.playerId());
@@ -657,7 +663,7 @@ public final class SubServerAgent {
 			});
 			// A release says the real server has this player back: the child stops simulating them, on this thread.
 			for (var release = releaseQueue.poll(); release != null; release = releaseQueue.poll()) {
-				var verdict = gladiatorsarius.coworld.server.playerborder.ChildPlayerRelease.decide(
+				var verdict = ChildPlayerRelease.decide(
 					positionSender.sessionId(),
 					positionSender.simulated().map(net.minecraft.server.level.ServerPlayer::getUUID), release);
 				switch (verdict) {
@@ -681,7 +687,7 @@ public final class SubServerAgent {
 			// ServerPlayer.doTick. A simulated player's connection goes nowhere and nothing ticks it, so without this
 			// call the player is level-ticked, motionless, and the same position is published every tick. Calling
 			// tick() here as well would be the double tick; calling the simulation is the missing half.
-			positionSender.simulated().ifPresent(gladiatorsarius.coworld.server.playerborder.ChildSidePlayer::simulate);
+			positionSender.simulated().ifPresent(ChildSidePlayer::simulate);
 			positionSender.tick(current.getTickCount(), this::send);
 		});
 	}
