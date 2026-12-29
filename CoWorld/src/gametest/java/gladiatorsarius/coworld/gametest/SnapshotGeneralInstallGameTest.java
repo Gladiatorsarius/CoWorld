@@ -237,10 +237,11 @@ public final class SnapshotGeneralInstallGameTest {
 					var found = level.getEntity(carried.get());
 					var seen = entitiesOf(level, chunk).stream()
 						.anyMatch(entity -> entity.getUUID().equals(carried.get()));
+					byId.set(found != null);
+					byChunkQuery.set(seen);
+					int tails = settled.incrementAndGet();
 					if (found == null || !seen) return;
-					byId.set(true);
-					byChunkQuery.set(true);
-					atVerdict.set("after " + settled.incrementAndGet() + " tails byId=" + found.position()
+					atVerdict.set("after " + tails + (tails == 1 ? " tail" : " tails") + " byId=" + found.position()
 						+ " inChunk=" + seen);
 				}
 			} catch (RuntimeException failure) {
@@ -259,13 +260,12 @@ public final class SnapshotGeneralInstallGameTest {
 					+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()) + " "
 					+ entityRows(helper.getLevel(), held.position(), snapshotBytes.get(), carried.get(), destination.get()));
 			}
-			// Checked at the verdict tail, where the install was true: the chunk query the install verifies with, and
-			// the UUID lookup a caller would use. A later re-read would only say what the level did next.
-			helper.assertTrue(atVerdict.get() != null, "the verdict never recorded the entity");
-			helper.assertTrue(byChunkQuery.get(), "the snapshot's entity was not in the chunk at the verdict tail: "
-				+ atVerdict.get());
-			helper.assertTrue(byId.get(), "the snapshot's entity was in the chunk but not resolvable by its UUID at the"
-				+ " verdict tail: " + atVerdict.get());
+			// Both questions - the chunk query the install verifies with, and the UUID lookup a caller would use - are
+			// asked on every tail after the verdict until they both answer, so this is the one assertion that can fail:
+			// it is set only when the identity resolves and the entity is in the chunk. The message carries what the
+			// last read saw, and the deadline reports an entity that never arrives.
+			helper.assertTrue(atVerdict.get() != null, "the snapshot's entity never appeared: byId=" + byId.get()
+				+ " inChunk=" + byChunkQuery.get() + " after " + settled.get() + " tails");
 		});
 	}
 

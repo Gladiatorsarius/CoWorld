@@ -75,8 +75,18 @@ public final class ResidentChunkLightBoundary {
 				if (rollback != failure) failure.addSuppressed(rollback);
 				throw new IllegalStateException("native light flag rollback failed; keep the destination paused", failure);
 			}
-			throw new IllegalStateException("native light flag replacement failed and was rolled back", failure);
+			throw afterRollback(failure);
 		}
+	}
+
+	/**
+	 * What the restore answers once the flag is back where it was. A publication that moved is the failure itself: a
+	 * later tail reads it, and the caller answers it as a wait. Anything else is wrapped, because a flag that was
+	 * replaced and rolled back leaves the chunk's light unsettled in a way no later tail is expected to fix.
+	 */
+	static RuntimeException afterRollback(RuntimeException failure) {
+		if (failure instanceof PublicationMoved moved) return moved;
+		return new IllegalStateException("native light flag replacement failed and was rolled back", failure);
 	}
 
 	/**
@@ -223,7 +233,17 @@ public final class ResidentChunkLightBoundary {
 				continue;
 			}
 			var live = view.published().getLayer(key);
-			if (live == null) return Publication.MISSING;
+			if (live == null) {
+				// Vanilla clears a section's entries and then swaps the visible map, so a section this read does not
+				// carry can be one the engine has since published: the same freshness check a difference gets, before a
+				// null read is called a layer the engine never queued.
+				try {
+					requireCurrentPublication(views);
+				} catch (IllegalStateException changed) {
+					return Publication.QUEUED;
+				}
+				return Publication.MISSING;
+			}
 			var actual = live.isDefinitelyHomogenous() ? live.copy().getData() : live.getData();
 			if (!Arrays.equals(actual, layer.data().getData())) {
 				// A difference counts only if the publication it was read from is still the engine's: the views are a
