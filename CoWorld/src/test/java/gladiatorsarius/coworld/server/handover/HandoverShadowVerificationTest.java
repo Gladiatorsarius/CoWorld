@@ -7,10 +7,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -38,19 +36,10 @@ class HandoverShadowVerificationTest {
 		return digest;
 	}
 
-	private final List<OwnershipLedger.Owner> recoveredTo = new ArrayList<>();
-	private final List<OwnershipLedger.Owner> recoveredFrom = new ArrayList<>();
-	private boolean formerOwnerAvailable = true;
 	private final Map<ChunkPos, byte[]> expected = new HashMap<>(Map.of(MEMBER, AGREED));
 
 	private HandoverShadowVerification verification(int window) {
-		return new HandoverShadowVerification(window,
-			(dimension, member, boundary) -> expected.get(member),
-			(unit, from, to, now) -> {
-				recoveredFrom.add(from);
-				recoveredTo.add(to);
-				return formerOwnerAvailable;
-			});
+		return new HandoverShadowVerification(window, (dimension, member, boundary) -> expected.get(member));
 	}
 
 	private static OwnershipLedger.Commit commit(TransferUnit unit) {
@@ -98,8 +87,9 @@ class HandoverShadowVerificationTest {
 		var shadow = verification.committed(commit(UNIT), 0L).orElseThrow();
 
 		assertTrue(shadow.baseline().isEmpty());
-		assertEquals(HandoverShadowVerification.Verdict.MATCH,
-			verification.report(1L, CHILD, Map.of(MEMBER, DIFFERENT), 5L));
+		assertEquals(HandoverShadowVerification.Verdict.UNCOMPARED,
+			verification.report(1L, CHILD, Map.of(MEMBER, DIFFERENT), 5L),
+			"nothing compared is not a match");
 	}
 
 	@Test
@@ -109,40 +99,30 @@ class HandoverShadowVerificationTest {
 
 		assertEquals(HandoverShadowVerification.Verdict.MATCH,
 			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 5L));
-		assertTrue(recoveredTo.isEmpty(), "an agreeing report must not start a recovery");
 		assertEquals(HandoverShadowVerification.Verdict.STALE,
 			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 6L), "a compared shadow is finished");
 	}
 
 	@Test
-	void aDifferingMemberStartsTheTransferBack() {
+	void aDifferingMemberIsDetectedAndNothingMoves() {
 		var verification = verification((int) WINDOW);
 		verification.committed(commit(UNIT), 0L);
 
-		assertEquals(HandoverShadowVerification.Verdict.MISMATCH,
-			verification.report(1L, CHILD, Map.of(MEMBER, DIFFERENT), 5L));
-		assertEquals(List.of(CHILD), recoveredFrom);
-		assertEquals(List.of(SERVER), recoveredTo);
-	}
-
-	@Test
-	void anUnavailableFormerOwnerIsNotAGrant() {
-		var verification = verification((int) WINDOW);
-		formerOwnerAvailable = false;
-		verification.committed(commit(UNIT), 0L);
-
-		assertEquals(HandoverShadowVerification.Verdict.UNAVAILABLE,
+		assertEquals(HandoverShadowVerification.Verdict.DETECTED,
 			verification.report(1L, CHILD, Map.of(MEMBER, DIFFERENT), 5L));
 	}
 
 	@Test
 	void aReportThatSkipsAMemberIsNotAMatch() {
 		var verification = verification((int) WINDOW);
+		expected.put(OTHER, AGREED);
 		verification.committed(commit(new TransferUnit(OVERWORLD, Set.of(MEMBER, OTHER))), 0L);
 
 		assertEquals(HandoverShadowVerification.Verdict.STALE,
 			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 5L));
-		assertTrue(recoveredTo.isEmpty(), "an unanswered member is not a mismatch either");
+		assertEquals(HandoverShadowVerification.Verdict.MATCH,
+			verification.report(1L, CHILD, Map.of(MEMBER, AGREED, OTHER, AGREED), 6L),
+			"a report that did not cover the unit must not spend the comparison");
 	}
 
 	@Test
@@ -152,7 +132,9 @@ class HandoverShadowVerificationTest {
 
 		assertEquals(HandoverShadowVerification.Verdict.STALE,
 			verification.report(1L, SERVER, Map.of(MEMBER, DIFFERENT), 5L));
-		assertTrue(recoveredTo.isEmpty(), "a report from a role the shadow does not name is not a comparison");
+		assertEquals(HandoverShadowVerification.Verdict.MATCH,
+			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 6L),
+			"a report from the wrong role must not spend the comparison");
 	}
 
 	@Test

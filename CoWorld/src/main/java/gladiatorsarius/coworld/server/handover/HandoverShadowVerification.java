@@ -22,13 +22,13 @@ import java.util.Optional;
  * The baseline is taken once, at the commit, from the state the real server held for the unit then; keeping the
  * digest instead of the copy means a later change to that copy cannot turn an agreeing destination into a mismatch.
  *
- * <p>Only digests travel. A mismatch does not publish anything: it selects the former owner's complete state at the
- * compared boundary by asking {@link Recovery} to run the transfer back, which is an ordinary handover with a fresh
- * generation. If that former owner cannot take the unit, nothing here grants authority: the caller falls to disconnect
- * recovery. With {@code handover_verification_ticks} at its default 0 this class holds nothing and asks for nothing, so
- * a server with verification off behaves exactly as before.
+ * <p>Detection only. A mismatch is reported at warn and nothing moves: the recovery docs/handover.md describes
+ * installs the former owner's complete state at the compared tick, and the install seam for that is not wired, so a
+ * transfer back here would install the very state that just failed the comparison. Until that seam exists a mismatch
+ * is a fact to act on by hand, not an authority transfer.
  *
- * <p>Server thread only, like the ledger and the coordinator it answers to.
+ * <p>With {@code handover_verification_ticks} at its default 0 this class holds nothing and asks for nothing, so a
+ * server with verification off behaves exactly as before. Server thread only, like the ledger it answers to.
  */
 public final class HandoverShadowVerification {
 	/** What a shadow compares against: the real server's canonical digest of one member at one boundary. */
@@ -36,12 +36,6 @@ public final class HandoverShadowVerification {
 	public interface Digests {
 		/** The canonical digest of one member at the boundary, or null when the server cannot produce it. */
 		byte[] canonical(Identifier dimension, ChunkPos member, HandoverPackets.Frontier boundary);
-	}
-
-	/** Starts the transfer back to the former owner. Returns false when that owner cannot take the unit now. */
-	@FunctionalInterface
-	public interface Recovery {
-		boolean transferBack(TransferUnit unit, OwnershipLedger.Owner from, OwnershipLedger.Owner to, long now);
 	}
 
 	/** One live shadow: the committed transfer, its boundary, the baseline and the tick it stops being verified. */
@@ -65,26 +59,24 @@ public final class HandoverShadowVerification {
 
 	/** What one comparison decided. */
 	public enum Verdict {
-		/** Every member's digest agreed at the boundary. */
+		/** Every member the server could hash agreed at the boundary. */
 		MATCH,
-		/** A member differed, and the transfer back was started. */
-		MISMATCH,
-		/** A member differed but the former owner cannot take the unit now, so recovery is not this path's. */
-		UNAVAILABLE,
-		/** No shadow is live for that attempt, or the report did not come from the owner the shadow names. */
+		/** A member differed. Reported, and nothing else: recovery is not live. */
+		DETECTED,
+		/** Nothing was compared, because the server could hash no member of the unit. Not a match. */
+		UNCOMPARED,
+		/** No live shadow for that attempt, or a report that is not this shadow's to compare. */
 		STALE
 	}
 
 	private final int verificationTicks;
 	private final Digests digests;
-	private final Recovery recovery;
 	private final Map<Long, Shadow> shadows = new LinkedHashMap<>();
 
-	public HandoverShadowVerification(int verificationTicks, Digests digests, Recovery recovery) {
+	public HandoverShadowVerification(int verificationTicks, Digests digests) {
 		if (verificationTicks < 0) throw new IllegalArgumentException("negative verification window");
 		this.verificationTicks = verificationTicks;
 		this.digests = Objects.requireNonNull(digests);
-		this.recovery = Objects.requireNonNull(recovery);
 	}
 
 	/** Whether this server verifies at all. Off is the default, and an off server keeps no shadow. */
@@ -126,27 +118,37 @@ public final class HandoverShadowVerification {
 	}
 
 	/**
-	 * Compare one report against the shadow. A report that does not answer for every member is refused as stale rather
-	 * than treated as a partial match: an unanswered member is not an agreeing one. A report from any role but the new
-	 * owner the shadow names is refused the same way, because the comparison is about that owner's state.
+	 * Compare one report against the shadow.
+	 *
+	 * <p>A report that is not this shadow's to compare - a reporter that is not the owner the shadow names, or a set of
+	 * members that is not the unit's - is refused and the shadow is kept: a damaged or misdirected message must not
+	 * spend the one comparison the window allows. Only a report that passes those checks ends the shadow.
 	 */
 	public Verdict report(long attemptId, OwnershipLedger.Owner reporter, Map<ChunkPos, byte[]> reported, long now) {
-		var shadow = shadows.remove(attemptId);
+		var shadow = shadows.get(attemptId);
 		if (shadow == null) return Verdict.STALE;
 		if (!shadow.newOwner().equals(reporter) || reported == null
 				|| !reported.keySet().equals(shadow.unit().chunks())) {
 			CoWorldLog.debug("[handover] shadow report refused attempt={} reporter={}", attemptId, reporter);
 			return Verdict.STALE;
 		}
+		shadows.remove(attemptId);
+		int compared = 0;
 		for (var member : shadow.unit().chunks()) {
 			var expected = shadow.baseline().get(member);
-			if (expected == null || Arrays.equals(expected, reported.get(member))) continue;
-			CoWorldLog.debug("[handover] shadow mismatch attempt={} member={} boundary={}",
+			if (expected == null) continue;
+			compared++;
+			if (Arrays.equals(expected, reported.get(member))) continue;
+			CoWorldLog.warn("[handover] shadow mismatch detected, recovery not live attempt={} member={} boundary={}",
 				attemptId, member, shadow.boundary().get(member));
-			boolean started = recovery.transferBack(shadow.unit(), shadow.newOwner(), shadow.formerOwner(), now);
-			return started ? Verdict.MISMATCH : Verdict.UNAVAILABLE;
+			return Verdict.DETECTED;
 		}
-		CoWorldLog.debug("[handover] shadow matched attempt={} members={}", attemptId, shadow.unit().chunks().size());
+		if (compared == 0) {
+			// Nothing was hashed on both sides, so this report says nothing about the destination. Not a match.
+			CoWorldLog.debug("[handover] shadow compared nothing attempt={}", attemptId);
+			return Verdict.UNCOMPARED;
+		}
+		CoWorldLog.debug("[handover] shadow matched attempt={} compared={}", attemptId, compared);
 		return Verdict.MATCH;
 	}
 

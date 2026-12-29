@@ -1069,9 +1069,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 */
 	private static void startShadowVerification(MinecraftServer server, CoWorldConfig config, OwnershipLedger ledger) {
 		if (config.handoverVerificationTicks() <= 0 || chunkCaptures == null || handovers == null) return;
+		// Detection only: a mismatch is reported, and the recovery that would install the former owner's state at the
+		// compared tick waits for its own install seam (docs/handover.md, optional verification).
 		shadows = new HandoverShadowVerification(config.handoverVerificationTicks(),
-			new ShadowDigests(ledger, chunkCaptures),
-			(unit, from, to, now) -> handovers != null && handovers.begin(unit, from, to, now).isPresent());
+			new ShadowDigests(ledger, chunkCaptures));
 		handovers.onCommit(commit -> shadowCommitted(commit, server.getTickCount()));
 	}
 

@@ -171,9 +171,10 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[handover]` | `abort retry attempt={} tick={}` | An abort the old owner has not confirmed was sent again. |
 | `CoWorldServer` | `[handover]` | `abort abandoned attempt={} source={}` | The caller established that the source session is gone; retries stop and disconnect recovery owns the fence. |
 | `CoWorldServer` | `[handover]` | `shadow started attempt={} members={} compared={} until={}` | Optional verification: a commit this server sourced started a shadow, with how many members it has, how many of them the server could hash as its baseline, and the tick it stops being verified at. |
-| `CoWorldServer` | `[handover]` | `shadow matched attempt={} members={}` | Every member's digest agreed with the state the commit installed. |
-| `CoWorldServer` | `[handover]` | `shadow mismatch attempt={} member={} boundary={}` | A member differed at the compared boundary, so the transfer back was started. |
-| `CoWorldServer` | `[handover]` | `shadow report refused attempt={} reporter={}` | A report arrived for an attempt with no live shadow, from a role the shadow does not name, or covering a different set of members. |
+| `CoWorldServer` | `[handover]` | `shadow matched attempt={} compared={}` | Every member the server could hash agreed with the state the commit installed, and how many of them were compared. |
+| `CoWorldServer` | `[handover]` | `shadow mismatch detected, recovery not live attempt={} member={} boundary={}` | A member differed at the compared boundary. Detection only: the recovery that installs the former owner's state is not wired, so nothing moves and this is a warning. |
+| `CoWorldServer` | `[handover]` | `shadow report refused attempt={} reporter={}` | A report arrived for an attempt with no live shadow, from a role the shadow does not name, or covering a different set of members. The shadow is kept, so a damaged message cannot spend the comparison. |
+| `CoWorldServer` | `[handover]` | `shadow compared nothing attempt={}` | The report covered the unit but the server could hash no member of it, so nothing was compared and this is not a match. |
 | `CoWorldServer` | `[handover]` | `shadow expired attempt={}` | The verification window passed without an answer; nothing was compared. |
 | `CoWorldServer` | `[handover]` | `commit listener failed attempt={} reason={}` | A listener on the commit hook threw; the commit itself was announced as usual. |
 | `CoWorldServer` | `[handover]` | `shadow request dropped attempt={} tick={}` | The destination could not answer a shadow request: its boundary had passed, or a member could not be captured. |

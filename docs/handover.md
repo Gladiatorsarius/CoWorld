@@ -115,8 +115,15 @@ commit installed; a side that cannot capture that tick - the level has moved pas
 light column is still queued - answers nothing, and a shadow that is never answered expires without a verdict instead
 of comparing two different ticks.
 
+Detection only for now: a mismatch is reported at warn and nothing moves, because the recovery below needs an install
+seam that is not wired yet, and a transfer back without it would install the very state that failed the comparison.
+Everything from here on is the recovery that seam will run, not what this build does.
+
 A genuine mismatch selects the former owner's complete transfer-unit shadow snapshot at the compared completed tick K, not only the fields used to detect mismatch. Restore blocks, block entities, entities and relationships, scheduled ticks, redstone/random continuation state, mod/extra state, and the outside-input watermark/pending queue from that same boundary. Never combine old blocks with the current owner's entities or RNG.
 
 The real server coordinates recovery: stop the current authority at a tick boundary, revoke its generation, install the selected complete snapshot on the former owner and in the real server's stored copy, then commit a fresh owner generation back to the former owner. Assign fresh chunk versions greater than any previously published versions, even though simulation content rolled back; old versions and generations cannot be reused. Resume authoritative simulation at logical tick K+1 only after installation and commitment. Other caches receive a replacement snapshot at the new version, not deltas against the discarded branch. The former shadow is non-authoritative until this recovery commits. If the selected former owner is unavailable, use [failure recovery](disconnect.md), not an unacknowledged authority grant.
 
-This can roll back already published results inside the transfer unit. It does not globally undo effects already published outside that unit. Input bookkeeping is restored with the snapshot so inputs represented there are not applied twice; later pending inputs follow the restored ordered stream. Shadow output is never published unless selected during recovery. This is a debug-only exception, not normal conflict resolution. The mode doubles simulation work for affected chunks and stays off in normal operation.
+This can roll back already published results inside the transfer unit. It does not globally undo effects already published outside that unit. Input bookkeeping is restored with the snapshot so inputs represented there are not applied twice; later pending inputs follow the restored ordered stream. Shadow output is never published unless selected during recovery. This is a debug-only exception, not normal conflict resolution. The mode doubles simulation work for affected chunks and stays off in normal operation. It is also a per-tick cost
+when it runs: one unit may name up to 1024 members, and the real server hashes all of them at the commit and the
+destination hashes all of them at its tail, in one tick each. That is acceptable for a debug-only mode and is the
+reason it stays off by default.

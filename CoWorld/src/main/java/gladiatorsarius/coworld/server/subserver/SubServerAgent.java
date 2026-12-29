@@ -1152,6 +1152,7 @@ public final class SubServerAgent {
 		if (current != null && current.isSameThread()) {
 			hashes.clear();
 			chunkSource.clear();
+			shadowAnswers.clear();
 		}
 		if (current == null) {
 			Runtime.getRuntime().halt(0);
