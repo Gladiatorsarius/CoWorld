@@ -103,7 +103,8 @@ public final class ExtraMetadataGameTest {
 		if (problem != null) return problem;
 		problem = lightProblem(extra.getList("light").orElseThrow());
 		if (problem != null) return problem;
-		return heightmapProblem(extra.getList("heightmaps").orElseThrow());
+		problem = heightmapProblem(extra.getList("heightmaps").orElseThrow());
+		return problem == null ? "ok" : problem;
 	}
 
 	private static String biomeProblem(ListTag rows) {
