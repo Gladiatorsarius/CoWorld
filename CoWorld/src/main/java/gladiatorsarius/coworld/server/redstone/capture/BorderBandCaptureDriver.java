@@ -453,8 +453,8 @@ public final class BorderBandCaptureDriver {
             captured++;
             if (summary.isEmpty()) {
                 refused++;
-                CoWorldLog.debug("[redstone] band capture refused dimension={} boundary={} chunk={}",
-                        dimension, boundary, chunk);
+                CoWorldLog.info("[redstone] band capture refused dimension={} boundary={} chunk={} reason={}",
+                        dimension, boundary, chunk, ResidentBorderBandCapture.lastRefusal());
                 if (missingSide(server, tracked) != null) {
                     waiting.add(tracked);
                 }

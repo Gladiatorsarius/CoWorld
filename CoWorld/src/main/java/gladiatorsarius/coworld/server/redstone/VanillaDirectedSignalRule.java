@@ -87,7 +87,7 @@ public final class VanillaDirectedSignalRule implements Rule {
             // refusing it with the dust rule present would refuse every border a wire crosses.
             if (source.is(Blocks.REDSTONE_WIRE) && receiver.is(Blocks.REDSTONE_WIRE)) {
                 if (dustLinksModelled) continue;
-                throw bands.unsupported();
+                throw bands.unsupported("wire into wire across the seam without the dust family: " + receiver);
             }
             // The receiver is neither air nor a diode, so this rule cannot characterise its read: a mechanism reads a
             // source's signal on its own face, a conductor carries it, and a block that reads nothing is inert.
@@ -115,7 +115,10 @@ public final class VanillaDirectedSignalRule implements Rule {
                 // A rear read takes any signal source, so this source may power the diode. A
                 // comparator side read is refused as a guard: which directions an unmodelled
                 // source's direct signal reaches is not modelled, so the read cannot be proven 0.
-                if (rear == towardSource || receiver.is(Blocks.COMPARATOR)) throw bands.unsupported();
+                if (rear == towardSource || receiver.is(Blocks.COMPARATOR)) {
+                    throw bands.unsupported("an unmodelled source faces a diode read this rule cannot prove zero: "
+                        + receiver + " at " + to);
+                }
                 continue; // A repeater side takes diode direct signals only.
             }
             boolean diodeSource = isVanillaDiode(source);
