@@ -40,7 +40,7 @@ public final class BlocksRestoreStagingGameTest {
 				BlockSnapshotRestore.stage(blocks, level);
 				return "a block list naming an unknown block was staged";
 			} catch (IllegalArgumentException refused) {
-				return "invalid snapshot block ID".equals(refused.getMessage()) ? "ok"
+				return "unknown snapshot block ID".equals(refused.getMessage()) ? "ok"
 					: "the list was refused for another reason: " + refused.getMessage();
 			}
 		});
