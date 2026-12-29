@@ -120,7 +120,7 @@ public final class InputReplayWindow<T, P> {
 		applying = true;
 		boolean succeeded = false;
 		try {
-			while (!pending.isEmpty() && lastApplied < Long.MAX_VALUE) {
+			while (!pending.isEmpty()) {
 				InputDelivery<T, P> input = pending.remove(lastApplied + 1);
 				if (input == null) break;
 				apply.accept(input);
