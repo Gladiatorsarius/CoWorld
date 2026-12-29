@@ -56,7 +56,7 @@ public final class SubServerStopReply {
 		Objects.requireNonNull(stateId, "stateId");
 		var ticks = new HashMap<ChunkPos, Long>();
 		var boundary = new HashMap<ChunkPos, HandoverPackets.Frontier>();
-		var carried = new HashMap<ChunkPos, byte[]>();
+		var carried = new HashMap<ChunkPos, HandoverPackets.InputBookkeeping>();
 		long encoded = 0L;
 		for (ChunkPos chunk : unit.chunks()) {
 			var atStop = stoppedAt.get(chunk);
@@ -74,7 +74,7 @@ public final class SubServerStopReply {
 				byte[] bytes = InputSnapshotCodecs.BLOCK_UPDATES.encode(window.get());
 				encoded = Math.addExact(encoded, bytes.length);
 				if (encoded > MAX_ENCODED_BYTES) return Optional.empty();
-				carried.put(chunk, bytes);
+				carried.put(chunk, new HandoverPackets.InputBookkeeping(bytes));
 			} catch (IOException | ArithmeticException tooLarge) {
 				return Optional.empty();
 			}

@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -43,6 +44,35 @@ public final class HandoverPackets {
 	public static final int MAX_UNIT_CHUNKS = 1024;
 	/** The bound one member's input bookkeeping may carry, in bytes. Empty means the source carried none. */
 	public static final int MAX_INPUT_SNAPSHOT_BYTES = 1 << 16;
+
+	/**
+	 * One member's outside-input bookkeeping as it travels: bounded bytes with value equality, so two states carrying
+	 * the same bookkeeping are the same state and a caller cannot change one after it was sent.
+	 */
+	public record InputBookkeeping(byte[] bytes) {
+		public InputBookkeeping {
+			Objects.requireNonNull(bytes, "bookkeeping bytes");
+			if (bytes.length > MAX_INPUT_SNAPSHOT_BYTES) {
+				throw new IllegalArgumentException("input bookkeeping is not a bounded payload");
+			}
+			bytes = bytes.clone();
+		}
+
+		@Override
+		public byte[] bytes() {
+			return bytes.clone();
+		}
+
+		@Override
+		public boolean equals(Object other) {
+			return other instanceof InputBookkeeping book && java.util.Arrays.equals(bytes, book.bytes);
+		}
+
+		@Override
+		public int hashCode() {
+			return java.util.Arrays.hashCode(bytes);
+		}
+	}
 	/** Wire bound on an encoded dimension identifier. */
 	public static final int MAX_DIMENSION_BYTES = 256;
 
@@ -77,7 +107,7 @@ public final class HandoverPackets {
 	 * it stopped at, and the state ID that correlates the exact marker with the verified installed state.
 	 */
 	public record FinalState(Map<ChunkPos, Long> lastCompletedTicksAtStop, Boundary boundary, UUID stateId,
-							  Map<ChunkPos, byte[]> inputs) {
+							  Map<ChunkPos, InputBookkeeping> inputs) {
 		public FinalState {
 			if (lastCompletedTicksAtStop == null || boundary == null || stateId == null) {
 				throw new IllegalArgumentException("incomplete final state");
@@ -89,12 +119,12 @@ public final class HandoverPackets {
 			for (Long tick : lastCompletedTicksAtStop.values()) {
 				if (tick < 0) throw new IllegalArgumentException("negative stop tick");
 			}
-			var carried = inputs == null ? Map.<ChunkPos, byte[]>of() : inputs;
+			var carried = inputs == null ? Map.<ChunkPos, InputBookkeeping>of() : inputs;
 			for (var member : carried.entrySet()) {
 				if (member.getKey() == null || !boundary.chunks().containsKey(member.getKey())) {
 					throw new IllegalArgumentException("input bookkeeping for a member this state does not name");
 				}
-				if (member.getValue() == null || member.getValue().length > MAX_INPUT_SNAPSHOT_BYTES) {
+				if (member.getValue() == null) {
 					throw new IllegalArgumentException("input bookkeeping is not a bounded payload");
 				}
 			}
@@ -512,7 +542,8 @@ public final class HandoverPackets {
 		// The members' input bookkeeping, in the boundary's own order, each one length-prefixed and zero when the
 		// source carried none for that member.
 		for (ChunkPos chunk : ordered(state.boundary().chunks().keySet())) {
-			byte[] inputs = state.inputs().getOrDefault(chunk, new byte[0]);
+			var bookkeeping = state.inputs().get(chunk);
+			byte[] inputs = bookkeeping == null ? new byte[0] : bookkeeping.bytes();
 			buf.writeVarInt(inputs.length);
 			buf.writeBytes(inputs);
 		}
@@ -525,7 +556,7 @@ public final class HandoverPackets {
 			lastCompletedTicksAtStop.put(chunk, buf.readLong());
 		}
 		UUID stateId = buf.readUUID();
-		Map<ChunkPos, byte[]> inputs = new LinkedHashMap<>();
+		Map<ChunkPos, InputBookkeeping> inputs = new LinkedHashMap<>();
 		for (ChunkPos chunk : ordered(boundary.chunks().keySet())) {
 			int length = buf.readVarInt();
 			if (length < 0 || length > MAX_INPUT_SNAPSHOT_BYTES || length > buf.readableBytes()) {
@@ -534,7 +565,7 @@ public final class HandoverPackets {
 			if (length == 0) continue;
 			byte[] bytes = new byte[length];
 			buf.readBytes(bytes);
-			inputs.put(chunk, bytes);
+			inputs.put(chunk, new InputBookkeeping(bytes));
 		}
 		return new FinalState(lastCompletedTicksAtStop, boundary, stateId, inputs);
 	}

@@ -63,7 +63,7 @@ public final class SubServerStopReplyGameTest {
 		helper.assertTrue(reply != null, "the stop reply is built for an anchored member");
 		helper.assertTrue(reply.lastCompletedTicksAtStop().get(chunk) == 40L,
 			"it names the tick the member had at the stop");
-		var carried = reply.inputs().get(chunk);
+		var carried = reply.inputs().get(chunk).bytes();
 		helper.assertTrue(carried != null && carried.length > 0,
 			"and it carries the window the lane is holding");
 

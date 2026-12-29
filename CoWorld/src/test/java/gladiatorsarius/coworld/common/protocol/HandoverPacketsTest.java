@@ -64,53 +64,79 @@ class HandoverPacketsTest {
 	}
 
 	@Test
+	void aCarriedPayloadIsCopiedSoTheSenderCannotChangeItAfterwards() {
+		byte[] bytes = {1, 2, 3};
+		var bookkeeping = new HandoverPackets.InputBookkeeping(bytes);
+		bytes[0] = 9;
+
+		assertEquals(1, bookkeeping.bytes()[0], "the value kept the bytes it was given, not the array");
+
+		byte[] handedOut = bookkeeping.bytes();
+		handedOut[1] = 9;
+
+		assertEquals(2, bookkeeping.bytes()[1], "and a reader cannot change the value either");
+	}
+
+	@Test
+	void twoPayloadsWithTheSameBytesAreTheSameValue() {
+		var one = new HandoverPackets.InputBookkeeping(new byte[] {1, 2});
+		var other = new HandoverPackets.InputBookkeeping(new byte[] {1, 2});
+
+		assertEquals(one, other, "equal bytes are equal bookkeeping");
+		assertEquals(one.hashCode(), other.hashCode(), "and hash the same");
+		assertEquals(new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, Map.of(CHUNK, one)),
+			new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, Map.of(CHUNK, other)),
+			"two states carrying the same bookkeeping are the same state");
+	}
+
+	@Test
 	void finalStateRejectsBookkeepingForAMemberItDoesNotName() {
 		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
-			Map.of(OTHER, new byte[] {1})));
+			Map.of(OTHER, new HandoverPackets.InputBookkeeping(new byte[] {1}))));
 		Check.accepts(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
-			Map.of(CHUNK, new byte[] {1})));
+			Map.of(CHUNK, new HandoverPackets.InputBookkeeping(new byte[] {1}))));
 	}
 
 	@Test
 	void finalStateRefusesAPayloadPastTheBound() {
-		var nullValue = new LinkedHashMap<ChunkPos, byte[]>();
+		var nullValue = new LinkedHashMap<ChunkPos, HandoverPackets.InputBookkeeping>();
 		nullValue.put(CHUNK, null);
 		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, nullValue));
 		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
-			Map.of(CHUNK, new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES + 1])));
+			Map.of(CHUNK, new HandoverPackets.InputBookkeeping(new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES + 1]))));
 		Check.accepts(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
-			Map.of(CHUNK, new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES])));
+			Map.of(CHUNK, new HandoverPackets.InputBookkeeping(new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES]))));
 	}
 
 	@Test
 	void aFinalMarkerCarriesItsBookkeepingThroughTheCodec() {
 		var carried = new byte[] {7, 8, 9};
 		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY,
-			STATE, Map.of(CHUNK, carried)));
+			STATE, Map.of(CHUNK, new HandoverPackets.InputBookkeeping(carried))));
 
 		var decoded = roundTrip(marker);
 
 		assertEquals(1, decoded.state().inputs().size(), "the member's bookkeeping travels with the marker");
 		assertEquals(java.util.Arrays.toString(carried),
-			java.util.Arrays.toString(decoded.state().inputs().get(CHUNK)), "and arrives byte for byte");
+			java.util.Arrays.toString(decoded.state().inputs().get(CHUNK).bytes()), "and arrives byte for byte");
 	}
 
 	@Test
 	void aFinalMarkerAtTheBookkeepingBoundSurvivesTheCodec() {
 		var carried = new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES];
 		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY,
-			STATE, Map.of(CHUNK, carried)));
+			STATE, Map.of(CHUNK, new HandoverPackets.InputBookkeeping(carried))));
 
 		var decoded = roundTrip(marker);
 
-		assertEquals(HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES, decoded.state().inputs().get(CHUNK).length,
+		assertEquals(HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES, decoded.state().inputs().get(CHUNK).bytes().length,
 			"a payload exactly at the bound is inside it, not outside");
 	}
 
 	@Test
 	void aTruncatedMarkerIsRefusedRatherThanRead() {
 		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY,
-			STATE, Map.of(CHUNK, new byte[] {1, 2, 3})));
+			STATE, Map.of(CHUNK, new HandoverPackets.InputBookkeeping(new byte[] {1, 2, 3}))));
 		var whole = encoded(marker);
 		var truncated = java.util.Arrays.copyOf(whole, whole.length - 2);
 
