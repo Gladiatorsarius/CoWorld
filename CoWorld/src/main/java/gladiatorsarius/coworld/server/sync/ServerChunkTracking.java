@@ -50,6 +50,11 @@ public final class ServerChunkTracking {
 		this.limit = limit;
 	}
 
+	/** Whether a snapshot of this chunk is in flight, which is what owns its anchor. */
+	public boolean tracks(ChunkHashComparer.ChunkKey chunk) {
+		return sessions.containsKey(Objects.requireNonNull(chunk, "chunk"));
+	}
+
 	/**
 	 * Start tracking this chunk for a session, at the boundary its state is taken from. No capture happens here: the
 	 * caller has just sent a snapshot, and the marks start clean.

@@ -55,12 +55,18 @@ class ServerChunkSnapshotChainTest {
 		private double sampleX = 1.0;
 		private double sampleZ = 1.0;
 		private int ownershipLookups;
+		/** How many capture attempts still refuse before the fixture's capture starts producing bytes. */
+		private int refusalsLeft;
 		private ServerChunkSnapshotChain chain;
 
 		private Fixture() {
 			chain = new ServerChunkSnapshotChain(() -> tick,
 				(chunk, boundary) -> {
 					captured.add(chunk);
+					if (refusalsLeft > 0) {
+						refusalsLeft--;
+						return ChunkSnapshotSender.Captures.Captured.declined(false);
+					}
 					return ChunkSnapshotSender.Captures.Captured.of(CANONICAL.clone());
 				},
 				new ServerChunkSnapshotChain.Ownership() {
@@ -129,6 +135,24 @@ class ServerChunkSnapshotChainTest {
 		assertEquals(7L, snapshot.completedTick());
 		assertEquals(0L, snapshot.version());
 		assertEquals(4L, snapshot.generation());
+	}
+
+	@Test
+	void aRefusedCaptureDoesNotLeaveTheTickItWasRefusedAt() {
+		var fixture = new Fixture();
+		fixture.refusalsLeft = 1;
+		fixture.chain.join(SESSION);
+
+		fixture.tick();
+		assertEquals(0, fixture.sent.size(), "a capture that produced nothing is not sent");
+
+		fixture.tick = 9L;
+		fixture.tick();
+
+		var snapshot = fixture.sent.get(0);
+		assertEquals(9L, snapshot.completedTick(),
+			"the anchor the refused attempt stated is dropped, so the snapshot names the tick it was taken at");
+		assertEquals(0L, snapshot.version(), "and it still starts the chunk's version bookkeeping");
 	}
 
 	@Test
