@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.sync;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -13,6 +14,7 @@ import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
+import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
 import gladiatorsarius.coworld.server.rejoin.CacheCompatibilityValidator;
 import java.security.MessageDigest;
@@ -67,6 +69,37 @@ class ServerSyncCoordinatorTest {
 			new ExecutionRoot(ExecutionRoot.VERSIONS, versions),
 			new ExecutionRoot(ExecutionRoot.LIBRARIES, libraries)),
 			ServerSyncCoordinator.executionRoots(relative));
+	}
+
+	@Test
+	void selectsTheRootsADedicatedInstallHasAndSkipsTheLauncherOne(@TempDir Path install) throws Exception {
+		Path mods = Files.createDirectory(install.resolve("mods"));
+		Path config = Files.createDirectory(install.resolve("config"));
+		Path libraries = Files.createDirectory(install.resolve("libraries"));
+
+		assertEquals(List.of(new ExecutionRoot(ExecutionRoot.MODS, mods),
+			new ExecutionRoot(ExecutionRoot.CONFIG, config),
+			new ExecutionRoot(ExecutionRoot.LIBRARIES, libraries)),
+			ServerSyncCoordinator.executionRoots(install));
+	}
+
+	@Test
+	void selectsTheModsRootAloneWhenTheInstallationHasNothingElse(@TempDir Path install) throws Exception {
+		Path mods = Files.createDirectory(install.resolve("mods"));
+
+		assertEquals(List.of(new ExecutionRoot(ExecutionRoot.MODS, mods)),
+			ServerSyncCoordinator.executionRoots(install));
+	}
+
+	@Test
+	void refusesAnInstallationWithoutAModsRoot(@TempDir Path install) throws Exception {
+		Files.createDirectory(install.resolve("config"));
+		Files.createDirectory(install.resolve("libraries"));
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> ServerSyncCoordinator.executionRoots(install));
+
+		assertTrue(failure.getMessage().contains("mods root"), failure.getMessage());
 	}
 
 	private static SyncManifest manifest(int bytes) throws Exception {
