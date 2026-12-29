@@ -29,8 +29,6 @@ public final class VanillaDirectedSignalRule implements Rule {
         return Family.SIGNAL;
     }
 
-    private static final String AIR = "minecraft:air";
-
     private final VanillaObserverRule.StateResolver resolver;
     private final boolean dustLinksModelled;
 
@@ -53,8 +51,7 @@ public final class VanillaDirectedSignalRule implements Rule {
 
     @Override
     public List<Dependency> dependencies(Bands bands) {
-        var boundary = bands.boundary();
-        var forward = boundary.first().x() != boundary.second().x() ? Direction.EAST : Direction.SOUTH;
+        var forward = BandSteps.across(bands);
         var edges = new ArrayList<Dependency>();
         collect(bands, bands.firstStates(), forward, 15, edges);
         collect(bands, bands.secondStates(), forward.getOpposite(), 0, edges);
@@ -64,19 +61,17 @@ public final class VanillaDirectedSignalRule implements Rule {
     private void collect(Bands bands, Map<Position, String> states, Direction across, int column,
                          List<Dependency> edges) {
         var towardSource = across.getOpposite();
-        boolean xBorder = across.getAxis() == Direction.Axis.X;
         for (var cell : states.entrySet()) {
             var from = cell.getKey();
-            int axis = xBorder ? from.x() : from.z();
-            if ((axis & 15) != column) continue;
+            if (!BandSteps.onSeam(bands, from, column)) continue;
 
-            var source = resolve(bands, cell.getValue());
+            var source = BandSteps.state(bands, cell.getValue(), resolver);
             var output = outputAcross(bands, source, towardSource);
             if (output == Output.NONE) continue;
 
             // Paired seam columns are face adjacent and within the representable chunk range.
             var to = new Position(from.x() + across.getStepX(), from.y(), from.z() + across.getStepZ());
-            var receiver = resolve(bands, bands.stateAt(to));
+            var receiver = BandSteps.state(bands, bands.stateAt(to), resolver);
             if (receiver.is(Blocks.AIR) || receiver.is(Blocks.CAVE_AIR) || receiver.is(Blocks.VOID_AIR)) continue;
             // Observers watch block changes, not signal input. Their UPDATE rules are separate.
             if (receiver.is(Blocks.OBSERVER)) continue;
@@ -91,7 +86,7 @@ public final class VanillaDirectedSignalRule implements Rule {
             }
             if (!isVanillaDiode(receiver)) throw bands.unsupported();
 
-            var rear = facing(bands, receiver, DiodeBlock.FACING);
+            var rear = BandSteps.facing(bands, receiver, DiodeBlock.FACING);
             if (rear == across) continue; // A diode does not read input from its output face.
             if (output == Output.UNMODELLED) {
                 // A rear read takes any signal source, so this source may power the diode. A
@@ -115,13 +110,13 @@ public final class VanillaDirectedSignalRule implements Rule {
     private static Output outputAcross(Bands bands, BlockState source, Direction towardSource) {
         // Vanilla looks up from receiver to source. Project possible output regardless of power or LIT.
         if (isVanillaDiode(source)) {
-            return facing(bands, source, DiodeBlock.FACING) == towardSource ? Output.ACROSS : Output.NONE;
+            return BandSteps.facing(bands, source, DiodeBlock.FACING) == towardSource ? Output.ACROSS : Output.NONE;
         }
         if (source.is(Blocks.OBSERVER)) {
-            return facing(bands, source, ObserverBlock.FACING) == towardSource ? Output.ACROSS : Output.NONE;
+            return BandSteps.facing(bands, source, ObserverBlock.FACING) == towardSource ? Output.ACROSS : Output.NONE;
         }
         if (source.is(Blocks.REDSTONE_WALL_TORCH)) {
-            return facing(bands, source, RedstoneWallTorchBlock.FACING) != towardSource
+            return BandSteps.facing(bands, source, RedstoneWallTorchBlock.FACING) != towardSource
                     ? Output.ACROSS : Output.NONE;
         }
         // Dust offers power to every horizontal neighbour. The diode rear fallback and the comparator
@@ -136,19 +131,8 @@ public final class VanillaDirectedSignalRule implements Rule {
         return (source.isSignalSource() || source.hasAnalogOutputSignal()) ? Output.UNMODELLED : Output.NONE;
     }
 
-    private BlockState resolve(Bands bands, String token) {
-        if (AIR.equals(token)) return Blocks.AIR.defaultBlockState(); // Omitted summary cells are known air.
-        var state = resolver.resolve(token);
-        if (state == null) throw bands.unsupported();
-        return state;
-    }
-
     private static boolean isVanillaDiode(BlockState state) {
         return state.is(Blocks.REPEATER) || state.is(Blocks.COMPARATOR);
     }
 
-    private static Direction facing(Bands bands, BlockState state, EnumProperty<Direction> property) {
-        if (!state.hasProperty(property)) throw bands.unsupported();
-        return state.getValue(property);
-    }
 }
