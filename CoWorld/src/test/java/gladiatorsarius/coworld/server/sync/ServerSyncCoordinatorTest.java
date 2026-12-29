@@ -171,7 +171,7 @@ class ServerSyncCoordinatorTest {
 	}
 
 	@Test
-	void aClosingSessionDoesNotDropTheSessionThatTookItsId() {
+	void theCoordinatorKeepsTheSessionThatTookTheId() {
 		var coordinator = new ServerSyncCoordinator();
 		UUID sessionId = new UUID(0, 502);
 		try {
