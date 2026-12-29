@@ -92,7 +92,8 @@ recovery](disconnect.md), not an invented confirmation.
 - Movement: entering chunks sync first, with movement direction prioritized; leaving chunks return through the same protocol.
 - Simulation-distance changes: recompute the requested radius and transfer the affected eligible chunks.
 - Overload or sustained high ping: reduce offloading using the same protocol. `high_ping_ticks` counts consecutive readings above `max_ping` after Accept; a reading at or below the cap resets the count, and reaching the threshold starts hand-back. `PingMonitor` records the session off the tick thread and the server tick drains it, so every reservation and
-offer still happens on the serialized thread, at most eight units per session per tick. The same queue carries
+offer still happens on the serialized thread, at most eight units per session per tick, and a session with more units
+than that is queued again for the next tick until it has none left to begin. The same queue carries
 the zero-reach request: a session whose TPS window closed with no reach left owns nothing it can keep, and it is
 recorded again on each window that closes while it still owns something, so the hand-back converges instead of
 stopping after one batch.

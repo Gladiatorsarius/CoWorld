@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.handover;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 
@@ -21,7 +22,8 @@ import net.minecraft.world.level.ChunkPos;
  * <p>Whole units only: a unit whose members are not all committed to that session is skipped rather than split, and a
  * chunk the topology cannot place in a unit is skipped too, because a partial set is exactly what
  * {@code docs/redstone.md} forbids. Attempts are bounded per call so one trigger cannot reserve a whole radius in a
- * single tick; the caller calls again on a later tick for the rest.
+ * single tick; {@link Started#remaining()} says how many units are left for a later tick, and a unit the ledger already
+ * has a live attempt for is not begun twice.
  *
  * <p>It decides no eligibility beyond ownership and grants no authority. Server thread only.
  */
@@ -32,12 +34,15 @@ public final class SessionHandBack {
 		TransferUnit unitOf(Identifier dimension, ChunkPos chunk);
 	}
 
-	/** What one call started, and how many chunks it could not turn into an attempt. */
-	public record Started(List<Long> attempts, List<TransferUnit> units, int skipped) {
+	/**
+	 * What one call started, how many chunks it could not turn into an attempt, and how many of the session's units are
+	 * still to begin on a later tick.
+	 */
+	public record Started(List<Long> attempts, List<TransferUnit> units, int skipped, int remaining) {
 		public Started {
 			attempts = List.copyOf(attempts);
 			units = List.copyOf(units);
-			if (skipped < 0) throw new IllegalArgumentException("negative skip count");
+			if (skipped < 0 || remaining < 0) throw new IllegalArgumentException("negative count");
 			if (attempts.size() != units.size()) throw new IllegalArgumentException("attempt without its unit");
 		}
 
@@ -61,30 +66,43 @@ public final class SessionHandBack {
 		Objects.requireNonNull(units, "units");
 		Objects.requireNonNull(session, "session");
 		if (maxAttempts <= 0) throw new IllegalArgumentException("non-positive attempt bound");
-		var attempts = new ArrayList<Long>(maxAttempts);
-		var begun = new ArrayList<TransferUnit>(maxAttempts);
-		var seen = new HashSet<TransferUnit>();
+		var owned = new LinkedHashSet<TransferUnit>();
 		int skipped = 0;
 		for (var entry : ledger.ownedChunks(session).entrySet()) {
 			for (var chunk : entry.getValue()) {
-				if (attempts.size() >= maxAttempts) return new Started(attempts, begun, skipped);
 				var unit = units.unitOf(entry.getKey(), chunk);
 				if (unit == null || !everyMemberOwnedBy(ledger, session, unit)) {
 					skipped++;
 					continue;
 				}
-				if (!seen.add(unit)) continue;
-				var started = handovers.begin(unit, session, OwnershipLedger.RealServer.INSTANCE, now);
-				if (started.isPresent()) {
-					attempts.add(started.get().id());
-					// The unit travels with its attempt so the caller can say what the destination looks like.
-					begun.add(unit);
-				} else {
-					skipped++;
-				}
+				owned.add(unit);
 			}
 		}
-		return new Started(attempts, begun, skipped);
+		// A unit the ledger already sources an attempt for is on its way back: beginning it again would reserve it
+		// twice, so it is neither begun nor counted as work left.
+		var inFlight = new HashSet<TransferUnit>();
+		for (var live : ledger.liveAttempts(session, now)) inFlight.add(live.unit());
+		var attempts = new ArrayList<Long>(maxAttempts);
+		var begun = new ArrayList<TransferUnit>(maxAttempts);
+		int remaining = 0;
+		for (var unit : owned) {
+			if (inFlight.contains(unit)) continue;
+			if (attempts.size() >= maxAttempts) {
+				remaining++;
+				continue;
+			}
+			var started = handovers.begin(unit, session, OwnershipLedger.RealServer.INSTANCE, now);
+			if (started.isPresent()) {
+				attempts.add(started.get().id());
+				// The unit travels with its attempt so the caller can say what the destination looks like.
+				begun.add(unit);
+			} else {
+				// A unit this tick could not begin is not work left: the next trigger offers it again rather than this
+				// path asking every tick for a reservation the coordinator keeps refusing.
+				skipped++;
+			}
+		}
+		return new Started(attempts, begun, skipped, remaining);
 	}
 
 	/** Every member of the unit is committed to that session, so the unit can travel whole. */

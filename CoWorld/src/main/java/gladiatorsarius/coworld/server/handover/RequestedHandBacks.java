@@ -16,10 +16,14 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
  * first attempt is exercised by one caller and by a game test, instead of being split across the server class.
  */
 public final class RequestedHandBacks {
-	/** What one drain started: the sessions it acted on, and how many attempts they began between them. */
-	public record Started(List<UUID> sessions, int attempts) {
+	/**
+	 * What one drain started: the sessions it acted on, how many attempts they began between them, and how many of
+	 * their units are still to begin on a later tick.
+	 */
+	public record Started(List<UUID> sessions, int attempts, int remaining) {
 		public Started {
 			sessions = List.copyOf(sessions);
+			if (attempts < 0 || remaining < 0) throw new IllegalArgumentException("negative count");
 		}
 	}
 
@@ -38,15 +42,20 @@ public final class RequestedHandBacks {
 		Objects.requireNonNull(units, "units");
 		Objects.requireNonNull(requests, "requests");
 		var drained = requests.drain();
-		if (drained.isEmpty()) return new Started(List.of(), 0);
+		if (drained.isEmpty()) return new Started(List.of(), 0, 0);
 		var sessions = new ArrayList<UUID>(drained.size());
 		int attempts = 0;
+		int remaining = 0;
 		for (var sessionId : drained) {
 			var session = new OwnershipLedger.SubServer(sessionId);
 			var started = SessionHandBack.start(ledger, handovers, units, session, tick, maxAttempts);
 			sessions.add(sessionId);
 			attempts += started.begun();
+			remaining += started.remaining();
+			// The per-tick bound is what keeps one trigger from reserving a whole radius at once, so a session with
+			// more units than that keeps its place in the queue until it has none left to begin.
+			if (started.remaining() > 0) requests.continues(sessionId);
 		}
-		return new Started(sessions, attempts);
+		return new Started(sessions, attempts, remaining);
 	}
 }
