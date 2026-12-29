@@ -49,7 +49,7 @@ public final class PlayerBorderRoundTripGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aPlayerCrossesIntoAChildAndComesHome(GameTestHelper helper) {
-		ServerPlayer real = helper.makeMockServerPlayerInLevel();
+		ServerPlayer real = mockPlayer(helper);
 		real.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 4));
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
@@ -112,7 +112,7 @@ public final class PlayerBorderRoundTripGameTest {
 		helper.assertTrue(home == PlayerBorderFreezes.Outcome.LIFTED || home == PlayerBorderFreezes.Outcome.UNCHANGED,
 			"coming home did not leave the player published: " + home);
 		helper.assertTrue(!freeze.frozen(real.getUUID()), "the player is still frozen after coming home");
-		helper.succeed();
+		succeed(helper);
 	}
 
 	/** A state transfer carrying exactly what that player holds, as the format carries it. */
@@ -142,4 +142,38 @@ public final class PlayerBorderRoundTripGameTest {
 		return new PlayerBorderCoordinator.Crossing(id, playerId, OVERWORLD, new ChunkPos(0, 0), OVERWORLD,
 			new ChunkPos(1, 1), OwnershipLedger.RealServer.INSTANCE, destination, 3L, 10L);
 	}
+
+	/** The mock players this class created, so each one can be taken back out of the level before the test ends. */
+	private static final java.util.List<net.minecraft.server.level.ServerPlayer> MOCKS =
+		new java.util.ArrayList<>();
+
+	/**
+	 * A mock player registered with the level, remembered so it can be removed again.
+	 *
+	 * <p>A mock player left in the level is a player the save writes, and a game test that leaves state behind changes
+	 * what the next test sees - the world bootstrap capture counts the save's player files, so a leaked player is a
+	 * staged entry it never asked for.
+	 */
+	private static net.minecraft.server.level.ServerPlayer mockPlayer(GameTestHelper helper) {
+		net.minecraft.server.level.ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		MOCKS.add(player);
+		return player;
+	}
+
+	/** Ends the test after taking every mock player back out of the level, and says so if one survives. */
+	private static void succeed(GameTestHelper helper) {
+		int before = helper.getLevel().players().size();
+		int removed = 0;
+		for (net.minecraft.server.level.ServerPlayer player : MOCKS) {
+			if (!helper.getLevel().players().contains(player)) continue;
+			player.level().removePlayerImmediately(player, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+			removed++;
+		}
+		MOCKS.clear();
+		int left = helper.getLevel().players().size();
+		helper.assertTrue(left == before - removed,
+			"a mock player was left in the level: " + left + " left of " + before + " after removing " + removed);
+		helper.succeed();
+	}
+
 }
