@@ -1112,9 +1112,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// still owns, and its remaining members are the source's to send again.
 			if (payload instanceof HandoverPackets.Commit commit) forgetHandBack(commit.attemptId());
 			else if (payload instanceof HandoverPackets.Abort abort) forgetHandBack(abort.attemptId());
+			else if (payload instanceof HandoverPackets.FinalMarker marker) stoppedHandBack(marker.attemptId());
 			return;
 		}
 		receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server);
+	}
+
+	/**
+	 * The attempt's marker is held, so a member that already landed at the tick it names is the installation. The seam
+	 * settles exactly that attempt and nothing else, which is why it is told here rather than asking every tail.
+	 */
+	private static void stoppedHandBack(long attemptId) {
+		var installs = handBackInstalls;
+		if (installs != null) installs.stopped(attemptId);
 	}
 
 	/** Drop the seam's and the buffer's members for an attempt that committed or aborted. */

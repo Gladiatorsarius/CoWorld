@@ -36,7 +36,8 @@ import net.minecraft.world.level.ChunkPos;
  * <p>An attempt's final state is the member's complete state at the completed tick the source's own marker named for
  * it. Whichever order those two arrive in, the state that lands on that tick is attested as the installation and every
  * earlier one as the preparation, so the coordinator's readiness and its installation confirmation describe the two
- * different things the protocol asks for. Server thread only.
+ * different things the protocol asks for. Nothing here polls: a write finds the marker, and a marker that arrives
+ * after the write settles the members it names through {@link #stopped(long)}. Server thread only.
  */
 public final class HandBackInstalls {
 	/** Where a member's level comes from; null when this server holds no level of that dimension. */
@@ -146,13 +147,25 @@ public final class HandBackInstalls {
 	/**
 	 * The tail's work, in the order the halves depend on each other: a write deferred at an earlier tail is verified
 	 * first, so a member whose light has published is attested at the earliest tail that can prove it, and only then
-	 * are the members that arrived since written. A final state that landed before its attempt's marker is attested
-	 * here too, at the first tail after the marker named it.
+	 * are the members that arrived since written.
 	 */
 	public void tick() {
 		verifyPending();
 		drainWaiting();
-		settleFinals();
+	}
+
+	/**
+	 * The attempt's source stopped and its marker is held, so a member that already landed at the tick the marker names
+	 * is now the installation. A marker that arrives before the write needs nothing here: the write finds it.
+	 */
+	public void stopped(long attemptId) {
+		for (var entry : Map.copyOf(installed).entrySet()) {
+			var key = entry.getKey();
+			if (key.attemptId() != attemptId) continue;
+			OptionalLong stopped = destination.stoppedTick(attemptId, key.chunk());
+			if (stopped.isEmpty() || stopped.getAsLong() != entry.getValue().completedTick()) continue;
+			attestFinal(key, entry.getValue());
+		}
 	}
 
 	/** Drop everything one attempt holds, when it committed or aborted. */
@@ -202,6 +215,13 @@ public final class HandBackInstalls {
 
 	private void install(Waiting entry) {
 		var key = Key.of(entry);
+		// The gate checked the attempt when the payload arrived; the write is later, and an attempt that committed or
+		// aborted in between has no state here to install. The destination drops an attempt the moment it ends, so it
+		// is also the liveness fact this tail can read.
+		if (!destination.holding(key.attemptId())) {
+			refused(key, "the attempt ended before the write");
+			return;
+		}
 		var result = member.install(key.dimension(), entry.state());
 		if (result.installed()) {
 			attest(entry, result.frontier());
@@ -235,20 +255,6 @@ public final class HandBackInstalls {
 		CoWorldLog.debug("[handover] hand-back member installed chunk={},{},{} attempt={} tick={} version={} ready={}",
 			key.dimension(), key.chunk().x(), key.chunk().z(), key.attemptId(), frontier.completedTick(),
 			frontier.version(), ready);
-	}
-
-	/**
-	 * Attest a member whose state landed at the tick its attempt's marker names. The marker may arrive after the write,
-	 * so this runs again at every tail until the destination says the installation is attested.
-	 */
-	private void settleFinals() {
-		if (installed.isEmpty()) return;
-		for (var entry : Map.copyOf(installed).entrySet()) {
-			var key = entry.getKey();
-			OptionalLong stopped = destination.stoppedTick(key.attemptId(), key.chunk());
-			if (stopped.isEmpty() || stopped.getAsLong() != entry.getValue().completedTick()) continue;
-			attestFinal(key, entry.getValue());
-		}
 	}
 
 	private void attestFinal(Key key, HandoverPackets.Frontier frontier) {

@@ -90,7 +90,7 @@ class HandBackInstallsTest {
 	}
 
 	@Test
-	void aFinalStateThatLandedBeforeTheMarkerIsAttestedAtTheNextTail() {
+	void aFinalStateThatLandedBeforeTheMarkerIsAttestedWhenTheMarkerArrives() {
 		held(7);
 		seam.accept(offer(7), state(WEST, 45, 21));
 		seam.accept(offer(7), state(EAST, 45, 21));
@@ -101,7 +101,7 @@ class HandBackInstallsTest {
 		assertTrue(destination.accept(new HandoverPackets.FinalMarker(7, stopped)));
 		assertEquals(1, sent.size(), "holding the marker attests nothing by itself");
 
-		seam.tick();
+		seam.stopped(7);
 
 		assertEquals(2, sent.size());
 		assertEquals(stopped, ((HandoverPackets.Installed) sent.get(1)).state());
