@@ -286,8 +286,10 @@ tasks.named('runGameTest') {
 	finalizedBy 'verifyGameTestFilter'
 	doFirst {
 		// verifyGameTestFilter reads the server's log, and a log left by an earlier run would pass its
-		// check without this run having written one.
-		delete gameTestLogFile.get().asFile
+		// check without this run having written one. File.delete() rather than the script's delete, which
+		// the configuration cache refuses to call from a task action.
+		def stale = gameTestLogFile.get().asFile
+		if (stale.exists()) stale.delete()
 	}
 	if (gameTestFilter.isPresent()) {
 		systemProperty 'fabric-api.gametest.filter', gameTestFilter.get()
