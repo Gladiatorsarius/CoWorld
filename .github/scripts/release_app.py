@@ -162,8 +162,8 @@ def next_version(repository, anchor, base):
     bump = 0
     for commit in git(repository, 'rev-list', '--first-parent', f'{anchor}..{base}').splitlines():
         subject, _, body = git(repository, 'show', '-s', '--format=%s%n%b', commit).partition('\n')
-        # A footer counts whatever the commit is, a merge included: a merge commit's body carries its pull
-        # request's trailers, and otherwise only contributes the title on its first line.
+        # A footer counts on any commit, a merge included, because a merge message that carries the PR
+        # description carries its trailers too; GitHub's default message carries only the title.
         if breaking_trailer(body):
             bump = 3
         if subject.startswith('Merge pull request #'):

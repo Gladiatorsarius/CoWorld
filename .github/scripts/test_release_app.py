@@ -90,9 +90,12 @@ class ReleaseAppTests(unittest.TestCase):
         self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
 
     def test_a_breaking_line_in_a_commit_body_bumps_the_major(self):
-        self.git('switch', '-qc', 'breaking-body', self.anchor)
-        self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix', '-m', 'BREAKING CHANGE: the wire format changed')
-        self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+        for index, footer in enumerate(['BREAKING CHANGE: the wire format changed',
+                                        'BREAKING-CHANGE: the wire format changed']):
+            with self.subTest(footer=footer):
+                self.git('switch', '-qc', f'breaking-body-{index}', self.anchor)
+                self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix', '-m', footer)
+                self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
 
     def test_a_breaking_line_in_a_merge_commit_body_bumps_the_major(self):
         self.git('switch', '-qc', 'merge-breaking', self.anchor)
