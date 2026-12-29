@@ -79,17 +79,21 @@ public final class ScheduledTickOrderGameTest {
 	 */
 	private static Fixtures fixtures(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
-		var high = origin;
-		var normal = origin.offset(1, 0, 0);
-		var low = origin.offset(2, 0, 0);
 		var level = helper.getLevel();
+		// The three positions are placed from the chunk's own first block, not from the structure's origin: two blocks
+		// from a chunk edge would put the third one in the next chunk, and the capture only carries the scheduled ticks
+		// of the chunk it reads, so the fixture would be checking two chunks and finding one.
+		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		var high = new BlockPos(chunk.getMinBlockX() + 2, origin.getY(), chunk.getMinBlockZ() + 2);
+		var normal = high.offset(1, 0, 0);
+		var low = high.offset(2, 0, 0);
 		level.setBlockAndUpdate(high, Blocks.STONE.defaultBlockState());
 		level.setBlockAndUpdate(normal, Blocks.STONE.defaultBlockState());
 		level.setBlockAndUpdate(low, Blocks.STONE.defaultBlockState());
 		level.scheduleTick(low, Blocks.STONE, DELAY, TickPriority.LOW);
 		level.scheduleTick(normal, Blocks.STONE, DELAY, TickPriority.NORMAL);
 		level.scheduleTick(high, Blocks.STONE, DELAY, TickPriority.HIGH);
-		return new Fixtures(new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4), high, normal, low);
+		return new Fixtures(chunk, high, normal, low);
 	}
 
 	private static ListTag capturedRows(ServerLevel level, ChunkPos position) {
