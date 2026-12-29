@@ -200,6 +200,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[redstone]` | `band facts canary drift target={} member={} reason={}` | The certified band-fact set no longer matches the running artifact; every band fact is refused. |
 | `CoWorldServer` | `[redstone]` | `rule registry unavailable reason={}` | No dependency-rule registry could be built from this server's mod set, so every boundary stays unresolved. |
 | `CoWorldServer` | `[redstone]` | `band capture threw dimension={} boundary={} chunk={} error={}` | A band capture threw instead of refusing, with the stack; the boundary is refused and the line is written once per boundary, side, exception class and mod frame with its line; a successful capture of that side re-arms its record. A throw counts in both the captured and refused counters of the tick line. |
+| `CoWorldClient` | `[handshake]` | `accept refused version={} announced={}` | An Accept named a protocol version this client did not announce, so no session is established; the client keeps its normal play connection. |
 | `CoWorldClient` | `[cache]` | `eviction unavailable detail={}` | The cache could not be ranked or evicted; admission continues with the allowance it can compute. |
 | `CoWorldClient` | `[cache]` | `metadata write failed detail={}` | The compatibility record could not be written; the next join syncs in full. |
 | `CoWorldClient` | `[cache]` | `declared cache unavailable detail={}` | The cache record could not be read, so nothing is declared. |

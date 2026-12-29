@@ -189,7 +189,7 @@ public final class HandshakeHandler {
 			currentServerTick + PingMonitor.SAMPLE_INTERVAL_TICKS);
 		// A launch is permitted only on positive evidence, never by the absence of a veto, so a server that has
 		// established no mod-state evidence sends UNVERIFIED and the client launches no child.
-		return new Accept(ProtocolVersion.V1, requestedRadius, config.syncSpeedLimit(), sessionId,
+		return new Accept(ProtocolVersion.ANNOUNCED, requestedRadius, config.syncSpeedLimit(), sessionId,
 			modState.verdict(sessionId), settings);
 	}
 

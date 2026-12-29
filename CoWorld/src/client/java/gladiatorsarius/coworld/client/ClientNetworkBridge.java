@@ -440,6 +440,14 @@ public final class ClientNetworkBridge {
 			}
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Accept.TYPE, (payload, context) -> {
+			// The accepted range is wider than one version, so the answer can name a version this client did not
+			// announce. A payload keyed off the agreed version would then be keyed off a version we never sent, so a
+			// mismatch is a failed negotiation rather than a session.
+			if (!HelloSender.answersOurHello(payload.protocolVersion())) {
+				CoWorldLog.error("[handshake] accept refused version={} announced={}", payload.protocolVersion(),
+					ProtocolVersion.ANNOUNCED);
+				return;
+			}
 			CoWorldLog.info("[handshake] accepted");
 			modState = payload.modState();
 			serverSettings = payload.settings();
