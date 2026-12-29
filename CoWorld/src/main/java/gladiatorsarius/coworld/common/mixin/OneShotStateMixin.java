@@ -18,6 +18,8 @@ import org.spongepowered.asm.mixin.Unique;
 
 @Mixin(OneShot.class)
 abstract class OneShotStateMixin implements OneShotAccess, TriggerGateAccess {
+	// Site 10. Holds the running state, cooldown, ticker and cache a factory-returned one-shot keeps only in its own
+	// instance, which is what the one_shot, trigger_gate and look_target_ticker envelopes carry across a handover.
 	@Unique private MutableLong coworld$oneShotCooldown;
 	@Unique private Ticker coworld$lookTicker;
 	@Unique private Long2LongMap coworld$recentHomes;

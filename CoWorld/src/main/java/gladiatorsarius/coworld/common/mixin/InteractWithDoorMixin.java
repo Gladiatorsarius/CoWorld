@@ -15,6 +15,8 @@ import org.spongepowered.asm.mixin.injection.callback.LocalCapture;
 
 @Mixin(InteractWithDoor.class)
 abstract class InteractWithDoorMixin {
+	// Site 10. The interact_with_door one-shot keeps its remaining cooldown and last checked node in the behavior
+	// instance, which vanilla does not save. adapter.md names the kind, not this class, so the mapping is inferred.
 	@Inject(method = "create", at = @At("RETURN"), locals = LocalCapture.CAPTURE_FAILHARD)
 	private static void coworld$bindDoorInteraction(CallbackInfoReturnable<BehaviorControl<LivingEntity>> cir,
 		MutableObject<Node> lastNode, MutableInt cooldown) {
