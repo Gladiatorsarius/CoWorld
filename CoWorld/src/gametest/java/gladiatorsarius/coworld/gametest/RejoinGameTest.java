@@ -128,7 +128,7 @@ public final class RejoinGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
-			// Three ticks are the proof (capture, change, capture), so the step keeps the tick until it has an answer.
+			// The captures are ticks 1 and 8 with the change at tick 2, so the step keeps the tick until it has an answer.
 			return result.get() != null;
 		});
 		helper.succeedWhen(() -> {

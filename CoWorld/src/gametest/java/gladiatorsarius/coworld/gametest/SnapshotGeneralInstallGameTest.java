@@ -107,7 +107,7 @@ public final class SnapshotGeneralInstallGameTest {
 				&& result.get().pending() == null) {
 				// Built once, when the refusal arrives: it decodes two whole captures, and the check retries.
 				refused.set("the general install refused: " + result.get().outcome() + " fields="
-					+ ResidentChunkGeneralInstall.differingFieldsAsInstalled(level,
+					+ ResidentChunkGeneralInstall.differingFieldsAsInstalledAtInstallTail(level,
 						capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
 			}
 			if (written.get() == null
@@ -145,7 +145,7 @@ public final class SnapshotGeneralInstallGameTest {
 			var wrote = written.get();
 			if (!wrote.isEmpty()) {
 				helper.fail("the install did not write the snapshot's blocks: " + wrote + " fields="
-					+ ResidentChunkGeneralInstall.differingFieldsAsInstalledAtInstallTail(helper.getLevel(),
+					+ ResidentChunkGeneralInstall.differingFieldsAsInstalled(helper.getLevel(),
 						capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
 						LIMITS));
 			}
@@ -197,7 +197,7 @@ public final class SnapshotGeneralInstallGameTest {
 				&& result.get().pending() == null) {
 				// Built once, when the refusal arrives: it decodes two whole captures, and the check retries.
 				refused.set("the entity install refused: " + result.get().outcome() + " fields="
-					+ ResidentChunkGeneralInstall.differingFields(
+					+ ResidentChunkGeneralInstall.differingFieldsAsInstalledAtInstallTail(level,
 						capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
 			}
 			if (result.get() != null && atVerdict.get() == null) {

@@ -34,7 +34,7 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 - A claim round ranks nothing for a unit larger than the arbiter's set cap, so a game test that expects an offer uses the server's own cap rather than a small one.
 - A band next to the test structure refuses: the framework's own blocks are states the vanilla rules cannot interpret. Place a fixture clear of the structure and load the chunks whose bands you track, since a band is only captured from a resident chunk.
 - Never assert at a fixed tick. Wait for the effect with `succeedWhen`, bounded by the test's `maxTicks`: a batch
-  runs about fifty tests at once, and a loaded runner misses a fixed tick while the same assertion passes on an idle
+  runs many tests at once, and a loaded runner misses a fixed tick while the same assertion passes on an idle
   one. A test that idles to the end of its budget pays that on every run, so answer as soon as the condition holds.
 - Never register a server tick listener in a test. Fabric cannot unregister one, so it runs for the rest of the game
   test server's life and keeps that test's helper and buffers alive. Use `TickProbe`, which holds one registration.
@@ -52,7 +52,7 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
   under test computes; it asserts something that can fail for the reason the test names. The tick step is the one place
   that loops by design, and the assertions after it are still the test's.
 - Arrange, act, assert, with no logic (no loops or ifs) in the assertions beyond a loop over a fixed expectation
-  table. A game test whose effect arrives over several ticks keeps that state machine in its tick step, not in the
+  table and a guard that fails with a recorded cause. A game test whose effect arrives over several ticks keeps that state machine in its tick step, not in the
   assertions.
 - A unit test is fast and deterministic: no game runtime, no network, no sleeping, no randomness.
 - Test public behavior, not private details.

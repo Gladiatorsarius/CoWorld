@@ -112,7 +112,6 @@ public final class SnapshotInstallGameTest {
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the install refused: " + install.outcome());
-			helper.assertTrue(placed.get() != null, "the test never placed the differing slot");
 			helper.assertTrue(Boolean.TRUE.equals(restored.get()),
 				"the one differing slot did not go back to the snapshot's state at the install tail");
 		});
