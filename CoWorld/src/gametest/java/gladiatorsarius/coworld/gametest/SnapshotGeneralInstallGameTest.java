@@ -285,6 +285,11 @@ public final class SnapshotGeneralInstallGameTest {
 					}
 					pending.clear();
 				} else {
+					// The verification case is handed another chunk's capture, and a capture can meet the publication
+					// gate: that is a tail to try again at, not a failure of this test. Taking it here rather than
+					// inside the case list keeps the whole prologue to one attempt per tail.
+					var elsewhere = captureOrNull(level, level.getChunk(base.x(), base.z()), List.of());
+					if (elsewhere == null) return;
 					record Case(String label, ChunkPos position, boolean withEntity,
 						java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
 					}
@@ -303,7 +308,7 @@ public final class SnapshotGeneralInstallGameTest {
 							root -> root.getList("entities").orElseThrow().getCompound(0).orElseThrow()
 								.getCompound("data").orElseThrow().putString("id", "coworld:missing_type"), null),
 						new Case("verification", new ChunkPos(base.x() + 6, base.z() + 4), false, root -> { },
-							capture(level, level.getChunk(base.x(), base.z()), List.of())));
+							elsewhere));
 					for (var one : cases) {
 						var refusal = installWith(level, one.position(), one.withEntity(), one.damage(),
 							one.wantedOverride());
