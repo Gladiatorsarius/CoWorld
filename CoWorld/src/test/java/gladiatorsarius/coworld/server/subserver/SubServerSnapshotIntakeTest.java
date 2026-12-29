@@ -652,14 +652,17 @@ class SubServerSnapshotIntakeTest {
 		var older = snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION);
 		var newer = snapshot(SESSION, CHUNK, TICK + 5, VERSION + 1, GENERATION);
 		deferringTicks.add(TICK);
+		pendingChunks.add(CHUNK);
+		// The newer snapshot arrives while the older one is being installed, so it is not in the queue for accept() to
+		// drop, and it is written and left pending rather than anchored.
+		duringInstall.put(CHUNK, () -> assertTrue(intake.accept(newer)));
 		assertTrue(intake.accept(older));
+
 		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
 			intake.drainAtTickTail(installer()).getFirst().refusal());
-
-		pendingChunks.add(CHUNK);
-		assertTrue(intake.accept(newer));
 		var second = intake.drainAtTickTail(installer());
 
+		assertEquals(2, second.size(), "the deferred snapshot and the newer one are both drained");
 		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, second.get(1).refusal(),
 			"the newer snapshot did not go pending");
 		assertEquals(1, intake.pendingCount(), "the newer snapshot is not waiting for its light");
