@@ -3,6 +3,8 @@ package gladiatorsarius.coworld.common.protocol;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncWorldHave;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncWorldPart;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.WorldManifest;
+import gladiatorsarius.coworld.common.protocol.SyncPackets.WorldManifestEntry;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
@@ -10,6 +12,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -358,5 +361,151 @@ class WorldTransferWireTest {
 		// Same shape, but the wire bytes are read as the world payload only; reading them as the execution payload
 		// yields the same fields, which is exactly why the ids must differ.
 		assertEquals(8, SyncWorldPart.CODEC.decode(buf).length());
+	}
+
+	@Test
+	void aWorldRevisionIdIsTheDigestOfItsOwnLayout() throws Exception {
+		var entries = List.of(
+			new WorldManifestEntry(WorldManifest.WORLD_ROOT_WORLD, "world/level.dat", 1234L, filled((byte) 3)),
+			new WorldManifestEntry(WorldManifest.WORLD_ROOT_WORLD + 1, "world/data/raids.dat", 99L, filled((byte) 4)));
+
+		byte[] id = SyncPackets.revisionIdOf(SERVER, WORLD, 5L, entries);
+
+		assertArrayEquals(expectedWorldRevisionId(SERVER, WORLD, 5L, entries), id,
+			"the revision id is the digest of the documented layout, so a part of the layout that stops being "
+				+ "hashed changes it");
+	}
+
+	@Test
+	void aWorldRevisionIdMovesWithEveryPartOfItsLayout() throws Exception {
+		var entry = new WorldManifestEntry(WorldManifest.WORLD_ROOT_WORLD, "world/level.dat", 1L, filled((byte) 1));
+		var other = new WorldManifestEntry(WorldManifest.WORLD_ROOT_WORLD, "world/level_old.dat", 1L, filled((byte) 1));
+		String base = java.util.HexFormat.of().formatHex(SyncPackets.revisionIdOf(SERVER, WORLD, 5L, List.of(entry)));
+
+		assertNotEquals(base,
+			java.util.HexFormat.of().formatHex(SyncPackets.revisionIdOf(SERVER, WORLD, 6L, List.of(entry))),
+			"the save generation is part of the identity");
+		assertNotEquals(base,
+			java.util.HexFormat.of().formatHex(SyncPackets.revisionIdOf(SESSION, WORLD, 5L, List.of(entry))),
+			"the server identity is part of the identity");
+		assertNotEquals(base,
+			java.util.HexFormat.of().formatHex(SyncPackets.revisionIdOf(SERVER, SESSION, 5L, List.of(entry))),
+			"the world identity is part of the identity");
+		assertNotEquals(base,
+			java.util.HexFormat.of().formatHex(SyncPackets.revisionIdOf(SERVER, WORLD, 5L, List.of(other))),
+			"the entry paths are part of the identity");
+	}
+
+	@Test
+	void theManifestCountBoundAcceptsBothEdges() {
+		SyncPackets.checkEntryCount(0);
+		SyncPackets.checkEntryCount(CoWorldPackets.MAX_MANIFEST_ENTRIES);
+
+		assertThrows(IllegalArgumentException.class, () -> SyncPackets.checkEntryCount(-1));
+		assertThrows(IllegalArgumentException.class,
+			() -> SyncPackets.checkEntryCount(CoWorldPackets.MAX_MANIFEST_ENTRIES + 1));
+	}
+
+	@Test
+	void aWorldManifestDecoderRefusesAnEntryCountOverTheBound() {
+		var buf = Wire.buffer();
+		buf.writeUUID(SESSION);
+		buf.writeUUID(SERVER);
+		buf.writeUUID(WORLD);
+		buf.writeLong(1L);
+		buf.writeBytes(REVISION);
+		buf.writeInt(CoWorldPackets.MAX_MANIFEST_ENTRIES + 1);
+
+		assertThrows(IllegalArgumentException.class, () -> WorldManifest.CODEC.decode(buf),
+			"a count the writer never produces must be refused before it sizes a list, and a list that big is "
+				+ "constructible, so the bound is what has to refuse");
+	}
+
+	@Test
+	void aWorldManifestOrdersTwoEntriesOfOneRootByPath() {
+		var first = new WorldManifestEntry(WorldManifest.WORLD_ROOT_WORLD, "world/data/a.dat", 1L, filled((byte) 1));
+		var second = new WorldManifestEntry(WorldManifest.WORLD_ROOT_WORLD, "world/data/b.dat", 1L, filled((byte) 2));
+
+		assertDoesNotThrow(() -> new WorldManifest(SESSION, SERVER, WORLD, 1L, List.of(first, second)));
+		assertThrows(IllegalArgumentException.class,
+			() -> new WorldManifest(SESSION, SERVER, WORLD, 1L, List.of(second, first)),
+			"two entries of one root are ordered by path, so the reverse order is not canonical");
+	}
+
+	@Test
+	void aWorldManifestAtExactlyTheSizeLimitIsAccepted() {
+		var value = new WorldManifest(SESSION, SERVER, WORLD, 1L, entriesTotalling(SyncPackets.SYNC_MANIFEST_LIMIT));
+
+		var buf = Wire.buffer();
+		buf.writeInt(0x5a5a5a5a);
+		assertDoesNotThrow(() -> WorldManifest.CODEC.encode(buf, value));
+
+		assertEquals(Integer.BYTES + SyncPackets.SYNC_MANIFEST_LIMIT, buf.writerIndex(),
+			"the fixture has to land on the limit itself, and the limit counts the manifest's bytes rather than the "
+				+ "buffer's position, or it proves nothing about the bound");
+	}
+
+	@Test
+	void aWorldManifestOneByteOverTheLimitIsRefused() {
+		var value = new WorldManifest(SESSION, SERVER, WORLD, 1L,
+			entriesTotalling(SyncPackets.SYNC_MANIFEST_LIMIT + 1));
+
+		var buf = Wire.buffer();
+		buf.writeInt(0x5a5a5a5a);
+		assertThrows(IllegalArgumentException.class, () -> WorldManifest.CODEC.encode(buf, value));
+	}
+
+	/**
+	 * Entries whose encoded packet is exactly {@code packetBytes} long: 88 bytes of identity, a 4-byte count, then 45
+	 * bytes of entry overhead and its path. A manifest path is at most 4092 bytes, so the total is built from as many
+	 * longest-legal paths as it takes and one that lands on the remainder.
+	 */
+	private static List<WorldManifestEntry> entriesTotalling(int packetBytes) {
+		int fixed = 16 + 16 + 16 + 8 + SyncPackets.HASH_BYTES + Integer.BYTES;
+		int overhead = 1 + Integer.BYTES + Long.BYTES + SyncPackets.HASH_BYTES;
+		int budget = packetBytes - fixed;
+		var entries = new java.util.ArrayList<WorldManifestEntry>();
+		int index = 0;
+		while (budget - overhead - 4092 >= overhead + 1) {
+			entries.add(entry(index++, 4092));
+			budget -= overhead + 4092;
+		}
+		entries.add(entry(index, budget - overhead));
+		return entries;
+	}
+
+	private static WorldManifestEntry entry(int index, int pathBytes) {
+		String prefix = String.format(java.util.Locale.ROOT, "world/%05d", index);
+		String path = prefix + "a".repeat(pathBytes - prefix.length());
+		return new WorldManifestEntry(WorldManifest.WORLD_ROOT_WORLD, path, 1L, filled((byte) 1));
+	}
+
+	/** The revision id the world manifest's layout documents, hashed here without touching the production code. */
+	private static byte[] expectedWorldRevisionId(UUID server, UUID world, long generation,
+			List<WorldManifestEntry> manifest) throws Exception {
+		var digest = java.security.MessageDigest.getInstance("SHA-256");
+		digest.update("coworld-world-manifest-v1".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		var bytes = new java.io.ByteArrayOutputStream();
+		var out = new java.io.DataOutputStream(bytes);
+		writeDigestUuid(out, server);
+		writeDigestUuid(out, world);
+		out.writeLong(generation);
+		out.writeInt(manifest.size());
+		for (WorldManifestEntry entry : manifest) {
+			out.writeByte(entry.rootKind());
+			byte[] path = entry.path().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+			out.writeInt(path.length);
+			out.write(path);
+			out.writeLong(entry.storedLength());
+			out.write(entry.sha256());
+		}
+		digest.update(bytes.toByteArray());
+		return digest.digest();
+	}
+
+	private static void writeDigestUuid(java.io.DataOutputStream out, UUID value) throws java.io.IOException {
+		out.writeBoolean(true);
+		out.writeLong(value.getMostSignificantBits());
+		out.writeLong(value.getLeastSignificantBits());
 	}
 }
