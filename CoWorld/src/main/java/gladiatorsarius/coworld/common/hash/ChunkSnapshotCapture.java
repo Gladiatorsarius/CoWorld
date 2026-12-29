@@ -57,7 +57,14 @@ public final class ChunkSnapshotCapture {
 	 * end would refuse anyway; this only saves reading a chunk for an answer already known, and it is what makes the
 	 * refusal reachable in a test that holds the gate.
 	 */
-	private static void requireFreeLightGate(ServerLevel level) {
+	/**
+	 * Refuses this tail when the engine's worker is publishing light, without reading anything else.
+	 *
+	 * <p>Public so a caller that is about to spend a full decode on a snapshot can look at the gate first: the capture
+	 * that would refuse the tail anyway is the expensive way to find out, and the same refusal is what the caller's
+	 * deferral is for.
+	 */
+	public static void requireFreeLightGate(ServerLevel level) {
 		var engine = level.getLightEngine();
 		if (engine instanceof PublishedLightGate.Access access && !access.coworld$lightPublicationGate().free()) {
 			throw new PublishedLightGate.Busy();

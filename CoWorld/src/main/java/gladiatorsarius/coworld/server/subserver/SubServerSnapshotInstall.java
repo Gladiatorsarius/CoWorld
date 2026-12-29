@@ -238,6 +238,14 @@ public final class SubServerSnapshotInstall {
 			var boundary = new ChunkCatchUp.Boundary(snapshot.completedTick(), snapshot.version());
 			var scope = new ChunkCatchUp.Scope(session.attempt(), snapshot.dimension(), position, snapshot.generation());
 			long captureTick = level.getGameTime();
+			// The decode below is a full pass over every block row, and the capture that follows it refuses this tail
+			// when the engine is publishing. Look at the gate first, so a busy tail costs one look instead of a decode,
+			// a shift and possibly an encode of the whole snapshot.
+			try {
+				ChunkSnapshotCapture.requireFreeLightGate(level);
+			} catch (PublishedLightGate.Busy busy) {
+				return deferred(position, busy);
+			}
 			// The snapshot states its scheduled due times on the source's logical clock; this level reads them on its
 			// own, so they move by the offset this install fixes: logical = child tick + offset. The root is decoded once
 			// and moved in place: a shift that re-encoded the whole chunk only to decode it again would pay for two
@@ -285,7 +293,9 @@ public final class SubServerSnapshotInstall {
 				ResidentChunkSnapshotInstall.installFirstAtPausedTickTail(level, chunk, session, expected,
 					snapshot.generation(), boundary, captureTick, wanted, limits, entities, partitions);
 			} catch (PublishedLightGate.Busy busy) {
-				// Its first act is that same deciding capture, so nothing has been written yet either.
+				// This is not only the deciding capture before the write: a verification capture after it can meet a
+				// publication too. The deferral is safe because the block restore rolls the write back and rethrows the
+				// refusal as itself, so the destination is the state this retry expects to find.
 				return deferred(position, busy);
 			}
 			// The baseline's streams are the ones this chunk now draws from; a partition from the state it replaced

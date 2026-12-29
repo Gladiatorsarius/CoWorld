@@ -164,7 +164,7 @@ public final class SubServerCycleDriver {
 				records.add(ResidentChangeRecord.record(changed.change()));
 			}
 			rows.add(facts.get());
-			}
+		}
 		if (!lost.isEmpty()) {
 			// A chunk that cannot produce its row cannot be advertised as having completed this tick, and a frontier
 			// that skips a chunk this child still holds would be a false progress claim. Stop emitting; the session
