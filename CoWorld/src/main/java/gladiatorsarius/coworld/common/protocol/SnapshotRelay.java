@@ -63,9 +63,8 @@ public final class SnapshotRelay {
 		byte[] canonical = snapshot.canonical();
 		int partBytes = maxPartBytes(snapshot);
 		int total = (canonical.length + partBytes - 1) / partBytes;
-		if (total > MAX_PARTS) {
-			throw new IllegalArgumentException("snapshot needs more parts than the link allows");
-		}
+		// No separate count check: the snapshot bound and the frame bound keep a legal snapshot at 17 parts at most,
+		// and the part itself refuses a total above MAX_PARTS.
 		var frames = new ArrayList<byte[]>(total);
 		for (int index = 0; index < total; index++) {
 			int from = index * partBytes;
@@ -344,12 +343,9 @@ public final class SnapshotRelay {
 		int probe = partFrame(new Part(snapshot.sessionId(), 0L, 0, 1, snapshot.dimension(), snapshot.x(),
 			snapshot.z(), snapshot.completedTick(), snapshot.version(), snapshot.generation(), new byte[]{0})).length;
 		// The probe is the tag, the header, a one-byte length prefix and one payload byte. A full part replaces that
-		// one-byte prefix with at most a three-byte one for the sizes this bound allows, which the margin covers.
-		int partBytes = SubServerLink.MAX_FRAME_BYTES - probe - 1;
-		if (partBytes < 1) {
-			throw new IllegalArgumentException("snapshot does not fit a link part");
-		}
-		return partBytes;
+		// one-byte prefix with at most a three-byte one for the sizes this bound allows, which the margin covers. A
+		// header that ate the whole frame would leave one byte per part, which the part count then refuses.
+		return Math.max(1, SubServerLink.MAX_FRAME_BYTES - probe - 1);
 	}
 
 	private static void encodePart(FriendlyByteBuf buf, Part part) {
@@ -378,7 +374,8 @@ public final class SnapshotRelay {
 		long version = buf.readVarLong();
 		long generation = buf.readVarLong();
 		int length = buf.readVarInt();
-		if (length < 1 || length > SubServerLink.MAX_FRAME_BYTES) {
+		// Bounded by what this frame carries, so a declared length can never ask for an array the frame cannot hold.
+		if (length < 1 || length > buf.readableBytes()) {
 			throw new IllegalArgumentException("invalid part size");
 		}
 		byte[] bytes = new byte[length];
