@@ -183,6 +183,8 @@ public final class PlayerFreeze {
 				lifted++;
 			}
 		}
+		CoWorldLog.debug("[playerborder] freezes lifted for a session session={} lifted={} reason={}", sessionId,
+			lifted, reason.name().toLowerCase(java.util.Locale.ROOT));
 		LiftListener listener = liftListener;
 		if (listener != null) {
 			// Each player is reported on its own: one child whose connection throws must not leave the rest of the
@@ -200,6 +202,8 @@ public final class PlayerFreeze {
 		int lifted = ended.size();
 		frozen.clear();
 		cancelled.clear();
+		CoWorldLog.debug("[playerborder] freezes reclaimed lifted={} reason={}", lifted,
+			reason.name().toLowerCase(java.util.Locale.ROOT));
 		LiftListener listener = liftListener;
 		if (listener != null) {
 			for (var entry : ended) report(listener, entry.getKey(), entry.getValue().sessionId(), reason);
