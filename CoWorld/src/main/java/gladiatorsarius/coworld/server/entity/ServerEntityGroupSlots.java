@@ -60,7 +60,8 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				plain.put(entity.getUUID(), new EntityRestoreCore.Loaded(entity, null, List.of()));
 			}
 			EntityRestoreCore.addVehiclesFirst(level, plain);
-			// Then the links, in the payload's order, which already puts every vehicle before its passengers.
+			// Then the links. The wire carries the members in UUID order, not in install order, so this is a lookup per
+			// member: every member is in the level by now, which is what makes a link survive the add.
 			for (Member member : members) {
 				var vehicleId = vehicles.get(member.uuid());
 				if (vehicleId == null) continue;
@@ -108,7 +109,12 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 		Objects.requireNonNull(member, "member");
 		var entity = level.getEntity(member);
 		if (entity == null) return;
-		EntityRestoreCore.removeDeepestFirst(subtree(entity));
+		// The member only. A passenger it carries is not this group's to delete: a player riding it stays in the
+		// level, and a member passenger is removed by its own call. restore() attaches back what is still here.
+		for (var passenger : List.copyOf(entity.getPassengers())) {
+			passenger.stopRiding();
+		}
+		entity.discard();
 	}
 
 	@Override
@@ -128,17 +134,4 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 		if (!level.addFreshEntity(entity)) throw new IllegalStateException("level refused a restored entity: " + member);
 	}
 
-	/** One entity and everything riding it, so a removal can start at the passengers. */
-	private static List<Entity> subtree(Entity entity) {
-		var collected = new ArrayList<Entity>();
-		var seen = new HashSet<UUID>();
-		collect(entity, collected, seen);
-		return collected;
-	}
-
-	private static void collect(Entity entity, List<Entity> collected, Set<UUID> seen) {
-		if (!seen.add(entity.getUUID())) return;
-		collected.add(entity);
-		for (Entity passenger : entity.getPassengers()) collect(passenger, collected, seen);
-	}
 }

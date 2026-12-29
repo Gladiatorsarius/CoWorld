@@ -15,8 +15,9 @@ import java.util.UUID;
  *
  * <p>[Entity handover](../../../../../docs/entity-handover.md) has the destination install the whole group before any
  * member starts the next tick, and it has the real server reject superseded entity authority. So this creates the
- * group, takes out the entities the destination held that the group does not carry, and puts the destination back
- * exactly as it found it if any of that fails: a half-installed group is neither the old authority nor the new one.
+ * group and puts the destination back exactly as it found it if any of that fails: a half-installed group is
+ * neither the old authority nor the new one. The group replaces only the members it carries - every other entity in
+ * the chunk is another group of its own - so nothing here removes an entity the group does not name.
  *
  * <p>The group is created through one call, because creating members one at a time cannot restore what links them: an
  * entity's saved data holds its passengers, not a pointer to its vehicle, so the destination has to create every
@@ -57,10 +58,8 @@ public final class EntityGroupInstall {
 	public enum Outcome {
 		/** Every member is in, and everything the group does not carry is gone. */
 		INSTALLED,
-		/** Nothing changed: a step failed and every earlier step was undone. */
-		FAILED,
-		/** A step failed and the undo failed too, so the destination holds neither state. */
-		FAILED_ROLLBACK
+		/** Nothing changed: the create failed and was undone by the seam that owns it. */
+		FAILED
 	}
 
 	private EntityGroupInstall() {
@@ -69,13 +68,12 @@ public final class EntityGroupInstall {
 	/**
 	 * Install one group.
 	 *
-	 * @param members the group's members in the order they must be written, lead included
-	 * @param residents the entities the destination holds, so the ones the group does not carry can leave
+	 * @param members the group's members; the wire carries them in UUID order, and every member is created before any
+	 *     link is attached, so the order this receives is not the order the destination writes them in
 	 */
-	public static Outcome install(Slots slots, List<Member> members, Set<UUID> residents) {
+	public static Outcome install(Slots slots, List<Member> members) {
 		Objects.requireNonNull(slots, "slots");
 		Objects.requireNonNull(members, "members");
-		Objects.requireNonNull(residents, "residents");
 		if (members.isEmpty()) throw new IllegalArgumentException("a group has at least one member");
 		var carried = new HashSet<UUID>();
 		for (Member member : members) {
@@ -88,33 +86,6 @@ public final class EntityGroupInstall {
 		} catch (RuntimeException failure) {
 			return Outcome.FAILED;
 		}
-		var removed = new ArrayList<UUID>();
-		var previous = new ArrayList<byte[]>();
-		try {
-			for (UUID resident : residents) {
-				if (carried.contains(resident)) continue;
-				var state = slots.resident(resident);
-				if (state.isEmpty()) continue;
-				slots.remove(resident);
-				removed.add(resident);
-				previous.add(state.get());
-			}
-			return Outcome.INSTALLED;
-		} catch (RuntimeException failure) {
-			return undo(slots, created, removed, previous) ? Outcome.FAILED : Outcome.FAILED_ROLLBACK;
-		}
-	}
-
-	/** Put the destination back the way it was, in the reverse order of what changed. */
-	private static boolean undo(Slots slots, Undo created, List<UUID> removed, List<byte[]> previous) {
-		try {
-			for (int index = removed.size() - 1; index >= 0; index--) {
-				slots.restore(removed.get(index), previous.get(index));
-			}
-			created.undo();
-			return true;
-		} catch (RuntimeException rollbackFailure) {
-			return false;
-		}
+		return Outcome.INSTALLED;
 	}
 }

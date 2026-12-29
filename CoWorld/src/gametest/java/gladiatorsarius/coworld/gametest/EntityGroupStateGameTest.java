@@ -99,7 +99,7 @@ public final class EntityGroupStateGameTest {
 				var slots = new ServerEntityGroupSlots(level, LIMITS);
 				slots.remove(riderId);
 				slots.remove(boatId);
-				var outcome = EntityGroupInstall.install(slots, produced.members(), Set.of());
+				var outcome = EntityGroupInstall.install(slots, produced.members());
 				if (outcome != EntityGroupInstall.Outcome.INSTALLED) {
 					result.set("install refused: " + outcome);
 					return;
@@ -198,7 +198,7 @@ public final class EntityGroupStateGameTest {
 					return;
 				}
 				var outcomes = intake.drainAtTickTail(group -> EntityGroupInstall.install(
-						new ServerEntityGroupSlots(level, LIMITS), group.members(), Set.of())
+						new ServerEntityGroupSlots(level, LIMITS), group.members())
 					== EntityGroupInstall.Outcome.INSTALLED
 					? SubServerGroupInstall.Outcome.INSTALLED : SubServerGroupInstall.Outcome.FAILED);
 				if (outcomes.size() != 1 || outcomes.getFirst() != SubServerGroupInstall.Outcome.INSTALLED) {

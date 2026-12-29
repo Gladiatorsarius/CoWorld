@@ -444,12 +444,8 @@ public final class SubServerAgent {
 			level.isHandlingTick());
 		if (refusal.isPresent()) return refusal.get();
 		var outcome = installAt(new ServerEntityGroupSlots(level, GROUP_LIMITS), group.members());
-		if (outcome == EntityGroupInstall.Outcome.INSTALLED) return SubServerGroupInstall.Outcome.INSTALLED;
-		if (outcome == EntityGroupInstall.Outcome.FAILED_ROLLBACK) {
-			// Neither the old state nor the new one is here, which the caller cannot retry from: it is its own line.
-			CoWorldLog.debug("[subserver] entity group install left neither state lead={}", group.lead());
-		}
-		return SubServerGroupInstall.Outcome.FAILED;
+		return outcome == EntityGroupInstall.Outcome.INSTALLED ? SubServerGroupInstall.Outcome.INSTALLED
+			: SubServerGroupInstall.Outcome.FAILED;
 	}
 
 	/**
@@ -467,7 +463,7 @@ public final class SubServerAgent {
 		var present = presentMembers(slots, members);
 		if (present.size() == members.size()) return EntityGroupInstall.Outcome.INSTALLED;
 		for (UUID member : present.keySet()) slots.remove(member);
-		var outcome = EntityGroupInstall.install(slots, members, Set.of());
+		var outcome = EntityGroupInstall.install(slots, members);
 		if (outcome == EntityGroupInstall.Outcome.INSTALLED) return outcome;
 		for (var entry : present.entrySet()) slots.restore(entry.getKey(), entry.getValue());
 		return outcome;
