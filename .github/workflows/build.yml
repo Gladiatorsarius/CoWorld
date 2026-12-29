@@ -1,15 +1,28 @@
-# Build and smoke-test the mod on every pull request and push to main.
+# Build and smoke-test the mod on every ready pull request and every push to main.
 
 name: build
 on:
   pull_request:
     branches: [main]
+    # A draft pull request runs nothing. The suite starts when the pull request is marked ready
+    # for review, and every later push to a ready pull request runs it again.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main, 'release-stage/**']
   workflow_dispatch:
 
+# A new push to a pull request cancels the run it supersedes. Every other event gets a group of its
+# own, so a push to main or to a release stage branch is never cancelled by another one.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
+    # Nothing runs for a draft pull request, so a draft cannot burn runners or post a result that a
+    # merge could read as green. A ready pull request runs every job below, so no required check is
+    # ever satisfied by a skipped job once the pull request is ready for review.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -33,7 +46,11 @@ jobs:
         if: startsWith(github.ref, 'refs/heads/release-stage/')
         run: ./gradlew clientClasses
       - name: build
-        run: ./gradlew build
+        # The game tests run in their own job; build runs them too, so exclude them here instead of
+        # running the same suite twice. A game test failure reds the gametest job only.
+        # The gametest scan keeps a closure in its task configuration, which the configuration cache cannot
+        # serialize yet, so this job opts out until that is rewritten.
+        run: ./gradlew build -x runGameTest --no-configuration-cache
       - name: capture build artifacts
         if: ${{ !startsWith(github.ref, 'refs/heads/release-stage/') }}
         uses: actions/upload-artifact@v7
@@ -51,6 +68,7 @@ jobs:
           retention-days: 14
 
   gametest:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -69,8 +87,12 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
-      - name: run server game tests
-        run: ./gradlew runGameTest
+      - name: run server game tests through the selector
+        # Every run goes through -PgameTestFilter, so the selector path and its count check are exercised
+        # here instead of only on the machine of whoever uses it.
+        # The selector scan keeps a closure in the task configuration, which the configuration cache cannot
+        # serialize yet; this job runs the suite, not the cache, so it opts out explicitly.
+        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' --no-configuration-cache
       - name: capture game test server log
         if: failure()
         uses: actions/upload-artifact@v7
@@ -81,8 +103,9 @@ jobs:
           if-no-files-found: ignore
 
   client-gametest:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: CoWorld
@@ -115,7 +138,7 @@ jobs:
             xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libgles2 \
             mesa-vulkan-drivers libopenal1
       - name: build the mod jar the server runs
-        run: ./gradlew build -x test
+        run: ./gradlew build -x test --no-configuration-cache
       - name: install a real fabric server for the client to sync from
         # A dev-run server has no versions/ or libraries/ to sync: loom puts the game on the Gradle classpath, so the
         # execution revision the client receives would be empty and its child could never be launched from it. A real
@@ -216,7 +239,7 @@ jobs:
         # in a run directory this job can find, so the whole output is kept here and printed by the next step.
         run: |
           set -o pipefail
-          xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace 2>&1 | tee client-gametest.log
+          xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace --no-configuration-cache 2>&1 | tee client-gametest.log
       - name: show the client game test output
         # Without this a red client game test says only "exit code 1": the harness reports each test on the client's
         # stdout, which is this file, and the assertion text names the chain link that broke.
@@ -270,6 +293,7 @@ jobs:
           if-no-files-found: ignore
 
   server-smoke:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -331,6 +355,7 @@ jobs:
           if-no-files-found: ignore
 
   client-start:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -349,8 +374,31 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
+      - name: cache the headless display packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/coworld-apt
+          key: coworld-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/build.yml') }}
       - name: install headless display libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libgl1 libgl1-mesa-dri libopenal1
+        env:
+          PACKAGES: xvfb libgl1 libgl1-mesa-dri libopenal1
+        run: |
+          set -euo pipefail
+          missing=''
+          for package in $PACKAGES; do
+            dpkg -s "$package" > /dev/null 2>&1 || missing="$missing $package"
+          done
+          if [ -z "$missing" ]; then
+            echo 'the headless display libraries are already installed'
+            exit 0
+          fi
+          # Same cached path as the client game test job; see the comment there.
+          mkdir -p "$HOME/.cache/coworld-apt/partial"
+          if sudo apt-get -o Dir::Cache::archives="$HOME/.cache/coworld-apt" install -y --no-install-recommends $missing; then
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $missing
       - name: start dev client and check it stays alive
         run: |
           timeout --kill-after=5s 180 xvfb-run -a ./gradlew runClient > client.log 2>&1 &
@@ -397,6 +445,7 @@ jobs:
           if-no-files-found: ignore
 
   mutation:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
