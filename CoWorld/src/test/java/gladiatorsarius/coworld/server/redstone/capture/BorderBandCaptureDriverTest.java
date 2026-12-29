@@ -17,7 +17,9 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BorderBandCaptureDriverTest {
@@ -73,6 +75,62 @@ class BorderBandCaptureDriverTest {
 
         assertTrue(counts.size() > afterRefusal, "the boundary is re-marked once the missing side is resident");
         assertEquals(Status.RESOLVED, topology.status(DIMENSION, EAST));
+    }
+
+    @Test
+    void reportsAThrowOncePerBoundarySideAndModFrame() {
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+
+        assertTrue(driver.firstThrow(tracked, A, new IllegalStateException("first")), "the first throw reports");
+        assertFalse(driver.firstThrow(tracked, A, new IllegalStateException("again")), "a repeat stays quiet");
+        assertTrue(driver.firstThrow(tracked, B, new IllegalStateException("other side")),
+            "the same failure on the other side of the boundary is its own line");
+        assertTrue(driver.firstThrow(tracked, A, new UnsupportedOperationException("other class")),
+            "another exception class is a different failure");
+    }
+
+    @Test
+    void aNewModFrameOfTheSameExceptionClassStillReports() {
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+        var first = new IllegalStateException("first");
+        first.setStackTrace(new StackTraceElement[]{new StackTraceElement("gladiatorsarius.coworld.A", "one", "A.java", 1)});
+        var second = new IllegalStateException("second");
+        second.setStackTrace(new StackTraceElement[]{
+            new StackTraceElement("gladiatorsarius.coworld.B", "two", "B.java", 2)});
+
+        assertTrue(driver.firstThrow(tracked, A, first), "the first failure reports");
+        assertTrue(driver.firstThrow(tracked, A, second),
+            "the same class from a different mod frame is a new failure, not a repeat");
+    }
+
+    @Test
+    void forgettingABoundaryLetsItsNextThrowReportAgain() {
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+        assertTrue(driver.firstThrow(tracked, A, new IllegalStateException("first")));
+        assertFalse(driver.firstThrow(tracked, A, new IllegalStateException("repeat")));
+
+        driver.forget(tracked);
+
+        assertTrue(driver.firstThrow(tracked, A, new IllegalStateException("after retire")),
+            "a retired boundary does not keep suppressing the same failure");
+    }
+
+    @Test
+    void treatsAThrowingCaptureAsARefusalInsteadOfLettingItEscapeTheTick() {
+        // The capture runs at the completed tick tail, so anything it throws reaches the server tick and stops the
+        // server. An unreadable band is a refusal, which is what the capture asks for with an empty answer.
+        driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
+            (server, request, tokens) -> {
+                throw new IllegalStateException("No bounds for empty shape");
+            });
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+
+        assertDoesNotThrow(() -> driver.tick(null), "a throwing capture must not escape the tick");
+
+        assertEquals(0, driver.queued(), "a thrown capture consumes the boundary like a refusal");
+        assertNotEquals(Status.RESOLVED, topology.status(DIMENSION, EAST),
+            "a band that could not be read leaves the boundary unresolved");
     }
 
     @Test

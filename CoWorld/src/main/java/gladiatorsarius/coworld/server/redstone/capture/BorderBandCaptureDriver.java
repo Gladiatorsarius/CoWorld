@@ -17,6 +17,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
@@ -80,8 +81,16 @@ public final class BorderBandCaptureDriver {
         boolean resident(MinecraftServer server, String dimension, Chunk chunk);
     }
 
-    private record Tracked(String dimension, Boundary boundary) {
-        private Tracked {
+    /**
+     * One boundary side, the exception class that refused it and the first mod frame of that throw, so a repeat of the
+     * same failure stays quiet while a new failure of the same class still logs once.
+     */
+    private record ThrowKey(Tracked tracked, Chunk chunk, Class<?> type, String frame) {
+    }
+
+    /** One boundary in one dimension. Package-private so the throw bookkeeping can be driven by a test. */
+    record Tracked(String dimension, Boundary boundary) {
+        Tracked {
             Objects.requireNonNull(dimension);
             Objects.requireNonNull(boundary);
         }
@@ -96,6 +105,8 @@ public final class BorderBandCaptureDriver {
     private final LinkedHashSet<Tracked> queue = new LinkedHashSet<>();
     private final Map<String, BuildHeight> buildHeights = new HashMap<>();
     private final Map<Tracked, Status> logged = new HashMap<>();
+    /** Boundary sides that already logged a throw, so a band that throws on every change logs once. */
+    private final Set<ThrowKey> warnedThrows = new HashSet<>();
     /** Boundaries refused while the other side was not resident, waiting for that one readiness event. */
     private final Set<Tracked> waiting = new LinkedHashSet<>();
     private final ChunkReadiness readiness;
@@ -136,6 +147,7 @@ public final class BorderBandCaptureDriver {
             var tracked = new Tracked(dimension, boundary);
             queue.remove(tracked);
             logged.remove(tracked);
+            forget(tracked);
         }
     }
 
@@ -316,8 +328,8 @@ public final class BorderBandCaptureDriver {
             if (held != null && held.revision().equals(revision)) {
                 continue;
             }
-            var summary = capture.capture(server, new Request(dimension, height.minY(), height.height(), boundary,
-                    chunk, revision, topology.identity()), rules.tokens());
+            var summary = readCapture(server, new Request(dimension, height.minY(), height.height(), boundary,
+                    chunk, revision, topology.identity()));
             captured++;
             if (summary.isEmpty()) {
                 refused++;
@@ -336,6 +348,51 @@ public final class BorderBandCaptureDriver {
             CoWorldLog.debug("[redstone] band evaluated dimension={} boundary={} status={}", dimension, boundary, status);
         }
         return new Outcome(captured, refused);
+    }
+
+    /**
+     * One band read, with a capture that threw counted as a refusal. A band is read at the completed tick tail, so an
+     * exception escaping it takes the whole server down; a cell whose facts cannot be read is a refusal of that
+     * boundary, which is the same outcome the capture asks for with an empty answer. A throw counts against the
+     * capture budget exactly like a refusal, so a band that throws cannot starve the rest of the queue. One warn line
+     * per boundary, side, exception class and mod frame, because a band that throws on every change would otherwise
+     * log on every tick.
+     */
+    private Optional<Summary> readCapture(MinecraftServer server, Request request) {
+        try {
+            return capture.capture(server, request, rules.tokens());
+        } catch (RuntimeException unreadable) {
+            var tracked = new Tracked(request.dimension(), request.boundary());
+            if (firstThrow(tracked, request.chunk(), unreadable)) {
+                CoWorldLog.warn("[redstone] band capture threw dimension={} boundary={} chunk={} error={}",
+                        request.dimension(), request.boundary(), request.chunk(), unreadable.toString(), unreadable);
+            }
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Whether this is the first throw of its kind for this boundary side, which is what decides the warn line. The key
+     * carries the first mod frame as well as the exception class, so a new distinct failure of the same class still
+     * reports once; without that a permanently loaded chunk could hide a second defect forever.
+     */
+    boolean firstThrow(Tracked tracked, Chunk chunk, RuntimeException thrown) {
+        return warnedThrows.add(new ThrowKey(tracked, chunk, thrown.getClass(), modFrame(thrown)));
+    }
+
+    /** Drops a boundary's throw bookkeeping, so a retired boundary does not leak its keys. */
+    void forget(Tracked tracked) {
+        warnedThrows.removeIf(key -> key.tracked().equals(tracked));
+    }
+
+    /** The first stack frame inside this mod, or empty when the throw came from somewhere else entirely. */
+    private static String modFrame(RuntimeException thrown) {
+        for (var frame : thrown.getStackTrace()) {
+            if (frame.getClassName().startsWith("gladiatorsarius.coworld")) {
+                return frame.getClassName() + "." + frame.getMethodName();
+            }
+        }
+        return "";
     }
 
     /** Whether a requested band is the band the resident capture can actually read. */
