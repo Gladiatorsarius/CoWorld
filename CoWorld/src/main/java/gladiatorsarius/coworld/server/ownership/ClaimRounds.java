@@ -287,9 +287,16 @@ public final class ClaimRounds {
                 var status = topology.status(key, boundary);
                 if (status == Status.RESOLVED) continue;
                 if (reportedUnresolved.add(dimension + ":" + boundary)) {
+                    // Which side the verdict is missing for decides where to look: a tracked side with no summary
+                    // never had its band accepted, an untracked side was retired before its band was read.
                     gladiatorsarius.coworld.server.log.CoWorldLog.info(
-                        "[redstone] claim component unresolved dimension={} status={} boundary={} chunks={}",
-                        dimension, status, boundary, component.chunks().size());
+                        "[redstone] claim component unresolved dimension={} status={} boundary={} chunks={}"
+                            + " first_tracked={} first_summary={} second_tracked={} second_summary={}",
+                        dimension, status, boundary, component.chunks().size(),
+                        topology.revision(key, boundary.first()) != null,
+                        topology.summary(key, boundary, boundary.first()) != null,
+                        topology.revision(key, boundary.second()) != null,
+                        topology.summary(key, boundary, boundary.second()) != null);
                 }
                 return;
             }
