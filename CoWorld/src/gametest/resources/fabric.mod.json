@@ -5,42 +5,8 @@
   "name": "CoWorld game tests",
   "environment": "*",
   "entrypoints": {
-    "fabric-gametest": [
-      "gladiatorsarius.coworld.gametest.ServerSettingsCarryGameTest",
-      "gladiatorsarius.coworld.gametest.BlockEntityMarksGameTest",
-      "gladiatorsarius.coworld.gametest.ClaimRoundGameTest",
-      "gladiatorsarius.coworld.gametest.ChunkScheduledTickMarksGameTest",
-      "gladiatorsarius.coworld.gametest.ChunkSnapshotCaptureGameTest",
-      "gladiatorsarius.coworld.gametest.ChunkSnapshotDeliveryGameTest",
-      "gladiatorsarius.coworld.gametest.ChunkEntityMarksGameTest",
-      "gladiatorsarius.coworld.gametest.EntityGroupStateGameTest",
-      "gladiatorsarius.coworld.gametest.ChunkTrackingCostGameTest",
-      "gladiatorsarius.coworld.gametest.SnapshotCaptureGameTest",
-      "gladiatorsarius.coworld.gametest.TickTailGameTest",
-      "gladiatorsarius.coworld.gametest.SnapshotGeneralInstallGameTest",
-      "gladiatorsarius.coworld.gametest.SnapshotInstallGameTest",
-      "gladiatorsarius.coworld.gametest.SnapshotSectionsGameTest",
-      "gladiatorsarius.coworld.gametest.LevelBlockEditGameTest",
-      "gladiatorsarius.coworld.gametest.MixinAppliedGameTest",
-      "gladiatorsarius.coworld.gametest.WorldBootstrapGameTest",
-      "gladiatorsarius.coworld.gametest.HeldChunkCaptureGameTest",
-      "gladiatorsarius.coworld.gametest.HandBackInstallGameTest",
-      "gladiatorsarius.coworld.gametest.ServerSeedCaptureGameTest",
-      "gladiatorsarius.coworld.gametest.ServerConfigFileGameTest",
-      "gladiatorsarius.coworld.gametest.ServerRuntimeGameTest",
-      "gladiatorsarius.coworld.gametest.CoreModelGameTest",
-      "gladiatorsarius.coworld.gametest.ChangeRecordInstallGameTest",
-      "gladiatorsarius.coworld.gametest.BootstrapContractGameTest",
-      "gladiatorsarius.coworld.gametest.RejoinGameTest",
-      "gladiatorsarius.coworld.gametest.HandshakeServerGameTest",
-      "gladiatorsarius.coworld.gametest.MovementTriggerGameTest",
-      "gladiatorsarius.coworld.gametest.ServerConfigGameTest",
-      "gladiatorsarius.coworld.gametest.CoWorldLogLevelGameTest",
-      "gladiatorsarius.coworld.gametest.StateDomainGateGameTest"
-    ],
-    "fabric-client-gametest": [
-      "gladiatorsarius.coworld.gametest.HandshakeClientGameTest"
-    ]
+    "fabric-gametest": ["__coworld_gametest_entrypoints__"],
+    "fabric-client-gametest": ["__coworld_client_gametest_entrypoints__"]
   },
   "depends": {
     "coworld": "*",
