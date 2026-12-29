@@ -213,7 +213,7 @@ public final class PlayerFreezeGameTest {
 	}
 
 	private static PlayerPosition position(UUID playerId, UUID session, long tick, double x) {
-		return new PlayerPosition(session, playerId, tick, x, 64.0, 0.0, 0.0, 0.0, 0.0, 30.0f, 0.0f, true);
+		return new PlayerPosition(session, playerId, tick, x, 64.0, 0.0, 30.0f, 0.0f);
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)

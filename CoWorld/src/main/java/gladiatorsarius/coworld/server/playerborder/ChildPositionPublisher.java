@@ -48,8 +48,7 @@ public final class ChildPositionPublisher {
 		}
 		if (!nextTick(tick)) return false;
 		sends.position(new PlayerPosition(sessionId, playerId, tick, player.getX(), player.getY(), player.getZ(),
-			player.getDeltaMovement().x, player.getDeltaMovement().y, player.getDeltaMovement().z,
-			player.getYRot(), player.getXRot(), player.onGround()));
+			player.getYRot(), player.getXRot()));
 		return true;
 	}
 

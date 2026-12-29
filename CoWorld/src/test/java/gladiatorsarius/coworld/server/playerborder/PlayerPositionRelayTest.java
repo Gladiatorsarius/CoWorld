@@ -65,6 +65,6 @@ class PlayerPositionRelayTest {
 
 	/** One position for this player, from that session, at that tick. */
 	private static PlayerPosition position(UUID session, long tick) {
-		return new PlayerPosition(session, PLAYER, tick, 0.0, 64.0, 0.0, 0.0, 0.0, 0.0, 0.0f, 0.0f, true);
+		return new PlayerPosition(session, PLAYER, tick, 0.0, 64.0, 0.0, 0.0f, 0.0f);
 	}
 }

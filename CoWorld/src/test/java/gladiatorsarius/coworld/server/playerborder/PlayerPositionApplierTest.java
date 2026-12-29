@@ -56,7 +56,7 @@ class PlayerPositionApplierTest {
 	}
 
 	private static PlayerPosition position(double x) {
-		return new PlayerPosition(SESSION, PLAYER, 1L, x, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0f, 0.0f, true);
+		return new PlayerPosition(SESSION, PLAYER, 1L, x, 0.0, 0.0, 0.0f, 0.0f);
 	}
 
 	/** A target that records what was done to it. */
