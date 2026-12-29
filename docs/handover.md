@@ -47,7 +47,7 @@ source generations), `coworld:handover_ready` (attempt ID, installed boundary), 
 (attempt ID, unit), `coworld:handover_final` (attempt ID, the last completed tick per member at the
 stop - the tick that member actually reached, taken from the boundary its own cycles advertised, never the
 tick an install anchored it to - the stopped boundary one tick past it, the state ID, and per member the
-bounded input bookkeeping its lane held when the stop froze it), `coworld:handover_installed` (the same final state),
+bounded input bookkeeping its lane held when the stop froze it), `coworld:handover_installed` (the same stop ticks, boundary and state ID without the bookkeeping: the destination attests the numbers the coordinator commits on, and the bookkeeping is the source's to send),
 `coworld:handover_commit` (attempt ID, new owner, new generation), `coworld:handover_abort` (attempt
 ID, whether a stop must be cancelled, the stopped state to resume from when known) and
 `coworld:handover_abort_applied` (attempt ID).
