@@ -26,11 +26,19 @@ public final class ChildPositionSender {
 
 	private ChildPositionPublisher publisher;
 	private ServerPlayer player;
+	/** The generation the state this child simulated was sent with, so the state it sends back is newer. */
+	private long generation;
 
 	/** Start simulating this player for that session, replacing whoever this child simulated before. */
 	public void simulate(ServerPlayer player, UUID sessionId) {
+		simulate(player, sessionId, 0L);
+	}
+
+	/** Start simulating this player for that session, from a state sent with that generation. */
+	public void simulate(ServerPlayer player, UUID sessionId, long destinationGeneration) {
 		Objects.requireNonNull(player, "player");
 		this.player = player;
+		this.generation = destinationGeneration;
 		this.publisher = new ChildPositionPublisher(Objects.requireNonNull(sessionId, "sessionId"), player.getUUID());
 	}
 
@@ -40,13 +48,24 @@ public final class ChildPositionSender {
 	 * <p>The player is taken out of this child's level as well. It was registered with that level, so leaving it there
 	 * would keep it ticked and saved for a player who is no longer this child's to simulate.
 	 */
-	public void stop() {
+	public void stop(Sends sends) {
+		Objects.requireNonNull(sends, "sends");
 		ServerPlayer going = player;
+		ChildPositionPublisher current = publisher;
 		player = null;
 		publisher = null;
-		if (going != null) {
-			going.level().removePlayerImmediately(going, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
-		}
+		if (going == null || current == null) return;
+		// The state goes home before the player is taken out of the level, and it goes whole: this is the last moment
+		// the child's copy exists, so it is the only moment its inventory, experience and position can still be read.
+		// docs/player-border-handover.md line 17: the state moves whole or the transfer is refused, and only then does
+		// authority come home - so a state that cannot be read here sends nothing and the player stays frozen.
+		var state = new ServerPlayerTarget(going).state();
+		var transfer = new gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer(going.getUUID(),
+			current.sessionId(), going.level().getGameTime(), going.level().dimension().identifier(),
+			state.velocityX(), state.velocityY(), state.velocityZ(), generation + 1, false,
+			ServerPlayerStateTransfer.write(state.savedData()), ServerPlayerStateTransfer.write(state.cursorStack()));
+		sends.frame(HandoverRelay.frame(transfer));
+		going.level().removePlayerImmediately(going, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
 	}
 
 	/** Whether this child is simulating a player at all. */

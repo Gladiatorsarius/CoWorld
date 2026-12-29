@@ -24,10 +24,18 @@ class ChildPositionSenderTest {
 	@Test
 	void stoppingSimulationLeavesNothingToSend() {
 		var sender = new ChildPositionSender();
-		sender.stop();
+		sender.stop(frames::add);
 
 		assertFalse(sender.simulating());
 		assertFalse(sender.tick(1L, frames::add), "a frame went out after the player went home");
-		assertTrue(frames.isEmpty());
+		assertTrue(frames.isEmpty(), "a child simulating nobody sent the link something when it stopped");
+	}
+
+	@Test
+	void stoppingWithoutAPlayerSendsNothing() {
+		var sender = new ChildPositionSender();
+		sender.stop(frames::add);
+
+		assertTrue(frames.isEmpty(), "a stop with no player simulated wrote to the link");
 	}
 }

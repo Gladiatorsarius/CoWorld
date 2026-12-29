@@ -647,9 +647,9 @@ public final class SubServerAgent {
 				}
 				// A new state for the player this child already simulates replaces that player: the old one is taken
 				// out of the level first, because two registered players cannot share a UUID.
-				positionSender.stop();
+				positionSender.stop(this::send);
 				var made = gladiatorsarius.coworld.server.playerborder.ChildSidePlayer.spawn(level, state);
-				made.ifPresent(player -> positionSender.simulate(player, state.sessionId()));
+				made.ifPresent(player -> positionSender.simulate(player, state.sessionId(), state.destinationGeneration()));
 				if (made.isEmpty()) {
 					CoWorldLog.debug("[subserver] player state did not read player={}", state.playerId());
 				}
@@ -662,7 +662,7 @@ public final class SubServerAgent {
 					positionSender.simulated().map(net.minecraft.server.level.ServerPlayer::getUUID), release);
 				switch (verdict) {
 					case RELEASE -> {
-						positionSender.stop();
+						positionSender.stop(this::send);
 						CoWorldLog.debug("[subserver] released player={} session={}", release.playerId(),
 							release.sessionId());
 					}

@@ -92,8 +92,13 @@ public final class ServerPlayerStateTransfer implements PlayerBorderFreezes.Tran
 	public boolean wasSent(PlayerStatePackets.Transfer transfer) {
 		Objects.requireNonNull(transfer, "transfer");
 		Sent recorded = sent.get(transfer.playerId());
-		return recorded != null && recorded.sessionId().equals(transfer.sessionId())
-			&& recorded.destinationGeneration() == transfer.destinationGeneration();
+		if (recorded == null || !recorded.sessionId().equals(transfer.sessionId())) return false;
+		// Two generations are this server's own transfer coming back: the one it sent, and the one the child sends
+		// home with the state it simulated, which is that generation plus one so the install moves the player
+		// forward. Anything else was not produced from a transfer this server sent.
+		long generation = transfer.destinationGeneration();
+		return generation == recorded.destinationGeneration()
+			|| generation == recorded.destinationGeneration() + 1;
 	}
 
 	/** Forget what was sent for this player, so a freeze that ends does not leave a record behind. */
@@ -101,7 +106,7 @@ public final class ServerPlayerStateTransfer implements PlayerBorderFreezes.Tran
 		sent.remove(Objects.requireNonNull(playerId, "playerId"));
 	}
 
-	private static byte[] write(CompoundTag tag) {
+	static byte[] write(CompoundTag tag) {
 		var bytes = new ByteArrayOutputStream();
 		try (var out = new DataOutputStream(bytes)) {
 			NbtIo.write(tag, out);
