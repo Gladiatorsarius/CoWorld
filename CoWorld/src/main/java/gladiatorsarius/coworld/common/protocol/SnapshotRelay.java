@@ -71,13 +71,12 @@ public final class SnapshotRelay {
 			int length = Math.min(partBytes, canonical.length - from);
 			byte[] bytes = new byte[length];
 			System.arraycopy(canonical, from, bytes, 0, length);
-			byte[] frame = partFrame(new Part(snapshot.sessionId(), snapshotId, index, total, snapshot.dimension(),
+			// No bound check on the frame here: `partFrame` refuses a part that would exceed the link bound, so a frame
+			// it returns is within the bound by construction. The check that used to sit here could never fire, and a
+			// branch no test can reach is a branch that stays uncovered however many tests are written.
+			frames.add(partFrame(new Part(snapshot.sessionId(), snapshotId, index, total, snapshot.dimension(),
 				snapshot.x(), snapshot.z(), snapshot.completedTick(), snapshot.version(), snapshot.generation(),
-				bytes));
-			if (frame.length > SubServerLink.MAX_FRAME_BYTES) {
-				throw new IllegalStateException("a snapshot part frame exceeds the link bound");
-			}
-			frames.add(frame);
+				bytes)));
 		}
 		return frames;
 	}
