@@ -252,6 +252,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// state that came home, a crossing home, a send that failed, a session reclaimed, a shutdown. A child left
 			// simulating a player nobody owns is a second authority over the same inventory.
 			PlayerFreeze.server().onLifted((playerId, sessionId, reason) -> {
+				// A return is the child telling this server it has stopped and handed back: the release it is owed
+				// went down when the hand-back was asked for, and sending it again tells a child that has already
+				// stopped to stop.
+				if (reason == PlayerFreeze.Reason.RETURNED) return;
 				var released = server.getPlayerList().getPlayer(playerId);
 				if (released != null) {
 					// A write to a connection during a disconnect or a shutdown can throw, and this runs inside the
@@ -396,6 +400,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (drops != null) drops.forgetPlayer(listener.player.getUUID());
 			var bordersView = playerBorders;
 			if (bordersView != null) bordersView.forget(listener.player.getUUID());
+			// Their crossing history goes with them: the unit they last crossed from and the newest tick a child
+			// published would otherwise decide the first crossing of their next session, which is a different one.
+			var crossingsView = playerCrossings;
+			if (crossingsView != null) crossingsView.forget(listener.player.getUUID());
+			var positionsView = playerPositions;
+			if (positionsView != null) positionsView.forget(listener.player.getUUID());
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);
 			if (handler != null) {
 				leaveChunkSnapshots(handler.activeSession());
