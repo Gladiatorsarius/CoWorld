@@ -48,6 +48,8 @@ public final class PlayerFreeze {
 	private static final PlayerFreeze SERVER = new PlayerFreeze();
 
 	private final Map<UUID, Frozen> frozen = new HashMap<>();
+	/** Ticks the guard has stopped, per player: a cancelled tick leaves no other trace to assert on. */
+	private final Map<UUID, Integer> cancelled = new HashMap<>();
 
 	/**
 	 * Whether freezing is switched on at all.
@@ -141,6 +143,21 @@ public final class PlayerFreeze {
 		int lifted = frozen.size();
 		frozen.clear();
 		return lifted;
+	}
+
+	/**
+	 * Note that the tick guard stopped a tick for this player.
+	 *
+	 * <p>It is what makes the guard measurable: a cancelled tick leaves no other trace, and whether the injection runs
+	 * at all is exactly the question a gametest has to answer.
+	 */
+	public void noteCancelledTick(UUID playerId) {
+		cancelled.merge(Objects.requireNonNull(playerId, "playerId"), 1, Integer::sum);
+	}
+
+	/** How many ticks this guard has stopped for that player since the last clear. */
+	public int cancelledTicks(UUID playerId) {
+		return cancelled.getOrDefault(Objects.requireNonNull(playerId, "playerId"), 0);
 	}
 
 	/** How many players this server is not publishing right now. */

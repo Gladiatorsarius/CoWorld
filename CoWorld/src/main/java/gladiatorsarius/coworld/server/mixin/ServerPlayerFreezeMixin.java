@@ -26,6 +26,9 @@ public final class ServerPlayerFreezeMixin {
 		ServerPlayer player = (ServerPlayer) (Object) this;
 		PlayerFreeze freeze = PlayerFreeze.server();
 		// Nothing is frozen while freezing is switched off, so the lookup is skipped entirely rather than run per tick.
-		if (freeze.enabled() && freeze.frozen(player.getUUID())) ci.cancel();
+		if (freeze.enabled() && freeze.frozen(player.getUUID())) {
+			freeze.noteCancelledTick(player.getUUID());
+			ci.cancel();
+		}
 	}
 }

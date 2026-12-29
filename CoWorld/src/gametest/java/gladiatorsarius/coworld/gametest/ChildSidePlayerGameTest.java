@@ -146,7 +146,8 @@ public final class ChildSidePlayerGameTest {
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 92))).orElseThrow();
 		// Somewhere with air above it, so nothing but gravity decides where the player goes.
 		var start = helper.absolutePos(new net.minecraft.core.BlockPos(4, 3, 4));
-		child.setPos(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
+		// Held clear of the floor: a player standing on it has nowhere to fall, which would look like not ticking.
+		child.setPos(start.getX() + 0.5, start.getY() + 5.0, start.getZ() + 0.5);
 		child.setDeltaMovement(0.0, 0.0, 0.0);
 		double startedAt = child.getY();
 
@@ -165,7 +166,8 @@ public final class ChildSidePlayerGameTest {
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 93))).orElseThrow();
 		var start = helper.absolutePos(new net.minecraft.core.BlockPos(4, 3, 4));
-		child.setPos(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
+		// Held clear of the floor: a player standing on it has nowhere to fall, which would look like not ticking.
+		child.setPos(start.getX() + 0.5, start.getY() + 5.0, start.getZ() + 0.5);
 		child.setDeltaMovement(0.0, 0.0, 0.0);
 		child.setYRot(0.0f);
 		var session = new UUID(0, 95);

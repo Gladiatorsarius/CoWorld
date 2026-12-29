@@ -60,6 +60,9 @@ public final class PlayerFreezeGameTest {
 		// player who is ticked but has nowhere to fall look identical in a position, and only one of them is the guard.
 		helper.runAfterDelay(FALL_TICKS, () -> {
 			helper.assertTrue(freeze.frozen(frozen.getUUID()), "the freeze was lifted while the child still owns them");
+			// What the guard does, measured where it happens: every tick the level sent this player was stopped.
+			helper.assertTrue(freeze.cancelledTicks(frozen.getUUID()) > 0,
+				"the tick guard stopped nothing, so it is not being applied at all");
 			helper.assertTrue(frozen.tickCount == frozenTicks,
 				"the server ticked a frozen player: " + frozen.tickCount + " ticks from " + frozenTicks);
 			helper.assertTrue(control.tickCount > controlTicks,
