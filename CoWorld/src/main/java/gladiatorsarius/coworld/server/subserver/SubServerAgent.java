@@ -32,6 +32,7 @@ import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import net.minecraft.nbt.CompoundTag;
 import gladiatorsarius.coworld.common.protocol.GroupRelay;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
@@ -569,10 +570,19 @@ public final class SubServerAgent {
 	 * <p>Its own method over the slots seam, so the mixed case - some members here, some not - is provable without a
 	 * level, which is the case the retry window turns on.
 	 */
-	static EntityGroupInstall.Outcome installAt(EntityGroupInstall.Slots slots,
+	public static EntityGroupInstall.Outcome installAt(EntityGroupInstall.Slots slots,
 			List<GroupPackets.Member> members) {
-		// Presence is asked before any state is read: a group that is all here - the repeated attempt whose answer was
-		// lost - costs one lookup per member and no capture at all.
+		// Every member's state is read once, here, and handed to the install: a payload naming a player is refused before
+		// the presence answer, so a group whose members are all here is not answered installed while it names one, and
+		// the path that does install does not read a member twice.
+		List<CompoundTag> admitted;
+		try {
+			admitted = slots.admit(members);
+		} catch (RuntimeException refusal) {
+			return EntityGroupInstall.Outcome.FAILED;
+		}
+		// Presence is asked before any capture: a group that is all here - the repeated attempt whose answer was lost -
+		// costs one lookup per member and no capture at all.
 		boolean allPresent = true;
 		for (GroupPackets.Member member : members) {
 			if (!slots.holds(member.uuid())) {
@@ -581,9 +591,18 @@ public final class SubServerAgent {
 			}
 		}
 		if (allPresent) return EntityGroupInstall.Outcome.INSTALLED;
+		// A player is not something this destination can put back: its state is not a group's to recreate, so a group
+		// that would take one out is refused before the first removal and answers the same verdict a refused install
+		// gives. Asked of the destination and not of the payload: a payload claiming another type would otherwise take
+		// the player out, and the restore would find nothing to put back. It sits here, after the all-present answer,
+		// because a group that is entirely here removes nothing - and a member the destination holds as a player is not
+		// "here" at all (Slots#holds), which is what sends that case down this path.
+		for (GroupPackets.Member member : members) {
+			if (slots.holdsPlayer(member.uuid())) return EntityGroupInstall.Outcome.FAILED;
+		}
 		var present = presentMembers(slots, members);
 		for (UUID member : present.keySet()) slots.remove(member);
-		var outcome = EntityGroupInstall.install(slots, members);
+		var outcome = EntityGroupInstall.install(slots, members, admitted);
 		if (outcome == EntityGroupInstall.Outcome.INSTALLED) return outcome;
 		// One call for the whole set: the seam creates every member before it attaches any link, so a vehicle and its
 		// passenger come back linked whichever order the map hands them over in.
