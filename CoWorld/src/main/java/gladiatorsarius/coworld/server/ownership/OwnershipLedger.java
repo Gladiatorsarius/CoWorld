@@ -256,6 +256,9 @@ public final class OwnershipLedger {
 			live.add(attempt.offer);
 		}
 		return List.copyOf(live);
+	}
+
+	/**
 	 * The unit this chunk was last committed under, or empty when no unit has ever covered it.
 	 *
 	 * <p>One map lookup, so a caller may ask per chunk per tick without scanning units. Only a commit writes this: a
