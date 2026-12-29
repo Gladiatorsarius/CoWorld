@@ -170,8 +170,6 @@ class SubServerAgentTest {
 
 	private static final Identifier OVERWORLD = Identifier.parse("minecraft:overworld");
 	private static final UUID LEAD = new UUID(0L, 0x11);
-	/** The first byte of a member state that the destination's rule refuses, so a group can carry one on purpose. */
-	private static final byte FORBIDDEN = (byte) 0x7F;
 
 	private static GroupPackets.EntityGroupState group(long generation, long attempt, long completedTick) {
 		return new GroupPackets.EntityGroupState(attempt, OVERWORLD, LEAD, new ChunkPos(0, 0), generation,

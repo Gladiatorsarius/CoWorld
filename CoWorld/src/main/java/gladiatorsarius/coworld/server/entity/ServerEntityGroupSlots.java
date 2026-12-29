@@ -121,7 +121,11 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	@Override
 	public boolean holdsPlayer(UUID member) {
 		Objects.requireNonNull(member, "member");
-		return level.getEntity(member) instanceof Player;
+		if (level.getEntity(member) instanceof Player) return true;
+		// A player this level does not hold is still a player: one standing in another dimension is not in this level's
+		// entity map at all, and the server's own list is what knows it. A player who is offline is in neither, which is
+		// the case this cannot reach.
+		return level.getServer().getPlayerList().getPlayer(member) != null;
 	}
 
 	@Override

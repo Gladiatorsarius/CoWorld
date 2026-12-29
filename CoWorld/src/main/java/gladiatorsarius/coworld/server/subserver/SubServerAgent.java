@@ -581,8 +581,8 @@ public final class SubServerAgent {
 		} catch (RuntimeException refusal) {
 			return EntityGroupInstall.Outcome.FAILED;
 		}
-		// Presence is asked before any capture: a group that is all here - the repeated attempt whose answer was lost -
-		// costs one lookup per member and no capture at all.
+		// Presence is asked after the admission read and before any capture: a group that is all here - the repeated
+		// attempt whose answer was lost - costs one payload read and one lookup per member, and no capture at all.
 		boolean allPresent = true;
 		for (GroupPackets.Member member : members) {
 			if (!slots.holds(member.uuid())) {

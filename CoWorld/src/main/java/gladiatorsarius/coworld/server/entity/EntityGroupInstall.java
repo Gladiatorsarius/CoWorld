@@ -95,12 +95,7 @@ public final class EntityGroupInstall {
 	public static Outcome install(Slots slots, List<Member> members) {
 		Objects.requireNonNull(slots, "slots");
 		Objects.requireNonNull(members, "members");
-		if (members.isEmpty()) throw new IllegalArgumentException("a group has at least one member");
-		var carried = new HashSet<UUID>();
-		for (Member member : members) {
-			// A malformed group is refused before anything is written, not installed and then undone.
-			if (!carried.add(member.uuid())) throw new IllegalArgumentException("member twice in one group");
-		}
+		requireWellFormed(members);
 		try {
 			return install(slots, members, slots.admit(members));
 		} catch (RuntimeException failure) {
@@ -116,11 +111,24 @@ public final class EntityGroupInstall {
 		Objects.requireNonNull(slots, "slots");
 		Objects.requireNonNull(members, "members");
 		Objects.requireNonNull(admitted, "admitted");
+		requireWellFormed(members);
 		try {
 			slots.install(members, admitted);
 		} catch (RuntimeException failure) {
 			return Outcome.FAILED;
 		}
 		return Outcome.INSTALLED;
+	}
+
+	/**
+	 * A malformed group is refused before anything is written, not installed and then undone. Both entry points ask,
+	 * because a caller that admitted the members itself would otherwise skip the shape of the group it hands over.
+	 */
+	private static void requireWellFormed(List<Member> members) {
+		if (members.isEmpty()) throw new IllegalArgumentException("a group has at least one member");
+		var carried = new HashSet<UUID>();
+		for (Member member : members) {
+			if (!carried.add(member.uuid())) throw new IllegalArgumentException("member twice in one group");
+		}
 	}
 }
