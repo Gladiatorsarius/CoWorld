@@ -10,8 +10,13 @@ public final class PublishedLightGate {
 		PublishedLightGate coworld$lightPublicationGate();
 	}
 
-	/** Expected one-shot refusal, distinct from an adapter or result callback failure. */
-	static final class Busy extends IllegalStateException {
+	/**
+	 * Expected one-shot refusal, distinct from an adapter or result callback failure: the engine's worker is publishing
+	 * some column's light, so this tail cannot be read. Public because the callers that must tell it apart from a real
+	 * failure - the capture path, the block restore, the snapshot install and the gametests that exercise them - are not
+	 * all in this package.
+	 */
+	public static final class Busy extends IllegalStateException {
 		Busy() {
 			super("native light reconciliation is in progress");
 		}

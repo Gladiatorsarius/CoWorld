@@ -9,7 +9,10 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -250,6 +253,9 @@ public final class ResidentChunkGeneralInstall {
 	 * left out: the light rows and the light-correct flag belong to the later verify tail, the entity rows are the ones
 	 * the install tick compared above, and the sub-tick counter belongs to the destination and is compared against what
 	 * the destination itself states rather than against the snapshot's.
+	 *
+	 * <p>The same rule with the fields named is {@link #differingInstallFields}, which a caller asks when it has to say
+	 * what differed; a test pins the two together.
 	 */
 	static boolean matchesAsInstalled(byte[] wanted, byte[] recaptured, long subTickCount, CanonicalReader.Limits limits) {
 		var expected = CanonicalReader.decodeRoot(wanted, limits);
@@ -281,6 +287,193 @@ public final class ResidentChunkGeneralInstall {
 		var expected = withEntities(withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), after,
 			limits);
 		return differingFields(after, expected, limits);
+	}
+
+	/**
+	 * The fields that differ between a capture and the snapshot at the install tail: every field the install owns.
+	 *
+	 * <p>The verdict is split between two tails, and so is the comparison. The install tail owns everything the install
+	 * wrote except the light it defers - the light rows and the light-correct flag belong to the tail that publishes
+	 * them - and the entity rows and the sub-tick counter are compared the way the install compares them. A comparison
+	 * that named any of those here would refuse a correct install for a field the install has not set yet.
+	 *
+	 * <p>This is {@link #matchesAsInstalled}'s rule with the differing fields named instead of a yes or no: the install
+	 * itself takes the fast path, and a caller that has to explain a refusal - or a test that has to prove the chunk is
+	 * the snapshot's - asks this one. The two are pinned together by a test, so a field added to one cannot be missed by
+	 * the other.
+	 */
+	public static List<String> differingInstallFields(byte[] recaptured, byte[] wanted, long subTickCount,
+			CanonicalReader.Limits limits) {
+		return differingInstallFields(recaptured, wanted, subTickCount, limits, Region.whole());
+	}
+
+	/**
+	 * The part of a chunk a caller owns, in the chunk's own block coordinates: a gametest plot can be a sub-rectangle of
+	 * a chunk it shares with another test's plot, and a comparison that named a field outside it would be comparing a
+	 * block that another owner wrote.
+	 */
+	public record Region(int minX, int minZ, int maxX, int maxZ) {
+		public Region {
+			if (minX < 0 || minZ < 0 || maxX > 15 || maxZ > 15 || minX > maxX || minZ > maxZ) {
+				throw new IllegalArgumentException("region outside one chunk");
+			}
+		}
+
+		/** The whole chunk, which is what a production install owns. */
+		public static Region whole() {
+			return new Region(0, 0, 15, 15);
+		}
+
+		boolean holds(int x, int z) {
+			return x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+		}
+	}
+
+	/**
+	 * {@link #differingInstallFields} over the part of the chunk the caller owns: block rows and heightmap columns
+	 * outside the region are not compared, because they are another owner's blocks in a chunk this caller only partly
+	 * holds. Every other field is the chunk's own and is compared whole.
+	 */
+	public static List<String> differingInstallFields(byte[] recaptured, byte[] wanted, long subTickCount,
+			CanonicalReader.Limits limits, Region region) {
+		var expected = withEntities(wanted, recaptured, limits);
+		var actual = CanonicalReader.decodeRoot(recaptured, limits);
+		var want = CanonicalReader.decodeRoot(expected, limits);
+		var differing = new ArrayList<String>();
+		var keys = new java.util.TreeSet<String>(actual.keySet());
+		keys.addAll(want.keySet());
+		for (String key : keys) {
+			if (key.equals("entities") || key.equals("extra")) continue;
+			if (key.equals("blocks")) {
+				if (!blocksMatch(actual.getList("blocks").orElse(null), want.getList("blocks").orElse(null), region)) {
+					differing.add(key);
+				}
+				continue;
+			}
+			if (!Objects.equals(actual.get(key), want.get(key))) differing.add(key);
+		}
+		var actualExtra = actual.getCompound("extra").orElse(null);
+		var wantExtra = want.getCompound("extra").orElse(null);
+		if (actualExtra == null || wantExtra == null) {
+			if (actualExtra != wantExtra) differing.add("extra");
+			return List.copyOf(differing);
+		}
+		if (!actualExtra.keySet().equals(wantExtra.keySet())) {
+			differing.add("extra");
+			return List.copyOf(differing);
+		}
+		for (String key : actualExtra.keySet()) {
+			if (key.equals("light") || key.equals("light_correct")) continue;
+			if (key.equals("sub_tick_count")) {
+				if (actualExtra.getLongOr("sub_tick_count", Long.MIN_VALUE) != subTickCount) {
+					differing.add("extra.sub_tick_count");
+				}
+				continue;
+			}
+			if (key.equals("heightmaps")) {
+				if (!heightmapsMatch(actualExtra.getList("heightmaps").orElse(null),
+						wantExtra.getList("heightmaps").orElse(null), region)) {
+					differing.add("extra.heightmaps");
+				}
+				continue;
+			}
+			if (!Objects.equals(actualExtra.get(key), wantExtra.get(key))) differing.add("extra." + key);
+		}
+		return List.copyOf(differing);
+	}
+
+	/** Whether the two block lists are the same block at every position inside the region. */
+	private static boolean blocksMatch(ListTag recaptured, ListTag wanted, Region region) {
+		if (recaptured == null || wanted == null) return recaptured == wanted;
+		if (recaptured.size() != wanted.size()) return false;
+		for (int index = 0; index < recaptured.size(); index++) {
+			if (!(recaptured.get(index) instanceof CompoundTag have)
+				|| !(wanted.get(index) instanceof CompoundTag want)) {
+				return false;
+			}
+			if (!region.holds(have.getIntOr("x", Integer.MIN_VALUE), have.getIntOr("z", Integer.MIN_VALUE))) continue;
+			if (!Objects.equals(have, want)) return false;
+		}
+		return true;
+	}
+
+	/** Whether the two heightmap lists agree on every column inside the region. */
+	private static boolean heightmapsMatch(ListTag recaptured, ListTag wanted, Region region) {
+		if (recaptured == null || wanted == null) return recaptured == wanted;
+		if (recaptured.size() != wanted.size()) return false;
+		for (int index = 0; index < recaptured.size(); index++) {
+			if (!(recaptured.get(index) instanceof CompoundTag have)
+				|| !(wanted.get(index) instanceof CompoundTag want)) {
+				return false;
+			}
+			if (!Objects.equals(have.getStringOr("type", ""), want.getStringOr("type", ""))) return false;
+			var haveData = have.getLongArray("data").orElse(null);
+			var wantData = want.getLongArray("data").orElse(null);
+			if (haveData == null || wantData == null) {
+				if (haveData != wantData) return false;
+				continue;
+			}
+			if (haveData.length != wantData.length) return false;
+			for (int column = 0; column < haveData.length; column++) {
+				if (!region.holds(column & 15, column >> 4)) continue;
+				if (haveData[column] != wantData[column]) return false;
+			}
+		}
+		return true;
+	}
+
+	/** {@link #differingInstallFields} with the destination's own sub-tick counter, for a caller holding the level. */
+	public static List<String> differingInstallFields(ServerLevel level, byte[] recaptured, byte[] wanted,
+			CanonicalReader.Limits limits, Region region) {
+		Objects.requireNonNull(level, "level");
+		return differingInstallFields(recaptured, wanted, ExtraCapture.currentSubTickCount(level), limits, region);
+	}
+
+	/** {@link #differingInstallFields} over the whole chunk, which is what a production install owns. */
+	public static List<String> differingInstallFields(ServerLevel level, byte[] recaptured, byte[] wanted,
+			CanonicalReader.Limits limits) {
+		return differingInstallFields(level, recaptured, wanted, limits, Region.whole());
+	}
+
+	/**
+	 * The fields that differ between a capture and the snapshot at the verdict tail: the light the snapshot carries,
+	 * and the light-correct flag the verdict sets.
+	 *
+	 * <p>Only the snapshot's own rows are compared, which is the rule the verdict itself applies to the engine's
+	 * publication: a layer the destination publishes for a section the snapshot has no row for is the destination's
+	 * own computation of light the source never published, and requiring its absence is a condition a live destination
+	 * can never meet. Comparing the whole light list instead would refuse a correct install for a row the snapshot
+	 * never had. Every other field belongs to the install tail, where the chunk is still the snapshot's.
+	 */
+	public static List<String> differingVerdictFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
+		var recaptured = CanonicalReader.decodeRoot(after, limits);
+		var expected = CanonicalReader.decodeRoot(wanted, limits);
+		var recapturedExtra = recaptured.getCompound("extra").orElse(null);
+		var expectedExtra = expected.getCompound("extra").orElse(null);
+		if (recapturedExtra == null || expectedExtra == null) return List.of("extra");
+		var differing = new ArrayList<String>();
+		if (!Objects.equals(recapturedExtra.get("light_correct"), expectedExtra.get("light_correct"))) {
+			differing.add("extra.light_correct");
+		}
+		var recapturedRows = rowsBySectionAndLayer(recapturedExtra);
+		for (var row : rowsBySectionAndLayer(expectedExtra).entrySet()) {
+			if (!Objects.equals(recapturedRows.get(row.getKey()), row.getValue())) {
+				differing.add("extra.light[" + row.getKey() + "]");
+			}
+		}
+		return List.copyOf(differing);
+	}
+
+	/** One capture's light rows, keyed by the section and the layer they name. */
+	private static Map<String, CompoundTag> rowsBySectionAndLayer(CompoundTag extra) {
+		var rows = new LinkedHashMap<String, CompoundTag>();
+		var list = extra.getList("light").orElse(null);
+		if (list == null) return rows;
+		for (var row : list) {
+			if (!(row instanceof CompoundTag compound)) continue;
+			rows.put(compound.getIntOr("y", Integer.MIN_VALUE) + "/" + compound.getStringOr("layer", "?"), compound);
+		}
+		return rows;
 	}
 
 	/** The snapshot's bytes with the level's sub-tick counter set to what the destination now holds. */

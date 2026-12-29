@@ -5,6 +5,7 @@ import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
@@ -57,9 +58,15 @@ public final class SnapshotGeneralInstallGameTest {
 		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var snapshotBytes = new AtomicReference<byte[]>();
 		var problem = new AtomicReference<String>();
-		// What the chunk looked like at the tail that produced the verdict. The world keeps ticking after that tail,
-		// so a comparison made later says what the level did next, not what the install produced.
+		// The install's verdict is split between two tails, and so is the comparison. What the install wrote is the
+		// snapshot's at the install tail, and only there: a tail later the chunk is the level's again. What the engine
+		// published is the snapshot's at the verdict tail, and that is the light alone.
+		var atInstall = new AtomicReference<List<String>>();
 		var atVerdict = new AtomicReference<List<String>>();
+		// The test area is not chunk-aligned, so this plot is a sub-rectangle of a chunk that neighbouring plots also
+		// hold: the install writes the whole chunk, but this test owns only its own plot inside it, and a comparison
+		// that named a block outside the plot would be comparing another test's plot.
+		var plot = new ResidentChunkGeneralInstall.Region(origin.getX() & 15, origin.getZ() & 15, 15, 15);
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (result.get() != null || problem.get() != null) return;
 			var level = helper.getLevel();
@@ -69,8 +76,11 @@ public final class SnapshotGeneralInstallGameTest {
 			}
 			if (snapshotBytes.get() == null) {
 				// The source state the snapshot carries: whatever the test's structure left in the chunk, with the
-				// entities it holds, which the install and the recapture both compare as part of it.
-				snapshotBytes.set(capture(level, chunk, entitiesOf(level, chunk)));
+				// entities it holds, which the install and the recapture both compare as part of it. A capture that
+				// meets a publication in progress stages nothing, and the next tick takes it.
+				var staged = captureOrNull(level, chunk, entitiesOf(level, chunk));
+				if (staged == null) return;
+				snapshotBytes.set(staged);
 				// Now make the destination differ in more than one slot, which is what the one-slot path refuses,
 				// and add the state a general restore has to replace rather than merge. Stone, not gravel: a falling
 				// block is a scheduled tick that keeps changing the chunk after a correct install.
@@ -81,12 +91,26 @@ public final class SnapshotGeneralInstallGameTest {
 				level.setBlockAndUpdate(new BlockPos(first.getX(), first.getY() + 1, first.getZ()),
 					Blocks.DIRT.defaultBlockState());
 			}
+			var before = pending.get();
 			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
+			if (before == null && pending.get() != null && atInstall.get() == null) {
+				// This is the install tail, the only tail at which the chunk is the snapshot the install wrote. The
+				// comparison is the one the install itself makes there: everything it wrote, without the light it
+				// defers to the tail that publishes it.
+				var settled = captureOrNull(level, chunk, entitiesOf(level, chunk));
+				if (settled != null) {
+					atInstall.set(ResidentChunkGeneralInstall.differingInstallFields(level, settled,
+						snapshotBytes.get(), LIMITS, plot));
+				}
+			}
 			if (result.get() != null && atVerdict.get() == null) {
-				// Compared the way the install's own verdict compares: the destination's sub-tick counter stands in
-				// for the snapshot's, and the entity rows come from the capture. Everything else must match.
-				atVerdict.set(ResidentChunkGeneralInstall.differingFieldsAsInstalled(level,
-					capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
+				// This is the verdict tail, which owns the light: the snapshot's own rows, which the engine has
+				// published, and the light-correct flag the verdict set. The rest of the chunk is not compared here,
+				// because a tail after the install it is the level's, not the install's.
+				var recaptured = captureOrNull(level, chunk, entitiesOf(level, chunk));
+				if (recaptured == null) return;
+				atVerdict.set(ResidentChunkGeneralInstall.differingVerdictFields(recaptured, snapshotBytes.get(),
+					LIMITS));
 			}
 		});
 
@@ -96,14 +120,17 @@ public final class SnapshotGeneralInstallGameTest {
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the general install refused: " + install.outcome()
-				+ " fields=" + ResidentChunkGeneralInstall.differingFieldsAsInstalled(helper.getLevel(),
-					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
-					LIMITS));
-			// The proof is the comparison at the verdict tail, where the chunk was exactly the snapshot's. Comparing
-			// again here would compare a chunk the level has kept ticking.
+				+ " fields=" + differingOrNone(helper.getLevel(), chunk, snapshotBytes.get(), plot));
+			// The proof is the pair of comparisons the install's own verdict makes: what it wrote, at the tail it
+			// wrote it, and the light it published, at the tail that published it.
+			var installFields = atInstall.get();
+			helper.assertTrue(installFields != null, "the install tail never carried a comparison");
+			helper.assertTrue(installFields.isEmpty(),
+				"the install did not leave the chunk the snapshot's: " + installFields);
 			var fields = atVerdict.get();
 			helper.assertTrue(fields != null, "the verdict never carried a comparison");
-			helper.assertTrue(fields.isEmpty(), "the chunk did not match the snapshot at the verdict tail: " + fields);
+			helper.assertTrue(fields.isEmpty(),
+				"the light at the verdict tail is not the snapshot's: " + fields);
 			var level = helper.getLevel();
 			helper.assertTrue(capture(level, chunk).length > 0, "the chunk is still capturable after the install");
 		});
@@ -363,6 +390,31 @@ public final class SnapshotGeneralInstallGameTest {
 
 	private static byte[] capture(ServerLevel level, ChunkPos position) {
 		return capture(level, position, List.of());
+	}
+
+	/**
+	 * A capture, or null when the engine's worker holds the publication gate at this tail. A capture reads the light, so
+	 * a tick that takes one can meet a publication in progress; that is a tail to try again at, not a failure of the
+	 * test, and the tick callbacks retry on the next tick when this answers null.
+	 */
+	private static byte[] captureOrNull(ServerLevel level, ChunkPos position,
+			java.util.List<? extends net.minecraft.world.entity.Entity> entities) {
+		try {
+			return capture(level, position, entities);
+		} catch (PublishedLightGate.Busy busy) {
+			return null;
+		}
+	}
+
+	/**
+	 * A comparison for a failure message, which is only read when an assertion fails. The capture it needs can meet a
+	 * publication in progress, and a message is not the place to turn that into a second, misleading failure.
+	 */
+	private static List<String> differingOrNone(ServerLevel level, ChunkPos position, byte[] wanted,
+			ResidentChunkGeneralInstall.Region plot) {
+		var recaptured = captureOrNull(level, position, entitiesOf(level, position));
+		if (recaptured == null) return List.of("<a publication was in progress>");
+		return ResidentChunkGeneralInstall.differingInstallFields(level, recaptured, wanted, LIMITS, plot);
 	}
 
 	private static byte[] capture(ServerLevel level, ChunkPos position,
