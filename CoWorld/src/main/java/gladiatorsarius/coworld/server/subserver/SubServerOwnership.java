@@ -5,8 +5,8 @@ import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -26,7 +26,11 @@ import java.util.UUID;
  * which is true because one connection carries exactly one sub-server. A commit naming the real server is the
  * hand-back completing, and it drops the unit.
  *
- * <p>Server thread only, like the agent that feeds it.
+ * <p>Two threads touch this: the link reader applies the steps the real server sends - a stop, a commit, an abort -
+ * and the server thread asks who owns a chunk, both when it builds a lane for a delivery and when a hand-back decides
+ * whether a unit is still this child's to resume. The maps are concurrent for that reason, and each method here works
+ * on one attempt or one unit, so neither thread can corrupt the other's entry. What is not atomic is a decision spread
+ * over two calls - a check of ownership followed by an action on it - and the caller owns that ordering.
  */
 public final class SubServerOwnership {
 	/** Loads and unloads the tickets a committed unit needs to keep simulating. */
@@ -37,8 +41,8 @@ public final class SubServerOwnership {
 	}
 
 	private final Tickets tickets;
-	private final Map<Long, TransferUnit> pending = new HashMap<>();
-	private final Map<TransferUnit, Long> owned = new HashMap<>();
+	private final Map<Long, TransferUnit> pending = new ConcurrentHashMap<>();
+	private final Map<TransferUnit, Long> owned = new ConcurrentHashMap<>();
 	private UUID session;
 
 	public SubServerOwnership(Tickets tickets) {
