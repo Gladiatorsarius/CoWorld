@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import net.minecraft.resources.Identifier;
@@ -148,7 +149,8 @@ public final class ServerChunkSnapshotChain {
 		this.sessions = Objects.requireNonNull(sessions, "sessions");
 		this.marks = Objects.requireNonNull(marks, "marks");
 		var boundaries = new ServerChunkBoundaries(ticks, versions, ownership::generationOf);
-		this.sender = new ChunkSnapshotSender(chunk -> boundaryOf(boundaries, chunk), captures, budget, ticks, hashes);
+		this.sender = new ChunkSnapshotSender(chunk -> boundaryOf(boundaries, chunk), anchorScoped(captures), budget,
+			ticks, hashes);
 		this.tracking = new ServerChunkTracking(versions, marks, MAX_TRACKED_CHUNKS);
 		this.stepper = new SessionSnapshots(sender,
 			(session, dimension, center) -> chunkSets(session, dimension, center, ownership), this::trackSent);
@@ -266,6 +268,39 @@ public final class ServerChunkSnapshotChain {
 		if (stated.isPresent()) return stated;
 		versions.anchor(chunk, ticks.completedTick(), 0L);
 		return boundaries.boundaryOf(chunk);
+	}
+
+	/**
+	 * The real server's capture, with the anchor this chain states for a chunk it has not sent dropped again when the
+	 * capture produces nothing.
+	 *
+	 * <p>A capture and the version it starts from are one operation, so the anchor is stated before the capture. An
+	 * anchor that outlives a refused capture would name the tick of an attempt that never happened, and every later
+	 * attempt would be refused for a tick the level has long moved past - which is the state a chunk that was not
+	 * resident when its turn came would otherwise stay in forever. A chunk whose snapshot is already in flight keeps
+	 * its anchor: that version belongs to the send, not to this attempt. A capture that throws is refused here rather
+	 * than thrown through the server's tick, because the chunk comes back on the next plan.
+	 */
+	private ChunkSnapshotSender.Captures anchorScoped(ChunkSnapshotSender.Captures captures) {
+		return (chunk, boundary) -> {
+			ChunkSnapshotSender.Captures.Captured captured;
+			try {
+				captured = captures.capture(chunk, boundary);
+			} catch (RuntimeException unreadable) {
+				dropUnsentAnchor(chunk);
+				CoWorldLog.warn("[sync] chunk snapshot capture threw chunk={},{} error={}", chunk.position().x(),
+					chunk.position().z(), unreadable.toString());
+				return ChunkSnapshotSender.Captures.Captured.declined(false);
+			}
+			if (captured.bytes().isEmpty()) dropUnsentAnchor(chunk);
+			return captured;
+		};
+	}
+
+	/** Drops the anchor of a chunk no send owns, so its next attempt is anchored at the tick it is taken at. */
+	private void dropUnsentAnchor(ChunkHashComparer.ChunkKey chunk) {
+		if (tracking.tracks(chunk)) return;
+		versions.drop(chunk);
 	}
 
 	/**
