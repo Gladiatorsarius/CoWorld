@@ -147,7 +147,12 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 				CoWorldLog.debug("[rejoin] child hash unreadable chunk={},{} reason={}", position.getMinBlockX() >> 4,
 					position.getMinBlockZ() >> 4, failed.getMessage());
 				answers.put(key, ChildChunkHashes.Presence.ABSENT);
+				return;
 			}
+			// A scan that ran no visitor at all found nothing to visit, which is the same answer visitEnd records for
+			// a chunk whose data is not there. Recording it is what stops the question being asked again next tick:
+			// released without an answer, it would be re-probed on every tick until something else ended it.
+			answers.putIfAbsent(key, ChildChunkHashes.Presence.ABSENT);
 		});
 		return ChildChunkHashes.Presence.UNKNOWN;
 	}

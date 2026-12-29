@@ -41,6 +41,8 @@ public final class PlayerFreeze {
 		DISCONNECTED,
 		/** The player died while frozen and respawned: the child's copy is of a player who no longer exists there. */
 		DIED,
+		/** The player came back through the end portal while frozen: they leave the level the child was simulating. */
+		LEFT_DIMENSION,
 		/** This server is stopping, or a failure left nobody to lift it. */
 		RECLAIMED
 	}

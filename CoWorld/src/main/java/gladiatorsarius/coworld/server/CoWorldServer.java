@@ -266,8 +266,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			PlayerReleaseOnLift releases = new PlayerReleaseOnLift((playerId, sessionId) -> {
 				var released = server.getPlayerList().getPlayer(playerId);
 				if (released != null) ServerPlayNetworking.send(released, new PlayerRelease(sessionId, playerId));
-			}, (playerId, sessionId) -> playerStateTransfers != null && playerStateTransfers.released(playerId,
-				sessionId));
+			}, new PlayerReleaseOnLift.Asked() {
+				@Override
+				public boolean released(UUID playerId, UUID sessionId) {
+					return playerStateTransfers != null && playerStateTransfers.released(playerId, sessionId);
+				}
+
+				@Override
+				public void forget(UUID playerId) {
+					if (playerStateTransfers != null) playerStateTransfers.forgetRelease(playerId);
+				}
+			});
 			PlayerFreeze.server().onLifted(releases::lifted);
 			playerStateReturns = new PlayerStateReturn(PlayerFreeze.server(),
 				transfer -> playerStateTransfers != null && playerStateTransfers.wasSent(transfer));
