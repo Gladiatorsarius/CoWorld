@@ -45,8 +45,7 @@ public final class SnapshotRealSeedGameTest {
 				var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
 				var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L);
 				var captured = captures.capture(chunk, boundary);
-				result.set(captured.isPresent() && captured.get().length > 0
-					? "captured " + captured.get().length : "empty");
+				result.set(captured.bytes().map(bytes -> "captured " + bytes.length).orElse("empty"));
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}

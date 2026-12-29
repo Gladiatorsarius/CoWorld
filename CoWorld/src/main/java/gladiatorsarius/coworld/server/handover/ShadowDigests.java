@@ -18,6 +18,11 @@ import java.util.Objects;
  * statement about the committed state instead of about whatever the copy holds now: a member at another frontier is
  * not at the requested boundary here, and the answer is empty rather than a digest of a different tick.
  *
+ * <p>The capture names the completed tick whose state the commit installed, which is the frontier's own tick less
+ * one: a frontier is the tick the new owner starts at, and the state behind it is the last one completed. A capture
+ * the level cannot take - the wrong tick, a chunk that is not loaded, a light column still queued - answers empty
+ * rather than a digest of another state, and an empty answer is not compared.
+ *
  * <p>Server thread only, and only at a tick boundary: the capture refuses a level that is handling a tick.
  */
 public final class ShadowDigests implements HandoverShadowVerification.Digests {
@@ -38,9 +43,14 @@ public final class ShadowDigests implements HandoverShadowVerification.Digests {
 		if (frontier.completedTick() != boundary.completedTick() || frontier.version() != boundary.version()) {
 			return null;
 		}
-		var captured = captures.capture(new ChunkHashComparer.ChunkKey(dimension, member),
-			new ChunkSnapshotSender.Boundary(boundary.completedTick(), boundary.version(), 0L));
-		var bytes = captured.bytes();
-		return bytes.map(CanonicalChunkHasher::hash).orElse(null);
+		if (boundary.completedTick() <= 0) return null;
+		ChunkSnapshotSender.Captures.Captured captured;
+		try {
+			captured = captures.capture(new ChunkHashComparer.ChunkKey(dimension, member),
+				new ChunkSnapshotSender.Boundary(boundary.completedTick() - 1, boundary.version(), 0L));
+		} catch (RuntimeException refused) {
+			return null;
+		}
+		return captured.bytes().map(CanonicalChunkHasher::hash).orElse(null);
 	}
 }

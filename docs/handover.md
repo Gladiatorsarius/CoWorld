@@ -106,6 +106,15 @@ The distance exception releases the old claim; it does not grant the incoming su
 
 Comparison names its boundary. The real server asks the new owner for the canonical digest of every member as of the completed tick and version the commit installed (`coworld:handover_shadow_hashes`: the attempt, the unit and one boundary per member), and the new owner answers with one SHA-256 digest per member (`coworld:handover_shadow_report`). The destination hashes each member at its own tick tail for exactly that boundary, so both sides compare the same tick; a digest taken when a message arrives is not that state and cannot be compared. Only digests travel. The full state moves only when a mismatch selects a recovery, which is the transfer back described below. Both messages belong to protocol V3. Nothing gates them on a peer's announced version: as far as the version goes, the Hello exchange only checks that the announced one is in the accepted range, so acceptance is not a capability.
 
+What the real server compares against is the state it held for the unit at the commit, hashed once at that moment: a
+digest kept is what makes a later change to that copy unable to turn an agreeing destination into a mismatch. That
+baseline exists only where the real server was the source, so a hand-back or a sub-to-sub transfer is not verified:
+the former owner holds the authoritative state there, and comparing two states the real server cannot vouch for would
+be worse than not comparing at all. The hash names the completed tick behind the boundary, which is the state the
+commit installed; a side that cannot capture that tick - the level has moved past it, the chunk is not loaded, or its
+light column is still queued - answers nothing, and a shadow that is never answered expires without a verdict instead
+of comparing two different ticks.
+
 A genuine mismatch selects the former owner's complete transfer-unit shadow snapshot at the compared completed tick K, not only the fields used to detect mismatch. Restore blocks, block entities, entities and relationships, scheduled ticks, redstone/random continuation state, mod/extra state, and the outside-input watermark/pending queue from that same boundary. Never combine old blocks with the current owner's entities or RNG.
 
 The real server coordinates recovery: stop the current authority at a tick boundary, revoke its generation, install the selected complete snapshot on the former owner and in the real server's stored copy, then commit a fresh owner generation back to the former owner. Assign fresh chunk versions greater than any previously published versions, even though simulation content rolled back; old versions and generations cannot be reused. Resume authoritative simulation at logical tick K+1 only after installation and commitment. Other caches receive a replacement snapshot at the new version, not deltas against the discarded branch. The former shadow is non-authoritative until this recovery commits. If the selected former owner is unavailable, use [failure recovery](disconnect.md), not an unacknowledged authority grant.

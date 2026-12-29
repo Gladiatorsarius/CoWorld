@@ -884,17 +884,22 @@ public final class SubServerAgent {
 
 	/**
 	 * The canonical digest of one member at a completed tick, taken at this tail. Null when this child cannot capture
-	 * it: an answer it cannot prove is no answer, never a digest of some other tick.
+	 * it: an answer it cannot prove is no answer, never a digest of some other tick. The capture names the state
+	 * behind the boundary - the frontier's own tick less one - and only succeeds on the level's own clock, so a
+	 * boundary this child has already ticked past answers nothing and the real server lets its shadow expire.
 	 */
 	private byte[] shadowDigest(Identifier dimension, ChunkPos member, long completedTick) {
+		if (completedTick <= 0) return null;
 		ServerLevel level = levelFor(dimension);
 		if (level == null || level.isHandlingTick()) return null;
 		LevelChunk chunk = level.getChunkSource().getChunkNow(member.x(), member.z());
 		if (chunk == null) return null;
 		try {
-			return CanonicalChunkHasher.hash(ChunkSnapshotCapture.captureAtTickTail(level, chunk, completedTick,
+			return CanonicalChunkHasher.hash(ChunkSnapshotCapture.captureAtTickTail(level, chunk, completedTick - 1,
 				entitiesOf(level, member), randoms.partitions(dimension)));
 		} catch (PublishedLightGate.Busy busy) {
+			return null;
+		} catch (RuntimeException refused) {
 			return null;
 		}
 	}
