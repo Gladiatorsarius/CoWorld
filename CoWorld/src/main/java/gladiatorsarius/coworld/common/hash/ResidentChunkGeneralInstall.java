@@ -308,6 +308,24 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	/**
+	 * The same canonical chunk without the light it defers: the light rows and the light-correct flag. Both belong to
+	 * the later tail, because the engine publishes the light then and the flag is restored with it - so comparing them
+	 * at the install tail would refuse an install for a field the install has not set yet.
+	 *
+	 * <p>{@link #matchesAsInstalled} decides the same question between decoded roots for the tests that hold roots; the
+	 * install tail compares bytes, because that is what the verification reads and what the snapshot is transferred as.
+	 */
+	static byte[] withoutDeferredLight(byte[] canonical, CanonicalReader.Limits limits) {
+		var root = CanonicalReader.decodeRoot(canonical, limits);
+		var extra = root.getCompound("extra").orElseThrow();
+		extra.remove("light");
+		extra.remove("light_correct");
+		var writer = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(root, writer);
+		return writer.end().toByteArray();
+	}
+
+	/**
 	 * The fields that differ between a capture and the snapshot, compared the way the install's own verdict compares
 	 * them: the level's sub-tick counter stands in for the snapshot's, because that counter belongs to the destination
 	 * and counts its own sub-ticks, and the entity rows come from the capture, because entities are compared separately
