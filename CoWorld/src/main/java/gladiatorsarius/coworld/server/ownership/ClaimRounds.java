@@ -87,7 +87,7 @@ public final class ClaimRounds {
      * What the round that ran last found before it reserved anything, so a server that reserves nothing can say
      * where it lost the round instead of only that it did. Every counter describes the same single round.
      */
-    public record Measure(int units, int noGraph, int unresolved, int emptyComponent, int noRevision,
+    public record Measure(int components, int units, int noGraph, int unresolved, int emptyComponent, int noRevision,
                           int readyCandidates, int largest, boolean refused, int offers) {
     }
 
@@ -102,6 +102,7 @@ public final class ClaimRounds {
     private List<Seed> lastSeeds;
     private Set<Identifier> lastDimensions = Set.of();
     /** The counters of the round that ran last, reset at its start and read by the caller afterwards. */
+    private int measureComponents;
     private int measureUnits;
     private int measureNoGraph;
     private int measureUnresolved;
@@ -186,6 +187,9 @@ public final class ClaimRounds {
             if (component == null || sampled.put(component, Boolean.TRUE) != null) {
                 continue;
             }
+            // One sample per component: this is the number of components the seeds fell into, which is what
+            // makes "every component was unresolved" readable off the round line instead of inferred from it.
+            measureComponents++;
             var sample = sample(tick, seed, component, round);
             if (sample != null && byUnit.putIfAbsent(sample.unit(), sample) == null) {
                 samples.add(sample);
@@ -215,11 +219,12 @@ public final class ClaimRounds {
      * the counters describe one round: a later round resets them.
      */
     public Measure measure() {
-        return new Measure(measureUnits, measureNoGraph, measureUnresolved, measureEmptyComponent, measureNoRevision,
-            measureReady.size(), measureLargest, measureRefused, measureOffers);
+        return new Measure(measureComponents, measureUnits, measureNoGraph, measureUnresolved, measureEmptyComponent,
+            measureNoRevision, measureReady.size(), measureLargest, measureRefused, measureOffers);
     }
 
     private void resetMeasure() {
+        measureComponents = 0;
         measureUnits = 0;
         measureNoGraph = 0;
         measureUnresolved = 0;
