@@ -96,7 +96,9 @@ class TestingRulesTest {
 				continue;
 			}
 			String source = Files.readString(file, StandardCharsets.UTF_8);
-			for (String sleeper : new String[] {"Thread.sleep(", ".sleep(", "LockSupport.park("}) {
+			// A fixed sleep, whichever way it is spelled. LockSupport.park() is not one of these: it waits for a
+			// signal from another thread, not for the clock, and the child-process fixtures use it that way.
+			for (String sleeper : new String[] {"Thread.sleep(", ".sleep("}) {
 				if (source.contains(sleeper)) {
 					sleeps.add(file + " uses " + sleeper);
 				}
