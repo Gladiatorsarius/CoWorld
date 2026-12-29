@@ -132,8 +132,10 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		private volatile boolean closed;
 		private final SyncSendLedger ledger = new SyncSendLedger();
 		private boolean manifestSent;
-		private boolean needsTransfer;
-		private long lastProgress = System.nanoTime();
+		/** Written by the network thread when the client's cache status arrives, read by the tick thread. */
+		private volatile boolean needsTransfer;
+		/** Written by both threads: the tick loop and every received packet refresh it. */
+		private volatile long lastProgress = System.nanoTime();
 		private int manifestBytes;
 		private Future<?> manifestTask;
 		private volatile boolean producerDone;
@@ -519,6 +521,8 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		if (session == null) {
 			return;
 		}
+		CoWorldLog.info("[sync] cache status received player={} cached={}",
+			player.getGameProfile().name(), status.cached());
 		if (!matchesOffer(session, status.sessionId(), status.revisionId()) || session.needsTransfer) {
 			abort(player, session, SyncPackets.REJECT_PROTOCOL_VIOLATION);
 			return;
