@@ -78,6 +78,28 @@ class WorldTransferWireTest {
 	}
 
 	@Test
+	void aHaveListRefusesAnAnswerWithoutByteCounts() {
+		assertThrows(IllegalArgumentException.class,
+			() -> new SyncWorldHave(SESSION, REVISION, new int[] {1}, null));
+		assertThrows(IllegalArgumentException.class, () -> new SyncWorldHave(SESSION, REVISION, null, new long[0]));
+	}
+
+	@Test
+	void aHaveListDecoderRefusesACountItsBytesCannotCover() {
+		// One entry is two varints, so a count of three cannot be read out of three bytes: the count is what refuses
+		// it, rather than the buffer running out inside an entry.
+		var buf = Wire.buffer();
+		buf.writeUUID(SESSION);
+		buf.writeBytes(REVISION);
+		buf.writeVarInt(3);
+		buf.writeVarInt(0);
+		buf.writeVarInt(1);
+		buf.writeVarInt(2);
+
+		assertThrows(IllegalArgumentException.class, () -> SyncWorldHave.CODEC.decode(buf));
+	}
+
+	@Test
 	void aHaveListRefusesByteCountsThatDoNotMatchItsIndexes() {
 		assertThrows(IllegalArgumentException.class,
 			() -> new SyncWorldHave(SESSION, REVISION, new int[] {1, 2}, new long[] {4L}));
