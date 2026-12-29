@@ -85,6 +85,12 @@ public final class ClientChain {
 	 * the wait expiring instead of this, which is the actual reason nothing arrived.
 	 */
 	public static final String SNAPSHOT_RELAY_FAILED = "[subserver] snapshot to the child failed reason=";
+	/**
+	 * The child refused a snapshot it received. The link is up when this appears - the snapshot arrived over it - so a
+	 * test that waits for the link and reports "the loopback link never came up" is describing the wrong link. The
+	 * child's own reason travels with the line.
+	 */
+	public static final String SNAPSHOT_REFUSED = "[subserver] snapshot refused chunk=";
 	/** The child's loopback link is up, so this client has a child it can relay to. */
 	public static final String LINK_ESTABLISHED = "[subserver] link established port=";
 	public static final String CHILD_EXITED = "[subserver] child exited";
