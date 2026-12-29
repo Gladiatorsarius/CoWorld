@@ -49,6 +49,15 @@ public final class ServerCycleLanes {
 	private Relay relay = (producer, cycle, header) -> { };
 	private ServerInputLanes inputs;
 
+	/**
+	 * The lanes a running server builds from its config, so the window it reclaims on is the file's value and not a
+	 * number written here. {@code CoWorldServer} calls this and nothing else.
+	 */
+	public static ServerCycleLanes from(OwnershipLedger ledger, HandoverCoordinator handovers, ServerChunkInstall install,
+			gladiatorsarius.coworld.server.config.CoWorldConfig config, LongSupplier ticks) {
+		return new ServerCycleLanes(ledger, handovers, install, config.disconnectTimeoutTicks(), ticks);
+	}
+
 	public ServerCycleLanes(OwnershipLedger ledger, HandoverCoordinator handovers, ServerChunkInstall install,
 			int timeoutTicks, LongSupplier ticks) {
 		this.ledger = Objects.requireNonNull(ledger, "ledger");

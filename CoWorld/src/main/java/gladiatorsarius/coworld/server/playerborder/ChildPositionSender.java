@@ -1,6 +1,6 @@
 package gladiatorsarius.coworld.server.playerborder;
 
-import gladiatorsarius.coworld.client.log.CoWorldLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
 import gladiatorsarius.coworld.common.protocol.PlayerPosition;
 import net.minecraft.server.level.ServerPlayer;

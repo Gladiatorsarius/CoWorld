@@ -89,4 +89,16 @@ class SustainedPingCounterTest {
 	void rejectsANegativeCap() {
 		assertThrows(IllegalArgumentException.class, () -> new SustainedPingCounter(-1, 100, INTERVAL));
 	}
+
+	@Test
+	void countsEveryCompletedSampleSoAClearCountIsEvidenceOfAClearPing() {
+		SustainedPingCounter counter = new SustainedPingCounter(70, 100, INTERVAL);
+
+		assertEquals(0, counter.samples(), "no sample is not evidence of a clear ping");
+		counter.record(70);
+		counter.record(200);
+		counter.record(10);
+
+		assertEquals(3, counter.samples());
+	}
 }

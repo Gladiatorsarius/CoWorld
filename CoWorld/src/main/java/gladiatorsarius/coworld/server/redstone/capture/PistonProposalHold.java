@@ -61,6 +61,16 @@ public final class PistonProposalHold {
      */
     private final Map<Held, Long> overflowed = new HashMap<>();
     private long now;
+    /**
+     * The earliest tick at which something this hold keeps can expire, or {@link Long#MAX_VALUE} while it keeps nothing.
+     *
+     * <p>{@link #advance} runs once per server tick and used to walk all three maps every tick whether or not anything
+     * could have expired, allocating a set per tick and a bitset per proven boundary's list on the way. Every entry is
+     * added with a deadline it never moves from, so the tick only has to compare the clock with the smallest deadline
+     * there is: below it nothing can expire, and the walks are skipped. Adding an entry lowers this bound; only a walk
+     * raises it, to the smallest deadline left.
+     */
+    private long nextExpiry = Long.MAX_VALUE;
 
     /** Makes the native entry point report to this hold. Call once the border capture exists. */
     public static void install(PistonProposalHold hold) {
@@ -104,11 +114,13 @@ public final class PistonProposalHold {
                 // Refused rather than dropped: a move missing from the evaluation's edges would publish a boundary
                 // short a connection, so the boundary refuses while this marker is live and the overflow is named.
                 hold.overflowed.put(key, until);
+                hold.arm(until);
                 CoWorldLog.warn("[redstone] piston proposal overflow boundary={} kept={} reason=too many on one boundary",
                     boundary, kept.size());
                 continue;
             }
             kept.add(new Proven(footprint, until));
+            hold.arm(until);
         }
     }
 
@@ -187,6 +199,11 @@ public final class PistonProposalHold {
      */
     public List<Held> advance(long now) {
         this.now = now;
+        // Nothing this hold keeps can expire before the earliest deadline it holds, so a tick below that bound is one
+        // comparison instead of three walks over state that cannot have changed.
+        if (now < nextExpiry) {
+            return List.of();
+        }
         proven.entrySet().removeIf(entry -> {
             entry.getValue().removeIf(proposal -> proposal.until() <= now);
             return entry.getValue().isEmpty();
@@ -206,7 +223,32 @@ public final class PistonProposalHold {
             }
         }
         overflowed.entrySet().removeIf(entry -> entry.getValue() <= now);
+        nextExpiry = earliestExpiry();
         return released.isEmpty() ? List.of() : List.copyOf(released);
+    }
+
+    /** Lowers the tick the next {@link #advance} has to walk at, for an entry that was just kept. */
+    private void arm(long until) {
+        if (until < nextExpiry) {
+            nextExpiry = until;
+        }
+    }
+
+    /** The smallest deadline this hold still keeps, which is the tick its next walk is due at. */
+    private long earliestExpiry() {
+        long earliest = Long.MAX_VALUE;
+        for (var until : held.values()) {
+            earliest = Math.min(earliest, until);
+        }
+        for (var until : overflowed.values()) {
+            earliest = Math.min(earliest, until);
+        }
+        for (var proposals : proven.values()) {
+            for (var proposal : proposals) {
+                earliest = Math.min(earliest, proposal.until());
+            }
+        }
+        return earliest;
     }
 
     /** Whether a pending proposal holds this boundary. */
@@ -246,6 +288,7 @@ public final class PistonProposalHold {
                     continue;
                 }
                 held.put(new Held(dimension, boundary), until);
+                arm(until);
                 marks++;
             }
         }

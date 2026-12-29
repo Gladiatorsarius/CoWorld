@@ -33,6 +33,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class HandoverAttemptGameTest {
 	private static final long TIMEOUT_TICKS = 100L;
+	/** The retry cadence docs/handover.md states for an abort the old owner has not confirmed. */
+	private static final long RETRY_TICKS = 20L;
 	private static final UUID SESSION = new UUID(0L, 77L);
 	private static final UUID STATE = new UUID(0L, 5L);
 	private static final OwnershipLedger.Owner SERVER = OwnershipLedger.RealServer.INSTANCE;
@@ -283,6 +285,45 @@ public final class HandoverAttemptGameTest {
 		fixture.coordinator.receive(SERVER, new HandoverPackets.AbortApplied(offer.id()), now + 31);
 		helper.assertTrue(fixture.coordinator.pendingAborts().isEmpty(),
 			"the old owner's confirmation must end the retries");
+		helper.succeed();
+	}
+
+	/**
+	 * The retry is a cadence, not one repeat: an abort the old owner has still not confirmed is re-sent again a full
+	 * {@link HandoverCoordinator#ABORT_RETRY_TICKS} later, and a confirmation ends the cadence for good.
+	 */
+	@GameTest
+	public void anUnconfirmedAbortKeepsResendingEveryTwentyTicks(GameTestHelper helper) {
+		var fixture = new Fixture(helper);
+		long now = helper.getLevel().getServer().getTickCount();
+		var started = fixture.coordinator.begin(fixture.unit, SERVER, CHILD, now);
+		helper.assertTrue(started.isPresent(), "the attempt must be accepted");
+		var offer = started.get();
+		fixture.coordinator.receive(CHILD, new HandoverPackets.Ready(offer.id(), fixture.boundary(4, 2)),
+			now + 1);
+		helper.assertTrue(fixture.coordinator.abort(offer.id(), now + 2), "the attempt must abort");
+		// handover.md fixes the cadence at 20 real-server ticks, so this pins the number and not just the spacing.
+		long aborted = now + 2;
+		long firstRetry = aborted + RETRY_TICKS;
+		long secondRetry = firstRetry + RETRY_TICKS;
+
+		fixture.coordinator.expire(firstRetry);
+		helper.assertTrue(fixture.kinds(SERVER).equals(List.of("offer", "stop", "abort", "abort")),
+			"the abort must be re-sent on its first retry tick, got " + fixture.kinds(SERVER));
+
+		fixture.coordinator.expire(secondRetry - 1);
+		helper.assertTrue(fixture.kinds(SERVER).size() == 4,
+			"the second retry must not arrive before its own tick, got " + fixture.kinds(SERVER));
+
+		fixture.coordinator.expire(secondRetry);
+		helper.assertTrue(fixture.kinds(SERVER).equals(List.of("offer", "stop", "abort", "abort", "abort")),
+			"an abort still unconfirmed must be re-sent again a full interval later, got "
+				+ fixture.kinds(SERVER));
+
+		fixture.coordinator.receive(SERVER, new HandoverPackets.AbortApplied(offer.id()), secondRetry + 1);
+		fixture.coordinator.expire(secondRetry + RETRY_TICKS);
+		helper.assertTrue(fixture.kinds(SERVER).size() == 5,
+			"a confirmed abort must never be re-sent again, got " + fixture.kinds(SERVER));
 		helper.succeed();
 	}
 

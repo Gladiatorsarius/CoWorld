@@ -274,11 +274,24 @@ public final class ServerChunkMarks {
 		marks.mark(dimension, blockX >> 4, blockZ >> 4, Family.ENTITY);
 	}
 
-	/** Start watching this chunk. */
-	public void watch(ChunkHashComparer.ChunkKey chunk) {
+	/**
+	 * Start watching this chunk, and return the set its marks go into.
+	 *
+	 * <p>The set is returned rather than only stored because the per-tick walk holds the set itself: a tracked chunk
+	 * keeps the set it was watched with for as long as it is tracked, so its tick tests one set instead of finding the
+	 * set again by dimension and position. Nothing replaces a watched chunk's set while it is watched.
+	 */
+	public EnumSet<Family> watch(ChunkHashComparer.ChunkKey chunk) {
 		Objects.requireNonNull(chunk, "chunk");
-		marks.computeIfAbsent(chunk.dimension(), dimension -> new Long2ObjectOpenHashMap<>())
-			.putIfAbsent(pack(chunk.position().x(), chunk.position().z()), EnumSet.noneOf(Family.class));
+		Long2ObjectOpenHashMap<EnumSet<Family>> watched =
+			marks.computeIfAbsent(chunk.dimension(), dimension -> new Long2ObjectOpenHashMap<>());
+		long packed = pack(chunk.position().x(), chunk.position().z());
+		EnumSet<Family> families = watched.get(packed);
+		if (families == null) {
+			families = EnumSet.noneOf(Family.class);
+			watched.put(packed, families);
+		}
+		return families;
 	}
 
 	/** Stop watching this chunk and forget its marks. */
@@ -294,7 +307,15 @@ public final class ServerChunkMarks {
 
 	/** Whether anything changed since the last consumption, clearing the marks either way. */
 	public boolean takeChanged(ChunkHashComparer.ChunkKey chunk) {
-		EnumSet<Family> families = families(Objects.requireNonNull(chunk, "chunk"));
+		return takeMarked(families(Objects.requireNonNull(chunk, "chunk")));
+	}
+
+	/**
+	 * The same for a caller that already holds the set, which is the per-tick walk: it keeps the set {@link #watch}
+	 * returned, so a tracked chunk's tick pays one set test rather than a dimension lookup, a position lookup and the
+	 * set test.
+	 */
+	boolean takeMarked(EnumSet<Family> families) {
 		if (families == null || families.isEmpty()) return false;
 		families.clear();
 		return true;

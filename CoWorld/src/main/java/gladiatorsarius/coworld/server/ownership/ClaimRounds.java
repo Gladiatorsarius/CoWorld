@@ -47,6 +47,14 @@ import java.util.UUID;
  * <p>Server thread only, like the topology, the ledger and the arbiter it reads.
  */
 public final class ClaimRounds {
+    /**
+     * How many units one session may be offered away from itself in one round, across every dimension. An away unit
+     * can be claimed from anywhere on the server, so without this bound one round at {@code offload_level=maximum}
+     * would start an attempt for every loaded chunk outside every square at once. It is the same shape as the
+     * hand-back drain's per-tick bound: a session gets a few, and the next round continues with the rest.
+     */
+    static final int AWAY_CLAIMS_PER_ROUND = 8;
+
     /** The facts a round needs that only its caller can sample. */
     public interface Facts {
         /** Every session eligible to claim this round: accepted, running, with its player position. */
@@ -57,6 +65,24 @@ public final class ClaimRounds {
 
         /** Whether an unmodded player occupies this member, which pins the unit for routine handover. */
         boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member);
+
+        /**
+         * Whether this unit lies outside every modded session's own square, so no client stands near it: a unit a chunk
+         * loader holds, one a thrown pearl keeps loaded, or one loaded around a player without the mod.
+         * {@code offload_level=maximum} is the only level that ranks such a unit for a claim away from a player.
+         */
+        default boolean awayFromEverySession(TransferUnit unit) {
+            return false;
+        }
+
+        /**
+         * Whether this session may simulate chunks away from itself at all: {@code offload_level=maximum}, a latest
+         * completed ping sample at or below {@code max_ping}, and no TPS window failed. A caller with no such evidence
+         * answers no, which is the documented default level.
+         */
+        default boolean mayClaimAway(UUID sessionId) {
+            return false;
+        }
 
         /** The authoritative position of a session's player, or null when it is unavailable. */
         Position ownerPosition(UUID sessionId);
@@ -87,6 +113,10 @@ public final class ClaimRounds {
     private final BorderTopology topology;
     private Map<Identifier, RedstoneSetGraph> graphs = Map.of();
     private ArbitrationRoundReservations reservations;
+    /** The tick the away counts below belong to, so one round across every dimension shares one bound. */
+    private long awayCountTick = Long.MIN_VALUE;
+    /** How many units each session was offered away from itself in that tick's round. */
+    private final Map<UUID, Integer> awayUnitsThisRound = new HashMap<>();
     /** The seeds of each dimension, kept while the tracked boundaries of that dimension are unchanged. */
     private final Map<Identifier, TrackedSeeds> seedCache = new HashMap<>();
     /** The seed list and dimension set of the previous round, so a repeat round over the same list rebuilds neither. */
@@ -155,6 +185,10 @@ public final class ClaimRounds {
     public Optional<List<Won>> round(long tick, boolean completeAndJoinFree, List<Seed> seeds, Facts facts) {
         Objects.requireNonNull(seeds);
         Objects.requireNonNull(facts);
+        if (tick != awayCountTick) {
+            awayUnitsThisRound.clear();
+            awayCountTick = tick;
+        }
         var round = new RoundFacts(facts);
         var samples = new ArrayList<Sample>(seeds.size());
         var byUnit = new HashMap<TransferUnit, Sample>(seeds.size());
@@ -195,6 +229,8 @@ public final class ClaimRounds {
         private final List<Claimant> candidates;
         private final Map<UUID, Position> positions;
         private final Map<Identifier, String> dimensionKeys = new HashMap<>();
+        /** The candidates whose session may claim away at all, asked once for the whole round. */
+        private final Set<UUID> awayPermitted;
 
         private RoundFacts(Facts facts) {
             this.facts = facts;
@@ -207,6 +243,11 @@ public final class ClaimRounds {
                 }
             }
             this.positions = sampled;
+            var permitted = new HashSet<UUID>(candidates.size() * 2);
+            for (var candidate : candidates) {
+                if (facts.mayClaimAway(candidate.sessionId())) permitted.add(candidate.sessionId());
+            }
+            this.awayPermitted = Set.copyOf(permitted);
         }
 
         private String dimensionKey(Identifier dimension) {
@@ -248,7 +289,33 @@ public final class ClaimRounds {
                 caughtUp.add(candidate.sessionId());
             }
         }
-        return new Sample(tick, unit, members, round.positions, candidates, caughtUp);
+        return new Sample(tick, unit, members, round.positions, candidates, caughtUp, away(round, unit, candidates));
+    }
+
+    /**
+     * The candidates that may claim this unit although it lies outside their own square. The unit has to be away from
+     * every session first, so a chunk another client stands near is never handed to a client that is not near it, and
+     * then each candidate answers for itself: its session may claim away, its player stands in the unit's dimension,
+     * and the session has not already been offered its share of away units this round.
+     *
+     * <p>The dimension rule is the one the rest of a claim already follows: a square only reaches chunks of its own
+     * dimension, and a session simulates the world its player is in. An away claim never crosses dimensions.
+     */
+    private Set<UUID> away(RoundFacts round, TransferUnit unit, List<Claimant> candidates) {
+        if (candidates.isEmpty() || round.awayPermitted.isEmpty() || !round.facts.awayFromEverySession(unit)) {
+            return Set.of();
+        }
+        var away = new HashSet<UUID>(candidates.size() * 2);
+        for (var candidate : candidates) {
+            var sessionId = candidate.sessionId();
+            if (!round.awayPermitted.contains(sessionId)) continue;
+            var position = round.positions.get(sessionId);
+            if (position == null || !unit.dimension().equals(position.dimension())) continue;
+            if (awayUnitsThisRound.getOrDefault(sessionId, 0) >= AWAY_CLAIMS_PER_ROUND) continue;
+            away.add(sessionId);
+            awayUnitsThisRound.merge(sessionId, 1, Integer::sum);
+        }
+        return Set.copyOf(away);
     }
 
     /**

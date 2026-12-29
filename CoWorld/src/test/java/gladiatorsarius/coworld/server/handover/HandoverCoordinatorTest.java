@@ -249,6 +249,21 @@ class HandoverCoordinatorTest {
 	}
 
 	@Test
+	void everyEndedAttemptIsReportedToTheEndListener() {
+		connect(SERVER);
+		connect(CLIENT);
+		var ended = new ArrayList<Long>();
+		coordinator.onEnd(ended::add);
+
+		long committed = transferToClient();
+		long aborted = coordinator.begin(OTHER_UNIT, SERVER, CLIENT, 0L).orElseThrow().id();
+		coordinator.expire(TIMEOUT);
+
+		assertEquals(List.of(committed, aborted), ended,
+			"a producer's evidence for an attempt lives until that attempt ends, committed or aborted");
+	}
+
+	@Test
 	void expiryAbortsAnUncommittedAttemptAndKeepsTheOldOwner() {
 		connect(SERVER);
 		connect(CLIENT);

@@ -56,11 +56,9 @@ public final class InputSequencer<T, P> {
 	public boolean acknowledge(InputWatermark<T> installed) {
 		long sequence = installed.lastAppliedSequence();
 		if (!scope.equals(installed.scope()) || sequence < lastAcknowledged || sequence > lastAssigned) return false;
-		if (sequence > lastAcknowledged) {
-			var entries = unacknowledged.keySet().iterator();
-			while (entries.hasNext() && entries.next() <= sequence) entries.remove();
-			lastAcknowledged = sequence;
-		}
+		var entries = unacknowledged.keySet().iterator();
+		while (entries.hasNext() && entries.next() <= sequence) entries.remove();
+		lastAcknowledged = sequence;
 		return true;
 	}
 

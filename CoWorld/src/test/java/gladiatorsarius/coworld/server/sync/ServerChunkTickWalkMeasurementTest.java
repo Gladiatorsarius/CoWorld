@@ -13,9 +13,9 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Before/after harness for the per-tick walk over every tracked chunk: the loop that looked each chunk up in its own
- * tracked set and recorded a fresh boundary record, against the loop that walks the set's entries and moves the
- * boundary in place.
+ * Before/after harness for the per-tick walk over every tracked chunk: the loop that looked each chunk up in the tracked
+ * set, then looked it up again in the marks and again in the versions, against the loop that walks the set's entries and
+ * moves the boundary each entry already holds.
  *
  * <p>Not part of CI. Run it with {@code COWORLD_PERF=true ./gradlew test --tests '*ServerChunkTickWalkMeasurementTest*'}.
  * The before figure is a copy of the implementation the change replaced, kept here so it is reproducible from the
@@ -117,12 +117,14 @@ class ServerChunkTickWalkMeasurementTest {
 	}
 
 	/**
-	 * The per-tick walk as it was: every tracked chunk looked up in the tracked set, its marks consumed, and its
-	 * boundary recorded as a fresh record on every tick that changed nothing.
+	 * The per-tick walk as it was before this change: every tracked chunk looked up in a tracked set keyed by
+	 * {@code ChunkKey}, its marks consumed by looking the chunk up in the marks again, and its boundary moved by looking
+	 * the chunk up in the versions again. It is the production code of the commit this change follows, kept here so the
+	 * before figure is reproducible from the repository.
 	 */
 	private static final class LegacyTracking {
 		private final Map<ChunkHashComparer.ChunkKey, UUID> sessions = new HashMap<>();
-		private final Map<ChunkHashComparer.ChunkKey, ServerChunkVersions.Boundary> boundaries = new HashMap<>();
+		private final ServerChunkVersions versions = new ServerChunkVersions();
 		private final ServerChunkMarks marks;
 
 		private LegacyTracking(ServerChunkMarks marks) {
@@ -130,34 +132,19 @@ class ServerChunkTickWalkMeasurementTest {
 		}
 
 		void track(ChunkHashComparer.ChunkKey chunk) {
-			boundaries.put(chunk, new ServerChunkVersions.Boundary(0L, 0L));
+			versions.anchor(chunk, 0L, 0L);
 			marks.watch(chunk);
 			sessions.put(chunk, SESSION);
 		}
 
 		void tickAll(long completedTick) {
-			for (var chunk : sessions.keySet()) tick(chunk, completedTick);
-		}
-
-		private void tick(ChunkHashComparer.ChunkKey chunk, long completedTick) {
-			if (!sessions.containsKey(chunk)) return;
-			if (!marks.takeChanged(chunk)) {
-				unchanged(chunk, completedTick);
-				return;
+			for (var chunk : sessions.keySet()) {
+				if (!marks.takeChanged(chunk)) {
+					versions.unchanged(chunk, completedTick);
+					continue;
+				}
+				versions.advance(chunk, completedTick);
 			}
-			advance(chunk, completedTick);
-		}
-
-		private void advance(ChunkHashComparer.ChunkKey chunk, long completedTick) {
-			var current = boundaries.get(chunk);
-			if (current == null || completedTick <= current.completedTick()) return;
-			boundaries.put(chunk, new ServerChunkVersions.Boundary(completedTick, current.version() + 1));
-		}
-
-		private void unchanged(ChunkHashComparer.ChunkKey chunk, long completedTick) {
-			var current = boundaries.get(chunk);
-			if (current == null || completedTick <= current.completedTick()) return;
-			boundaries.put(chunk, new ServerChunkVersions.Boundary(completedTick, current.version()));
 		}
 	}
 }

@@ -65,16 +65,26 @@ public final class HandshakeServerGameTest {
 	 * every component the handshake reads is named here.
 	 */
 	private static CoWorldConfig config(boolean requireCoworld, int maxPing, int maxOwnershipRadius) {
+		return config(requireCoworld, maxPing, maxOwnershipRadius, CoWorldDefaults.HANDSHAKE_HELLO_TIMEOUT_TICKS,
+			CoWorldDefaults.PING_PROBE_TIMEOUT_TICKS);
+	}
+
+	/**
+	 * The same, with the two handshake windows set, so a test can prove the handler decides on the configured window
+	 * rather than on the default it happens to equal in every other test here.
+	 */
+	private static CoWorldConfig config(boolean requireCoworld, int maxPing, int maxOwnershipRadius,
+			int helloTimeoutTicks, int pingProbeTimeoutTicks) {
 		CoWorldConfig defaults = CoWorldConfig.defaults();
 		return new CoWorldConfig(true, requireCoworld, defaults.maxSubServers(), maxPing, maxOwnershipRadius,
-			defaults.syncSpeedLimit(), defaults.helloTimeoutTicks(), defaults.pingProbeTimeoutTicks(),
+			defaults.syncSpeedLimit(), helloTimeoutTicks, pingProbeTimeoutTicks,
 			defaults.highPingTicks(), defaults.logLevel(), defaults.vanillaPlayerHandoverReleaseDistance(),
 			defaults.redstoneTakeoverMaxChunks(), defaults.handoverOfferTimeoutTicks(), defaults.disconnectGraceTicks(),
 			defaults.resendHistoryTicks(), defaults.resendHistoryBytes(), defaults.disconnectTimeoutTicks(),
 			defaults.minSubserverTps(), defaults.subserverTpsWindowTicks(), defaults.playerHandoverPredictionTicks(),
 			defaults.handoverVerificationTicks(), defaults.redstoneClaimRadiusChunks(), defaults.forwardPlayerInput(),
 			defaults.subserverPropertyCarry(), defaults.playerFreezeEnabled(),
-			defaults.playerPositionCorrectionThreshold());
+			defaults.playerPositionCorrectionThreshold(), defaults.offloadLevel());
 	}
 
 	private static CoWorldConfig config() {
@@ -366,6 +376,70 @@ public final class HandshakeServerGameTest {
 		helper.assertTrue(result instanceof Decline decline
 			&& decline.reason() == Decline.FAILED_NEGOTIATION, "an unanswered probe declines the negotiation");
 		helper.assertTrue(negotiation.sessions().reservedSlots() == 0, "a failed negotiation reserves no session");
+		helper.succeed();
+	}
+
+	/**
+	 * {@code handshake_hello_timeout_ticks} is the window, not a default the handler hard-codes: one tick before the
+	 * configured value the login is untouched, at it the window is decided.
+	 */
+	@GameTest
+	public void aConfiguredHelloWindowEndsTheWaitAtItsOwnTick(GameTestHelper helper) {
+		int window = 5;
+		Negotiation required = negotiation(helper, config(true, CoWorldDefaults.MAX_PING,
+			CoWorldDefaults.MAX_OWNERSHIP_RADIUS, window, CoWorldDefaults.PING_PROBE_TIMEOUT_TICKS),
+			ModStateEvidence.NONE);
+		Negotiation optional = negotiation(helper, config(false, CoWorldDefaults.MAX_PING,
+			CoWorldDefaults.MAX_OWNERSHIP_RADIUS, window, CoWorldDefaults.PING_PROBE_TIMEOUT_TICKS),
+			ModStateEvidence.NONE);
+
+		required.handler().tick(window - 1L);
+		optional.handler().tick(window - 1L);
+
+		helper.assertTrue(required.handler().expiredResult() == null,
+			"require_coworld refused a login before the configured Hello window of " + window + " ticks closed");
+		helper.assertTrue(optional.handler().state() == HandshakeHandler.State.WAITING_FOR_HELLO,
+			"a login that may play unmodded left the Hello wait before the configured window of " + window
+				+ " ticks closed");
+
+		required.handler().tick(window);
+		optional.handler().tick(window);
+
+		helper.assertTrue(required.handler().expiredResult() instanceof Rejection,
+			"require_coworld did not refuse the login at handshake_hello_timeout_ticks=" + window);
+		// Without require_coworld the window ends the same way and the answer is null, so the state is what shows
+		// the login was decided rather than left waiting.
+		helper.assertTrue(optional.handler().expiredResult() == null,
+			"without require_coworld the login at handshake_hello_timeout_ticks=" + window + " was refused");
+		helper.assertTrue(optional.handler().state() == HandshakeHandler.State.NORMAL_PLAY,
+			"without require_coworld the login was still waiting for a Hello at handshake_hello_timeout_ticks="
+				+ window + ", so the configured window did not end it");
+		helper.succeed();
+	}
+
+	/**
+	 * {@code ping_probe_timeout_ticks} is the window for each probe: an unanswered probe is still pending one tick
+	 * before the configured value and declines the negotiation at it.
+	 */
+	@GameTest
+	public void aConfiguredProbeWindowExpiresAtItsOwnTick(GameTestHelper helper) {
+		int window = 3;
+		Negotiation negotiation = negotiation(helper, config(false, CoWorldDefaults.MAX_PING,
+			CoWorldDefaults.MAX_OWNERSHIP_RADIUS, CoWorldDefaults.HANDSHAKE_HELLO_TIMEOUT_TICKS, window),
+			ModStateEvidence.NONE);
+		Object first = negotiation.handler().receiveHello(hello(true, ALLOWANCE, SIMULATION_DISTANCE));
+
+		negotiation.handler().tick(window - 1L);
+
+		helper.assertTrue(first instanceof ClientboundKeepAlivePacket, "an accepted Hello did not start the probes");
+		helper.assertTrue(negotiation.handler().expiredResult() == null,
+			"an unanswered probe expired before the configured window of " + window + " ticks closed");
+
+		negotiation.handler().tick(window);
+
+		helper.assertTrue(negotiation.handler().expiredResult() instanceof Decline decline
+			&& decline.reason() == Decline.FAILED_NEGOTIATION,
+			"an unanswered probe did not decline at ping_probe_timeout_ticks=" + window);
 		helper.succeed();
 	}
 

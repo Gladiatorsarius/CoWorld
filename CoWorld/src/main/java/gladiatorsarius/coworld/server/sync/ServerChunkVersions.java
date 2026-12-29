@@ -47,7 +47,7 @@ public final class ServerChunkVersions {
 	 * case - which is almost every case - allocated for saying that nothing happened. The record {@link Boundary} is
 	 * built when a caller reads the boundary, which is once per snapshot rather than once per chunk per tick.
 	 */
-	private static final class Stamps {
+	static final class Stamps {
 		private long completedTick;
 		private long version;
 	}
@@ -83,8 +83,11 @@ public final class ServerChunkVersions {
 	 * @return false when the chunk was never anchored, or the tick does not move forward
 	 */
 	public boolean advance(ChunkHashComparer.ChunkKey chunk, long completedTick) {
-		if (chunk == null) return false;
-		Stamps stamps = boundaries.get(chunk);
+		return advanceAt(chunk == null ? null : boundaries.get(chunk), completedTick);
+	}
+
+	/** The same for a caller that already holds the stamps, so the per-tick walk pays no map lookup. */
+	boolean advanceAt(Stamps stamps, long completedTick) {
 		if (stamps == null || completedTick <= stamps.completedTick) return false;
 		stamps.completedTick = completedTick;
 		stamps.version++;
@@ -96,11 +99,19 @@ public final class ServerChunkVersions {
 	 * stays where it is.
 	 */
 	public boolean unchanged(ChunkHashComparer.ChunkKey chunk, long completedTick) {
-		if (chunk == null) return false;
-		Stamps stamps = boundaries.get(chunk);
+		return unchangedAt(chunk == null ? null : boundaries.get(chunk), completedTick);
+	}
+
+	/** The same for a caller that already holds the stamps, so the per-tick walk pays no map lookup. */
+	boolean unchangedAt(Stamps stamps, long completedTick) {
 		if (stamps == null || completedTick <= stamps.completedTick) return false;
 		stamps.completedTick = completedTick;
 		return true;
+	}
+
+	/** The stamps this chunk's boundary lives in, or null when nothing is anchored for it. */
+	Stamps stamps(ChunkHashComparer.ChunkKey chunk) {
+		return chunk == null ? null : boundaries.get(chunk);
 	}
 
 	/** The boundary this chunk is at, or empty when nothing was anchored for it. */

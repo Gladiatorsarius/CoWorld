@@ -207,7 +207,76 @@ class ClaimEligibilityTest {
         assertTrue(eligibility.stillEligible(won.offer()), "a live exact win over a free, resolved component stays eligible");
     }
 
+    @Test
+    void aRoundWithMoreWinsThanAnyRetentionStillLetsItsFirstUnitStop() {
+        var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
+        resolveBothSides(topology);
+        var ledger = new OwnershipLedger(10);
+        var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), topology);
+        var won = rounds.round(100, true, List.of(new ClaimRounds.Seed(WORLD, A)), claiming()).orElseThrow()
+            .getFirst();
+        var eligibility = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12), ClaimEligibilityTest::claiming);
+        var wins = new ArrayList<Won>();
+        wins.add(won);
+        for (long id = 1000; id < 1200; id++) {
+            wins.add(new Won(offer(id), sample()));
+        }
+
+        eligibility.remember(wins);
+
+        assertTrue(eligibility.stillEligible(won.offer()),
+            "a round's own wins are live attempts, so the first of them must still be able to stop");
+    }
+
+    @Test
+    void theSafetyBoundDropsTheOldestWinsWhenNothingReportsAnAttemptEnd() {
+        var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
+        resolveBothSides(topology);
+        var ledger = new OwnershipLedger(10);
+        var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), topology);
+        var first = rounds.round(100, true, List.of(new ClaimRounds.Seed(WORLD, A)), claiming()).orElseThrow()
+            .getFirst();
+        var eligibility = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12), ClaimEligibilityTest::claiming);
+        eligibility.remember(List.of(first));
+
+        var flood = new ArrayList<Won>();
+        for (long id = 5000; id < 9100; id++) {
+            flood.add(new Won(offer(id), sample()));
+        }
+        eligibility.remember(flood);
+
+        assertFalse(eligibility.stillEligible(first.offer()),
+            "a caller that never reports an end cannot grow the remembered wins without limit");
+    }
+
+    @Test
+    void anAwayWinWhosePingOrTpsEvidenceIsGoneAtTheStopIsNotEligible() {
+        var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
+        resolveBothSides(topology);
+        var ledger = new OwnershipLedger(10);
+        var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), topology);
+        var won = rounds.round(100, true, List.of(new ClaimRounds.Seed(WORLD, A)), claiming()).orElseThrow()
+            .getFirst();
+        var away = new Sample(won.sample().tick(), won.sample().unit(), won.sample().members(),
+            won.sample().ownerPositions(), won.sample().candidates(), won.sample().caughtUpSessions(),
+            Set.of(SESSION));
+        var clear = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12), () -> claiming(true));
+        var above = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12), () -> claiming(false));
+
+        clear.remember(List.of(new Won(won.offer(), away)));
+        above.remember(List.of(new Won(won.offer(), away)));
+
+        assertTrue(clear.stillEligible(won.offer()),
+            "an away claim stays eligible while the session's ping and TPS evidence still holds");
+        assertFalse(above.stillEligible(won.offer()),
+            "a ping above the cap or a failed TPS window since the round refuses the away claim at the stop");
+    }
+
     private static Facts claiming() {
+        return claiming(false);
+    }
+
+    private static Facts claiming(boolean mayClaimAway) {
         return new Facts() {
             @Override
             public List<Claimant> candidates() {
@@ -227,6 +296,11 @@ class ClaimEligibilityTest {
             @Override
             public Position ownerPosition(UUID sessionId) {
                 return NEAR;
+            }
+
+            @Override
+            public boolean mayClaimAway(UUID sessionId) {
+                return mayClaimAway;
             }
         };
     }

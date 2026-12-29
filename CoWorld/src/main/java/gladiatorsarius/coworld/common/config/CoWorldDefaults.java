@@ -13,6 +13,8 @@ public final class CoWorldDefaults {
 	public static final int PING_PROBE_TIMEOUT_TICKS = 100;
 	public static final int HIGH_PING_TICKS = 100;
 	public static final int MAX_OWNERSHIP_RADIUS = 8;
+	/** {@code offload_level}: the default keeps every claim inside the session's own requested square. */
+	public static final OffloadLevel OFFLOAD_LEVEL = OffloadLevel.DEFAULT;
 	public static final long SYNC_SPEED_LIMIT = 10_000_000L;
 	public static final int VANILLA_PLAYER_HANDOVER_RELEASE_DISTANCE = 12;
 	public static final int REDSTONE_TAKEOVER_MAX_CHUNKS = 64;

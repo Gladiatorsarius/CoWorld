@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.config;
 
+import gladiatorsarius.coworld.common.config.OffloadLevel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -51,6 +52,76 @@ class CoWorldConfigTest {
 
 	private static Stream<Setting> positiveSettings() {
 		return settings().filter(setting -> setting.defaultValue() > 0);
+	}
+
+	/**
+	 * The settings that accept zero and name a cap above it, with that cap from {@code docs/configs.md}. One value
+	 * above a cap has to reject startup just as a malformed number does. {@code handover_verification_ticks} also
+	 * accepts zero, but its only bound is the integer range, so {@link #invalidValues()} covers it instead.
+	 */
+	private record Limit(String key, long maximum, ToLongFunction<CoWorldConfig> read) {
+		@Override
+		public String toString() {
+			return key;
+		}
+	}
+
+	private static Stream<Limit> cappedSettings() {
+		return Stream.of(
+			new Limit("max_sub_servers", 10_000L, CoWorldConfig::maxSubServers),
+			new Limit("max_ping", 60_000L, CoWorldConfig::maxPing),
+			new Limit("max_ownership_radius", 512L, CoWorldConfig::maxOwnershipRadius),
+			new Limit("sync_speed_limit", 1_000_000_000_000L, CoWorldConfig::syncSpeedLimit),
+			new Limit("handshake_hello_timeout_ticks", 1_000_000L, CoWorldConfig::helloTimeoutTicks),
+			new Limit("ping_probe_timeout_ticks", 1_000_000L, CoWorldConfig::pingProbeTimeoutTicks));
+	}
+
+	@ParameterizedTest
+	@MethodSource("cappedSettings")
+	void acceptsTheDocumentedMaximumOfASettingThatAllowsZero(Limit limit) throws Exception {
+		Files.writeString(configFile(), limit.key() + "=" + limit.maximum());
+
+		CoWorldConfig config = CoWorldConfig.load(configDirectory);
+
+		assertEquals(limit.maximum(), limit.read().applyAsLong(config));
+	}
+
+	@ParameterizedTest
+	@MethodSource("cappedSettings")
+	void rejectsOneAboveTheDocumentedMaximum(Limit limit) throws Exception {
+		Files.writeString(configFile(), limit.key() + "=" + (limit.maximum() + 1));
+
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
+	}
+
+	@ParameterizedTest
+	@MethodSource("cappedSettings")
+	void rejectsANegativeSettingThatAllowsZero(Limit limit) throws Exception {
+		Files.writeString(configFile(), limit.key() + "=-1");
+
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
+	}
+
+	@Test
+	void rejectsAHighPingTicksAboveTheDocumentedMaximum() throws Exception {
+		// high_ping_ticks requires a positive value, so it is not in cappedSettings(); its 1,000,000 cap is here.
+		Files.writeString(configFile(), "high_ping_ticks=" + 1_000_001);
+
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
+	}
+
+	@Test
+	void acceptsAHighPingTicksAtTheDocumentedMaximum() throws Exception {
+		Files.writeString(configFile(), "high_ping_ticks=" + 1_000_000);
+
+		assertEquals(1_000_000, CoWorldConfig.load(configDirectory).highPingTicks());
+	}
+
+	@Test
+	void rejectsALogLevelTheDocumentedTwoDoNotName() throws Exception {
+		Files.writeString(configFile(), "log_level=verbose");
+
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
 	}
 
 	@Test
@@ -173,5 +244,28 @@ class CoWorldConfigTest {
 			properties.load(reader);
 		}
 		return properties;
+	}
+
+	@Test
+	void defaultsToTheDocumentedOffloadLevelAndWritesIt() throws Exception {
+		assertEquals(OffloadLevel.DEFAULT, CoWorldConfig.defaults().offloadLevel());
+
+		CoWorldConfig.load(configDirectory);
+
+		assertEquals("default", readProperties().getProperty("offload_level"));
+	}
+
+	@Test
+	void loadsTheMaximumOffloadLevel() throws Exception {
+		Files.writeString(configFile(), "offload_level=maximum");
+
+		assertEquals(OffloadLevel.MAXIMUM, CoWorldConfig.load(configDirectory).offloadLevel());
+	}
+
+	@Test
+	void rejectsAnOffloadLevelTheDocumentationDoesNotName() throws Exception {
+		Files.writeString(configFile(), "offload_level=everywhere");
+
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
 	}
 }

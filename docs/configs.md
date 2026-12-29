@@ -40,16 +40,27 @@ disabling offloading; an invalid client `log_level` only falls back to `normal`.
 - `log_level`: `normal` logs only important events such as handshake results; `debug` adds timings, state changes, decisions with their inputs, and probe IDs. Warnings and errors are always shown. Component lines carry a tag such as `[handshake]`; the loading line is identified by its logger. **Default:** `normal`.
 - `high_ping_ticks`: Number of consecutive real-server ticks a monitored ping must exceed `max_ping` before a hand-back request is raised; a measurement at or below the limit resets the counter. After Accept, the server samples the same vanilla keepalive RTT once per 20 real-server ticks and each completed sample above the cap adds one sample interval, so 100 is five consecutive seconds of high ping. A sample that is never written or never echoed is dropped, not guessed. Reaching the threshold raises one request per stretch of high ping, not one per later sample. The server tick drains the request and begins the session's hand-back on the serialized thread, at most eight units per session per tick, and queues the session again while it still has units left. **Unit:** ticks. **Default:** 100.
 - `max_ownership_radius`: Nonnegative integer cap, in chunks. Requested radius is the minimum of this cap and client simulation distance. The square includes offsets satisfying `abs(dx) <= radius` and `abs(dz) <= radius`. A radius of 0 disables offloading for that client. Claims, unmodded-player occupied-chunk rule, and whole-redstone-set rules constrain actual ownership; redstone sets may extend beyond the square. **Default:** 8.
-- `offload_level`: Planned, not implemented in V1: not written to the config file and not read by
-  any code. `default` is today's rule, the client simulates only its requested square. `maximum`
-  would also let a client simulate loaded chunks that are not near it, such as chunks held by chunk
-  loaders, chunks around players without the mod, and chunks a thrown pearl keeps loaded, up to its
-  own sub-server TPS floor, and take them back when its ping stays above `max_ping`. Only a client
-  whose ping is at or below `max_ping` may simulate chunks away from itself, because a high-ping
-  client already carries its own connection's delay and must not add other players' chunks to it. A
-  pearl-loaded chunk is one of those far chunks: at `default` it stays on the real server, and only
-  at `maximum` may a client at or below `max_ping` simulate it. It needs live chunk handover and
-  post-Accept ping monitoring first. **Default:** `default` when implemented.
+- `offload_level`: `default` or `maximum`, spelled exactly so. `default` is the rule above: the client
+  simulates only its requested square. `maximum` also lets a client simulate tracked chunks that are
+  not near it, such as chunks held by chunk loaders, chunks around players without the mod, and chunks
+  a thrown pearl keeps loaded. A unit is only claimable away from a player when no modded session's
+  square reaches any of its members, so a chunk another client stands near is never handed to a client
+  that does not stand near it. Only a client whose ping is at or below `max_ping` may simulate chunks
+  away from itself, because a high-ping client already carries its own connection's delay and must not
+  add other players' chunks to it: the claim needs a completed post-Accept sample at or below the cap
+  with no high-ping stretch running, which is the same keepalive sample `high_ping_ticks` counts. A
+  client that has failed a `min_subserver_tps` window takes nothing new away from itself until a new
+  session, which is its own TPS floor, and the sustained-high-ping trigger returns everything it owns,
+  the away chunks included. Both halves of that evidence are asked again before the final stop, so a
+  ping that rose above the cap or a TPS window that failed after the round refuses the handover. An
+  away claim stays in the claimant's own dimension: a square only reaches chunks of its own dimension,
+  and a session simulates the world its player is in. One session is offered at most eight away units
+  per round, the same shape as the hand-back drain's per-tick bound, and the next round continues with
+  the rest, so one round never starts an attempt for every far chunk at once. A pearl-loaded chunk is
+  one of those away chunks: at `default` it stays on the real server, and only at `maximum` may a
+  client at or below `max_ping` simulate it. Only a chunk the server tracks with a resolved component
+  can be claimed at all, which the completed band capture is what makes possible. **Default:**
+  `default`.
 - `vanilla_player_handover_release_distance`: Positive integer distance, in chunks, for releasing an unmodded-player-occupied chunk when its old sub-server owner's player moves away. Measure `max(abs(dx), abs(dz))` from that old owner's player chunk to the occupied chunk in the same dimension, not from a prospective new owner. Strictly greater than the threshold permits transfer to the real server or another eligible sub-server; equality remains protected. The real server has no owner-player position and cannot qualify through this distance exception alone. Moving and stationary occupants have the same rule. One occupied member pins a whole redstone set unless every occupied member qualifies for release. Clean shutdown, failure reclaim, and required redstone consolidation remain exceptions. **Default:** 12.
 - `redstone_takeover_max_chunks`: Maximum number of distinct chunks in a transferable redstone set. Equality is allowed; larger sets stay entirely server-owned. **Unit:** chunks. **Default:** 64.
 - `redstone_claim_radius_chunks`: How far from a member chunk a session's player may stand and still claim that member in a claim round. The round only reserves, so this decides no ownership by itself. **Unit:** chunks. **Default:** 8.

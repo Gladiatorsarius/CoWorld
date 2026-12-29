@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.config;
 
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.config.OffloadLevel;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -23,7 +24,8 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 							int playerHandoverPredictionTicks, int handoverVerificationTicks,
 							int redstoneClaimRadiusChunks, boolean forwardPlayerInput,
 							java.util.List<String> subserverPropertyCarry,
-							boolean playerFreezeEnabled, double playerPositionCorrectionThreshold) {
+							boolean playerFreezeEnabled, double playerPositionCorrectionThreshold,
+							OffloadLevel offloadLevel) {
 	public CoWorldConfig {
 		if (maxSubServers < 0 || maxPing < 0 || maxOwnershipRadius < 0
 			|| syncSpeedLimit < 0 || helloTimeoutTicks < 0 || pingProbeTimeoutTicks < 0
@@ -35,7 +37,8 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 			|| minSubserverTps <= 0 || subserverTpsWindowTicks <= 0
 			|| playerHandoverPredictionTicks <= 0 || handoverVerificationTicks < 0
 			|| redstoneClaimRadiusChunks <= 0
-			|| !Double.isFinite(playerPositionCorrectionThreshold) || playerPositionCorrectionThreshold <= 0.0) {
+			|| !Double.isFinite(playerPositionCorrectionThreshold) || playerPositionCorrectionThreshold <= 0.0
+			|| offloadLevel == null) {
 			throw new IllegalArgumentException("invalid CoWorld server configuration");
 		}
 		if (subserverPropertyCarry == null) {
@@ -54,7 +57,8 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 			CoWorldDefaults.MIN_SUBSERVER_TPS, CoWorldDefaults.SUBSERVER_TPS_WINDOW_TICKS,
 			CoWorldDefaults.PLAYER_HANDOVER_PREDICTION_TICKS, CoWorldDefaults.HANDOVER_VERIFICATION_TICKS,
 			CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS, CoWorldDefaults.FORWARD_PLAYER_INPUT, List.of(),
-			CoWorldDefaults.PLAYER_FREEZE_ENABLED, CoWorldDefaults.POSITION_CORRECTION_THRESHOLD);
+			CoWorldDefaults.PLAYER_FREEZE_ENABLED, CoWorldDefaults.POSITION_CORRECTION_THRESHOLD,
+			CoWorldDefaults.OFFLOAD_LEVEL);
 	}
 
 	public static CoWorldConfig load() {
@@ -107,10 +111,21 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				listProperty(properties, "subserver_property_carry", defaults.subserverPropertyCarry()),
 				booleanProperty(properties, "player_freeze_enabled", defaults.playerFreezeEnabled()),
 				doubleProperty(properties, "player_position_correction_threshold",
-					defaults.playerPositionCorrectionThreshold(), 0.001, 1000.0));
+					defaults.playerPositionCorrectionThreshold(), 0.001, 1000.0),
+				offloadLevelProperty(properties, "offload_level", defaults.offloadLevel()));
 		} catch (IllegalArgumentException exception) {
 			CoWorldLog.error("[config] invalid CoWorld server config {}: {}", file, exception.getMessage());
 			throw new IllegalStateException("Invalid CoWorld server configuration " + file, exception);
+		}
+	}
+
+	private static OffloadLevel offloadLevelProperty(Properties properties, String key, OffloadLevel defaultValue) {
+		String value = properties.getProperty(key);
+		if (value == null) return defaultValue;
+		try {
+			return OffloadLevel.parse(value.trim());
+		} catch (IllegalArgumentException exception) {
+			throw new IllegalArgumentException("Invalid offload level CoWorld server setting: " + key, exception);
 		}
 	}
 
@@ -148,6 +163,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				subserver_property_carry=%s
 				player_freeze_enabled=%s
 				player_position_correction_threshold=%.3f
+				offload_level=%s
 				""", defaults.offloadEnabled(), defaults.requireCoworld(), defaults.maxSubServers(), defaults.maxPing(),
 				defaults.maxOwnershipRadius(), defaults.syncSpeedLimit(),
 				defaults.helloTimeoutTicks(), defaults.pingProbeTimeoutTicks(), defaults.highPingTicks(),
@@ -159,7 +175,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 				defaults.playerHandoverPredictionTicks(), defaults.handoverVerificationTicks(),
 				defaults.redstoneClaimRadiusChunks(), defaults.forwardPlayerInput(),
 				String.join(",", defaults.subserverPropertyCarry()), defaults.playerFreezeEnabled(),
-				defaults.playerPositionCorrectionThreshold());
+				defaults.playerPositionCorrectionThreshold(), defaults.offloadLevel().configName());
 			Files.writeString(file, text, StandardCharsets.UTF_8);
 		} catch (IOException exception) {
 			CoWorldLog.error("[config] could not write CoWorld server config {}", file, exception);
