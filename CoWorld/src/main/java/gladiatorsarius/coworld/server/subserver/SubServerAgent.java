@@ -676,8 +676,12 @@ public final class SubServerAgent {
 						"[subserver] release ignored because nobody is simulated player={}", release.playerId());
 				}
 			}
-			// No manual tick: the player is registered with this child's level when it is made, and the level ticks
-			// it. Ticking it here as well would run its physics twice per tick.
+			// The level ticks the player's entity, and that is not the whole tick: vanilla drives a server player's
+			// own simulation - its movement, its interaction with the world - from its connection, which calls
+			// ServerPlayer.doTick. A simulated player's connection goes nowhere and nothing ticks it, so without this
+			// call the player is level-ticked, motionless, and the same position is published every tick. Calling
+			// tick() here as well would be the double tick; calling the simulation is the missing half.
+			positionSender.simulated().ifPresent(gladiatorsarius.coworld.server.playerborder.ChildSidePlayer::simulate);
 			positionSender.tick(current.getTickCount(), this::send);
 		});
 	}
