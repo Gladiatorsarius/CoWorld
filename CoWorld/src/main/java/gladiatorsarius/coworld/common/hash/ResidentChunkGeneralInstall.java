@@ -13,6 +13,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -302,10 +303,11 @@ public final class ResidentChunkGeneralInstall {
 	 * can never meet. Comparing the whole light list instead would refuse a correct install for a row the snapshot
 	 * never had. Every other field belongs to the install tail, where the chunk is still the snapshot's.
 	 *
-	 * <p>A row is compared by its layer data alone, keyed by the section and layer it names: that is what the verdict's
-	 * own publication check compares, and a row's other keys are the row's own bookkeeping rather than the light. Two
-	 * rows for one section and layer cannot reach here, because the capture and the engine's own staging both refuse a
-	 * row set that repeats one.
+	 * <p>This is the rule the verdict's own publication check applies to the engine, applied to two captures instead,
+	 * plus the light-correct flag, which the verdict restores rather than compares. A row is compared by its layer data
+	 * alone, keyed by the section and layer it names, and a row that appears twice for one section and layer is a
+	 * difference rather than one row overwriting the other. Public because the gametest that asks it is in another
+	 * package; it is that rule, not a second one beside it.
 	 */
 	public static List<String> differingVerdictFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
 		var recaptured = CanonicalReader.decodeRoot(after, limits);
@@ -317,16 +319,19 @@ public final class ResidentChunkGeneralInstall {
 		if (!Objects.equals(recapturedExtra.get("light_correct"), expectedExtra.get("light_correct"))) {
 			differing.add("extra.light_correct");
 		}
-		var expectedRows = layerDataBySectionAndLayer(expectedExtra);
-		if (expectedRows.isEmpty()) {
+		var expectedRows = lightRows(expectedExtra);
+		if (expectedRows.data().isEmpty()) {
 			// A snapshot with no light rows is not one whose light this can vouch for: an empty expectation would let
 			// every capture pass.
 			differing.add("extra.light");
 			return List.copyOf(differing);
 		}
-		var recapturedRows = layerDataBySectionAndLayer(recapturedExtra);
-		for (var row : expectedRows.entrySet()) {
-			var published = recapturedRows.get(row.getKey());
+		var recapturedRows = lightRows(recapturedExtra);
+		var repeated = new LinkedHashSet<String>(expectedRows.repeated());
+		repeated.addAll(recapturedRows.repeated());
+		for (var name : repeated) differing.add("extra.light[" + name + "]");
+		for (var row : expectedRows.data().entrySet()) {
+			var published = recapturedRows.data().get(row.getKey());
 			if (published == null || !Arrays.equals(published, row.getValue())) {
 				differing.add("extra.light[" + row.getKey().name() + "]");
 			}
@@ -341,17 +346,26 @@ public final class ResidentChunkGeneralInstall {
 		}
 	}
 
+	/** One capture's light rows: the layer data by row identity, and the identities that appeared more than once. */
+	private record LightRows(Map<LightRow, byte[]> data, List<String> repeated) {
+	}
+
 	/** One capture's light rows, keyed by the section and the layer they name, holding the layer's data alone. */
-	private static Map<LightRow, byte[]> layerDataBySectionAndLayer(CompoundTag extra) {
-		var rows = new LinkedHashMap<LightRow, byte[]>();
+	private static LightRows lightRows(CompoundTag extra) {
+		var data = new LinkedHashMap<LightRow, byte[]>();
+		var repeated = new ArrayList<String>();
 		var list = extra.getList("light").orElse(null);
-		if (list == null) return rows;
+		if (list == null) return new LightRows(data, repeated);
 		for (var row : list) {
 			if (!(row instanceof CompoundTag compound)) continue;
-			rows.put(new LightRow(compound.getIntOr("y", Integer.MIN_VALUE), compound.getStringOr("layer", "?")),
-				compound.get("data") instanceof ByteArrayTag data ? data.getAsByteArray() : null);
+			var key = new LightRow(compound.getIntOr("y", Integer.MIN_VALUE), compound.getStringOr("layer", "?"));
+			if (data.containsKey(key)) {
+				repeated.add(key.name());
+				continue;
+			}
+			data.put(key, compound.get("data") instanceof ByteArrayTag bytes ? bytes.getAsByteArray() : null);
 		}
-		return rows;
+		return new LightRows(data, repeated);
 	}
 
 	/** The snapshot's bytes with the level's sub-tick counter set to what the destination now holds. */

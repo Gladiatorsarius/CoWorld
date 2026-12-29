@@ -99,6 +99,17 @@ class ResidentChunkGeneralInstallTest {
 	}
 
 	@Test
+	void aRepeatedLightRowIsADifferenceAtTheVerdictTail() {
+		// Rows are compared by the section and layer they name, so a capture that carries one twice has no single row to
+		// compare: the repeat is named rather than one row overwriting the other.
+		var snapshot = lightRoot(4L, true, 0, 0);
+		var repeated = lightRoot(4L, true, 0, 0, 0);
+
+		assertEquals(List.of("extra.light[0/sky]"),
+			ResidentChunkGeneralInstall.differingVerdictFields(repeated, snapshot, LIMITS));
+	}
+
+	@Test
 	void aSnapshotWithNoLightRowsIsNotVouchedFor() {
 		// An empty expectation would let every capture pass, so a snapshot that carries no light rows is a difference
 		// rather than a vacuous yes.
