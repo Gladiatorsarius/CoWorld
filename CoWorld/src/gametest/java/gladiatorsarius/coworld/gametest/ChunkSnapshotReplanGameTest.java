@@ -77,7 +77,7 @@ public final class ChunkSnapshotReplanGameTest {
 		ServerChunkMarks.install(marks);
 		// The tick the player starts walking, set once the chunks are loaded so the sample's own ticks line up.
 		var walkingFrom = new AtomicLong(Long.MAX_VALUE);
-		var chain = new ServerChunkSnapshotChain(level.getServer()::getTickCount,
+		var chain = new ServerChunkSnapshotChain(level::getGameTime,
 			new ServerChunkCaptures(
 				d -> level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
 				new ServerChunkEntities(), new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), LIMITS),
