@@ -1,0 +1,224 @@
+package gladiatorsarius.coworld.build;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * The one scan of the game test sources. It produces the three lists the build needs: the classes registered with the
+ * server, the classes registered with the client, and the test ids.
+ *
+ * <p>The shape it reads is the shape the sources use: {@code @GameTest} at the start of a line, optional arguments on
+ * that line, and the method signature on that line or on the next one. Anything else fails with the file and the line
+ * instead of being read the wrong way, so a source that grows a shape the scan does not know is a build error rather
+ * than a test that quietly stops running.
+ */
+public final class GameTestScan {
+	/** A class under this package is a helper for tests and never an entrypoint. */
+	public static final String SUPPORT_PACKAGE = ".support.";
+
+	private static final Pattern ANNOTATION = Pattern.compile("(?m)^[ \t]*@GameTest\\b");
+	private static final Pattern METHOD = Pattern.compile("([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\(");
+	private static final Pattern ABSTRACT_CLASS = Pattern.compile(
+		"(?m)^\\s*(?:(?:public|protected|private|final|sealed|non-sealed|strictfp)\\s+)*abstract\\s+class\\b");
+	private static final Pattern EXTENDS = Pattern.compile(
+		"(?m)^.*\\bclass\\s+[A-Za-z0-9_$]+[^{]*\\bextends\\s+([A-Za-z0-9_$.]+)");
+	private static final Pattern CLIENT_TEST = Pattern.compile("implements\\s+[^{]*\\bFabricClientGameTest\\b");
+
+	private GameTestScan() {
+	}
+
+	public record Result(List<String> server, List<String> client, List<String> ids) {
+	}
+
+	public static Result scan(Path sourceRoot, List<File> sources, String modId) {
+		List<File> ordered = new ArrayList<>(sources);
+		ordered.sort(Comparator.comparing(File::getPath));
+		Map<String, String> codes = new LinkedHashMap<>();
+		for (File source : ordered) {
+			String className = className(sourceRoot, source);
+			if (className.contains(SUPPORT_PACKAGE)) continue;
+			codes.put(className, code(read(source)));
+		}
+
+		Map<String, List<String>> declared = new LinkedHashMap<>();
+		Set<String> testClasses = new TreeSet<>();
+		for (Map.Entry<String, String> entry : codes.entrySet()) {
+			List<String> methods = methods(entry.getKey(), entry.getValue());
+			declared.put(entry.getKey(), methods);
+			if (!methods.isEmpty()) testClasses.add(simpleName(entry.getKey()));
+		}
+
+		Set<String> server = new TreeSet<>();
+		Set<String> client = new TreeSet<>();
+		Set<String> ids = new TreeSet<>();
+		for (Map.Entry<String, String> entry : codes.entrySet()) {
+			String className = entry.getKey();
+			String text = entry.getValue();
+			List<String> methods = declared.get(className);
+			if (ABSTRACT_CLASS.matcher(text).find()) {
+				if (!methods.isEmpty()) {
+					throw new IllegalStateException(className + " is abstract and declares a game test: the server"
+						+ " instantiates every entrypoint class, so declare the test in a concrete class");
+				}
+				continue;
+			}
+			Matcher parent = EXTENDS.matcher(text);
+			if (parent.find() && testClasses.contains(lastSegment(parent.group(1)))) {
+				throw new IllegalStateException(className + " extends " + parent.group(1) + ", which declares game"
+					+ " tests: the scan does not follow inherited @GameTest methods, so declare the test in the class"
+					+ " that is registered");
+			}
+			if (!methods.isEmpty()) server.add(className);
+			if (CLIENT_TEST.matcher(text).find()) client.add(className);
+			for (String method : methods) {
+				ids.add(modId + ":" + camelToSnake(simpleName(className) + "_" + method));
+			}
+		}
+		return new Result(List.copyOf(server), List.copyOf(client), List.copyOf(ids));
+	}
+
+	/** The lines of a generated list, without the blank ones. */
+	public static List<String> readList(File file) {
+		try {
+			List<String> lines = new ArrayList<>();
+			for (String line : Files.readAllLines(file.toPath(), StandardCharsets.UTF_8)) {
+				if (!line.isBlank()) lines.add(line.trim());
+			}
+			return lines;
+		} catch (IOException error) {
+			throw new UncheckedIOException("cannot read " + file, error);
+		}
+	}
+
+	/** The source without its comments, with the line structure kept: a comment cannot be read as code. */
+	static String code(String text) {
+		Matcher comment = Pattern.compile("(?s)/\\*.*?\\*/").matcher(text);
+		return comment.replaceAll(found -> found.group().replaceAll("[^\\n]", " "))
+			.replaceAll("(?m)//.*$", "");
+	}
+
+	/** The test method names a class declares, in source order. */
+	static List<String> methods(String className, String code) {
+		List<String> methods = new ArrayList<>();
+		Matcher annotation = ANNOTATION.matcher(code);
+		while (annotation.find()) {
+			int lineEnd = code.indexOf('\n', annotation.end());
+			if (lineEnd < 0) lineEnd = code.length();
+			String line = code.substring(annotation.start(), lineEnd);
+			int cursor = skipSpace(line, annotation.end() - annotation.start());
+			if (cursor < line.length() && line.charAt(cursor) == '(') {
+				int close = matchingParen(line, cursor);
+				if (close < 0) {
+					throw new IllegalStateException(className + ": the @GameTest arguments must close on the same line"
+						+ " as the annotation, on line " + lineNumber(code, annotation.start()));
+				}
+				String args = line.substring(cursor, close + 1);
+				if (args.contains("manualOnly")) {
+					throw new IllegalStateException(className + ": manualOnly is not supported, because the build writes"
+						+ " an id for every @GameTest method and the server leaves a manual test out of a selection;"
+						+ " drop the argument or teach the scan to skip it");
+				}
+				cursor = close + 1;
+			}
+			String method = methodName(line.substring(cursor));
+			if (method == null) method = methodName(nextCodeLine(code, lineEnd));
+			if (method == null) {
+				throw new IllegalStateException(className + ": no method signature after @GameTest on line "
+					+ lineNumber(code, annotation.start()) + "; put the signature on the annotation's line or the next one");
+			}
+			methods.add(method);
+		}
+		return methods;
+	}
+
+	private static String nextCodeLine(String code, int from) {
+		int index = from;
+		while (index < code.length()) {
+			int end = code.indexOf('\n', index);
+			if (end < 0) end = code.length();
+			String line = code.substring(index, end);
+			if (!line.isBlank()) {
+				if (line.trim().startsWith("@")) {
+					throw new IllegalStateException("an annotation between @GameTest and its method is not supported: "
+						+ line.trim());
+				}
+				return line;
+			}
+			index = end + 1;
+		}
+		return "";
+	}
+
+	private static String methodName(String text) {
+		Matcher method = METHOD.matcher(text);
+		return method.find() ? method.group(1) : null;
+	}
+
+	private static int skipSpace(String text, int from) {
+		int index = from;
+		while (index < text.length() && Character.isWhitespace(text.charAt(index))) index++;
+		return index;
+	}
+
+	private static int matchingParen(String text, int open) {
+		int depth = 0;
+		for (int i = open; i < text.length(); i++) {
+			char character = text.charAt(i);
+			if (character == '(') {
+				depth++;
+			} else if (character == ')') {
+				depth--;
+				if (depth == 0) return i;
+			}
+		}
+		return -1;
+	}
+
+	private static int lineNumber(String text, int offset) {
+		int line = 1;
+		for (int i = 0; i < offset && i < text.length(); i++) {
+			if (text.charAt(i) == '\n') line++;
+		}
+		return line;
+	}
+
+	private static String className(Path root, File source) {
+		String relative = root.relativize(source.toPath()).toString().replace(File.separatorChar, '/');
+		return relative.substring(0, relative.length() - ".java".length()).replace('/', '.');
+	}
+
+	private static String simpleName(String className) {
+		return className.substring(className.lastIndexOf('.') + 1);
+	}
+
+	private static String lastSegment(String name) {
+		return name.substring(name.lastIndexOf('.') + 1);
+	}
+
+	/** The id the server derives from an entrypoint class and a method, in the mod's namespace. */
+	static String camelToSnake(String input) {
+		return input.replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT);
+	}
+
+	private static String read(File file) {
+		try {
+			return Files.readString(file.toPath(), StandardCharsets.UTF_8);
+		} catch (IOException error) {
+			throw new UncheckedIOException("cannot read " + file, error);
+		}
+	}
+}

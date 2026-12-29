@@ -1,0 +1,24 @@
+// Build logic for the game test scan, the selector and the entrypoint filter. It lives here rather than in
+// build.gradle so a task's state is a typed class with typed inputs, which the configuration cache can
+// serialize: a closure held in task configuration cannot be.
+plugins {
+	id 'java'
+}
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	implementation gradleApi()
+	testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.release = 21
+}
+
+tasks.withType(Test).configureEach {
+	useJUnitPlatform()
+}
