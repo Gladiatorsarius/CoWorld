@@ -165,7 +165,11 @@ public final class PlayerFreezeGameTest {
 		// its own would make this test assert a refusal rather than an install.
 		var transfer = transfer(home.getUUID(), 3L, new ServerPlayerTarget(child).state());
 		freeze.freeze(home.getUUID(), transfer.sessionId(), 15L);
-		var outcome = new PlayerStateReturn(freeze, sent -> true).returned(transfer,
+		// Sent through the object that records what left this server, so the return goes through the same ownership
+		// check production does: a transfer this server never sent is refused, and this one has been sent.
+		var transfers = new ServerPlayerStateTransfer(id -> Optional.of(home), () -> 40L);
+		transfers.record(home.getUUID(), transfer);
+		var outcome = new PlayerStateReturn(freeze, transfers::wasSent).returned(transfer,
 			playerId -> Optional.of(new ServerPlayerTarget(home)));
 
 		helper.assertTrue(outcome.isPresent(), "the transfer was not handled at all");

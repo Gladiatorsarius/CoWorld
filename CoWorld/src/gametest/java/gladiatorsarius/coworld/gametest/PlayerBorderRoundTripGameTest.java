@@ -100,8 +100,12 @@ public final class PlayerBorderRoundTripGameTest {
 			"the real player is not where the child has them");
 
 		// 5. The child's state comes home and installs on the real player.
-		var returned = new PlayerStateReturn(freeze, transfer -> true).returned(
-			stateFor(childPlayer.get(), real.getUUID(), session), id -> Optional.of(new ServerPlayerTarget(real)));
+		var homeState = stateFor(childPlayer.get(), real.getUUID(), session);
+		// The same ownership check production runs: the transfer goes through the object that records what this
+		// server sent, so a state nobody sent could not be installed here either.
+		transfers.record(real.getUUID(), homeState);
+		var returned = new PlayerStateReturn(freeze, transfers::wasSent).returned(homeState,
+			id -> Optional.of(new ServerPlayerTarget(real)));
 		helper.assertTrue(returned.isPresent(), "the returned state was not handled");
 		helper.assertTrue(returned.get().result() == PlayerStateInstall.Result.INSTALLED,
 			"the returned state was refused: " + returned.get().result());

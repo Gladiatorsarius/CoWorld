@@ -76,10 +76,22 @@ public final class ServerPlayerStateTransfer implements PlayerBorderFreezes.Tran
 	public void send(UUID playerId, PlayerStatePackets.Transfer transfer) {
 		Objects.requireNonNull(playerId, "playerId");
 		Objects.requireNonNull(transfer, "transfer");
-		players.player(playerId).ifPresent(here -> {
-			sent.put(playerId, new Sent(transfer.sessionId(), transfer.destinationGeneration()));
-			ServerPlayNetworking.send(here, transfer);
-		});
+		record(playerId, transfer);
+		players.player(playerId).ifPresent(here -> ServerPlayNetworking.send(here, transfer));
+	}
+
+	/**
+	 * Record that this transfer left for this player, without writing to a connection.
+	 *
+	 * <p>{@link #send} records and then writes, so this is the same record split out for a caller that has no
+	 * connection to write to - a game test driving the round trip through the real ownership check, rather than
+	 * bypassing it with a predicate that says yes. Nothing else should call it: a record that no transfer went with
+	 * would let a client install a state this server never produced, which is the whole point of the record.
+	 */
+	public void record(UUID playerId, PlayerStatePackets.Transfer transfer) {
+		Objects.requireNonNull(playerId, "playerId");
+		Objects.requireNonNull(transfer, "transfer");
+		sent.put(playerId, new Sent(transfer.sessionId(), transfer.destinationGeneration()));
 	}
 
 	/**
