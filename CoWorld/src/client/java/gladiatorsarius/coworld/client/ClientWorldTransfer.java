@@ -167,6 +167,9 @@ public final class ClientWorldTransfer {
 		} catch (IOException | SyncFailure failed) {
 			status = Status.REFUSED;
 			reason = failed.getMessage();
+			// A refused transfer will not be installed, so its staged bytes are not kept: a retry of the same revision
+			// needs an empty staging directory, and nothing else deletes this one.
+			transfer.discard();
 			return false;
 		}
 	}

@@ -29,10 +29,6 @@ public final class WorldManifestWire {
 	}
 
 	/**
-	 * The manifest of this save revision for this session. An empty capture is refused: a world manifest with no
-	 * entries would tell a client it has everything while there is nothing to stage.
-	 */
-	/**
 	 * The captured form of a manifest that arrived on the wire, which is what the transfer plans its parts from.
 	 *
 	 * <p>The wire carries the entries and the revision, not which optional roots were absent, so the absent list is
@@ -51,6 +47,10 @@ public final class WorldManifestWire {
 		return new WorldManifest(entries, java.util.List.of(), total);
 	}
 
+	/**
+	 * The manifest of this save revision for this session. An empty capture is refused: a world manifest with no
+	 * entries would tell a client it has everything while there is nothing to stage.
+	 */
 	public static SyncPackets.WorldManifest forSession(WorldManifest manifest, UUID sessionId, UUID serverUuid,
 													   UUID worldUuid, long generation) {
 		Objects.requireNonNull(manifest, "manifest");

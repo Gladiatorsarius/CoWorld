@@ -165,13 +165,17 @@ public final class ClientNetworkBridge {
 	private static final int WORLD_TRANSFER_RETRY_TICKS = 20;
 	/** The directory under the cache root the received world parts are staged in. */
 	private static final String WORLD_TRANSFER_STORE = "world-transfer";
-	/** Ticks without a written world part. Written by the part writer, read on the client thread. */
-	private volatile int worldStallTicks;
+	/**
+	 * Ticks without a written world part. The client thread counts it and the part writer clears it, so it is atomic: a
+	 * clear that raced an increment must not be lost, or the launch deadline would restart behind the transfer.
+	 */
+	private final java.util.concurrent.atomic.AtomicInteger worldStallTicks =
+		new java.util.concurrent.atomic.AtomicInteger();
 	/**
 	 * Writes the received world parts in the order they arrived, on a worker of its own: the client thread cannot wait
 	 * for a part's disk write, and the shared sync worker is busy with the have-list's hashing.
 	 */
-	private final WorldPartWriter worldParts = new WorldPartWriter(partWorker(), () -> worldStallTicks = 0);
+	private final WorldPartWriter worldParts = new WorldPartWriter(partWorker(), () -> worldStallTicks.set(0));
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
@@ -491,20 +495,19 @@ public final class ClientNetworkBridge {
 		ClientWorldTransfer transfer = worldTransfer;
 		var status = transfer == null ? ClientTransferStatus.NONE : transfer.gateStatus();
 		boolean complete = transfer != null && transfer.complete();
-		var decision = WorldLaunchGate.decide(status, complete, worldStallTicks, WORLD_TRANSFER_DEADLINE_TICKS);
+		var decision = WorldLaunchGate.decide(status, complete, worldStallTicks.get(), WORLD_TRANSFER_DEADLINE_TICKS);
 		if (decision == WorldLaunchGate.Decision.WAIT) {
-			worldStallTicks++;
+			int stalled = worldStallTicks.incrementAndGet();
 			// Asking for more while the writer still holds parts would only queue them behind each other: the writer
 			// says when it holds as much as it should before the transfer asks the server for another answer.
 			if (!worldParts.saturated()
-				&& WorldLaunchGate.shouldAskAgain(complete, worldStallTicks, WORLD_TRANSFER_RETRY_TICKS)) {
+				&& WorldLaunchGate.shouldAskAgain(complete, stalled, WORLD_TRANSFER_RETRY_TICKS)) {
 				askForTheRest(transfer);
 			}
 			return;
 		}
 		pendingChildLaunch = null;
-		int waited = worldStallTicks;
-		worldStallTicks = 0;
+		int waited = worldStallTicks.getAndSet(0);
 		if (decision == WorldLaunchGate.Decision.REFUSE) {
 			String reason = WorldLaunchGate.reason(status, transfer == null ? null : transfer.reason());
 			// A launch that ran out of time will not install this transfer, so its staged bytes are not left on disk:
@@ -680,7 +683,7 @@ public final class ClientNetworkBridge {
 		syncBridge.onAcceptedRevision(manifest -> Minecraft.getInstance().execute(() -> {
 			// The world transfer decides when the child may start: a transfer still receiving holds the launch, one
 			// that was refused stops it, and a client that was offered no manifest launches as it always did.
-			worldStallTicks = 0;
+			worldStallTicks.set(0);
 			pendingChildLaunch = manifest;
 		}));
 		ClientPlayConnectionEvents.JOIN.register((listener, sender, client) -> {
@@ -712,7 +715,7 @@ public final class ClientNetworkBridge {
 				// A new session starts its own world transfer: nothing of the previous one may be reused for it, and
 				// a launch still pending from it must not start on the old world.
 				pendingChildLaunch = null;
-				worldStallTicks = 0;
+				worldStallTicks.set(0);
 				var previousTransfer = worldTransfer;
 				if (previousTransfer != null) previousTransfer.clear();
 				worldTransfer = null;
@@ -800,7 +803,7 @@ public final class ClientNetworkBridge {
 			// A pending launch must not start on a connection that is gone, and the next session starts its own
 			// transfer: nothing of this one may be reused for it.
 			pendingChildLaunch = null;
-			worldStallTicks = 0;
+			worldStallTicks.set(0);
 			var transfer = worldTransfer;
 			if (transfer != null) transfer.clear();
 			worldTransfer = null;

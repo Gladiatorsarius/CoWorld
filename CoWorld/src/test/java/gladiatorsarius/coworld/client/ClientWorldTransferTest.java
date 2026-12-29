@@ -304,4 +304,23 @@ class ClientWorldTransferTest {
 
 		assertFalse(Files.exists(staged), "a transfer that will not be installed keeps nothing on disk");
 	}
+
+	@Test
+	void aFailedInstallKeepsNoStagedBytesBehind() throws Exception {
+		var state = transfer();
+		state.onManifest(manifest(1L, "level.dat", "level"));
+		Path level = temp.resolve("child").resolve("world");
+		// The bytes do not match the manifest hash, so the install verifies them and refuses the transfer.
+		state.onPart(new SyncPackets.SyncWorldPart(SESSION, theRevision, 0, 0L, 5L, content("LEVEL")));
+		Path staged;
+		try (var revisions = Files.list(temp.resolve("transfers"))) {
+			staged = revisions.findFirst().orElseThrow();
+		}
+		assertTrue(Files.exists(staged.resolve("level.dat")), "the part that arrived was written");
+
+		assertFalse(state.installInto(level));
+
+		assertEquals(ClientWorldTransfer.Status.REFUSED, state.status());
+		assertFalse(Files.exists(staged), "a transfer that cannot be installed keeps nothing on disk");
+	}
 }

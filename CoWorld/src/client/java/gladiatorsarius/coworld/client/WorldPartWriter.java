@@ -65,7 +65,9 @@ final class WorldPartWriter {
 	private void write(ClientWorldTransfer transfer, SyncPackets.SyncWorldPart part) {
 		try {
 			if (!transfer.onPart(part)) {
-				CoWorldLog.debug("[sync] world part ignored entry={} reason=not this revision", part.entryIndex());
+				// Not taken: another revision, or a transfer that is no longer receiving because it was refused or
+				// already installed. The status is what tells those apart.
+				CoWorldLog.debug("[sync] world part ignored entry={} status={}", part.entryIndex(), transfer.status());
 				return;
 			}
 			progress.run();

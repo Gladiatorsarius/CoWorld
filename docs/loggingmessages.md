@@ -120,7 +120,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[sync]` | `world have-list ignored session={} reason=answered too recently` | A client repeated its have-list inside the answer interval, so it is refused rather than reading and sending part of the save on the server thread again. |
 | `CoWorldServer` | `[sync]` | `world parts sent session={} held={} parts={} bytes={} remaining={}` | One answer to a have-list: how many entries the client's answer named, how many parts and bytes this answer carried, and how many parts the next answer still owes. |
 | `CoWorldClient` | `[sync]` | `world manifest offered revision={} held={} of {}` | The offered world revision, how many of its entries this client already holds, and how many it has. |
-| `CoWorldClient` | `[sync]` | `world part ignored entry={} reason=not this revision` | A world part named another revision, so it was dropped instead of written into this transfer's staging. |
+| `CoWorldClient` | `[sync]` | `world part ignored entry={} status={}` | A world part was not written: it named another revision, or the transfer it belongs to is no longer receiving because it was refused or already installed, which the status names. |
 | `CoWorldClient` | `[sync]` | `world transfer complete revision={}` | Every entry of the offered revision is here, by arrival or by reuse, so the install may run. |
 | `CoWorldClient` | `[sync]` | `world transfer asked again revision={} held={} of {}` | The client repeated its have-list for a transfer that is still owed parts, with what it holds now, so the answer resumes it. |
 | `CoWorldClient` | `[sync]` | `world transfer ask failed reason={}` | The repeated have-list could not be sent; the next retry asks again. |
@@ -323,7 +323,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `snapshot install failed chunk={} reason={}` | The snapshot install threw; the chunk is not installed and the reason is kept. |
 | `CoWorldServer` | `[subserver]` | `chunk abandoned after {} tails without a published light chunk={}` | The engine never published the light the install queued within the tail budget, so the chunk is dropped instead of waiting forever. |
 | `CoWorldServer` | `[sync]` | `snapshot refused: the session limit cannot pay for one part` | The session's sync bucket cannot fund a single snapshot part, so no snapshot is queued for it. |
-| `CoWorldServer` | `[sync]` | `world manifest unavailable player={} reason={}` | The world manifest could not be built, so the client is offered none and stages nothing; the reason names the failure or a full manifest queue. |
+| `CoWorldServer` | `[sync]` | `world manifest unavailable player={} reason={}` | The world manifest could not be built, so the client is offered none and stages nothing; the reason names the failure. |
 | `CoWorldServer` | `[sync]` | `world transfer stopped session={} reason={}` | A world answer stopped on a read failure or a refused have-list; the client keeps what arrived and asks again for the rest. |
 | `CoWorldClient` | `[sync]` | `world transfer refused reason={}` | This client's world transfer cannot finish, so the launch is refused rather than started on a world the server did not finish giving it. |
 | `CoWorldClient` | `[subserver]` | `child launch refused reason={} waited_ticks={}` | The launch was refused because the world transfer was refused or made no progress inside the deadline, with the ticks it went without progress. |

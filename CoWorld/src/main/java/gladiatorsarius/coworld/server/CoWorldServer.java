@@ -1654,29 +1654,24 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		// The capture reads and hashes the save's metadata, datapacks and player data, so it runs on its own thread;
 		// the session is remembered and the packet sent on the server thread, in that order, so an answer can never
 		// name a revision this server has not recorded yet.
-		try {
-			WORLD_MANIFESTS.execute(() -> WorldManifestSend.send(
-				() -> WorldManifestSource.capture(server, sessionId),
-				captured -> {
-					try {
-						server.execute(() -> {
-							// The capture runs on its own thread, so the player may be gone by the time it lands:
-							// a session that has disconnected is remembered for nobody and sent nothing.
-							if (player.hasDisconnected()) return;
-							worldTransfers.remember(sessionId, captured.manifest(), captured.wire().revisionId(),
-								syncSpeedLimit);
-							sendPayload(player, sender, captured.wire());
-						});
-					} catch (java.util.concurrent.RejectedExecutionException stopping) {
-						// The server is on its way down; a session that is closing needs no manifest.
-						CoWorldLog.warn("[sync] world manifest unavailable player={} reason=server stopping", name);
-					}
-				},
-				reason -> CoWorldLog.warn("[sync] world manifest unavailable player={} reason={}", name, reason)));
-		} catch (java.util.concurrent.RejectedExecutionException full) {
-			CoWorldLog.warn("[sync] world manifest unavailable player={} reason=queue full", name);
-		}
-	}
+		WORLD_MANIFESTS.execute(() -> WorldManifestSend.send(
+			() -> WorldManifestSource.capture(server, sessionId),
+			captured -> {
+				try {
+					server.execute(() -> {
+						// The capture runs on its own thread, so the player may be gone by the time it lands:
+						// a session that has disconnected is remembered for nobody and sent nothing.
+						if (player.hasDisconnected()) return;
+						worldTransfers.remember(sessionId, captured.manifest(), captured.wire().revisionId(),
+							syncSpeedLimit);
+						sendPayload(player, sender, captured.wire());
+					});
+				} catch (java.util.concurrent.RejectedExecutionException stopping) {
+					// The server is on its way down; a session that is closing needs no manifest.
+					CoWorldLog.warn("[sync] world manifest unavailable player={} reason=server stopping", name);
+				}
+			},
+			reason -> CoWorldLog.warn("[sync] world manifest unavailable player={} reason={}", name, reason)));
 
 	/**
 	 * A client's answer to its world manifest: the entries it already holds, verified by hash. Only the rest travels,
