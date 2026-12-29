@@ -42,6 +42,97 @@ loom {
 	}
 }
 
+// The game test server runs only the tests a selector matches, so a lane can run its own test instead
+// of the whole suite. A selector is one namespaced wildcard pattern over the test ids, for example
+// coworld-gametest:block_entity_marks_game_test_*: a test's id is its entrypoint class and method in
+// snake case. Pass one with -PgameTestFilter=<selector>.
+def gameTestFilter = providers.gradleProperty('gameTestFilter')
+def gameTestSources = fileTree('src/gametest/java').matching { include '**/*.java' }
+// The id in src/gametest/resources/fabric.mod.json, which is the namespace of every test id.
+def gameTestModId = 'coworld-gametest'
+
+def gameTestIdsFrom = { FileCollection sources ->
+	def ids = []
+	sources.files.sort { it.path }.each { source ->
+		def simple = source.name.substring(0, source.name.length() - '.java'.length())
+		def lines = source.getText('UTF-8').readLines()
+		for (int i = 0; i < lines.size(); i++) {
+			if (!(lines[i] ==~ /\s*@GameTest\b.*/)) continue
+			for (int j = i + 1; j < lines.size(); j++) {
+				def line = lines[j].trim()
+				if (line.isEmpty() || line.startsWith('@')) continue
+				def method = (line =~ /([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/)
+				if (method.find()) {
+					ids << "${gameTestModId}:" + (simple + '_' + method.group(1)).replaceAll(/([a-z])([A-Z])/, '$1_$2').toLowerCase()
+				}
+				break
+			}
+		}
+	}
+	ids.sort()
+}
+
+// What the server does with a selector, from ResourceSelectorArgument in 26.3: read the leading
+// characters allowed in an identifier plus * and ?, read a missing namespace as minecraft:, then
+// wildcard-match that pattern against the id.
+def gameTestPattern = { String selector ->
+	def allowed = '0123456789abcdefghijklmnopqrstuvwxyz_:/.-*?'
+	def end = 0
+	while (end < selector.length() && allowed.indexOf((int) selector.charAt(end)) >= 0) end++
+	def pattern = selector.substring(0, end)
+	pattern.contains(':') ? pattern : 'minecraft:' + pattern
+}
+
+def gameTestGlob = { String pattern ->
+	def regex = new StringBuilder()
+	pattern.each { character ->
+		if (character == '*' as char) {
+			regex.append('.*')
+		} else if (character == '?' as char) {
+			regex.append('.')
+		} else {
+			if ('\\^$.|+()[]{}'.indexOf((int) character) >= 0) regex.append('\\')
+			regex.append(character)
+		}
+	}
+	regex.toString()
+}
+
+tasks.register('gameTestIds') {
+	group = 'verification'
+	description = 'Print every game test id, so one can be picked for -PgameTestFilter.'
+	inputs.files(gameTestSources).withPropertyName('gameTestSources')
+	doLast {
+		println gameTestIdsFrom(gameTestSources).join('\n')
+	}
+}
+
+tasks.register('checkGameTestFilter') {
+	group = 'verification'
+	description = 'Fail before the server boots when -PgameTestFilter selects no game test.'
+	inputs.files(gameTestSources).withPropertyName('gameTestSources')
+	doLast {
+		def selector = gameTestFilter.getOrNull()
+		if (selector == null) return
+		def ids = gameTestIdsFrom(gameTestSources)
+		def pattern = gameTestPattern(selector)
+		def selected = ids.findAll { it ==~ gameTestGlob(pattern) }
+		if (selected.isEmpty()) {
+			throw new GradleException("-PgameTestFilter=${selector} selects no game test: the server reads the "
+				+ "selector as ${pattern} (a selector without a namespace is read as minecraft:<selector>), and ids "
+				+ "are ${gameTestModId}:<entrypoint class and method in snake case>. Run ./gradlew gameTestIds for the list.")
+		}
+		println "-PgameTestFilter=${selector} selects ${selected.size()} of ${ids.size()} game tests"
+	}
+}
+
+tasks.named('runGameTest') {
+	dependsOn 'checkGameTestFilter'
+	if (gameTestFilter.isPresent()) {
+		systemProperty 'fabric-api.gametest.filter', gameTestFilter.get()
+	}
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
