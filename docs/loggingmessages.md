@@ -194,6 +194,9 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `snapshot part refused reason={}` | The snapshot reassembler refused a part and names why. |
 | `CoWorldCommon` | `[install]` | `verification deferred chunk={} reason={}` | The deferred verification could not take a light read at this tail (the worker holds the publication gate, or a queued section is not published yet); the chunk stays pending and a later tail reads it. |
 | `CoWorldServer` | `[sync]` | `snapshot capture declined: light publication busy` | The engine's worker held the publication gate, so this column's capture was declined for this tick. The gate's normal one-shot refusal, which the sender retries on a later tick. |
+| `CoWorldServer` | `[subserver]` | `snapshot deferred before reading chunk={} reason={}` | The snapshot's first capture met a column the engine has not published, so nothing was written and the snapshot goes back to the front of the intake for a later tail. |
+| `CoWorldServer` | `[subserver]` | `snapshot deferred chunk={} tick={}` | The same snapshot was offered again at this tail; the count behind it is bounded like the verification wait. |
+| `CoWorldCommon` | `[install]` | `flag restore deferred chunk={} reason={}` | The light-correct flag restore met a publication that moved under it. The restore is idempotent, so the chunk stays pending and a later tail tries again. |
 
 ## Warnings and errors (always shown)
 
@@ -243,4 +246,5 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[ownership]` | `state-domains.json failed closed: {}` | The mod state-domain declaration could not be read or was malformed, so every modded chunk is pinned to the real server for this run: the parse or read failure. |
 | `CoWorldCommon` | `[install]` | `comparison failed chunk={} reason={} at={}` | The install tail's comparison threw instead of answering; the frame that threw is named and the install reports `FAILED`. |
 | `CoWorldCommon` | `[install]` | `verification failed chunk={} reason={} at={}` | The deferred verification threw instead of answering, including on its first light read; the frame that threw is named and the install reports `FAILED`. |
-| `CoWorldServer` | `[sync]` | `snapshot capture declined chunk={},{} reason={}` | A column's snapshot capture was declined because its light has not settled; named once per column, and the tick's capture budget is given back so another session can use it. |
+| `CoWorldServer` | `[sync]` | `snapshot capture declined chunk={},{} reason={}` | A column's snapshot capture was declined because its light has not settled; named once per column. The tick's capture budget is given back only when the attempt read nothing: this one had already written the chunk. |
+| `CoWorldServer` | `[subserver]` | `snapshot abandoned after {} tails without a readable chunk={}` | A chunk the engine never made readable was abandoned after the deferral bound, rather than cycling for the life of the session. |

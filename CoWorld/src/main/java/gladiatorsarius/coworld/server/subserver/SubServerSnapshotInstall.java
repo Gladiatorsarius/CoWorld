@@ -28,6 +28,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
@@ -248,7 +249,7 @@ public final class SubServerSnapshotInstall {
 				// The column's light has not settled, so this snapshot cannot be read at this tail. Nothing has been
 				// written and nothing has been compared: the caller offers the snapshot again rather than dropping the
 				// chunk, which is what FAILED from here used to do through untrustworthy().
-				CoWorldLog.debug("[subserver] snapshot capture declined chunk={} reason={}",
+				CoWorldLog.debug("[subserver] snapshot deferred before reading chunk={} reason={}",
 					position.x() + "," + position.z(), busy.getMessage());
 				return new Result(Outcome.PENDING_VERIFICATION, null, null);
 			}
@@ -449,6 +450,12 @@ public final class SubServerSnapshotInstall {
 		/** Installs that wrote their chunk and are waiting for the engine to publish the light they queued. */
 		private final Map<Key, Held> pending = new LinkedHashMap<>();
 		/**
+		 * Snapshots whose chunk could not be read at the tail they were offered at. Nothing was written for them, so
+		 * they are offered again rather than dropped, and the count is what stops a column the engine never publishes
+		 * from cycling forever.
+		 */
+		private final Map<Key, Integer> deferrals = new HashMap<>();
+		/**
 		 * How many tails a pending install may wait for the engine to publish its light. One verification runs per
 		 * tail, so this is also the number of ticks: a worker that never publishes must not hold a chunk forever.
 		 */
@@ -536,9 +543,32 @@ public final class SubServerSnapshotInstall {
 			}
 			var catchUp = new ChunkCatchUpSession(UUID.randomUUID());
 			Result result = installer.install(snapshot, catchUp);
+			var key = new Key(snapshot.dimension().toString(), position);
+			if (result != null && result.deferredBeforeReading()) {
+				// The chunk could not be read at this tail, so nothing was written and nothing compared: the snapshot
+				// goes back to the front of the intake for the next tail instead of being refused. Bounded like the
+				// verification wait, so a column the engine never publishes is abandoned with a warning rather than
+				// cycling forever.
+				int deferred;
+				synchronized (this) {
+					deferred = deferrals.merge(key, 1, Integer::sum);
+					if (deferred <= MAX_VERIFY_ATTEMPTS) waiting.addFirst(snapshot);
+					else deferrals.remove(key);
+				}
+				if (deferred > MAX_VERIFY_ATTEMPTS) {
+					ResidentChunkGeneralInstall.forgetLightRequeues(snapshot.dimension().toString(), position);
+					CoWorldLog.warn("[subserver] snapshot abandoned after {} tails without a readable chunk={}",
+						deferred - 1, snapshot.x() + "," + snapshot.z());
+					return new Attempt(snapshot, null, Outcome.REFUSED_UNVERIFIED);
+				}
+				CoWorldLog.debug("[subserver] snapshot deferred chunk={} tick={}",
+					snapshot.x() + "," + snapshot.z(), snapshot.completedTick());
+				return new Attempt(snapshot, null, Outcome.PENDING_VERIFICATION);
+			}
 			if (result != null && result.awaitsVerification()) {
 				synchronized (this) {
-					pending.put(new Key(snapshot.dimension().toString(), position), new Held(result.pending(), 0));
+					deferrals.remove(key);
+					pending.put(key, new Held(result.pending(), 0));
 				}
 				CoWorldLog.debug("[subserver] snapshot pending verification chunk={} tick={}",
 					snapshot.x() + "," + snapshot.z(), snapshot.completedTick());
@@ -551,6 +581,9 @@ public final class SubServerSnapshotInstall {
 				return new Attempt(snapshot, null, outcome);
 			}
 			var anchor = result.anchor();
+			synchronized (this) {
+				deferrals.remove(key);
+			}
 			versions.anchor(position, anchor.completedTick(), anchor.version());
 			CoWorldLog.debug("[subserver] snapshot installed chunk={} tick={} version={} generation={}",
 				snapshot.x() + "," + snapshot.z(), anchor.completedTick(), anchor.version(), anchor.generation());
@@ -586,6 +619,8 @@ public final class SubServerSnapshotInstall {
 					synchronized (this) {
 						pending.remove(entry.getKey(), held);
 					}
+					ResidentChunkGeneralInstall.forgetLightRequeues(snapshot.dimension().toString(),
+						entry.getKey().position());
 					CoWorldLog.warn("[subserver] chunk abandoned after {} tails without a published light chunk={}",
 						held.attempts(), entry.getKey().position().x() + "," + entry.getKey().position().z());
 					settled.add(new Attempt(snapshot, null, Outcome.REFUSED_UNVERIFIED));
@@ -625,6 +660,7 @@ public final class SubServerSnapshotInstall {
 
 		/** Drop one chunk's deferred install: this child released it, or the session it belonged to ended. */
 		public synchronized boolean dropPending(String dimension, ChunkPos position) {
+			ResidentChunkGeneralInstall.forgetLightRequeues(dimension, position);
 			return pending.remove(new Key(dimension, position)) != null;
 		}
 
@@ -632,6 +668,8 @@ public final class SubServerSnapshotInstall {
 		public synchronized int dropAllPending() {
 			int dropped = pending.size();
 			pending.clear();
+			deferrals.clear();
+			ResidentChunkGeneralInstall.forgetAllLightRequeues();
 			return dropped;
 		}
 

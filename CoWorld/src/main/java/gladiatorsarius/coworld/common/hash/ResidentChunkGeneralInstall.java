@@ -11,6 +11,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -63,13 +64,30 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	/**
-	 * How many times one column's deferred verification has re-queued the snapshot's light. Only the server thread
-	 * calls the verification, and an entry lives from the first differing publication to the verdict that ends it.
+	 * How many times one column's deferred verification has re-queued the snapshot's light. An entry lives from the
+	 * first differing publication to the verdict that ends it; the intake forgets it when the install it belongs to
+	 * ends without one, so an abandoned chunk does not leave a count behind for a later install to inherit.
 	 */
-	private static final Map<String, Integer> lightRequeues = new HashMap<>();
+	private static final Map<Column, Integer> lightRequeues = new ConcurrentHashMap<>();
+	/** One column, by dimension and position. */
+	private record Column(String dimension, int x, int z) {
+	}
 	/** The key one column's re-queue count lives under. */
-	private static String columnKey(ServerLevel level, ChunkPos position) {
-		return level.dimension().identifier() + "@" + position.x() + "," + position.z();
+	private static Column columnKey(ServerLevel level, ChunkPos position) {
+		return new Column(level.dimension().identifier(), position.x(), position.z());
+	}
+
+	/**
+	 * Forget a column's re-queue count: the deferred verification it belonged to ended without a verdict, so a later
+	 * install into the same column starts from zero rather than inheriting this one's re-queues.
+	 */
+	public static void forgetLightRequeues(String dimension, ChunkPos position) {
+		lightRequeues.remove(new Column(dimension, position.x(), position.z()));
+	}
+
+	/** Forget every re-queue count, for a session that stopped or a commit that supersedes its installs. */
+	public static void forgetAllLightRequeues() {
+		lightRequeues.clear();
 	}
 
 	/** A difference that survives this many re-queues is the destination's light, not a busy engine. */
@@ -278,6 +296,12 @@ public final class ResidentChunkGeneralInstall {
 		lightRequeues.remove(columnKey(level, position));
 		try {
 			ResidentChunkLightBoundary.restoreFlagAtPausedTickTail(level, target, batch);
+		} catch (PublishedLightGate.Busy busy) {
+			// The flag restore reads the publication and is idempotent, so a publication that moved under it is a tail
+			// to try again rather than light that is not the snapshot's.
+			CoWorldLog.debug("[install] flag restore deferred chunk={} reason={}", position.x() + "," + position.z(),
+				busy.getMessage());
+			return Outcome.PENDING_VERIFICATION;
 		} catch (RuntimeException light) {
 			CoWorldLog.info("[install] section refused chunk={} section=light reason={}",
 				position.x() + "," + position.z(), light);
@@ -292,7 +316,13 @@ public final class ResidentChunkGeneralInstall {
 			// terrain, not a copy of anything the snapshot owns.
 			var published = ResidentChunkLightBoundary.publication(level, position, lightRows);
 			if (published == ResidentChunkLightBoundary.Publication.PUBLISHED) return Outcome.INSTALLED;
-			if (published == ResidentChunkLightBoundary.Publication.QUEUED) return Outcome.PENDING_VERIFICATION;
+			if (published == ResidentChunkLightBoundary.Publication.QUEUED
+				|| published == ResidentChunkLightBoundary.Publication.BYTES_DIFFER) {
+				// This is the same state the first read answers a wait for: the engine is still writing the light the
+				// restore just re-queued, so bytes that differ here are a tail to read again, not a verdict. Only a
+				// layer the engine never queued at all means no later tail publishes the snapshot's light.
+				return Outcome.PENDING_VERIFICATION;
+			}
 			byte[] expected = withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits);
 			byte[] after = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), entities,
 				partitions);

@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -240,6 +241,31 @@ class ChunkSnapshotSenderTest {
 
 		assertEquals(OWNED, new ChunkPos(deferred.orElseThrow().x(), deferred.orElseThrow().z()));
 		assertEquals(1, order.size());
+	}
+
+	@Test
+	void aDeclineThatReadTheChunkKeepsTheTickSpent() {
+		var budget = new ServerCaptureBudget();
+		var tick = new long[]{10L};
+		var sender = sender(chunk -> Optional.of(new ChunkSnapshotSender.Boundary(tick[0], 3L, 0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.declined(true), budget);
+
+		assertTrue(sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of()).isEmpty());
+
+		assertTrue(budget.spent(tick[0]),
+			"a capture that read the chunk before the light refused it spent the tick's capture");
+	}
+
+	@Test
+	void aDeclineBeforeReadingGivesTheTickBack() {
+		var budget = new ServerCaptureBudget();
+		var tick = new long[]{10L};
+		var sender = sender(chunk -> Optional.of(new ChunkSnapshotSender.Boundary(tick[0], 3L, 0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.declined(false), budget);
+
+		assertTrue(sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of()).isEmpty());
+
+		assertFalse(budget.spent(tick[0]), "a capture that read nothing did not spend the tick's capture");
 	}
 
 	@Test

@@ -424,6 +424,11 @@ public final class SnapshotGeneralInstallGameTest {
 				pending.set(install.pending());
 				return;
 			}
+			if (install.deferredBeforeReading()) {
+				// The install's own first capture met a section the engine has not published, so nothing was written:
+				// the next tail offers the same snapshot again.
+				return;
+			}
 			result.set(install);
 			return;
 		}
