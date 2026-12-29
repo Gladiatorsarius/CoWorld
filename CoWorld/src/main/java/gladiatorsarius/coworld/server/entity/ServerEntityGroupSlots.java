@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.EntityRestoreCore;
 import gladiatorsarius.coworld.common.hash.EntityStateBytes;
 import gladiatorsarius.coworld.common.protocol.GroupPackets.Member;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -41,11 +42,24 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 		Objects.requireNonNull(members, "members");
 		var created = new ArrayList<Entity>();
 		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
+		var decoded = new ArrayList<CompoundTag>(members.size());
+		// Every member is read and checked before anything is created, because one member that must not be here has to
+		// leave the level exactly as it was: a player is never a group member (docs/entity-handover.md), and a payload
+		// that names one is refused here rather than created and then undone.
+		for (Member member : members) {
+			var data = EntityStateBytes.decode(member.data(), limits);
+			var type = Identifier.tryParse(data.getStringOr("id", ""));
+			if (type == null) throw new IllegalStateException("member has no entity type: " + member.uuid());
+			if (EntityRestoreCore.isPlayerType(type)) {
+				throw new IllegalStateException("a player is not a group member: " + member.uuid());
+			}
+			decoded.add(data);
+		}
 		try {
-			for (Member member : members) {
-				var data = EntityStateBytes.decode(member.data(), limits);
+			for (int index = 0; index < members.size(); index++) {
+				var member = members.get(index);
+				var data = decoded.get(index);
 				var type = Identifier.tryParse(data.getStringOr("id", ""));
-				if (type == null) throw new IllegalStateException("member has no entity type: " + member.uuid());
 				var entity = EntityRestoreCore.create(level, member.uuid(), type,
 					EntityRestoreCore.withoutPassengers(data))
 					.orElseThrow(() -> new IllegalStateException("member could not be created: " + member.uuid()));

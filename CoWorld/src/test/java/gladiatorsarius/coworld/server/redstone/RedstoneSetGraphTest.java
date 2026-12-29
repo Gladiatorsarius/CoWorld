@@ -21,6 +21,17 @@ class RedstoneSetGraphTest {
     private static final Set<Chunk> SQUARE = Set.of(A, B, C, D);
 
     @Test
+    void matchesRevisionOnlyTheObservedStampOfThatChunk() {
+        var graph = graph(Coverage.COMPLETE);
+        graph.observe(A, NEXT);
+
+        assertTrue(graph.matchesRevision(DIMENSION, A, NEXT));
+        assertFalse(graph.matchesRevision(DIMENSION, A, FIRST));
+        assertFalse(graph.matchesRevision(DIMENSION, B, NEXT));
+        assertFalse(graph.matchesRevision("test:other", A, NEXT));
+    }
+
+    @Test
     void removalKeepsAnAlternateRoute() {
         var graph = square(Coverage.COMPLETE);
         replace(graph, A, NEXT, Set.of(BC, CD, DA));

@@ -21,8 +21,6 @@ import java.util.UUID;
 
 /** A detached mount graph for the closed non-player subset of one exact transfer unit. */
 public final class SnapshotEntityGraph {
-	private static final Identifier PLAYER = Identifier.withDefaultNamespace("player");
-
 	public record Member(UUID uuid, ChunkPos capturedIn, Identifier type, Optional<UUID> vehicle, List<UUID> passengers) {
 		public Member {
 			passengers = List.copyOf(passengers);
@@ -79,7 +77,7 @@ public final class SnapshotEntityGraph {
 				if (type == null || !type.toString().equals(id.value())) {
 					throw new IllegalArgumentException("invalid snapshot entity type ID");
 				}
-				if (type.equals(PLAYER)) {
+				if (EntityRestoreCore.isPlayerType(type)) {
 					throw new IllegalArgumentException("snapshot player state requires its separate authority path");
 				}
 				var vehicle = data.contains("vehicle") ? Optional.of(uuid(data.get("vehicle"))) : Optional.<UUID>empty();

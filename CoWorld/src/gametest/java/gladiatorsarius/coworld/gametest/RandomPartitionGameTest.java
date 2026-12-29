@@ -1,0 +1,55 @@
+package gladiatorsarius.coworld.gametest;
+
+import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.gametest.support.GameTestCapture;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
+
+import java.util.List;
+
+/**
+ * The {@code random} root of a captured chunk, filled from the partition the production seed provider creates.
+ *
+ * <p>adapter.md fixes the model: one partition per chunk keyed by dimension and chunk coordinates, created once from a
+ * server-provided seed and then evolving, and a snapshot carries it in the {@code random} root. This runs that whole
+ * path on a live server, which a unit test cannot: the seed provider draws through the production code with a fixed
+ * seed so the fixture stays deterministic, the capture refuses while the level is handling a tick, and the restore has
+ * to produce the same continuation. The legacy range the provider must stay inside is a unit test's business, not
+ * this one's.
+ */
+public final class RandomPartitionGameTest {
+	/** How many draws the restored stream has to repeat, per the continuation check in adapter.md. */
+	private static final int DRAWS = 8;
+
+	@GameTest
+	public void theRandomRootCarriesTheServerSeededPartition(GameTestHelper helper) {
+		var target = helper.absolutePos(new BlockPos(0, 1, 0));
+		GameTestCapture.onceAtServerTail(helper, "random partition", level -> {
+			var position = GameTestCapture.chunkOf(target);
+			var partitions = GameTestCapture.partitionsAt(level, position);
+			var live = partitions.drawsAt(target);
+			// Draw first, so the captured state has to carry a stream that has already moved: a capture that wrote the
+			// seed it was given, and nothing else, cannot pass the continuation check below.
+			for (int draw = 0; draw < DRAWS; draw++) {
+				live.nextInt();
+			}
+			var root = GameTestCapture.rootAtWithPartitions(level, position, List.of(), partitions);
+			var captured = RngCapture.PartitionState.read(root.getCompound("random").orElseThrow());
+			var restoredPartitions = new RngCapture.Partitions();
+			restoredPartitions.install(position, captured);
+			var restored = restoredPartitions.drawsAt(target);
+			for (int draw = 0; draw < DRAWS; draw++) {
+				int fromLive = live.nextInt();
+				int fromRestored = restored.nextInt();
+				if (fromLive != fromRestored) {
+					return "draw " + draw + " came back " + fromRestored + " instead of " + fromLive;
+				}
+			}
+			return "ok";
+		});
+	}
+}
