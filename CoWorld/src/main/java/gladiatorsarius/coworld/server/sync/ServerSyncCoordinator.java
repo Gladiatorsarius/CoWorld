@@ -130,6 +130,8 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		private CacheDeclaration declared;
 		private volatile int failureReason;
 		private volatile boolean closed;
+		/** Admitted from a cache this server confirmed, so there is nothing to send and nothing to wait for. */
+		private volatile boolean cacheAdmitted;
 		private final SyncSendLedger ledger = new SyncSendLedger();
 		private boolean manifestSent;
 		private boolean needsTransfer;
@@ -180,9 +182,22 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		if (session == null || session.closed) {
 			return false;
 		}
-		var admission = session.admission;
+		return readyForClaim(session.cacheAdmitted, session.admission, session.producerDone,
+			session.reading.get(), session.outbound.isEmpty());
+	}
+
+	/**
+	 * Whether a session holds everything a claim needs. A session admitted from cache never sent a manifest and
+	 * has no admission to be ADMITTED, but its files are in place and nothing is in flight, which is the same
+	 * state a finished transfer ends in.
+	 */
+	static boolean readyForClaim(boolean cacheAdmitted, SyncAdmission admission, boolean producerDone,
+								 boolean reading, boolean outboundEmpty) {
+		if (cacheAdmitted) {
+			return true;
+		}
 		return admission != null && admission.phase() == SyncAdmission.Phase.ADMITTED
-			&& session.producerDone && !session.reading.get() && session.outbound.isEmpty();
+			&& producerDone && !reading && outboundEmpty;
 	}
 
 	/**
@@ -308,9 +323,10 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				player.getGameProfile().name(), decision.reason());
 			return false;
 		}
-		session.closed = true;
-		sessions.remove(player, session);
-		unbindSession(session);
+		// The session stays registered: it has nothing to send, but it is what a claim, a relay charge and a
+		// snapshot send look up, and a player whose files were already in place still has to be able to receive
+		// both. Closing it here would make every rejoin and every warm cache permanently ineligible.
+		session.cacheAdmitted = true;
 		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
 		return true;
 	}
@@ -328,6 +344,9 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 
 	public void tick() {
 		sessions.forEach((player, session) -> {
+			if (session.cacheAdmitted) {
+				return;
+			}
 			if (session.failureReason != 0) {
 				abort(player, session, session.failureReason);
 				return;
