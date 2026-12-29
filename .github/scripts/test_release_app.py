@@ -77,6 +77,12 @@ class ReleaseAppTests(unittest.TestCase):
                 self.git('commit', '-qm', subject, '--allow-empty')
                 self.assertEqual(expected, release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
 
+    def test_a_perf_change_plans_a_patch_release(self):
+        self.git('switch', '-qc', 'perf-only', self.anchor)
+        self.git('commit', '-qm', 'perf(adapter): a speedup', '--allow-empty')
+        perf = self.git('rev-parse', 'HEAD')
+        self.assertEqual(release.Plan(perf, '0.4.1-alpha'), release.candidate_plan(self.root, REPO, perf))
+
     def test_a_merge_commit_is_read_by_its_pull_request_title(self):
         self.git('switch', '-qc', 'merge-perf', self.anchor)
         self.git('commit', '-q', '--allow-empty', '-m', 'Merge pull request #7 from Gladiatorsarius/perf-adapter',
