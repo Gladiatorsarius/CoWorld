@@ -157,7 +157,11 @@ public final class HeldChunk {
 				// candidate is what it should take instead.
 				return next("the held chunk was loaded before the hold took it: " + position());
 			}
-			level.getChunkSource().addTicketWithRadius(inert ? INERT : HOLD, position(), HOLD_RADIUS);
+			// The radius is the chunk's level, and the level is what getFullStatus() reports: radius one puts the
+			// chunk at level 31, which reads as block ticking whether or not the ticket's flags put it in the
+			// simulation graph. An install hold wants that level; a capture-only hold must stay at FULL, which is
+			// radius zero, or the fixture asserts a tick that the ticket itself caused.
+			level.getChunkSource().addTicketWithRadius(inert ? INERT : HOLD, position(), inert ? 0 : HOLD_RADIUS);
 			holding = true;
 			return new Ready(null, null);
 		}
