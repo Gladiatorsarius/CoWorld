@@ -20,10 +20,19 @@ import java.util.List;
  * a config that is never loaded raises no error even with {@code required: true}.
  */
 public final class MixinAppliedGameTest {
+	/** The marker every handler this mod injects carries, in the name the mixin declares it under. */
+	private static final String MARKER = "coworld$";
+
+	/**
+	 * The mod's own handler names on a target class. Mixin does not keep a handler's name: it declares
+	 * {@code handler$<hash>$coworld$<name>}, so the marker is what identifies the handler and the segment after it is
+	 * the name the mixin wrote. Comparing whole declared names against a bare name therefore never matches.
+	 */
 	private static List<String> injectedHandlers(Class<?> target) {
 		return Arrays.stream(target.getDeclaredMethods())
 			.map(Method::getName)
-			.filter(name -> name.contains("coworld$"))
+			.filter(name -> name.contains(MARKER))
+			.map(name -> name.substring(name.lastIndexOf(MARKER) + MARKER.length()))
 			.sorted()
 			.toList();
 	}
@@ -35,9 +44,9 @@ public final class MixinAppliedGameTest {
 		List<String> onListener = injectedHandlers(net.minecraft.server.network.ServerGamePacketListenerImpl.class);
 		CoWorldLog.info("[gametest] ServerGamePacketListenerImpl handlers={}", onListener);
 
-		helper.assertTrue(onListener.contains("coworld$ignorePlayerMoveWhileFrozen"),
+		helper.assertTrue(onListener.contains("ignorePlayerMoveWhileFrozen"),
 			"the frozen player's move packet is not guarded here: handlers=" + onListener);
-		helper.assertTrue(onListener.contains("coworld$ignoreVehicleMoveWhileFrozen"),
+		helper.assertTrue(onListener.contains("ignoreVehicleMoveWhileFrozen"),
 			"the frozen player's vehicle packet is not guarded here: handlers=" + onListener);
 		helper.succeed();
 	}
