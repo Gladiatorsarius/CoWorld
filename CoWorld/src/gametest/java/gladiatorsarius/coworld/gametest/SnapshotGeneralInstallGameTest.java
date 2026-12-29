@@ -156,7 +156,9 @@ public final class SnapshotGeneralInstallGameTest {
 					new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, entitiesOf(level, chunk),
 					new SubServerChunkRandoms());
 				if (install.awaitsVerification()) pending.set(install.pending());
-				else result.set(install);
+				// A deferral wrote nothing and is a wait for a tail that can read the capture, not a verdict: the next
+				// tail installs, so nothing here may end the test.
+				else if (!install.deferred()) result.set(install);
 				return install.outcome();
 			});
 			// Null means the worker held the gate at this tail, so the install did not run and the next tail tries.
@@ -506,6 +508,9 @@ public final class SnapshotGeneralInstallGameTest {
 				pending.set(install.pending());
 				return;
 			}
+			// A deferred install wrote nothing: the tail could not read the capture, so the next tail tries again and
+			// this is not the answer the test is waiting for.
+			if (install.deferred()) return;
 			result.set(install);
 			return;
 		}
