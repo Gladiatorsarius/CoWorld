@@ -187,7 +187,7 @@ public final class SnapshotGeneralInstallGameTest {
 	public void theInstallTailComparisonDoesNotTakeTheLightGate(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
-		var staged = new AtomicReference<Staged>();
+		var staged = new AtomicReference<Source>();
 		var written = new AtomicReference<ResidentChunkGeneralInstall.Outcome>();
 		var verdict = new AtomicReference<ResidentChunkGeneralInstall.Outcome>();
 		var problem = new AtomicReference<String>();
@@ -209,28 +209,26 @@ public final class SnapshotGeneralInstallGameTest {
 			}
 			var gate = access.coworld$lightPublicationGate();
 			if (staged.get() == null) {
-				// The snapshot and the batch both belong to this tail, so the staging and the install share it.
-				staged.set(stageGeneral(level, chunk));
+				staged.set(sourceOf(level, chunk, List.of()));
 				var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
 				var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
 				level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
 				level.setBlockAndUpdate(second, Blocks.STONE.defaultBlockState());
 			}
+			var one = staged.get();
 			if (written.get() == null) {
-				var one = staged.get();
+				// The batch states the tail it is installed at, and a tail whose gate the worker holds is retried at
+				// the next one: it is staged here, per attempt, not once when the snapshot was taken.
+				var batch = batchAt(level, chunk, one.root());
 				var held = whilePublishing(gate, () -> ResidentChunkGeneralInstall.installAtPausedTickTail(level,
-					one.chunk(), one.root(), one.wanted(), one.batch(), LIMITS, List.of(), one.partitions()));
+					one.chunk(), one.root(), one.bytes(), batch, LIMITS, List.of(), one.partitions()));
 				written.set(held);
 				return;
 			}
 			// The verification tail, with the gate free: the light the install queued is published there, and the
 			// snapshot's own light is what the verdict compares.
-			var one = staged.get();
-			var unit = new TransferUnit(level.dimension().identifier(), Set.of(chunk));
-			var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(chunk,
-				level.getGameTime(), 1, GENERATION, one.root())));
-			verdict.set(ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, one.chunk(), one.root(), one.wanted(),
-				batch, LIMITS, entitiesOf(level, chunk), one.partitions()));
+			verdict.set(ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, one.chunk(), one.root(), one.bytes(),
+				batchAt(level, chunk, one.root()), LIMITS, entitiesOf(level, chunk), one.partitions()));
 		});
 
 		helper.succeedWhen(() -> {
@@ -245,24 +243,25 @@ public final class SnapshotGeneralInstallGameTest {
 		});
 	}
 
-	/**
-	 * One general install's staged inputs, taken at the tail it installs at: the envelope batch states that tail, so a
-	 * test that wants the gate held around the install tail alone stages and installs in the same one.
-	 */
-	private record Staged(LevelChunk chunk, CompoundTag root, byte[] wanted, SnapshotEnvelopeBatch batch,
-			RngCapture.Partitions partitions) {
+	/** A chunk's own state as a capture, the root an install reads it through, and the partition store both need. */
+	private record Source(LevelChunk chunk, CompoundTag root, byte[] bytes, RngCapture.Partitions partitions) {
 	}
 
-	private static Staged stageGeneral(ServerLevel level, ChunkPos position) {
+	private static Source sourceOf(ServerLevel level, ChunkPos position,
+			java.util.List<? extends net.minecraft.world.entity.Entity> entities) {
 		level.getChunk(position.x(), position.z());
 		LevelChunk chunk = level.getChunk(position.x(), position.z());
 		var partitions = partitions(position);
-		var source = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(), partitions);
-		var root = SnapshotAdapter.decodeRoot(source, LIMITS, level.dimension().identifier(), position);
+		var bytes = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), entities, partitions);
+		var root = SnapshotAdapter.decodeRoot(bytes, LIMITS, level.dimension().identifier(), position);
+		return new Source(chunk, root, bytes, partitions);
+	}
+
+	/** One envelope batch for this chunk, stated at the tail it is used at. */
+	private static SnapshotEnvelopeBatch batchAt(ServerLevel level, ChunkPos position, CompoundTag root) {
 		var unit = new TransferUnit(level.dimension().identifier(), Set.of(position));
-		var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+		return SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
 			level.getGameTime(), 1, GENERATION, root)));
-		return new Staged(chunk, root, source, batch, partitions);
 	}
 
 	/**
@@ -440,34 +439,28 @@ public final class SnapshotGeneralInstallGameTest {
 
 	private static Refusal installWith(ServerLevel level, ChunkPos position,
 			boolean withEntity, java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
-		level.getChunk(position.x(), position.z());
-		LevelChunk chunk = level.getChunk(position.x(), position.z());
-		var partitions = partitions(position);
 		var carried = withEntity ? stand(level, position, ground(level, position, 6) + 1, 6) : null;
 		var entities = carried == null
 			? List.<net.minecraft.world.entity.Entity>of() : List.of(carried);
-		var source = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), entities, partitions);
-		var root = SnapshotAdapter.decodeRoot(source, LIMITS, level.dimension().identifier(), position);
+		var source = sourceOf(level, position, entities);
+		var root = source.root();
 		if (carried != null) carried.discard();
 		level.setBlockAndUpdate(new BlockPos(position.getMinBlockX() + 3, ground(level, position, 3) + 1,
 			position.getMinBlockZ() + 3), Blocks.DIRT.defaultBlockState());
 		level.setBlockAndUpdate(new BlockPos(position.getMinBlockX() + 9, ground(level, position, 9) + 1,
 			position.getMinBlockZ() + 9), Blocks.GRAVEL.defaultBlockState());
 		damage.accept(root);
-		var unit = new TransferUnit(level.dimension().identifier(), Set.of(position));
-		var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
-			level.getGameTime(), 1, GENERATION, root)));
-		var wanted = wantedOverride == null ? source : wantedOverride;
-		var outcome = ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, root, wanted, batch, LIMITS,
-			List.of(), partitions);
+		var batch = batchAt(level, position, root);
+		var wanted = wantedOverride == null ? source.bytes() : wantedOverride;
+		var outcome = ResidentChunkGeneralInstall.installAtPausedTickTail(level, source.chunk(), root, wanted, batch,
+			LIMITS, List.of(), source.partitions());
 		if (outcome != ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
 			return new Refusal(outcome, null);
 		}
 		// The install wrote the chunk and queued its light; the verdict comes at a later tail, once the engine has
 		// published it, and the boundary that verification runs at is that tail's, not this one's.
-		return new Refusal(outcome, () -> ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, chunk, root,
-			wanted, SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
-				level.getGameTime(), 1, GENERATION, root))), LIMITS, List.of(), partitions));
+		return new Refusal(outcome, () -> ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, source.chunk(),
+			root, wanted, batchAt(level, position, root), LIMITS, List.of(), source.partitions()));
 	}
 
 	/** The first y above the terrain at this column, so a test block lands on the surface rather than in the void. */
