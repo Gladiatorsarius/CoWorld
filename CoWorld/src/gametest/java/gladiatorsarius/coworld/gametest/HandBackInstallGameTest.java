@@ -126,19 +126,23 @@ public final class HandBackInstallGameTest {
 					written.set(Boolean.TRUE);
 					// The install's own tail is already the verdict when it does not defer.
 					if (installed.installed()) atVerdict.set(level.getBlockState(at));
-					return false;
+					// Nothing is left to tick for once the verdict is in, so the probe ends on the tail that held it.
+					return installed.installed();
 				}
-				if (result.get() != null && result.get().pending()) {
-					var verdict = HandBackMemberInstall.verify(level, state, LIMITS, entities);
+				var verdict = result.get();
+				if (verdict != null && verdict.pending()) {
+					verdict = HandBackMemberInstall.verify(level, state, LIMITS, entities);
 					result.set(verdict);
 					// What the install produced, read at the tail that produced the verdict: the level keeps ticking
 					// after it, so a later read says what the world did next, not what was installed.
 					if (verdict.installed()) atVerdict.set(level.getBlockState(at));
 				}
+				// The verdict is in, installed or refused: the assertions report which, on the tail it was reached.
+				return verdict != null && !verdict.pending();
 			} catch (Throwable thrown) {
 				problem.set(thrown.getClass().getName() + ": " + thrown.getMessage());
 			}
-			return false;
+			return true;
 		});
 
 		// The light worker's publish time is not fixed, so the test waits for the verdict rather than counting ticks.
