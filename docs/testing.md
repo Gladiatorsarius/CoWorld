@@ -30,6 +30,7 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 - A redstone band is the whole column, because the resident capture always reads the level's full height. A vanilla rule refuses a band holding a state it cannot interpret, so a fixture that needs an accepted band tries a few locations and keeps the first the rules accept, rather than assuming one placement is clean.
 - A claim round ranks nothing for a unit larger than the arbiter's set cap, so a game test that expects an offer uses the server's own cap rather than a small one.
 - A band next to the test structure refuses: the framework's own blocks are states the vanilla rules cannot interpret. Place a fixture clear of the structure and load the chunks whose bands you track, since a band is only captured from a resident chunk.
+- A fixture that installs into a chunk takes `support/HeldChunk`: it holds a chunk 48 chunks from the test's plot, so no other plot's writes can land in the chunk under test, and it waits for the hold to load, to block tick, and to have run the scheduled work it queued before the fixture captures it.
 - New log lines go in [loggingmessages.md](loggingmessages.md) in the same change.
 
 ## How a test looks

@@ -61,7 +61,7 @@ class ServerChunkSnapshotChainTest {
 			chain = new ServerChunkSnapshotChain(() -> tick,
 				(chunk, boundary) -> {
 					captured.add(chunk);
-					return Optional.of(CANONICAL.clone());
+					return ChunkSnapshotSender.Captures.Captured.of(CANONICAL.clone());
 				},
 				new ServerChunkSnapshotChain.Ownership() {
 					@Override
@@ -354,7 +354,7 @@ class ServerChunkSnapshotChainTest {
 		var fixture = new Fixture();
 		assertThrows(NullPointerException.class, () -> fixture.chain.tick(null));
 		assertThrows(NullPointerException.class, () -> new ServerChunkSnapshotChain(() -> 0L,
-			(chunk, boundary) -> Optional.empty(), ServerChunkSnapshotChain.NO_OWNERSHIP,
+			(chunk, boundary) -> ChunkSnapshotSender.Captures.Captured.declined(false), ServerChunkSnapshotChain.NO_OWNERSHIP,
 			new ServerChunkSnapshotChain.Sessions() {
 				@Override
 				public int ownershipRadius(UUID session) {
@@ -373,7 +373,7 @@ class ServerChunkSnapshotChainTest {
 			}, null));
 		assertThrows(NullPointerException.class, () -> fixture.chain.join(null));
 		assertThrows(NullPointerException.class, () -> new ServerChunkSnapshotChain(null,
-			(chunk, boundary) -> Optional.empty(), ServerChunkSnapshotChain.NO_OWNERSHIP,
+			(chunk, boundary) -> ChunkSnapshotSender.Captures.Captured.declined(false), ServerChunkSnapshotChain.NO_OWNERSHIP,
 			new ServerChunkSnapshotChain.Sessions() {
 				@Override
 				public int ownershipRadius(UUID session) {

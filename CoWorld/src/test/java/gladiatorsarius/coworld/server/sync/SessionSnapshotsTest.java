@@ -44,7 +44,7 @@ class SessionSnapshotsTest {
 	private static SessionSnapshots stepper(List<SnapshotPackets.Snapshot> sent,
 			SessionChunkSets.Sets sets, SessionSnapshots.Tracking tracking) {
 		var sender = new ChunkSnapshotSender(chunk -> Optional.of(new ChunkSnapshotSender.Boundary(5L, 1L, 0L)),
-			(chunk, boundary) -> Optional.of(new byte[]{1, 2}), new ServerCaptureBudget(), new Clock());
+			(chunk, boundary) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2}), new ServerCaptureBudget(), new Clock());
 		return new SessionSnapshots(sender, (session, dimension, center) -> sets, tracking);
 	}
 
@@ -84,7 +84,7 @@ class SessionSnapshotsTest {
 	void aChunkWithNoBoundaryIsNotSent() {
 		var sent = new ArrayList<SnapshotPackets.Snapshot>();
 		var sender = new ChunkSnapshotSender(chunk -> Optional.empty(),
-			(chunk, boundary) -> Optional.of(new byte[]{1}), new ServerCaptureBudget(), new Clock());
+			(chunk, boundary) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}), new ServerCaptureBudget(), new Clock());
 		var stepper = new SessionSnapshots(sender,
 			(session, dimension, center) -> new SessionChunkSets.Sets(List.of(CENTER), List.of()), new Recording());
 
@@ -110,7 +110,7 @@ class SessionSnapshotsTest {
 	void theCentreComesFromThePlayerSample() {
 		var centres = new ArrayList<ChunkPos>();
 		var sender = new ChunkSnapshotSender(chunk -> Optional.of(new ChunkSnapshotSender.Boundary(5L, 1L, 0L)),
-			(chunk, boundary) -> Optional.of(new byte[]{1}), new ServerCaptureBudget(), new Clock());
+			(chunk, boundary) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}), new ServerCaptureBudget(), new Clock());
 		var stepper = new SessionSnapshots(sender, (session, dimension, center) -> {
 			centres.add(center);
 			return new SessionChunkSets.Sets(List.of(), List.of());
@@ -127,10 +127,10 @@ class SessionSnapshotsTest {
 		assertThrows(NullPointerException.class, () -> new SessionSnapshots(null,
 			(session, dimension, center) -> new SessionChunkSets.Sets(List.of(), List.of()), new Recording()));
 		assertThrows(NullPointerException.class, () -> new SessionSnapshots(
-			new ChunkSnapshotSender(chunk -> Optional.empty(), (chunk, boundary) -> Optional.empty(), new ServerCaptureBudget(), new Clock()), null,
+			new ChunkSnapshotSender(chunk -> Optional.empty(), (chunk, boundary) -> ChunkSnapshotSender.Captures.Captured.declined(false), new ServerCaptureBudget(), new Clock()), null,
 			new Recording()));
 		assertThrows(NullPointerException.class, () -> new SessionSnapshots(
-			new ChunkSnapshotSender(chunk -> Optional.empty(), (chunk, boundary) -> Optional.empty(), new ServerCaptureBudget(), new Clock()),
+			new ChunkSnapshotSender(chunk -> Optional.empty(), (chunk, boundary) -> ChunkSnapshotSender.Captures.Captured.declined(false), new ServerCaptureBudget(), new Clock()),
 			(session, dimension, center) -> new SessionChunkSets.Sets(List.of(), List.of()), null));
 		var stepper = stepper(new ArrayList<>(), new SessionChunkSets.Sets(List.of(), List.of()));
 		assertThrows(NullPointerException.class, () -> stepper.tick(null, sample(1L), (session, snapshot) -> { }));
@@ -196,7 +196,7 @@ class SessionSnapshotsTest {
 	@Test
 	void aChunkThatWasNotSentIsNotTracked() {
 		var tracking = new Recording();
-		var sender = new ChunkSnapshotSender(chunk -> Optional.empty(), (chunk, boundary) -> Optional.of(new byte[]{1}), new ServerCaptureBudget(), new Clock());
+		var sender = new ChunkSnapshotSender(chunk -> Optional.empty(), (chunk, boundary) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}), new ServerCaptureBudget(), new Clock());
 		var stepper = new SessionSnapshots(sender,
 			(session, dimension, center) -> new SessionChunkSets.Sets(List.of(CENTER), List.of()), tracking);
 

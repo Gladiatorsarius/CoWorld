@@ -74,6 +74,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[install]` | `entities refused chunk={} reason={}` | Comparing the recaptured entities with the snapshot threw, so the install reports `REFUSED_ENTITIES`. |
 | `CoWorldCommon` | `[install]` | `light refused chunk={} reason={}` | The light the engine published is not the snapshot's, and waiting for a later tail cannot change that. |
 | `CoWorldCommon` | `[install]` | `recapture differs chunk={} fields={} sub_tick expected={} captured={}` | The recapture at the verification tail disagrees with the snapshot: which fields differ, and the expected and captured sub-tick counts. |
+| `CoWorldCommon` | `[install]` | `light requeue refused chunk={} reason={}` | The deferred verification found the published light different from the snapshot's and re-queuing the snapshot's rows threw, so the install reports `REFUSED_LIGHT` instead of waiting for another tail. |
+| `CoWorldCommon` | `[install]` | `light refused chunk={} reason={} requeues={}` | The published light still differs after the bounded re-queues, so the difference is the destination's own and the install reports `REFUSED_LIGHT`. |
 
 ## Debug
 
@@ -242,6 +244,10 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `entity group not installed outcome={}` | A relayed group was not installed and the outcome names why: this child does not own the lead chunk at that generation, there was no paused tail, or the install itself failed. |
 | `CoWorldServer` | `[subserver]` | `install answer not sent lead={} reason={}` | The child's answer to a group install could not be written to the link; the real server times the hold out instead. |
 | `CoWorldClient` | `[entity]` | `child install answer dropped reason={}` | The child's answer to a group install did not decode, so it is not relayed to the real server. |
+| `CoWorldCommon` | `[install]` | `verification deferred chunk={} reason={}` | The deferred verification could not take a light read at this tail (the worker holds the publication gate, or a queued section is not published yet); the chunk stays pending and a later tail reads it. |
+| `CoWorldServer` | `[sync]` | `snapshot capture declined: light publication busy` | The engine's worker held the publication gate, so this column's capture was declined for this tick. The gate's normal one-shot refusal, which the sender retries on a later tick. |
+| `CoWorldServer` | `[subserver]` | `snapshot deferred before reading chunk={} reason={}` | The snapshot's first capture met a column the engine has not published, so nothing was written and the snapshot goes back to the front of the intake for a later tail. |
+| `CoWorldServer` | `[subserver]` | `snapshot deferred chunk={} tick={}` | The same snapshot was offered again at this tail; the count behind it is bounded like the verification wait. |
 
 ## Warnings and errors (always shown)
 
@@ -259,6 +265,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[config]` | `invalid CoWorld client config {}; offloading disabled` | Client config failed closed. |
 | `CoWorldClient` | `[config]` | `could not write CoWorld client config {}` | Client default config could not be written. |
 | `CoWorldCommon` | `[adapter]` | `native tail capture failed in capture or its callback` | A native capture or its result callback threw unexpectedly. |
+| `CoWorldCommon` | `[adapter]` | `native tail capture declined: {}` | A capture declined because a column's light has not settled: a section the engine has queued but not published, or a publication that moved under the read. At warn, because a column that stays queued would otherwise decline every tail silently. |
 | `CoWorldServer` | `[subserver]` | `owned chunk ticket failed: {}` | Forcing or releasing an owned chunk threw; the failure is reported to the client. |
 | `CoWorldServer` | `[subserver]` | `loopback bind failed: {}` | The child could not bind its loopback link socket. |
 | `CoWorldServer` | `[subserver]` | `link refused reason={}` | A connection failed the link handshake and was dropped; the listener keeps waiting for the real client until its accept deadline. |
@@ -303,3 +310,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[sync]` | `snapshot refused: the session limit cannot pay for one part` | The session's sync bucket cannot fund a single snapshot part, so no snapshot is queued for it. |
 | `CoWorldServer` | `[handshake]` | `server properties unreadable path={} reason={}` | The server's own `server.properties` could not be read, so the gameplay settings it carries stay at their defaults; the path and the reason are named. |
 | `CoWorldServer` | `[ownership]` | `state-domains.json failed closed: {}` | The mod state-domain declaration could not be read or was malformed, so every modded chunk is pinned to the real server for this run: the parse or read failure. |
+| `CoWorldCommon` | `[install]` | `comparison failed chunk={} reason={} at={}` | The install tail's comparison threw instead of answering; the frame that threw is named and the install reports `FAILED`. |
+| `CoWorldCommon` | `[install]` | `verification failed chunk={} reason={} at={}` | The deferred verification threw instead of answering, including on its first light read; the frame that threw is named and the install reports `FAILED`. |
+| `CoWorldServer` | `[sync]` | `snapshot capture declined chunk={},{} reason={}` | A column's snapshot capture was declined because its light has not settled; named once per column. The tick's capture budget is given back only when the attempt read nothing: this one had already written the chunk. |
+| `CoWorldServer` | `[subserver]` | `snapshot abandoned after {} tails without a readable chunk={}` | A chunk the engine never made readable was abandoned after the deferral bound, rather than cycling for the life of the session. |

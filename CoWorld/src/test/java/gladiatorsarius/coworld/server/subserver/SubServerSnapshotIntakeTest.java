@@ -50,6 +50,10 @@ class SubServerSnapshotIntakeTest {
 	private final Map<ChunkPos, SubServerSnapshotInstall.Outcome> outcomes = new HashMap<>();
 	/** The chunks whose fake install leaves the chunk written and waiting for its light to publish. */
 	private final Set<ChunkPos> pendingChunks = new java.util.HashSet<>();
+	/** The completed ticks whose fake install could not read the chunk at all, so the snapshot is offered again. */
+	private final Set<Long> deferringTicks = new java.util.HashSet<>();
+	/** What the fake install does mid-attempt, per chunk, before it answers. */
+	private final Map<ChunkPos, Runnable> duringInstall = new HashMap<>();
 
 	private SubServerSnapshotInstall.Intake intake(int capacity) {
 		return new SubServerSnapshotInstall.Intake(ownership, offers, versions, capacity);
@@ -84,6 +88,12 @@ class SubServerSnapshotIntakeTest {
 		return (snapshot, session) -> {
 			var chunk = new ChunkPos(snapshot.x(), snapshot.z());
 			attempted.add(chunk);
+			var during = duringInstall.remove(chunk);
+			if (during != null) during.run();
+			if (deferringTicks.contains(snapshot.completedTick())) {
+				return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
+					null);
+			}
 			if (pendingChunks.contains(chunk)) {
 				return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
 					null, pendingState(snapshot, session));
@@ -472,5 +482,197 @@ class SubServerSnapshotIntakeTest {
 
 		assertEquals(1, settled.stream().filter(attempt -> attempt.untrustworthy()).count());
 		assertEquals(0, intake.pendingCount());
+	}
+
+	@Test
+	void aDeferredSnapshotIsOfferedAgainAtTheNextTail() {
+		own(CHUNK);
+		var intake = intake(4);
+		deferringTicks.add(TICK);
+		intake.accept(snapshot(CHUNK));
+
+		var deferred = intake.drainAtTickTail(installer());
+
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, deferred.getFirst().refusal());
+		assertEquals(1, intake.waiting(), "a snapshot the engine could not read goes back to the intake");
+
+		deferringTicks.remove(TICK);
+		var installed = intake.drainAtTickTail(installer());
+
+		assertEquals(1, installed.stream().filter(attempt -> attempt.installed() != null).count());
+		assertEquals(List.of(CHUNK, CHUNK), attempted);
+		assertEquals(0, intake.waiting());
+	}
+
+	@Test
+	void aDeferredSnapshotIsAbandonedAtTheDeferralBound() {
+		own(CHUNK);
+		var intake = intake(4);
+		deferringTicks.add(TICK);
+		intake.accept(snapshot(CHUNK));
+
+		for (int tail = 0; tail < SubServerSnapshotInstall.Intake.MAX_VERIFY_ATTEMPTS; tail++) {
+			var deferred = intake.drainAtTickTail(installer());
+			assertEquals(1, deferred.size(), "the snapshot left the intake before its bound");
+			assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, deferred.getFirst().refusal());
+		}
+
+		var abandoned = intake.drainAtTickTail(installer());
+
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_UNVERIFIED, abandoned.getFirst().refusal());
+		assertEquals(0, intake.waiting(), "an abandoned snapshot is not offered again");
+		assertEquals(SubServerSnapshotInstall.Intake.MAX_VERIFY_ATTEMPTS + 1, attempted.size());
+	}
+
+	@Test
+	void aDeferralCountDoesNotSurviveTheChunkBeingDropped() {
+		own(CHUNK);
+		var intake = intake(4);
+		deferringTicks.add(TICK);
+		intake.accept(snapshot(CHUNK));
+		intake.drainAtTickTail(installer());
+
+		assertFalse(intake.dropPending(DIMENSION.toString(), CHUNK), "a deferred snapshot is not a pending install");
+
+		for (int tail = 0; tail < SubServerSnapshotInstall.Intake.MAX_VERIFY_ATTEMPTS; tail++) {
+			var deferred = intake.drainAtTickTail(installer());
+			assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, deferred.getFirst().refusal(),
+				"the snapshot inherited the deferral count of the attempt that was dropped");
+		}
+
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_UNVERIFIED,
+			intake.drainAtTickTail(installer()).getFirst().refusal());
+	}
+
+	@Test
+	void aDeferralCountDoesNotSurviveARefusal() {
+		own(CHUNK);
+		var intake = intake(4);
+		deferringTicks.add(TICK);
+		intake.accept(snapshot(CHUNK));
+		intake.drainAtTickTail(installer());
+
+		deferringTicks.remove(TICK);
+		outcomes.put(CHUNK, SubServerSnapshotInstall.Outcome.REFUSED_NOT_ONE_SLOT);
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_NOT_ONE_SLOT,
+			intake.drainAtTickTail(installer()).getFirst().refusal());
+
+		deferringTicks.add(TICK + 1);
+		outcomes.remove(CHUNK);
+		var fresh = snapshot(SESSION, CHUNK, TICK + 1, VERSION + 1, GENERATION);
+		assertTrue(intake.accept(fresh));
+
+		for (int tail = 0; tail < SubServerSnapshotInstall.Intake.MAX_VERIFY_ATTEMPTS; tail++) {
+			assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
+				intake.drainAtTickTail(installer()).getFirst().refusal(),
+				"the refused attempt's deferral count was inherited");
+		}
+	}
+
+	@Test
+	void aNewerSnapshotDropsTheDeferredOlderOne() {
+		own(CHUNK);
+		var intake = intake(4);
+		deferringTicks.add(TICK);
+		assertTrue(intake.accept(snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION)));
+		intake.drainAtTickTail(installer());
+
+		deferringTicks.remove(TICK);
+		assertTrue(intake.accept(snapshot(SESSION, CHUNK, TICK + 5, VERSION + 1, GENERATION)),
+			"the newer snapshot was refused");
+
+		var drained = intake.drainAtTickTail(installer());
+
+		assertEquals(1, drained.size(), "the older deferred snapshot was installed after the newer one");
+		assertEquals(TICK + 5, drained.getFirst().installed().anchor().completedTick());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(DIMENSION, CHUNK).orElseThrow());
+		assertEquals(0, intake.waiting());
+	}
+
+	@Test
+	void aSnapshotAlreadyTakenByADrainIsNotInstalledOverANewerOne() {
+		own(CHUNK);
+		var intake = intake(4);
+		var older = snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION);
+		var newer = snapshot(SESSION, CHUNK, TICK + 5, VERSION + 1, GENERATION);
+		deferringTicks.add(TICK);
+		// The newer snapshot arrives while the drain is installing the older one, so accept() finds the queue empty
+		// and has nothing to drop: the guard that matters is the one at the install.
+		duringInstall.put(CHUNK, () -> assertTrue(intake.accept(newer)));
+		assertTrue(intake.accept(older));
+
+		var first = intake.drainAtTickTail(installer());
+
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, first.getFirst().refusal());
+		assertEquals(2, intake.waiting(), "the deferred older snapshot and the newer one are both waiting");
+
+		var second = intake.drainAtTickTail(installer());
+
+		assertEquals(1, second.stream().filter(attempt -> attempt.installed() != null).count());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(DIMENSION, CHUNK).orElseThrow());
+
+		deferringTicks.remove(TICK);
+		var third = intake.drainAtTickTail(installer());
+
+		assertEquals(1, third.size(), "the older snapshot was installed over the newer one");
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_SUPERSEDED, third.getFirst().refusal());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(DIMENSION, CHUNK).orElseThrow(),
+			"the chunk's boundary moved backwards");
+		assertEquals(0, intake.waiting());
+	}
+
+	@Test
+	void anOfferedSnapshotIsGuardedTheSameWay() {
+		offer(CHUNK);
+		var intake = intake(4);
+		var older = snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION);
+		var newer = snapshot(SESSION, CHUNK, TICK + 5, VERSION + 1, GENERATION);
+		deferringTicks.add(TICK);
+		duringInstall.put(CHUNK, () -> assertTrue(intake.accept(newer)));
+		assertTrue(intake.accept(older));
+
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
+			intake.drainAtTickTail(installer()).getFirst().refusal());
+		assertEquals(1, intake.drainAtTickTail(installer()).stream()
+			.filter(attempt -> attempt.installed() != null).count());
+
+		deferringTicks.remove(TICK);
+		var third = intake.drainAtTickTail(installer());
+
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_SUPERSEDED, third.getFirst().refusal(),
+			"an install made under an offer was not guarded");
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1), versions.boundary(DIMENSION, CHUNK).orElseThrow());
+		assertEquals(0, intake.waiting());
+	}
+
+	@Test
+	void aDeferredSnapshotIsNotInstalledOverAPendingNewerOne() {
+		own(CHUNK);
+		var intake = intake(4);
+		var older = snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION);
+		var newer = snapshot(SESSION, CHUNK, TICK + 5, VERSION + 1, GENERATION);
+		deferringTicks.add(TICK);
+		pendingChunks.add(CHUNK);
+		// The newer snapshot arrives while the older one is being installed, so it is not in the queue for accept() to
+		// drop, and it is written and left pending rather than anchored.
+		duringInstall.put(CHUNK, () -> assertTrue(intake.accept(newer)));
+		assertTrue(intake.accept(older));
+
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
+			intake.drainAtTickTail(installer()).getFirst().refusal());
+		var second = intake.drainAtTickTail(installer());
+
+		assertEquals(2, second.size(), "the deferred snapshot and the newer one are both drained");
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, second.get(1).refusal(),
+			"the newer snapshot did not go pending");
+		assertEquals(1, intake.pendingCount(), "the newer snapshot is not waiting for its light");
+		assertTrue(versions.boundary(DIMENSION, CHUNK).isEmpty(), "a pending install is not anchored");
+
+		deferringTicks.remove(TICK);
+		var third = intake.drainAtTickTail(installer());
+
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_SUPERSEDED, third.getFirst().refusal(),
+			"the older snapshot was installed over the pending newer one");
+		assertEquals(1, intake.pendingCount(), "the pending install was dropped for an older snapshot");
 	}
 }
