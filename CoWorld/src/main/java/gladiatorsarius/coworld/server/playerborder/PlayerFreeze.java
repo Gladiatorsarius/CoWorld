@@ -160,6 +160,21 @@ public final class PlayerFreeze {
 		return cancelled.getOrDefault(Objects.requireNonNull(playerId, "playerId"), 0);
 	}
 
+	/**
+	 * Whether this server already has a player frozen for that session.
+	 *
+	 * <p>A child simulates one player. Two frozen players for one session is a state this server cannot represent -
+	 * the child holds one, and the other's state has nowhere to go - so the freeze path asks this before it freezes
+	 * anyone.
+	 */
+	public boolean ownsFrozenPlayer(UUID sessionId) {
+		Objects.requireNonNull(sessionId, "sessionId");
+		for (Frozen current : frozen.values()) {
+			if (current.sessionId().equals(sessionId)) return true;
+		}
+		return false;
+	}
+
 	/** How many players this server is not publishing right now. */
 	public int frozenPlayers() {
 		return frozen.size();

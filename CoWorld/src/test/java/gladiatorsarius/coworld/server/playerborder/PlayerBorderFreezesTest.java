@@ -180,4 +180,18 @@ class PlayerBorderFreezesTest {
 		assertFalse(freeze.frozen(PLAYER), "a player stayed frozen after the state never reached the child");
 	}
 
+	@Test
+	void aChildThatAlreadyHoldsAPlayerIsNotGivenASecond() {
+		UUID other = new UUID(0, 903);
+		freeze.freeze(other, SESSION, 5L);
+		var freezes = new PlayerBorderFreezes(freeze,
+			playerId -> crossing(15L, OwnershipLedger.RealServer.INSTANCE,
+				new OwnershipLedger.SubServer(SESSION)));
+
+		assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()),
+			"a second player was frozen for a child that simulates one");
+		assertFalse(freeze.frozen(PLAYER), "the second player was taken out of publication as well");
+		assertTrue(freeze.frozen(other), "the player the child already had stopped being frozen");
+	}
+
 }

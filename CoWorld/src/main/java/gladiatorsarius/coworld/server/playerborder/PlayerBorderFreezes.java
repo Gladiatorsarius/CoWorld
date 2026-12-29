@@ -99,6 +99,12 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 				state = transfers.stateFor(moved.playerId(), session, decided.destinationGeneration()).orElse(null);
 				if (state == null) return Outcome.UNCHANGED;
 			}
+			// One player per child. A child simulates one player, so a second freeze for the same session would take
+			// a second player out of publication with nowhere for their state to live - and the arrivals drain keeps
+			// only the newest, so the first would be destroyed while still frozen. The crossing is refused instead:
+			// this server keeps publishing the player it already has here, and the limit is stated rather than
+			// silently mis-simulated.
+			if (freeze.ownsFrozenPlayer(session)) return Outcome.UNCHANGED;
 			boolean froze = freeze.freeze(moved.playerId(), session, decided.id());
 			if (!froze) return Outcome.UNCHANGED;
 			if (state == null) return Outcome.FROZE;
