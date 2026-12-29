@@ -40,6 +40,9 @@ public final class EntityGroupInstall {
 		 */
 		Undo install(List<Member> members);
 
+		/** Whether the destination holds this member at all, which is cheaper than reading its state. */
+		boolean holds(UUID member);
+
 		/** The complete state this member has here now, or empty when the destination does not hold it. */
 		Optional<byte[]> resident(UUID member);
 

@@ -83,12 +83,39 @@ public final class EntityTransferCoordinator {
 	 * for as long as it stands, so the attempts are counted and the group is left where it is after the last one.
 	 */
 	static final int MAX_SEND_ATTEMPTS = 5;
+	/** How many attempts a group the source cannot read whole gets, which is longer because that can be momentary. */
+	static final int MAX_UNREADABLE_ATTEMPTS = 15;
+	/** The longest a temporary refusal waits between attempts, so a group that can travel is still tried. */
+	static final long MAX_BACKOFF_TICKS = 320;
 
 	/**
 	 * One group's refused attempts at this destination: when it may try again, how many were refused, and what the
 	 * group and its destination were, so a group that changed is counted from zero again.
 	 */
-	private record Refused(long notBefore, int count, Owner destination, Set<UUID> members) {
+	/**
+	 * How many attempts each kind of refusal is worth. A refusal that will not change by waiting - the group cannot fit
+	 * one frame, the destination keeps answering that it did not install - ends after a few. A group the source cannot
+	 * read whole gets a longer budget, because a member's chunk may simply be unloaded for a moment.
+	 */
+	static int attemptsFor(String reason) {
+		return switch (reason) {
+			case "too large", "refused", "no install" -> MAX_SEND_ATTEMPTS;
+			case "incomplete" -> MAX_UNREADABLE_ATTEMPTS;
+			default -> Integer.MAX_VALUE;
+		};
+	}
+
+	/**
+	 * How long a group waits before its next attempt: the fixed window when the refusal will not change, and a wait that
+	 * doubles up to a ceiling when it may - a connection that comes back, a member another group is still holding.
+	 */
+	static long waitFor(String reason, int count) {
+		if (attemptsFor(reason) != Integer.MAX_VALUE) return RETRY_TICKS;
+		return Math.min(RETRY_TICKS << Math.min(count - 1, 5), MAX_BACKOFF_TICKS);
+	}
+
+	/** One group's refused attempts at this destination: when it may try again, how many, why, and for which group. */
+	private record Refused(long notBefore, int count, String reason, Owner destination, Set<UUID> members) {
 		/**
 		 * Whether this record refuses exactly this group at this destination. A record with no destination is a plain
 		 * backoff - a group whose membership changed - and describes no group, so it always waits out.
@@ -151,7 +178,8 @@ public final class EntityTransferCoordinator {
 			if (current != null && current.members().equals(held.members())) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
 			if (current == null) continue;
-			refusals.put(held.group().lead(), new Refused(completedTick + RETRY_TICKS, 0, null, Set.of()));
+			refusals.put(held.group().lead(), new Refused(completedTick + RETRY_TICKS, 0, "members changed", null,
+				Set.of()));
 			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=members changed", dimension,
 				held.group().lead());
 		}
@@ -186,7 +214,8 @@ public final class EntityTransferCoordinator {
 				refusals.remove(lead);
 				refusal = null;
 			}
-			if (refusal != null && (refusal.count() >= MAX_SEND_ATTEMPTS || completedTick < refusal.notBefore())) continue;
+			if (refusal != null && (refusal.count() >= attemptsFor(refusal.reason())
+					|| completedTick < refusal.notBefore())) continue;
 			// The real server is the destination: the group is already in its own level, so there is nothing to install
 			// and nobody to hold. Its authority moves here, and no payload is built for it.
 			if (!(candidate.destination().owner() instanceof OwnershipLedger.SubServer)) {
@@ -267,15 +296,11 @@ public final class EntityTransferCoordinator {
 	 */
 	private void refused(Identifier dimension, long completedTick, UUID lead,
 			EntityOwnershipTracker.TransferCandidate candidate, Refused previous, String reason) {
-		int count = previous == null ? 1 : previous.count() + 1;
-		refused.computeIfAbsent(dimension, unused -> new HashMap<>())
-			.put(lead, new Refused(completedTick + RETRY_TICKS, count, candidate.destination().owner(),
-				candidate.group().members()));
-		if (count >= MAX_SEND_ATTEMPTS) {
-			CoWorldLog.info("[entity] group abandoned dimension={} lead={} reason={}", dimension, lead, reason);
-			return;
+		var next = countFailure(dimension, completedTick, lead, candidate.destination().owner(),
+			candidate.group().members(), reason);
+		if (next.count() < attemptsFor(reason)) {
+			CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason={}", dimension, lead, reason);
 		}
-		CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason={}", dimension, lead, reason);
 	}
 
 
@@ -284,15 +309,17 @@ public final class EntityTransferCoordinator {
 	 * group may still travel, and once at normal when this was its last attempt. The count belongs to the group and
 	 * the destination it failed at, so a group that changed starts again from zero.
 	 */
-	private void countFailure(Identifier dimension, long boundary, UUID lead, Owner destination, Set<UUID> members,
+	private Refused countFailure(Identifier dimension, long boundary, UUID lead, Owner destination, Set<UUID> members,
 			String reason) {
 		var failures = refused.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var previous = failures.get(lead);
 		int count = previous == null || !previous.describes(destination, members) ? 1 : previous.count() + 1;
-		failures.put(lead, new Refused(boundary + RETRY_TICKS, count, destination, members));
-		if (count >= MAX_SEND_ATTEMPTS) {
+		var next = new Refused(boundary + waitFor(reason, count), count, reason, destination, members);
+		failures.put(lead, next);
+		if (count >= attemptsFor(reason)) {
 			CoWorldLog.info("[entity] group abandoned dimension={} lead={} reason={}", dimension, lead, reason);
 		}
+		return next;
 	}
 
 	/**
@@ -346,6 +373,20 @@ public final class EntityTransferCoordinator {
 	 */
 	public boolean mayTick(UUID member) {
 		return installs.mayTick(member);
+	}
+
+	/**
+	 * End every hold in a level the reconcile did not run for at this boundary: a level that stopped being offloaded has
+	 * nothing left to install the group into, and a hold left there would outlive the ownership it was made under.
+	 */
+	public void releaseDimensionsNotIn(Set<Identifier> offloaded) {
+		for (var held : transfers.pending()) {
+			if (offloaded.contains(held.group().dimension())) continue;
+			transfers.release(held.group(), held.generation(), held.tick());
+			refused.remove(held.group().dimension());
+			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=no longer offloaded",
+				held.group().dimension(), held.group().lead());
+		}
 	}
 
 	/** How many failed attempts one group has been counted for, for a test that has to see the count itself. */

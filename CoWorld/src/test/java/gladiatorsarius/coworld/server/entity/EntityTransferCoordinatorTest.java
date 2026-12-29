@@ -507,6 +507,37 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
+	void aHoldInALevelThatStoppedBeingOffloadedIsReleased() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+
+		coordinator.releaseDimensionsNotIn(Set.of());
+
+		assertTrue(coordinator.mayTick(LEAD), "a level nobody offloads in keeps no hold");
+	}
+
+	@Test
+	void aTemporaryRefusalIsNeverAbandonedAndWaitsLongerEachTime() {
+		assertEquals(Integer.MAX_VALUE, EntityTransferCoordinator.attemptsFor("no connection"));
+		assertEquals(EntityTransferCoordinator.RETRY_TICKS, EntityTransferCoordinator.waitFor("no connection", 1));
+		assertEquals(EntityTransferCoordinator.RETRY_TICKS * 2,
+			EntityTransferCoordinator.waitFor("no connection", 2));
+		assertEquals(EntityTransferCoordinator.MAX_BACKOFF_TICKS,
+			EntityTransferCoordinator.waitFor("no connection", 20));
+	}
+
+	@Test
+	void aRefusalThatWillNotChangeEndsAfterItsFewAttempts() {
+		assertEquals(EntityTransferCoordinator.MAX_SEND_ATTEMPTS, EntityTransferCoordinator.attemptsFor("too large"));
+		assertEquals(EntityTransferCoordinator.RETRY_TICKS, EntityTransferCoordinator.waitFor("too large", 3));
+		assertEquals(EntityTransferCoordinator.MAX_UNREADABLE_ATTEMPTS,
+			EntityTransferCoordinator.attemptsFor("incomplete"));
+	}
+
+	@Test
 	void aGroupThatLeavesTheLevelReleasesTheHoldItLeft() {
 		var delivery = new Delivery();
 		var committed = new Committed();

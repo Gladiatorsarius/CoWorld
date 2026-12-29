@@ -35,7 +35,9 @@ public final class ServerEntityRoster implements EntityTransferCoordinator.Roste
 
 	private ServerEntityRoster(ServerLevel level) {
 		for (ServerPlayer player : level.players()) players.add(player.getUUID());
-		for (Entity entity : level.getAllEntities()) {
+		// One read of the level for both walks: the entities are the same list twice, and a level is read every tick.
+		var entities = level.getAllEntities();
+		for (Entity entity : entities) {
 			if (entity instanceof ServerPlayer || entity.isRemoved()) continue;
 			nonPlayers.put(entity.getUUID(), new Position(entity.getX(), entity.getZ()));
 		}
@@ -43,7 +45,7 @@ public final class ServerEntityRoster implements EntityTransferCoordinator.Roste
 		// whole topology over it, which would leave this level unreconciled. So both ends are checked against what was
 		// read, and a link with an end that is not here is left out. A fence knot is an entity and is kept: a group
 		// leashed to one travels with it, exactly as it does for any other holder.
-		for (Entity entity : level.getAllEntities()) {
+		for (Entity entity : entities) {
 			if (entity instanceof ServerPlayer || entity.isRemoved()) continue;
 			var passengers = entity.getPassengers();
 			if (!passengers.isEmpty()) {

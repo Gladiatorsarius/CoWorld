@@ -51,6 +51,11 @@ class EntityGroupInstallTest {
 		}
 
 		@Override
+		public boolean holds(UUID member) {
+			return resident(member).isPresent();
+		}
+
+		@Override
 		public Optional<byte[]> resident(UUID member) {
 			return Optional.ofNullable(held.get(member));
 		}

@@ -188,6 +188,12 @@ public final class OwnershipLedger {
 	// Production reclamation must rehydrate the committed generation and frontier before reuse;
 	// forgetting an entry here would revive generation zero and admit stale state.
 	private final Map<Chunk, Committed> committed = new HashMap<>();
+	/**
+	 * How many times committed ownership has moved. A caller that has to look at the ownership every tick compares this
+	 * instead of reading the map: the number only changes when a commit does, and the map itself keeps every chunk it
+	 * has ever handed over.
+	 */
+	private long commits;
 	// One per-member index for both kinds of fence. An ordinary offer stays indexed until retired,
 	// including while canceling; time passing alone does not release either kind of fence.
 	private final Map<Chunk, Fence> reserved = new HashMap<>();
@@ -219,9 +225,19 @@ public final class OwnershipLedger {
 	}
 
 	/**
+	 * How many times committed ownership has moved, which is the only thing that can make a chunk's owner change. A
+	 * caller that reconciles every tick compares this rather than walking the map, which keeps every chunk it has ever
+	 * handed over.
+	 */
+	public long commits() {
+		return commits;
+	}
+
+	/**
 	 * The dimensions any session owns at least one committed chunk in: one pass over the committed map, no chunk lists
 	 * and no sort, so a caller that only needs the levels to reconcile pays for the ownership it reads and nothing
-	 * else. Read-only.
+	 * else. Read-only. Its cost grows with the committed map, so a caller that runs every tick reads it only when
+	 * {@link #commits()} moved.
 	 */
 	public Set<Identifier> offloadedDimensions() {
 		var dimensions = new HashSet<Identifier>();
@@ -618,6 +634,7 @@ public final class OwnershipLedger {
 	private void publish(ConsolidationHold hold, Ownership ownership, Boundary boundary) {
 		boundary.chunks().forEach((pos, frontier) -> committed.put(new Chunk(hold.unit.dimension(), pos),
 				new Committed(ownership, frontier)));
+		commits++;
 	}
 
 	private ConsolidationAttempts findConsolidation(Group group) {
@@ -705,6 +722,7 @@ public final class OwnershipLedger {
 		for (var entry : installed.boundary().chunks().entrySet()) {
 			committed.put(new Chunk(offer.unit().dimension(), entry.getKey()), new Committed(ownership, entry.getValue()));
 		}
+		commits++;
 		attempts.remove(offer.id());
 		release(offer);
 		var commit = new Commit(offer, ownership, installed);

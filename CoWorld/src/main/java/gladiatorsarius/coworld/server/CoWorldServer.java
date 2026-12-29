@@ -278,6 +278,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
 			BandChangeTrigger.clear();
 			ServerChunkMarks.clear();
+			offloaded = java.util.Set.of();
+			offloadedVersion = -1;
+			lastReconcileFailure.clear();
 			var snapshots = chunkSnapshots;
 			if (snapshots != null) snapshots.stop();
 			chunkSnapshots = null;
@@ -1169,6 +1172,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * session, so the others are skipped before the roster is read: the read is proportional to the entities in the
 	 * level, and a level nobody offloads in has nothing to reconcile.
 	 */
+	/** What a failure says about itself, which is its own class when it carries no message. */
+	private static String reason(RuntimeException failed) {
+		return failed.getMessage() == null ? failed.getClass().getName() : failed.getMessage();
+	}
+
+	/** The levels some session owned a chunk in at the last commit, and the commit count they were read at. */
+	private static java.util.Set<Identifier> offloaded = java.util.Set.of();
+	private static long offloadedVersion = -1;
 	/** The completed tick a dimension's reconcile failure was last said out loud at. */
 	private static final Map<Identifier, Long> lastReconcileFailure = new HashMap<>();
 	/** How long a level's reconcile failure waits before it is said again: 30 seconds at 20 ticks. */
@@ -1180,9 +1191,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var owned = ownershipSessions;
 		if (coordinator == null || spine == null || owned == null || !offloadEnabled) return;
 		long tick = server.getTickCount();
-		// One pass over the committed map for every level some session owns a chunk in: no per-player walk, no chunk
-		// lists and no sort, which is all this needs.
-		for (Identifier dimension : spine.ledger().offloadedDimensions()) {
+		// The levels some session owns a chunk in, read once per commit rather than once per tick: the committed map
+		// keeps every chunk it has ever handed over, and only a commit can change a level's answer.
+		long version = spine.ledger().commits();
+		if (version != offloadedVersion) {
+			offloaded = spine.ledger().offloadedDimensions();
+			offloadedVersion = version;
+		}
+		// A hold in a level that stopped being offloaded has nothing left to answer for, so it ends here rather than
+		// waiting for a reconcile that no longer runs for it.
+		coordinator.releaseDimensionsNotIn(offloaded);
+		for (Identifier dimension : offloaded) {
 			ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
 			if (level == null) continue;
 			try {
@@ -1196,14 +1215,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				Long last = lastReconcileFailure.get(dimension);
 				if (last == null || now - last >= RECONCILE_FAILURE_LOG_TICKS) {
 					lastReconcileFailure.put(dimension, now);
-					CoWorldLog.info("[entity] reconcile failed dimension={} reason={}", dimension, failed.getMessage());
+					CoWorldLog.info("[entity] reconcile failed dimension={} reason={}", dimension, reason(failed));
 					continue;
 				}
-				CoWorldLog.debug("[entity] reconcile failed dimension={} reason={}", dimension, failed.getMessage());
+				CoWorldLog.debug("[entity] reconcile failed dimension={} reason={}", dimension, reason(failed));
 			}
 		}
 	}
 
+	/** One tick of the chunk snapshot chain: every tracked version moves, then one snapshot per joined session. */
 	/** One tick of the chunk snapshot chain: every tracked version moves, then one snapshot per joined session. */
 	private static void tickChunkSnapshots() {
 		var chain = chunkSnapshots;

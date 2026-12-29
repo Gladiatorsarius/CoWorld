@@ -442,14 +442,8 @@ public final class SubServerAgent {
 		var refusal = refusal(ownership.generationOf(group.dimension(), group.leadChunk()), group.generation(),
 			level.isHandlingTick());
 		if (refusal.isPresent()) return refusal.get();
-		var slots = new ServerEntityGroupSlots(level, GROUP_LIMITS);
-		var present = presentMembers(slots, group.members());
-		// A repeated attempt finds the group it already installed: the child answered and the answer was lost, or the
-		// child died after installing. Creating the members again would duplicate every one of them, so the group that
-		// is here is the answer, and a half-installed one is replaced whole rather than added to.
-		if (present.size() == group.members().size()) return SubServerGroupInstall.Outcome.INSTALLED;
-		for (UUID member : present) slots.remove(member);
-		var outcome = EntityGroupInstall.install(slots, group.members(), residents(level, group.leadChunk()));
+		var outcome = installAt(new ServerEntityGroupSlots(level, GROUP_LIMITS), group.members(),
+			residents(level, group.leadChunk()));
 		if (outcome == EntityGroupInstall.Outcome.INSTALLED) return SubServerGroupInstall.Outcome.INSTALLED;
 		if (outcome == EntityGroupInstall.Outcome.FAILED_ROLLBACK) {
 			// Neither the old state nor the new one is here, which the caller cannot retry from: it is its own line.
@@ -458,11 +452,39 @@ public final class SubServerAgent {
 		return SubServerGroupInstall.Outcome.FAILED;
 	}
 
-	/** The members of this group the level already holds, which a repeated install must not create again. */
-	static Set<UUID> presentMembers(EntityGroupInstall.Slots slots, List<GroupPackets.Member> members) {
-		var present = new HashSet<UUID>();
+	/**
+	 * Install one group over whatever the destination already holds. A repeated attempt finds the members it installed
+	 * itself - the child answered and the answer was lost, or the child died after installing - so a group that is all
+	 * here is the answer, and a half-installed one is replaced whole rather than added to. A present member's state is
+	 * kept until the install ends, so an install that fails puts back exactly what it took out: the destination then
+	 * holds neither a hole nor a copy that no longer matches the group.
+	 *
+	 * <p>Its own method over the slots seam, so the mixed case - some members here, some not - is provable without a
+	 * level, which is the case the retry window turns on.
+	 */
+	static EntityGroupInstall.Outcome installAt(EntityGroupInstall.Slots slots,
+			List<GroupPackets.Member> members, Set<UUID> residents) {
+		var present = presentMembers(slots, members);
+		if (present.size() == members.size()) return EntityGroupInstall.Outcome.INSTALLED;
+		for (UUID member : present.keySet()) slots.remove(member);
+		var toReplace = new HashSet<UUID>(residents);
+		toReplace.removeAll(present.keySet());
+		var outcome = EntityGroupInstall.install(slots, members, toReplace);
+		if (outcome == EntityGroupInstall.Outcome.INSTALLED) return outcome;
+		for (var entry : present.entrySet()) slots.restore(entry.getKey(), entry.getValue());
+		return outcome;
+	}
+
+	/**
+	 * The members of this group the level already holds, with the state it holds them in, which a repeated install must
+	 * not create again and must put back if the install fails. Presence is asked first, because a capture is the
+	 * expensive half: a group that is nowhere here costs one lookup per member and no capture at all.
+	 */
+	static Map<UUID, byte[]> presentMembers(EntityGroupInstall.Slots slots, List<GroupPackets.Member> members) {
+		var present = new HashMap<UUID, byte[]>();
 		for (GroupPackets.Member member : members) {
-			if (slots.resident(member.uuid()).isPresent()) present.add(member.uuid());
+			if (!slots.holds(member.uuid())) continue;
+			slots.resident(member.uuid()).ifPresent(state -> present.put(member.uuid(), state));
 		}
 		return present;
 	}

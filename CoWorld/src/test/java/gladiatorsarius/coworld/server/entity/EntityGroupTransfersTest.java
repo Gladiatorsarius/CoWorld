@@ -51,7 +51,6 @@ class EntityGroupTransfersTest {
 		assertEquals(100L, transfer.tick());
 		assertEquals(Set.of(LEAD, PASSENGER, TRAILING), transfer.members());
 		assertEquals(1, transfers.pending().size());
-		assertEquals(1, transfers.pending().size());
 	}
 
 	@Test

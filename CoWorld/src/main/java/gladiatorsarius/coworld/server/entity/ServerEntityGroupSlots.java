@@ -89,6 +89,13 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	}
 
 	@Override
+	public boolean holds(UUID member) {
+		Objects.requireNonNull(member, "member");
+		var entity = level.getEntity(member);
+		return entity != null && !entity.isRemoved();
+	}
+
+	@Override
 	public Optional<byte[]> resident(UUID member) {
 		Objects.requireNonNull(member, "member");
 		var entity = level.getEntity(member);

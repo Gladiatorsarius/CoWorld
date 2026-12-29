@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -220,27 +221,47 @@ class SubServerAgentTest {
 	void aMemberTheLevelAlreadyHoldsIsNotCreatedAgain() {
 		var slots = new FakeSlots(Set.of(LEAD));
 
-		assertEquals(Set.of(LEAD), SubServerAgent.presentMembers(slots, group(7, 3, 41).members()));
+		assertEquals(Set.of(LEAD), SubServerAgent.presentMembers(slots, group(7, 3, 41).members()).keySet());
+	}
+
+	@Test
+	void aFailedInstallPutsBackTheMemberItTookOut() {
+		var slots = new FakeSlots(Set.of(LEAD));
+		var members = List.of(new GroupPackets.Member(LEAD, new byte[] {1}),
+			new GroupPackets.Member(new UUID(0L, 0x22), new byte[] {2}));
+
+		var outcome = SubServerAgent.installAt(slots, members, Set.of());
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED, outcome);
+		assertTrue(slots.restored.contains(LEAD), "the member the install removed is back");
 	}
 
 	@Test
 	void aMemberTheLevelDoesNotHoldIsNotReportedAsPresent() {
 		var slots = new FakeSlots(Set.of());
 
-		assertEquals(Set.of(), SubServerAgent.presentMembers(slots, group(7, 3, 41).members()));
+		assertEquals(Set.of(), SubServerAgent.presentMembers(slots, group(7, 3, 41).members()).keySet());
 	}
 
 	/** The one thing a repeated install asks the destination: does it already hold this member. */
 	private static final class FakeSlots implements EntityGroupInstall.Slots {
 		private final Set<UUID> held;
 
+
+		private final Set<UUID> restored = new HashSet<>();
+
 		private FakeSlots(Set<UUID> held) {
-			this.held = held;
+			this.held = new HashSet<>(held);
 		}
 
 		@Override
 		public EntityGroupInstall.Undo install(List<GroupPackets.Member> members) {
 			throw new IllegalStateException("nothing is installed here");
+		}
+
+		@Override
+		public boolean holds(UUID member) {
+			return resident(member).isPresent();
 		}
 
 		@Override
@@ -250,12 +271,12 @@ class SubServerAgentTest {
 
 		@Override
 		public void remove(UUID member) {
-			throw new IllegalStateException("nothing is removed here");
+			held.remove(member);
 		}
 
 		@Override
 		public void restore(UUID member, byte[] state) {
-			throw new IllegalStateException("nothing is restored here");
+			restored.add(member);
 		}
 	}
 }
