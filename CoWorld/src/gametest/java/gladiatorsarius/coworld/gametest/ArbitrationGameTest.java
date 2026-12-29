@@ -413,7 +413,11 @@ public final class ArbitrationGameTest {
 			for (int pass = 0; pass < 200 && driver.queued() > 0; pass++) {
 				driver.tick(server);
 			}
-			if (topology.graph(dimension).component(first).status() == Status.RESOLVED) {
+			// The whole line has to be one resolved component. A component that resolved with fewer members is the
+			// case this fixture must not accept: one border of the line has not formed yet, and stopping there is
+			// what made a three-chunk line report "resolved" with two chunks joined.
+			var component = topology.graph(dimension).component(first);
+			if (component.status() == Status.RESOLVED && component.chunks().size() == count) {
 				break;
 			}
 		}

@@ -215,6 +215,12 @@ public final class BorderBandCaptureDriver {
             captured += outcome.captured;
             refused += outcome.refused;
             budget -= outcome.captured;
+            // The budget ran out between a boundary's two sides: the entry is already out of the queue, and a side
+            // that was never read leaves the boundary refused with nothing to mark it again. Put it back, at the
+            // tail, so the next tick reads the side this one could not afford.
+            if (!outcome.complete()) {
+                queue.add(next);
+            }
         }
         if (captured > 0 || refused > 0) {
             CoWorldLog.debug("[redstone] bands captured count={} refused={} queued={} elapsed_us={}",
@@ -222,7 +228,8 @@ public final class BorderBandCaptureDriver {
         }
     }
 
-    private record Outcome(int captured, int refused) {
+    /** One boundary's visit: what it spent, and whether both sides were considered rather than cut by the budget. */
+    private record Outcome(int captured, int refused, boolean complete) {
     }
 
     /** The chunk each connected player stands in, which is what the drain order is measured from. */
@@ -333,12 +340,14 @@ public final class BorderBandCaptureDriver {
         var boundary = tracked.boundary();
         var height = buildHeights.get(dimension);
         if (height == null) {
-            return new Outcome(0, 0);
+            return new Outcome(0, 0, true);
         }
         int captured = 0;
         int refused = 0;
+        boolean complete = true;
         for (var chunk : new Chunk[]{boundary.first(), boundary.second()}) {
             if (captured == budget) {
+                complete = false;
                 break;
             }
             var revision = topology.revision(dimension, chunk);
@@ -370,7 +379,7 @@ public final class BorderBandCaptureDriver {
         if (logged.put(tracked, status) != status) {
             CoWorldLog.debug("[redstone] band evaluated dimension={} boundary={} status={}", dimension, boundary, status);
         }
-        return new Outcome(captured, refused);
+        return new Outcome(captured, refused, complete);
     }
 
     /**
