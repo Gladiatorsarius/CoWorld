@@ -11,10 +11,11 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
  * real server's own settings. A child that boots on its own defaults simulates a different world from the one it
  * offloads, so the settings the real server carried are asserted from the scaffold the client wrote for the child.
  *
- * <p>The world link has two legitimate outcomes and both are waited for: a client that has an integrated save copies it
- * into the child, and a join to a dedicated server has none, so the child generates its own world and nothing of it is
- * ever treated as synced data. What must not happen is a launch that stops before the process starts, and that line is
- * what this test carries when it fails.
+ * <p>The world link has three legitimate outcomes and all of them are waited for: a client that has an integrated save
+ * copies it into the child, a join the real server offered no world transfer to has none so the child generates its own
+ * world, and a join the real server sent its world to installs that world into the level directory the child runs.
+ * Nothing of a generated world is ever treated as synced data. What must not happen is a launch that stops before the
+ * process starts, and that line is what this test carries when it fails.
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class ChildBootClientGameTest implements FabricClientGameTest {
@@ -28,7 +29,8 @@ public final class ChildBootClientGameTest implements FabricClientGameTest {
 		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
 			ClientChain.joinAndSync(context, capture);
 			ClientChain.await(context, capture,
-				List.of(ClientChain.WORLD_BOOTSTRAP_INSTALLED, ClientChain.CHILD_GENERATES_ITS_WORLD),
+				List.of(ClientChain.WORLD_BOOTSTRAP_INSTALLED, ClientChain.CHILD_GENERATES_ITS_WORLD,
+					ClientChain.WORLD_TRANSFER_INSTALLED),
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
 				"child boot: the client never decided what world its child runs, so the launch stopped before the"
 					+ " process started");
