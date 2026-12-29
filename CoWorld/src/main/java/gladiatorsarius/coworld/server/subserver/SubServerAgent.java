@@ -66,8 +66,6 @@ public final class SubServerAgent {
 	private static final long LINK_ACCEPT_TIMEOUT_MILLIS = 120_000;
 	private static final long HANDSHAKE_TIMEOUT_MILLIS = 10_000;
 	private static final long HALT_WATCHDOG_MILLIS = 30_000;
-	/** The bounds a relayed snapshot is decoded under: the one snapshot budget every reader shares. */
-	private static final CanonicalReader.Limits SNAPSHOT_LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
 	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
 
@@ -504,7 +502,7 @@ public final class SubServerAgent {
 	/** This level's producing driver, built on first use so a level with nothing installed costs nothing. */
 	private SubServerCycleDriver driverFor(ServerLevel level) {
 		Identifier dimension = level.dimension().identifier();
-		return drivers.computeIfAbsent(dimension, key -> SubServerCycleDriver.forLevel(level, SNAPSHOT_LIMITS,
+		return drivers.computeIfAbsent(dimension, key -> SubServerCycleDriver.forLevel(level, CanonicalReader.SNAPSHOT_LIMITS,
 			randoms, new HeartbeatEmitter(new DeltaProducer(new CycleEnvelopeCodec(),
 				new ResendHistory(config.resendHistoryTicks(), config.resendHistoryBytes()))),
 			chunk -> inputs.appliedFor(key, chunk)));
@@ -523,7 +521,7 @@ public final class SubServerAgent {
 			return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.REFUSED_MALFORMED, null);
 		}
 		LevelChunk chunk = level.getChunk(snapshot.x(), snapshot.z());
-		return SubServerSnapshotInstall.install(level, installAuthority, snapshot, session, SNAPSHOT_LIMITS,
+		return SubServerSnapshotInstall.install(level, installAuthority, snapshot, session, CanonicalReader.SNAPSHOT_LIMITS,
 			entitiesOf(level, chunk.getPos()), randoms);
 	}
 

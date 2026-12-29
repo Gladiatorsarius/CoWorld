@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * handling a tick.
  */
 public final class EntityGroupStateGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 
 	@GameTest(maxTicks = 200)
 	public void aBoatAndItsRiderTravelAsOneGroup(GameTestHelper helper) {

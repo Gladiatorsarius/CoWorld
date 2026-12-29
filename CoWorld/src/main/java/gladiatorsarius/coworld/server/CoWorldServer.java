@@ -157,11 +157,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * because the sample would not be complete and the round could not be attested.
 	 */
 	static final int CLAIM_ROUND_INTERVAL_TICKS = 5;
-	/**
-	 * The decode budget a capture's reader would need to read the same snapshot back. It is the one snapshot budget,
-	 * so a limit change reaches this server path instead of leaving it validating under a stale bound.
-	 */
-	private static final CanonicalReader.Limits SNAPSHOT_LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 
 	@Override
 	public void onInitializeServer() {
@@ -221,7 +216,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					new ServerChunkCaptures(
 						dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)),
 						new ServerChunkEntities(),
-						new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), SNAPSHOT_LIMITS),
+						new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), CanonicalReader.SNAPSHOT_LIMITS),
 					ownershipOf(ownership == null ? null : ownership.ledger()), snapshotSessions, snapshotMarks,
 					CoWorldServer::settleDeclaredHash);
 				CoWorldLog.debug("[sync] chunk snapshot chain ready");

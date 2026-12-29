@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class ServerSeedCaptureGameTest {
 	private static final CanonicalReader.Limits LIMITS =
-		new CanonicalReader.Limits(SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
+		CanonicalReader.SNAPSHOT_LIMITS;
 
 	@GameTest
 	public void theServersOwnSeedDrawCapturesALoadedChunk(GameTestHelper helper) {

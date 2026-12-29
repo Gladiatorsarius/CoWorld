@@ -120,7 +120,9 @@ public final class ResidentChunkGeneralInstall {
 			// scheduled queues and before the recapture that has to equal the snapshot byte for byte.
 			BlockEventCapture.replaceAtPausedTickTail(level, target, batch);
 		} catch (RuntimeException events) {
-			CoWorldLog.info("[install] section refused chunk={} section=block-events reason={}",
+			// Terrain, metadata and schedules are already the snapshot's while the block events are not, so the caller
+			// has to keep this chunk paused: that is a warning, not a routine section refusal.
+			CoWorldLog.warn("[install] section refused chunk={} section=block-events reason={}",
 				position.x() + "," + position.z(), events);
 			return Outcome.REFUSED_BLOCK_EVENTS;
 		}

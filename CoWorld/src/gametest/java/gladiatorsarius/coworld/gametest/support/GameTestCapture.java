@@ -18,6 +18,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
@@ -59,6 +60,14 @@ public final class GameTestCapture {
 		return SnapshotAdapter.decodeRoot(bytes, LIMITS, level.dimension().identifier(), position);
 	}
 
+	/** The adapter-checked root of the live chunk at {@code position}, on a partition the caller owns. */
+	public static CompoundTag rootAt(ServerLevel level, ChunkPos position, RngCapture.Partitions partitions) {
+		LevelChunk chunk = level.getChunk(position.x(), position.z());
+		byte[] bytes = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(),
+			partitions);
+		return SnapshotAdapter.decodeRoot(bytes, LIMITS, level.dimension().identifier(), position);
+	}
+
 	/**
 	 * Runs {@code body} once at a server tick tail and asserts that it answered {@code ok}, so a test states only what
 	 * it checks and where it checks it.
@@ -67,7 +76,7 @@ public final class GameTestCapture {
 		var outcome = new AtomicReference<String>("not run");
 		// A test that times out still has its listener registered, and the body of an install case writes a real chunk,
 		// so the listener stops for good once the assertion has had its say.
-		var finished = new java.util.concurrent.atomic.AtomicBoolean();
+		var finished = new AtomicBoolean();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (finished.get() || !"not run".equals(outcome.get())) return;
 			try {

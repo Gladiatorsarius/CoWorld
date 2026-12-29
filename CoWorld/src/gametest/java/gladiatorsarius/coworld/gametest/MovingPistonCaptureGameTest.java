@@ -19,7 +19,8 @@ import java.util.List;
  * {@code PistonMovingBlockEntity}, because the moving state is not fully saved. This proves the capture reads that
  * state off a block entity the game would have in a live level; it does not prove a real piston move was observed,
  * because powering a piston and catching it mid-move depends on block-event timing. The fixture builds the moving
- * block entity the same way the game does and captures it in the same tail.
+ * block entity the same way the game does one tick before the capture, and requires the progress values to have moved:
+ * a capture that wrote the constants a fresh block entity starts with would not pass.
  */
 public final class MovingPistonCaptureGameTest {
 	private static final List<String> OVERLAY = List.of("progress", "progress_o", "last_ticked", "death_ticks");
@@ -27,12 +28,13 @@ public final class MovingPistonCaptureGameTest {
 	@GameTest
 	public void aLiveMovingPistonBlockEntityCarriesItsTransientState(GameTestHelper helper) {
 		var target = helper.absolutePos(new BlockPos(6, 3, 6));
+		var serverLevel = helper.getLevel();
+		// A moving piston is a block entity the game creates for the ticks a move takes, and its progress advances as
+		// it ticks, so it is built here and captured at the next tail.
+		serverLevel.setBlock(target, Blocks.MOVING_PISTON.defaultBlockState(), 3);
+		serverLevel.setBlockEntity(new PistonMovingBlockEntity(target, Blocks.MOVING_PISTON.defaultBlockState(),
+			Blocks.STONE.defaultBlockState(), Direction.EAST, true, true));
 		GameTestCapture.onceAtServerTail(helper, "moving piston", level -> {
-			// A moving piston is a block entity the game creates for the ticks a move takes; nothing about the
-			// capture depends on how it got there, and building it here keeps the state present at this tail.
-			level.setBlock(target, Blocks.MOVING_PISTON.defaultBlockState(), 3);
-			level.setBlockEntity(new PistonMovingBlockEntity(target, Blocks.MOVING_PISTON.defaultBlockState(),
-				Blocks.STONE.defaultBlockState(), Direction.EAST, true, true));
 			CompoundTag root = GameTestCapture.rootAt(level, GameTestCapture.chunkOf(target));
 			return problem(root, target);
 		});
@@ -52,6 +54,9 @@ public final class MovingPistonCaptureGameTest {
 			}
 			for (String key : OVERLAY) {
 				if (!data.contains(key)) return "the captured moving piston carries no " + key;
+			}
+			if (String.valueOf(data.get("progress")).equals(String.valueOf(data.get("progress_o")))) {
+				return "the captured moving piston carries equal progress and progress_o, so no tick reached it";
 			}
 			return "ok";
 		}

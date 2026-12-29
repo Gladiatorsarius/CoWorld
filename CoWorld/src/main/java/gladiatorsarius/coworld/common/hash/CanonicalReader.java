@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.hash;
 
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
@@ -46,7 +47,7 @@ public final class CanonicalReader {
 	 * constant, so a limit change reaches all of them.
 	 */
 	public static final Limits SNAPSHOT_LIMITS =
-		new Limits(gladiatorsarius.coworld.common.protocol.SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
+		new Limits(SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
 
 	private final byte[] encoded;
 	private final ByteBuffer buffer;

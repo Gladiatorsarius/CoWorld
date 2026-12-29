@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.gametest;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
+import gladiatorsarius.coworld.common.hash.BlockEventCapture;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.RngCapture;
@@ -204,12 +205,16 @@ public final class SnapshotGeneralInstallGameTest {
 				var seen = collected;
 				var pending = waiting;
 				if (phase.getAndSet(1) == 1) {
-					// The later tail: every install that queued light has published it, so each pending case gets
-					// its verdict now, and the case keeps its own expectation.
+					// A later tail: settle every case whose install has published its light, and leave the rest pending
+					// for the next tail. Settling on one fixed tail made the test pass or fail on how busy the runner was.
+					var settled = new java.util.ArrayList<String>();
 					for (var entry : pending.entrySet()) {
-						seen.put(entry.getKey(), entry.getValue().get());
+						var verdict = entry.getValue().get();
+						if (verdict == null) continue;
+						seen.put(entry.getKey(), verdict);
+						settled.add(entry.getKey());
 					}
-					pending.clear();
+					for (String label : settled) pending.remove(label);
 				} else {
 					record Case(String label, ChunkPos position, boolean withEntity,
 						java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
@@ -230,7 +235,7 @@ public final class SnapshotGeneralInstallGameTest {
 								.getCompound("data").orElseThrow().putString("id", "coworld:missing_type"), null),
 						new Case("block_events", new ChunkPos(base.x() + 7, base.z() + 4), false,
 							root -> root.getCompound("extra").orElseThrow().getList("block_events").orElseThrow()
-								.add(unknownBlockEvent(new BlockPos(base.x() + 7 * 16 + 4, 70, base.z() + 4 * 16 + 4))),
+								.add(unknownBlockEvent(new BlockPos((base.x() + 7) * 16 + 4, 70, (base.z() + 4) * 16 + 4))),
 							null),
 						new Case("verification", new ChunkPos(base.x() + 6, base.z() + 4), false, root -> { },
 							capture(level, base)));
@@ -283,6 +288,28 @@ public final class SnapshotGeneralInstallGameTest {
 				var target = new BlockPos(position.getMinBlockX() + 4, ground(level, position, 4) + 1,
 					position.getMinBlockZ() + 4);
 				level.blockEvent(target, Blocks.STONE, 7, 9);
+				// The reason, not only the outcome: the section's own decoder rejects the row by name, so the test
+				// calls it on the same damaged root the install will read.
+				var chunk = level.getChunk(position.x(), position.z());
+				var partitions = partitions(position);
+				var source = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(),
+					partitions);
+				var damaged = SnapshotAdapter.decodeRoot(source, LIMITS, level.dimension().identifier(), position);
+				damaged.getCompound("extra").orElseThrow().getList("block_events").orElseThrow()
+					.add(unknownBlockEvent(target));
+				var unit = new TransferUnit(level.dimension().identifier(), Set.of(position));
+				var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+					level.getGameTime(), 1, GENERATION, damaged)));
+				try {
+					BlockEventCapture.replaceAtPausedTickTail(level, chunk, batch);
+					problem.set("the block-event section accepted a row naming an unknown block");
+					return;
+				} catch (RuntimeException refused) {
+					if (!String.valueOf(refused.getMessage()).contains("unknown block event")) {
+						problem.set("the block-event section refused for another reason: " + refused);
+						return;
+					}
+				}
 				var refusal = installWith(level, position, false, root -> {
 					var events = root.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
 					events.add(unknownBlockEvent(target));
@@ -343,7 +370,6 @@ public final class SnapshotGeneralInstallGameTest {
 
 	private static Refusal installWith(ServerLevel level, ChunkPos position,
 			boolean withEntity, java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
-		level.getChunk(position.x(), position.z());
 		LevelChunk chunk = level.getChunk(position.x(), position.z());
 		var partitions = partitions(position);
 		var carried = withEntity ? stand(level, position, ground(level, position, 6) + 1, 6) : null;

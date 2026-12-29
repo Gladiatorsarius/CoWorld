@@ -33,15 +33,13 @@ public final class RandomPartitionGameTest {
 			var partitions = new RngCapture.Partitions();
 			partitions.install(position, state);
 			var live = partitions.drawsAt(target);
-			var root = GameTestCapture.rootAt(level, position);
+			// Draw first, so the captured state has to carry a stream that has already moved: a capture that wrote the
+			// seed it was given, and nothing else, cannot pass the continuation check below.
+			for (int draw = 0; draw < DRAWS; draw++) {
+				live.nextInt();
+			}
+			var root = GameTestCapture.rootAt(level, position, partitions);
 			var captured = RngCapture.PartitionState.read(root.getCompound("random").orElseThrow());
-			if (captured.draws().seed() != state.draws().seed()) {
-				return "the root carries seed " + captured.draws().seed() + " instead of " + state.draws().seed();
-			}
-			if (captured.positionState() != state.positionState()) {
-				return "the root carries position state " + captured.positionState() + " instead of "
-					+ state.positionState();
-			}
 			var restoredPartitions = new RngCapture.Partitions();
 			restoredPartitions.install(position, captured);
 			var restored = restoredPartitions.drawsAt(target);
