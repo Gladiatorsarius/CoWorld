@@ -42,10 +42,12 @@ public final class SubServerStops {
 	}
 
 	/**
-	 * One member of a stopping unit that had a completed boundary when it was frozen: the tick it had reached, the lane
-	 * it held and that lane's encoded window.
+	 * One member of a stopping unit as the freeze found it: the tick it had reached, the lane it held and that lane's
+	 * encoded window. Every field can be absent - a member with no completed boundary has no tick, a member with no lane
+	 * has neither lane nor window - so one entry per chunk says everything the freeze learned, and the three questions
+	 * the reply and the hand-back ask are answered by filtering it.
 	 */
-	public record Member(long stoppedAt, SubServerInputChannel.Taken lane, byte[] window) {
+	public record Member(Long stoppedAt, SubServerInputChannel.Taken lane, byte[] window) {
 	}
 
 	/**
@@ -56,9 +58,8 @@ public final class SubServerStops {
 	 */
 	public static final class Pending {
 		private final TransferUnit unit;
+		/** One entry per chunk of the unit the freeze touched, whatever it found there. */
 		private final Map<ChunkPos, Member> members = new HashMap<>();
-		/** Every lane the freeze took, including members with no boundary: a hand-back has to put all of them back. */
-		private final Map<ChunkPos, SubServerInputChannel.Taken> lanes = new HashMap<>();
 		private String refusal;
 		private long capturedTick = Long.MIN_VALUE;
 		/** The state id this attempt was answered with, so a retransmitted stop is not answered a second time. */
@@ -70,13 +71,15 @@ public final class SubServerStops {
 
 		public TransferUnit unit() { return unit; }
 
-		/** The members that had a completed boundary at the freeze, one entry per chunk. */
+		/** Every member the freeze touched, one entry per chunk, whether or not it had a boundary or a lane. */
 		public Map<ChunkPos, Member> members() { return Map.copyOf(members); }
 
-		/** The tick each member had reached, in the shape the reply is built from. */
+		/** The tick each member had reached, in the shape the reply is built from: the members that had one. */
 		public Map<ChunkPos, Long> stoppedAt() {
 			var ticks = new HashMap<ChunkPos, Long>();
-			members.forEach((chunk, member) -> ticks.put(chunk, member.stoppedAt()));
+			members.forEach((chunk, member) -> {
+				if (member.stoppedAt() != null) ticks.put(chunk, member.stoppedAt());
+			});
 			return ticks;
 		}
 
@@ -90,7 +93,22 @@ public final class SubServerStops {
 		}
 
 		/** Every lane the freeze took, which is what an abort or a refused reply puts back. */
-		public Map<ChunkPos, SubServerInputChannel.Taken> frozen() { return Map.copyOf(lanes); }
+		public Map<ChunkPos, SubServerInputChannel.Taken> frozen() {
+			var lanes = new HashMap<ChunkPos, SubServerInputChannel.Taken>();
+			members.forEach((chunk, member) -> {
+				if (member.lane() != null) lanes.put(chunk, member.lane());
+			});
+			return lanes;
+		}
+
+		/** The chunks of this unit the freeze found no completed boundary for, which is why a reply is refused. */
+		private java.util.List<ChunkPos> unbound() {
+			var unbound = new ArrayList<ChunkPos>();
+			for (var entry : members.entrySet()) {
+				if (entry.getValue().stoppedAt() == null) unbound.add(entry.getKey());
+			}
+			return unbound;
+		}
 
 		public String refusal() { return refusal; }
 
@@ -108,8 +126,7 @@ public final class SubServerStops {
 		 * bookkeeping now and there is nothing left for this child to put back.
 		 */
 		private void handedOver() {
-			lanes.clear();
-			members.replaceAll((chunk, member) -> new Member(member.stoppedAt(), member.lane(), null));
+			members.replaceAll((chunk, member) -> new Member(member.stoppedAt(), null, null));
 		}
 	}
 
@@ -203,22 +220,17 @@ public final class SubServerStops {
 					}
 				}
 			}
-			// The lane is kept whether or not this member has a boundary: a member with no boundary refuses the reply,
-			// and a refusal hands the unit back, so its lane has to come back too.
-			if (lane != null) pending.lanes.put(chunk, lane);
-			if (boundary.isEmpty()) {
-				// No entry is the record of "this member cannot be reported"; the report refuses on the missing entry.
-				continue;
-			}
-			pending.members.put(chunk, new Member(boundary.get().completedTick(), lane, window));
+			// One entry per chunk, whatever was found: the lane comes back on a hand-back whether or not the member had
+			// a boundary, and a member with no boundary is what refuses the reply.
+			pending.members.put(chunk, new Member(boundary.map(SubServerChunkVersions.Boundary::completedTick)
+				.orElse(null), lane, window));
 		}
-		if (pending.members.size() != pending.unit.chunks().size() && pending.refusal == null) {
+		if (pending.refusal == null) {
 			// A member with no boundary refuses the whole reply, and it says so here rather than leaving the report to
-			// discover it from a map that is one entry short. A refusal already recorded above is the more specific
-			// one - the boundary was there and named an anchored tick - so it is not replaced by this.
-			var unbound = new ArrayList<ChunkPos>(pending.unit.chunks());
-			unbound.removeAll(pending.members.keySet());
-			pending.refusal = "no completed boundary for " + unbound;
+			// discover it from an entry that names no tick. A refusal already recorded above is the more specific one -
+			// the boundary was there and named an anchored tick - so it is not replaced by this.
+			var unbound = pending.unbound();
+			if (!unbound.isEmpty()) pending.refusal = "no completed boundary for " + unbound;
 		}
 	}
 

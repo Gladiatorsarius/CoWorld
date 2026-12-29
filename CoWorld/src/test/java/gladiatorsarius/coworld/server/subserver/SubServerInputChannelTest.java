@@ -166,6 +166,23 @@ class SubServerInputChannelTest {
 	}
 
 	@Test
+	void aFrozenChunkStillAnswersTheFloorItHad() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
+		channel.tick(100L);
+		assertEquals(1L, channel.appliedFloor(DIMENSION, CHUNK.position()));
+
+		channel.takeSnapshot(CHUNK).orElseThrow();
+
+		// The driver asks every tail, and "no answer" means a regression there: a chunk that stopped answering would be
+		// dropped as lost, which stops the whole dimension's cycle and leaves a stop reply without its frontier.
+		assertEquals(1L, channel.appliedFloor(DIMENSION, CHUNK.position()),
+			"a frozen chunk answers the floor it had when the stop took its lane");
+		assertEquals(0L, channel.appliedFloor(DIMENSION, SECOND.position()), "and a chunk with no lane still answers zero");
+	}
+
+	@Test
 	void aRestoreNeverReplacesALiveLane() {
 		Owned owned = new Owned(false);
 		var channel = new SubServerInputChannel(owned);
@@ -349,15 +366,16 @@ class SubServerInputChannelTest {
 		var channel = new SubServerInputChannel(owned);
 		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
 
-		assertEquals(0L, channel.appliedFor(DIMENSION, CHUNK.position()).orElseThrow(),
+		assertEquals(0L, channel.appliedFloor(DIMENSION, CHUNK.position()),
 			"a lane that applied nothing reports sequence zero");
 		channel.tick(100L);
-		assertEquals(1L, channel.appliedFor(DIMENSION, CHUNK.position()).orElseThrow());
-		assertTrue(channel.appliedFor(DIMENSION, SECOND.position()).isEmpty(), "no lane, nothing applied");
-		assertTrue(channel.appliedFor(null, CHUNK.position()).isEmpty());
-		assertTrue(channel.appliedFor(DIMENSION, null).isEmpty());
-		assertTrue(channel.appliedFor(Identifier.fromNamespaceAndPath("minecraft", "the_nether"),
-			CHUNK.position()).isEmpty());
+		assertEquals(1L, channel.appliedFloor(DIMENSION, CHUNK.position()));
+		assertEquals(0L, channel.appliedFloor(DIMENSION, SECOND.position()),
+			"a chunk with no lane answers zero, not nothing: the driver reads no answer as a regression");
+		assertEquals(0L, channel.appliedFloor(null, CHUNK.position()));
+		assertEquals(0L, channel.appliedFloor(DIMENSION, null));
+		assertEquals(0L, channel.appliedFloor(Identifier.fromNamespaceAndPath("minecraft", "the_nether"),
+			CHUNK.position()));
 	}
 
 	@Test

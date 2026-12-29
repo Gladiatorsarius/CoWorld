@@ -87,13 +87,19 @@ public final class SubServerInputChannel {
 	private record Live(SubServerInputLane lane) implements Slot {
 	}
 
-	/** A stop took this chunk's lane and the attempt it belongs to has not been answered yet. */
-	private enum Frozen implements Slot {
-		FROZEN
+	/**
+	 * A stop took this chunk's lane and the attempt it belongs to has not been answered yet. It keeps the applied floor
+	 * the lane had, because the driver asks for it on every tail: a chunk that stopped answering would be dropped from
+	 * the driver's track as a lost chunk, which stops the whole dimension's cycle and leaves the reply without the
+	 * frontier it needs.
+	 */
+	private record Frozen(long appliedFloor) implements Slot {
 	}
 
 	private final Lanes lanes;
 	private final Map<ChunkHashComparer.ChunkKey, Slot> open = new HashMap<>();
+	/** How many of those slots are live lanes, kept as it changes: a tail asks every tick, a count is not a scan. */
+	private int lanesHeld;
 
 	public SubServerInputChannel(Lanes lanes) {
 		this.lanes = Objects.requireNonNull(lanes, "lanes");
@@ -119,7 +125,7 @@ public final class SubServerInputChannel {
 		var chunk = new ChunkHashComparer.ChunkKey(scope.dimension(),
 			new net.minecraft.world.level.ChunkPos(scope.x(), scope.z()));
 		Slot slot = open.get(chunk);
-		if (slot instanceof Frozen) {
+		if (slot instanceof Frozen frozen) {
 			// A stop took this chunk's lane and the reply has not gone out or been refused yet. A lane built now would
 			// start a history at sequence zero, behind a gap, and the frozen window would have nowhere to go back to.
 			return Routed.FROZEN;
@@ -137,6 +143,7 @@ public final class SubServerInputChannel {
 			if (found.isEmpty()) return Routed.UNOWNED;
 			lane = found.get();
 			open.put(chunk, new Live(lane));
+			lanesHeld++;
 		}
 		return switch (lane.accept(delivery)) {
 			case ACCEPTED -> Routed.ACCEPTED;
@@ -173,15 +180,19 @@ public final class SubServerInputChannel {
 	}
 
 	/**
-	 * The last sequence this chunk's lane applied, which is the watermark the cycle for that chunk carries. A chunk
-	 * with no lane has applied nothing, and sequence zero is what "no sequenced outside input has been applied" means.
+	 * The last sequence this chunk applied, which is the watermark the cycle for that chunk carries and the floor the
+	 * real server checks it against. A chunk with no lane has applied nothing, so it answers zero rather than nothing:
+	 * a driver reading "no answer" as a regression drops the chunk as lost, and a chunk that never received a delivery
+	 * would then never produce a cycle at all. A frozen chunk answers the floor it had when the stop took it, for the
+	 * same reason - the freeze must not stop the chunk producing while its reply is being built.
 	 */
-	public synchronized java.util.OptionalLong appliedFor(net.minecraft.resources.Identifier dimension,
+	public synchronized long appliedFloor(net.minecraft.resources.Identifier dimension,
 			net.minecraft.world.level.ChunkPos chunk) {
-		if (dimension == null || chunk == null) return java.util.OptionalLong.empty();
-		var slot = open.get(new ChunkHashComparer.ChunkKey(dimension, chunk));
-		if (!(slot instanceof Live live)) return java.util.OptionalLong.empty();
-		return java.util.OptionalLong.of(live.lane().appliedSequence());
+		if (dimension == null || chunk == null) return 0L;
+		Slot slot = open.get(new ChunkHashComparer.ChunkKey(dimension, chunk));
+		if (slot instanceof Live live) return live.lane().appliedSequence();
+		if (slot instanceof Frozen frozen) return frozen.appliedFloor();
+		return 0L;
 	}
 
 	/**
@@ -200,6 +211,7 @@ public final class SubServerInputChannel {
 		if (!chunk.equals(lane.chunk())) throw new IllegalArgumentException("a lane for another chunk");
 		if (open.get(chunk) instanceof Live) return false;
 		open.put(chunk, new Live(lane));
+		lanesHeld++;
 		return true;
 	}
 
@@ -224,7 +236,8 @@ public final class SubServerInputChannel {
 		var lane = live.lane();
 		// The mark goes in before the lane is retired, so a delivery that arrives while the window is being read is
 		// refused rather than reaching a lane that is already on its way out.
-		open.put(chunk, Frozen.FROZEN);
+		open.put(chunk, new Frozen(lane.appliedSequence()));
+		lanesHeld--;
 		try {
 			return Optional.of(new Taken(lane.ownerSession(), lane.generation(), lane.snapshot()));
 		} catch (IllegalStateException retired) {
@@ -250,15 +263,14 @@ public final class SubServerInputChannel {
 	 */
 	public synchronized void forget(ChunkHashComparer.ChunkKey chunk) {
 		Slot slot = open.remove(Objects.requireNonNull(chunk, "chunk"));
-		if (slot instanceof Live live) live.lane().retire();
+		if (slot instanceof Live live) {
+			live.lane().retire();
+			lanesHeld--;
+		}
 	}
 
 	/** How many chunks this child currently holds a lane for, so a caller can skip the work of a child with none. */
 	public synchronized int laneCount() {
-		int lanes = 0;
-		for (Slot slot : open.values()) {
-			if (slot instanceof Live) lanes++;
-		}
-		return lanes;
+		return lanesHeld;
 	}
 }

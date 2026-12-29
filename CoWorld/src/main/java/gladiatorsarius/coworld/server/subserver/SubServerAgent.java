@@ -392,7 +392,13 @@ public final class SubServerAgent {
 					// child can answer, and capturing it would report a unit nobody offered.
 					CoWorldLog.warn("[subserver] stop dropped attempt={} reason=not this child's attempt",
 						stop.attemptId());
-					if (admission == SubServerStops.Admission.NEW) stops.abort(stop.attemptId());
+					if (admission == SubServerStops.Admission.NEW) {
+						// Admitted here and refused there: if the tick thread already captured it, the freeze took this
+						// unit's lanes and the unit is still this child's, so they go back on the tail - the same line
+						// the abort handler runs.
+						var captured = stops.abort(stop.attemptId());
+						if (captured != null && !captured.frozen().isEmpty()) restoring.add(captured);
+					}
 					return;
 				}
 				offers.retire(stop.attemptId());
@@ -584,7 +590,9 @@ public final class SubServerAgent {
 		return drivers.computeIfAbsent(dimension, key -> SubServerCycleDriver.forLevel(level, SNAPSHOT_LIMITS,
 			randoms, new HeartbeatEmitter(new DeltaProducer(new CycleEnvelopeCodec(),
 				new ResendHistory(config.resendHistoryTicks(), config.resendHistoryBytes()))),
-			chunk -> inputs.appliedFor(key, chunk)));
+			// A chunk with no lane answers zero rather than nothing: the driver reads "no answer" as a regression and
+			// drops the chunk as lost, which would stop a chunk that never received a delivery from ever producing.
+			chunk -> java.util.OptionalLong.of(inputs.appliedFloor(key, chunk))));
 	}
 
 	/** The entities of one chunk, which a capture and a producer both compare as part of it. */

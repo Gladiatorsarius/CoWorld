@@ -188,10 +188,18 @@ public final class SubServerCycleDriver {
 	/** Stop producing this chunk; the caller has decided it no longer owns it or it needs a fresh baseline. */
 	public void retire(ChunkPos chunk) {
 		var track = tracked.remove(Objects.requireNonNull(chunk, "chunk"));
-		if (track != null) {
-			source.retire(track.attempt());
-			frontiers.remove(track.history());
+		if (track == null) return;
+		source.retire(track.attempt());
+		// The frontier belongs to the history, not to the chunk: the other chunks of a unit keep producing on it, and a
+		// tail that found it missing would fail on the whole dimension. It goes only when nothing still uses it.
+		boolean stillUsed = false;
+		for (var other : tracked.values()) {
+			if (other.history().equals(track.history())) {
+				stillUsed = true;
+				break;
+			}
 		}
+		if (!stillUsed) frontiers.remove(track.history());
 	}
 
 	/** How many chunks this driver is producing. */
