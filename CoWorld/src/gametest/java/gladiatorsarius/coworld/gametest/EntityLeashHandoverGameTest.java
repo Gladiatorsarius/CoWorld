@@ -128,10 +128,21 @@ public final class EntityLeashHandoverGameTest {
 					case SETTLED_PHASE -> {
 						// The same check a few ticks later, once the level has settled the link.
 						var cow = level.getEntity(cowId.get());
+						var boat = level.getEntity(boatId.get());
+						var leashData = cow instanceof Leashable leashable ? leashable.getLeashData() : null;
 						var holder = cow instanceof Leashable leashable && leashable.isLeashed()
 							? leashable.getLeashHolder() : null;
 						if (holder == null || !holder.getUUID().equals(boatId.get())) {
-							result.set("the cow came loose after the install: holder=" + holder);
+							// Every fact the drop could come from, because a red that only says "loose" costs a run
+							// to explain: which ends the level still has, whether they may interact with it, and
+							// what the member's leash data holds now.
+							result.set("the cow came loose after the install: holder=" + holder
+								+ " boatInLevel=" + (boat != null)
+								+ " cowRemoved=" + (cow == null || cow.isRemoved())
+								+ " cowCanInteract=" + (cow != null && cow.canInteractWithLevel())
+								+ " boatCanInteract=" + (boat != null && boat.canInteractWithLevel())
+								+ " leashData=" + (leashData == null ? "none"
+									: "holder=" + leashData.leashHolder + " delayed=" + leashData.delayedLeashInfo));
 							return true;
 						}
 						result.set("ok");
