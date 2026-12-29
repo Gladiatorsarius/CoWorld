@@ -45,7 +45,7 @@ Source and destination name simulation roles, not necessarily remote machines. W
 Eight payloads carry one attempt: `coworld:handover_offer` (attempt ID, unit, both roles, per-member
 source generations), `coworld:handover_ready` (attempt ID, installed boundary), `coworld:handover_stop`
 (attempt ID, unit), `coworld:handover_final` (attempt ID, the last completed tick per member at the
-stop, the stopped boundary, the state ID), `coworld:handover_installed` (the same final state),
+stop, the stopped boundary, the state ID, and per member the bounded input bookkeeping its lane still holds), `coworld:handover_installed` (the same final state),
 `coworld:handover_commit` (attempt ID, new owner, new generation), `coworld:handover_abort` (attempt
 ID, whether a stop must be cancelled, the stopped state to resume from when known) and
 `coworld:handover_abort_applied` (attempt ID).

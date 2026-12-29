@@ -108,7 +108,7 @@ public final class InputSnapshotCodec<T, P> {
 		return decode(bytes, expectedFloor, false);
 	}
 
-	Decoded<T, P> decodeExact(byte[] bytes, InputWatermark<T> expected) throws IOException {
+	public Decoded<T, P> decodeExact(byte[] bytes, InputWatermark<T> expected) throws IOException {
 		return decode(bytes, expected, true);
 	}
 

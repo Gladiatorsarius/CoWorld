@@ -40,6 +40,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `handing back after a failure` | Hand-back started after a sub-server failure, so the log keeps the failure and the shutdown apart. |
 | `CoWorldServer` | `[subserver]` | `link accepted` | The child accepted the link from the client that launched it. |
 | `CoWorldServer` | `[subserver]` | `rejected player={}` | A player login was refused; a sub-server accepts none. |
+| `CoWorldServer` | `[subserver]` | `stop has no boundary to report attempt={} unit={}` | A stop arrived for a unit this child has no anchored boundary for, so no final state is reported rather than one naming a tick the child never reached. |
 | `CoWorldClient` | `[subserver]` | `world bootstrap installed entries={} bytes={}` | The staged world copy was installed into the child's level directory before the process started. |
 | `CoWorldClient` | `[subserver]` | `no integrated save to stage; the child generates its own world` | The join has no integrated save to copy, so the child starts on a world it generates; nothing of that world is ever treated as synced data. |
 | `CoWorldClient` | `[rejoin]` | `no cached chunks asked for reason=child runs a generated world` | The child was launched without a staged copy of this world, so its chunks are not this world's and none are asked about or declared. |
