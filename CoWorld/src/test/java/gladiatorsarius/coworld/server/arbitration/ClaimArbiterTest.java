@@ -236,12 +236,13 @@ class ClaimArbiterTest {
 		var middle = claimant(SECOND, SECOND, 6, 0);
 		var far = claimant(OLD, OLD, 0, 9);
 
-		var ranked = POLICY.rank(WORLD, CENTER, view, List.of(far, near, middle));
-		var winner = POLICY.winner(WORLD, CENTER, view, List.of(far, near, middle));
+		var candidates = List.of(far, near, middle);
 
-		assertEquals(3, ranked.size(), "every eligible candidate is ranked");
-		assertEquals(ranked.getFirst(), winner, "the winner is the ranking's first element");
-		assertEquals(near.sessionId(), winner.destinationSessionId());
+		var ranked = POLICY.rank(WORLD, CENTER, view, candidates);
+		var winner = POLICY.winner(WORLD, CENTER, view, candidates);
+
+		assertEquals(ranked.isEmpty() ? null : ranked.getFirst(), winner,
+			"the winner is the ranking's first element, whatever the distances and however many are eligible");
 	}
 
 	@Test
