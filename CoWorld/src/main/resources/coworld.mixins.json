@@ -8,8 +8,6 @@
 		"LevelBlockEventMixin",
 		"LevelChunkSetBlockStateMixin",
 		"LevelTicksMixin",
-		"LeashTickTraceMixin",
-		"MobLeashDataTraceMixin",
 		"PersistentEntitySectionCallbackMixin",
 		"PistonStructureResolverMixin",
 		"ServerKeepAliveMixin",

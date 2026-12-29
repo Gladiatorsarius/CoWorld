@@ -10,7 +10,6 @@ import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
 import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
 import gladiatorsarius.coworld.server.entity.ServerEntityStates;
 import gladiatorsarius.coworld.gametest.support.TickProbe;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -45,19 +44,8 @@ public final class EntityLeashHandoverGameTest {
 		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
 		var result = new AtomicReference<String>();
 		var phase = new AtomicInteger();
-		var trace = new StringBuilder();
-		var payloadLeash = new AtomicReference<String>("not read");
 		var holderId = new AtomicReference<UUID>();
 		var cowId = new AtomicReference<UUID>();
-		ServerTickEvents.START_SERVER_TICK.register(server -> {
-			if (cowId.get() == null || result.get() != null) return;
-			var member = helper.getLevel().getEntity(cowId.get());
-			var data = member instanceof Leashable linked ? linked.getLeashData() : null;
-			trace.append(" <start age=").append(member == null ? -1 : member.tickCount)
-				.append(" leashed=").append(member instanceof Leashable l2 && l2.isLeashed())
-				.append(" data=").append(data == null ? "none" : "holder=" + data.leashHolder)
-				.append(">");
-		});
 		var probe = TickProbe.open(200, server -> {
 			if (result.get() != null) return true;
 			var step = phase.getAndIncrement();
@@ -109,17 +97,11 @@ public final class EntityLeashHandoverGameTest {
 							new ServerEntityStates(level)).orElseThrow(() -> new IllegalStateException("refused"));
 						var cowData = produced.members().stream().filter(member -> member.uuid().equals(cowUuid))
 							.findFirst().orElseThrow(() -> new IllegalStateException("no cow")).data();
-						var payloadHolder = EntityRestoreCore_leash(cowData);
-						payloadLeash.set(String.valueOf(payloadHolder));
-						if (payloadHolder == null) {
-							result.set("the cow's state does not carry its leash: leash="
-								+ EntityStateBytes.decode(cowData, LIMITS).get("leash") + " fields="
+						if (EntityRestoreCore_leash(cowData) == null) {
+							result.set("the cow's state does not carry its leash: fields="
 								+ EntityStateBytes.decode(cowData, LIMITS).keySet());
 							return true;
 						}
-
-						gladiatorsarius.coworld.server.entity.LeashTickTrace.watch(cowUuid);
-						gladiatorsarius.coworld.server.entity.LeashTickTrace.watch(holderUuid);
 
 						// The group is the authority: the originals leave before the payload's members arrive.
 						var slots = new ServerEntityGroupSlots(level, LIMITS);
@@ -149,22 +131,13 @@ public final class EntityLeashHandoverGameTest {
 					case SETTLED_PHASE -> {
 						// The same check a few ticks later, once the level has settled the link.
 						var cow = level.getEntity(cowId.get());
-						var holderInLevel = level.getEntity(holderId.get());
-						var leashData = cow instanceof Leashable leashable ? leashable.getLeashData() : null;
 						var holder = cow instanceof Leashable leashable && leashable.isLeashed()
 							? leashable.getLeashHolder() : null;
 						if (holder == null || !holder.getUUID().equals(holderId.get())) {
 							// Every fact the drop could come from, because a red that only says "loose" costs a run
 							// to explain: which ends the level still has, whether they may interact with it, and
 							// what the member's leash data holds now.
-							result.set("the cow came loose after the install: holder=" + holder
-								+ " holderInLevel=" + (holderInLevel != null)
-								+ " cowRemoved=" + (cow == null || cow.isRemoved())
-								+ " cowCanInteract=" + (cow != null && cow.canInteractWithLevel())
-								+ " holderCanInteract=" + (holderInLevel != null && holderInLevel.canInteractWithLevel())
-								+ " leashData=" + (leashData == null ? "none"
-									: "holder=" + leashData.leashHolder + " delayed=" + leashData.delayedLeashInfo)
-								+ " payloadLeash=" + payloadLeash.get() + trace);
+							result.set("the cow came loose after the install: holder=" + holder);
 							return true;
 						}
 						result.set("ok");
@@ -173,19 +146,9 @@ public final class EntityLeashHandoverGameTest {
 					}
 				}
 			} catch (RuntimeException failed) {
-				result.set("failed: " + failed + trace);
+				result.set("failed: " + failed);
 				return true;
 			}
-			// The link on every probe tick, so a drop names the tick it happened on rather than the tick it was
-			// noticed on.
-			var member = helper.getLevel().getEntity(cowId.get());
-			var data = member instanceof Leashable linked ? linked.getLeashData() : null;
-			trace.append(" [p").append(step)
-				.append(" age=").append(member == null ? -1 : member.tickCount)
-				.append(" leashed=").append(member instanceof Leashable leashable && leashable.isLeashed())
-				.append(" data=").append(data == null ? "none"
-					: "holder=" + data.leashHolder + " delayed=" + data.delayedLeashInfo)
-				.append("]");
 			return "ok".equals(result.get());
 		});
 

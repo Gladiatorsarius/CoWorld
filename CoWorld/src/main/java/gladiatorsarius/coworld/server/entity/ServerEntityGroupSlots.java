@@ -112,16 +112,11 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				// dropping a link whose other end the level does not hold.
 				if (!(leashed instanceof Leashable leashable) || holder == null) continue;
 				leashable.setLeashedTo(holder, true);
-				// Attach only where the link will hold. The level drops a leash on the first tick where either end
-				// cannot interact with it, and the install runs at a paused tail, so a link attached here can be gone
-				// by the next tick - the game test showed exactly that. Where both ends can interact, the link is
-				// final and the identity the restore left as delayed information has nothing left to do. Where they
-				// cannot yet, that identity is kept, and the level attaches the link itself on a tick where both are
-				// in a ticking chunk, which is what the delayed identity is for.
-				if (leashed.canInteractWithLevel() && holder.canInteractWithLevel()) {
-					var leashData = leashable.getLeashData();
-					if (leashData != null) leashData.delayedLeashInfo = null;
-				}
+				// The link is attached, so the identity the restore could not resolve has nothing left to resolve:
+				// left behind, it makes the level re-look the holder up every tick and, a hundred ticks on, drop the
+				// lead and the link with it.
+				var leashData = leashable.getLeashData();
+				if (leashData != null) leashData.delayedLeashInfo = null;
 			}
 		} catch (RuntimeException failure) {
 			discard(created);
