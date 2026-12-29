@@ -1,7 +1,7 @@
 # Graph Report - CoWorld  (2026-12-29)
 
 ## Corpus Check
-- 707 files · ~481,060 words
+- 707 files · ~481,312 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 13 file(s) not represented in the graph (top: (none) 6, .rej 4, .properties 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `3415f85e`
+- Built from commit: `028e1f64`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1259,7 +1259,7 @@ Nodes (7): land, environment, if, needs, outputs, runs-on, receipt
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Position` connect `Position` to `ResidentBorderBandCaptureTest`, `VanillaRepeaterComparatorRuleTest`, `list`, `VanillaQuasiConnectivityRuleTest`, `VanillaConductorRuleTest`, `LedgerBackedArbitrationTest`, `BandFactsTest`, `.assertEquals`, `.view`, `net.minecraft.world.level.ChunkPos`, `net.minecraft.server.level.ServerLevel`, `TopologyChangeDecisionTest`, `RedstoneSetGraphTest`, `VanillaObserverRuleTest`, `VanillaPistonMoveRuleTest`, `MultiBorderPreviewTest`, `VanillaDustRuleTest`, `ConsolidationSourcePlannerTest`, `Border-only connection detection`, `VanillaObserverRearNotificationRuleTest`, `ConsolidationCornerReservationCompositionTest`, `.band`, `org.spongepowered.asm.mixin.Mixin`, `ResidentPositionCoverage.java`, `.registry`, `Fact`, `Chunk`, `.touched`?**
-  _High betweenness centrality (0.024) - this node is a cross-community bridge._
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
 - **What connects `BOUND`, `NOT_PAIRED`, `NOT_LIVE` to the rest of the system?**
   _316 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `ResidentBorderBandCaptureTest` be split into smaller, more focused modules?**
