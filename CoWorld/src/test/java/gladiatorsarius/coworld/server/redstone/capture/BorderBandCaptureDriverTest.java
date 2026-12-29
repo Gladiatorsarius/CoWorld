@@ -106,7 +106,7 @@ class BorderBandCaptureDriverTest {
         assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
         assertFalse(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
 
-        driver.forget(tracked);
+        driver.forgetThrows(tracked);
 
         assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)),
             "a boundary that recovered reports the same failure again");
@@ -118,6 +118,43 @@ class BorderBandCaptureDriverTest {
         thrown.setStackTrace(new StackTraceElement[]{
             new StackTraceElement("gladiatorsarius.coworld.Capture", method, "Capture.java", line)});
         return thrown;
+    }
+
+    @Test
+    void aReadableSideDoesNotClearTheOtherSidesFailureRecord() {
+        // Side A throws on every read while side B reads fine and keeps changing. If a success on B cleared the whole
+        // boundary, A would warn on every tick, which is the log stream the dedupe exists to prevent.
+        driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(), (server, request, tokens) -> {
+            if (request.chunk().equals(A)) {
+                throw new IllegalStateException("No bounds for empty shape");
+            }
+            return Optional.of(new Summary(request.dimension(), request.boundary(), request.chunk(),
+                request.revision(), request.rules(), MIN_Y, MIN_Y + HEIGHT, Map.of()));
+        });
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+
+        for (int tick = 0; tick < 3; tick++) {
+            driver.markDirty(DIMENSION, EAST);
+            driver.tick(null);
+        }
+
+        assertEquals(1, driver.distinctThrows(tracked),
+            "one permanent failure on one side stays one record however often the other side reads");
+    }
+
+    @Test
+    void aSideThatReadsAgainReportsItsNextFailure() {
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
+
+        driver.forgetThrows(tracked, A);
+
+        assertEquals(0, driver.distinctThrows(tracked), "the side's record is gone");
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)),
+            "after a successful read the same failure reports again");
+        assertEquals(1, driver.distinctThrows(tracked), "and it is still one record");
     }
 
     @Test

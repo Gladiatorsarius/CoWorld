@@ -223,6 +223,13 @@ public final class BandFactCanary {
 	 */
 	private static Drift emptyShape() {
 		if (!Shapes.empty().isEmpty()) return new Drift("VoxelShape", "isEmpty", "an empty shape did not answer empty");
+		var box = Shapes.box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+		if (box.isEmpty()) return new Drift("VoxelShape", "isEmpty", "a full box answered empty");
+		try {
+			box.bounds();
+		} catch (UnsupportedOperationException thrown) {
+			return new Drift("VoxelShape", "bounds", "a non-empty box refused its bounds");
+		}
 		return null;
 	}
 

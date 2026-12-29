@@ -85,7 +85,7 @@ public final class BorderBandCaptureDriver {
      * One boundary side, the exception class that refused it and the first mod frame of that throw with its line, so a
      * repeat of the same failure stays quiet while a new failure of the same class still logs once.
      */
-    private record ThrowKey(Tracked tracked, Chunk chunk, Class<?> type, String frame) {
+    private record SideKey(Chunk chunk, Class<?> type, String frame) {
     }
 
     /** One boundary in one dimension. Package-private so the throw bookkeeping can be driven by a test. */
@@ -109,7 +109,7 @@ public final class BorderBandCaptureDriver {
      * Boundary sides that already logged a throw, so a band that throws on every change logs once per distinct
      * failure. A successful capture of that side clears its keys again.
      */
-    private final Set<ThrowKey> warnedThrows = new HashSet<>();
+    private final Map<Tracked, Set<SideKey>> warnedThrows = new HashMap<>();
     /** Boundaries refused while the other side was not resident, waiting for that one readiness event. */
     private final Set<Tracked> waiting = new LinkedHashSet<>();
     private final ChunkReadiness readiness;
@@ -150,7 +150,7 @@ public final class BorderBandCaptureDriver {
             var tracked = new Tracked(dimension, boundary);
             queue.remove(tracked);
             logged.remove(tracked);
-            forget(tracked);
+            forgetThrows(tracked);
         }
     }
 
@@ -344,8 +344,8 @@ public final class BorderBandCaptureDriver {
                 continue;
             }
             waiting.remove(tracked);
-            // A side that reads again is no longer failing, so its next throw has to report instead of staying quiet.
-            forget(tracked);
+            // This side reads again, so its next throw has to report; the other side keeps its own record.
+            forgetThrows(tracked, chunk);
             topology.accept(summary.get());
         }
         var status = topology.status(dimension, boundary);
@@ -382,12 +382,35 @@ public final class BorderBandCaptureDriver {
      * reports once; without that a permanently loaded chunk could hide a second defect forever.
      */
     boolean recordsFirstThrow(Tracked tracked, Chunk chunk, RuntimeException thrown) {
-        return warnedThrows.add(new ThrowKey(tracked, chunk, thrown.getClass(), modFrame(thrown)));
+        return warnedThrows.computeIfAbsent(tracked, ignored -> new HashSet<>())
+                .add(new SideKey(chunk, thrown.getClass(), modFrame(thrown)));
     }
 
-    /** Drops a boundary's throw bookkeeping, so a retired or recovered boundary reports its next throw again. */
-    void forget(Tracked tracked) {
-        warnedThrows.removeIf(key -> key.tracked().equals(tracked));
+    /** How many distinct failures this boundary has on record, which is what decides the next warn line. */
+    int distinctThrows(Tracked tracked) {
+        var keys = warnedThrows.get(tracked);
+        return keys == null ? 0 : keys.size();
+    }
+
+    /**
+     * Drops one side's record, so a side that reads again reports its next throw. Only that side: the other side of
+     * the same boundary can still be failing, and clearing it too would let a readable neighbour turn a permanent
+     * failure into a warn line on every tick.
+     */
+    void forgetThrows(Tracked tracked, Chunk chunk) {
+        var keys = warnedThrows.get(tracked);
+        if (keys == null) {
+            return;
+        }
+        keys.removeIf(key -> key.chunk().equals(chunk));
+        if (keys.isEmpty()) {
+            warnedThrows.remove(tracked);
+        }
+    }
+
+    /** Drops a retired boundary's throw bookkeeping, so nothing is left behind for a chunk nobody tracks. */
+    void forgetThrows(Tracked tracked) {
+        warnedThrows.remove(tracked);
     }
 
     /** The first stack frame inside this mod, or empty when the throw came from somewhere else entirely. */

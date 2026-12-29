@@ -153,21 +153,10 @@ public final class VanillaBandFacts implements BandFactSource {
 		var collision = state.getCollisionShape(getter, at);
 		// A block entity can have no collision box at all: a sign or a banner is the everyday case. Asking an empty
 		// shape for its bounds throws, so the emptiness is encoded as the fact rather than refused, which keeps a
-		// band that merely contains such a cell readable instead of refusing it forever.
-		if (collision.isEmpty()) {
-			if (state.is(Blocks.MOVING_PISTON)) {
-				// A moving piston answers its shape from the block it carries, which the fact key does not name, so
-				// "empty" would collapse every moving piston into one input. Vanilla reaches this on its own too: the
-				// moving-piston block returns an empty shape when the block entity at the cell is absent or of another
-				// type, so the emptiness cannot be attributed to the block the piston carries. A pushed block with an
-				// empty collision box would be a modded pushable block, since vanilla refuses to push block entities.
-				// Refuse it instead: the boundary is
-				// refused for the few ticks a piston moves, and the piston hook already holds it until the move ends.
-				throw new BandFactSource.UnreadableFacts("moving piston without a collision shape");
-			}
-			return new BandFacts.BlockEntityShape(type, BandFacts.BlockEntityShape.EMPTY);
-		}
-		return new BandFacts.BlockEntityShape(type, shape(collision.bounds()));
+		// band that merely contains such a cell readable instead of refusing it forever. The token is the whole shape
+		// input, exactly as it is for a non-empty box: a moving piston and every other cell answer the same way.
+		return new BandFacts.BlockEntityShape(type,
+			collision.isEmpty() ? BandFacts.BlockEntityShape.EMPTY : shape(collision.bounds()));
 	}
 
 	private static boolean isWire(String token, VanillaObserverRule.StateResolver resolver) {
