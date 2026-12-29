@@ -59,6 +59,12 @@ public final class HandBackInstallGameTest {
 		var chunk = new ChunkHashComparer.ChunkKey(dimension, chunkPos);
 		var target = new BlockPos(chunkPos.getMinBlockX() + 2, origin.getY(), chunkPos.getMinBlockZ() + 2);
 		var captured = new AtomicReference<HandBackSnapshotAssembly.Assembled>();
+		// The installed state, read at the tail that wrote it. The install proves the chunk's content there, before it
+		// queues the light; the verdict that follows is the light's alone, and the level keeps ticking between the two,
+		// so a block read at the verdict tail says what the chunk did next, not what the install produced.
+		var atInstall = new AtomicReference<BlockState>();
+		// Kept for the failure message: if the two tails disagree, this says what the chunk did after the install.
+		var atVerdict = new AtomicReference<BlockState>();
 		var before = new AtomicReference<BlockState>();
 		var result = new AtomicReference<HandBackMemberInstall.Result>();
 		var written = new AtomicReference<Boolean>();
@@ -89,6 +95,9 @@ public final class HandBackInstallGameTest {
 						new ServerChunkEntities().entities(level, chunkPos));
 					result.set(installed);
 					written.set(Boolean.TRUE);
+					// Written and compared at this tail: whatever the verdict says later, this is the state the install
+					// produced, and the only tail at which the chunk is still the snapshot's.
+					if (installed.installed() || installed.pending()) atInstall.set(level.getBlockState(target));
 					return;
 				}
 				if (result.get() != null && result.get().pending()) {
@@ -109,6 +118,13 @@ public final class HandBackInstallGameTest {
 				+ outcome.reason());
 			helper.assertTrue(level.getBlockState(target) == before.get(),
 				"the chunk does not hold the installed state at the changed block");
+			// The install's content proof is the comparison it takes at the tail that wrote the chunk; the verdict only
+			// adds the light the engine published afterwards. So the block is read there, where the install is the only
+			// thing that has touched it, and the verdict tail's reading rides along in the message.
+			helper.assertTrue(atInstall.get() != null, "the install tail never recorded the installed block");
+			helper.assertTrue(atInstall.get() == before.get(), "the chunk did not hold the installed state at the"
+				+ " changed block at the install tail: " + atInstall.get() + " instead of " + before.get()
+				+ " (the verdict tail held " + atVerdict.get() + ")");
 		});
 	}
 }
