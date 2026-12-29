@@ -126,8 +126,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static final MovementClaims movementClaims = new MovementClaims();
 	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
 	private static PlayerBorderCoordinator playerBorders;
-	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
-	private static PlayerBorderCoordinator playerBorders;
 	/** The crossings the coordinator decided and this server has not handed on yet. */
 	private static gladiatorsarius.coworld.server.playerborder.PlayerBorderCrossingFeed playerCrossings;
 	/** What a handed-on crossing does: freeze for the child it enters, lift for the server it comes home to. */
