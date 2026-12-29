@@ -250,6 +250,53 @@ class ConsolidationPacketsTest {
 
         assertEquals(ConsolidationPackets.Prepared.TYPE, prepared.type());
         assertEquals(ConsolidationPackets.Applied.TYPE, applied.type());
+        assertEquals(ConsolidationPackets.PrepareRequest.TYPE,
+                new ConsolidationPackets.PrepareRequest(WORLD, Set.of(new ChunkPos(0, 0))).type());
+    }
+
+    @Test
+    void aPrepareRequestRoundTrips() {
+        var request = new ConsolidationPackets.PrepareRequest(WORLD,
+                Set.of(new ChunkPos(0, 0), new ChunkPos(-3, 4)));
+
+        assertEquals(request, roundTrip(ConsolidationPackets.PrepareRequest.CODEC, request));
+    }
+
+    @Test
+    void aPrepareRequestWithoutChunksIsRefused() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.PrepareRequest(WORLD, Set.of()));
+    }
+
+    @Test
+    void aPrepareRequestNamingNoChunkIsRefused() {
+        var chunks = new java.util.HashSet<ChunkPos>();
+        chunks.add(null);
+
+        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.PrepareRequest(WORLD, chunks));
+    }
+
+    @Test
+    void aPrepareRequestWhoseMembersAreNotCanonicalIsRefusedOnRead() {
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        CoWorldPackets.writeIntLengthUtf(buf, WORLD.toString(), ConsolidationPackets.MAX_DIMENSION_BYTES);
+        buf.writeVarInt(2);
+        buf.writeInt(1);
+        buf.writeInt(1);
+        buf.writeInt(0);
+        buf.writeInt(0);
+
+        assertThrows(IllegalArgumentException.class, () -> ConsolidationPackets.PrepareRequest.CODEC.decode(buf));
+    }
+
+    @Test
+    void aPrepareRequestWithTrailingBytesIsRefused() {
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        ConsolidationPackets.PrepareRequest.CODEC.encode(buf,
+                new ConsolidationPackets.PrepareRequest(WORLD, Set.of(new ChunkPos(0, 0))));
+        buf.writeByte(0);
+
+        assertThrows(IllegalArgumentException.class, () -> ConsolidationPackets.PrepareRequest.CODEC.decode(buf));
     }
 
     private static <T> T roundTrip(StreamCodec<FriendlyByteBuf, T> codec, T value) {

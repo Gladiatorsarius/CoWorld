@@ -143,6 +143,50 @@ public final class ConsolidationPackets {
     }
 
     /**
+     * Real server to a source: report the observation you prepared for the hold on these chunks. It is the question the
+     * pair exists for - a source cannot know a hold was placed, because the hold exists only on the real server - and
+     * it names no attempt: the hold, not an offer, is what the observation belongs to.
+     */
+    public record PrepareRequest(Identifier dimension, Set<ChunkPos> chunks) implements CustomPacketPayload {
+        public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "consolidation_prepare");
+        public static final Type<PrepareRequest> TYPE = new Type<>(ID);
+        public static final StreamCodec<FriendlyByteBuf, PrepareRequest> CODEC =
+                StreamCodec.of(PrepareRequest::encode, PrepareRequest::decode);
+
+        public PrepareRequest {
+            if (dimension == null || chunks == null || chunks.isEmpty()
+                    || chunks.size() > MAX_HISTORY_CHUNKS * MAX_HISTORIES) {
+                throw new IllegalArgumentException("invalid consolidation prepare request");
+            }
+            for (var chunk : chunks) {
+                if (chunk == null) throw new IllegalArgumentException("invalid consolidation prepare request");
+            }
+            chunks = Set.copyOf(chunks);
+        }
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+
+        private static void encode(FriendlyByteBuf buf, PrepareRequest value) {
+            writeDimension(buf, value.dimension);
+            writeChunks(buf, value.chunks);
+        }
+
+        private static PrepareRequest decode(FriendlyByteBuf buf) {
+            try {
+                Identifier dimension = readDimension(buf);
+                Set<ChunkPos> chunks = readChunks(buf);
+                requireFullyRead(buf);
+                return new PrepareRequest(dimension, chunks);
+            } catch (CharacterCodingException exception) {
+                throw new IllegalArgumentException("invalid consolidation prepare request encoding", exception);
+            }
+        }
+    }
+
+    /**
      * Real server to the source: the destination applied exactly the observation the source prepared, or refused it.
      * It answers the prepared observation whose members are these chunks in this dimension, and says nothing about a
      * stop, a commit or any later phase.
@@ -169,32 +213,14 @@ public final class ConsolidationPackets {
 
         private static void encode(FriendlyByteBuf buf, Applied value) {
             writeDimension(buf, value.dimension);
-            List<ChunkPos> chunks = ordered(value.chunks);
-            writeCount(buf, chunks.size());
-            for (var chunk : chunks) {
-                buf.writeInt(chunk.x());
-                buf.writeInt(chunk.z());
-            }
+            writeChunks(buf, value.chunks);
             buf.writeBoolean(value.accepted);
         }
 
         private static Applied decode(FriendlyByteBuf buf) {
             try {
                 Identifier dimension = readDimension(buf);
-                int count = readCount(buf, MAX_HISTORY_CHUNKS * MAX_HISTORIES);
-                Set<ChunkPos> chunks = new LinkedHashSet<>();
-                int previousX = 0;
-                int previousZ = 0;
-                for (int index = 0; index < count; index++) {
-                    int x = buf.readInt();
-                    int z = buf.readInt();
-                    if (index > 0 && CHUNK_ORDER.compare(new ChunkPos(previousX, previousZ), new ChunkPos(x, z)) >= 0) {
-                        throw new IllegalArgumentException("receipt members are not canonical");
-                    }
-                    chunks.add(new ChunkPos(x, z));
-                    previousX = x;
-                    previousZ = z;
-                }
+                Set<ChunkPos> chunks = readChunks(buf);
                 boolean accepted = buf.readBoolean();
                 requireFullyRead(buf);
                 return new Applied(dimension, chunks, accepted);
@@ -202,6 +228,33 @@ public final class ConsolidationPackets {
                 throw new IllegalArgumentException("invalid consolidation receipt encoding", exception);
             }
         }
+    }
+
+    private static void writeChunks(FriendlyByteBuf buf, Set<ChunkPos> chunks) {
+        List<ChunkPos> ordered = ordered(chunks);
+        writeCount(buf, ordered.size());
+        for (var chunk : ordered) {
+            buf.writeInt(chunk.x());
+            buf.writeInt(chunk.z());
+        }
+    }
+
+    private static Set<ChunkPos> readChunks(FriendlyByteBuf buf) {
+        int count = readCount(buf, MAX_HISTORY_CHUNKS * MAX_HISTORIES);
+        Set<ChunkPos> chunks = new LinkedHashSet<>();
+        int previousX = 0;
+        int previousZ = 0;
+        for (int index = 0; index < count; index++) {
+            int x = buf.readInt();
+            int z = buf.readInt();
+            if (index > 0 && CHUNK_ORDER.compare(new ChunkPos(previousX, previousZ), new ChunkPos(x, z)) >= 0) {
+                throw new IllegalArgumentException("member chunks are not canonical");
+            }
+            chunks.add(new ChunkPos(x, z));
+            previousX = x;
+            previousZ = z;
+        }
+        return chunks;
     }
 
     private static List<ChunkPos> ordered(Set<ChunkPos> chunks) {

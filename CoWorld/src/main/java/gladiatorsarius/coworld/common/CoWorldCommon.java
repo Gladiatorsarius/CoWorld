@@ -99,6 +99,8 @@ public class CoWorldCommon implements ModInitializer {
 			ConsolidationPackets.Prepared.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ConsolidationPackets.Applied.TYPE,
 			ConsolidationPackets.Applied.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(ConsolidationPackets.PrepareRequest.TYPE,
+			ConsolidationPackets.PrepareRequest.CODEC);
 		PayloadTypeRegistry.clientboundPlay().registerLarge(GroupPackets.EntityGroupState.TYPE,
 			GroupPackets.EntityGroupState.CODEC, GroupPackets.GROUP_PAYLOAD_LIMIT);
 		PayloadTypeRegistry.serverboundPlay().register(GroupPackets.GroupInstalled.TYPE,
