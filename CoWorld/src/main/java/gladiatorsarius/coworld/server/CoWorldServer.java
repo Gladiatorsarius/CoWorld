@@ -171,6 +171,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			playerBorders = ownership == null ? null : new PlayerBorderCoordinator(ownership.ledger(),
 				dimension -> knownDimension(server, dimension), config.playerHandoverPredictionTicks());
 			rejoinHashes = ownership == null ? null : new RejoinHashExchange();
+			// Built per server start, not once per process: a server that stops and starts again in the same JVM gets
+			// these back, and a receiver that outlived its table would drop every position and every returned state.
+			playerPositions = new gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay(PlayerFreeze.server());
+			playerStateReturns = new gladiatorsarius.coworld.server.playerborder.PlayerStateReturn(PlayerFreeze.server());
 			playerCrossings = ownership == null ? null
 				: new gladiatorsarius.coworld.server.playerborder.PlayerBorderCrossingFeed();
 			playerFreezes = ownership == null ? null
@@ -370,8 +374,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveWatermark(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(RejoinPackets.ChunkHashes.TYPE,
 			(payload, context) -> receiveDeclaredHashes(context.player(), payload));
-		playerPositions = new gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay(PlayerFreeze.server());
-		playerStateReturns = new gladiatorsarius.coworld.server.playerborder.PlayerStateReturn(PlayerFreeze.server());
 		ServerPlayNetworking.registerGlobalReceiver(
 			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE, (transfer, context) -> {
 				var sender = context.player();
