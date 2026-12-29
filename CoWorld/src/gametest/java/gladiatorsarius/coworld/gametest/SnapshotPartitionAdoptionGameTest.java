@@ -39,7 +39,11 @@ public final class SnapshotPartitionAdoptionGameTest {
 	private static final CanonicalReader.Limits LIMITS =
 		new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 	private static final long GENERATION = 7;
-	/** The source's stream, chosen here so a destination that kept its own stream cannot match it. */
+	/**
+	 * The source's stream, chosen here so a destination that kept its own stream cannot match it. It is only the value
+	 * the source is built from: capture reports a stream by its internal 48-bit seed, which vanilla scrambles on the way
+	 * in, so the assertions compare against the state captured from this stream and never against this constant.
+	 */
 	private static final long SOURCE_SEED = 4242L;
 	private static final int SOURCE_POSITION_STATE = 12345;
 	/** The stream the destination already had, which the install has to replace rather than keep. */
@@ -53,6 +57,12 @@ public final class SnapshotPartitionAdoptionGameTest {
 		var phase = new AtomicInteger();
 		var problem = new AtomicReference<String>();
 		var result = new AtomicReference<String>("not run");
+		var baseline = new AtomicReference<RngCapture.PartitionState>();
+		// A destination that kept its own stream could only pass the comparison below if the two streams captured the
+		// same state, so that has to be false before the comparison means anything.
+		helper.assertTrue(!RngCapture.capture(new LegacyRandomSource(SOURCE_SEED)).orElseThrow()
+			.equals(RngCapture.capture(new LegacyRandomSource(DESTINATION_SEED)).orElseThrow()),
+			"the source and destination streams capture the same state");
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (!"not run".equals(result.get()) || problem.get() != null) return;
 			try {
@@ -64,6 +74,7 @@ public final class SnapshotPartitionAdoptionGameTest {
 				if (phase.getAndIncrement() == 0) {
 					var source = new RngCapture.PartitionState(
 						RngCapture.capture(new LegacyRandomSource(SOURCE_SEED)).orElseThrow(), SOURCE_POSITION_STATE);
+					baseline.set(source);
 					var partitions = new RngCapture.Partitions();
 					partitions.install(chunk, source);
 					LevelChunk loaded = level.getChunk(chunk.x(), chunk.z());
@@ -85,10 +96,15 @@ public final class SnapshotPartitionAdoptionGameTest {
 					result.set("the install kept no partition for the chunk");
 					return;
 				}
+				var expected = baseline.get();
+				if (expected == null) {
+					problem.set("the first tail installed no baseline");
+					return;
+				}
 				var adopted = randoms.capture(List.of(chunk)).get(chunk);
-				if (adopted.draws().seed() != SOURCE_SEED || adopted.positionState() != SOURCE_POSITION_STATE) {
-					result.set("the destination draws from " + adopted.draws().seed() + "/" + adopted.positionState()
-						+ " instead of the baseline's " + SOURCE_SEED + "/" + SOURCE_POSITION_STATE);
+				if (!adopted.equals(expected)) {
+					result.set("the destination draws from " + describe(adopted) + " instead of the baseline's "
+						+ describe(expected));
 					return;
 				}
 				LevelChunk loaded = level.getChunk(chunk.x(), chunk.z());
@@ -97,8 +113,9 @@ public final class SnapshotPartitionAdoptionGameTest {
 				CompoundTag root = SnapshotAdapter.decodeRoot(recapture, LIMITS, level.dimension().identifier(),
 					chunk);
 				var stream = RngCapture.PartitionState.read(root.getCompound("random").orElseThrow());
-				result.set(stream.draws().seed() == SOURCE_SEED && stream.positionState() == SOURCE_POSITION_STATE
-					? "ok" : "a capture after the install reads " + stream.draws().seed() + "/" + stream.positionState());
+				result.set(stream.equals(expected) ? "ok"
+					: "a capture after the install reads " + describe(stream) + " instead of the baseline's "
+						+ describe(expected));
 			} catch (RuntimeException failed) {
 				problem.set("failed: " + failed);
 			}
@@ -109,6 +126,11 @@ public final class SnapshotPartitionAdoptionGameTest {
 			helper.assertTrue("ok".equals(result.get()), "random adoption: " + result.get());
 			helper.succeed();
 		});
+	}
+
+	/** A partition state as capture reports it: the internal stream seed and the position state. */
+	private static String describe(RngCapture.PartitionState state) {
+		return state.draws().kind() + " seed " + state.draws().seed() + "/" + state.positionState();
 	}
 
 	private static boolean resident(ServerLevel level, ChunkPos position) {
