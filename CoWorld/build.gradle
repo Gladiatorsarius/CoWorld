@@ -217,6 +217,8 @@ tasks.register('checkGameTestFilter') {
 // The server logs the count it selected before it runs anything, so this compares the server's own
 // count with the one the selector model produced here. A filter that selected nothing on the server
 // side, or a model that drifted from the server, fails instead of passing a run that tested nothing.
+// Captured at configuration time: referencing layout from the task action breaks the configuration cache.
+def gameTestLogFile = layout.buildDirectory.file('run/gameTest/logs/latest.log')
 tasks.register('verifyGameTestFilter') {
 	group = 'verification'
 	description = 'Fail when the game test server did not run exactly the tests the filter selected.'
@@ -225,7 +227,7 @@ tasks.register('verifyGameTestFilter') {
 		def selector = gameTestFilter.getOrNull()
 		if (selector == null) return
 		def selected = gameTestList('selected.txt')
-		def log = layout.buildDirectory.file('run/gameTest/logs/latest.log').get().asFile
+		def log = gameTestLogFile.get().asFile
 		if (!log.isFile()) {
 			throw new GradleException("the game test server wrote no log at ${log}, so -PgameTestFilter=${selector} is unverified")
 		}
