@@ -40,15 +40,28 @@ public final class ChunkScheduledTickMarksGameTest {
 			switch (stage.get()) {
 				case 0 -> {
 					if (!marks.marked(chunk).contains(ServerChunkMarks.Family.SCHEDULED_TICK)) return false;
-					// Consume the block tick's mark, so the next stage proves the fluid tick and not this one again.
+					// Consume the block tick's mark, so what follows can only be the fluid tick's own.
 					marks.takeChanged(chunk);
+					// Every test in the batch shares the installed marks, so this instance is installed again for the
+					// schedule that has to be seen, and no other test can have replaced it in between.
+					ServerChunkMarks.install(marks);
 					level.getFluidTicks().schedule(new ScheduledTick<>(
 						Blocks.WATER.defaultBlockState().getFluidState().getType(), pos, 1L, 0L));
+					// Scheduling is what marks, so the fluid tick's own mark is normally visible in this same tail.
+					if (marks.marked(chunk).contains(ServerChunkMarks.Family.SCHEDULED_TICK)) {
+						marks.takeChanged(chunk);
+						ServerChunkMarks.clear();
+						stage.set(2);
+						return true;
+					}
 					stage.set(1);
 					return false;
 				}
 				default -> {
-					if (!marks.takeChanged(chunk)) return false;
+					// A schedule the container defers marks on a later tail; that is still the fluid tick's mark,
+					// because the block tick's was consumed above.
+					if (!marks.marked(chunk).contains(ServerChunkMarks.Family.SCHEDULED_TICK)) return false;
+					marks.takeChanged(chunk);
 					ServerChunkMarks.clear();
 					stage.set(2);
 					return true;
