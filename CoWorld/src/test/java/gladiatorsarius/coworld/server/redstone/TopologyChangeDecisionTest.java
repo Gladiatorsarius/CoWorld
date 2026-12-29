@@ -106,6 +106,8 @@ class TopologyChangeDecisionTest {
         var graph = emptyGraph();
         graph.observe(A, INITIAL);
         graph.observe(B, INITIAL);
+        // C is tracked, so B's border with it is an unproven seam rather than the edge of the tracked region.
+        graph.observe(C, INITIAL);
         graph.update(AB, summary(AB, A, INITIAL, false), band(AB, B, INITIAL));
 
         var result = classify(graph, 2, true, REAL_PAIR, REAL_PAIR, 5);

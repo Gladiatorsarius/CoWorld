@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.sync;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -18,9 +19,13 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.rejoin.CacheCompatibilityValidator;
 import java.security.MessageDigest;
+import java.util.Set;
 import java.util.UUID;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,6 +33,9 @@ class ServerSyncCoordinatorTest {
 	private static final SyncIdentity IDENTITY = new SyncIdentity(
 		UUID.fromString("00000000-0000-4000-8000-000000000071"),
 		UUID.fromString("00000000-0000-4000-8000-000000000072"));
+	/** One unit a claim would rank, which is all the readiness question is asked about here. */
+	private static final TransferUnit UNIT = new TransferUnit(Identifier.parse("minecraft:overworld"),
+		Set.of(new ChunkPos(0, 0)));
 	private static final byte[] HASH = new byte[32];
 
 	@Test
@@ -183,6 +191,95 @@ class ServerSyncCoordinatorTest {
 			coordinator.unbindSession(first);
 
 			assertSame(second, coordinator.sessionById(sessionId), "the session that took the id stays bound");
+		} finally {
+			coordinator.stop();
+		}
+	}
+
+	/**
+	 * The chain's own blocker: the client joined with a cache this server verified, so the admission ended without a
+	 * transfer. The claim round asks the coordinator whether that session is caught up, and a session that closed on
+	 * its way out of the admission answers "no" forever - so nothing is ever offered to it and the chain stops with a
+	 * child that owns nothing.
+	 */
+	@Test
+	void anAdmissionThatEndedFromItsCacheReadsAsCaughtUp() {
+		var coordinator = new ServerSyncCoordinator();
+		UUID sessionId = new UUID(0, 503);
+		try {
+			var session = ServerSyncCoordinator.detachedSession(sessionId, 1024L, 32);
+			coordinator.bindSession(session);
+
+			assertFalse(coordinator.caughtUp(sessionId, UNIT), "an admission still running is not caught up");
+			assertTrue(coordinator.admissionPending(session), "an admission still running holds a capture back");
+
+			coordinator.admit(session);
+
+			assertTrue(coordinator.caughtUp(sessionId, UNIT),
+				"a cache the server verified admits the session, so a claim may rank it");
+			assertFalse(coordinator.admissionPending(session),
+				"an admitted session no longer holds a capture back");
+		} finally {
+			coordinator.stop();
+		}
+	}
+
+	/** The transfer path ends the same way, so the two ends cannot disagree about readiness. */
+	@Test
+	void anAdmissionThatEndedFromATransferReadsAsCaughtUp() {
+		var coordinator = new ServerSyncCoordinator();
+		UUID sessionId = new UUID(0, 504);
+		try {
+			var session = ServerSyncCoordinator.detachedSession(sessionId, 1024L, 32);
+			coordinator.bindSession(session);
+
+			coordinator.admit(session);
+
+			assertTrue(coordinator.caughtUp(sessionId, UNIT), "a transfer the server sent admits the session");
+		} finally {
+			coordinator.stop();
+		}
+	}
+
+	/**
+	 * The round line has to be able to say where a candidate's admission stands, because a session that is not
+	 * admitted is not ranked and the round then reserves nothing.
+	 */
+	@Test
+	void thePhaseOfASessionSaysWhereItsAdmissionStands() {
+		var coordinator = new ServerSyncCoordinator();
+		UUID sessionId = new UUID(0, 506);
+		try {
+			assertEquals("none", coordinator.phaseOf(sessionId), "an id the index does not hold has no admission");
+
+			var session = ServerSyncCoordinator.detachedSession(sessionId, 1024L, 32);
+			coordinator.bindSession(session);
+			assertEquals("preparing", coordinator.phaseOf(sessionId),
+				"a session whose manifest is still being built is preparing");
+
+			coordinator.admit(session);
+			assertEquals("ended", coordinator.phaseOf(sessionId), "an admitted session has ended its admission");
+
+			coordinator.close(session);
+			assertEquals("none", coordinator.phaseOf(sessionId), "a closed session is unbound, so it has none");
+		} finally {
+			coordinator.stop();
+		}
+	}
+
+	/** A session that is gone owns nothing, however its admission ended. */
+	@Test
+	void aSessionThatLeftIsNeverCaughtUp() {
+		var coordinator = new ServerSyncCoordinator();
+		UUID sessionId = new UUID(0, 505);
+		try {
+			var session = ServerSyncCoordinator.detachedSession(sessionId, 1024L, 32);
+			coordinator.bindSession(session);
+			coordinator.admit(session);
+
+			coordinator.close(session);
+
+			assertFalse(coordinator.caughtUp(sessionId, UNIT), "a closed session is not found, so it is not caught up");
 		} finally {
 			coordinator.stop();
 		}

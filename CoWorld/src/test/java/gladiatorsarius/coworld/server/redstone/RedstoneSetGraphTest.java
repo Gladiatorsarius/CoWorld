@@ -57,10 +57,12 @@ class RedstoneSetGraphTest {
     }
 
     @Test
-    void missingOtherBordersCannotProveAConnectedPairIsComplete() {
+    void aTrackedNeighbourWithoutAVerdictCannotProveAConnectedPairIsComplete() {
         var graph = graph(Coverage.COMPLETE);
         graph.observe(A, FIRST);
         graph.observe(B, FIRST);
+        // C is tracked, so its border with B is an unproven seam rather than the edge of the tracked region.
+        graph.observe(C, FIRST);
         publish(graph, AB, FIRST, FIRST, Set.of(AB));
 
         assertEquals(new RedstoneSetGraph.Component(Status.MISSING, Set.of(A, B)), graph.component(A));
@@ -300,10 +302,27 @@ class RedstoneSetGraphTest {
     }
 
     @Test
-    void previewRefusesAPairWithMissingSurroundingBorders() {
+    void aNeighbourThatStartsBeingTrackedRefusesThePairUntilItsSeamHasAVerdictThenMerges() {
         var graph = graph(Coverage.COMPLETE);
         graph.observe(A, FIRST);
         graph.observe(B, FIRST);
+        publish(graph, AB, FIRST, FIRST, Set.of(AB));
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, Set.of(A, B)), graph.component(A));
+
+        // C starts ticking, so the seam it shares with B is unproven until it is captured.
+        graph.observe(C, FIRST);
+        assertEquals(new RedstoneSetGraph.Component(Status.MISSING, Set.of(A, B)), graph.component(A));
+
+        publish(graph, BC, FIRST, FIRST, Set.of(AB, BC));
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, Set.of(A, B, C)), graph.component(A));
+    }
+
+    @Test
+    void previewRefusesAPairWithATrackedNeighbourThatHasNoVerdict() {
+        var graph = graph(Coverage.COMPLETE);
+        graph.observe(A, FIRST);
+        graph.observe(B, FIRST);
+        graph.observe(C, FIRST);
         publish(graph, AB, FIRST, FIRST, Set.of());
 
         var preview = graph.preview(AB, proposed(AB, FIRST, "test:link"), band(AB, B, FIRST));

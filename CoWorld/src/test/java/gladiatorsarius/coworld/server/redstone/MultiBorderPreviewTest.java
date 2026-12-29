@@ -153,6 +153,9 @@ class MultiBorderPreviewTest {
         graph.observe(CENTER, BASE);
         graph.observe(EAST, BASE);
         graph.observe(SOUTH, BASE);
+        // The rest of CENTER's neighbours are tracked, so their borders are unproven seams.
+        graph.observe(new Chunk(-1, -2), BASE);
+        graph.observe(new Chunk(-2, -1), BASE);
         publish(graph, proposed(X, AIR));
         publish(graph, proposed(Z, AIR));
 

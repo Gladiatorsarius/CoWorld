@@ -90,6 +90,8 @@ public final class SubServerAgent {
 	private static final long HALT_WATCHDOG_MILLIS = 30_000;
 	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
 	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
+	/** How long a partly received snapshot may wait for its remaining parts before it is dropped. */
+	private static final long SNAPSHOT_PARTS_IDLE_NANOS = 60_000_000_000L;
 	/** Entity groups that may wait for one tail, on the same rule as a snapshot: refused rather than unbounded. */
 	private static final int GROUP_INTAKE_CAPACITY = 64;
 	/** The bounds one member's complete state is decoded under when a relayed group is installed. */
@@ -157,6 +159,9 @@ public final class SubServerAgent {
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
+	/** A snapshot the client relayed in link-sized parts, reassembled before the intake sees it as one snapshot. */
+	private final SnapshotRelay.Assembler snapshotParts =
+		new SnapshotRelay.Assembler(SNAPSHOT_PARTS_IDLE_NANOS, System::nanoTime);
 	private final SubServerSnapshotInstall.Authority installAuthority =
 		SubServerSnapshotInstall.ownedOrOffered(ownership, offers);
 	/** One producing driver per level, built the first time a chunk of that level is installed. */
@@ -407,6 +412,10 @@ public final class SubServerAgent {
 			receiveInput(frame);
 			return;
 		}
+		if (SnapshotRelay.isPartFrame(frame)) {
+			receiveSnapshotPart(frame);
+			return;
+		}
 		if (SnapshotRelay.isSnapshotFrame(frame)) {
 			receiveSnapshot(frame);
 			return;
@@ -526,6 +535,33 @@ public final class SubServerAgent {
 			CoWorldLog.debug("[subserver] snapshot dropped reason={}", undecodable.getMessage());
 			return;
 		}
+		acceptSnapshot(snapshot);
+	}
+
+	/**
+	 * One part of a snapshot too large for one link frame. The set is complete only when every index arrived, and
+	 * only a complete set reaches the intake: a part that duplicates another, disagrees with the set's own boundary
+	 * or exceeds the snapshot bound is refused with the reason it was refused for.
+	 */
+	private void receiveSnapshotPart(byte[] frame) {
+		SnapshotRelay.Part part;
+		try {
+			part = SnapshotRelay.partPayload(frame);
+		} catch (RuntimeException undecodable) {
+			CoWorldLog.debug("[subserver] snapshot part dropped reason={}", undecodable.getMessage());
+			return;
+		}
+		SnapshotRelay.Result result = snapshotParts.accept(part);
+		switch (result.outcome()) {
+			case COMPLETE -> acceptSnapshot(result.snapshot());
+			case REFUSED -> CoWorldLog.debug("[subserver] snapshot part refused reason={}", result.reason());
+			case PART -> {
+			}
+		}
+	}
+
+	/** One complete snapshot, however it reached this child, waits for the intake's next paused tail. */
+	private void acceptSnapshot(SnapshotPackets.Snapshot snapshot) {
 		CoWorldLog.debug("[subserver] snapshot received chunk={} version={} bytes={}",
 			snapshot.x() + "," + snapshot.z(), snapshot.version(), snapshot.canonical().length);
 		snapshots.accept(snapshot);

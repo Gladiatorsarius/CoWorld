@@ -9,6 +9,7 @@ import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Position;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.MemberSample;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.Sample;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Offer;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
@@ -82,6 +83,14 @@ public final class ClaimRounds {
         }
     }
 
+    /**
+     * What the round that ran last found before it reserved anything, so a server that reserves nothing can say
+     * where it lost the round instead of only that it did. Every counter describes the same single round.
+     */
+    public record Measure(int components, int units, int noGraph, int unresolved, int emptyComponent, int noRevision,
+                          int readyCandidates, int largest, boolean refused, int offers) {
+    }
+
     private final OwnershipLedger ledger;
     private final ClaimArbiter arbiter;
     private final BorderTopology topology;
@@ -92,6 +101,18 @@ public final class ClaimRounds {
     /** The seed list and dimension set of the previous round, so a repeat round over the same list rebuilds neither. */
     private List<Seed> lastSeeds;
     private Set<Identifier> lastDimensions = Set.of();
+    /** The counters of the round that ran last, reset at its start and read by the caller afterwards. */
+    private int measureComponents;
+    private int measureUnits;
+    private int measureNoGraph;
+    private int measureUnresolved;
+    private int measureEmptyComponent;
+    private int measureNoRevision;
+    private boolean measureRefused;
+    private int measureOffers;
+    /** The chunk count of the largest unit the round sampled, against the arbiter's set cap. */
+    private int measureLargest;
+    private final Set<UUID> measureReady = new HashSet<>();
 
     /** One dimension's seeds, with the tracked boundary list they were built from. */
     private record TrackedSeeds(java.util.List<gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary> tracked,
@@ -155,6 +176,7 @@ public final class ClaimRounds {
     public Optional<List<Won>> round(long tick, boolean completeAndJoinFree, List<Seed> seeds, Facts facts) {
         Objects.requireNonNull(seeds);
         Objects.requireNonNull(facts);
+        resetMeasure();
         var round = new RoundFacts(facts);
         var samples = new ArrayList<Sample>(seeds.size());
         var byUnit = new HashMap<TransferUnit, Sample>(seeds.size());
@@ -165,23 +187,53 @@ public final class ClaimRounds {
             if (component == null || sampled.put(component, Boolean.TRUE) != null) {
                 continue;
             }
+            // One sample per component: this is the number of components the seeds fell into, which is what
+            // makes "every component was unresolved" readable off the round line instead of inferred from it.
+            measureComponents++;
             var sample = sample(tick, seed, component, round);
             if (sample != null && byUnit.putIfAbsent(sample.unit(), sample) == null) {
                 samples.add(sample);
+                measureReady.addAll(sample.caughtUpSessions());
             }
         }
+        measureUnits = samples.size();
         if (samples.isEmpty()) {
             return Optional.empty();
         }
-        return reservations(seeds).reserve(new Round(tick, completeAndJoinFree, samples))
-            .map(offers -> {
-                var won = new ArrayList<Won>(offers.size());
-                for (var offer : offers) {
-                    var sample = byUnit.get(offer.unit());
-                    if (sample != null) won.add(new Won(offer, sample));
-                }
-                return List.copyOf(won);
-            });
+        var reserved = reservations(seeds).reserve(new Round(tick, completeAndJoinFree, samples));
+        if (reserved.isEmpty()) {
+            measureRefused = true;
+            return Optional.empty();
+        }
+        var won = new ArrayList<Won>(reserved.get().size());
+        for (var offer : reserved.get()) {
+            var sample = byUnit.get(offer.unit());
+            if (sample != null) won.add(new Won(offer, sample));
+        }
+        measureOffers = won.size();
+        return Optional.of(List.copyOf(won));
+    }
+
+    /**
+     * The counters of the round that ran last. The caller reads this right after {@link #round}, which is what makes
+     * the counters describe one round: a later round resets them.
+     */
+    public Measure measure() {
+        return new Measure(measureComponents, measureUnits, measureNoGraph, measureUnresolved, measureEmptyComponent,
+            measureNoRevision, measureReady.size(), measureLargest, measureRefused, measureOffers);
+    }
+
+    private void resetMeasure() {
+        measureComponents = 0;
+        measureUnits = 0;
+        measureNoGraph = 0;
+        measureUnresolved = 0;
+        measureEmptyComponent = 0;
+        measureNoRevision = 0;
+        measureRefused = false;
+        measureOffers = 0;
+        measureLargest = 0;
+        measureReady.clear();
     }
 
     /**
@@ -214,26 +266,75 @@ public final class ClaimRounds {
         }
     }
 
+    /** The boundaries whose refusal was already reported, so one broken seam writes one line, not one per round. */
+    private static final java.util.Set<String> reportedUnresolved = new java.util.HashSet<>();
+
+    /**
+     * Names the seam a round could not rank on, once per boundary for the life of the process. A component that
+     * is not RESOLVED refuses every seed in it, and the round line alone says only how many there were; the
+     * boundary, its status and the size of the component it holds are what says which seam to look at.
+     */
+    private void reportUnresolvedComponent(String key, Identifier dimension, RedstoneSetGraph.Component component) {
+        if (component.chunks().isEmpty()) {
+            if (reportedUnresolved.add("empty:" + dimension)) {
+                gladiatorsarius.coworld.server.log.CoWorldLog.info(
+                    "[redstone] claim component empty dimension={} status={}", dimension, component.status());
+            }
+            return;
+        }
+        for (var chunk : component.chunks()) {
+            for (var boundary : Boundary.around(chunk)) {
+                var status = topology.status(key, boundary);
+                if (status == Status.RESOLVED) continue;
+                if (reportedUnresolved.add(dimension + ":" + boundary)) {
+                    gladiatorsarius.coworld.server.log.CoWorldLog.info(
+                        "[redstone] claim component unresolved dimension={} status={} boundary={} chunks={}",
+                        dimension, status, boundary, component.chunks().size());
+                }
+                return;
+            }
+        }
+    }
+
     /** The component a seed ranks, or null when this server has no graph for its dimension. */
     private RedstoneSetGraph.Component component(Seed seed, RoundFacts round) {
         var graph = topology.graph(round.dimensionKey(seed.dimension()));
-        return graph == null ? null : graph.component(new Chunk(seed.member().x(), seed.member().z()));
+        if (graph == null) {
+            measureNoGraph++;
+            return null;
+        }
+        return graph.component(new Chunk(seed.member().x(), seed.member().z()));
     }
 
     private Sample sample(long tick, Seed seed, RedstoneSetGraph.Component component, RoundFacts round) {
         var dimension = seed.dimension();
         var key = round.dimensionKey(dimension);
-        if (component.status() != Status.RESOLVED || component.chunks().isEmpty()) {
+        if (component.chunks().isEmpty()) {
+            // A component with no members cannot be ranked either, but it is a different fault from a seam the
+            // rules refuse: the first is the graph's membership, the second the rules' verdict, and one counter
+            // for both hid which of the two a round lost.
+            measureEmptyComponent++;
+            reportUnresolvedComponent(key, dimension, component);
+            return null;
+        }
+        if (component.status() != Status.RESOLVED) {
+            measureUnresolved++;
+            reportUnresolvedComponent(key, dimension, component);
             return null;
         }
         var chunks = new HashSet<ChunkPos>(component.chunks().size() * 2);
         for (var chunk : component.chunks()) {
             if (topology.revision(key, chunk) == null) {
+                measureNoRevision++;
                 return null;
             }
             chunks.add(new ChunkPos(chunk.x(), chunk.z()));
         }
         var unit = new TransferUnit(dimension, chunks);
+        // A unit larger than the arbiter's set cap is sampled and then refused by every rank, which is a round that
+        // offers nothing while its seeds, its candidates and its readiness all look healthy. The largest unit is
+        // reported against that cap in the round line.
+        measureLargest = Math.max(measureLargest, unit.chunks().size());
         var sampled = new HashMap<ChunkPos, MemberSample>(chunks.size() * 2);
         for (var position : unit.chunks()) {
             var revision = topology.revision(key, new Chunk(position.x(), position.z()));

@@ -130,6 +130,35 @@ class AttachmentApiUseTest {
             "a descriptor that does not parse is somebody else's file, so it is read like any other");
     }
 
+    @Test
+    void theCheckItsOwnClassIsNotAModsUse() throws IOException {
+        // The check names the API in its own constants, so the file that ships it reads as an attachment user unless
+        // the check skips itself. That is the server's own jar, and the veto it caused named our own file.
+        var jar = jar("shipping.jar",
+            classEntry("gladiatorsarius/coworld/server/sync/AttachmentApiUse.class", REGISTRY + " create"));
+
+        assertFalse(AttachmentApiUse.registersTypes(jar),
+            "a mod file that ships this check is not using the attachment API");
+    }
+
+    @Test
+    void ourOwnTableCertifiesTheModFileThatShipsTheCheck() throws IOException {
+        var jar = jar("coworld-0.187.1-alpha.jar",
+            classEntry("gladiatorsarius/coworld/server/sync/AttachmentApiUse.class", REGISTRY + " create"),
+            classEntry("gladiatorsarius/coworld/server/CoWorldServer.class", "no attachment surface here"));
+        var table = ModStateTable.parse("""
+            {"mods": [{"file_prefix": "coworld-",
+                       "behaviors": {"chunk-simulation": "TRANSFERABLE_SIMULATION",
+                                     "loopback-link": "HOST_ONLY_SERVICE"}}]}
+            """);
+
+        var verdict = TableModStateEvidence.of(table, List.of(mod("coworld-0.187.1-alpha.jar", jar)), mods)
+            .verdict(UUID.randomUUID());
+
+        assertEquals(ModStateVerdict.COMPATIBLE, verdict,
+            "the server's own file must be certified by its own table entry, not declined by the check it ships");
+    }
+
     private static void assertEqualsVetoed(ModStateVerdict verdict, String message) {
         org.junit.jupiter.api.Assertions.assertEquals(ModStateVerdict.VETOED, verdict, message);
     }

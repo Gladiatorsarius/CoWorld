@@ -19,6 +19,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
 import gladiatorsarius.coworld.client.config.ClientSettings;
 import gladiatorsarius.coworld.client.handshake.HelloSender;
 import gladiatorsarius.coworld.client.handshake.SimulationDistanceSender;
@@ -91,6 +92,10 @@ public final class ClientNetworkBridge {
 
 	private final SnapshotParts.Assembler snapshotAssemblies =
 		new SnapshotParts.Assembler(SNAPSHOT_ASSEMBLY_IDLE_NANOS, System::nanoTime);
+
+	/** Names one relayed set, so the child can tell one snapshot's parts from another's. */
+	private final java.util.concurrent.atomic.AtomicLong relaySnapshotIds =
+		new java.util.concurrent.atomic.AtomicLong();
 
 	/**
 	 * The digests this client may declare on a rejoin, for this connection only. A rejoin starts a new child whose
@@ -243,6 +248,20 @@ public final class ClientNetworkBridge {
 			RejoinPackets.MAX_CHUNKS, ClientPlayNetworking::send);
 		CoWorldLog.debug("[rejoin] declared cached chunks count={} radius={} view={}", declared,
 			Math.max(area.baseOwnershipRadius(), area.viewRadius()), area.viewRadius());
+	}
+
+	/**
+	 * One snapshot goes to the child: as one link frame when it fits the link's bound, and otherwise as the parts it
+	 * is split into, which the child reassembles before its intake sees a snapshot. Nothing is truncated.
+	 */
+	private void toChildSnapshot(SnapshotPackets.Snapshot snapshot) {
+		try {
+			for (byte[] frame : SnapshotRelay.frames(snapshot, relaySnapshotIds.incrementAndGet())) {
+				toChild(frame);
+			}
+		} catch (RuntimeException unframable) {
+			CoWorldLog.debug("[subserver] snapshot to the child failed reason={}", unframable.getMessage());
+		}
 	}
 
 	/** One frame goes to the child, or nowhere when this client runs none; a failed write is a dropped frame. */
@@ -569,13 +588,22 @@ public final class ClientNetworkBridge {
 				var host = new ClientSubServerHost(
 					plan -> new SubServerProcess(plan, SubServerLauncher.INSTANCE,
 						line -> CoWorldLog.debug("[subserver] {}", line),
-						new SubServerProcess.Limits(30_000, 5_000), ClientNetworkBridge::await),
+						// The child is a whole Minecraft server: loading the mod set and reaching its starting hook is
+						// tens of seconds on a cold container, and the parent is booting its own client beside it. A
+						// thirty second budget reported "did not announce its link port" for a child that was simply
+						// still starting, which is a timeout dressed up as a broken link.
+						new SubServerProcess.Limits(180_000, 5_000), ClientNetworkBridge::await),
 					SubServerTransport::connect,
 					line -> CoWorldLog.debug("[subserver] {}", line), 5_000);
 				lane = new ClientSubServerLane(host, this::childLink,
 					(accepted, cacheRoot, heap) -> {
 						try {
-							return runtime.prepare(cacheRoot, accepted, heap, () -> false, serverSettings);
+							// The revision is published inside this server and world's own cache, not in the root that
+							// holds every world. Handing the root to the launcher made it verify a path that cannot
+							// exist and refuse every launch with "execution revision is not published in the cache".
+							return runtime.prepare(
+								CacheDirectoryManager.directory(cacheRoot, accepted.serverUuid(), accepted.worldUuid()),
+								accepted, heap, () -> false, serverSettings);
 						} catch (SyncFailure failure) {
 							throw new IOException(failure.getMessage(), failure);
 						}
@@ -761,7 +789,7 @@ public final class ClientNetworkBridge {
 			// declarable until the child reports holding the chunk.
 			digests.received(payload.dimension(), new ChunkPos(payload.x(), payload.z()),
 				CanonicalChunkHasher.hash(payload.canonical()));
-			toChild(SnapshotRelay.frame(payload));
+			toChildSnapshot(payload);
 		});
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE, (payload, context) -> {
 			// A part names the session it belongs to, and this client serves exactly one: anything else is not ours.
@@ -769,10 +797,11 @@ public final class ClientNetworkBridge {
 				CoWorldLog.debug("[subserver] snapshot part for another session refused");
 				return;
 			}
-			// The child receives one snapshot, never a part stream: a set is relayed only once it is complete.
+			// A set is relayed only once it is complete. A snapshot too large for one link frame goes out as that
+			// kind's parts, and the child reassembles them before its intake sees one snapshot.
 			SnapshotParts.Result result = snapshotAssemblies.accept(payload);
 			switch (result.outcome()) {
-				case COMPLETE -> toChild(SnapshotRelay.frame(result.snapshot()));
+				case COMPLETE -> toChildSnapshot(result.snapshot());
 				case REFUSED -> CoWorldLog.debug("[subserver] snapshot part refused reason={}", result.reason());
 				case PART -> {
 				}

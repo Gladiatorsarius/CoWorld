@@ -141,6 +141,25 @@ public final class BorderBandCaptureDriver {
     /** Boundaries refused while the other side was not resident, waiting for that one readiness event. */
     private final Set<Tracked> waiting = new LinkedHashSet<>();
     private final ChunkReadiness readiness;
+    /**
+     * What this driver has seen since the server started: chunks it was told to track, boundaries it queued, and
+     * bands it read or had refused. A server whose chain never gets an edge has to be able to say which of those
+     * never happened, because a capture that is never attempted logs nothing at all.
+     */
+    private int observedTotal;
+    private int queuedTotal;
+    private int capturedTotal;
+    private int refusedTotal;
+    /** Visits whose boundary ended anything but RESOLVED, which is what leaves its component unresolved. */
+    private int notResolvedTotal;
+    /**
+     * The statuses a boundary has ended with so far, so the first boundary of each kind is named at info. A server
+     * whose sets never resolve has to say which refusal it is, and the per-boundary line is debug.
+     */
+    private final Set<Status> reportedStatuses = new HashSet<>();
+    private long ticks;
+    /** How many ticks apart the driver says it is alive and what it has seen. */
+    static final int STATS_INTERVAL_TICKS = 100;
 
     public BorderBandCaptureDriver(BorderTopology topology, VanillaRuleRegistry rules) {
         this(topology, rules, BorderBandCaptureDriver::captureResident);
@@ -165,6 +184,7 @@ public final class BorderBandCaptureDriver {
 
     /** Starts tracking a chunk at a fresh revision and queues the boundaries that chunk takes part in. */
     public Revision observe(String dimension, int minY, int height, Chunk chunk) {
+        observedTotal++;
         buildHeights.put(dimension, new BuildHeight(minY, height));
         var revision = topology.observe(dimension, minY, height, chunk);
         markDirty(dimension, chunk);
@@ -208,7 +228,9 @@ public final class BorderBandCaptureDriver {
     public void markDirty(String dimension, Boundary boundary) {
         if (topology.revision(dimension, boundary.first()) != null
                 && topology.revision(dimension, boundary.second()) != null) {
-            queue.add(new Tracked(dimension, boundary));
+            if (queue.add(new Tracked(dimension, boundary))) {
+                queuedTotal++;
+            }
         }
     }
 
@@ -235,11 +257,23 @@ public final class BorderBandCaptureDriver {
         return queue.size();
     }
 
+    /** What this driver has seen since the server started, for a caller that has to say why nothing was captured. */
+    public record Stats(int observed, int queued, int waiting, int captured, int refused, int notResolved,
+                        long ticks) {
+    }
+
+    /** What this driver has seen since the server started. */
+    public Stats stats() {
+        return new Stats(observedTotal, queuedTotal, queue.size(), capturedTotal, refusedTotal, notResolvedTotal,
+            ticks);
+    }
+
     /**
      * Captures up to {@link #CAPTURES_PER_TICK} bands at the completed tick tail. Call from the server tick
      * end event, on the server thread, after the level's own work for this tick.
      */
     public void tick(MinecraftServer server) {
+        ticks++;
         retryWaiting(server);
         int budget = CAPTURES_PER_TICK;
         int captured = 0;
@@ -262,13 +296,24 @@ public final class BorderBandCaptureDriver {
                 queue.add(next);
             }
         }
+        capturedTotal += captured;
+        refusedTotal += refused;
         if (captured > 0 || refused > 0) {
             CoWorldLog.debug("[redstone] bands captured count={} refused={} queued={} elapsed_us={}",
                     captured, refused, queue.size(), (System.nanoTime() - started) / 1_000L);
         }
+        if (ticks % STATS_INTERVAL_TICKS == 0) {
+            // Info, not debug: the jobs that need this line run the server at info, and a capture that is never
+            // attempted writes nothing at all, so a chain that never resolves has to be able to tell "never ticked"
+            // from "never queued" from "read and refused" from "read, accepted and still not resolved".
+            CoWorldLog.info("[redstone] capture tick ticks={} observed={} queued_total={} queued={} waiting={}"
+                    + " captured={} refused={} not_resolved={}",
+                ticks, observedTotal, queuedTotal, queue.size(), waiting.size(), capturedTotal, refusedTotal,
+                notResolvedTotal);
+        }
     }
 
-    /** One boundary's visit: what it spent, and whether both sides were considered rather than cut by the budget. */
+        /** One boundary's visit: what it spent, and whether both sides were considered rather than cut by the budget. */
     private record Outcome(int captured, int refused, boolean complete) {
     }
 
@@ -413,9 +458,30 @@ public final class BorderBandCaptureDriver {
             waiting.remove(tracked);
             // This side reads again, so its next throw has to report; the other side keeps its own record.
             forgetSideThrows(tracked, chunk);
-            topology.accept(summary.get());
+            var accepted = topology.accept(summary.get());
+            if (accepted == Status.STALE || accepted == Status.MISSING) {
+                // The band was read at a revision that moved, or for a chunk that stopped being tracked, before
+                // the accept. The side is dropped rather than stored, so this seam has no verdict and nothing
+                // else marks it again: the component it cuts stays unresolved for the life of the server. Put
+                // the entry back so the side is read again at the revision the topology now holds.
+                var current = topology.revision(dimension, chunk);
+                if (current != null && !current.equals(revision)) {
+                    queue.add(tracked);
+                    complete = false;
+                }
+            }
         }
         var status = topology.status(dimension, boundary);
+        if (status != Status.RESOLVED) {
+            notResolvedTotal++;
+            if (reportedStatuses.add(status)) {
+                // Once per status for the life of this server: MISSING is a side that was never accepted, UNSUPPORTED
+                // is a band or a seam the rules cannot read, STALE is a revision that moved. Info, because the jobs
+                // that need it run at info and the per-boundary line below is debug.
+                CoWorldLog.info("[redstone] band unresolved first status={} dimension={} boundary={}",
+                        status, dimension, boundary);
+            }
+        }
         if (logged.put(tracked, status) != status) {
             CoWorldLog.debug("[redstone] band evaluated dimension={} boundary={} status={}", dimension, boundary, status);
         }

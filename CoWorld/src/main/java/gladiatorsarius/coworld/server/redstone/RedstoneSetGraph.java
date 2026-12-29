@@ -397,16 +397,29 @@ public final class RedstoneSetGraph {
             var chunk = pending.removeFirst();
             for (var boundary : Boundary.around(chunk)) {
                 boolean connected;
+                var neighbor = neighbor(boundary, chunk);
                 var proposed = replacements == null ? null : replacements.get(boundary);
                 if (proposed != null) {
                     connected = proposed;
                 } else {
                     var edge = edges.get(boundary);
-                    status = worst(status, edge == null ? Status.MISSING : edge.status());
-                    connected = edge != null && edge.connected();
+                    if (edge != null) {
+                        status = worst(status, edge.status());
+                        connected = edge.connected();
+                    } else {
+                        // No verdict yet. Between two tracked chunks that is an unproven seam, and it refuses the
+                        // component: an unproven seam can hide a dependency. Toward a chunk this server does not
+                        // track it is the edge of the tracked region instead. That chunk belongs to no unit, so it
+                        // cannot disagree with this one, and the moment it is tracked its boundaries are captured
+                        // and the sets merge then. Counting the region edge as unproven refused every component a
+                        // loaded region has, because a loaded region always ends in unloaded chunks.
+                        if (versions.containsKey(neighbor)) {
+                            status = worst(status, Status.MISSING);
+                        }
+                        connected = false;
+                    }
                 }
                 if (connected) {
-                    var neighbor = neighbor(boundary, chunk);
                     if (members.add(neighbor)) {
                         pending.add(neighbor);
                     }

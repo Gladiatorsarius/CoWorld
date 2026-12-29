@@ -1,0 +1,58 @@
+package gladiatorsarius.coworld.gametest;
+
+import java.util.List;
+
+import gladiatorsarius.coworld.gametest.support.ClientChain;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+
+/**
+ * The child boot link: the accepted revision is staged and the client starts its child, which then has to run on the
+ * real server's own settings. A child that boots on its own defaults simulates a different world from the one it
+ * offloads, so the settings the real server carried are asserted from the scaffold the client wrote for the child.
+ *
+ * <p>The world link has two legitimate outcomes and both are waited for: a client that has an integrated save copies it
+ * into the child, and a join to a dedicated server has none, so the child generates its own world and nothing of it is
+ * ever treated as synced data. What must not happen is a launch that stops before the process starts, and that line is
+ * what this test carries when it fails.
+ */
+@SuppressWarnings("UnstableApiUsage")
+public final class ChildBootClientGameTest implements FabricClientGameTest {
+	/** The gameplay keys the real server carries into the child's own settings. */
+	private static final List<String> CARRIED_KEYS =
+		List.of("difficulty=", "hardcore=", "max-chained-neighbor-updates=", "max-tick-time=");
+
+	@Override
+	public void runTest(ClientGameTestContext context) {
+		ClientChain.begin("ChildBootClientGameTest");
+		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
+			ClientChain.joinAndSync(context, capture);
+			ClientChain.await(context, capture,
+				List.of(ClientChain.WORLD_BOOTSTRAP_INSTALLED, ClientChain.CHILD_GENERATES_ITS_WORLD),
+				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
+				"child boot: the client never decided what world its child runs, so the launch stopped before the"
+					+ " process started");
+			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
+				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED,
+					ClientChain.SNAPSHOT_RELAY_FAILED),
+				List.of(ClientChain.SNAPSHOT_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
+				// Two failures end this wait and they are not the same one: the link never coming up, and the child
+				// refusing the snapshots that arrived over a link that is up. The sentence names both, and the line
+				// quoted after it says which happened.
+				"child boot: the child's loopback link never came up, or the child refused the snapshots it received"
+					+ " over it, so this client has no child to relay a handover to");
+			String properties = ClientChain.stagedServerProperties();
+			if (properties == null) {
+				throw new AssertionError("child boot: the child's working directory under " + ClientChain.cacheRoot()
+					+ " has no server.properties, so the launch scaffold this client wrote cannot be checked");
+			}
+			boolean carried = CARRIED_KEYS.stream().anyMatch(properties::contains);
+			if (!carried) {
+				throw new AssertionError("child boot: the child's derived settings carry none of the real server's"
+					+ " gameplay keys (" + CARRIED_KEYS + "), so the child would simulate the world on its own defaults."
+					+ " The scaffold is: " + properties.replace("\n", " | "));
+			}
+			ClientChain.leave(context);
+		}
+	}
+}

@@ -132,12 +132,27 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		private volatile boolean closed;
 		private final SyncSendLedger ledger = new SyncSendLedger();
 		private boolean manifestSent;
-		private boolean needsTransfer;
-		private long lastProgress = System.nanoTime();
+		/** Written by the network thread when the client's cache status arrives, read by the tick thread. */
+		private volatile boolean needsTransfer;
+		/** Written by both threads: the tick loop and every received packet refresh it. */
+		private volatile long lastProgress = System.nanoTime();
+		/**
+		 * When this session last wrote its state line. A transfer that stops between the manifest and the first file
+		 * part leaves no trace otherwise: no part is logged, and the idle check is 120 s away, so a red client test
+		 * shows a silent server for minutes. One line every few seconds names which half is stuck.
+		 */
+		private long lastHeartbeat = System.nanoTime();
 		private int manifestBytes;
 		private Future<?> manifestTask;
 		private volatile boolean producerDone;
 		private Future<?> readTask;
+		/**
+		 * Whether this admission ended with the session's execution files in place: a transfer this server sent, or a
+		 * cache the client declared and this server verified. An ended admission keeps its binding, because a claim
+		 * asks this session whether it is caught up long after the last part went out. Closing it here instead would
+		 * answer every claim with "not ready", and no unit would ever be offered to the session it admitted.
+		 */
+		private volatile boolean admissionEnded;
 
 		private final long limit;
 
@@ -169,10 +184,10 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/**
-	 * Whether this session has everything a claim needs: the admission is past sending, the manifest producer
-	 * is done, no read is in flight and nothing is left in the outbound queue. The unit is accepted because a
-	 * caught-up session is caught up for every unit it holds; a per-unit answer would need a delta floor per
-	 * unit, which this lane does not keep.
+	 * Whether this session has everything a claim needs: the admission ended - from a transfer this server sent, or
+	 * from a cache it verified - the manifest producer is done, no read is in flight and nothing is left in the
+	 * outbound queue. The unit is accepted because a caught-up session is caught up for every unit it holds; a
+	 * per-unit answer would need a delta floor per unit, which this lane does not keep.
 	 */
 	@Override
 	public boolean caughtUp(UUID sessionId, TransferUnit unit) {
@@ -181,7 +196,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			return false;
 		}
 		var admission = session.admission;
-		return admission != null && admission.phase() == SyncAdmission.Phase.ADMITTED
+		return (session.admissionEnded || (admission != null && admission.phase() == SyncAdmission.Phase.ADMITTED))
 			&& session.producerDone && !session.reading.get() && session.outbound.isEmpty();
 	}
 
@@ -203,13 +218,15 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			syncSpeedLimit, SyncSendLedger.maxPartBytes(syncSpeedLimit));
 		session.declared = declared;
 		session.sessionId = sessionId;
+		CoWorldLog.info("[sync] admission started player={} session={} limit={} declared={}",
+			player.getGameProfile().name(), sessionId, syncSpeedLimit, declared != null);
 		close(sessions.put(player, session));
 		bindSession(session);
 		snapshotSessions.put(player, new SnapshotSession(sessionId,
 			new TokenBucket(syncSpeedLimit, System::nanoTime), syncSpeedLimit));
 		try {
 			session.manifestTask = manifestExecutor.submit(
-				() -> prepare(session, server, player, sessionId));
+				() -> buildManifestSafely(session, server, player, sessionId));
 		} catch (RejectedExecutionException exception) {
 			CoWorldLog.warn("[sync] manifest queue is full player={}",
 				player.getGameProfile().name());
@@ -218,7 +235,26 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		}
 	}
 
+	/**
+	 * Runs one admission's manifest build. A task submitted to an executor keeps its exception in the Future and the
+	 * session waits for a manifest that will never come, so everything the build can throw is caught here, the
+	 * session is failed and the reason is logged.
+	 */
+	private void buildManifestSafely(Session session, MinecraftServer server, ServerPlayer player, UUID sessionId) {
+		try {
+			prepare(session, server, player, sessionId);
+			CoWorldLog.info("[sync] manifest built player={} session={} bytes={}",
+				player.getGameProfile().name(), sessionId, session.manifestBytes);
+		} catch (RuntimeException | Error failure) {
+			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
+			CoWorldLog.warn("[sync] manifest build failed player={} error={}",
+				player.getGameProfile().name(), failure.toString());
+		}
+	}
+
 	private void prepare(Session session, MinecraftServer server, ServerPlayer player, UUID sessionId) {
+		CoWorldLog.info("[sync] manifest building player={} session={}",
+			player.getGameProfile().name(), sessionId);
 		SelectedRoots roots;
 		SyncIdentity identity;
 		try {
@@ -294,9 +330,10 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/**
-	 * Accepts a declared revision this server would otherwise send, and ends the session without a
-	 * manifest. The client wrote that record only after verifying its files, re-checks each declared
-	 * file at the join, and the launch path hashes the revision again before any byte runs.
+	 * Accepts a declared revision this server would otherwise send, and ends the admission without a manifest. The
+	 * session stays bound: it is the player's session, and a claim asks it whether it is caught up. The client wrote
+	 * that record only after verifying its files, re-checks each declared file at the join, and the launch path hashes
+	 * the revision again before any byte runs.
 	 */
 	private boolean reused(Session session, ServerPlayer player, SyncIdentity identity, String release,
 						   String minecraft, SyncManifest manifest) {
@@ -308,9 +345,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				player.getGameProfile().name(), decision.reason());
 			return false;
 		}
-		session.closed = true;
-		sessions.remove(player, session);
-		unbindSession(session);
+		admit(session);
 		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
 		return true;
 	}
@@ -326,8 +361,26 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			manifest.manifest());
 	}
 
+	/** How often a live session writes its own state, so a stall is visible while it happens. */
+	static final long HEARTBEAT_NANOS = 5_000_000_000L;
+
+	/** How long a session may sit without a manifest before the admission is abandoned. */
+	static final long MANIFEST_DEADLINE_NANOS = 60_000_000_000L;
+
 	public void tick() {
 		sessions.forEach((player, session) -> {
+			// An ended admission has nothing left to send, age or retry. Its readiness is the claim's question, so the
+			// idle check below must not abort a session that is kept only for that answer.
+			if (session.admissionEnded) {
+				return;
+			}
+			if (session.manifest == null && !session.closed
+				&& System.nanoTime() - session.lastProgress >= MANIFEST_DEADLINE_NANOS) {
+				CoWorldLog.warn("[sync] manifest deadline passed player={} session={}",
+					player.getGameProfile().name(), session.sessionId);
+				abort(player, session, SyncPackets.REJECT_UNSUPPORTED);
+				return;
+			}
 			if (session.failureReason != 0) {
 				abort(player, session, session.failureReason);
 				return;
@@ -335,6 +388,17 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			if (System.nanoTime() - session.lastProgress >= SyncAdmission.IDLE_TIMEOUT_NANOS) {
 				abort(player, session, SyncPackets.REJECT_WRITE_FAILURE);
 				return;
+			}
+			if (System.nanoTime() - session.lastHeartbeat >= HEARTBEAT_NANOS) {
+				session.lastHeartbeat = System.nanoTime();
+				// Read once: the admission is created on the manifest thread and is null until then.
+				SyncAdmission admission = session.admission;
+				CoWorldLog.info("[sync] session heartbeat player={} manifestSent={} needsTransfer={} phase={}"
+						+ " outbound={} producerDone={} reading={} idleMs={}",
+					player.getGameProfile().name(), session.manifestSent, session.needsTransfer,
+					admission == null ? "none" : admission.phase().name(), session.outbound.size(),
+					session.producerDone, session.reading.get(),
+					TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - session.lastProgress));
 			}
 			SyncManifest manifest = session.manifest;
 			if (manifest == null) {
@@ -345,6 +409,8 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 					return;
 				}
 				ServerPlayNetworking.send(player, manifest);
+				CoWorldLog.info("[sync] manifest sent player={} session={} bytes={}",
+					player.getGameProfile().name(), session.sessionId, session.manifestBytes);
 				try {
 					session.admission.begin(manifest);
 				} catch (SyncFailure failure) {
@@ -395,6 +461,31 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	public boolean chargeRelay(ServerPlayer player, int bytes) {
 		var session = sessions.get(player);
 		return session != null && session.bucket.tryTake(bytes);
+	}
+
+	/**
+	 * Whether this player's session still has snapshot parts waiting to be sent, so a snapshot queued now would replace
+	 * a set that has not finished. The receiver holds one assembly per session, so a replaced set is lost in full.
+	 */
+	public boolean snapshotBusy(ServerPlayer player) {
+		SnapshotSession session = snapshotSessions.get(player);
+		return session != null && session.parts.pending(session.sessionId);
+	}
+
+	/**
+	 * Whether this player's execution files are still being admitted.
+	 *
+	 * <p>The child is started from the revision the client published, so until admission ends there is nothing on the
+	 * client to install a chunk into: a capture taken now would sit in a queue that only the admission nobody is
+	 * waiting for could drain, which is what grew the heap until the server died.
+	 */
+	public boolean admissionPending(ServerPlayer player) {
+		return admissionPending(sessions.get(player));
+	}
+
+	/** Whether this session's execution files are still being admitted, which is what a capture waits for. */
+	boolean admissionPending(Session session) {
+		return session != null && !session.admissionEnded;
 	}
 
 	public boolean sendSnapshot(ServerPlayer player, SnapshotPackets.Snapshot snapshot) {
@@ -463,6 +554,10 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 
 	public void onCacheStatus(ServerPlayer player, SyncCacheStatus status) {
 		Session session = sessions.get(player);
+		// Logged before the session lookup, so a status that arrives for a player this coordinator holds no session for
+		// is visible: that is exactly what a session keyed by a replaced player looks like from here.
+		CoWorldLog.info("[sync] cache status received player={} cached={} session={}",
+			player.getGameProfile().name(), status.cached(), session != null);
 		if (session == null) {
 			return;
 		}
@@ -475,8 +570,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			session.lastProgress = System.nanoTime();
 			return;
 		}
-		close(session);
-		sessions.remove(player, session);
+		admit(session);
 		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
 	}
 
@@ -520,13 +614,14 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			return;
 		}
 		if (result.accepted()) {
+			admit(session);
 			CoWorldLog.info("[sync] execution files admitted player={}", player.getGameProfile().name());
 		} else {
 			CoWorldLog.warn("[sync] admission declined player={} reason={}",
 				player.getGameProfile().name(), result.reasonName());
 			close(session);
+			sessions.remove(player, session);
 		}
-		sessions.remove(player);
 	}
 
 	public void disconnect(ServerPlayer player) {
@@ -542,6 +637,18 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		snapshotSessions.clear();
 		manifestExecutor.shutdownNow();
 		readExecutor.shutdownNow();
+	}
+
+	/**
+	 * Ends one admission with the session's execution files in place. Both ways an admission can end - a transfer
+	 * this server sent, and a cache the client declared and this server verified - land here, so they cannot answer a
+	 * claim's readiness question differently. The session keeps its binding and its place in the player's map: a claim
+	 * reads readiness from it for as long as the session lives, and a relay is still charged to its budget.
+	 */
+	void admit(Session session) {
+		session.admissionEnded = true;
+		session.producerDone = true;
+		session.lastProgress = System.nanoTime();
 	}
 
 	void close(Session session) {
@@ -584,11 +691,54 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		return sessionsById.get(sessionId);
 	}
 
+	/**
+	 * Where one session's admission stands, in one word, for a caller that has to say why nothing was offered for
+	 * it. A session the index does not hold is {@code none}, one whose admission ended is {@code ended}, one whose
+	 * manifest is still being built is {@code preparing}, and the rest answer the admission's own phase.
+	 */
+	public String phaseOf(UUID sessionId) {
+		Session session = sessionById(sessionId);
+		if (session == null) {
+			return "none";
+		}
+		if (session.admissionEnded) {
+			return "ended";
+		}
+		var admission = session.admission;
+		return admission == null ? "preparing" : admission.phase().name().toLowerCase(java.util.Locale.ROOT);
+	}
+
 	private void abort(ServerPlayer player, Session session, int reason) {
 		CoWorldLog.warn("[sync] admission aborted player={} reason={}",
 			player.getGameProfile().name(), reason);
+		tellClientOfRejection(player, session, reason);
 		close(session);
 		sessions.remove(player);
+		// An aborted admission will never be followed by a child, so the queue it was filling goes with it.
+		SnapshotSession snapshots = snapshotSessions.remove(player);
+		if (snapshots != null) {
+			snapshots.parts.drop(session.sessionId);
+		}
+	}
+
+	/**
+	 * Tells the client why its admission ended. A client that is only disconnected waits for a manifest it will
+	 * never see; the rejection is what turns that wait into a stated reason. The send is wrapped because a connection
+	 * that is already gone must not take the tick down with it.
+	 */
+	private void tellClientOfRejection(ServerPlayer player, Session session, int reason) {
+		if (session.sessionId == null) {
+			return;
+		}
+		int stated = Math.clamp(reason, SyncPackets.REJECT_HASH_MISMATCH, SyncPackets.REJECT_REVISION_CHANGED);
+		byte[] revision = new byte[SyncPackets.HASH_BYTES];
+		try {
+			ServerPlayNetworking.send(player,
+				SyncPackets.SyncAdmissionResult.reject(session.sessionId, revision, stated));
+		} catch (RuntimeException failure) {
+			CoWorldLog.warn("[sync] rejection not sent player={} reason={}",
+				player.getGameProfile().name(), stated);
+		}
 	}
 
 	private static SyncManifest manifest(UUID sessionId, SyncIdentity identity, String release, String minecraft,

@@ -85,6 +85,7 @@ import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
+import gladiatorsarius.coworld.server.sync.SessionSnapshots;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkEntities;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
@@ -157,6 +158,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ServerChunkSnapshotChain chunkSnapshots;
 	private static SnapshotSessions snapshotSessions;
 	private static BorderBandCaptureDriver borders;
+
+	/**
+	 * The band capture driver of this server, for a game test that has to prove the production wiring: the chunks it
+	 * loads are observed and ticked by the server's own handlers, not by a driver the test made for itself.
+	 */
+	public static BorderBandCaptureDriver bandCapture() {
+		return borders;
+	}
 	private static ConsolidationDriver consolidation;
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
@@ -405,7 +414,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 						config.handoverOfferTimeoutTicks());
 			}
 		});
+		ServerLifecycleEvents.SERVER_STARTED.register(server -> ServerTickWatchdog.arm());
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			ServerTickWatchdog.disarm();
 			// Nothing outlives this server's freeze: a player frozen at shutdown is a player whose file was never
 			// written as the server last had them.
 			PlayerFreeze.server().reclaim(PlayerFreeze.Reason.RECLAIMED);
@@ -464,6 +475,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			carriedSettings = java.util.Map.of();
 			RedstoneRuleGate.stop();
 		});
+		// The watchdog brackets every tick, so a tick that never returns is reported with its own stack instead of
+		// looking like a quiet server.
+		ServerTickEvents.START_SERVER_TICK.register(server -> ServerTickWatchdog.tickStarted());
+		ServerTickEvents.END_SERVER_TICK.register(server -> ServerTickWatchdog.tickEnded());
 		if (SubServerAgent.isSubServerRole()) {
 			SubServerAgent.start(config);
 			return;
@@ -533,6 +548,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (expired != null) sendHandshakeResult(player, null, expired);
 			});
 		});
+		CoWorldLog.info("[sync] cache status receiver registered id={}", SyncPackets.SyncCacheStatus.ID);
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncCacheStatus.TYPE,
 			(payload, context) -> sync.onCacheStatus(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncWorldHave.TYPE,
@@ -1054,8 +1070,18 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 		}
 		if (seeds > 0) {
-			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={}",
-				tick, seeds, offers, complete);
+			// A round that reserves nothing has to say where it lost it: how many units it sampled, how many it
+			// could not (an unresolved component, a member without a revision, a dimension with no graph), how many
+			// candidates its readiness answered for, and whether the reservation itself was refused.
+			var measured = rounds.measure();
+			var candidates = facts.candidates();
+			var phase = sync == null || candidates.isEmpty() ? "none" : sync.phaseOf(candidates.getFirst().sessionId());
+			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={} units={} no_graph={}"
+					+ " unresolved={} empty={} no_revision={} ready={} largest={} radius={} refused={} phase={} components={}",
+				tick, seeds, offers, complete, measured.units(), measured.noGraph(), measured.unresolved(),
+				measured.emptyComponent(), measured.noRevision(), measured.readyCandidates(), measured.largest(),
+				candidates.isEmpty() ? 0 : candidates.getFirst().radius(), measured.refused(), phase,
+				measured.components());
 		}
 	}
 
@@ -1719,20 +1745,35 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var players = snapshotSessions;
 		if (chain == null || players == null) return;
 		try {
-			chain.tick((session, snapshot) -> {
-				ServerPlayer player = players.player(session);
-				if (player == null) {
-					CoWorldLog.debug("[sync] chunk snapshot dropped session={} reason=no connection", session);
-					return;
+			chain.tick(new SessionSnapshots.Sends() {
+				@Override
+				public boolean ready(UUID session) {
+					ServerPlayer player = players.player(session);
+					var coordinator = sync;
+					// A session still sending the parts of its last snapshot keeps its place in the plan: a second
+					// snapshot would replace the unfinished set, and the receiver holds one assembly per session.
+					// A session whose execution files are not admitted yet keeps its place too: the client has no
+					// child to install a chunk into until then, so nothing is captured and no queue can grow.
+					return player == null || coordinator == null
+						|| (!coordinator.admissionPending(player) && !coordinator.snapshotBusy(player));
 				}
-				var coordinator = sync;
-				if (coordinator == null || !coordinator.sendSnapshot(player, snapshot)) {
-					CoWorldLog.debug("[sync] chunk snapshot not queued session={}", session);
-					return;
+
+				@Override
+				public void send(UUID session, SnapshotPackets.Snapshot snapshot) {
+					ServerPlayer player = players.player(session);
+					if (player == null) {
+						CoWorldLog.debug("[sync] chunk snapshot dropped session={} reason=no connection", session);
+						return;
+					}
+					var coordinator = sync;
+					if (coordinator == null || !coordinator.sendSnapshot(player, snapshot)) {
+						CoWorldLog.debug("[sync] chunk snapshot not queued session={}", session);
+						return;
+					}
+					CoWorldLog.debug("[sync] chunk snapshot queued session={} dimension={} chunk={},{} tick={} version={}",
+						session, snapshot.dimension(), snapshot.x(), snapshot.z(), snapshot.completedTick(),
+						snapshot.version());
 				}
-				CoWorldLog.debug("[sync] chunk snapshot queued session={} dimension={} chunk={},{} tick={} version={}",
-					session, snapshot.dimension(), snapshot.x(), snapshot.z(), snapshot.completedTick(),
-					snapshot.version());
 			});
 		} catch (RuntimeException failed) {
 			CoWorldLog.debug("[sync] chunk snapshots failed reason={}", failed.getMessage());

@@ -65,6 +65,19 @@ class SubServerLinkTest {
 		assertEquals(65535, SubServerLink.parseAnnouncement("coworld-link port=65535 "));
 	}
 
+	/**
+	 * The line the parent actually receives. A real install's log4j re-emits every stdout line of the child with a
+	 * timestamp and an {@code [STDOUT]} prefix, so the announcement arrives decorated - and a parser that insisted the
+	 * line start with the marker left the parent waiting for a port the child had already announced.
+	 */
+	@Test
+	void parsesAnAnnouncementTheChildsOwnLoggingDecorated() {
+		assertEquals(41485, SubServerLink.parseAnnouncement(
+			"[07:57:02] [main/INFO]: [STDOUT]: coworld-link port=41485"));
+		assertEquals(41485, SubServerLink.parseAnnouncement(
+			"[07:57:02] [Render thread/INFO] (Minecraft) [STDOUT]: coworld-link port=41485"));
+	}
+
 	@Test
 	void ignoresLinesThatAreNotAnnouncements() {
 		assertEquals(-1, SubServerLink.parseAnnouncement(null));
@@ -73,6 +86,11 @@ class SubServerLinkTest {
 		assertEquals(-1, SubServerLink.parseAnnouncement("coworld-link port=zero"));
 		assertEquals(-1, SubServerLink.parseAnnouncement("coworld-link port=0"));
 		assertEquals(-1, SubServerLink.parseAnnouncement("coworld-link port=65536"));
+		// A port field longer than an int: every character is a digit, so the parse is the only thing that can refuse
+		// it, and the catch behind it is the one path in this method nothing else reaches.
+		assertEquals(-1, SubServerLink.parseAnnouncement("coworld-link port=99999999999"));
+		assertEquals(-1, SubServerLink.parseAnnouncement(
+			"[07:57:02] [main/INFO]: [STDOUT]: coworld-link port=99999999999"));
 	}
 
 	@Test

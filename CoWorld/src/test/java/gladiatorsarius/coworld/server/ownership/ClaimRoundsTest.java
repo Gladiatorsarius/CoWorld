@@ -73,6 +73,8 @@ class ClaimRoundsTest {
     @Test
     void ranksNothingUntilBothSidesOfTheBoundaryAreAccepted() {
         topology.observe(DIMENSION, -64, 384, A);
+        // B is tracked, so the seam between them is unproven rather than the edge of the tracked region.
+        topology.observe(DIMENSION, -64, 384, B);
         topology.accept(new Summary(DIMENSION, EAST, A, new Revision(0, 1), ID, -64, 320, Map.of()));
 
         assertTrue(rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of())).isEmpty());
@@ -134,6 +136,66 @@ class ClaimRoundsTest {
         assertTrue(seeds.contains(new Seed(WORLD, new ChunkPos(B.x(), B.z()))));
         assertTrue(ClaimRounds.seeds(topology, Identifier.withDefaultNamespace("the_nether")).isEmpty(),
             "an untracked dimension has no seeds");
+    }
+
+    /** A dimension the topology holds no graph for cannot be sampled, and the counters have to say that. */
+    @Test
+    void aRoundInADimensionWithNoGraphSaysSo() {
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()));
+
+        assertTrue(offers.isEmpty(), "a dimension with no graph ranks nothing");
+        var measure = rounds.measure();
+        assertEquals(0, measure.units(), "no unit was sampled");
+        assertEquals(1, measure.noGraph(), "the seed whose dimension has no graph is counted, got " + measure);
+        assertFalse(measure.refused(), "the round was not refused, it had nothing to rank");
+    }
+
+    /**
+     * The chain stopped with rounds that reserved nothing and no way to say why. A component the topology has not
+     * resolved is a case the round cannot sample, and the counters have to name it.
+     */
+    @Test
+    void aRoundOverAnUnresolvedComponentSaysWhyItSampledNothing() {
+        observeBothSides();
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()));
+
+        assertTrue(offers.isEmpty(), "an unresolved component ranks nothing");
+        var measure = rounds.measure();
+        assertEquals(0, measure.units(), "no unit was sampled");
+        assertEquals(0, measure.noGraph(), "the dimension is tracked, so the graph exists");
+        assertTrue(measure.unresolved() > 0, "the counter must name the unresolved component, got " + measure);
+        assertEquals(0, measure.emptyComponent(),
+            "an unresolved component has members, so it must not be counted as an empty one: " + measure);
+        assertFalse(measure.refused(), "the round was not refused, it had nothing to rank");
+    }
+
+    /** A round that does reserve reports the unit, the ready candidate and the offer it made, in one place. */
+    @Test
+    void aReservedRoundReportsTheUnitAndTheCandidateItRanked() {
+        resolveBothSides();
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()))
+            .orElseThrow();
+
+        assertEquals(1, offers.size(), "the caught-up claimant wins the component");
+        var measure = rounds.measure();
+        assertEquals(1, measure.units(), "one unit was sampled");
+        assertEquals(1, measure.readyCandidates(), "the claimant the readiness answered for is counted");
+        assertEquals(1, measure.offers(), "the offer the round reserved is counted");
+        assertFalse(measure.refused(), "a reserved round was not refused");
+        assertEquals(0, measure.noGraph() + measure.unresolved() + measure.noRevision(),
+            "nothing was skipped, got " + measure);
+        assertEquals(offers.getFirst().offer().unit().chunks().size(), measure.largest(),
+            "the largest sampled unit is the one that was offered");
+    }
+
+    private void observeBothSides() {
+        for (int x = A.x() - 1; x <= B.x() + 1; x++) {
+            for (int z = A.z() - 1; z <= A.z() + 1; z++) {
+                topology.observe(DIMENSION, -64, 384, new Chunk(x, z));
+            }
+        }
     }
 
     private void resolveBothSides() {

@@ -256,6 +256,37 @@ class SessionSnapshotsTest {
 		assertTrue(SessionSnapshots.withDiscontinuity(previous, over).discontinuous());
 	}
 
+	/**
+	 * The tick after a snapshot went out is the one that matters: the parts of that snapshot are still leaving, so the
+	 * session must not be handed a second one, and the chunk it kept must still be first when the queue drains.
+	 */
+	@Test
+	void aSessionStillSendingItsSnapshotIsNotOfferedAnother() {
+		var sent = new ArrayList<SnapshotPackets.Snapshot>();
+		var stepper = stepper(sent, new SessionChunkSets.Sets(List.of(CENTER, new ChunkPos(1, 0)), List.of()));
+		var stillSending = new boolean[]{true};
+		SessionSnapshots.Sends sends = new SessionSnapshots.Sends() {
+			@Override
+			public boolean ready(UUID session) {
+				return !stillSending[0];
+			}
+
+			@Override
+			public void send(UUID session, SnapshotPackets.Snapshot snapshot) {
+				sent.add(snapshot);
+			}
+		};
+
+		assertFalse(stepper.tick(SESSION, sample(1L), sends), "a set still in flight holds the next snapshot back");
+		assertTrue(sent.isEmpty());
+
+		stillSending[0] = false;
+		assertTrue(stepper.tick(SESSION, sample(2L), sends));
+
+		assertEquals(1, sent.size());
+		assertEquals(CENTER.x(), sent.get(0).x(), "the held-back tick planned nothing, so the first chunk is still first");
+	}
+
 	/** A server tick that moves on with every read, so a session sending twice is not refused by the capture budget. */
 	private static final class Clock implements ServerChunkBoundaries.Ticks {
 		private long tick = 10L;

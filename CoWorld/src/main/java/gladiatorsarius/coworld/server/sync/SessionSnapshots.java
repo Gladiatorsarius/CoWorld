@@ -35,6 +35,16 @@ public final class SessionSnapshots {
 	/** Where one snapshot goes. The caller owns the connection and the failure handling. */
 	public interface Sends {
 		void send(UUID session, SnapshotPackets.Snapshot snapshot);
+
+		/**
+		 * Whether a snapshot may start for this session this tick. The caller answers false while the parts of the
+		 * previous snapshot are still going out: a session keeps one set at a time, so a second snapshot would replace
+		 * the unfinished one and no part set would ever complete. Nothing is planned on a tick that answers false, so
+		 * the session keeps its place in the plan.
+		 */
+		default boolean ready(UUID session) {
+			return true;
+		}
 	}
 
 	/**
@@ -74,6 +84,12 @@ public final class SessionSnapshots {
 		Objects.requireNonNull(sends, "sends");
 		BackgroundSyncQueue.PlayerSample previous = last.get(session);
 		BackgroundSyncQueue.PlayerSample authoritative = withDiscontinuity(previous, current);
+		if (!sends.ready(session)) {
+			// The previous snapshot is still going out in parts. Planning now would hand a second set to a session that
+			// keeps one, and the set in flight would never complete; the sample still moves so velocity stays right.
+			last.put(session, authoritative);
+			return false;
+		}
 		var center = new ChunkPos((int) Math.floor(current.x()) >> 4, (int) Math.floor(current.z()) >> 4);
 		var sets = chunks.forSession(session, current.dimension(), center);
 		var snapshot = sender.next(session, previous, authoritative, sets.ownership(), sets.view(), Map.of());
