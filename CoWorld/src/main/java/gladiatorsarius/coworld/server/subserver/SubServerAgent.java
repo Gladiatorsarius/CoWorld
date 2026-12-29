@@ -643,6 +643,9 @@ public final class SubServerAgent {
 				}
 				return made;
 			});
+			// The child is this player's simulator, so the child ticks them: nothing else does, and a player who is
+			// never ticked is a player who stands still while their client is told they are moving.
+			positionSender.simulated().ifPresent(net.minecraft.server.level.ServerPlayer::tick);
 			positionSender.tick(current.getTickCount(), this::send);
 		});
 	}
