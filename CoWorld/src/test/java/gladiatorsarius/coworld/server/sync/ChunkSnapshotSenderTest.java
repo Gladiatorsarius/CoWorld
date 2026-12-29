@@ -142,6 +142,27 @@ class ChunkSnapshotSenderTest {
 	}
 
 	@Test
+	void anEqualChunkSetInANewCollectionDoesNotReplanTheQueue() {
+		var order = new java.util.ArrayList<ChunkPos>();
+		var sender = sender(
+			chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> {
+				order.add(chunk.position());
+				return ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3});
+			});
+
+		var first = sender.next(SESSION, null, SAMPLE, new java.util.ArrayList<>(List.of(OWNED)),
+			new java.util.ArrayList<>(List.of(VIEWED)), Map.of());
+		var second = sender.next(SESSION, null, SAMPLE, new java.util.ArrayList<>(List.of(OWNED)),
+			new java.util.ArrayList<>(List.of(VIEWED)), Map.of());
+
+		assertEquals(OWNED, new ChunkPos(first.orElseThrow().x(), first.orElseThrow().z()));
+		assertEquals(VIEWED, new ChunkPos(second.orElseThrow().x(), second.orElseThrow().z()),
+			"the same chunks in a new collection are not a reason to send the first chunk again");
+		assertEquals(List.of(OWNED, VIEWED), order, "each chunk is captured once");
+	}
+
+	@Test
 	void thePacketCarriesTheBoundaryTheRealServerStates() {
 		var sender = sender(chunk -> Optional.of(boundary(4L)), (chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{7, 8}));
 
