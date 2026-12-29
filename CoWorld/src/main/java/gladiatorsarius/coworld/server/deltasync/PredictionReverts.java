@@ -19,10 +19,10 @@ import java.util.UUID;
  * is left holding a state the real server never applied. The correction is the real server's own block state at that
  * position, which is a vanilla block update: no new message, and the client reverts through the path it already has.
  *
- * <p>One action can predict more than one position - both halves of a door - and every one of them is queued. The
- * queue is drained a few entries per tick so a large give-up cannot turn into one tick's worth of packets, and an
- * entry the cap defers stays queued for the next tick rather than being dropped, which is what makes the cap a rate
- * and not a loss.
+ * <p>One forwarded action carries exactly one write at one position, so a given-up action queues exactly one
+ * correction. The queue is drained a few entries per tick so a run of give-ups cannot turn into one tick's worth of
+ * packets, and an entry the cap defers stays queued for the next tick rather than being dropped, which is what makes
+ * the cap a rate and not a loss.
  *
  * <p>Server thread only, like the input path that feeds it.
  */
