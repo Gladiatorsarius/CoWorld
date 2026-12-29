@@ -100,6 +100,20 @@ public final class SubServerAgent {
 	private final SubServerOffers offers = new SubServerOffers();
 	/** The boundary every chunk this child installed continues from. */
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
+	/** The stops waiting for the tail that reports them: captured at one tail, answered at the next. */
+	private final java.util.Map<Long, Stopping> stopping = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/** One stop in flight: the unit, and the boundary each member had when the stop arrived. */
+	private static final class Stopping {
+		private final TransferUnit unit;
+		private final java.util.Map<ChunkPos, Long> stoppedAt = new java.util.HashMap<>();
+		private final java.util.Map<ChunkPos, SubServerChunkVersions.Boundary> frontier = new java.util.HashMap<>();
+		private boolean captured;
+
+		private Stopping(TransferUnit unit) {
+			this.unit = unit;
+		}
+	}
 	/** The random partitions those baselines carry, one per installed chunk. */
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
@@ -352,18 +366,10 @@ public final class SubServerAgent {
 				for (var chunk : stop.unit().chunks()) {
 					snapshots.dropPending(stop.unit().dimension().toString(), chunk);
 				}
-				// The real server installs the final state from the state that stopped, and this child is the only
-				// place that knows the boundaries it reached: report them, or say that a member has none rather than
-				// naming a tick nothing produced.
-				var stopped = SubServerStopReply.stateFor(stop.unit(), versions, inputs, UUID.randomUUID());
-				if (stopped.isEmpty()) {
-					CoWorldLog.warn("[subserver] stop has no boundary to report attempt={} unit={}",
-						stop.attemptId(), stop.unit());
-				} else {
-					send(HandoverRelay.frame(new HandoverPackets.FinalMarker(stop.attemptId(), stopped.get())));
-				}
-				CoWorldLog.debug("[subserver] stop attempt={} unit={} reported={}", stop.attemptId(), stop.unit(),
-					stopped.isPresent());
+				// The reply is built and sent at a tick tail, never here: this is the link reader's thread, and the
+				// boundaries belong to the server thread.
+				stopping.put(stop.attemptId(), new Stopping(stop.unit()));
+				CoWorldLog.debug("[subserver] stop attempt={} unit={}", stop.attemptId(), stop.unit());
 			}
 			case HandoverPackets.Commit commit -> {
 				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
@@ -571,6 +577,7 @@ public final class SubServerAgent {
 	private void applyInputs() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
+			reportStops();
 			if (inputs.laneCount() == 0) {
 				return;
 			}
@@ -578,6 +585,54 @@ public final class SubServerAgent {
 				send(frame);
 			}
 		});
+	}
+
+	/**
+	 * Report the stops that arrived since the last tail. A stop is captured at the first tail after it arrives - the
+	 * completed tick each member had at that moment - and answered at the next tail, which completes the tick the
+	 * frontier names: the ledger refuses a state whose frontier is not exactly one past the stop tick.
+	 */
+	private void reportStops() {
+		if (stopping.isEmpty()) return;
+		for (var entry : stopping.entrySet()) {
+			var pending = entry.getValue();
+			if (!pending.captured) {
+				pending.captured = true;
+				for (var chunk : pending.unit.chunks()) {
+					versions.boundary(chunk).ifPresent(member -> {
+						pending.stoppedAt.put(chunk, member.completedTick());
+						pending.frontier.put(chunk, member);
+					});
+				}
+				continue;
+			}
+			stopping.remove(entry.getKey());
+			var frontier = new java.util.HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
+			for (var chunk : pending.unit.chunks()) {
+				var atStop = pending.stoppedAt.get(chunk);
+				if (atStop == null) continue;
+				// The tick this tail completed for the member, at the version it now holds.
+				long completed = atStop + 1;
+				long version = versions.boundary(chunk).map(SubServerChunkVersions.Boundary::version)
+					.orElse(pending.frontier.get(chunk).version());
+				frontier.put(chunk, new SubServerChunkVersions.Boundary(completed, version));
+			}
+			try {
+				var state = SubServerStopReply.stateFor(pending.unit, pending.stoppedAt, frontier, inputs,
+					UUID.randomUUID());
+				if (state.isEmpty()) {
+					CoWorldLog.warn("[subserver] stop has no boundary to report attempt={} unit={}",
+						entry.getKey(), pending.unit);
+					continue;
+				}
+				send(HandoverRelay.frame(new HandoverPackets.FinalMarker(entry.getKey(), state.get())));
+				CoWorldLog.debug("[subserver] stop reported attempt={} unit={}", entry.getKey(), pending.unit);
+			} catch (RuntimeException refused) {
+				// A reply that cannot be built or framed is a refusal, never a reason to stop reading the link.
+				CoWorldLog.warn("[subserver] stop reply refused attempt={} reason={}", entry.getKey(),
+					refused.getMessage());
+			}
+		}
 	}
 
 	/** The child's level for a dimension, or null when the server does not have it loaded. */

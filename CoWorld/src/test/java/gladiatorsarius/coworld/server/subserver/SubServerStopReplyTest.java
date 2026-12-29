@@ -1,15 +1,18 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SubServerStopReplyTest {
@@ -23,28 +26,76 @@ class SubServerStopReplyTest {
 		return new SubServerInputChannel((chunk, session, generation) -> Optional.empty());
 	}
 
-	@Test
-	void aMemberTheChildNeverAnchoredIsRefused() {
-		var versions = new SubServerChunkVersions();
-		assertTrue(versions.anchor(WEST, 40L, 3L));
+	private static Map<ChunkPos, Long> stoppedAt(long tick) {
+		return Map.of(WEST, tick, EAST, tick);
+	}
 
-		assertTrue(SubServerStopReply.stateFor(UNIT, versions, noLanes(), STATE_ID).isEmpty(),
-			"a stop that named a tick this child never reached would be invented, so it is refused");
+	private static Map<ChunkPos, SubServerChunkVersions.Boundary> frontier(long tick, long version) {
+		return Map.of(WEST, new SubServerChunkVersions.Boundary(tick, version),
+			EAST, new SubServerChunkVersions.Boundary(tick, version));
 	}
 
 	@Test
-	void anAnchoredUnitReportsItsTicksAndVersions() {
-		var versions = new SubServerChunkVersions();
-		assertTrue(versions.anchor(WEST, 40L, 3L));
-		assertTrue(versions.anchor(EAST, 41L, 7L));
+	void aFrontierThatIsNotTheTickAfterTheStopIsRefused() {
+		assertTrue(SubServerStopReply.stateFor(UNIT, stoppedAt(1L), frontier(1L, 2L), noLanes(), STATE_ID).isEmpty(),
+			"a frontier level with the stop tick is the state the ledger refuses, so it is never sent");
+	}
 
-		var state = SubServerStopReply.stateFor(UNIT, versions, noLanes(), STATE_ID).orElseThrow();
+	@Test
+	void theStateNamesTheStopTickAndTheNextCompletedFrontier() {
+		var state = SubServerStopReply.stateFor(UNIT, stoppedAt(1L), frontier(2L, 5L), noLanes(), STATE_ID)
+			.orElseThrow();
 
 		assertEquals(STATE_ID, state.stateId(), "the correlation id travels with the marker");
-		assertEquals(40L, state.lastCompletedTicksAtStop().get(WEST), "the member's own stop tick");
-		assertEquals(41L, state.lastCompletedTicksAtStop().get(EAST));
-		assertEquals(3L, state.boundary().chunks().get(WEST).version(), "and the version it anchored");
-		assertEquals(7L, state.boundary().chunks().get(EAST).version());
+		assertEquals(1L, state.lastCompletedTicksAtStop().get(WEST), "the tick the member had at the stop");
+		assertEquals(2L, state.boundary().chunks().get(WEST).completedTick(),
+			"and the next completed tick as its frontier");
+		assertEquals(5L, state.boundary().chunks().get(WEST).version(), "at the version it holds there");
 		assertTrue(state.inputs().isEmpty(), "a member with no lane carries no bookkeeping");
+	}
+
+	@Test
+	void aMemberWithNoCapturedStopIsRefused() {
+		assertTrue(SubServerStopReply.stateFor(UNIT, Map.of(WEST, 1L), frontier(2L, 5L), noLanes(), STATE_ID)
+			.isEmpty(), "a member nothing captured has no tick to report, so the reply is refused");
+	}
+
+	@Test
+	void theLedgerAcceptsTheStateTheReplyBuilds() {
+		var from = new OwnershipLedger.SubServer(new UUID(0L, 0xA1L));
+		var to = new OwnershipLedger.SubServer(new UUID(0L, 0xB2L));
+		var ledger = new OwnershipLedger(10);
+		var first = ledger.offer(UNIT, OwnershipLedger.RealServer.INSTANCE, from, 0).orElseThrow();
+		var firstBoundary = new OwnershipLedger.Boundary(Map.of(
+			WEST, new OwnershipLedger.Frontier(0L, 1L), EAST, new OwnershipLedger.Frontier(0L, 1L)));
+		var firstFinal = new OwnershipLedger.Boundary(Map.of(
+			WEST, new OwnershipLedger.Frontier(1L, 2L), EAST, new OwnershipLedger.Frontier(1L, 2L)));
+		var firstStopped = new OwnershipLedger.FinalState(Map.of(WEST, 0L, EAST, 0L), firstFinal, new UUID(0L, 3L));
+		assertTrue(ledger.ready(first, from, firstBoundary, 0), "the source is ready");
+		assertTrue(ledger.requestStop(first, true, 0), "the real server is asked to stop");
+		assertTrue(ledger.sourceStopped(first, OwnershipLedger.RealServer.INSTANCE, firstStopped, 1),
+			"the real server reports its final state");
+		assertTrue(ledger.destinationInstalled(first, from, firstStopped, 2).isPresent(), "the child takes the unit");
+
+		var offer = ledger.offer(UNIT, from, to, 0).orElseThrow();
+		var boundary = new OwnershipLedger.Boundary(Map.of(
+			WEST, new OwnershipLedger.Frontier(1L, 2L), EAST, new OwnershipLedger.Frontier(1L, 2L)));
+		assertTrue(ledger.ready(offer, to, boundary, 0), "the destination is ready");
+		assertTrue(ledger.requestStop(offer, true, 0), "the source is asked to stop");
+
+		var state = SubServerStopReply.stateFor(UNIT, stoppedAt(1L), frontier(2L, 5L), noLanes(), STATE_ID)
+			.orElseThrow();
+		var accepted = new OwnershipLedger.FinalState(state.lastCompletedTicksAtStop(),
+			new OwnershipLedger.Boundary(Map.of(
+				WEST, new OwnershipLedger.Frontier(2L, 2L), EAST, new OwnershipLedger.Frontier(2L, 2L))),
+			state.stateId());
+
+		assertTrue(ledger.sourceStopped(offer, from, accepted, 1),
+			"a state whose frontier is one tick past its stop tick is what the ledger accepts");
+		assertFalse(ledger.sourceStopped(offer, from, new OwnershipLedger.FinalState(state.lastCompletedTicksAtStop(),
+			new OwnershipLedger.Boundary(Map.of(
+				WEST, new OwnershipLedger.Frontier(1L, 2L), EAST, new OwnershipLedger.Frontier(1L, 2L))),
+			state.stateId()), 2),
+			"while a frontier level with the stop tick is refused, which is the failure this test exists for");
 	}
 }

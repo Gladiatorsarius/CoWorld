@@ -8,19 +8,23 @@ import net.minecraft.world.level.ChunkPos;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * The final state a child reports when the real server stops a unit: the completed tick each member stopped at, the
- * frontier it stopped at, and the outside-input bookkeeping its lane holds for that member.
+ * The final state a child reports when the real server stops a unit: the tick each member had completed when the stop
+ * arrived, the frontier it stopped at, and the outside-input bookkeeping its lane holds for that member.
  *
- * <p>docs/delta-sync.md makes the child's own installed boundary the evidence of what it completed, and the input lane
- * the only place that knows which actions it has not applied yet. So a member this child never anchored is refused
- * rather than invented, and a member whose window does not fit the bound is refused too rather than truncated: the
- * destination would otherwise restore a history with actions missing. A member with no lane carries none, which is a
- * real answer - nothing was ever sequenced for it.
+ * <p>docs/handover.md makes the reported tick the completed tick at the stop and the frontier the next completed tick
+ * after it, and OwnershipLedger refuses a state whose frontier is not exactly one past the stop tick. So the caller
+ * captures the stop boundary when the stop arrives and builds the state at the tail that completes the next tick; this
+ * class never invents either number, and a member without a captured boundary or a frontier one tick on is refused.
+ *
+ * <p>A member this child never anchored is refused rather than given a tick nothing produced, and bookkeeping that
+ * does not fit the frame refuses the whole reply rather than being cut down: a destination restoring a history with
+ * actions missing is worse than no reply.
  *
  * <p>This builds the state only. It sends nothing; the caller owns the reply.
  */
@@ -36,17 +40,18 @@ public final class SubServerStopReply {
 	}
 
 	/**
-	 * The final state for one stopped unit, or empty when this child has not anchored a boundary for every member or a
-	 * member's bookkeeping does not fit the bound.
+	 * The final state for one stopped unit.
 	 *
-	 * @param versions the boundaries this child's installs anchored, which is its own completion evidence
+	 * @param stoppedAt the completed tick each member had when the stop arrived, captured at that tail
+	 * @param stoppedFrontier the frontier each member stopped at, which has to be exactly one tick past {@code stoppedAt}
 	 * @param inputs the lanes this child holds, which is where the unapplied actions are
 	 * @param stateId the correlation id this stop's marker and its installed state share
 	 */
-	public static Optional<HandoverPackets.FinalState> stateFor(TransferUnit unit, SubServerChunkVersions versions,
-			SubServerInputChannel inputs, UUID stateId) {
+	public static Optional<HandoverPackets.FinalState> stateFor(TransferUnit unit, Map<ChunkPos, Long> stoppedAt,
+			Map<ChunkPos, SubServerChunkVersions.Boundary> stoppedFrontier, SubServerInputChannel inputs, UUID stateId) {
 		Objects.requireNonNull(unit, "unit");
-		Objects.requireNonNull(versions, "versions");
+		Objects.requireNonNull(stoppedAt, "stoppedAt");
+		Objects.requireNonNull(stoppedFrontier, "stoppedFrontier");
 		Objects.requireNonNull(inputs, "inputs");
 		Objects.requireNonNull(stateId, "stateId");
 		var ticks = new HashMap<ChunkPos, Long>();
@@ -54,24 +59,23 @@ public final class SubServerStopReply {
 		var carried = new HashMap<ChunkPos, byte[]>();
 		long encoded = 0L;
 		for (ChunkPos chunk : unit.chunks()) {
-			var anchored = versions.boundary(chunk);
-			if (anchored.isEmpty()) return Optional.empty();
-			var member = anchored.get();
-			ticks.put(chunk, member.completedTick());
-			boundary.put(chunk, new HandoverPackets.Frontier(member.completedTick(), member.version()));
+			var atStop = stoppedAt.get(chunk);
+			var frontier = stoppedFrontier.get(chunk);
+			if (atStop == null || frontier == null || frontier.completedTick() != atStop + 1) {
+				// A frontier that is not the tick after the stop is a state the ledger refuses, so it is refused here
+				// rather than sent to be refused there.
+				return Optional.empty();
+			}
+			ticks.put(chunk, atStop);
+			boundary.put(chunk, new HandoverPackets.Frontier(frontier.completedTick(), frontier.version()));
 			var window = inputs.snapshot(new ChunkHashComparer.ChunkKey(unit.dimension(), chunk));
 			if (window.isEmpty()) continue;
 			try {
 				byte[] bytes = InputSnapshotCodecs.BLOCK_UPDATES.encode(window.get());
 				encoded = Math.addExact(encoded, bytes.length);
-				if (encoded > MAX_ENCODED_BYTES) {
-					// The frame carries the whole state, so the per-member bound is not the only one that matters: a
-					// state that cannot travel is refused rather than truncated.
-					return Optional.empty();
-				}
+				if (encoded > MAX_ENCODED_BYTES) return Optional.empty();
 				carried.put(chunk, bytes);
 			} catch (IOException | ArithmeticException tooLarge) {
-				// The destination would restore a history with actions missing, which is worse than no reply.
 				return Optional.empty();
 			}
 		}

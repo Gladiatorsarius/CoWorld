@@ -35,11 +35,17 @@ public final class SubServerStopReplyGameTest {
 		var noLanes = new SubServerInputChannel((chunk, session, generation) -> java.util.Optional.empty());
 
 		helper.assertTrue(versions.anchor(west, 40L, 3L), "the child anchored one member");
-		helper.assertTrue(SubServerStopReply.stateFor(unit, versions, noLanes, STATE_ID).isEmpty(),
-			"a member nothing was anchored for is refused rather than given a tick the child never reached");
+		var stoppedAt = new java.util.HashMap<ChunkPos, Long>();
+		stoppedAt.put(west, 40L);
+		var stoppedFrontier = new java.util.HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
+		stoppedFrontier.put(west, new SubServerChunkVersions.Boundary(41L, 3L));
+		helper.assertTrue(SubServerStopReply.stateFor(unit, stoppedAt, stoppedFrontier, noLanes, STATE_ID).isEmpty(),
+			"a member nothing was captured for is refused rather than given a tick the child never reached");
 
 		helper.assertTrue(versions.anchor(east, 41L, 7L), "the child anchored the other member");
-		var state = SubServerStopReply.stateFor(unit, versions, noLanes, STATE_ID).orElse(null);
+		stoppedAt.put(east, 41L);
+		stoppedFrontier.put(east, new SubServerChunkVersions.Boundary(42L, 7L));
+		var state = SubServerStopReply.stateFor(unit, stoppedAt, stoppedFrontier, noLanes, STATE_ID).orElse(null);
 		helper.assertTrue(state != null, "a fully anchored unit reports its final state");
 		helper.assertTrue(state.stateId().equals(STATE_ID), "the state id travels with the marker");
 		helper.assertTrue(state.inputs().isEmpty(),
@@ -50,10 +56,10 @@ public final class SubServerStopReplyGameTest {
 		var westFrontier = state.boundary().chunks().get(west);
 		var eastFrontier = state.boundary().chunks().get(east);
 		helper.assertTrue(westFrontier != null && westFrontier.version() == 3L
-			&& westFrontier.completedTick() == 40L,
+			&& westFrontier.completedTick() == 41L,
 			"the member's frontier is the boundary the install anchored, got " + westFrontier);
 		helper.assertTrue(eastFrontier != null && eastFrontier.version() == 7L
-			&& eastFrontier.completedTick() == 41L,
+			&& eastFrontier.completedTick() == 42L,
 			"and so is the other member's, got " + eastFrontier);
 		helper.succeed();
 	}
