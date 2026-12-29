@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
