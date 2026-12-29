@@ -76,6 +76,30 @@ class HashRelayTest {
 	}
 
 	@Test
+	void aRequestNamesItsOwnPayloadType() {
+		var request = new HashRelay.Request(OVERWORLD, List.of(new HashRelay.Ask(0, 0)));
+
+		assertEquals(HashRelay.Request.TYPE, request.type());
+	}
+
+	@Test
+	void aReplyNamesItsOwnPayloadType() {
+		var reply = new HashRelay.Reply(OVERWORLD, List.of());
+
+		assertEquals(HashRelay.Reply.TYPE, reply.type());
+	}
+
+	@Test
+	void aReplyCarriesUpToTheBoundInclusive() {
+		var held = new ArrayList<HashRelay.Held>(HashRelay.MAX_CHUNKS);
+		for (int index = 0; index < HashRelay.MAX_CHUNKS; index++) {
+			held.add(new HashRelay.Held(index, 0, digest(1)));
+		}
+
+		assertEquals(HashRelay.MAX_CHUNKS, new HashRelay.Reply(OVERWORLD, held).chunks().size());
+	}
+
+	@Test
 	void aHeldHashIsExactlyOneDigestAndIsCopied() {
 		byte[] given = digest(1);
 		var held = new HashRelay.Held(0, 0, given);

@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.handover;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -124,7 +125,64 @@ class HandoverRelayTest {
 
 	@Test
 	void refusesAFrameTooShortToHoldATag() {
-		assertThrows(IllegalArgumentException.class, () -> HandoverRelay.payload(new byte[]{HandoverRelay.STOP}));
+		var thrown = assertThrows(IllegalArgumentException.class,
+			() -> HandoverRelay.payload(new byte[]{HandoverRelay.STOP}));
+
+		assertEquals("handover frame is outside its bound", thrown.getMessage());
+	}
+
+	@Test
+	void aTwoByteFrameIsDecodedRatherThanRefusedForItsBound() {
+		var thrown = assertThrows(IllegalArgumentException.class,
+			() -> HandoverRelay.payload(new byte[]{(byte) 99, 0}));
+
+		assertEquals("unknown handover frame tag", thrown.getMessage(),
+			"a frame holding a tag and a body is inside the bound, so its unknown tag is what refuses it");
+	}
+
+	@Test
+	void aFrameOfExactlyTheLinkLimitIsDecodedRatherThanRefusedForItsBound() {
+		var atLimit = new byte[HandoverRelay.MAX_FRAME_BYTES];
+		atLimit[0] = (byte) 99;
+
+		var thrown = assertThrows(IllegalArgumentException.class, () -> HandoverRelay.payload(atLimit));
+
+		assertEquals("unknown handover frame tag", thrown.getMessage(),
+			"the link limit itself is inside the bound, so only one byte past it is refused for its length");
+	}
+
+	@Test
+	void framesAPlayerReleaseWithItsOwnTag() {
+		var release = new gladiatorsarius.coworld.common.protocol.PlayerRelease(SESSION, new UUID(0L, 13L));
+
+		var frame = HandoverRelay.frame(release);
+
+		assertArrayEquals(new byte[]{HandoverRelay.PLAYER_RELEASE}, Arrays.copyOf(frame, 1));
+		assertEquals(release, HandoverRelay.payload(frame));
+	}
+
+	@Test
+	void framesAShadowHashRequestWithItsOwnTag() {
+		var request = new HandoverShadowPackets.ShadowHashRequest(7L, UNIT,
+			Map.of(WEST, new HandoverPackets.Frontier(5, 3), EAST, new HandoverPackets.Frontier(6, 4)));
+
+		var frame = HandoverRelay.frame(request);
+
+		assertArrayEquals(new byte[]{HandoverRelay.SHADOW_REQUEST}, Arrays.copyOf(frame, 1));
+		assertEquals(request, HandoverRelay.payload(frame));
+	}
+
+	@Test
+	void framesAShadowHashReportWithItsOwnTag() {
+		var report = new HandoverShadowPackets.ShadowHashReport(7L,
+			Map.of(WEST, new byte[HandoverShadowPackets.HASH_BYTES], EAST, new byte[HandoverShadowPackets.HASH_BYTES]));
+
+		var frame = HandoverRelay.frame(report);
+
+		assertArrayEquals(new byte[]{HandoverRelay.SHADOW_REPORT}, Arrays.copyOf(frame, 1));
+		var decoded = assertInstanceOf(HandoverShadowPackets.ShadowHashReport.class, HandoverRelay.payload(frame));
+		assertEquals(7L, decoded.attemptId());
+		assertArrayEquals(new byte[HandoverShadowPackets.HASH_BYTES], decoded.digest(EAST));
 	}
 
 	@Test
