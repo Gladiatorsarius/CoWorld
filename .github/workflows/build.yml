@@ -225,21 +225,22 @@ jobs:
           grep -hE '\[handshake\] mod-state' server.log 2>/dev/null | tail -3 \
             | sed -e 's/%/%25/g' -e 's/\r//g' \
             | while IFS= read -r line; do echo "::notice::${line}"; done
-      - name: show what the sync stage said
-        # The sync stage's own lines are the only record of why a client never published its revision, and they are in
-        # the server's log, which needs an artifact to read. Notices are public on the commit, so a run names the
-        # failing step by itself instead of costing a cycle.
-        if: always()
-        run: |
-          grep -hE '\[sync\]' server.log 2>/dev/null | tail -9 \
-            | sed -e 's/%/%25/g' -e 's/\r//g' \
-            | while IFS= read -r line; do echo "::notice::${line}"; done
       - name: run client game tests against it
         # The client's own output is the only place a client game test reports itself, and the game writes no log file
         # in a run directory this job can find, so the whole output is kept here and printed by the next step.
         run: |
           set -o pipefail
           xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace --no-configuration-cache 2>&1 | tee client-gametest.log
+      - name: show what the sync stage said
+        # The sync stage's own lines are the only record of why a client never published its revision, and they are in
+        # the server's log, which needs an artifact to read. Notices are public on the commit, so a run names the
+        # failing step by itself instead of costing a cycle. This step runs after the client tests: before them the
+        # server log holds only its startup lines, which is why an earlier version of this step showed nothing useful.
+        if: always()
+        run: |
+          grep -hE '\[sync\]' server.log 2>/dev/null | tail -9 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
       - name: show the client game test output
         # Without this a red client game test says only "exit code 1": the harness reports each test on the client's
         # stdout, which is this file, and the assertion text names the chain link that broke.
