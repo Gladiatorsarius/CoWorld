@@ -27,7 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * level it is logged at, and a row that names something other than the module's logger.
  *
  * <p>It repeats the rules {@code docs/logging.md} states and no more: one logger per module (the file's package decides
- * which), the component tag at the start of the message, and the level as the section. It reads two shapes of logging:
+ * which), the component tag at the start of every component message, the level as the section, and no secret or token
+ * in any argument. It reads two shapes of logging:
  * a {@code CoWorldLog} call and a line the sub-server relay builds through {@code log.line}, which carries the
  * {@code [subserver]} tag constant the scan cannot resolve and is therefore read as that tag. Two exemptions are named
  * here rather than inferred: a message that is only {@code {}} is a relay whose text is built elsewhere (the client's
@@ -43,6 +44,9 @@ class LoggingCatalogTest {
 	private static final String SUB_SERVER_TAG = "subserver";
 	private static final String RELAY = "{}";
 	private static final String CHILD_LINE = "{child line}";
+	/** What a log line may never carry, matched case-insensitively in a call's whole argument list. */
+	private static final List<String> SECRETS = List.of("token", "secret", "password", "credential", "apikey",
+		"api_key", "privatekey", "private_key");
 
 	/** One emitted message: the module's logger, the component tag, the format string and the level it is logged at. */
 	private record Emitted(String logger, String tag, String message, String level, String site) {
@@ -111,6 +115,75 @@ class LoggingCatalogTest {
 	void noMessageIsListedTwice() throws IOException {
 		// The parse refuses a second row for one message, so reading the catalog is the check.
 		assertTrue(!catalog().isEmpty(), "the catalog holds no rows");
+	}
+
+	@Test
+	void onlyTheModuleLoadingLinesCarryNoComponentTag() throws IOException {
+		// The tag is how an operator filters one component's lines out of a busy log, so every message a component
+		// writes starts with it. The one line that carries none is the loading line, which docs/logging.md says is
+		// identified by its logger instead.
+		Set<String> untagged = new TreeSet<>();
+		for (Emitted line : emitted().values()) {
+			if (line.tag() == null) {
+				untagged.add(line.logger() + " | " + line.message());
+			}
+		}
+		Set<String> expected = new TreeSet<>(Set.of("CoWorldCommon | Common loading",
+			"CoWorldClient | Client loading", "CoWorldServer | Server loading"));
+		assertEquals(expected, untagged, "a log line carries no component tag, so it cannot be filtered by component");
+	}
+
+	@Test
+	void noLogCallNamesASecret() throws IOException {
+		// A token, a password or a key in a log line is a leak the operator cannot take back, so the argument list of
+		// every call is read whole, not only its format string.
+		List<String> leaks = new ArrayList<>();
+		for (Path root : SOURCES) {
+			for (Path file : javaFiles(root)) {
+				String source = Files.readString(file, StandardCharsets.UTF_8);
+				for (String pattern : new String[] {"CoWorldLog\\.(info|debug|warn|error)\\s*\\(", "\\blog\\.line\\s*\\(",
+						"\\bpump\\.offer\\s*\\("}) {
+					java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(pattern).matcher(source);
+					while (matcher.find()) {
+						String call = source.substring(matcher.start(), endOfCall(source, matcher.end() - 1));
+						String lower = call.toLowerCase(java.util.Locale.ROOT);
+						for (String secret : SECRETS) {
+							if (lower.contains(secret)) {
+								leaks.add(file + ":" + lineOf(source, matcher.start()) + " names " + secret + ": " + call);
+							}
+						}
+					}
+				}
+			}
+		}
+		assertTrue(leaks.isEmpty(), "a log call carries something that looks like a secret:\n" + String.join("\n", leaks));
+	}
+
+	/** The end of a call: the parenthesis that closes the one it starts at, with string literals stepped over. */
+	private static int endOfCall(String source, int openParen) {
+		int depth = 0;
+		int index = openParen;
+		while (index < source.length()) {
+			char current = source.charAt(index);
+			if (current == '"') {
+				int end = endOfLiteral(source, index);
+				if (end < 0) {
+					return source.length();
+				}
+				index = end + 1;
+				continue;
+			}
+			if (current == '(') {
+				depth++;
+			} else if (current == ')') {
+				depth--;
+				if (depth == 0) {
+					return index + 1;
+				}
+			}
+			index++;
+		}
+		return source.length();
 	}
 
 	/** The section a level belongs in: a warning or an error is always shown, an info line is normal. */
