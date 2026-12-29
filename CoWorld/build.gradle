@@ -137,6 +137,66 @@ tasks.named('runGameTest') {
 	}
 }
 
+// The game test mod's entrypoint lists are generated from the sources, so a new test needs no
+// hand-edited list and two branches never conflict on one. A class under a support package is a helper
+// and never an entrypoint; every other class that declares a @GameTest method is registered with the
+// server, and every class that implements FabricClientGameTest with the client.
+def gameTestSourceRoot = file('src/gametest/java')
+def generatedGameTestEntrypoints = layout.buildDirectory.dir('generated/gametest')
+def serverEntrypointMarker = '"__coworld_gametest_entrypoints__"'
+def clientEntrypointMarker = '"__coworld_client_gametest_entrypoints__"'
+
+def gameTestEntrypointsFrom = { FileCollection sources ->
+	def server = [] as Set
+	def client = [] as Set
+	sources.files.sort { it.path }.each { source ->
+		def relative = gameTestSourceRoot.toPath().relativize(source.toPath()).toString().replace(File.separator, '/')
+		def className = relative.substring(0, relative.length() - '.java'.length()).replace('/', '.')
+		if (className.contains('.support.')) return
+		def text = source.getText('UTF-8')
+		if (text.readLines().any { it ==~ /\s*@GameTest\b.*/ }) server << className
+		if (text =~ /(?m)^.*\bimplements\b[^{]*\bFabricClientGameTest\b/) client << className
+	}
+	[server: server.sort(), client: client.sort()]
+}
+
+def gameTestEntrypoints = providers.provider { gameTestEntrypointsFrom(gameTestSources) }
+
+tasks.register('generateGameTestEntrypoints') {
+	group = 'verification'
+	description = 'Write the game test entrypoint lists the gametest mod json is built from.'
+	inputs.files(gameTestSources).withPropertyName('gameTestSources')
+	outputs.dir(generatedGameTestEntrypoints)
+	doLast {
+		def found = gameTestEntrypointsFrom(gameTestSources)
+		def directory = generatedGameTestEntrypoints.get().asFile
+		directory.mkdirs()
+		new File(directory, 'server.txt').text = found.server.join('\n') + '\n'
+		new File(directory, 'client.txt').text = found.client.join('\n') + '\n'
+	}
+}
+
+def gametestSourceSet = sourceSets.findByName('gametest')
+if (gametestSourceSet == null) {
+	throw new GradleException('the gametest source set is missing, so fabricApi.configureTests did not create it')
+}
+
+tasks.named(gametestSourceSet.processResourcesTaskName, ProcessResources).configureEach {
+	inputs.property('gameTestEntrypoints', gameTestEntrypoints)
+	filesMatching('fabric.mod.json') {
+		filter { line ->
+			def found = gameTestEntrypoints.get()
+			line.replace(serverEntrypointMarker, found.server.collect { '"' + it + '"' }.join(', '))
+				.replace(clientEntrypointMarker, found.client.collect { '"' + it + '"' }.join(', '))
+		}
+	}
+}
+
+tasks.named('test') {
+	dependsOn 'generateGameTestEntrypoints'
+	systemProperty 'coworld.gametest.entrypoints', generatedGameTestEntrypoints.get().asFile.absolutePath
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
