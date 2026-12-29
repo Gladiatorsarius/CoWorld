@@ -98,7 +98,8 @@ class BandFactsTest {
         var proposed = BandFacts.withProposal(completed, Map.of(NEIGHBOUR,
                 new ProposedCell("minecraft:air", null, Map.of(pair, Answer.flag(false)))));
 
-        var result = detect(bands -> bands.flag(pair) && !bands.proposedFlag(pair) ? cross(bands.boundary())
+        var result = detect(bands -> bands.flag(pair) && Answer.flag(false).equals(bands.proposedFact(pair))
+                ? cross(bands.boundary())
                 : List.of(), Map.of(), proposed, BandFacts.NONE);
 
         assertTrue(result.connected());
@@ -234,7 +235,7 @@ class BandFactsTest {
             assertEquals(OPEN, bands.proposedBlockEntityAt(CELL));
             assertTrue(bands.proposed(CELL));
             assertTrue(bands.flag(SELF));
-            assertFalse(bands.proposedFlag(SELF));
+            assertEquals(Answer.flag(false), bands.proposedFact(SELF));
             return cross(bands.boundary());
         }, Map.of(CELL, "minecraft:shulker_box[open=false]"), proposed, BandFacts.NONE);
 
@@ -251,7 +252,7 @@ class BandFactsTest {
             assertEquals(bands.stateAt(CELL), bands.proposedStateAt(CELL));
             assertNotEquals(bands.blockEntityAt(CELL), bands.proposedBlockEntityAt(CELL));
             assertTrue(bands.flag(SELF));
-            assertFalse(bands.proposedFlag(SELF));
+            assertEquals(Answer.flag(false), bands.proposedFact(SELF));
             return cross(bands.boundary());
         }, Map.of(CELL, "minecraft:shulker_box[open=false]"), proposed, BandFacts.NONE);
 
@@ -263,7 +264,7 @@ class BandFactsTest {
         var completed = facts(Map.of(SELF, Answer.flag(true)), Map.of(), Map.of());
 
         assertRefusedOnlyByTheConsult(bands -> {
-            bands.proposedFlag(SELF);
+            bands.proposedFact(SELF);
             return cross(bands.boundary());
         }, Map.of(), completed, BandFacts.NONE);
     }
