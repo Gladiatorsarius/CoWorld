@@ -27,8 +27,8 @@ class ProtocolVersionTest {
 	}
 
 	@Test
-	void schemaVersionIsTwo() {
-		assertEquals(2, ProtocolVersion.V1_SCHEMA_VERSION);
+	void schemaVersionIsThree() {
+		assertEquals(3, ProtocolVersion.V1_SCHEMA_VERSION);
 	}
 
 	@Test

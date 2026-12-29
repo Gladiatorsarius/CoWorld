@@ -3,7 +3,6 @@ package gladiatorsarius.coworld.common.hash;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.StringTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
@@ -129,7 +128,7 @@ public final class ResidentChunkSourceTrack {
 		byte[] bytes = ScheduledTickClock.shifted(capture(level, target, captureTick, entities, partitions, current),
 			offset, limits);
 		CompoundTag root = SnapshotAdapter.decodeRootWithoutPublishedLight(bytes, limits, scope.dimension(), position);
-		slotState(row(root, target, slot));
+		slotState(entry(root, slot));
 		return new Started(new ResidentChunkSourceTrack(level, target, scope, slot, partitions, limits, current, bytes,
 			boundary, captureTick, offset), boundary, bytes);
 	}
@@ -197,11 +196,16 @@ public final class ResidentChunkSourceTrack {
 				boundary = new ChunkCatchUp.Boundary(logical, boundary.version());
 				return Optional.empty();
 			}
-			CompoundTag oldRow = row(oldRoot, target, selected);
-			ResidentChunkDeltaInstall.SlotState from = slotState(oldRow);
-			ResidentChunkDeltaInstall.SlotState to = slotState(row(newRoot, target, selected));
+			BlockSectionFormat.PaletteEntry oldEntry = entry(oldRoot, selected);
+			ResidentChunkDeltaInstall.SlotState from = slotState(oldEntry);
+			BlockSectionFormat.PaletteEntry newEntry = entry(newRoot, selected);
+			ResidentChunkDeltaInstall.SlotState to = slotState(newEntry);
 			if (from == to) throw new IllegalArgumentException("native source changed outside the supported slot");
-			oldRow.putString("state", row(newRoot, target, selected).getStringOr("state", ""));
+			BlockSectionFormat.setState(oldRoot.getList("blocks")
+					.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list")),
+				sectionY(selected.getY()),
+				BlockSectionFormat.cellIndex(selected.getX() & 15, selected.getY() & 15, selected.getZ() & 15),
+				newEntry.state(), newEntry.properties());
 			CanonicalWriter writer = new CanonicalWriter().rootCompound();
 			CanonicalNbt.putAll(oldRoot, writer);
 			if (!Arrays.equals(writer.end().toByteArray(), bytes)) {
@@ -240,17 +244,23 @@ public final class ResidentChunkSourceTrack {
 		return bytes;
 	}
 
-	private static CompoundTag row(CompoundTag root, LevelChunk target, BlockPos slot) {
-		int index = (slot.getY() - target.getMinY()) * 256 + (slot.getZ() & 15) * 16 + (slot.getX() & 15);
-		return root.getList("blocks").orElseThrow().getCompound(index).orElseThrow();
+	private static BlockSectionFormat.PaletteEntry entry(CompoundTag root, BlockPos slot) {
+		var blocks = root.getList("blocks")
+			.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
+		return BlockSectionFormat.entryAt(blocks, sectionY(slot.getY()),
+			BlockSectionFormat.cellIndex(slot.getX() & 15, slot.getY() & 15, slot.getZ() & 15));
 	}
 
-	private static ResidentChunkDeltaInstall.SlotState slotState(CompoundTag row) {
-		if (!(row.get("properties") instanceof CompoundTag properties) || properties.size() != 0
-			|| !(row.get("state") instanceof StringTag state)) {
+	/** The absolute Y of the section one block Y belongs to. */
+	private static int sectionY(int y) {
+		return y & ~(BlockSectionFormat.SECTION_HEIGHT - 1);
+	}
+
+	private static ResidentChunkDeltaInstall.SlotState slotState(BlockSectionFormat.PaletteEntry entry) {
+		if (entry.properties().size() != 0) {
 			throw new IllegalArgumentException("native source slot is not a supported plain block");
 		}
-		return switch (state.value()) {
+		return switch (entry.state()) {
 			case "minecraft:stone" -> ResidentChunkDeltaInstall.SlotState.STONE;
 			case "minecraft:andesite" -> ResidentChunkDeltaInstall.SlotState.ANDESITE;
 			default -> throw new IllegalArgumentException("native source slot is not a supported plain block");

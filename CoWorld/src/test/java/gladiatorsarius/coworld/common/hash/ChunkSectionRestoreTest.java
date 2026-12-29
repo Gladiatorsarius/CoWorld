@@ -8,6 +8,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
+import java.util.List;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -142,16 +143,12 @@ class ChunkSectionRestoreTest {
 	}
 
 	private static ListTag blocks() {
+		var palette = List.of(new BlockSectionFormat.PaletteEntry("minecraft:air", new CompoundTag()),
+			new BlockSectionFormat.PaletteEntry("minecraft:stone", new CompoundTag()));
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[0] = 1;
 		var rows = new ListTag();
-		for (int i = 0; i < 4096; i++) {
-			var row = new CompoundTag();
-			row.putInt("x", i & 15);
-			row.putInt("z", i >>> 4 & 15);
-			row.putInt("y", -16 + (i >>> 8));
-			row.putString("state", i == 0 ? "minecraft:stone" : "minecraft:air");
-			row.put("properties", new CompoundTag());
-			rows.add(row);
-		}
+		rows.add(BlockSectionFormat.encode(-16, palette, cells));
 		return rows;
 	}
 }

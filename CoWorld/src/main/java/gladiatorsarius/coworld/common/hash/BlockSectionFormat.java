@@ -1,0 +1,320 @@
+package gladiatorsarius.coworld.common.hash;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.LongArrayTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * The sectioned {@code blocks} encoding both endpoints share: one palette-encoded compound per section that holds a
+ * non-air block, and no compound at all for a section that is all air.
+ *
+ * <p>This replaces the per-block row list of format 1's first two hash formats. A full-height chunk used to write
+ * 98,304 compounds of {@code {x, y, z, state, properties}} - 8.1 MB on the benchmark box - and nearly all of that
+ * was the coordinates and the state name repeated for every cell. A section row carries the section's palette once
+ * and one palette index per cell, so a chunk of air and a handful of terrain states is a few tens of kilobytes, and
+ * an all-air section costs nothing at all.
+ *
+ * <p>A row is {@code {y: Int, palette: List, data: LongArray}}: {@code y} is the absolute Y of the section's bottom,
+ * the palette is a list of {@code {state: String, properties: Compound}} entries in canonical order, and
+ * {@code data} packs one palette index per cell in canonical (y, z, x) order. A palette of one entry needs no data:
+ * every cell holds that entry. The index width is derived from the palette size, never stored, so two encodings of
+ * the same section cannot disagree about it.
+ *
+ * <p>Canonical order is what makes the hash a content hash. A palette is ordered by {@link #key}, the state name
+ * followed by each property name and value in name order, so the order follows the chunk's content and not the
+ * native palette's history. Two sections with the same cells encode to the same bytes whatever order their states
+ * were first seen in, which is what lets the client's own capture match the server's digest.
+ *
+ * <p>Every rule is checked on decode, so a section has exactly one accepted encoding: entries strictly ordered by
+ * key, every entry used by a cell, every index inside the palette, data of the one length the palette size implies,
+ * a row inside the destination's height, rows strictly ascending, and a present row holding at least one non-air
+ * cell. A refusal is an {@link IllegalArgumentException}; nothing here coerces, defaults or repairs.
+ */
+public final class BlockSectionFormat {
+	/** Blocks along one section edge. */
+	public static final int SECTION_HEIGHT = 16;
+	/** Cells in one section, in canonical (y, z, x) order. */
+	public static final int CELLS = 4096;
+	/** The block state an absent section holds, and the state a palette names for an air cell. */
+	public static final String AIR = "minecraft:air";
+	/** Row member names. Both writers and the decoder read them here, so the row shape lives in one place. */
+	static final String Y = "y";
+	static final String PALETTE = "palette";
+	static final String DATA = "data";
+	static final String STATE = "state";
+	static final String PROPERTIES = "properties";
+
+	private static final PaletteEntry AIR_ENTRY = new PaletteEntry(AIR, new CompoundTag());
+
+	private BlockSectionFormat() {
+	}
+
+	/** One palette entry: the full namespaced state name and its declared property values. */
+	public record PaletteEntry(String state, CompoundTag properties) {
+		public PaletteEntry {
+			properties = properties.copy();
+		}
+
+		/** A copy, so a caller cannot edit the entry through the tag it reads. */
+		@Override
+		public CompoundTag properties() {
+			return properties.copy();
+		}
+	}
+
+	/** One present section: its absolute bottom Y, its canonical palette and one palette index per cell. */
+	public record Section(int y, List<PaletteEntry> palette, int[] cells) {
+		public Section {
+			palette = List.copyOf(palette);
+		}
+
+		/** The palette entry one cell holds, addressed in canonical (y, z, x) order. */
+		public PaletteEntry entry(int cell) {
+			return palette.get(cells[cell]);
+		}
+	}
+
+	/** A cell's position in its section's canonical (y, z, x) order. */
+	public static int cellIndex(int x, int y, int z) {
+		return (y << 8) | (z << 4) | x;
+	}
+
+	/** Bits one palette index needs; zero when the palette holds a single entry and needs no data at all. */
+	public static int bits(int paletteSize) {
+		if (paletteSize < 1) throw new IllegalArgumentException("a palette holds at least one entry");
+		return paletteSize == 1 ? 0 : Integer.SIZE - Integer.numberOfLeadingZeros(paletteSize - 1);
+	}
+
+	/** The one data length a palette size implies. */
+	public static int dataLength(int paletteSize) {
+		int bits = bits(paletteSize);
+		if (bits == 0) return 0;
+		int perLong = Long.SIZE / bits;
+		return (CELLS + perLong - 1) / perLong;
+	}
+
+	/** Packs one section's cells least-significant-bit first, without straddling two longs. */
+	static long[] pack(int[] cells, int paletteSize) {
+		int bits = bits(paletteSize);
+		long[] data = new long[dataLength(paletteSize)];
+		if (bits == 0) return data;
+		int perLong = Long.SIZE / bits;
+		for (int cell = 0; cell < CELLS; cell++) {
+			data[cell / perLong] |= (long) cells[cell] << ((cell % perLong) * bits);
+		}
+		return data;
+	}
+
+	/** Reads one section's cells back, in the same order {@link #pack} wrote them. */
+	static int[] unpack(long[] data, int paletteSize) {
+		int bits = bits(paletteSize);
+		int[] cells = new int[CELLS];
+		if (bits == 0) return cells;
+		int perLong = Long.SIZE / bits;
+		long mask = (1L << bits) - 1;
+		for (int cell = 0; cell < CELLS; cell++) {
+			cells[cell] = (int) ((data[cell / perLong] >>> ((cell % perLong) * bits)) & mask);
+		}
+		return cells;
+	}
+
+	/** The canonical order key of one palette entry: state name, then each property name and value in name order. */
+	public static String key(String state, CompoundTag properties) {
+		var sorted = new TreeMap<String, String>();
+		for (String name : properties.keySet()) {
+			if (!(properties.get(name) instanceof StringTag value)) {
+				throw new IllegalArgumentException("snapshot block property is not a string");
+			}
+			sorted.put(name, value.value());
+		}
+		return key(state, sorted);
+	}
+
+	/** The same key for a state whose properties a caller already holds as strings. */
+	public static String key(String state, Map<String, String> properties) {
+		var key = new StringBuilder(state);
+		for (var property : new TreeMap<>(properties).entrySet()) {
+			key.append('\u0000').append(property.getKey()).append('\u0000').append(property.getValue());
+		}
+		return key.toString();
+	}
+
+	/**
+	 * Decodes and validates every row of one chunk's section list, in the order the list carries them. A section the
+	 * list does not name is all air; this returns only the sections it names.
+	 */
+	public static List<Section> decode(ListTag blocks, int minY, int sectionCount) {
+		if (sectionCount < 0) throw new IllegalArgumentException("negative section count");
+		long top = (long) minY + (long) sectionCount * SECTION_HEIGHT - 1;
+		var sections = new ArrayList<Section>(blocks.size());
+		int previous = 0;
+		boolean first = true;
+		for (int index = 0; index < blocks.size(); index++) {
+			if (!(blocks.get(index) instanceof CompoundTag row)) {
+				throw new IllegalArgumentException("invalid snapshot block section " + index);
+			}
+			Section section = decodeSection(row);
+			if (section.y() < minY || section.y() > top || (section.y() & (SECTION_HEIGHT - 1)) != 0) {
+				throw new IllegalArgumentException("snapshot block section outside the destination height");
+			}
+			if (!first && section.y() <= previous) {
+				throw new IllegalArgumentException("duplicate or unordered snapshot block section");
+			}
+			previous = section.y();
+			first = false;
+			sections.add(section);
+		}
+		return List.copyOf(sections);
+	}
+
+	/** Decodes and validates one section row. */
+	public static Section decodeSection(CompoundTag row) {
+		if (!(row.get(Y) instanceof IntTag y)) throw new IllegalArgumentException("invalid snapshot block section");
+		if (!(row.get(PALETTE) instanceof ListTag entries) || entries.isEmpty() || entries.size() > CELLS) {
+			throw new IllegalArgumentException("invalid snapshot block palette");
+		}
+		var palette = new ArrayList<PaletteEntry>(entries.size());
+		String previous = null;
+		for (Tag node : entries) {
+			if (!(node instanceof CompoundTag entry) || entry.size() != 2
+				|| !(entry.get(STATE) instanceof StringTag state)
+				|| !(entry.get(PROPERTIES) instanceof CompoundTag properties)) {
+				throw new IllegalArgumentException("invalid snapshot block palette entry");
+			}
+			String key = key(state.value(), properties);
+			if (previous != null && previous.compareTo(key) >= 0) {
+				throw new IllegalArgumentException("duplicate or unordered snapshot block palette entry");
+			}
+			previous = key;
+			palette.add(new PaletteEntry(state.value(), properties));
+		}
+		int bits = bits(palette.size());
+		if (row.size() != (bits == 0 ? 2 : 3)) throw new IllegalArgumentException("invalid snapshot block section members");
+		int[] cells;
+		if (bits == 0) {
+			cells = new int[CELLS];
+		} else {
+			if (!(row.get(DATA) instanceof LongArrayTag data)
+				|| data.getAsLongArray().length != dataLength(palette.size())) {
+				throw new IllegalArgumentException("invalid snapshot block section data");
+			}
+			cells = unpack(data.getAsLongArray(), palette.size());
+		}
+		boolean[] used = new boolean[palette.size()];
+		for (int cell = 0; cell < CELLS; cell++) {
+			if (cells[cell] < 0 || cells[cell] >= palette.size()) {
+				throw new IllegalArgumentException("snapshot block palette index out of range");
+			}
+			used[cells[cell]] = true;
+		}
+		for (boolean one : used) {
+			if (!one) throw new IllegalArgumentException("unused snapshot block palette entry");
+		}
+		if (palette.size() == 1 && palette.getFirst().state().equals(AIR)) {
+			throw new IllegalArgumentException("snapshot carries an all-air block section");
+		}
+		return new Section(y.value(), palette, cells);
+	}
+
+	/** The palette entry one cell of one absolute section holds, or air when the list does not name that section. */
+	public static PaletteEntry entryAt(ListTag blocks, int sectionY, int cell) {
+		int at = rowIndex(blocks, sectionY);
+		if (at >= blocks.size() || yOf(blocks.get(at)) != sectionY) return AIR_ENTRY;
+		return decodeSection((CompoundTag) blocks.get(at)).entry(cell);
+	}
+
+	/**
+	 * Writes one cell's state into a chunk's section list and keeps the encoding canonical: the palette stays in key
+	 * order and the indices move with it, a section the list did not name is created, and a section that this leaves
+	 * all air is removed again. The list keeps its ascending row order.
+	 */
+	public static void setState(ListTag blocks, int sectionY, int cell, String state, CompoundTag properties) {
+		int at = rowIndex(blocks, sectionY);
+		boolean present = at < blocks.size() && yOf(blocks.get(at)) == sectionY;
+		Section section = present ? decodeSection((CompoundTag) blocks.get(at))
+			: new Section(sectionY, List.of(AIR_ENTRY), new int[CELLS]);
+		var palette = new ArrayList<>(section.palette());
+		int[] cells = section.cells().clone();
+		String key = key(state, properties);
+		int index = indexOf(palette, key);
+		if (index < 0) {
+			index = insertionPoint(palette, key);
+			palette.add(index, new PaletteEntry(state, properties));
+			for (int other = 0; other < CELLS; other++) {
+				if (cells[other] >= index) cells[other]++;
+			}
+		}
+		cells[cell] = index;
+		if (isAllAir(palette, cells)) {
+			if (present) blocks.remove(at);
+			return;
+		}
+		CompoundTag row = encode(sectionY, palette, cells);
+		if (present) {
+			blocks.set(at, row);
+		} else {
+			blocks.add(at, row);
+		}
+	}
+
+	/** The canonical row of one section, for a caller that edits a decoded root rather than a live chunk. */
+	public static CompoundTag encode(int sectionY, List<PaletteEntry> palette, int[] cells) {
+		var row = new CompoundTag();
+		row.putInt(Y, sectionY);
+		var entries = new ListTag();
+		for (PaletteEntry entry : palette) {
+			var node = new CompoundTag();
+			node.putString(STATE, entry.state());
+			node.put(PROPERTIES, entry.properties);
+			entries.add(node);
+		}
+		row.put(PALETTE, entries);
+		if (bits(palette.size()) > 0) row.put(DATA, new LongArrayTag(pack(cells, palette.size())));
+		return row;
+	}
+
+	/** The row index of one section, which is also where a missing section's row belongs. */
+	private static int rowIndex(ListTag blocks, int sectionY) {
+		int at = 0;
+		while (at < blocks.size() && yOf(blocks.get(at)) < sectionY) at++;
+		return at;
+	}
+
+	private static int yOf(Tag row) {
+		if (!(row instanceof CompoundTag compound) || !(compound.get(Y) instanceof IntTag y)) {
+			throw new IllegalArgumentException("invalid snapshot block section");
+		}
+		return y.value();
+	}
+
+	private static int indexOf(List<PaletteEntry> palette, String key) {
+		for (int index = 0; index < palette.size(); index++) {
+			PaletteEntry entry = palette.get(index);
+			if (key(entry.state, entry.properties).equals(key)) return index;
+		}
+		return -1;
+	}
+
+	private static int insertionPoint(List<PaletteEntry> palette, String key) {
+		int at = 0;
+		while (at < palette.size() && key(palette.get(at).state, palette.get(at).properties).compareTo(key) < 0) {
+			at++;
+		}
+		return at;
+	}
+
+	private static boolean isAllAir(List<PaletteEntry> palette, int[] cells) {
+		for (int cell = 0; cell < CELLS; cell++) {
+			if (!palette.get(cells[cell]).state.equals(AIR)) return false;
+		}
+		return true;
+	}
+}
