@@ -22,6 +22,7 @@ public final class SnapshotAdapter {
 		"blocks", "block_entities", "entities", "block_ticks", "fluid_ticks");
 	private static final int[] ACCESSOR_SITES = {RngCapture.SITES, ExtraCapture.SITE,
 		BlockEventCapture.SITE, ScheduledTickCapture.SITE, NativeScheduledTickBoundary.SITE,
+		NeighborUpdateBoundary.SITE,
 		BlockEntityCapture.SITE, EntityCapture.SITE,
 		GoalCoverage.SITE, EntityCapture.NAVIGATION_SITE};
 	private static SnapshotAdapter instance;
@@ -105,6 +106,7 @@ public final class SnapshotAdapter {
 			BlockEventCapture.verify();
 			ScheduledTickCapture.verify();
 			NativeScheduledTickBoundary.verify();
+			NeighborUpdateBoundary.verify();
 			BlockEntityCapture.verify();
 			EntityCapture.verify();
 			CoWorldLog.debug("[adapter] manifest loaded schema={}:{} entries={}",

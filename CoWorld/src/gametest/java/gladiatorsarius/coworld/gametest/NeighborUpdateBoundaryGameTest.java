@@ -1,43 +1,40 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.NeighborUpdateBoundary;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import gladiatorsarius.coworld.gametest.support.GameTestCapture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
-
 /**
- * The empty-at-boundary invariant adapter.md intends for neighbor updates, checked at the real level tail.
+ * Site 8 at the real level tail: the neighbor-update queue is empty there, and a capture reads it and accepts.
  *
  * <p>On 26.3 the property cannot fail: a cascade is pushed and drained inside the same tick and the chain count returns
- * to zero as the outermost cascade unwinds, so the queue only holds state while a cascade runs. The test asserts it as
- * a canary for a version bump that changed that, which is the signal to define an encoding for site 8. The read of the
- * live updater is part of the check rather than a smoke test of its own: a read that cannot reach it fails here.
+ * to zero as the outermost cascade unwinds, so the queue only holds state while a cascade runs. The first test asserts
+ * it as a canary for a version bump that changed that, which is the signal to define an encoding for site 8. The second
+ * test proves the production capture path reads the same queue: the guard sits in
+ * {@code ChunkSnapshotCapture.captureAtTickTail}, so a live root is only written while the read answers empty.
  */
 public final class NeighborUpdateBoundaryGameTest {
 	@GameTest
 	public void theNeighborUpdateQueueIsEmptyAtTheLevelTail(GameTestHelper helper) {
-		var outcome = new AtomicReference<String>("not run");
-		// A timed-out test keeps its listener registered, so the listener stops for good once the assertion has run.
-		var finished = new AtomicBoolean();
-		ServerTickEvents.END_LEVEL_TICK.register(fired -> {
-			if (finished.get() || !"not run".equals(outcome.get()) || fired != helper.getLevel()) return;
-			try {
-				NeighborUpdateBoundary.requireEmpty(fired);
-				var counts = NeighborUpdateBoundary.counts(fired);
-				outcome.set("ok: stack=" + counts.stack() + " addedThisLayer=" + counts.addedThisLayer()
-					+ " count=" + counts.count());
-			} catch (RuntimeException failed) {
-				outcome.set("failed: " + failed);
-			}
+		GameTestCapture.onceAtServerTail(helper, "neighbor update boundary", level -> {
+			NeighborUpdateBoundary.requireEmpty(level);
+			return "ok";
 		});
+	}
 
-		helper.runAfterDelay(4, () -> {
-			finished.set(true);
-			helper.assertTrue(outcome.get().startsWith("ok:"), "neighbor update boundary: " + outcome.get());
-			helper.succeed();
+	@GameTest(maxTicks = 40)
+	public void theCaptureAcceptsTheEmptyQueueAtTheLevelTail(GameTestHelper helper) {
+		var target = helper.absolutePos(new BlockPos(0, 1, 0));
+		GameTestCapture.onceAtServerTail(helper, "capture past the neighbor update guard", level -> {
+			var counts = NeighborUpdateBoundary.counts(level);
+			if (!counts.empty()) {
+				return "the queue was not empty at the tail: stack=" + counts.stack() + " addedThisLayer="
+					+ counts.addedThisLayer() + " count=" + counts.count();
+			}
+			GameTestCapture.rootAt(level, GameTestCapture.chunkOf(target));
+			return "ok";
 		});
 	}
 }
