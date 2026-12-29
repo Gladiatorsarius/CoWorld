@@ -112,15 +112,26 @@ class GameTestRegistrationTest {
 	}
 
 	/**
-	 * The source without its comment lines: a line that opens a block comment, sits inside one, or is a line comment is
-	 * dropped. Deliberately not the scan's character-level stripper, so the two cannot hide the same thing from each
-	 * other, and a comment marker inside a string literal does not hide the rest of a line here.
+	 * The source without its comment lines: a line that opens a block comment, any line inside one, and a line that is
+	 * only a line comment are dropped, so commenting a test out does not leave it in this test's set. Deliberately
+	 * line-based where the scan is character-based, so the two cannot hide the same thing from each other, and a comment
+	 * marker inside a string literal does not hide the rest of a line here. A comment at the end of a line of code is
+	 * kept on purpose: the failure then names the class that carries it instead of passing over it.
 	 */
 	private static String code(List<String> lines) {
 		List<String> kept = new ArrayList<>();
+		boolean inBlockComment = false;
 		for (String line : lines) {
 			String trimmed = line.trim();
-			if (trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*")) continue;
+			if (inBlockComment) {
+				inBlockComment = !trimmed.contains("*/");
+				continue;
+			}
+			if (trimmed.startsWith("//")) continue;
+			if (trimmed.startsWith("/*")) {
+				inBlockComment = !trimmed.contains("*/");
+				continue;
+			}
 			kept.add(line);
 		}
 		return String.join("\n", kept);
