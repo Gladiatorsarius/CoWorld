@@ -9,6 +9,7 @@ import net.minecraft.world.level.block.ObserverBlock;
 import net.minecraft.world.level.block.RedstoneTorchBlock;
 import net.minecraft.world.level.block.RedstoneWallTorchBlock;
 import net.minecraft.world.level.block.RepeaterBlock;
+import gladiatorsarius.coworld.common.redstone.BandTokens;
 import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -347,15 +348,35 @@ class VanillaDirectedSignalRuleTest {
     }
 
     @Test
-    void aWireIntoANonDiodeIsLeftToTheDustFamilyWhenThatFamilyIsPresent() {
-        var result = new BorderBandIndex(DIMENSION, -64, 320, registry(Coverage.PARTIAL,
-                new VanillaDirectedSignalRule(Map.of(FIRST_STATE, dust(), SECOND_STATE,
-                        Blocks.REDSTONE_LAMP.defaultBlockState())::get, true))).evaluateValidated(
-                summary(X, A, Map.of(WEST, FIRST_STATE)), summary(X, B, Map.of(EAST, SECOND_STATE)));
+    void aWallTorchPublishesItsEdgeIntoAnOccupiedTargetAcrossTheSeam() {
+        // A wall torch outputs on every face except the one it is attached to. Facing east means it is attached on
+        // its west side, away from the seam, so the mechanism across the seam reads it.
+        var result = across(X, WEST, EAST, Blocks.REDSTONE_WALL_TORCH.defaultBlockState()
+                .setValue(RedstoneWallTorchBlock.FACING, Direction.EAST), Blocks.REDSTONE_LAMP.defaultBlockState());
 
-        assertEquals(Status.RESOLVED, result.status(),
-                "with the dust family present the receiver-side edge is that rule's, not a refusal");
-        assertTrue(result.dependencies().isEmpty(), "the edge belongs to the dust rule");
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void theFullRuleSetKeepsItsEdgesWhenATorchFacesALampAcrossTheSeam() {
+        // The same boundary through the whole vanilla rule set: this rule's potential edge and the neighbour
+        // notification the lamp receives are both published, so the boundary resolves on real edges rather than on a
+        // rule's silence.
+        var tokens = new BandTokens();
+        var registry = VanillaRuleRegistry.vanilla(tokens).registry("26.3", "gametest");
+        var index = new BorderBandIndex(DIMENSION, -64, 320, registry);
+
+        var result = index.evaluateValidated(
+                summary(X, A, Map.of(WEST, tokens.apply(standingTorch(false)))),
+                summary(X, B, Map.of(EAST, tokens.apply(Blocks.REDSTONE_LAMP.defaultBlockState()))));
+
+        assertEquals(Status.RESOLVED, result.status(), "the full rule set must resolve a torch facing a lamp");
+        assertTrue(result.dependencies().stream().anyMatch(edge -> edge.kind() == Kind.SIGNAL
+                        && edge.path().contains(Node.block(WEST)) && edge.path().contains(Node.block(EAST))),
+                "this rule must publish the torch's SIGNAL edge, got " + result.dependencies());
+        assertTrue(result.dependencies().stream().anyMatch(edge -> edge.kind() == Kind.UPDATE
+                        && edge.path().contains(Node.block(WEST)) && edge.path().contains(Node.block(EAST))),
+                "the neighbour-notification rule must publish the lamp's UPDATE edge, got " + result.dependencies());
     }
 
     @Test
