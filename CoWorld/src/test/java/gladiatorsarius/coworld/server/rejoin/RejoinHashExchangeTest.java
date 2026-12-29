@@ -125,6 +125,9 @@ class RejoinHashExchangeTest {
 
 		assertEquals(0, exchange.accept(SESSION, hashes(List.of(new Entry(0, 0, digest(2)))), JOIN_TICK));
 		assertEquals(1, exchange.pending(SESSION));
+	}
+
+	@Test
 	void aDeclarationBeyondTheHeldLimitIsRefusedWhole() {
 		exchange.join(SESSION, JOIN_TICK);
 		int accepted = 0;
