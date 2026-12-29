@@ -527,7 +527,7 @@ public final class HandoverPackets {
 		Map<ChunkPos, byte[]> inputs = new LinkedHashMap<>();
 		for (ChunkPos chunk : ordered(boundary.chunks().keySet())) {
 			int length = buf.readVarInt();
-			if (length < 0 || length > MAX_INPUT_SNAPSHOT_BYTES) {
+			if (length < 0 || length > MAX_INPUT_SNAPSHOT_BYTES || length > buf.readableBytes()) {
 				throw new IllegalArgumentException("invalid input bookkeeping size");
 			}
 			if (length == 0) continue;

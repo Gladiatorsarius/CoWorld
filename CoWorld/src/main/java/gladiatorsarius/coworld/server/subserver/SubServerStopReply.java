@@ -25,6 +25,13 @@ import java.util.UUID;
  * <p>This builds the state only. It sends nothing; the caller owns the reply.
  */
 public final class SubServerStopReply {
+	/**
+	 * The most bookkeeping one reply may carry, which is the link's frame bound less the room the rest of the state
+	 * needs. A state that does not fit refuses the whole reply rather than being cut down.
+	 */
+	public static final int MAX_ENCODED_BYTES = gladiatorsarius.coworld.common.protocol.SubServerLink.MAX_FRAME_BYTES
+		- 1024;
+
 	private SubServerStopReply() {
 	}
 
@@ -45,6 +52,7 @@ public final class SubServerStopReply {
 		var ticks = new HashMap<ChunkPos, Long>();
 		var boundary = new HashMap<ChunkPos, HandoverPackets.Frontier>();
 		var carried = new HashMap<ChunkPos, byte[]>();
+		long encoded = 0L;
 		for (ChunkPos chunk : unit.chunks()) {
 			var anchored = versions.boundary(chunk);
 			if (anchored.isEmpty()) return Optional.empty();
@@ -54,8 +62,15 @@ public final class SubServerStopReply {
 			var window = inputs.snapshot(new ChunkHashComparer.ChunkKey(unit.dimension(), chunk));
 			if (window.isEmpty()) continue;
 			try {
-				carried.put(chunk, InputSnapshotCodecs.BLOCK_UPDATES.encode(window.get()));
-			} catch (IOException tooLarge) {
+				byte[] bytes = InputSnapshotCodecs.BLOCK_UPDATES.encode(window.get());
+				encoded = Math.addExact(encoded, bytes.length);
+				if (encoded > MAX_ENCODED_BYTES) {
+					// The frame carries the whole state, so the per-member bound is not the only one that matters: a
+					// state that cannot travel is refused rather than truncated.
+					return Optional.empty();
+				}
+				carried.put(chunk, bytes);
+			} catch (IOException | ArithmeticException tooLarge) {
 				// The destination would restore a history with actions missing, which is worse than no reply.
 				return Optional.empty();
 			}

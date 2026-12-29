@@ -154,7 +154,14 @@ public final class SubServerInputChannel {
 	public synchronized Optional<InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate>> snapshot(
 			ChunkHashComparer.ChunkKey chunk) {
 		var lane = open.get(Objects.requireNonNull(chunk, "chunk"));
-		return lane == null ? Optional.empty() : Optional.of(lane.snapshot());
+		if (lane == null) return Optional.empty();
+		try {
+			return Optional.of(lane.snapshot());
+		} catch (RuntimeException retired) {
+			// A retired history is not a starting point for anyone else, so it is refused here rather than thrown at
+			// the caller that is building a handover reply.
+			return Optional.empty();
+		}
 	}
 
 	public synchronized int laneCount() {
