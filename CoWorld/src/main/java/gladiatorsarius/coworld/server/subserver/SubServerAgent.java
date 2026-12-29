@@ -433,8 +433,9 @@ public final class SubServerAgent {
 	/**
 	 * Install one relayed group at this tail. The child installs only a group whose lead chunk it owns at exactly the
 	 * generation the payload names: a group for another owner's chunk, or for an older generation, is not this
-	 * child's to install. Everything the level holds in the lead's chunk that the group does not carry leaves, because
-	 * the group is the authority for those entities now.
+	 * child's to install. The group replaces only the members it carries: every other entity in the lead's chunk is
+	 * another group of its own, with its own transfer and its own hold, and removing it here would delete an entity
+	 * whose install has already been answered.
 	 */
 	private SubServerGroupInstall.Outcome installGroup(GroupPackets.EntityGroupState group) {
 		var level = levelFor(group.dimension());
@@ -442,8 +443,7 @@ public final class SubServerAgent {
 		var refusal = refusal(ownership.generationOf(group.dimension(), group.leadChunk()), group.generation(),
 			level.isHandlingTick());
 		if (refusal.isPresent()) return refusal.get();
-		var outcome = installAt(new ServerEntityGroupSlots(level, GROUP_LIMITS), group.members(),
-			residents(level, group.leadChunk()));
+		var outcome = installAt(new ServerEntityGroupSlots(level, GROUP_LIMITS), group.members());
 		if (outcome == EntityGroupInstall.Outcome.INSTALLED) return SubServerGroupInstall.Outcome.INSTALLED;
 		if (outcome == EntityGroupInstall.Outcome.FAILED_ROLLBACK) {
 			// Neither the old state nor the new one is here, which the caller cannot retry from: it is its own line.
@@ -463,13 +463,11 @@ public final class SubServerAgent {
 	 * level, which is the case the retry window turns on.
 	 */
 	static EntityGroupInstall.Outcome installAt(EntityGroupInstall.Slots slots,
-			List<GroupPackets.Member> members, Set<UUID> residents) {
+			List<GroupPackets.Member> members) {
 		var present = presentMembers(slots, members);
 		if (present.size() == members.size()) return EntityGroupInstall.Outcome.INSTALLED;
 		for (UUID member : present.keySet()) slots.remove(member);
-		var toReplace = new HashSet<UUID>(residents);
-		toReplace.removeAll(present.keySet());
-		var outcome = EntityGroupInstall.install(slots, members, toReplace);
+		var outcome = EntityGroupInstall.install(slots, members, Set.of());
 		if (outcome == EntityGroupInstall.Outcome.INSTALLED) return outcome;
 		for (var entry : present.entrySet()) slots.restore(entry.getKey(), entry.getValue());
 		return outcome;
@@ -503,19 +501,6 @@ public final class SubServerAgent {
 		return Optional.empty();
 	}
 
-	/** The entities a group replaces in its lead chunk: every non-player resident of that chunk. */
-	public static Set<UUID> residents(ServerLevel level, ChunkPos chunk) {
-		var residents = new HashSet<UUID>();
-		var box = new net.minecraft.world.phys.AABB(chunk.getMinBlockX(), level.getMinY(), chunk.getMinBlockZ(),
-			chunk.getMaxBlockX() + 1.0, level.getMaxY() + 1.0, chunk.getMaxBlockZ() + 1.0);
-		for (var entity : level.getEntities(EntityTypeTest.forClass(Entity.class), box,
-				entity -> entity.chunkPosition().equals(chunk))) {
-			// A player is never a member and never something a group replaces.
-			if (entity instanceof net.minecraft.server.level.ServerPlayer) continue;
-			residents.add(entity.getUUID());
-		}
-		return residents;
-	}
 
 	/**
 	 * Install one group a tail drained and answer it, including when the install itself throws: an unanswered group

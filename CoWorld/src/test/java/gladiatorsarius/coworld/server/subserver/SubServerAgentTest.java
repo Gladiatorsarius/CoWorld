@@ -249,6 +249,22 @@ class SubServerAgentTest {
 	}
 
 	@Test
+	void installingOneGroupLeavesTheOtherGroupOfItsChunkInTheLevel() {
+		// Two mobs in one chunk are two singleton groups with two transfers: the second install must not remove the
+		// entity the first one installed.
+		var slots = new InstallingSlots();
+		var other = new UUID(0L, 0x99);
+
+		assertEquals(EntityGroupInstall.Outcome.INSTALLED, SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(LEAD, new byte[] {1}))));
+		assertEquals(EntityGroupInstall.Outcome.INSTALLED, SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(other, new byte[] {2}))));
+
+		assertTrue(slots.holds(LEAD), "the first group's entity is still in the level");
+		assertTrue(slots.holds(other));
+	}
+
+	@Test
 	void aGroupTheIntakeHasNoRoomForIsAnsweredFailedAtOnce() {
 		var intake = new SubServerGroupInstall(1);
 		var answered = new ArrayList<GroupPackets.GroupInstalled>();
@@ -274,7 +290,7 @@ class SubServerAgentTest {
 		var members = List.of(new GroupPackets.Member(LEAD, new byte[] {1}),
 			new GroupPackets.Member(new UUID(0L, 0x22), new byte[] {2}));
 
-		var outcome = SubServerAgent.installAt(slots, members, Set.of());
+		var outcome = SubServerAgent.installAt(slots, members);
 
 		assertEquals(EntityGroupInstall.Outcome.FAILED, outcome);
 		assertTrue(slots.restored.contains(LEAD), "the member the install removed is back");
@@ -288,6 +304,39 @@ class SubServerAgentTest {
 	}
 
 	/** The one thing a repeated install asks the destination: does it already hold this member. */
+	/** Slots that keep what they install, so two installs into one chunk can be observed side by side. */
+	private static final class InstallingSlots implements EntityGroupInstall.Slots {
+		private final Set<UUID> held = new HashSet<>();
+
+		@Override
+		public EntityGroupInstall.Undo install(List<GroupPackets.Member> members) {
+			for (GroupPackets.Member member : members) held.add(member.uuid());
+			return () -> {
+				for (GroupPackets.Member member : members) held.remove(member.uuid());
+			};
+		}
+
+		@Override
+		public boolean holds(UUID member) {
+			return held.contains(member);
+		}
+
+		@Override
+		public Optional<byte[]> resident(UUID member) {
+			return held.contains(member) ? Optional.of(new byte[] {1}) : Optional.empty();
+		}
+
+		@Override
+		public void remove(UUID member) {
+			held.remove(member);
+		}
+
+		@Override
+		public void restore(UUID member, byte[] state) {
+			held.add(member);
+		}
+	}
+
 	private static final class FakeSlots implements EntityGroupInstall.Slots {
 		private final Set<UUID> held;
 
