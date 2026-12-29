@@ -155,6 +155,60 @@ class ConsolidationPacketsTest {
         assertThrows(IllegalArgumentException.class, () -> ConsolidationPackets.Prepared.CODEC.decode(buf));
     }
 
+    @Test
+    void theLowestLegalBoundaryAndVersionRoundTrip() {
+        // Zero is legal for both, and only a payload that carries it tells a `>= 0` refusal apart from a `< 0` one.
+        var prepared = new ConsolidationPackets.Prepared(List.of(
+                new ConsolidationPackets.History(WORLD, 0, Map.of(new ChunkPos(0, 0), 0L))));
+
+        assertEquals(prepared, roundTrip(ConsolidationPackets.Prepared.CODEC, prepared));
+    }
+
+    @Test
+    void aHistoryAtExactlyItsMemberBoundIsAccepted() {
+        var versions = new java.util.HashMap<ChunkPos, Long>();
+        for (int index = 0; index < ConsolidationPackets.MAX_HISTORY_CHUNKS; index++) {
+            versions.put(new ChunkPos(index, 0), 1L);
+        }
+
+        var history = new ConsolidationPackets.History(WORLD, 1, versions);
+
+        assertEquals(ConsolidationPackets.MAX_HISTORY_CHUNKS, history.versions().size());
+    }
+
+    @Test
+    void anObservationAtExactlyItsHistoryBoundIsAccepted() {
+        var histories = new java.util.ArrayList<ConsolidationPackets.History>();
+        for (int index = 0; index < ConsolidationPackets.MAX_HISTORIES; index++) {
+            histories.add(new ConsolidationPackets.History(WORLD, 1, Map.of(new ChunkPos(index, 0), 1L)));
+        }
+
+        assertEquals(ConsolidationPackets.MAX_HISTORIES, new ConsolidationPackets.Prepared(histories).histories().size());
+    }
+
+    @Test
+    void aReceiptAtExactlyItsMemberBoundIsAccepted() {
+        var chunks = new java.util.HashSet<ChunkPos>();
+        int bound = ConsolidationPackets.MAX_HISTORY_CHUNKS * ConsolidationPackets.MAX_HISTORIES;
+        for (int index = 0; index < bound; index++) {
+            chunks.add(new ChunkPos(index, 0));
+        }
+
+        assertEquals(bound, new ConsolidationPackets.Applied(WORLD, chunks, true).chunks().size());
+    }
+
+    @Test
+    void aMemberCountAtExactlyItsBoundIsAcceptedOnTheWire() {
+        var versions = new java.util.LinkedHashMap<ChunkPos, Long>();
+        for (int index = 0; index < ConsolidationPackets.MAX_HISTORY_CHUNKS; index++) {
+            versions.put(new ChunkPos(index, 0), 1L);
+        }
+        var prepared = new ConsolidationPackets.Prepared(List.of(
+                new ConsolidationPackets.History(WORLD, 1, versions)));
+
+        assertEquals(prepared, roundTrip(ConsolidationPackets.Prepared.CODEC, prepared));
+    }
+
     private static <T> T roundTrip(StreamCodec<FriendlyByteBuf, T> codec, T value) {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         codec.encode(buf, value);
