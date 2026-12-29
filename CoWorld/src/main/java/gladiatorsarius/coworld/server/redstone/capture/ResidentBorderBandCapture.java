@@ -8,6 +8,7 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
+import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -71,8 +72,20 @@ public final class ResidentBorderBandCapture {
 	 */
 	public static Optional<Summary> captureAtTickTail(ServerLevel level, LevelChunk target, Request request,
 			Predicate<Request> verifiedTail, Function<BlockState, String> adapter, BandFactSource facts) {
+		return captureAtTickTail(level, target, request, verifiedTail, adapter, facts, null);
+	}
+
+	/**
+	 * The same capture with the proposal layer a pending piston move left for this boundary. {@code proposal} is the
+	 * footprint the adapter proved for that move, and it becomes part of the summary, so the side that evaluates the
+	 * boundary binds the proposal the capture was taken beside instead of a second copy of it.
+	 */
+	public static Optional<Summary> captureAtTickTail(ServerLevel level, LevelChunk target, Request request,
+			Predicate<Request> verifiedTail, Function<BlockState, String> adapter, BandFactSource facts,
+			VanillaPistonMoveFootprint.Footprint proposal) {
 		return captureVerified(() -> matches(level, target, request), () -> verifiedTail.test(request),
-			() -> captureBand(request, level.getMinY(), level.getHeight(), target.getSections(), adapter, facts));
+			() -> captureBand(request, level.getMinY(), level.getHeight(), target.getSections(), adapter, facts,
+				proposal));
 	}
 
 	static Optional<Summary> captureVerified(BooleanSupplier nativeMatches, BooleanSupplier callerVerified,
@@ -105,6 +118,12 @@ public final class ResidentBorderBandCapture {
 
 	static Optional<Summary> captureBand(Request request, int minY, int height, LevelChunkSection[] sections,
 			Function<BlockState, String> adapter, BandFactSource facts) {
+		return captureBand(request, minY, height, sections, adapter, facts, null);
+	}
+
+	static Optional<Summary> captureBand(Request request, int minY, int height, LevelChunkSection[] sections,
+			Function<BlockState, String> adapter, BandFactSource facts,
+			VanillaPistonMoveFootprint.Footprint proposal) {
 		var boundary = request.boundary();
 		var chunk = request.chunk();
 		boolean first = chunk.equals(boundary.first());
@@ -140,8 +159,11 @@ public final class ResidentBorderBandCapture {
 		}
 		var bandFacts = facts == null ? BandFacts.NONE : captureFacts(request, minY, minY + height, states, facts);
 		if (bandFacts == null) return Optional.empty();
+		// A proposal that does not name this boundary is not this capture's layer: the band carries the move only if
+		// the move touches it, which is the same rule the evaluation applies.
+		var layer = proposal != null && proposal.bands().containsKey(boundary) ? proposal : null;
 		return Optional.of(new Summary(request.dimension(), boundary, chunk, request.revision(), request.rules(),
-			minY, minY + height, states, bandFacts));
+			minY, minY + height, states, bandFacts, layer));
 	}
 
 	/**

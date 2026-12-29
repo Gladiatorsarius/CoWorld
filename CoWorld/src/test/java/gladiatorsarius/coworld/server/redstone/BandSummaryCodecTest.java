@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.redstone;
 import gladiatorsarius.coworld.common.redstone.BandSummary;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
@@ -35,6 +36,21 @@ class BandSummaryCodecTest {
         var decoded = BandSummaryCodec.unpack(BandSummary.fromBytes(BandSummaryCodec.pack(summary).toBytes()));
 
         assertFalse(decoded.facts().captured());
+        assertEquals(summary, decoded);
+    }
+
+    @Test
+    void roundTripsTheProposalLayer() {
+        var head = new Position(SOURCE.x() + 1, SOURCE.y(), SOURCE.z());
+        var footprint = VanillaPistonMoveFootprint.restore(-64, 320, SOURCE, head,
+                List.of(new VanillaPistonMoveFootprint.Move(head, new Position(head.x() + 1, head.y(), head.z()))),
+                List.of(new Position(head.x(), head.y() - 1, head.z())));
+        var summary = new Summary(DIMENSION, EAST, A, FIRST, ID, -64, 320, Map.of(SOURCE, "minecraft:stone"),
+                BandFacts.NONE, footprint);
+
+        var decoded = BandSummaryCodec.unpack(BandSummary.fromBytes(BandSummaryCodec.pack(summary).toBytes()));
+
+        assertEquals(footprint, decoded.proposal());
         assertEquals(summary, decoded);
     }
 

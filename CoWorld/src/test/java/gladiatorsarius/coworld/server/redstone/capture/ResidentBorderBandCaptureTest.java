@@ -8,6 +8,7 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
+import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint;
 import gladiatorsarius.coworld.server.redstone.capture.ResidentBorderBandCapture.Request;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
@@ -34,6 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResidentBorderBandCaptureTest {
@@ -106,6 +108,30 @@ class ResidentBorderBandCaptureTest {
 		assertEquals(request.boundary(), band.boundary());
 		assertEquals(request.revision(), band.revision());
 		assertEquals(request.rules(), band.rules());
+	}
+
+	@Test
+	void aCaptureCarriesTheProposalLayerThatNamesItsBoundary() {
+		var section = emptySection();
+		section.setBlockState(15, 0, 0, Blocks.STONE.defaultBlockState());
+		var sections = new LevelChunkSection[]{section};
+		var base = new Position(CHUNK.x() * 16 + 15, 0, CHUNK.z() * 16 + 8);
+		var head = new Position(base.x() + 1, base.y(), base.z());
+		var footprint = VanillaPistonMoveFootprint.restore(-16, 16, base, head,
+			List.of(new VanillaPistonMoveFootprint.Move(head, new Position(head.x() + 1, head.y(), head.z()))),
+			List.of());
+
+		var carried = ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16, sections,
+			ResidentBorderBandCaptureTest::token, null, footprint).orElseThrow();
+		assertEquals(footprint, carried.proposal());
+
+		// A proposal that names no boundary of this capture is not its layer: the layer is the move that touches the
+		// boundary, and a move in the chunk's interior touches none.
+		var interior = new Position(CHUNK.x() * 16 + 8, 0, CHUNK.z() * 16 + 8);
+		var unrelated = VanillaPistonMoveFootprint.restore(-16, 16, interior, interior, List.of(), List.of());
+		var withoutLayer = ResidentBorderBandCapture.captureBand(request(EAST, CHUNK), -16, 16, sections,
+			ResidentBorderBandCaptureTest::token, null, unrelated).orElseThrow();
+		assertNull(withoutLayer.proposal(), "a proposal that names no boundary of this capture is not its layer");
 	}
 
 	@Test

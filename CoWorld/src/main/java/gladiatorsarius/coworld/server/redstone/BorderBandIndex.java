@@ -107,9 +107,13 @@ public final class BorderBandIndex {
     /**
      * A complete two-column slice. Omitted cells are known air, not unread or unknown. Facts are the
      * captured native answers for cells of this same chunk and band, with any proposal layer beside them.
+     *
+     * <p>{@code proposal} is the resolved piston move this capture was taken beside, or null when no move was waiting
+     * for it. The layer is data, so it is checked when it is read, not trusted because a capture produced it.
      */
     public record Summary(String dimension, Boundary boundary, Chunk chunk, Revision revision, Identity rules,
-                          int minY, int maxYExclusive, Map<Position, String> states, BandFacts facts) {
+                          int minY, int maxYExclusive, Map<Position, String> states, BandFacts facts,
+                          VanillaPistonMoveFootprint.Footprint proposal) {
         public Summary {
             Objects.requireNonNull(dimension);
             Objects.requireNonNull(revision);
@@ -140,10 +144,16 @@ public final class BorderBandIndex {
             }
         }
 
+        /** A band with facts but no proposal layer: every capture no piston move is waiting for. */
+        public Summary(String dimension, Boundary boundary, Chunk chunk, Revision revision, Identity rules,
+                       int minY, int maxYExclusive, Map<Position, String> states, BandFacts facts) {
+            this(dimension, boundary, chunk, revision, rules, minY, maxYExclusive, states, facts, null);
+        }
+
         /** A completed-state band with no captured facts; every fact consult on it refuses. */
         public Summary(String dimension, Boundary boundary, Chunk chunk, Revision revision, Identity rules,
                        int minY, int maxYExclusive, Map<Position, String> states) {
-            this(dimension, boundary, chunk, revision, rules, minY, maxYExclusive, states, BandFacts.NONE);
+            this(dimension, boundary, chunk, revision, rules, minY, maxYExclusive, states, BandFacts.NONE, null);
         }
 
         private static void inside(Boundary boundary, Chunk chunk, int minY, int maxYExclusive, Position position) {
@@ -326,19 +336,37 @@ public final class BorderBandIndex {
         try {
             for (var rule : registry.rules()) {
                 for (var dependency : rule.dependencies(bands)) {
-                    var previous = bands.sideAt(dependency.path().getFirst().position());
-                    for (int i = 1; i < dependency.path().size(); i++) {
-                        var current = bands.sideAt(dependency.path().get(i).position());
-                        connected |= previous != current;
-                        previous = current;
+                    connected |= accumulate(bands, dependency, dependencies);
+                }
+            }
+            // A family bound to one pending operation publishes its dependencies only when this evaluation was handed
+            // the proposal that produced the capture: the piston move rule needs the resolved proposal beside both
+            // bands, and a boundary the proposal does not name is not its to resolve.
+            var footprint = first.proposal() != null ? first.proposal() : second.proposal();
+            if (footprint != null) {
+                for (var bound : registry.boundRules()) {
+                    for (var dependency : bound.dependencies(bands, footprint)) {
+                        connected |= accumulate(bands, dependency, dependencies);
                     }
-                    dependencies.add(dependency);
                 }
             }
         } catch (UnsupportedDependency e) {
             return refuse(Status.UNSUPPORTED);
         }
         return new Detection(Status.RESOLVED, dependencies, connected);
+    }
+
+    /** Adds one dependency and reports whether its path crosses the boundary. */
+    private static boolean accumulate(Bands bands, Dependency dependency, List<Dependency> into) {
+        var previous = bands.sideAt(dependency.path().getFirst().position());
+        boolean crosses = false;
+        for (int i = 1; i < dependency.path().size(); i++) {
+            var current = bands.sideAt(dependency.path().get(i).position());
+            crosses |= previous != current;
+            previous = current;
+        }
+        into.add(dependency);
+        return crosses;
     }
 
     static Status worst(Status first, Status second) {

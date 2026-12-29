@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.redstone.capture;
 
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
+import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import net.minecraft.core.BlockPos;
@@ -30,10 +31,21 @@ import java.util.Set;
 public final class PistonProposalHold {
     /** How long one proposal holds its boundaries. A piston move finishes within a few ticks. */
     public static final int HOLD_TICKS = 4;
+    /**
+     * How long a proven proposal stays readable. It has to outlive the hold it was proven under: the release path
+     * recaptures the released boundary, and that capture is the one that carries the proposal as its layer.
+     */
+    public static final int PROPOSAL_TICKS = HOLD_TICKS + 20;
 
     private static volatile PistonProposalHold installed;
 
     private final Map<Held, Long> held = new HashMap<>();
+    /**
+     * The footprint the adapter proved for each proposal, keyed by the boundaries it names, so two pistons resolving
+     * in one tick keep their own footprints. It outlives the hold on purpose and is dropped when a boundary's
+     * evaluation binds it, or when it has sat longer than {@link #PROPOSAL_TICKS}.
+     */
+    private final Map<Held, Proven> proven = new HashMap<>();
     private long now;
 
     /** Makes the native entry point report to this hold. Call once the border capture exists. */
@@ -53,6 +65,52 @@ public final class PistonProposalHold {
 
     /** One boundary a proposal holds, in the dimension it was captured in. */
     public record Held(String dimension, Boundary boundary) {
+    }
+
+    /** One proven proposal and the tick it stops being readable at. */
+    private record Proven(VanillaPistonMoveFootprint.Footprint footprint, long until) {
+    }
+
+    /**
+     * Keeps the footprint the adapter proved for the proposal that was just resolved, so the band capture of a
+     * boundary the move touches carries it as that summary's proposal layer. A refused proposal stores nothing: the
+     * boundaries it holds stay held, and their captures carry no layer.
+     */
+    public static void proven(String dimension, VanillaPistonMoveFootprint.Result result, long now) {
+        var hold = installed;
+        if (hold == null || dimension == null
+                || !(result instanceof VanillaPistonMoveFootprint.Footprint footprint)) {
+            return;
+        }
+        long until = now + PROPOSAL_TICKS;
+        for (var boundary : footprint.bands().keySet()) {
+            hold.proven.put(new Held(dimension, boundary), new Proven(footprint, until));
+        }
+    }
+
+    /**
+     * Drops the proven proposal of one boundary, once an evaluation has bound it. The layer describes a move that is
+     * in the bands by then, so a later evaluation of the same boundary must not publish it again.
+     */
+    public static void consumed(String dimension, Boundary boundary) {
+        var hold = installed;
+        if (hold != null && dimension != null && boundary != null) {
+            hold.proven.remove(new Held(dimension, boundary));
+        }
+    }
+
+    /** The proven footprint naming this boundary, or null when no proposal is waiting for its capture. */
+    public static VanillaPistonMoveFootprint.Footprint proposalFor(String dimension, Boundary boundary) {
+        var hold = installed;
+        return hold == null ? null : hold.proposal(dimension, boundary);
+    }
+
+    VanillaPistonMoveFootprint.Footprint proposal(String dimension, Boundary boundary) {
+        if (proven.isEmpty() || dimension == null || boundary == null) {
+            return null;
+        }
+        var stored = proven.get(new Held(dimension, boundary));
+        return stored == null || stored.until() <= now ? null : stored.footprint();
     }
 
     /**
@@ -78,6 +136,7 @@ public final class PistonProposalHold {
      */
     public List<Held> advance(long now) {
         this.now = now;
+        proven.entrySet().removeIf(entry -> entry.getValue().until() <= now);
         if (held.isEmpty()) {
             return List.of();
         }

@@ -42,7 +42,7 @@ public final class BandSummaryCodec {
                 summary.revision().generation(), summary.revision().version(),
                 summary.rules().gameVersion(), summary.rules().modSetIdentity(), summary.rules().ruleVersion(),
                 summary.minY(), summary.maxYExclusive(), summary.facts().captured(), palette, indices, List.of(),
-                List.of(), List.of());
+                List.of(), List.of(), null);
         for (int i = 0; i < indices.length; i++) {
             int[] cell = packed.cellPosition(i);
             String token = summary.states().get(new Position(cell[0], cell[1], cell[2]));
@@ -78,7 +78,42 @@ public final class BandSummaryCodec {
                 summary.revision().generation(), summary.revision().version(),
                 summary.rules().gameVersion(), summary.rules().modSetIdentity(), summary.rules().ruleVersion(),
                 summary.minY(), summary.maxYExclusive(), summary.facts().captured(), palette, indices, facts,
-                shapes, proposed);
+                shapes, proposed, packProposal(summary.proposal()));
+    }
+
+    /** The proposal layer as its own rows: the boundaries it touches are recomputed by the reader. */
+    private static BandSummary.Proposal packProposal(VanillaPistonMoveFootprint.Footprint footprint) {
+        if (footprint == null) return null;
+        var moves = new ArrayList<BandSummary.Move>(footprint.moves().size());
+        for (var move : footprint.moves()) {
+            moves.add(new BandSummary.Move(move.source().x(), move.source().y(), move.source().z(),
+                    move.destination().x(), move.destination().y(), move.destination().z()));
+        }
+        var destroyed = new ArrayList<BandSummary.Cell>(footprint.destroyed().size());
+        for (var position : footprint.destroyed()) {
+            destroyed.add(new BandSummary.Cell(position.x(), position.y(), position.z()));
+        }
+        return new BandSummary.Proposal(footprint.base().x(), footprint.base().y(), footprint.base().z(),
+                footprint.head().x(), footprint.head().y(), footprint.head().z(), moves, destroyed);
+    }
+
+    /** The proposal layer back as a footprint, with its bands recomputed from the cells it names. */
+    private static VanillaPistonMoveFootprint.Footprint unpackProposal(BandSummary packed) {
+        var proposal = packed.proposal();
+        if (proposal == null) return null;
+        var moves = new ArrayList<VanillaPistonMoveFootprint.Move>(proposal.moves().size());
+        for (var move : proposal.moves()) {
+            moves.add(new VanillaPistonMoveFootprint.Move(
+                    new Position(move.sourceX(), move.sourceY(), move.sourceZ()),
+                    new Position(move.destinationX(), move.destinationY(), move.destinationZ())));
+        }
+        var destroyed = new ArrayList<Position>(proposal.destroyed().size());
+        for (var cell : proposal.destroyed()) {
+            destroyed.add(new Position(cell.x(), cell.y(), cell.z()));
+        }
+        return VanillaPistonMoveFootprint.restore(packed.minY(), packed.maxYExclusive(),
+                new Position(proposal.baseX(), proposal.baseY(), proposal.baseZ()),
+                new Position(proposal.headX(), proposal.headY(), proposal.headZ()), moves, destroyed);
     }
 
     /** The captured side a packed summary describes. */
@@ -120,7 +155,7 @@ public final class BandSummaryCodec {
                 new DependencyRuleRegistry.Identity(packed.gameVersion(), packed.modSetIdentity(),
                         packed.ruleVersion()),
                 packed.minY(), packed.maxYExclusive(), states,
-                new BandFacts(answers, blockEntities, proposed, packed.factsCaptured()));
+                new BandFacts(answers, blockEntities, proposed, packed.factsCaptured()), unpackProposal(packed));
     }
 
     private static BandSummary.Fact packFact(BandFacts.Fact fact, BandFacts.Answer answer) {

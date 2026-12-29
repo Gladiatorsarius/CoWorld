@@ -268,6 +268,9 @@ public final class BorderTopology {
             return Status.MISSING;
         }
         var detection = store.graph.update(boundary, first, second);
+        // The evaluation bound whatever proposal layer the capture carried, so that layer is spent: it describes a move
+        // the bands already show, and a later evaluation of this boundary must not publish it a second time.
+        PistonProposalHold.consumed(first.dimension(), boundary);
         store.statuses.put(boundary, detection.status());
         if (detection.status() == Status.RESOLVED) {
             var previous = store.connected.put(boundary, detection.connected());

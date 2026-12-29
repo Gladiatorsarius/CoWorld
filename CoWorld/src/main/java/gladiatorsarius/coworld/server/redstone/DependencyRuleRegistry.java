@@ -19,7 +19,15 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
  * rule refuses the cases it cannot prove, and that refusal resolves the boundary, not the registry.
  */
 public record DependencyRuleRegistry(Identity identity, Reach reach, Set<Family> required,
-                                     Set<Family> boundFamilies, List<Rule> rules) {
+                                     Set<Family> boundFamilies, List<Rule> rules, List<BoundRule> boundRules) {
+    /**
+     * A rule bound to one pending operation instead of to a band summary, such as the piston move rule: it can only
+     * publish dependencies for a boundary when the proposal it was bound to is in hand.
+     */
+    public interface BoundRule {
+        List<Dependency> dependencies(BorderBandIndex.Bands bands, VanillaPistonMoveFootprint.Footprint footprint);
+    }
+
     public DependencyRuleRegistry {
         Objects.requireNonNull(identity);
         Objects.requireNonNull(reach);
@@ -28,10 +36,16 @@ public record DependencyRuleRegistry(Identity identity, Reach reach, Set<Family>
         required = ordered(required);
         boundFamilies = ordered(boundFamilies);
         rules = List.copyOf(rules);
+        boundRules = List.copyOf(boundRules);
+    }
+
+    public DependencyRuleRegistry(Identity identity, Reach reach, Set<Family> required,
+                                  Set<Family> boundFamilies, List<Rule> rules) {
+        this(identity, reach, required, boundFamilies, rules, List.of());
     }
 
     public DependencyRuleRegistry(Identity identity, Reach reach, Set<Family> required, List<Rule> rules) {
-        this(identity, reach, required, Set.of(), rules);
+        this(identity, reach, required, Set.of(), rules, List.of());
     }
 
     /** The families a vanilla-only mod set needs: every family except the one mods must supply. */
