@@ -94,6 +94,67 @@ class ConsolidationPacketsTest {
         assertThrows(IllegalArgumentException.class, () -> ConsolidationPackets.Prepared.CODEC.encode(buf, prepared));
     }
 
+    @Test
+    void aNegativeBoundaryOrVersionIsRefused() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.History(WORLD, -1, Map.of(new ChunkPos(0, 0), 1L)));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.History(WORLD, 1, Map.of(new ChunkPos(0, 0), -1L)));
+    }
+
+    @Test
+    void aHistoryBeyondItsMemberBoundIsRefused() {
+        var versions = new java.util.HashMap<ChunkPos, Long>();
+        for (int index = 0; index <= ConsolidationPackets.MAX_HISTORY_CHUNKS; index++) {
+            versions.put(new ChunkPos(index, 0), 1L);
+        }
+
+        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.History(WORLD, 1, versions));
+    }
+
+    @Test
+    void anObservationBeyondItsHistoryBoundIsRefused() {
+        var histories = new java.util.ArrayList<ConsolidationPackets.History>();
+        for (int index = 0; index <= ConsolidationPackets.MAX_HISTORIES; index++) {
+            histories.add(new ConsolidationPackets.History(WORLD, 1, Map.of(new ChunkPos(index, 0), 1L)));
+        }
+
+        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.Prepared(histories));
+    }
+
+    @Test
+    void aReceiptBeyondItsMemberBoundIsRefused() {
+        var chunks = new java.util.HashSet<ChunkPos>();
+        int bound = ConsolidationPackets.MAX_HISTORY_CHUNKS * ConsolidationPackets.MAX_HISTORIES;
+        for (int index = 0; index <= bound; index++) {
+            chunks.add(new ChunkPos(index, 0));
+        }
+
+        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.Applied(WORLD, chunks, true));
+    }
+
+    @Test
+    void anEmptyMemberCountOnTheWireIsRefused() {
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        buf.writeVarInt(0);
+
+        assertThrows(IllegalArgumentException.class, () -> ConsolidationPackets.Prepared.CODEC.decode(buf));
+    }
+
+    @Test
+    void aDimensionThatIsNotAnIdentifierIsRefusedOnRead() {
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        buf.writeVarInt(1);
+        CoWorldPackets.writeIntLengthUtf(buf, "not a valid identifier", ConsolidationPackets.MAX_DIMENSION_BYTES);
+        buf.writeLong(1);
+        buf.writeVarInt(1);
+        buf.writeInt(0);
+        buf.writeInt(0);
+        buf.writeLong(1);
+
+        assertThrows(IllegalArgumentException.class, () -> ConsolidationPackets.Prepared.CODEC.decode(buf));
+    }
+
     private static <T> T roundTrip(StreamCodec<FriendlyByteBuf, T> codec, T value) {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         codec.encode(buf, value);
