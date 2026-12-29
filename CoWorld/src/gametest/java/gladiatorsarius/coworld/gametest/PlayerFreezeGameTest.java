@@ -93,7 +93,10 @@ public final class PlayerFreezeGameTest {
 			"a save taken during the freeze did not carry what the server last had");
 		helper.assertTrue(target.getInventory().getItem(0).getCount() == 3,
 			"the saved stack size was lost: " + target.getInventory().getItem(0).getCount());
-		helper.assertTrue(freeze.reclaim(PlayerFreeze.Reason.RECLAIMED) == 1,
+		// Per player, not reclaim: this table is the server's one table, and every case in this class shares it. A
+		// reclaim here would lift another case's freeze and fail that case instead of this one. Reclaim's own
+		// behaviour is a unit test, where it has a table to itself.
+		helper.assertTrue(freeze.unfreeze(source.getUUID(), PlayerFreeze.Reason.RECLAIMED),
 			"a shutdown left the player frozen");
 		helper.assertTrue(!freeze.frozen(source.getUUID()), "the player is still frozen after the shutdown lifted it");
 		helper.succeed();
