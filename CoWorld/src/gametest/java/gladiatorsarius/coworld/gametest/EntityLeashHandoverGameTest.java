@@ -10,6 +10,7 @@ import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
 import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
 import gladiatorsarius.coworld.server.entity.ServerEntityStates;
 import gladiatorsarius.coworld.gametest.support.TickProbe;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -48,6 +49,15 @@ public final class EntityLeashHandoverGameTest {
 		var payloadLeash = new AtomicReference<String>("not read");
 		var boatId = new AtomicReference<UUID>();
 		var cowId = new AtomicReference<UUID>();
+		ServerTickEvents.START_SERVER_TICK.register(server -> {
+			if (cowId.get() == null || result.get() != null) return;
+			var member = helper.getLevel().getEntity(cowId.get());
+			var data = member instanceof Leashable linked ? linked.getLeashData() : null;
+			trace.append(" <start age=").append(member == null ? -1 : member.tickCount)
+				.append(" leashed=").append(member instanceof Leashable l2 && l2.isLeashed())
+				.append(" data=").append(data == null ? "none" : "holder=" + data.leashHolder)
+				.append(">");
+		});
 		var probe = TickProbe.open(200, server -> {
 			if (result.get() != null) return true;
 			var step = phase.getAndIncrement();
