@@ -73,6 +73,35 @@ class SnapshotRelayBoundsTest {
 		}
 	}
 
+	/**
+	 * The part size at its edge: a part of exactly the size the splitter computes fits the link, the two bytes the
+	 * length prefix can grow into are the only slack, and one byte past them is refused. Without this the arithmetic
+	 * is only ever exercised well inside the bound, where a probe that measures the header a few bytes short still
+	 * passes.
+	 */
+	@Test
+	void thePartSizeIsTheLargestPayloadThatFitsWithThePrefixGrowthReserved() {
+		var snapshot = new Snapshot(SESSION, WORLD, Integer.MIN_VALUE, Integer.MAX_VALUE, Long.MAX_VALUE - 1,
+			Integer.MAX_VALUE, Long.MAX_VALUE - 2, new byte[1]);
+		long id = Long.MAX_VALUE;
+		int partBytes = SnapshotRelay.maxPartBytes(snapshot, id);
+
+		assertTrue(partBytes > 0, "a snapshot with a large header still leaves payload room");
+		assertTrue(SnapshotRelay.partFrame(part(snapshot, id, partBytes)).length <= SubServerLink.MAX_FRAME_BYTES,
+			"a part of exactly the computed size fits the link");
+		assertTrue(SnapshotRelay.partFrame(part(snapshot, id, partBytes + 1)).length
+			<= SubServerLink.MAX_FRAME_BYTES, "the size leaves room for the prefix growing by its two bytes");
+		assertThrows(IllegalArgumentException.class,
+			() -> SnapshotRelay.partFrame(part(snapshot, id, partBytes + 2)),
+			"one byte past that room is refused");
+	}
+
+	private static SnapshotRelay.Part part(Snapshot snapshot, long id, int payloadBytes) {
+		return new SnapshotRelay.Part(snapshot.sessionId(), id, 0, 2, snapshot.dimension(), snapshot.x(),
+			snapshot.z(), snapshot.completedTick(), snapshot.version(), snapshot.generation(),
+			new byte[payloadBytes]);
+	}
+
 	// ---- the part count ----
 
 	@Test
