@@ -371,13 +371,13 @@ public final class DeltaCycleInstallGameTest {
 						var fixture = built.get();
 						var chunk = wire(held, fixture.dimension);
 						var facts = ResidentOutputCycleFacts.projectAccepted(output, scope.get(), fixture.history,
-							chunk, fixture.baseline, OptionalLong.of(0));
+							chunk, fixture.previous, OptionalLong.of(0));
 						if (facts.isEmpty()) {
 							outcome.set("the projection refused the captured change");
 							return;
 						}
 						var record = ResidentChangeRecord.record(changed.change());
-						var produced = fixture.producer.produce(ScopeState.FIXED_ACTIVE, fixture.baseline,
+						var produced = fixture.producer.produce(ScopeState.FIXED_ACTIVE, fixture.previous,
 							List.of(facts.get()), List.of(record), 0, fixture.clock.get());
 						if (produced.isEmpty()) {
 							outcome.set("the producer refused the captured change");

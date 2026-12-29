@@ -70,7 +70,7 @@ public final class DeltaInputGameTest {
 				long firstSequence = InputRelay.delivery(first.frame().orElseThrow()).sequence();
 				long secondSequence = InputRelay.delivery(second.frame().orElseThrow()).sequence();
 				var lane = new SubServerInputLane(key, SESSION, GENERATION, new LevelBlockEdit(d -> level));
-				var child = new SubServerInputChannel((c, owner, generation) -> Optional.of(lane));
+				var child = channelFor(lane);
 				var routed = child.receive(first.frame().orElseThrow());
 				var answers = child.tick(1);
 				var acknowledged = path.acknowledge(SESSION, InputRelay.watermark(answers.get(0)));
@@ -118,7 +118,7 @@ public final class DeltaInputGameTest {
 					writes.add(update.state());
 					edit.setBlock(target, update);
 				});
-				var child = new SubServerInputChannel((c, owner, generation) -> Optional.of(lane));
+				var child = channelFor(lane);
 				// The second action arrives first, so the lane holds it behind the gap instead of applying it.
 				var buffered = child.receive(second);
 				var nothingYet = child.tick(1);
@@ -162,7 +162,7 @@ public final class DeltaInputGameTest {
 				var first = path.action(dimension, slot, new UUID(0L, 1L), update(slot, ANDESITE)).frame().orElseThrow();
 				var third = path.action(dimension, slot, new UUID(0L, 3L), update(slot, STONE)).frame().orElseThrow();
 				var lane = new SubServerInputLane(key, SESSION, GENERATION, new LevelBlockEdit(d -> level));
-				var child = new SubServerInputChannel((c, owner, generation) -> Optional.of(lane));
+				var child = channelFor(lane);
 				child.receive(first);
 				child.tick(1);
 				// A third action behind a missing second one is exactly the pending work the format has to carry.
@@ -184,6 +184,26 @@ public final class DeltaInputGameTest {
 				"the applied watermark, its cause and the pending action above it must survive the format: "
 					+ outcome.get());
 			helper.succeed();
+		});
+	}
+
+	/**
+	 * The child's channel over the one lane this test built. A channel asks two questions of the child that owns a
+	 * chunk - the lane for a delivery's scope, and whether that scope is still owned - so the lane's own scope answers
+	 * both: this child owns the one chunk the lane was built for, at that lane's session and generation.
+	 */
+	private static SubServerInputChannel channelFor(SubServerInputLane lane) {
+		return new SubServerInputChannel(new SubServerInputChannel.Lanes() {
+			@Override
+			public Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, UUID ownerSession,
+					long generation) {
+				return Optional.of(lane);
+			}
+
+			@Override
+			public boolean owns(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+				return true;
+			}
 		});
 	}
 
