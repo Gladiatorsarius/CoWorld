@@ -100,6 +100,49 @@ class ReleaseAppTests(unittest.TestCase):
                  '-m', 'fix(wire): keep the frame size', '-m', 'BREAKING CHANGE: the wire format changed')
         self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
 
+    def test_a_merge_commit_title_decides_the_bump_for_other_types(self):
+        for index, (title, expected) in enumerate([
+                ('feat(wire): a feature', '0.5.0-alpha'),
+                ('docs: a document', None),
+                ('chore: housekeeping', None)]):
+            with self.subTest(title=title):
+                self.git('switch', '-qc', f'merge-title-{index}', self.anchor)
+                self.git('commit', '-q', '--allow-empty',
+                         '-m', f'Merge pull request #{index + 10} from Gladiatorsarius/branch-{index}', '-m', title)
+                self.assertEqual(expected, release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_bang_in_a_merge_title_is_major(self):
+        self.git('switch', '-qc', 'merge-breaking-type', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'Merge pull request #12 from Gladiatorsarius/perf-incompatible',
+                 '-m', 'perf!: an incompatible speedup')
+        self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_the_type_is_read_in_any_case(self):
+        for index, (subject, expected) in enumerate([
+                ('PERF: a speedup', '0.4.1-alpha'),
+                ('Perf(adapter): a speedup', '0.4.1-alpha'),
+                ('FIX: a fix', '0.4.1-alpha'),
+                ('Feat: a feature', '0.5.0-alpha'),
+                ('PERF!: an incompatible speedup', '1.0.0-alpha')]):
+            with self.subTest(subject=subject):
+                self.git('switch', '-qc', f'case-{index}', self.anchor)
+                self.git('commit', '-qm', subject, '--allow-empty')
+                self.assertEqual(expected, release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_the_strongest_bump_in_the_range_wins(self):
+        self.git('switch', '-qc', 'mixed-range', self.anchor)
+        self.git('commit', '-qm', 'perf(adapter): a speedup', '--allow-empty')
+        self.git('commit', '-qm', 'fix(wire): a fix', '--allow-empty')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+        self.git('commit', '-qm', 'feat(wire): a feature', '--allow-empty')
+        self.assertEqual('0.5.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_footer_outside_the_last_paragraph_does_not_bump_the_major(self):
+        self.git('switch', '-qc', 'prose', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix',
+                 '-m', 'The old message said:\n\nBREAKING CHANGE: the wire format changed\n\nand that note no longer applies.')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
     def test_requires_same_stage_run_attempt_exact_sha_and_app_actor(self):
         run = {'id': 19, 'run_attempt': 2, 'conclusion': 'success', 'status': 'completed', 'head_sha': self.sha,
                'head_branch': release.stage_ref(self.base), 'head_repository': {'full_name': REPO, 'id': release.REPO_ID}, 'event': 'push',
