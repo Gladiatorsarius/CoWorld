@@ -482,7 +482,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 
 	public void onCacheStatus(ServerPlayer player, SyncCacheStatus status) {
 		Session session = sessions.get(player);
-		if (session == null) {
+		if (session == null || session.cacheAdmitted) {
 			return;
 		}
 		if (!matchesOffer(session, status.sessionId(), status.revisionId()) || session.needsTransfer) {
@@ -494,9 +494,30 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			session.lastProgress = System.nanoTime();
 			return;
 		}
-		close(session);
-		sessions.remove(player, session);
+		// The client already holds this revision, so the transfer is over before it started. The session stays
+		// registered as cache-admitted - it is what a claim, a relay charge and a snapshot send look up - while the
+		// live admission is aborted, which is what closes the frozen temp copy it had already made.
+		abandonAdmission(session);
+		session.cacheAdmitted = true;
 		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
+	}
+
+	/**
+	 * Ends the transfer a cache hit makes pointless without closing the session that stays registered: the admission
+	 * is aborted, which closes its frozen temp copy, and the work it queued is dropped. Nothing of it is read again,
+	 * because every message it could still send is ignored for a session that is already cache-admitted.
+	 */
+	private static void abandonAdmission(Session session) {
+		if (session.readTask != null) {
+			session.readTask.cancel(true);
+			session.readTask = null;
+		}
+		session.outbound.clear();
+		SyncAdmission admission = session.admission;
+		session.admission = null;
+		if (admission != null) {
+			admission.abort();
+		}
 	}
 
 	private static boolean matchesOffer(Session session, UUID sessionId, byte[] revisionId) {
@@ -506,7 +527,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 
 	public void onResult(ServerPlayer player, SyncAdmissionResult result) {
 		Session session = sessions.get(player);
-		if (session == null) {
+		if (session == null || session.cacheAdmitted) {
 			return;
 		}
 		if (!matchesOffer(session, result.sessionId(), result.revisionId())) {
