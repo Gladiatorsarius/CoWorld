@@ -112,11 +112,14 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				// dropping a link whose other end the level does not hold.
 				if (!(leashed instanceof Leashable leashable) || holder == null) continue;
 				leashable.setLeashedTo(holder, true);
-				// The link is attached, so the identity the restore could not resolve has nothing left to resolve:
-				// left behind, it makes the level re-look the holder up every tick and, a hundred ticks on, drop the
-				// lead and the link with it.
-				var leashData = leashable.getLeashData();
-				if (leashData != null) leashData.delayedLeashInfo = null;
+				// The identity the restore could not resolve is the level's own recovery: it re-looks the holder up
+				// every tick, and a hundred ticks on it drops the lead and the link. Once the link is attached here it
+				// has nothing left to resolve, so it goes - but only where the attach is final, both ends able to
+				// interact with the level. Where it is not, the delay is the level's way to finish the job itself.
+				if (leashed.canInteractWithLevel() && holder.canInteractWithLevel()) {
+					var leashData = leashable.getLeashData();
+					if (leashData != null) leashData.delayedLeashInfo = null;
+				}
 			}
 		} catch (RuntimeException failure) {
 			discard(created);

@@ -36,8 +36,13 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class EntityLeashHandoverGameTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
-	/** The tick this case checks the link again on, once the level has had a chance to settle it. */
+	/** The probe tick the link is checked on once the level has had a chance to settle it. */
 	private static final int SETTLED_PHASE = 3;
+	/**
+	 * The probe tick the link is checked on past a hundred ticks of member age, where the level gives up on a holder
+	 * it could not resolve and drops the lead: a delayed identity left behind is caught here and nowhere earlier.
+	 */
+	private static final int AGED_PHASE = 120;
 
 	@GameTest(maxTicks = 200)
 	public void aLeashedMemberTravelsWithItsGroupAndStaysLeashed(GameTestHelper helper) {
@@ -97,7 +102,7 @@ public final class EntityLeashHandoverGameTest {
 							new ServerEntityStates(level)).orElseThrow(() -> new IllegalStateException("refused"));
 						var cowData = produced.members().stream().filter(member -> member.uuid().equals(cowUuid))
 							.findFirst().orElseThrow(() -> new IllegalStateException("no cow")).data();
-						if (EntityRestoreCore_leash(cowData) == null) {
+						if (leashOf(cowData) == null) {
 							result.set("the cow's state does not carry its leash: fields="
 								+ EntityStateBytes.decode(cowData, LIMITS).keySet());
 							return true;
@@ -134,10 +139,18 @@ public final class EntityLeashHandoverGameTest {
 						var holder = cow instanceof Leashable leashable && leashable.isLeashed()
 							? leashable.getLeashHolder() : null;
 						if (holder == null || !holder.getUUID().equals(holderId.get())) {
-							// Every fact the drop could come from, because a red that only says "loose" costs a run
-							// to explain: which ends the level still has, whether they may interact with it, and
-							// what the member's leash data holds now.
 							result.set("the cow came loose after the install: holder=" + holder);
+							return true;
+						}
+					}
+					case AGED_PHASE -> {
+						// Past the level's own hundred-tick deadline for a holder it could not resolve.
+						var cow = level.getEntity(cowId.get());
+						var holder = cow instanceof Leashable leashable && leashable.isLeashed()
+							? leashable.getLeashHolder() : null;
+						if (holder == null || !holder.getUUID().equals(holderId.get())) {
+							result.set("the cow came loose once it was older than a hundred ticks: holder=" + holder
+								+ " age=" + (cow == null ? -1 : cow.tickCount));
 							return true;
 						}
 						result.set("ok");
@@ -160,7 +173,7 @@ public final class EntityLeashHandoverGameTest {
 	}
 
 	/** The leash the captured state names, or null when it names none. */
-	private static UUID EntityRestoreCore_leash(byte[] data) {
+	private static UUID leashOf(byte[] data) {
 		return gladiatorsarius.coworld.common.hash.EntityRestoreCore
 			.leashHolderOf(EntityStateBytes.decode(data, LIMITS)).orElse(null);
 	}

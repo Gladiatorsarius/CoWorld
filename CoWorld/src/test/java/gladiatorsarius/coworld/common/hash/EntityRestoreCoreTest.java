@@ -14,7 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The two pure parts of an entity restore: the passengers a saved entity lists, and the data with that list taken out.
+ * The pure parts of an entity restore: the passengers a saved entity lists, the vehicle it rides, the holder it is
+ * leashed to, and the data with the link lists taken out.
  *
  * <p>The rest of the class creates and removes entities in a live level, which only a game test can reach.
  */
