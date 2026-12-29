@@ -29,7 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * replaced again, and again, and no tick is ever granted to that player again. The first crossing stays the player's
  * last, so the crossing home is never recorded and the freeze it would lift is never lifted by this path.
  *
- * <p>This test fails on main (the crossing home is null) and passes once the replacement tracker starts at the tick
+ * <p>This test fails on main (the crossing home is never recorded, so `crossing` keeps returning the first one, id 1)
+ * and passes once the replacement tracker starts at the tick
  * after the one that produced the ticket.
  */
 class PlayerBorderSecondCrossingTest {
