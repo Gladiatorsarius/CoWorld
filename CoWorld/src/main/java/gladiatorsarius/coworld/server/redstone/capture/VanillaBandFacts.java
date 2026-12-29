@@ -154,7 +154,7 @@ public final class VanillaBandFacts implements BandFactSource {
 		// A block entity can have no collision box at all: a sign or a banner is the everyday case. Asking an empty
 		// shape for its bounds throws, so the emptiness is encoded as the fact rather than refused, which keeps a
 		// band that merely contains such a cell readable instead of refusing it forever. The token is the whole shape
-		// input, exactly as it is for a non-empty box: a moving piston and every other cell answer the same way.
+		// input, exactly as it is for a non-empty box.
 		return new BandFacts.BlockEntityShape(type,
 			collision.isEmpty() ? BandFacts.BlockEntityShape.EMPTY_TOKEN : shape(collision.bounds()));
 	}
