@@ -15,6 +15,10 @@ import net.minecraft.world.ticks.ScheduledTick;
  * <p>A scheduled tick changes a chunk's canonical state without any block state or block entity change. The level's own
  * tick container is the one path every schedule passes through, and this test schedules through it exactly as vanilla
  * does, so it proves the hook and the container registration together.
+ *
+ * <p>The hook runs at the head of the container's own {@code schedule}, so the mark is written before the call returns:
+ * each case schedules and then reads the mark in the same call, which also keeps another test in the batch from
+ * installing its own marks in between.
  */
 public final class ChunkScheduledTickMarksGameTest {
 	@GameTest
@@ -28,17 +32,17 @@ public final class ChunkScheduledTickMarksGameTest {
 		marks.watch(chunk);
 
 		level.getBlockTicks().schedule(new ScheduledTick<>(Blocks.STONE, pos, 1L, 0L));
+		helper.assertTrue(marks.marked(chunk).contains(ServerChunkMarks.Family.SCHEDULED_TICK),
+			"a scheduled block tick marked nothing");
+		// Consume it, so the next case can only pass on the fluid tick's own mark.
+		marks.takeChanged(chunk);
 
-		helper.runAfterDelay(1, () -> {
-			helper.assertTrue(marks.marked(chunk).contains(ServerChunkMarks.Family.SCHEDULED_TICK),
-				"a scheduled block tick marked nothing");
-			level.getFluidTicks().schedule(new ScheduledTick<>(Blocks.WATER.defaultBlockState().getFluidState().getType(),
-				pos, 1L, 0L));
-			helper.runAfterDelay(1, () -> {
-				helper.assertTrue(marks.takeChanged(chunk), "a scheduled fluid tick marked nothing");
-				ServerChunkMarks.clear();
-				helper.succeed();
-			});
-		});
+		level.getFluidTicks().schedule(new ScheduledTick<>(
+			Blocks.WATER.defaultBlockState().getFluidState().getType(), pos, 1L, 0L));
+		helper.assertTrue(marks.marked(chunk).contains(ServerChunkMarks.Family.SCHEDULED_TICK),
+			"a scheduled fluid tick marked nothing");
+		marks.takeChanged(chunk);
+		ServerChunkMarks.clear();
+		helper.succeed();
 	}
 }

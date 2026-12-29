@@ -1,8 +1,12 @@
 # Testing
 
-Every feature gets a test, written before the feature.
+Every feature gets a test, written before the feature, in both places: a unit test for its logic and a game test that
+runs it in the game, however small the feature, as long as the game test API can reach the behaviour at all. The two
+are not alternatives: the unit test is the fast, deterministic one and the game test is the one that proves the wiring
+inside the running game. Where a behaviour only exists in the game, put the logic in a plain class the unit test can
+reach, and let the game test prove it end to end.
 
-- Tests are JUnit 5, live in `CoWorld/src/test/`, and cover only shared code that needs no running game.
+- Unit tests are JUnit 5, live in `CoWorld/src/test/`, and cover only code that needs no running game.
 - Run them from `CoWorld/` with `./gradlew test`.
 - The build logic in `CoWorld/buildSrc/` has its own tests: run `./gradlew buildSrc:build`, which CI runs in the same invocation as `build`. Gradle builds only the jar the main build needs, so nothing else runs them.
 - CI runs them on every pull request that is ready for review; a draft pull request runs nothing until it is marked ready (see `.github/workflows/build.yml`).
@@ -22,7 +26,7 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 - The live snapshot install test moves one block between stone and andesite, because the one-slot restore handles exactly
   that pair today; it proves the path, not a general restore.
 - Client game tests join a real dedicated server from a real client, so they cover the handshake end to end. The server must be a separate process that runs the mod's server entrypoint; an in-process server inside the client JVM never loads it. Start one with `./gradlew runServer`, pass its address in `COWORLD_GAMETEST_SERVER` (default `127.0.0.1:25565`), then run `./gradlew runClientGameTest`, which needs a display; CI runs it under xvfb.
-- They run on a real headless dedicated server with the mod loaded, so they may assert real world and adapter state. Anything a JUnit test can cover stays in `CoWorld/src/test/`.
+- They run on a real headless dedicated server with the mod loaded, so they may assert real world and adapter state. A unit test covering the same logic does not replace the game test, and the game test does not replace the unit test.
 - One behavior per test, named for what it checks, and no sleeping or waiting on wall-clock time.
 - A failing run leaves the server log in `CoWorld/build/run/gameTest/logs/`.
 - A new game-test class needs no entrypoint edit: the build registers every class that declares a `@GameTest` method and leaves out anything under a `support` package. An abstract class that declares a test fails the build, because the server instantiates every entrypoint class, and so does a class that extends one that declares game tests, because the scan does not follow inherited test methods yet. `GameTestRegistrationTest` compares the registered list with every source that mentions `@GameTest`, minus the one support fixture it names, so a class that silently stops being registered fails it. A class that declares no test method never runs, and the run still reports every test it did find as passed.
@@ -31,12 +35,30 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 - A claim round ranks nothing for a unit larger than the arbiter's set cap, so a game test that expects an offer uses the server's own cap rather than a small one.
 - A band next to the test structure refuses: the framework's own blocks are states the vanilla rules cannot interpret. Place a fixture clear of the structure and load the chunks whose bands you track, since a band is only captured from a resident chunk.
 - A fixture that installs into a chunk takes `support/HeldChunk`: it holds a chunk 48 chunks from the test's plot, so no other plot's writes can land in the chunk under test, and it waits for the hold to load, to block tick, and to have run the scheduled work it queued before the fixture captures it.
+- A new or converted test does not assert at a fixed tick. Wait for the effect with `succeedWhen`, bounded by the
+  test's `maxTicks`: a batch
+  runs many tests at once, and a loaded runner misses a fixed tick while the same assertion passes on an idle
+  one. A test that idles to the end of its budget pays that on every run, so answer as soon as the condition holds.
+- A new or converted test does not register its own server tick listener. Fabric cannot unregister one, so it runs for
+  the rest of the game test server's life and keeps that test's helper and buffers alive. Use `TickProbe`, which holds
+  one registration.
+- Derive positions from `absolutePos` for a chunk the test loads. Two tests never work on the same absolute
+  coordinates, and a shared `ChunkPos` constant is a shared coordinate; a chunk that must stay unloaded is the one
+  case that may be a fixed far-away coordinate.
+- Pass the test's `maxTicks` to `TickProbe.open`. A step registered without a budget is closed one grace after
+  `@GameTest`'s own default budget, so a test that declares a longer `maxTicks` and forgets to pass it fails on a
+  missing state instead of its cause.
 - New log lines go in [loggingmessages.md](loggingmessages.md) in the same change.
 
 ## How a test looks
 
 - One behavior per test, named for what it checks (e.g. `rejectsUnknownProtocolVersion`).
-- Arrange, act, assert, with no logic (no loops or ifs) in the test.
-- Fast and deterministic: no game runtime, no network, no sleeping, no randomness.
+- A test's fixture may loop until the game is ready and may compute the expected answer; the assertion still has to
+  be able to fail for the reason the test names, and it must not recompute the answer the code under test computes.
+  The tick step is the one place that loops by design, and the assertions after it are still the test's.
+- Arrange, act, assert, with no logic (no loops or ifs) in the assertions beyond a loop over a fixed expectation
+  table and a guard that fails with a recorded cause. A game test whose effect arrives over several ticks keeps that state machine in its tick step, not in the
+  assertions.
+- A unit test is fast and deterministic: no game runtime, no network, no sleeping, no randomness.
 - Test public behavior, not private details.
 - A bug fix gets a test that fails before the fix.
