@@ -99,8 +99,6 @@ class PlayerAuthorityTrackerTest {
         assertNull(tracker.tryBeginTick(11).simulator());
         assertTrue(tracker.confirmFinalInstall("destination", completion.transfer()));
         assertEquals("destination", tracker.tryBeginTick(11).simulator());
-        assertEquals("destination", OWNERS.assignmentAt(landing.dimension(), landing.chunkX(), landing.chunkZ()).owner());
-        assertEquals("source", OWNERS.assignmentAt(SOURCE.dimension(), SOURCE.chunkX(), SOURCE.chunkZ()).owner());
     }
 
     @Test

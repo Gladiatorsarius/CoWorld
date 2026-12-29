@@ -112,6 +112,14 @@ class ServerChunkVersionsTest {
 	}
 
 	@Test
+	void aBoundaryAtTheStartOfTheWorldIsAccepted() {
+		var boundary = new ServerChunkVersions.Boundary(0L, 0L);
+
+		assertEquals(0L, boundary.completedTick(), "tick zero is a boundary, not a negative one");
+		assertEquals(0L, boundary.version());
+	}
+
+	@Test
 	void refusesToWorkWithoutItsInputs() {
 		var versions = new ServerChunkVersions();
 		assertThrows(NullPointerException.class, () -> versions.anchor(null, 0L, 0L));

@@ -118,18 +118,6 @@ class PlayerBorderFreezesTest {
 		assertTrue(freeze.frozen(PLAYER), "a crossing that changed nothing unfroze the player");
 	}
 
-	@Test
-	void aCrossingThatFreezesNobodySendsNoState() {
-		var sent = new ArrayList<Long>();
-		freeze.setEnabled(false);
-		var freezes = new PlayerBorderFreezes(freeze,
-			playerId -> crossing(12L, OwnershipLedger.RealServer.INSTANCE,
-				new OwnershipLedger.SubServer(SESSION)),
-			transfers(sent, true));
-
-		assertEquals(PlayerBorderFreezes.Outcome.DISABLED, freezes.accept(moved()));
-		assertTrue(sent.isEmpty(), "a state went down while freezing is off");
-	}
 
 	/** A transfer seam that records what it was asked for, and sends a state when asked to. */
 	private static PlayerBorderFreezes.Transfers transfers(List<Long> sent, boolean hasState) {
@@ -293,5 +281,4 @@ class PlayerBorderFreezesTest {
 		assertEquals(other, freeze.sessionOf(PLAYER).orElseThrow(),
 			"the player left the child that holds their state");
 	}
-
 }

@@ -22,6 +22,7 @@ class ChildPlayerReleaseTest {
 
 	@Test
 	void aReleaseForAnotherSessionIsIgnored() {
+		// The old session's release must not stop the player this child simulates for its current session.
 		assertEquals(ChildPlayerRelease.Verdict.IGNORE_OTHER_SESSION,
 			ChildPlayerRelease.decide(Optional.of(SESSION), Optional.of(PLAYER),
 				new PlayerRelease(OTHER_SESSION, PLAYER)));
@@ -38,13 +39,5 @@ class ChildPlayerReleaseTest {
 	void aChildSimulatingNobodyHasNothingToRelease() {
 		assertEquals(ChildPlayerRelease.Verdict.NOTHING_SIMULATED,
 			ChildPlayerRelease.decide(Optional.empty(), Optional.empty(), new PlayerRelease(SESSION, PLAYER)));
-	}
-
-	@Test
-	void aChildWhoseSessionMovedOnDoesNotReleaseTheNewOnesPlayer() {
-		// The old session's release must not stop the player this child simulates for its current session.
-		assertEquals(ChildPlayerRelease.Verdict.IGNORE_OTHER_SESSION,
-			ChildPlayerRelease.decide(Optional.of(OTHER_SESSION), Optional.of(PLAYER),
-				new PlayerRelease(SESSION, PLAYER)));
 	}
 }

@@ -27,6 +27,13 @@ class SyncSendLedgerTest {
 	}
 
 	@Test
+	void aTransferWithNothingToSendHasNoLastPart() {
+		SyncSendLedger ledger = new SyncSendLedger();
+
+		assertFalse(ledger.lastPartSent(), "zero bytes sent out of zero is not a finished transfer");
+	}
+
+	@Test
 	void appliesADeclineImmediately() {
 		SyncSendLedger ledger = new SyncSendLedger();
 		ledger.totalLength(10);

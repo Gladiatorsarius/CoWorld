@@ -175,12 +175,37 @@ class LocalDestinationTest {
 	}
 
 	@Test
+	void anOfferBeyondTheHoldBoundIsRefused() {
+		holdEverySlot();
+
+		assertFalse(destination.accept(offer(LocalDestination.MAX_HELD + 1L, SESSION,
+			HandoverPackets.OwnerRef.REAL_SERVER)), "an offer beyond the bound is refused");
+		assertEquals(LocalDestination.MAX_HELD, destination.heldAttempts());
+	}
+
+	@Test
+	void anAttemptTheTableAlreadyHoldsIsStillConsumedAtTheBound() {
+		holdEverySlot();
+
+		assertTrue(destination.accept(offer(1, SESSION, HandoverPackets.OwnerRef.REAL_SERVER)),
+			"an attempt the table already holds replaces its own entry");
+		assertEquals(LocalDestination.MAX_HELD, destination.heldAttempts());
+	}
+
+	@Test
 	void clearingForgetsEveryHeldAttempt() {
 		destination.accept(offer(7, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
 
 		destination.clear();
 
 		assertEquals(0, destination.heldAttempts());
+	}
+
+	/** Fills the hold table with the bound's worth of attempts, ids 1 to MAX_HELD. */
+	private void holdEverySlot() {
+		for (long attempt = 1; attempt <= LocalDestination.MAX_HELD; attempt++) {
+			destination.accept(offer(attempt, SESSION, HandoverPackets.OwnerRef.REAL_SERVER));
+		}
 	}
 
 	private static HandoverPackets.Offer offer(long attemptId, HandoverPackets.OwnerRef source,

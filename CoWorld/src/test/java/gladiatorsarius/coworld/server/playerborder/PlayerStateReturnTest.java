@@ -5,7 +5,9 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -53,19 +55,17 @@ class PlayerStateReturnTest {
 	}
 
 	@Test
-	void aTransferForAnotherPlayerIsNotInstalledOnThisOne() {
+	void aTransferIsHandedToThePlayerItNames() {
 		freeze.freeze(PLAYER, SESSION, 1L);
 		var returned = new PlayerStateReturn(freeze, transfer -> true);
-		UUID asked = new UUID(0, 203);
-		var seen = new HashMap<UUID, Boolean>();
+		var asked = new ArrayList<UUID>();
 
 		returned.returned(transfer(garbage()), playerId -> {
-			seen.put(playerId, Boolean.TRUE);
+			asked.add(playerId);
 			return Optional.of(new RecordingTarget());
 		});
 
-		assertTrue(seen.containsKey(PLAYER), "the player the transfer names was not the one asked for");
-		assertFalse(seen.containsKey(asked));
+		assertEquals(List.of(PLAYER), asked, "the player the transfer names was not the one asked for");
 	}
 
 	private static PlayerStatePackets.Transfer transfer(byte[] savedData) {

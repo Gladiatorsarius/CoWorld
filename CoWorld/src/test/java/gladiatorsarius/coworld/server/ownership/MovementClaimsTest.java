@@ -49,6 +49,26 @@ class MovementClaimsTest {
 	}
 
 	@Test
+	void anEastwardCrossingInsideNegativeChunksNamesTheChunkAhead() {
+		claims.entered(List.of(at(OVERWORLD, -17, 8)));
+
+		var seeds = claims.entered(List.of(at(OVERWORLD, -1, 8)));
+
+		assertEquals(List.of(new Seed(OVERWORLD, new ChunkPos(0, 0)),
+			new Seed(OVERWORLD, new ChunkPos(-1, 0))), seeds);
+	}
+
+	@Test
+	void aSouthwardCrossingInsideNegativeChunksNamesTheChunkAhead() {
+		claims.entered(List.of(at(OVERWORLD, 8, -17)));
+
+		var seeds = claims.entered(List.of(at(OVERWORLD, 8, -1)));
+
+		assertEquals(List.of(new Seed(OVERWORLD, new ChunkPos(0, 0)),
+			new Seed(OVERWORLD, new ChunkPos(0, -1))), seeds);
+	}
+
+	@Test
 	void standingStillNamesNothing() {
 		claims.entered(List.of(at(OVERWORLD, 8, 8)));
 

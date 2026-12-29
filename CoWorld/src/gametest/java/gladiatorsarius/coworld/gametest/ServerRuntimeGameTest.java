@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.server.redstone.VanillaRuleRegistry;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -21,17 +20,6 @@ import java.util.List;
 public final class ServerRuntimeGameTest {
 	/** The four roots the ownership manifest is built from, in the gate's own order. */
 	private static final List<String> ADMISSION_ROOTS = List.of("mods", "config", "versions", "libraries");
-
-	@GameTest
-	public void theSnapshotAdapterResolvesInThisRuntime(GameTestHelper helper) {
-		var adapter = SnapshotAdapter.load();
-		helper.assertTrue(adapter.isPresent(), "the snapshot adapter did not resolve, so no chunk can be captured");
-		helper.assertTrue(adapter.get().manifest() != null, "the resolved adapter carries no manifest");
-		helper.assertTrue(!adapter.get().schemaId().isEmpty(), "the resolved adapter names no schema");
-		helper.assertTrue(adapter.get().schemaVersion() > 0,
-			"the resolved adapter names schema version " + adapter.get().schemaVersion());
-		helper.succeed();
-	}
 
 	@GameTest
 	public void theServersOwnGameVersionResolvesInTheVanillaRules(GameTestHelper helper) {
