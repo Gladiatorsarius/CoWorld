@@ -513,7 +513,7 @@ public final class SubServerSnapshotInstall {
 			} catch (RuntimeException failure) {
 				// One chunk the installer throws on must not end the tail: the attempt is reported failed, the chunk is
 				// released to the real server with the rest of the cycle, and the snapshots behind it still install.
-				CoWorldLog.debug("[subserver] snapshot install failed chunk={} reason={}",
+				CoWorldLog.debug("[subserver] snapshot install threw chunk={} reason={}",
 					snapshot.x() + "," + snapshot.z(), failure.getMessage());
 				return new Attempt(snapshot, null, Outcome.FAILED);
 			}
