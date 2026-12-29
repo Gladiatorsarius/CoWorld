@@ -8,14 +8,10 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
-import java.util.OptionalLong;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -28,15 +24,6 @@ class SubServerAgentTest {
 	private static final String WORLD = "minecraft:overworld";
 	private static final net.minecraft.resources.Identifier WORLD_ID =
 		net.minecraft.resources.Identifier.parse(WORLD);
-
-	private static CompletedCycles.Frontier frontier(CompletedCycles.Chunk chunk, long tick, long version) {
-		return new CompletedCycles.Frontier(1L, tick, Map.of(chunk, new CompletedCycles.Boundary(version, 0L)),
-			Set.of());
-	}
-
-	private static CompletedCycles.Change change(CompletedCycles.Chunk chunk, long tick, long version) {
-		return new CompletedCycles.Change(chunk, 1L, tick, OptionalLong.of(version), new byte[] {1});
-	}
 
 	@Test
 	void stopsWhenItsParentClosesStdin() throws Exception {

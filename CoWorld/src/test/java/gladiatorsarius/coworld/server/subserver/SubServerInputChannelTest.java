@@ -83,9 +83,14 @@ class SubServerInputChannelTest {
 		@Override
 		public Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, UUID ownerSession,
 				long generation) {
-			if (!OWNER.equals(ownerSession) || generation != GENERATION) return Optional.empty();
+			if (!owns(chunk, ownerSession, generation)) return Optional.empty();
 			return Optional.of(lanes.computeIfAbsent(chunk,
 				key -> new SubServerInputLane(key, OWNER, GENERATION, (edited, update) -> { })));
+		}
+
+		@Override
+		public boolean owns(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+			return OWNER.equals(ownerSession) && generation == GENERATION;
 		}
 	}
 

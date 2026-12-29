@@ -34,10 +34,26 @@ class SubServerStopsTest {
 	private static final InputPackets.BlockUpdate UPDATE =
 		new InputPackets.BlockUpdate(1, 64, 1, "minecraft:andesite");
 
+	/** A child that owns whatever the predicate says, at this test's session and generation. */
+	private static SubServerInputChannel.Lanes lanes(java.util.function.Predicate<ChunkHashComparer.ChunkKey> owned) {
+		return new SubServerInputChannel.Lanes() {
+			@Override
+			public Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk, UUID ownerSession,
+					long generation) {
+				return owns(chunk, ownerSession, generation)
+					? Optional.of(new SubServerInputLane(chunk, SESSION, GENERATION, (edited, update) -> { }))
+					: Optional.empty();
+			}
+
+			@Override
+			public boolean owns(ChunkHashComparer.ChunkKey chunk, UUID ownerSession, long generation) {
+				return owned.test(chunk) && SESSION.equals(ownerSession) && generation == GENERATION;
+			}
+		};
+	}
+
 	private static SubServerInputChannel channel() {
-		return new SubServerInputChannel((chunk, session, generation) -> chunk.equals(KEY)
-			? Optional.of(new SubServerInputLane(KEY, SESSION, GENERATION, (edited, update) -> { }))
-			: Optional.empty());
+		return new SubServerInputChannel(lanes(chunk -> chunk.equals(KEY)));
 	}
 
 	/** A boundary source that has reported one completed tick past the anchor, which is what a cycle does. */
@@ -145,10 +161,7 @@ class SubServerStopsTest {
 		var second = new ChunkPos(4, 3);
 		var secondKey = new ChunkHashComparer.ChunkKey(WORLD, second);
 		var unit = new TransferUnit(WORLD, Set.of(CHUNK, second));
-		var channel = new SubServerInputChannel((chunk, session, generation) ->
-			chunk.equals(KEY) || chunk.equals(secondKey)
-				? Optional.of(new SubServerInputLane(chunk, SESSION, GENERATION, (edited, update) -> { }))
-				: Optional.empty());
+		var channel = new SubServerInputChannel(lanes(chunk -> chunk.equals(KEY) || chunk.equals(secondKey)));
 		for (int i = 0; i <= InputSnapshotCodecs.LIMITS.pendingCount(); i++) {
 			channel.receive(frame(CHUNK, i + 1L, new UUID(0L, 700L + i)));
 		}
@@ -175,10 +188,7 @@ class SubServerStopsTest {
 		var second = new ChunkPos(6, 3);
 		var secondKey = new ChunkHashComparer.ChunkKey(WORLD, second);
 		var unit = new TransferUnit(WORLD, Set.of(CHUNK, second));
-		var channel = new SubServerInputChannel((chunk, session, generation) ->
-			chunk.equals(KEY) || chunk.equals(secondKey)
-				? Optional.of(new SubServerInputLane(chunk, SESSION, GENERATION, (edited, update) -> { }))
-				: Optional.empty());
+		var channel = new SubServerInputChannel(lanes(chunk -> chunk.equals(KEY) || chunk.equals(secondKey)));
 		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE)));
 		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(second, 1L, new UUID(0L, 901L))));
 		var versions = new SubServerChunkVersions();
@@ -200,10 +210,7 @@ class SubServerStopsTest {
 		var second = new ChunkPos(6, 3);
 		var secondKey = new ChunkHashComparer.ChunkKey(WORLD, second);
 		var unit = new TransferUnit(WORLD, Set.of(CHUNK, second));
-		var channel = new SubServerInputChannel((chunk, session, generation) ->
-			chunk.equals(KEY) || chunk.equals(secondKey)
-				? Optional.of(new SubServerInputLane(chunk, SESSION, GENERATION, (edited, update) -> { }))
-				: Optional.empty());
+		var channel = new SubServerInputChannel(lanes(chunk -> chunk.equals(KEY) || chunk.equals(secondKey)));
 		var versions = new SubServerChunkVersions();
 		// One member's boundary still names the tick its install anchored, so no cycle reported it; the other has no
 		// boundary at all. Both refuse the reply, and the specific reason is the one worth keeping.

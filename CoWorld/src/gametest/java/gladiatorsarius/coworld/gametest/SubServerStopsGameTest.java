@@ -26,6 +26,24 @@ import java.util.UUID;
  * comes from a lane that really holds more actions than the codec can carry, not from a stub that throws on demand.
  */
 public final class SubServerStopsGameTest {
+	/** A child that owns one chunk at this test's session and generation, and nothing else. */
+	private static SubServerInputChannel.Lanes lanes(ChunkHashComparer.ChunkKey owned) {
+		return new SubServerInputChannel.Lanes() {
+			@Override
+			public java.util.Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk,
+					java.util.UUID ownerSession, long generation) {
+				return owns(chunk, ownerSession, generation)
+					? java.util.Optional.of(new SubServerInputLane(chunk, SESSION, GENERATION, (edited, update) -> { }))
+					: java.util.Optional.empty();
+			}
+
+			@Override
+			public boolean owns(ChunkHashComparer.ChunkKey chunk, java.util.UUID ownerSession, long generation) {
+				return chunk.equals(owned) && SESSION.equals(ownerSession) && generation == GENERATION;
+			}
+		};
+	}
+
 	private static final UUID SESSION = new UUID(0L, 0xC0FFEEL);
 	private static final long GENERATION = 3L;
 
@@ -37,9 +55,7 @@ public final class SubServerStopsGameTest {
 		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
 		var unit = new TransferUnit(dimension, Set.of(chunk));
 		var key = new ChunkHashComparer.ChunkKey(dimension, chunk);
-		var channel = new SubServerInputChannel((asked, session, generation) -> asked.equals(key)
-			? Optional.of(new SubServerInputLane(key, SESSION, GENERATION, (edited, update) -> { }))
-			: Optional.empty());
+		var channel = new SubServerInputChannel(lanes(key));
 		var delivery = new InputPackets.Delivery(new InputPackets.Scope(dimension, chunk.x(), chunk.z(), SESSION,
 			GENERATION), 1L, new UUID(0L, 0xACEDL),
 			updateBytes(origin.getX(), origin.getY(), origin.getZ(), "minecraft:andesite"));
@@ -87,9 +103,7 @@ public final class SubServerStopsGameTest {
 		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
 		var unit = new TransferUnit(dimension, Set.of(chunk));
 		var key = new ChunkHashComparer.ChunkKey(dimension, chunk);
-		var channel = new SubServerInputChannel((asked, session, generation) -> asked.equals(key)
-			? Optional.of(new SubServerInputLane(key, SESSION, GENERATION, (edited, update) -> { }))
-			: Optional.empty());
+		var channel = new SubServerInputChannel(lanes(key));
 		var scope = new InputPackets.Scope(dimension, chunk.x(), chunk.z(), SESSION, GENERATION);
 		var update = updateBytes(origin.getX(), origin.getY(), origin.getZ(), "minecraft:andesite");
 		int over = InputSnapshotCodecs.LIMITS.pendingCount() + 1;

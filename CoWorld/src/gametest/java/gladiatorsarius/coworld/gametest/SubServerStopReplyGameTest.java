@@ -30,6 +30,24 @@ import java.util.UUID;
  * covers against a live chunk. The unit tests cover the shape of the state; this covers the lane the state is built from.
  */
 public final class SubServerStopReplyGameTest {
+	/** A child that owns one chunk at this test's session and generation, and nothing else. */
+	private static SubServerInputChannel.Lanes lanes(ChunkHashComparer.ChunkKey owned) {
+		return new SubServerInputChannel.Lanes() {
+			@Override
+			public java.util.Optional<SubServerInputLane> laneFor(ChunkHashComparer.ChunkKey chunk,
+					java.util.UUID ownerSession, long generation) {
+				return owns(chunk, ownerSession, generation)
+					? java.util.Optional.of(new SubServerInputLane(chunk, SESSION, GENERATION, (edited, update) -> { }))
+					: java.util.Optional.empty();
+			}
+
+			@Override
+			public boolean owns(ChunkHashComparer.ChunkKey chunk, java.util.UUID ownerSession, long generation) {
+				return chunk.equals(owned) && SESSION.equals(ownerSession) && generation == GENERATION;
+			}
+		};
+	}
+
 	private static final UUID STATE_ID = new UUID(0L, 0x5EEDL);
 	private static final UUID SESSION = new UUID(0L, 0xC0FFEEL);
 	private static final long GENERATION = 3L;
@@ -45,9 +63,7 @@ public final class SubServerStopReplyGameTest {
 		var key = new ChunkHashComparer.ChunkKey(dimension, chunk);
 		var state = "minecraft:andesite";
 
-		var channel = new SubServerInputChannel((asked, session, generation) -> asked.equals(key)
-			? Optional.of(new SubServerInputLane(key, SESSION, GENERATION, (edited, update) -> { }))
-			: Optional.empty());
+		var channel = new SubServerInputChannel(lanes(key));
 		var delivery = new InputPackets.Delivery(new InputPackets.Scope(dimension, chunk.x(), chunk.z(), SESSION,
 			GENERATION), 1L, CAUSE, updateBytes(origin.getX(), origin.getY(), origin.getZ(), state));
 		helper.assertTrue(channel.receive(InputRelay.deliveryFrame(delivery)) == SubServerInputChannel.Routed.ACCEPTED,

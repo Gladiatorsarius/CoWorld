@@ -74,12 +74,10 @@ public final class SubServerInputChannel {
 		/**
 		 * Whether this child still owns the chunk at that session and generation, asked before a held lane is used
 		 * again: a lane left behind by a unit that left would otherwise keep applying inputs into a chunk another owner
-		 * now writes. The default answers through {@link #laneFor}, which allocates; a factory that can answer cheaply
-		 * overrides it.
+		 * now writes. It answers from the ownership itself rather than by asking {@link #laneFor}, which builds a lane
+		 * as a side effect of being asked.
 		 */
-		default boolean owns(ChunkHashComparer.ChunkKey chunk, java.util.UUID ownerSession, long generation) {
-			return laneFor(chunk, ownerSession, generation).isPresent();
-		}
+		boolean owns(ChunkHashComparer.ChunkKey chunk, java.util.UUID ownerSession, long generation);
 	}
 
 	/** What this channel holds for one chunk: its lane, or the mark a stop left while that lane is out. */
