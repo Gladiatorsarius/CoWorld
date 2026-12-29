@@ -294,6 +294,34 @@ class HandoverShadowPacketsTest {
 	}
 
 	@Test
+	void aUnitOfExactlyTheMemberBoundIsAccepted() {
+		var unit = unitOfMembers(HandoverShadowPackets.MAX_MEMBERS);
+		var buf = buffer();
+
+		HandoverShadowPackets.ShadowHashRequest.CODEC.encode(buf,
+			new HandoverShadowPackets.ShadowHashRequest(4L, unit, boundaryOf(unit)));
+
+		assertEquals(HandoverShadowPackets.MAX_MEMBERS,
+			HandoverShadowPackets.ShadowHashRequest.CODEC.decode(buf).unit().chunks().size());
+	}
+
+	@Test
+	void everyMemberKeepsItsOwnBoundaryThroughTheWire() {
+		var unit = unitOfMembers(5);
+		var boundary = boundaryOf(unit);
+		var buf = buffer();
+
+		HandoverShadowPackets.ShadowHashRequest.CODEC.encode(buf,
+			new HandoverShadowPackets.ShadowHashRequest(4L, unit, boundary));
+		var decoded = HandoverShadowPackets.ShadowHashRequest.CODEC.decode(buf);
+
+		for (var member : unit.chunks()) {
+			assertEquals(boundary.get(member), decoded.boundary().get(member),
+				"member " + member + " lost its own boundary on the wire");
+		}
+	}
+
+	@Test
 	void aStreamThatNamesNoMemberIsRefused() {
 		var buf = buffer();
 		buf.writeLong(4L);
@@ -302,8 +330,11 @@ class HandoverShadowPacketsTest {
 		buf.writeBytes(name);
 		buf.writeVarInt(0);
 
-		assertThrows(IllegalArgumentException.class,
+		var refused = assertThrows(IllegalArgumentException.class,
 			() -> HandoverShadowPackets.ShadowHashRequest.CODEC.decode(buf));
+		assertEquals(true, refused.getMessage().contains("shadow unit"),
+			"an empty member list is refused by the member bound, not left to a later check: "
+				+ refused.getMessage());
 	}
 
 	@Test
