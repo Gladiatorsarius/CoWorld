@@ -89,8 +89,8 @@ public final class SubServerStopsGameTest {
 		stops.reported(7L, java.util.UUID.randomUUID());
 		helper.assertTrue(stops.nextToReport(42L) == null,
 			"and a retransmitted stop is not answered a second time with a second state id");
-		helper.assertTrue(captured.getValue().windows().isEmpty(),
-			"the windows the marker carried are dropped once it is sent: the destination owns that bookkeeping now");
+		helper.assertTrue(captured.getValue().windows().containsKey(chunk),
+			"and what the freeze took stays in the book until the attempt commits or is aborted");
 
 		helper.assertTrue(stops.stop(8L, unit) == SubServerStops.Admission.NEW, "a second attempt stops on its own");
 		var dropped = stops.abort(8L);
@@ -101,8 +101,8 @@ public final class SubServerStopsGameTest {
 			"and it froze nothing, because attempt 7 already took this chunk's lane at its own capture");
 		var answered = stops.abort(7L);
 		helper.assertTrue(answered != null, "an answered attempt leaves the book on abort too");
-		helper.assertTrue(answered.frozen().isEmpty(),
-			"and it hands nothing back, because the lane and its window went with the marker that was sent");
+		helper.assertTrue(answered.frozen().containsKey(chunk),
+			"and the lane it froze comes back with it, because an abort after the marker leaves the unit this child's");
 
 		helper.succeed();
 	}

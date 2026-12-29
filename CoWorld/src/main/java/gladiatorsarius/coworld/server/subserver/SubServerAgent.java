@@ -393,11 +393,12 @@ public final class SubServerAgent {
 					CoWorldLog.warn("[subserver] stop dropped attempt={} reason=not this child's attempt",
 						stop.attemptId());
 					if (admission == SubServerStops.Admission.NEW) {
-						// Admitted here and refused there: if the tick thread already captured it, the freeze took this
-						// unit's lanes and the unit is still this child's, so they go back on the tail - the same line
-						// the abort handler runs.
+						// Admitted here and refused there. The tick thread may already have captured it, and a captured
+						// Pending's members belong to that thread, so this one does not read them: the entry is handed
+						// to the tail unconditionally, exactly as the abort handler does, and the tail restores what the
+						// freeze took - nothing at all, when it never got that far.
 						var captured = stops.abort(stop.attemptId());
-						if (captured != null && !captured.frozen().isEmpty()) restoring.add(captured);
+						if (captured != null) restoring.add(captured);
 					}
 					return;
 				}
@@ -757,10 +758,10 @@ public final class SubServerAgent {
 						return false;
 					}
 					stops.reported(attemptId, stateId);
-					// The lanes and the windows the marker carried are the destination's now: this child has nothing
-					// left to put back for them, and the frozen marks go with them so the chunks are not left refusing
-					// deliveries for an attempt that is over.
-					dropFrozen(pending);
+					// The frozen marks stay: the attempt is answered, not finished. The chunk goes on answering the floor
+					// it had, so it keeps producing while the handover completes; a delivery for a stopping unit is
+					// refused rather than given a fresh lane; and an abort after this marker still has the lanes to put
+					// back. The commit releases the chunk, and that is what forgets the mark.
 					CoWorldLog.debug("[subserver] stop reported attempt={} unit={}", attemptId, pending.unit());
 					return true;
 				}
@@ -781,13 +782,6 @@ public final class SubServerAgent {
 		CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId, pending.unit(),
 			reason);
 		restoreFrozen(pending);
-	}
-
-	/** Drops the frozen marks a sent reply leaves behind, for every member of its unit. */
-	private void dropFrozen(SubServerStops.Pending pending) {
-		for (var chunk : pending.unit().chunks()) {
-			inputs.forget(new ChunkHashComparer.ChunkKey(pending.unit().dimension(), chunk));
-		}
 	}
 
 	/** The child's level for a dimension, or null when the server does not have it loaded. */

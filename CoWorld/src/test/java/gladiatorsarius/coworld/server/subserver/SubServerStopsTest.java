@@ -231,7 +231,7 @@ class SubServerStopsTest {
 	}
 
 	@Test
-	void anAnsweredAttemptDropsTheBookkeepingTheReplyCarried() {
+	void anAnsweredAttemptKeepsWhatTheFreezeTookForTheHandBack() {
 		var channel = channel();
 		channel.receive(frame(1L, CAUSE));
 		var versions = new SubServerChunkVersions();
@@ -251,9 +251,9 @@ class SubServerStopsTest {
 		assertNotNull(stillHeld);
 		assertEquals(new UUID(0L, 0xBEEFL), stillHeld.stateId(),
 			"the state id is what a retransmission is answered with");
-		assertTrue(stillHeld.windows().isEmpty(),
-			"and the windows the marker carried are gone, not held until a commit that may never come");
-		assertTrue(stillHeld.frozen().isEmpty(), "with the lanes that went with them");
+		assertTrue(stillHeld.windows().containsKey(CHUNK),
+			"and what the freeze took is still there: an abort after the marker leaves the unit this child's");
+		assertTrue(stillHeld.frozen().containsKey(CHUNK), "so its lanes come back with it");
 	}
 
 	@Test

@@ -134,6 +134,16 @@ class SubServerCycleDriverTest {
 		assertTrue(produced.isPresent(), "a chunk whose lane a freeze took still completes its tick");
 		assertEquals(TICK + 1, produced.orElseThrow().frontiers().get(HISTORY).tick(),
 			"so the stop reply has the tick past the stop that it names");
+
+		// The reply goes out at that point, and the chunk has to go on producing afterwards: a mark that was dropped
+		// when the marker was sent would answer a floor of zero one tail later, which reads as a regression and stops
+		// the session's cycle stream.
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 2, VERSION));
+		var afterReply = frozenDriver.tail(noEntities(), TICK + 2);
+
+		assertTrue(afterReply.isPresent(), "the chunk still produces the tail after the reply");
+		assertEquals(TICK + 2, afterReply.orElseThrow().frontiers().get(HISTORY).tick());
+		assertTrue(channel.lane(key).isEmpty(), "and the mark is still the only thing the channel holds for it");
 	}
 
 	@Test

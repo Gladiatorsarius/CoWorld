@@ -120,14 +120,6 @@ public final class SubServerStops {
 
 		/** The state id this attempt was answered with, or null when it has not been answered. */
 		public java.util.UUID stateId() { return stateId; }
-
-		/**
-		 * Drops the lanes and the encoded windows: the reply that carried them went out, so the destination owns that
-		 * bookkeeping now and there is nothing left for this child to put back.
-		 */
-		private void handedOver() {
-			members.replaceAll((chunk, member) -> new Member(member.stoppedAt(), null, null));
-		}
 	}
 
 	/**
@@ -282,15 +274,16 @@ public final class SubServerStops {
 	}
 
 	/**
-	 * Records the state id this attempt was answered with, which is what keeps a retransmission from answering again,
-	 * and drops what the reply carried: up to the frame bound of windows per attempt, kept until commit or abort for a
-	 * hand-back that can no longer happen.
+	 * Records the state id this attempt was answered with, which is what keeps a retransmission from answering again.
+	 *
+	 * <p>What the freeze took stays in the book until the attempt commits or is aborted. An abort after the marker went
+	 * out leaves the unit this child's and its lanes have to come back with it, so the lanes and the windows they
+	 * carried are kept; the chunk keeps its frozen mark for the same reason, and that mark is also what refuses a
+	 * delivery to a unit that is stopping.
 	 */
 	public void reported(long attemptId, java.util.UUID stateId) {
 		var pending = stops.get(attemptId);
-		if (pending == null) return;
-		pending.stateId = stateId;
-		pending.handedOver();
+		if (pending != null) pending.stateId = stateId;
 	}
 
 	/** The attempt is the destination's now, so this child keeps nothing for it. */
