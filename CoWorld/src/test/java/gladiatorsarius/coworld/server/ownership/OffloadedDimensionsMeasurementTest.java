@@ -32,6 +32,8 @@ class OffloadedDimensionsMeasurementTest {
 	private static final int SESSIONS = 4;
 	private static final int CHUNKS_PER_UNIT = 100;
 	private static final int ROUNDS = 500;
+	/** One more handover every this many ticks, so the commit gate has something to open for. */
+	private static final int COMMIT_EVERY = 50;
 	private static final Identifier[] DIMENSIONS = {
 		Identifier.parse("minecraft:overworld"), Identifier.parse("minecraft:the_nether"),
 		Identifier.parse("minecraft:the_end"), Identifier.parse("coworld:test")};
@@ -44,31 +46,38 @@ class OffloadedDimensionsMeasurementTest {
 		long oldStart = System.nanoTime();
 		var oldAnswer = perSessionWalk(ledger);
 		long oldNanos = System.nanoTime() - oldStart;
+		// A handover moves its chunks for good, so the gated side needs its own ledger, seeded the same way.
+		var gated = seeded();
 		long newStart = System.nanoTime();
 		var walks = new int[1];
-		var newAnswer = gateOnCommits(ledger, walks);
+		var newAnswer = gateOnCommits(gated, walks);
 		long newNanos = System.nanoTime() - newStart;
 
 		assertEquals(Set.of(DIMENSIONS), oldAnswer);
 		assertEquals(oldAnswer, newAnswer);
-		assertEquals(1, walks[0], "no commit happened, so the gate walked the committed map once for the whole run");
+		assertEquals(ROUNDS / COMMIT_EVERY, walks[0],
+			"the first tick walks, and then only the handovers do: one walk per commit, not one per tick");
 		System.out.printf(
-			"dimension question, %d sessions x %d dimensions x %d chunks, %d ticks: "
-				+ "ownedChunks per session %d ms (%d walks), offloadedDimensions behind commits %d ms (%d walks)%n",
-			SESSIONS, DIMENSIONS.length, CHUNKS_PER_UNIT, ROUNDS, oldNanos / 1_000_000, ROUNDS * SESSIONS,
-			newNanos / 1_000_000, walks[0]);
+			"dimension question, %d sessions x %d dimensions x %d chunks plus one handover every %d ticks, "
+				+ "%d ticks: ownedChunks per session %d ms (%d walks), offloadedDimensions behind commits %d ms "
+				+ "(%d walks)%n",
+			SESSIONS, DIMENSIONS.length, CHUNKS_PER_UNIT, COMMIT_EVERY, ROUNDS, oldNanos / 1_000_000,
+			ROUNDS * SESSIONS, newNanos / 1_000_000, walks[0]);
 	}
 
 	/** What the reconcile does now: one counter read per tick, and the walk only when the counter moved. */
 	private static Set<Identifier> gateOnCommits(OwnershipLedger ledger, int[] walks) {
-		var answer = new HashSet<Identifier>();
+		Set<Identifier> answer = Set.of();
 		long version = -1;
+		long now = 1_000;
 		for (int round = 0; round < ROUNDS; round++) {
+			if (round % COMMIT_EVERY == 0) now = handOver(ledger, round, now);
 			long commits = ledger.commits();
 			if (commits != version) {
 				version = commits;
 				walks[0]++;
-				answer.addAll(ledger.offloadedDimensions());
+				// The production caller replaces the set it holds, it does not add to it.
+				answer = ledger.offloadedDimensions();
 			}
 		}
 		return answer;
@@ -77,12 +86,31 @@ class OffloadedDimensionsMeasurementTest {
 	/** What the reconcile used to do: one owned-chunk walk per session, with its sort, every tick. */
 	private static Set<Identifier> perSessionWalk(OwnershipLedger ledger) {
 		var answer = new HashSet<Identifier>();
+		long now = 1_000;
 		for (int round = 0; round < ROUNDS; round++) {
+			if (round % COMMIT_EVERY == 0) now = handOver(ledger, round, now);
+			answer = new HashSet<Identifier>();
 			for (int session = 0; session < SESSIONS; session++) {
 				answer.addAll(ledger.ownedChunks(new SubServer(new UUID(0L, session))).keySet());
 			}
 		}
 		return answer;
+	}
+
+	/** One more handover of a fresh hundred chunks, through the same protocol the seeding uses. */
+	private static long handOver(OwnershipLedger ledger, int index, long now) {
+		var chunks = new HashSet<ChunkPos>();
+		for (int chunk = 0; chunk < CHUNKS_PER_UNIT; chunk++) {
+			chunks.add(new ChunkPos(chunk, 5_000 + index));
+		}
+		var unit = new TransferUnit(DIMENSIONS[index % DIMENSIONS.length], chunks);
+		var offer = ledger.offer(unit, INSTANCE, new SubServer(new UUID(0L, index % SESSIONS)), now).orElseThrow();
+		assertTrue(ledger.ready(offer, offer.destination(), ready(chunks, now), now + 1));
+		assertTrue(ledger.requestStop(offer, true, now + 1));
+		var stopped = stopped(chunks, now + 2, new UUID(0L, 100L + index));
+		assertTrue(ledger.sourceStopped(offer, INSTANCE, stopped, now + 2));
+		assertTrue(ledger.destinationInstalled(offer, offer.destination(), stopped, now + 3).isPresent());
+		return now + 4;
 	}
 
 	/**
