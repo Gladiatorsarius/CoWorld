@@ -85,8 +85,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
-      - name: run server game tests
-        run: ./gradlew runGameTest
+      - name: run server game tests through the selector
+        # Every run goes through -PgameTestFilter, so the selector path and its count check are exercised
+        # here instead of only on the machine of whoever uses it.
+        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*'
       - name: capture game test server log
         if: failure()
         uses: actions/upload-artifact@v7
