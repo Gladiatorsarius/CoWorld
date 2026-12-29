@@ -36,9 +36,9 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>The chunk under test is taken from {@link HeldChunk}, which docs/testing.md asks of every fixture that installs
  * into a chunk: the gametest area's grid is not chunk aligned, so every chunk inside it holds parts of up to four
- * plots, and a neighbouring plot's writes land in the chunk an install owns. The hold also waits for the chunk's own
- * scheduled work to have run before the capture, so a tick pending at the capture cannot fire after the install and
- * be blamed on it.
+ * plots, and a neighbouring plot's writes land in the chunk an install owns. The hold also refuses a capture that
+ * still carries the chunk's own scheduled work, so a tick pending at the capture cannot fire after the install and be
+ * blamed on it.
  */
 public final class SnapshotInstallGameTest {
 	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
@@ -78,8 +78,8 @@ public final class SnapshotInstallGameTest {
 				// A column whose light the engine has not published declines the capture: this tick stages nothing and
 				// the next one asks again, rather than failing the fixture over a busy engine.
 				if (bytes == null) return false;
-				// The chunk's own scheduled work has to have run before the capture: the install restores those rows,
-				// so a tick pending here fires after it and the verdict would blame a correct install.
+				// A capture that still carries the chunk's own scheduled work is refused: the install restores those
+				// rows, so a tick pending here fires after it and the verdict would blame a correct install.
 				var settle = held.settle(bytes, LIMITS);
 				if (settle != HeldChunk.Settle.READY) {
 					if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
