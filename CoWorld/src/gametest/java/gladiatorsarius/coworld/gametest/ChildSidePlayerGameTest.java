@@ -40,7 +40,10 @@ public final class ChildSidePlayerGameTest {
 
 		helper.assertTrue(created.isPresent(), "no player was created from a transfer that reads");
 		ServerPlayer child = created.get();
-		helper.assertTrue(child.connection == null, "the child's copy has a connection, which it must not");
+		helper.assertTrue(child.connection != null,
+			"the child's copy has no connection, and a player without one cannot be ticked");
+		// The stub's whole job: the player ticks, and nothing it sends reaches a socket.
+		child.tick();
 		helper.assertTrue(child.getInventory().getItem(0).is(Items.STONE), "the inventory did not arrive");
 		helper.assertTrue(child.getInventory().getItem(0).getCount() == 5, "the stack size did not arrive");
 		helper.assertTrue(child.containerMenu.getCarried().is(Items.DIRT), "the cursor stack did not arrive");

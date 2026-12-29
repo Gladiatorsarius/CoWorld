@@ -13,6 +13,7 @@
 		"ServerLevelEntityCallbacksMixin",
 		"ServerLevelTickSourcesMixin",
 		"ServerPlayerInputMixin",
+		"ConnectionChannelAccessor",
 		"ServerPlayerFreezeMixin",
 		"ServerPlayerMoveFreezeMixin"
 	],

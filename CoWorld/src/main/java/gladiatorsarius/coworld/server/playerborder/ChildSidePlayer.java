@@ -17,8 +17,10 @@ import java.util.Optional;
  * a child-owned chunk the child is that simulator, so it needs a player of its own - not a connection, just the entity
  * and its state.
  *
- * <p>The player is built directly on the child's level with no connection attached: vanilla's own constructor leaves
- * the connection field empty, and nothing here creates a socket, a listener or a login. It starts as exactly the state
+ * <p>The player is built directly on the child's level with a connection that goes nowhere: vanilla's own constructor
+ * leaves the connection field empty, and a player without one cannot be ticked - {@code ServerPlayer.tick} reads it on
+ * its first line, and the level's chunk tracking sends to it. The stub is an embedded channel with no peer, so every
+ * packet written to it is discarded and nothing here creates a socket, a listener or a login. It starts as exactly the state
  * the transfer carries, through the same whole-or-refuse read and the same apply that the real server uses, so a
  * transfer that does not read produces no player at all rather than a half-built one.
  *
@@ -56,7 +58,16 @@ public final class ChildSidePlayer {
 		} catch (RuntimeException unappliable) {
 			return Optional.empty();
 		}
-		// No connection is attached: the constructor leaves it empty, and a child's copy has nobody to talk to.
+		// A connection that goes nowhere. The player has to have one: ServerPlayer.tick dereferences it on its first
+		// line, and the level's chunk tracking sends to it as soon as anything is added in a chunk the player is
+		// watching - so a connection-less player either cannot be ticked at all or takes the world tick down with a
+		// null dereference. This one is an embedded channel with no peer: every packet written to it is discarded.
+		var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
+		((gladiatorsarius.coworld.server.mixin.ConnectionChannelAccessor) connection)
+			.coworld$setChannel(new io.netty.channel.embedded.EmbeddedChannel());
+		player.connection = new net.minecraft.server.network.ServerGamePacketListenerImpl(level.getServer(),
+			connection, player,
+			net.minecraft.server.network.CommonListenerCookie.createInitial(player.getGameProfile(), false));
 		return Optional.of(player);
 	}
 }
