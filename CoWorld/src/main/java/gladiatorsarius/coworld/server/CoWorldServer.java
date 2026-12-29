@@ -1285,10 +1285,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * Corrects the predictions this server has stopped trying to deliver: every position whose action will never be
 	 * confirmed gets the real server's own state there, as a vanilla block update, because the action was never
 	 * applied here. The queue is drained a few per tick, and what the cap defers stays queued for the next tick
-	 * rather than being dropped, so a large give-up is a slower correction and not a lost one. What a session gave up
-	 * on is taken whether or not its player is still here, so nothing waits for a client that cannot receive it, and
-	 * a correction for a level the player has left or a position whose chunk this server does not hold is dropped
-	 * rather than loading the chunk to answer it.
+	 * rather than being dropped, so a large give-up is a slower correction and not a lost one. The give-up hand-off is
+	 * taken for every player each tick, and a correction whose player is no longer on this server is dropped rather
+	 * than held for a client that never comes back; a correction for a level the player has left or a position whose
+	 * chunk this server does not hold is dropped the same way, rather than loading the chunk to answer it.
 	 */
 	private static void revertGivenUpPredictions(MinecraftServer server) {
 		var path = inputPath;
