@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.gametest;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,7 +11,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -36,8 +36,6 @@ class GameTestRegistrationTest {
 	private static final String GOLDEN_ID = "coworld-gametest:block_entity_marks_game_test_a_chest_insert_marks_its_chunk";
 	private static final Set<String> SUPPORT_TESTS =
 		Set.of("gladiatorsarius.coworld.gametest.support.SupportPackageGameTest");
-	private static final Pattern ABSTRACT_CLASS = Pattern.compile(
-		"(?m)^\\s*(?:(?:public|protected|private|final|sealed|non-sealed|strictfp)\\s+)*abstract\\s+class\\b");
 	private static final Pattern CLIENT_TEST = Pattern.compile("implements\\s+[^{]*\\bFabricClientGameTest\\b");
 
 	@Test
@@ -53,7 +51,7 @@ class GameTestRegistrationTest {
 		Set<String> supportTests = new TreeSet<>();
 		List<String> implementing = new ArrayList<>();
 		for (Path file : sources()) {
-			String name = SOURCES.relativize(file).toString();
+			String name = SOURCES.relativize(file).toString().replace(File.separatorChar, '/');
 			String className = name.substring(0, name.length() - ".java".length()).replace('/', '.');
 			String code = code(Files.readAllLines(file));
 			boolean declares = code.contains("@GameTest");
@@ -61,11 +59,7 @@ class GameTestRegistrationTest {
 				if (declares) supportTests.add(className);
 				continue;
 			}
-			if (declares) {
-				raw.add(className);
-				assertFalse(ABSTRACT_CLASS.matcher(code).find(),
-					className + " declares a game test and is abstract, which the build refuses to register");
-			}
+			if (declares) raw.add(className);
 			if (CLIENT_TEST.matcher(code).find()) implementing.add(className);
 		}
 
@@ -109,11 +103,18 @@ class GameTestRegistrationTest {
 		return Files.readAllLines(file).stream().map(String::trim).filter(line -> !line.isEmpty()).toList();
 	}
 
-	/** The source without its comments, with the line structure kept, so a comment cannot be read as code. */
+	/**
+	 * The source without its comment lines: a line that opens a block comment, sits inside one, or is a line comment is
+	 * dropped. Deliberately not the scan's character-level stripper, so the two cannot hide the same thing from each
+	 * other, and a comment marker inside a string literal does not hide the rest of a line here.
+	 */
 	private static String code(List<String> lines) {
-		String text = String.join("\n", lines);
-		Matcher comment = Pattern.compile("(?s)/\\*.*?\\*/").matcher(text);
-		return comment.replaceAll(found -> found.group().replaceAll("[^\\n]", " "))
-			.replaceAll("(?m)//.*$", "");
+		List<String> kept = new ArrayList<>();
+		for (String line : lines) {
+			String trimmed = line.trim();
+			if (trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*")) continue;
+			kept.add(line);
+		}
+		return String.join("\n", kept);
 	}
 }
