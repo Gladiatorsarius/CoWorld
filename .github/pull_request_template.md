@@ -2,7 +2,7 @@
 <!-- One or two sentences: why this change exists. PR title must be a Conventional Commit. -->
 
 ## Version description
-<!-- Required. This section, and only this section, becomes the GitHub release notes for the version this PR releases. The release job fails if it is missing or empty. -->
+<!-- Preferred: this section, and only this section, becomes the GitHub release notes for the version this PR releases. A PR merged without one contributes its title line instead. -->
 
 
 ## Linked issue
