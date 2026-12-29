@@ -372,7 +372,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				fillOutbound(session);
 			}
 		});
-		snapshotSessions.forEach(this::sendOneSnapshotPart);
+		snapshotSessions.forEach(this::sendSnapshotParts);
 	}
 
 	/**
@@ -407,22 +407,14 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/**
-	 * Sends at most one snapshot part this tick, paying the session's limit for it first.
+	 * Sends the parts this session's bucket pays for, in order, and pays the session's limit for each one first.
 	 *
-	 * <p>One part per tick is the pacing: a 16 MiB snapshot is spread over the ticks it needs instead of arriving as one
-	 * unbudgeted send. A part the bucket cannot pay for waits, and the session's progress timer still moves with every
-	 * file part, so a slow snapshot is not mistaken for a stalled session.
+	 * <p>The bucket is the pacing: a 16 MiB snapshot is spread over the ticks the session's limit needs instead of
+	 * arriving as one unbudgeted send, and a part the bucket cannot pay for waits for the next tick. The session's
+	 * progress timer still moves with every file part, so a slow snapshot is not mistaken for a stalled session.
 	 */
-	private void sendOneSnapshotPart(ServerPlayer player, SnapshotSession session) {
-		SnapshotPackets.SnapshotPart part = session.parts.next(session.sessionId);
-		if (part == null) {
-			return;
-		}
-		if (!session.bucket.tryTake(SnapshotParts.headerBytes() + part.partLength())) {
-			return;
-		}
-		session.parts.sent(session.sessionId);
-		ServerPlayNetworking.send(player, part);
+	private void sendSnapshotParts(ServerPlayer player, SnapshotSession session) {
+		session.parts.drain(session.sessionId, session.bucket, part -> ServerPlayNetworking.send(player, part));
 	}
 
 	/**
