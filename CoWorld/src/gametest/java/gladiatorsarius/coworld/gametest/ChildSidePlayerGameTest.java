@@ -183,7 +183,10 @@ public final class ChildSidePlayerGameTest {
 		// movement, and a level tick that does not move a player in this world would answer a different question.
 		int ticksBefore = child.tickCount;
 		for (int tick = 0; tick < 20; tick++) {
+			// Both halves of a vanilla player's tick: the level's tick of the entity, and the simulation its connection
+			// would normally drive. A child has no connection to drive it, so its loop calls the second one itself.
 			child.tick();
+			ChildSidePlayer.simulate(child);
 		}
 		// Everything that decides whether a ticked player moves, so a failure names the step that stopped rather than
 		// only the distance that did not happen.

@@ -37,6 +37,25 @@ public final class ChildSidePlayer {
 	}
 
 	/**
+	 * Run one tick of the player's own simulation.
+	 *
+	 * <p>Vanilla splits a server player's tick in two: the level ticks the entity ({@code commonTick} and
+	 * {@code ServerPlayer.tick}), and the player's connection ticks the player's simulation - its movement, its
+	 * interaction with the world - by calling {@code ServerPlayer.doTick} from
+	 * {@code ServerGamePacketListenerImpl.tickPlayer}. A player a child simulates has a connection that goes nowhere, so
+	 * nothing ever calls that second half: without this the player is ticked, its input is applied, and it stands still.
+	 *
+	 * <p>So the child's tick calls this once per tick, next to the level's tick of the same player, and the pair is
+	 * exactly what a connected player gets.
+	 *
+	 * <p>Server thread only.
+	 */
+	public static void simulate(ServerPlayer player) {
+		Objects.requireNonNull(player, "player");
+		player.doTick();
+	}
+
+	/**
 	 * The player this transfer describes, on this level, holding exactly the state the transfer carries.
 	 *
 	 * @return the player, or empty when the transfer does not read or cannot be applied, in which case no player was
