@@ -54,7 +54,10 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 	 * A chunk held for hashing: the chunk loads and stays resident, and it does not simulate, so its content cannot
 	 * change under the capture that is about to read it.
 	 */
-	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
+	private static final class Hold {
+		/** Built on first use: a ticket type touches the game's registries, which a unit test has none of. */
+		private static final TicketType TICKET = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
+	}
 
 	/** The most region-file answers kept; past this the map is dropped, and every chunk is simply asked about again. */
 	public static final int MAX_ANSWERS = 4096;
@@ -69,24 +72,50 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 	private final Entities entities;
 	private final SubServerChunkRandoms randoms;
 	private final CanonicalReader.Limits limits;
+	private final Scan scan;
 	private final Map<Key, ChildChunkHashes.Presence> answers = new ConcurrentHashMap<>();
 	private final Set<Key> asking = ConcurrentHashMap.newKeySet();
 	private final Set<Key> holding = ConcurrentHashMap.newKeySet();
 
+	/**
+	 * Where a chunk's presence is asked from: the child level's own scanner, or a test's answer.
+	 *
+	 * <p>It is a seam because the scanner answers on the IO thread, so the one thing worth testing about a question -
+	 * that it is held until its scan finishes - cannot be seen unless the test holds the scan.
+	 */
+	interface Scan {
+		/** Ask about one position, or null when there is no level to ask. */
+		java.util.concurrent.CompletableFuture<Void> scan(Identifier dimension, ChunkPos position,
+			net.minecraft.nbt.StreamTagVisitor visitor);
+	}
+
 	public ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms,
 			CanonicalReader.Limits limits) {
+		this(levels, entities, randoms, limits, (dimension, position, visitor) -> {
+			ServerLevel level = levels.level(dimension);
+			if (level == null) return null;
+			return level.getChunkSource().chunkScanner().scanChunk(position, visitor);
+		});
+	}
+
+	ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms,
+			CanonicalReader.Limits limits, Scan scan) {
 		this.levels = Objects.requireNonNull(levels, "levels");
 		this.entities = Objects.requireNonNull(entities, "entities");
 		this.randoms = Objects.requireNonNull(randoms, "randoms");
 		this.limits = Objects.requireNonNull(limits, "limits");
+		this.scan = Objects.requireNonNull(scan, "scan");
+	}
+
+	/** How many chunk questions are waiting on a scan: a key that never leaves is a chunk never asked about again. */
+	int asking() {
+		return asking.size();
 	}
 
 	@Override
 	public ChildChunkHashes.Presence exists(Identifier dimension, ChunkPos position) {
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(position, "position");
-		ServerLevel level = levels.level(dimension);
-		if (level == null) return ChildChunkHashes.Presence.ABSENT;
 		Key key = Key.of(dimension, position);
 		ChildChunkHashes.Presence answered = answers.get(key);
 		if (answered != null) return answered;
@@ -94,12 +123,17 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		if (!asking.add(key)) return ChildChunkHashes.Presence.UNKNOWN;
 		java.util.concurrent.CompletableFuture<Void> scan;
 		try {
-			scan = level.getChunkSource().chunkScanner().scanChunk(position, new PresenceProbe(key));
+			scan = this.scan.scan(dimension, position, new PresenceProbe(key));
 		} catch (RuntimeException refused) {
 			asking.remove(key);
 			CoWorldLog.debug("[rejoin] child hash unreadable chunk={},{} reason={}", position.getMinBlockX() >> 4,
 				position.getMinBlockZ() >> 4, refused.getMessage());
 			answers.put(key, ChildChunkHashes.Presence.ABSENT);
+			return ChildChunkHashes.Presence.ABSENT;
+		}
+		if (scan == null) {
+			// No level to ask: nothing is known about this chunk, and nothing is asked.
+			asking.remove(key);
 			return ChildChunkHashes.Presence.ABSENT;
 		}
 		// The scan is asynchronous, so the key is released when it finishes rather than when it is queued: releasing
@@ -127,7 +161,7 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		Key key = Key.of(dimension, position);
 		if (holding.add(key)) {
 			// First sight of this chunk: take the hold, and let a later tick capture it once it is resident.
-			level.getChunkSource().addTicketWithRadius(HOLD, position, 0);
+			level.getChunkSource().addTicketWithRadius(Hold.TICKET, position, 0);
 			return Optional.empty();
 		}
 		LevelChunk chunk = level.getChunkSource().getChunkNow(position.getMinBlockX() >> 4,
@@ -157,7 +191,7 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		Key key = Key.of(dimension, position);
 		if (!holding.remove(key)) return;
 		ServerLevel level = levels.level(dimension);
-		if (level != null) level.getChunkSource().removeTicketWithRadius(HOLD, position, 0);
+		if (level != null) level.getChunkSource().removeTicketWithRadius(Hold.TICKET, position, 0);
 	}
 
 	/** How many chunks this source is holding loaded for an answer. */
@@ -170,7 +204,7 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		for (Key key : Set.copyOf(holding)) {
 			holding.remove(key);
 			ServerLevel level = levels.level(key.dimension());
-			if (level != null) level.getChunkSource().removeTicketWithRadius(HOLD,
+			if (level != null) level.getChunkSource().removeTicketWithRadius(Hold.TICKET,
 				new ChunkPos(ChunkPos.getX(key.position()), ChunkPos.getZ(key.position())), 0);
 		}
 		answers.clear();
