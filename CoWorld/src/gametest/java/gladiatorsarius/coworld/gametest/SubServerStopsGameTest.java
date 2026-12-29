@@ -51,9 +51,14 @@ public final class SubServerStopsGameTest {
 		var stops = new SubServerStops();
 		helper.assertTrue(stops.stop(7L, unit), "the first stop is new");
 		helper.assertFalse(stops.stop(7L, unit), "a retransmitted stop is not a second one");
-		helper.assertTrue(stops.capture(versions, channel).size() == 1, "the stop is frozen once");
-		var captured = stops.nextToReport();
-		helper.assertTrue(captured != null && captured.getKey() == 7L, "and it is the stop that is answered");
+		helper.assertTrue(stops.capture(versions, channel, 40L).size() == 1, "the stop is frozen once");
+		helper.assertTrue(stops.nextToReport(40L) == null,
+			"the tail that froze it does not answer it: the tick after the stop has not completed yet");
+		var captured = stops.nextToReport(41L);
+		helper.assertTrue(captured != null && captured.getKey() == 7L, "the next tail answers the stop");
+		stops.reported(7L, java.util.UUID.randomUUID());
+		helper.assertTrue(stops.nextToReport(42L) == null,
+			"and a retransmitted stop is not answered a second time with a second state id");
 		helper.assertTrue(captured.getValue().windows().containsKey(chunk),
 			"with the bookkeeping its lane held at the freeze");
 		helper.assertTrue(channel.snapshot(key).isEmpty(), "and the lane is gone, so nothing applies behind the reply");
@@ -88,8 +93,8 @@ public final class SubServerStopsGameTest {
 
 		var stops = new SubServerStops();
 		helper.assertTrue(stops.stop(9L, unit), "the stop is new");
-		stops.capture(versions, channel);
-		var captured = stops.nextToReport();
+		stops.capture(versions, channel, 40L);
+		var captured = stops.nextToReport(41L);
 
 		helper.assertTrue(captured != null && captured.getValue().refusal() != null,
 			"a window past the codec's bound cannot be answered");

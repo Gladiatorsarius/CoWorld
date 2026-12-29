@@ -369,6 +369,7 @@ public final class SubServerAgent {
 			case HandoverPackets.Commit commit -> {
 				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
 				offers.retire(commit.attemptId());
+				stops.commit(commit.attemptId());
 				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
 					commit.attemptId(), commit.generation(), ownership.units().size());
 			}
@@ -598,7 +599,7 @@ public final class SubServerAgent {
 	private void applyInputs() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
-			reportStops();
+			reportStops(current.getTickCount());
 			if (inputs.laneCount() == 0) {
 				return;
 			}
@@ -613,13 +614,13 @@ public final class SubServerAgent {
 	 * lanes are frozen there; the reply goes out at the next tail, which completes the tick the frontier names, because
 	 * the ledger refuses a state whose frontier is not exactly one past the stop tick.
 	 */
-	private void reportStops() {
+	private void reportStops(long tick) {
 		if (stops.isEmpty()) return;
-		for (long attemptId : stops.capture(versions, inputs)) {
+		for (long attemptId : stops.capture(versions, inputs, tick)) {
 			CoWorldLog.debug("[subserver] stop captured attempt={}", attemptId);
 		}
 		Map.Entry<Long, SubServerStops.Pending> next;
-		while ((next = stops.nextToReport()) != null) {
+		while ((next = stops.nextToReport(tick)) != null) {
 			reportStop(next.getKey(), next.getValue());
 		}
 	}
@@ -635,16 +636,21 @@ public final class SubServerAgent {
 		for (var chunk : pending.unit().chunks()) {
 			var atStop = pending.stoppedAt().get(chunk);
 			if (atStop == null) continue;
-			// The tick this tail completed for the member, at the version it held when the stop froze it. The version
-			// comes from that capture and not from versions: the link reader's commit drops chunks from versions, and
-			// this is the tick thread.
-			frontier.put(chunk, new SubServerChunkVersions.Boundary(atStop + 1, pending.frontier().get(chunk).version()));
+			// The tick this tail completed for the member. Its version is the one that tick produced, which exists only
+			// because the reply waits for a tail after the capture; when the cycle has not recorded it yet the version
+			// the stop captured is the best this child has.
+			var completed = versions.boundary(pending.unit().dimension(), chunk)
+				.filter(member -> member.completedTick() == atStop + 1)
+				.orElse(pending.frontier().get(chunk));
+			frontier.put(chunk, new SubServerChunkVersions.Boundary(atStop + 1, completed.version()));
 		}
 		try {
+			var stateId = UUID.randomUUID();
 			var reply = SubServerStopReply.stateFor(pending.unit(), pending.stoppedAt(), frontier, pending.windows(),
-				UUID.randomUUID());
+				stateId);
 			switch (reply) {
 				case SubServerStopReply.Reply.Sent sent -> {
+					stops.reported(attemptId, stateId);
 					send(HandoverRelay.frame(new HandoverPackets.FinalMarker(attemptId, sent.state())));
 					CoWorldLog.debug("[subserver] stop reported attempt={} unit={}", attemptId, pending.unit());
 				}

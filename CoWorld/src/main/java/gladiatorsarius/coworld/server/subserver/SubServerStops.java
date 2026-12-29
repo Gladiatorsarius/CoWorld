@@ -20,6 +20,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * attempt and keeps the capture already in hand; an aborted attempt drops it, because a hand-back that was cancelled
  * has no reply to give.
  *
+ * <p>A stop is answered at a later tail than the one that froze it, because the reply names the completed tick after the
+ * stop and that tick's version only exists once it has completed. An answered attempt stays in the book with its state
+ * id, so a retransmitted stop is not answered again with a second id, and leaves only when the attempt commits or is
+ * aborted.
+ *
  * <p>The map is concurrent because the reader thread puts and removes while the tick thread captures and answers; each
  * entry is only ever touched by the tick thread after it was put.
  */
@@ -32,7 +37,9 @@ public final class SubServerStops {
 		private final Map<ChunkPos, byte[]> windows = new HashMap<>();
 		private final List<ChunkPos> unbound = new ArrayList<>();
 		private String refusal;
-		private boolean captured;
+		private long capturedTick = Long.MIN_VALUE;
+		/** The state id this attempt was answered with, so a retransmitted stop is not answered a second time. */
+		private java.util.UUID stateId;
 
 		private Pending(TransferUnit unit) {
 			this.unit = unit;
@@ -43,7 +50,15 @@ public final class SubServerStops {
 		public Map<ChunkPos, SubServerChunkVersions.Boundary> frontier() { return frontier; }
 		public Map<ChunkPos, byte[]> windows() { return windows; }
 		public String refusal() { return refusal; }
-		public boolean captured() { return captured; }
+
+		/** Whether this attempt has been frozen, which is what {@link #capturedTick()} dates. */
+		public boolean captured() { return capturedTick != Long.MIN_VALUE; }
+
+		/** The tick this attempt was frozen at, or {@code Long.MIN_VALUE} when it has not been. */
+		public long capturedTick() { return capturedTick; }
+
+		/** The state id this attempt was answered with, or null when it has not been answered. */
+		public java.util.UUID stateId() { return stateId; }
 	}
 
 	private final Map<Long, Pending> stops = new ConcurrentHashMap<>();
@@ -68,12 +83,12 @@ public final class SubServerStops {
 	 *
 	 * @return the attempts captured by this call, for the caller's own line
 	 */
-	public List<Long> capture(SubServerChunkVersions versions, SubServerInputChannel inputs) {
+	public List<Long> capture(SubServerChunkVersions versions, SubServerInputChannel inputs, long tick) {
 		var captured = new ArrayList<Long>();
 		for (var entry : stops.entrySet()) {
 			var pending = entry.getValue();
-			if (pending.captured) continue;
-			pending.captured = true;
+			if (pending.captured()) continue;
+			pending.capturedTick = tick;
 			captureOne(pending, versions, inputs);
 			captured.add(entry.getKey());
 		}
@@ -102,13 +117,28 @@ public final class SubServerStops {
 		}
 	}
 
-	/** Takes one captured stop out of the book to answer it, or null when none is waiting. */
-	public Map.Entry<Long, Pending> nextToReport() {
+	/**
+	 * The next attempt to answer, or null when none is due. An attempt frozen at this very tail is not due: the reply
+	 * names the completed tick after the stop, and that tick has to have completed before its version exists. The entry
+	 * stays in the book once answered, so a retransmitted stop is not answered a second time with a second state id.
+	 */
+	public Map.Entry<Long, Pending> nextToReport(long tick) {
 		for (var entry : stops.entrySet()) {
-			if (!entry.getValue().captured) continue;
-			stops.remove(entry.getKey());
-			return Map.entry(entry.getKey(), entry.getValue());
+			var pending = entry.getValue();
+			if (!pending.captured() || pending.stateId != null || pending.capturedTick >= tick) continue;
+			return Map.entry(entry.getKey(), pending);
 		}
 		return null;
+	}
+
+	/** Records the state id this attempt was answered with, which is what keeps a retransmission from answering again. */
+	public void reported(long attemptId, java.util.UUID stateId) {
+		var pending = stops.get(attemptId);
+		if (pending != null) pending.stateId = stateId;
+	}
+
+	/** The attempt is the destination's now, so this child keeps nothing for it. */
+	public void commit(long attemptId) {
+		stops.remove(attemptId);
 	}
 }
