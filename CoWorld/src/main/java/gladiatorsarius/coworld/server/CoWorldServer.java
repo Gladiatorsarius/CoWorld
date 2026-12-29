@@ -127,8 +127,6 @@ import gladiatorsarius.coworld.server.playerborder.PlayerStateReturn;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerPositionTarget;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerStateTransfer;
 import gladiatorsarius.coworld.server.playerborder.ServerPlayerTarget;
-import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
-import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 
 public class CoWorldServer implements DedicatedServerModInitializer {
 	public static final String MOD_ID = "coworld";
