@@ -131,9 +131,12 @@ class RejoinHashExchangeTest {
 	void aDeclarationBeyondTheHeldLimitIsRefusedWhole() {
 		exchange.join(SESSION, JOIN_TICK);
 		int accepted = 0;
-		while (accepted + RejoinPackets.MAX_CHUNKS <= RejoinHashExchange.MAX_PENDING) {
-			var entries = new ArrayList<Entry>(RejoinPackets.MAX_CHUNKS);
-			for (int index = 0; index < RejoinPackets.MAX_CHUNKS; index++) {
+		while (accepted < RejoinHashExchange.MAX_PENDING) {
+			// A full batch only reaches a held count that is a multiple of MAX_CHUNKS, and MAX_PENDING is not one, so
+			// the last batch is sized to what the limit still has room for.
+			int batch = Math.min(RejoinPackets.MAX_CHUNKS, RejoinHashExchange.MAX_PENDING - accepted);
+			var entries = new ArrayList<Entry>(batch);
+			for (int index = 0; index < batch; index++) {
 				entries.add(new Entry(accepted + index, 0, digest(1)));
 			}
 			accepted += exchange.accept(SESSION, hashes(entries), JOIN_TICK);
