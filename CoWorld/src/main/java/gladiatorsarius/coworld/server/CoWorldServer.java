@@ -223,6 +223,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			playerStateTransfers = new gladiatorsarius.coworld.server.playerborder.ServerPlayerStateTransfer(
 				playerId -> java.util.Optional.ofNullable(server.getPlayerList().getPlayer(playerId)),
 				server::getTickCount);
+			// The child is told to stop publishing a player whenever that player's freeze ends, whatever ended it: a
+			// state that came home, a crossing home, a send that failed, a session reclaimed, a shutdown. A child left
+			// simulating a player nobody owns is a second authority over the same inventory.
+			PlayerFreeze.server().onLifted((playerId, sessionId, reason) -> {
+				var released = server.getPlayerList().getPlayer(playerId);
+				if (released != null) {
+					ServerPlayNetworking.send(released,
+						new gladiatorsarius.coworld.common.protocol.PlayerRelease(sessionId, playerId));
+				}
+			});
 			playerStateReturns = new gladiatorsarius.coworld.server.playerborder.PlayerStateReturn(PlayerFreeze.server(),
 				transfer -> playerStateTransfers != null && playerStateTransfers.wasSent(transfer));
 			playerCrossings = ownership == null ? null
@@ -473,14 +483,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 						CoWorldLog.debug("[playerborder] returned state player={} result={} unfrozen={}",
 							transfer.playerId(), result.result().name().toLowerCase(java.util.Locale.ROOT),
 							result.unfrozen());
-						if (result.result()
-							== gladiatorsarius.coworld.server.playerborder.PlayerStateInstall.Result.INSTALLED) {
-							// The state came home, so this server publishes them again and the child stops
-							// simulating them. It goes through their own connection like the state did.
-							ServerPlayNetworking.send(sender,
-								new gladiatorsarius.coworld.common.protocol.PlayerRelease(transfer.sessionId(),
-									transfer.playerId()));
-						}
+						// The release is not sent here: every freeze that ends is lifted through the freeze table, and
+						// the table's listener sends the release. One path for one fact, whichever way the freeze
+						// ended.
 						if (result.unfrozen()) {
 							// The freeze is over, so the record of what was sent for it has done its job. Left behind,
 							// it is one entry per player per session for as long as the server runs, and a later

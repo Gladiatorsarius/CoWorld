@@ -104,6 +104,30 @@ public final class PlayerFreeze {
 		return frozen.containsKey(Objects.requireNonNull(playerId, "playerId"));
 	}
 
+	/** Told when a freeze ends, so whoever was publishing the player can be told to stop. */
+	public interface LiftListener {
+		/**
+		 * @param playerId whose freeze ended
+		 * @param sessionId the session it was for
+		 * @param reason why it ended
+		 */
+		void lifted(UUID playerId, UUID sessionId, Reason reason);
+	}
+
+	private volatile LiftListener liftListener;
+
+	/**
+	 * Watch for freezes ending.
+	 *
+	 * <p>Every way a freeze ends comes through {@link #unfreeze} and {@link #unfreezeSession}, so a listener here sees
+	 * all of them - a crossing home, a returned state, a send that failed, a reclaim, a shutdown. That is what lets the
+	 * child be told to stop publishing a player nobody owns any more, whatever ended it, instead of only the one path
+	 * that happens to send a release itself.
+	 */
+	public void onLifted(LiftListener listener) {
+		this.liftListener = listener;
+	}
+
 	/**
 	 * Lift this player's freeze.
 	 *
@@ -121,6 +145,8 @@ public final class PlayerFreeze {
 		// player coming home and a session being reclaimed is the difference between a clean hand-back and a loss.
 		CoWorldLog.debug("[playerborder] freeze lifted player={} session={} reason={}", playerId, lifted.sessionId(),
 			reason.name().toLowerCase(java.util.Locale.ROOT));
+		LiftListener listener = liftListener;
+		if (listener != null) listener.lifted(playerId, lifted.sessionId(), reason);
 		return true;
 	}
 
@@ -138,11 +164,19 @@ public final class PlayerFreeze {
 		Objects.requireNonNull(reason, "reason");
 		int lifted = 0;
 		var it = frozen.entrySet().iterator();
+		var ended = new java.util.ArrayList<UUID>();
 		while (it.hasNext()) {
-			if (it.next().getValue().sessionId().equals(sessionId)) {
+			var entry = it.next();
+			if (entry.getValue().sessionId().equals(sessionId)) {
 				it.remove();
+				cancelled.remove(entry.getKey());
+				ended.add(entry.getKey());
 				lifted++;
 			}
+		}
+		LiftListener listener = liftListener;
+		if (listener != null) {
+			for (UUID playerId : ended) listener.lifted(playerId, sessionId, reason);
 		}
 		return lifted;
 	}
@@ -150,8 +184,14 @@ public final class PlayerFreeze {
 	/** Lift every freeze, for a shutdown or a failure that leaves nobody to lift them one by one. */
 	public int reclaim(Reason reason) {
 		Objects.requireNonNull(reason, "reason");
-		int lifted = frozen.size();
+		var ended = new java.util.ArrayList<>(frozen.entrySet());
+		int lifted = ended.size();
 		frozen.clear();
+		cancelled.clear();
+		LiftListener listener = liftListener;
+		if (listener != null) {
+			for (var entry : ended) listener.lifted(entry.getKey(), entry.getValue().sessionId(), reason);
+		}
 		return lifted;
 	}
 

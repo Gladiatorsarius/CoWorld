@@ -2,6 +2,8 @@ package gladiatorsarius.coworld.server.playerborder;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -119,4 +121,29 @@ class PlayerFreezeTest {
 		freeze.setEnabled(true);
 		return freeze;
 	}
+	@Test
+	void everyWayAFreezeEndsTellsTheListener() {
+		var seen = new ArrayList<String>();
+		var freeze = new PlayerFreeze();
+		freeze.setEnabled(true);
+		freeze.onLifted((playerId, sessionId, reason) -> seen.add(playerId + "/" + sessionId + "/" + reason));
+		UUID one = new UUID(0, 601);
+		UUID two = new UUID(0, 602);
+		UUID session = new UUID(0, 603);
+
+		freeze.freeze(one, session, 1L);
+		freeze.unfreeze(one, PlayerFreeze.Reason.RETURNED);
+		freeze.freeze(one, session, 2L);
+		freeze.freeze(two, session, 3L);
+		assertEquals(2, freeze.unfreezeSession(session, PlayerFreeze.Reason.RECLAIMED));
+		freeze.freeze(one, session, 4L);
+		assertEquals(1, freeze.reclaim(PlayerFreeze.Reason.RECLAIMED));
+
+		assertEquals(4, seen.size(), "a way a freeze ended went unreported: " + seen);
+		assertTrue(seen.get(0).endsWith("RETURNED"), "the reason was not carried: " + seen.get(0));
+		assertTrue(seen.get(1).endsWith("RECLAIMED") && seen.get(2).endsWith("RECLAIMED"),
+			"a session's lift did not carry its reason: " + seen);
+		assertTrue(seen.get(3).endsWith("RECLAIMED"), "a reclaim did not carry its reason: " + seen.get(3));
+	}
+
 }
