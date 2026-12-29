@@ -108,7 +108,9 @@ public final class DeltaCycleInstallGameTest {
 		});
 
 		helper.runAfterDelay(6, () -> {
-			helper.assertTrue(("ADVANCED/" + CycleInstaller.Outcome.INSTALLED).equals(outcome.get()),
+			// A whole cycle arrives as one message, so its admission is the final marker's, which is BUFFERED:
+			// the install outcome and the anchored frontier are what say the cycle advanced.
+			helper.assertTrue(("BUFFERED/" + CycleInstaller.Outcome.INSTALLED).equals(outcome.get()),
 				"the produced cycle was not installed: " + outcome.get());
 			helper.assertTrue(helper.getLevel().getBlockState(slot).is(Blocks.ANDESITE),
 				"the cycle's change did not reach the real server's chunk: " + helper.getLevel().getBlockState(slot));
@@ -149,7 +151,7 @@ public final class DeltaCycleInstallGameTest {
 
 		helper.runAfterDelay(6, () -> {
 			var answer = outcome.get();
-			helper.assertTrue(answer != null && answer.startsWith("true/false/1/2/ADVANCED/INSTALLED/ADVANCED/INSTALLED"),
+			helper.assertTrue(answer != null && answer.startsWith("true/false/1/2/BUFFERED/INSTALLED/BUFFERED/INSTALLED"),
 				"a changed tick must carry its record and a no-change tick must send the heartbeat alone, with the"
 					+ " sequence advancing by one: " + answer);
 			helper.assertTrue(helper.getLevel().getBlockState(slot).is(Blocks.ANDESITE),
@@ -189,7 +191,7 @@ public final class DeltaCycleInstallGameTest {
 		});
 
 		helper.runAfterDelay(6, () -> {
-			helper.assertTrue(("ADVANCED/INSTALLED/STALE/false/true/false/" + OwnershipLedger.RealServer.INSTANCE)
+			helper.assertTrue(("BUFFERED/INSTALLED/STALE/false/true/false/" + OwnershipLedger.RealServer.INSTANCE)
 					.equals(outcome.get()),
 				"a replay must be stale, must not renew the timer, and the expired session must hand its chunk back: "
 					+ outcome.get());
@@ -256,7 +258,7 @@ public final class DeltaCycleInstallGameTest {
 		});
 
 		helper.runAfterDelay(6, () -> {
-			helper.assertTrue(("ADVANCED/" + CycleInstaller.Outcome.FAILED + "/"
+			helper.assertTrue(("BUFFERED/" + CycleInstaller.Outcome.FAILED + "/"
 					+ ServerChunkInstall.Refusal.STATE_MISMATCH + "/true/true/" + BASE_TICK).equals(outcome.get()),
 				"a refused record must leave every block of the cycle where it was: " + outcome.get());
 			helper.succeed();
@@ -287,7 +289,7 @@ public final class DeltaCycleInstallGameTest {
 		});
 
 		helper.runAfterDelay(6, () -> {
-			helper.assertTrue("false/ADVANCED/INSTALLED/false".equals(outcome.get()),
+			helper.assertTrue("false/BUFFERED/INSTALLED/false".equals(outcome.get()),
 				"only the session the commit named may report a cycle: " + outcome.get());
 			helper.succeed();
 		});
@@ -405,7 +407,7 @@ public final class DeltaCycleInstallGameTest {
 			var fixture = built.get();
 			helper.assertTrue(fixture != null, "the fixture was never built: " + answer);
 			// The capture starts at version zero on the commit's boundary, so its one change is tick + 1 and version 1.
-			helper.assertTrue(("0/" + (fixture.baseTick + 1) + "/1/" + fixture.generation + "/ADVANCED/INSTALLED")
+			helper.assertTrue(("0/" + (fixture.baseTick + 1) + "/1/" + fixture.generation + "/BUFFERED/INSTALLED")
 					.equals(answer),
 				"the captured change is not the one the server installed: " + answer);
 			helper.assertTrue(helper.getLevel().getBlockState(slot.get()).is(Blocks.ANDESITE),
