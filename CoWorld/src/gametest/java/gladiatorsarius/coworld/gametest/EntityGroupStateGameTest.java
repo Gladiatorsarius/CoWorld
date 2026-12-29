@@ -3,6 +3,9 @@ package gladiatorsarius.coworld.gametest;
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Group;
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Riding;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.CanonicalWriter;
+import gladiatorsarius.coworld.common.hash.CanonicalNbt;
+import gladiatorsarius.coworld.common.hash.EntityRestoreCore;
 import gladiatorsarius.coworld.common.hash.EntityStateBytes;
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.server.subserver.SubServerGroupInstall;
@@ -17,10 +20,12 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -33,6 +38,115 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class EntityGroupStateGameTest {
 
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+
+	/**
+	 * #102's other half in a live level: an AI reference to a block is a dimension and a block position in the mob's own
+	 * state, so it survives the capture and the restore unchanged - the block itself does not travel with the entity.
+	 */
+	@GameTest(maxTicks = 200)
+	public void aMobKeepsItsBlockReferenceAcrossACaptureAndRestore(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(4, 1, 4));
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var villager = EntityTypes.VILLAGER.create(level, EntitySpawnReason.STRUCTURE);
+				if (villager == null) {
+					result.set("could not create the mob");
+					return;
+				}
+				villager.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(villager)) {
+					result.set("level refused the mob");
+					return;
+				}
+				var remembered = net.minecraft.core.GlobalPos.of(level.dimension(),
+					new BlockPos(origin.getX() + 6, origin.getY(), origin.getZ() + 6));
+				villager.getBrain().setMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.HOME, remembered);
+				var member = villager.getUUID();
+				var state = EntityStateBytes.capture(villager);
+				villager.discard();
+				var data = EntityRestoreCore.withoutPassengers(EntityStateBytes.decode(state, LIMITS));
+				var restored = EntityRestoreCore.create(level, member, Identifier.parse("minecraft:villager"), data)
+					.orElse(null);
+				if (restored == null) {
+					result.set("the mob could not be restored");
+					return;
+				}
+				var memory = ((net.minecraft.world.entity.npc.villager.Villager) restored).getBrain()
+					.getMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.HOME);
+				result.set(memory.isPresent() && memory.get().equals(remembered) ? "block reference"
+					: "the block reference was lost: " + memory);
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("block reference".equals(result.get()),
+			"a mob lost its block reference across a capture and a restore: " + result.get()));
+	}
+
+	/**
+	 * #102 in a live level: a group that names a player is refused before anything is created. The group has two
+	 * members - a real mob first, a forged player second - so the refusal has to leave the mob out of the level too,
+	 * and it goes through the seam the production path uses, which answers FAILED rather than throwing.
+	 */
+	@GameTest(maxTicks = 200)
+	public void aGroupThatNamesAPlayerIsRefusedBeforeAnythingIsCreated(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
+				if (stand == null) {
+					result.set("could not create the mob member");
+					return;
+				}
+				stand.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(stand)) {
+					result.set("level refused the mob member");
+					return;
+				}
+				var mob = stand.getUUID();
+				var mobState = EntityStateBytes.capture(stand);
+				var forgedData = EntityStateBytes.decode(mobState, LIMITS);
+				forgedData.putString("id", "minecraft:player");
+				var writer = new CanonicalWriter().rootCompound();
+				CanonicalNbt.putAll(forgedData, writer);
+				var forgedPlayer = writer.end().toByteArray();
+				stand.discard();
+				var slots = new ServerEntityGroupSlots(level, LIMITS);
+				var members = List.of(new GroupPackets.Member(mob, mobState),
+					new GroupPackets.Member(new UUID(0, 4242), forgedPlayer));
+				var outcome = EntityGroupInstall.install(slots, members);
+				if (outcome != EntityGroupInstall.Outcome.FAILED) {
+					result.set("the group was " + outcome + ", not refused");
+					return;
+				}
+				if (level.getEntity(mob) != null) {
+					result.set("the mob was created before the refusal");
+					return;
+				}
+				// The seam answers FAILED without the reason, so the reason is asked of the slot directly: nothing is
+				// created for a refused group, so asking twice cannot leave anything behind.
+				try {
+					slots.install(members);
+					result.set("the refusal threw nothing when asked directly");
+				} catch (IllegalStateException refused) {
+					var said = String.valueOf(refused.getMessage());
+					result.set(said.contains("a player is not a group member") ? "refused" : "refused for another reason: " + said);
+				}
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("refused".equals(result.get()),
+			"a group naming a player was not refused cleanly: " + result.get()));
+	}
 
 	@GameTest(maxTicks = 200)
 	public void aBoatAndItsRiderTravelAsOneGroup(GameTestHelper helper) {
