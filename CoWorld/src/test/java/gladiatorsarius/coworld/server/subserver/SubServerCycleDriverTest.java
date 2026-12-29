@@ -7,6 +7,7 @@ import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History;
 import gladiatorsarius.coworld.common.cyclesync.CycleEnvelopeCodec;
+import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.ResidentChangeRecord;
 import gladiatorsarius.coworld.common.hash.ResidentChunkDeltaInstall;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSourceDriver;
@@ -59,6 +60,15 @@ class SubServerCycleDriverTest {
 
 	private static ChunkCatchUp.Boundary boundary(long tick, long version) {
 		return new ChunkCatchUp.Boundary(tick, version);
+	}
+
+	/**
+	 * The refusal the capture path throws when the engine's worker holds the publication gate. The gate refuses a read
+	 * from a thread that already holds it, which is how a caller outside the gate's package gets the refusal itself.
+	 */
+	private static PublishedLightGate.Busy busy() {
+		var gate = new PublishedLightGate();
+		return assertThrows(PublishedLightGate.Busy.class, () -> gate.read(() -> gate.read(() -> null)));
 	}
 
 	private static ResidentChunkSourceDriver.Output unchanged(ChunkPos chunk, long tick, long version) {
@@ -166,6 +176,37 @@ class SubServerCycleDriverTest {
 	}
 
 	@Test
+	void aPublicationInProgressSkipsTheTickWithoutLosingTheChunk() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
+		source.publishInProgress(CHUNK);
+
+		assertTrue(driver.tail(noEntities(), TICK + 1).isEmpty(),
+			"a tail whose capture could not be read emits nothing rather than a frontier that skips the chunk");
+		assertEquals(1, driver.trackedCount(), "the chunk is still producing");
+		assertFalse(source.calls.contains("retire"), "nothing was captured or written, so the track stands");
+
+		var produced = driver.tail(noEntities(), TICK + 1).orElseThrow();
+
+		assertEquals(TICK + 1, produced.frontiers().get(HISTORY).tick(), "the skipped tick is the one produced next");
+		assertEquals(List.of(TICK, TICK + 1, TICK + 1), source.asked,
+			"the skipped tail asks for the same logical tick again instead of skipping it");
+	}
+
+	@Test
+	void aBaselineThatCannotReadItsCaptureIsNotTracked() {
+		source.publishInProgress(CHUNK);
+
+		assertThrows(PublishedLightGate.Busy.class, () -> driver.track(null, scope(CHUNK), SELECTED,
+			boundary(TICK, VERSION), HISTORY, List.of()));
+
+		assertEquals(0, driver.trackedCount());
+		assertTrue(source.calls.contains("retire"), "the attempt is retired so the retry starts a fresh one");
+	}
+
+	@Test
 	void aTrackedChunkIsNotTrackedWhenItsBaselineIsRefused() {
 		source.answer(CHUNK, unchanged(CHUNK, TICK, VERSION));
 
@@ -267,6 +308,12 @@ class SubServerCycleDriverTest {
 		private final Map<ChunkPos, Deque<ResidentChunkSourceDriver.Output>> answers = new HashMap<>();
 		private final List<String> calls = new ArrayList<>();
 		private final List<Long> asked = new ArrayList<>();
+		/** The chunk whose next tail meets a publication in progress, as the engine's worker makes it. */
+		private ChunkPos publishInProgress;
+
+		void publishInProgress(ChunkPos chunk) {
+			publishInProgress = chunk;
+		}
 
 		void answer(ChunkPos chunk, ResidentChunkSourceDriver.Output output) {
 			answers.computeIfAbsent(chunk, key -> new ArrayDeque<>()).addLast(output);
@@ -284,6 +331,10 @@ class SubServerCycleDriverTest {
 				List<? extends Entity> entities) {
 			calls.add("tail");
 			asked.add(logical);
+			if (attempt.equals(publishInProgress)) {
+				publishInProgress = null;
+				throw busy();
+			}
 			var queue = answers.get((ChunkPos) attempt);
 			return queue == null || queue.isEmpty() ? Optional.empty() : Optional.of(queue.removeFirst());
 		}

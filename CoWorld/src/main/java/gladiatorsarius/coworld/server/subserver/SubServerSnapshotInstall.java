@@ -28,6 +28,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
@@ -75,6 +76,13 @@ public final class SubServerSnapshotInstall {
 		 * is untouched and still this child's, so it must not be dropped.
 		 */
 		DEFERRED_PUBLICATION,
+		/**
+		 * Nothing was written, and the snapshot is not tried again either: the tail that would have retried it could not
+		 * keep it (the deferral bound ran out, the intake filled up, or a newer snapshot for the same chunk took its
+		 * place). The chunk is untouched and still this child's, so it is neither dropped nor halted; the snapshot is
+		 * lost, and the real server's resend is what installs the chunk.
+		 */
+		DEFERRED_DROPPED,
 		/** The child is not authorized for this unit at the generation the snapshot names. */
 		REFUSED_NOT_OWNED,
 		/** The level is handling a tick, so there is no paused tail to install at. */
@@ -118,10 +126,9 @@ public final class SubServerSnapshotInstall {
 	 * and the bookkeeping that only becomes true once the verification passes.
 	 */
 	public record Pending(SnapshotPackets.Snapshot snapshot, byte[] wanted, CompoundTag root,
-			List<? extends Entity> entities, SnapshotEnvelopeBatch batch, CanonicalReader.Limits limits,
-			ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary boundary, RngCapture.Partitions partitions,
-			RngCapture.PartitionState partition, ChunkCatchUpSession session, SubServerChunkRandoms randoms,
-			BlockPos selected) {
+			CanonicalReader.Limits limits, ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary boundary,
+			RngCapture.Partitions partitions, RngCapture.PartitionState partition, ChunkCatchUpSession session,
+			SubServerChunkRandoms randoms, BlockPos selected) {
 		public Pending {
 			// These four are read before the verification runs, so they are always the installer's own.
 			Objects.requireNonNull(snapshot, "snapshot");
@@ -316,9 +323,8 @@ public final class SubServerSnapshotInstall {
 		var partition = RngCapture.PartitionState.read(wantedRoot.getCompound("random")
 			.orElseThrow(() -> new IllegalArgumentException("the snapshot carries no random root")));
 		partitions.install(position, partition);
-		var pending = new Pending(snapshot, wanted, wantedRoot, entities, batch, limits, scope, boundary, partitions,
-			partition, session, randoms,
-			new BlockPos(position.getMinBlockX(), level.getMinY(), position.getMinBlockZ()));
+		var pending = new Pending(snapshot, wanted, wantedRoot, limits, scope, boundary, partitions, partition, session,
+			randoms, new BlockPos(position.getMinBlockX(), level.getMinY(), position.getMinBlockZ()));
 		var outcome = ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, wantedRoot, wanted, batch,
 			limits, entities, partitions);
 		if (outcome == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
@@ -461,6 +467,13 @@ public final class SubServerSnapshotInstall {
 		/** Installs that wrote their chunk and are waiting for the engine to publish the light they queued. */
 		private final Map<Key, Held> pending = new LinkedHashMap<>();
 		/**
+		 * The snapshots a drain has taken and the tails they had been deferred for. A drain empties the queue before it
+		 * installs, so without this a resend that arrives during the drain sees a chunk with nothing queued, starts the
+		 * deferral count again, and supersedes the deferred copy - a client that resends on every tick could then defer a
+		 * chunk for as long as it liked.
+		 */
+		private final Map<Key, Waiting> drained = new HashMap<>();
+		/**
 		 * How many tails a pending install may wait for the engine to publish its light. One verification runs per
 		 * tail, so this is also the number of ticks: a worker that never publishes must not hold a chunk forever.
 		 */
@@ -475,9 +488,10 @@ public final class SubServerSnapshotInstall {
 		}
 
 		/**
-		 * How many tails a queued snapshot may be deferred for before the chunk is abandoned. A deferral now costs one
-		 * look at the gate, so the bound is set for a condition that is transient by nature rather than for the cost of
-		 * retrying: a minute of tails at twenty per second, which only a worker that never lets go of the gate reaches.
+		 * How many tails a queued snapshot may be deferred for before it is dropped. A deferral costs one look at
+		 * the gate on the entry capture, and a full capture and a rollback on the one-slot path, so the bound is set for a
+		 * condition that is transient by nature rather than for the cost of retrying: a minute of tails at twenty per
+		 * second, which only a worker that never lets go of the gate reaches.
 		 */
 		static final int MAX_DEFERRALS = 1200;
 
@@ -503,21 +517,34 @@ public final class SubServerSnapshotInstall {
 					snapshot.x() + "," + snapshot.z(), "another session");
 				return false;
 			}
+			var key = keyOf(snapshot);
 			for (var queued : waiting) {
 				if (sameBoundary(queued.snapshot(), snapshot)) return false;
 			}
+			// A snapshot a drain is installing right now is neither queued nor pending, so a resend of it would start its
+			// deferral count again. It is not lost - the drain puts it back - so the resend is refused and the count it has
+			// already reached stands.
+			var inFlight = drained.get(key);
+			if (inFlight != null && sameBoundary(inFlight.snapshot(), snapshot)) return false;
 			if (installed(snapshot)) return false;
-			// A snapshot for a chunk this child is still verifying supersedes that attempt: the chunk is written
-			// again from the newer snapshot, and the older one's verification would judge state it no longer holds.
-			synchronized (this) {
-				pending.remove(new Key(snapshot.dimension().toString(), new ChunkPos(snapshot.x(), snapshot.z())));
-				// A newer snapshot supersedes the one still queued for the same chunk, for the same reason the pending
-				// attempt is dropped: installing the older one afterwards would write stale terrain over the newer
-				// state, and the boundary would refuse to move back, leaving the chunk producing from a state its
-				// boundary does not name.
-				waiting.removeIf(queued -> sameChunk(queued.snapshot(), snapshot)
-					&& olderThan(queued.snapshot(), snapshot));
+			// A snapshot for a chunk this child is still verifying supersedes that attempt: the chunk is written again
+			// from the newer snapshot, and the older one's verification would judge state it no longer holds. The other
+			// way round it does not: a snapshot the chunk already holds, or an older one, is refused here rather than
+			// dropping the verification, which would leave the chunk written with nothing left to vouch for it.
+			var held = pending.get(key);
+			if (held != null) {
+				var verifying = snapshotOf(held.state());
+				if (verifying != null && !olderThan(verifying, snapshot)) {
+					CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+						snapshot.x() + "," + snapshot.z(), "a newer snapshot is still being verified");
+					return false;
+				}
+				pending.remove(key);
 			}
+			// A newer snapshot supersedes the one still queued for the same chunk, for the same reason the pending
+			// attempt is dropped: installing the older one afterwards would write stale terrain over the newer state, and
+			// the boundary would refuse to move back, leaving the chunk producing from a state its boundary does not name.
+			waiting.removeIf(queued -> sameChunk(queued.snapshot(), snapshot) && olderThan(queued.snapshot(), snapshot));
 			if (waiting.size() >= capacity) {
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 					snapshot.x() + "," + snapshot.z(), "the intake is full");
@@ -541,6 +568,9 @@ public final class SubServerSnapshotInstall {
 			var taken = new ArrayList<Waiting>();
 			synchronized (this) {
 				taken.addAll(waiting);
+				// Recorded before the queue is emptied, so a resend that arrives while this drain runs is recognised as a
+				// repeat of a snapshot that is still on its way to an answer.
+				for (var queued : taken) drained.put(keyOf(queued.snapshot()), queued);
 				waiting.clear();
 			}
 			var attempts = new ArrayList<Attempt>(taken.size());
@@ -551,6 +581,16 @@ public final class SubServerSnapshotInstall {
 		}
 
 		private Attempt installOne(Waiting queued, Installer installer) {
+			try {
+				return installOneAtTickTail(queued, installer);
+			} finally {
+				synchronized (this) {
+					drained.remove(keyOf(queued.snapshot()), queued);
+				}
+			}
+		}
+
+		private Attempt installOneAtTickTail(Waiting queued, Installer installer) {
 			var snapshot = queued.snapshot();
 			var session = ownership.session();
 			if (session.isEmpty() || !session.get().equals(snapshot.sessionId())) {
@@ -564,7 +604,7 @@ public final class SubServerSnapshotInstall {
 					snapshot.x() + "," + snapshot.z(), "not authorized at this generation");
 				return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
 			}
-			var installedBoundary = versions.boundary(position);
+			var installedBoundary = versions.boundary(snapshot.dimension().toString(), position);
 			if (installedBoundary.isPresent() && installedBoundary.get().generation() == snapshot.generation()
 				&& olderThan(snapshot, installedBoundary.get())) {
 				// A newer state is already installed here. Writing this older one would leave the chunk producing from
@@ -582,21 +622,29 @@ public final class SubServerSnapshotInstall {
 				// this child cannot produce from a state it never installed.
 				var deferrals = queued.deferrals() + 1;
 				if (deferrals >= MAX_DEFERRALS) {
-					CoWorldLog.warn("[subserver] chunk abandoned after {} tails without a readable capture chunk={}",
+					// Nothing was written in any of those tails, so the chunk is untouched and still this child's: dropping
+					// the snapshot costs a resend, while calling it untrustworthy would halt a child over a chunk that was
+					// never written.
+					CoWorldLog.warn("[subserver] snapshot dropped after {} tails without a readable capture chunk={}",
 						deferrals, position.x() + "," + position.z());
-					return new Attempt(snapshot, null, Outcome.REFUSED_UNVERIFIED);
+					return new Attempt(snapshot, null, Outcome.DEFERRED_DROPPED);
 				}
 				synchronized (this) {
 					// The queue was drained for this tail, so the link can have filled it again since: this snapshot
 					// goes back in front only if there is room and nothing queued for its chunk has superseded it.
 					if (waiting.size() >= capacity) {
-						CoWorldLog.warn("[subserver] chunk abandoned because the intake is full chunk={}",
+						CoWorldLog.warn("[subserver] snapshot dropped because the intake is full chunk={}",
 							position.x() + "," + position.z());
-						return new Attempt(snapshot, null, Outcome.REFUSED_UNVERIFIED);
+						return new Attempt(snapshot, null, Outcome.DEFERRED_DROPPED);
 					}
-					if (!superseded(snapshot)) {
-						waiting.addFirst(new Waiting(snapshot, deferrals));
+					if (superseded(snapshot)) {
+						// A newer snapshot for this chunk is queued and is the one that installs, so this one is not tried
+						// again. Nothing was written and the newer state wins, which is not a chunk to drop.
+						CoWorldLog.debug("[subserver] snapshot superseded while deferred chunk={}",
+							position.x() + "," + position.z());
+						return new Attempt(snapshot, null, Outcome.DEFERRED_DROPPED);
 					}
+					waiting.addFirst(new Waiting(snapshot, deferrals));
 				}
 				return new Attempt(snapshot, null, result.outcome());
 			}
@@ -615,10 +663,12 @@ public final class SubServerSnapshotInstall {
 				return new Attempt(snapshot, null, outcome);
 			}
 			var anchor = result.anchor();
-			if (!versions.anchor(position, anchor.completedTick(), anchor.version(), anchor.generation())) {
-				// The boundary already moved past this anchor in the same generation, so the chunk holds a newer state
-				// than this snapshot names and the install has just written stale state over it: the caller must not
-				// keep ticking it. The guards above make this unreachable; it is a net, and it halts the child.
+			if (!versions.anchor(snapshot.dimension().toString(), position, anchor.completedTick(), anchor.version(),
+				anchor.generation())) {
+				// The boundary for this chunk and dimension already moved past this anchor in the same generation, so the
+				// chunk holds a newer state than this snapshot names and the install has just written stale state over it:
+				// the caller must not keep ticking it. The checks above make this unreachable; it is a net, and it halts
+				// the child.
 				CoWorldLog.warn("[subserver] snapshot anchored behind the chunk's boundary chunk={} tick={} version={}",
 					snapshot.x() + "," + snapshot.z(), anchor.completedTick(), anchor.version());
 				return new Attempt(snapshot, null, Outcome.REFUSED_UNVERIFIED);
@@ -680,8 +730,8 @@ public final class SubServerSnapshotInstall {
 					continue;
 				}
 				var anchor = result.anchor();
-				if (!versions.anchor(entry.getKey().position(), anchor.completedTick(), anchor.version(),
-					anchor.generation())) {
+				if (!versions.anchor(entry.getKey().dimension(), entry.getKey().position(), anchor.completedTick(),
+					anchor.version(), anchor.generation())) {
 					// The boundary moved past this anchor while the light was publishing, so this chunk holds a newer
 					// state than the verified one and must not be produced from under this boundary.
 					CoWorldLog.warn("[subserver] verified snapshot anchored behind the chunk's boundary chunk={}"
@@ -720,10 +770,15 @@ public final class SubServerSnapshotInstall {
 			return state instanceof Pending pendingState ? pendingState.snapshot() : null;
 		}
 
+		/** The key one snapshot's chunk is queued, verified and anchored under. */
+		private static Key keyOf(SnapshotPackets.Snapshot snapshot) {
+			return new Key(snapshot.dimension().toString(), new ChunkPos(snapshot.x(), snapshot.z()));
+		}
+
 		/** A snapshot this child already installed: same chunk, generation, boundary and version. */
 		private boolean installed(SnapshotPackets.Snapshot snapshot) {
 			var position = new ChunkPos(snapshot.x(), snapshot.z());
-			var boundary = versions.boundary(position);
+			var boundary = versions.boundary(snapshot.dimension().toString(), position);
 			return boundary.isPresent() && boundary.get().completedTick() == snapshot.completedTick()
 				&& boundary.get().version() == snapshot.version()
 				&& ownership.generationOf(snapshot.dimension(), position).orElse(Long.MIN_VALUE)

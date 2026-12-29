@@ -70,8 +70,11 @@ public final class SnapshotGeneralInstallGameTest {
 			}
 			if (snapshotBytes.get() == null) {
 				// The source state the snapshot carries: whatever the test's structure left in the chunk, with the
-				// entities it holds, which the install and the recapture both compare as part of it.
-				snapshotBytes.set(capture(level, chunk, entitiesOf(level, chunk)));
+				// entities it holds, which the install and the recapture both compare as part of it. A capture that meets
+				// a publication in progress stages nothing, and the next tick takes it.
+				var staged = captureOrNull(level, chunk, entitiesOf(level, chunk));
+				if (staged == null) return;
+				snapshotBytes.set(staged);
 				// Now make the destination differ in more than one slot, which is what the one-slot path refuses,
 				// and add the state a general restore has to replace rather than merge. Stone, not gravel: a falling
 				// block is a scheduled tick that keeps changing the chunk after a correct install.
@@ -85,9 +88,12 @@ public final class SnapshotGeneralInstallGameTest {
 			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
 			if (result.get() != null && atVerdict.get() == null) {
 				// Compared the way the install's own verdict compares: the destination's sub-tick counter stands in
-				// for the snapshot's, and the entity rows come from the capture. Everything else must match.
-				atVerdict.set(ResidentChunkGeneralInstall.differingFieldsAsInstalled(level,
-					capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
+				// for the snapshot's, and the entity rows come from the capture. Everything else must match. A capture
+				// that meets a publication in progress records nothing, and the next tick compares.
+				var recaptured = captureOrNull(level, chunk, entitiesOf(level, chunk));
+				if (recaptured == null) return;
+				atVerdict.set(ResidentChunkGeneralInstall.differingFieldsAsInstalled(level, recaptured,
+					snapshotBytes.get(), LIMITS));
 			}
 		});
 
@@ -97,16 +103,17 @@ public final class SnapshotGeneralInstallGameTest {
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the general install refused: " + install.outcome()
-				+ " fields=" + ResidentChunkGeneralInstall.differingFieldsAsInstalled(helper.getLevel(),
-					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
-					LIMITS));
+				+ " fields=" + differingOrNone(helper.getLevel(), chunk, snapshotBytes.get()));
 			// The proof is the comparison at the verdict tail, where the chunk was exactly the snapshot's. Comparing
 			// again here would compare a chunk the level has kept ticking.
 			var fields = atVerdict.get();
 			helper.assertTrue(fields != null, "the verdict never carried a comparison");
 			helper.assertTrue(fields.isEmpty(), "the chunk did not match the snapshot at the verdict tail: " + fields);
 			var level = helper.getLevel();
-			helper.assertTrue(capture(level, chunk).length > 0, "the chunk is still capturable after the install");
+			var recaptured = captureOrNull(level, chunk, List.of());
+			// The engine is publishing at this instant, so this tick says nothing and the next one asks again.
+			if (recaptured == null) return;
+			helper.assertTrue(recaptured.length > 0, "the chunk is still capturable after the install");
 		});
 	}
 
@@ -134,7 +141,9 @@ public final class SnapshotGeneralInstallGameTest {
 			var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
 			var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
 			if (snapshotBytes.get() == null) {
-				snapshotBytes.set(capture(level, chunk, entitiesOf(level, chunk)));
+				var staged = captureOrNull(level, chunk, entitiesOf(level, chunk));
+				if (staged == null) return;
+				snapshotBytes.set(staged);
 				// More than one slot differs, which is the general install's own case.
 				level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
 				level.setBlockAndUpdate(second, Blocks.STONE.defaultBlockState());
@@ -210,7 +219,10 @@ public final class SnapshotGeneralInstallGameTest {
 			}
 			var gate = access.coworld$lightPublicationGate();
 			if (staged.get() == null) {
-				staged.set(sourceOf(level, chunk, List.of()));
+				// The staged source is a capture of its own, so a publication in progress means nothing is staged yet.
+				var source = sourceOrNull(level, chunk, List.of());
+				if (source == null) return;
+				staged.set(source);
 				var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
 				var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
 				level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
@@ -305,7 +317,13 @@ public final class SnapshotGeneralInstallGameTest {
 				// stands on the surface, like the refusal helper's stand, so it is not falling while the install runs.
 				var inSnapshot = stand(level, chunk, ground(level, chunk, 6) + 1, 6);
 				carried.set(inSnapshot.getUUID());
-				snapshotBytes.set(capture(level, chunk, List.of(inSnapshot)));
+				var staged = captureOrNull(level, chunk, List.of(inSnapshot));
+				if (staged == null) {
+					// Nothing was staged, so the stand this tick made goes with it and the next tick makes another.
+					inSnapshot.discard();
+					return;
+				}
+				snapshotBytes.set(staged);
 				inSnapshot.discard();
 				// The destination carries one the snapshot does not, so the install has to remove it.
 				stand(level, chunk, ground(level, chunk, 10) + 1, 10);
@@ -332,9 +350,7 @@ public final class SnapshotGeneralInstallGameTest {
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the entity install refused: " + install.outcome()
-				+ " fields=" + ResidentChunkGeneralInstall.differingFields(
-					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
-					LIMITS));
+				+ " fields=" + differingOrNone(helper.getLevel(), chunk, snapshotBytes.get()));
 			// Checked at the verdict tail, where the install was true: the chunk query the install verifies with, and
 			// the UUID lookup a caller would use. A later re-read would only say what the level did next.
 			helper.assertTrue(atVerdict.get() != null, "the verdict never recorded the entity");
@@ -382,6 +398,10 @@ public final class SnapshotGeneralInstallGameTest {
 					record Case(String label, ChunkPos position, boolean withEntity,
 						java.util.function.Consumer<CompoundTag> damage, byte[] wantedOverride) {
 					}
+					// The verification case hands the install another chunk's bytes, which is a capture of its own: a
+					// publication in progress means this tick stages nothing and the next one runs the cases.
+					var other = captureOrNull(level, base, List.of());
+					if (other == null) return;
 					var cases = List.of(
 						new Case("terrain", new ChunkPos(base.x() + 1, base.z() + 4), false,
 							root -> root.getList("blocks").orElseThrow().getCompound(0).orElseThrow()
@@ -396,8 +416,7 @@ public final class SnapshotGeneralInstallGameTest {
 						new Case("entities", new ChunkPos(base.x() + 5, base.z() + 4), true,
 							root -> root.getList("entities").orElseThrow().getCompound(0).orElseThrow()
 								.getCompound("data").orElseThrow().putString("id", "coworld:missing_type"), null),
-						new Case("verification", new ChunkPos(base.x() + 6, base.z() + 4), false, root -> { },
-							capture(level, base)));
+						new Case("verification", new ChunkPos(base.x() + 6, base.z() + 4), false, root -> { }, other));
 					for (var one : cases) {
 						var refusal = installWith(level, one.position(), one.withEntity(), one.damage(),
 							one.wantedOverride());
@@ -528,6 +547,40 @@ public final class SnapshotGeneralInstallGameTest {
 
 	private static byte[] capture(ServerLevel level, ChunkPos position) {
 		return capture(level, position, List.of());
+	}
+
+	/**
+	 * A capture, or null when the engine's worker holds the publication gate at this tail. A capture reads the light, so
+	 * a tick that takes one can meet a publication in progress; that is a tail to try again at, not a failure of the
+	 * test, and the tick callbacks retry on the next tick when this answers null.
+	 */
+	private static byte[] captureOrNull(ServerLevel level, ChunkPos position,
+			java.util.List<? extends net.minecraft.world.entity.Entity> entities) {
+		try {
+			return capture(level, position, entities);
+		} catch (PublishedLightGate.Busy busy) {
+			return null;
+		}
+	}
+
+	/** The install's own source, or null when the publication gate is held and the next tick has to try again. */
+	private static Source sourceOrNull(ServerLevel level, ChunkPos position,
+			java.util.List<? extends net.minecraft.world.entity.Entity> entities) {
+		try {
+			return sourceOf(level, position, entities);
+		} catch (PublishedLightGate.Busy busy) {
+			return null;
+		}
+	}
+
+	/**
+	 * A comparison for a failure message, which is only read when an assertion fails. The capture it needs can meet a
+	 * publication in progress, and a message is not the place to turn that into a second, misleading failure.
+	 */
+	private static List<String> differingOrNone(ServerLevel level, ChunkPos position, byte[] wanted) {
+		var recaptured = captureOrNull(level, position, entitiesOf(level, position));
+		if (recaptured == null) return List.of("<a publication was in progress>");
+		return ResidentChunkGeneralInstall.differingFieldsAsInstalled(level, recaptured, wanted, LIMITS);
 	}
 
 	private static byte[] capture(ServerLevel level, ChunkPos position,
