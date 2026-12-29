@@ -493,6 +493,10 @@ public final class ClientNetworkBridge {
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE,
 			(payload, context) -> handovers.toChild(payload));
+		// A group's state is for the child, which installs it; the confirmation it sends back rides the same link.
+		ClientPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupState.TYPE,
+			(payload, context) -> handovers.toChild(payload));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> distanceUpdates
 			.poll(client.options.simulationDistance().get())
 			.ifPresent(ClientPlayNetworking::send));

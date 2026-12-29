@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.handover;
 
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import io.netty.buffer.Unpooled;
@@ -18,9 +19,10 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * handover message that arrives damaged must not be repaired into a plausible one, because the next step would
  * act on a transfer nobody agreed to.
  *
- * <p>The eight handover messages cross here, and so do the two rejoin hash messages a client and its child exchange
- * when the child has to say which cached chunks it still holds. Nothing else rides this link, so a payload of any
- * other type is refused instead of being sent to a child that could not decode it.
+ * <p>The handover messages cross here, and so do the two rejoin hash messages a client and its child exchange when the
+ * child has to say which cached chunks it still holds, and the two entity group messages a transfer needs: the group's
+ * state to the child that installs it and the child's confirmation back. Nothing else rides this link, so a payload
+ * of any other type is refused instead of being sent to a child that could not decode it.
  */
 public final class HandoverRelay {
 	/** The real server's messages to the child. */
@@ -31,6 +33,10 @@ public final class HandoverRelay {
 	/** The rejoin hash exchange between a client and its child, which rides the same link. */
 	public static final byte HASH_REQUEST = 9;
 	public static final byte HASH_REPLY = 10;
+	/** One entity group's state, on its way to the child that installs it. */
+	public static final byte GROUP_STATE = 11;
+	/** The child's confirmation that a group it was sent is installed. */
+	public static final byte GROUP_INSTALLED = 12;
 	/** The child's messages to the real server. */
 	public static final byte READY = 5;
 	public static final byte FINAL_MARKER = 6;
@@ -93,6 +99,8 @@ public final class HandoverRelay {
 			case HandoverPackets.AbortApplied ignored -> ABORT_APPLIED;
 			case HashRelay.Request ignored -> HASH_REQUEST;
 			case HashRelay.Reply ignored -> HASH_REPLY;
+			case GroupPackets.EntityGroupState ignored -> GROUP_STATE;
+			case GroupPackets.EntityGroupInstalled ignored -> GROUP_INSTALLED;
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		};
 	}
@@ -109,6 +117,8 @@ public final class HandoverRelay {
 			case HandoverPackets.AbortApplied value -> HandoverPackets.AbortApplied.CODEC.encode(body, value);
 			case HashRelay.Request value -> HashRelay.Request.CODEC.encode(body, value);
 			case HashRelay.Reply value -> HashRelay.Reply.CODEC.encode(body, value);
+			case GroupPackets.EntityGroupState value -> GroupPackets.EntityGroupState.CODEC.encode(body, value);
+			case GroupPackets.EntityGroupInstalled value -> GroupPackets.EntityGroupInstalled.CODEC.encode(body, value);
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		}
 	}
@@ -125,6 +135,8 @@ public final class HandoverRelay {
 			case ABORT_APPLIED -> HandoverPackets.AbortApplied.CODEC.decode(body);
 			case HASH_REQUEST -> HashRelay.Request.CODEC.decode(body);
 			case HASH_REPLY -> HashRelay.Reply.CODEC.decode(body);
+			case GROUP_STATE -> GroupPackets.EntityGroupState.CODEC.decode(body);
+			case GROUP_INSTALLED -> GroupPackets.EntityGroupInstalled.CODEC.decode(body);
 			default -> throw new IllegalArgumentException("unknown handover frame tag");
 		};
 	}

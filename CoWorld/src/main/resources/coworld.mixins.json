@@ -11,6 +11,7 @@
 		"PersistentEntitySectionCallbackMixin",
 		"ServerKeepAliveMixin",
 		"ServerLevelEntityCallbacksMixin",
+		"ServerEntityTickHoldMixin",
 		"ServerLevelTickSourcesMixin",
 		"ServerPlayerInputMixin"
 	],

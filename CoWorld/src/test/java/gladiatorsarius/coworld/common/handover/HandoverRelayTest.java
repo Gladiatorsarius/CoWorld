@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.common.handover;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.resources.Identifier;
@@ -8,6 +9,7 @@ import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -23,6 +25,7 @@ class HandoverRelayTest {
 	private static final TransferUnit UNIT = new TransferUnit(OVERWORLD, Set.of(WEST, EAST));
 	private static final UUID SESSION = new UUID(0L, 9L);
 	private static final UUID STATE = new UUID(0L, 5L);
+	private static final UUID LEAD = new UUID(0L, 0x11L);
 	private static final HandoverPackets.OwnerRef CLIENT = new HandoverPackets.OwnerRef(SESSION);
 	private static final HandoverPackets.Boundary BOUNDARY = new HandoverPackets.Boundary(
 		Map.of(WEST, new HandoverPackets.Frontier(5, 3), EAST, new HandoverPackets.Frontier(6, 4)));
@@ -114,6 +117,21 @@ class HandoverRelayTest {
 		var extended = Arrays.copyOf(frame, frame.length + 1);
 
 		assertThrows(IllegalArgumentException.class, () -> HandoverRelay.payload(extended));
+	}
+
+	@Test
+	void relaysAGroupStateAndItsConfirmation() {
+		assertRelays(HandoverRelay.GROUP_STATE, groupState());
+		assertRelays(HandoverRelay.GROUP_INSTALLED, groupInstalled());
+	}
+
+	private static GroupPackets.EntityGroupState groupState() {
+		return new GroupPackets.EntityGroupState(7L, OVERWORLD, LEAD, 2L, 100L,
+			List.of(new GroupPackets.Member(LEAD, new byte[]{1, 2})));
+	}
+
+	private static GroupPackets.EntityGroupInstalled groupInstalled() {
+		return new GroupPackets.EntityGroupInstalled(7L, OVERWORLD, LEAD, 2L, 100L);
 	}
 
 	private static void assertRelays(byte tag, net.minecraft.network.protocol.common.custom.CustomPacketPayload target) {

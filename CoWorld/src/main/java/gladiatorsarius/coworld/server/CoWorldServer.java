@@ -46,6 +46,7 @@ import gladiatorsarius.coworld.server.handover.HandoverPeers;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
+import gladiatorsarius.coworld.server.entity.ServerEntityHandover;
 import gladiatorsarius.coworld.server.ownership.MovementClaims;
 import gladiatorsarius.coworld.server.playerborder.PlayerBorderCoordinator;
 import gladiatorsarius.coworld.server.rejoin.RejoinHashExchange;
@@ -125,6 +126,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static final MovementClaims movementClaims = new MovementClaims();
 	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
 	private static PlayerBorderCoordinator playerBorders;
+	/** Which group the committed ledger makes authoritative where, and every group on its way to another owner. */
+	private static ServerEntityHandover entityHandover;
 	/** What each accepted session declared it already holds, and the answer its next capture gets. */
 	private static RejoinHashExchange rejoinHashes;
 	private static ClaimEligibility claimEligibility;
@@ -200,6 +203,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownershipSessions = ownership == null ? null : new OwnershipSessions();
 			playerBorders = ownership == null ? null : new PlayerBorderCoordinator(ownership.ledger(),
 				dimension -> knownDimension(server, dimension), config.playerHandoverPredictionTicks());
+			entityHandover = ownership == null || ownershipSessions == null ? null
+				: new ServerEntityHandover(ownership.ledger(), ownershipSessions,
+					dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)));
+			if (entityHandover != null) entityHandover.install();
 			rejoinHashes = ownership == null ? null : new RejoinHashExchange();
 			claimRounds = ownership == null || borders == null ? null
 				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
@@ -289,6 +296,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			inputPath = null;
 			pendingDrops = null;
 			playerBorders = null;
+			var entityView = entityHandover;
+			if (entityView != null) entityView.clear();
+			entityHandover = null;
 			rejoinHashes = null;
 			forwardPlayerInput = false;
 			modStateEvidence = ModStateEvidence.NONE;
@@ -391,6 +401,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			guardSubServerTps(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 			tickPlayerBorders(server, server.getTickCount());
+			var entityView = entityHandover;
+			if (entityView != null) entityView.tick(server, server.getTickCount());
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
@@ -400,6 +412,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.AbortApplied.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupInstalled.TYPE,
+			(payload, context) -> receiveGroupInstalled(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerFailed.TYPE,
 			(payload, context) -> receiveChildFailure(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
@@ -709,6 +724,20 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 										MinecraftServer server) {
 		var coordinator = handovers;
 		if (coordinator != null) coordinator.receive(reporter, payload, server.getTickCount());
+	}
+
+	/**
+	 * One destination's confirmation that a group it was sent is installed. The session comes from the connection that
+	 * sent it, so a message cannot confirm another session's transfer.
+	 */
+	private static void receiveGroupInstalled(ServerPlayer player,
+			gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupInstalled installed) {
+		var handover = entityHandover;
+		var owned = ownershipSessions;
+		if (handover == null || owned == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		handover.receive(new OwnershipLedger.SubServer(session), installed);
 	}
 
 	private static void receiveHandover(ServerPlayer player, CustomPacketPayload payload) {
