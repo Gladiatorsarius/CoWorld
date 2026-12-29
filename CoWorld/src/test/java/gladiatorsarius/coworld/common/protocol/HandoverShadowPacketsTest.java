@@ -18,6 +18,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -304,6 +305,30 @@ class HandoverShadowPacketsTest {
 
 		assertEquals(HandoverShadowPackets.MAX_MEMBERS,
 			HandoverShadowPackets.ShadowHashRequest.CODEC.decode(buf).unit().chunks().size());
+	}
+
+	@Test
+	void membersAreWrittenInCanonicalOrderWhateverTheSetIterates() {
+		// This set's own order is not the canonical one, which the assertion below checks: without the sort the
+		// members would travel in this order and a receiver would pair each boundary with another member.
+		var spread = Set.of(new ChunkPos(0, 0), new ChunkPos(1, 1), new ChunkPos(2, 2));
+		var unit = new TransferUnit(OVERWORLD, spread);
+		var canonical = new ArrayList<>(spread);
+		canonical.sort(java.util.Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
+		assertFalse(new ArrayList<>(unit.chunks()).equals(canonical),
+			"this test needs a unit whose own order is not the canonical one, got " + unit.chunks());
+
+		var buf = buffer();
+		HandoverShadowPackets.ShadowHashRequest.CODEC.encode(buf,
+			new HandoverShadowPackets.ShadowHashRequest(4L, unit, boundaryOf(unit)));
+		buf.readLong();
+		int nameLength = buf.readVarInt();
+		buf.readBytes(nameLength);
+		assertEquals(canonical.size(), buf.readVarInt());
+		for (var member : canonical) {
+			assertEquals(member.x(), buf.readInt(), "members are written in canonical order");
+			assertEquals(member.z(), buf.readInt(), "members are written in canonical order");
+		}
 	}
 
 	@Test
