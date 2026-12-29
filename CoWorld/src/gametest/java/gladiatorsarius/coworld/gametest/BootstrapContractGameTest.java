@@ -13,6 +13,8 @@ import gladiatorsarius.coworld.common.sync.CachePublisher;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.arbitration.TpsGuard;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
@@ -23,6 +25,7 @@ import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 
@@ -367,6 +370,41 @@ public final class BootstrapContractGameTest {
 		sessions.session(session).applyReduction(99);
 		helper.assertTrue(reach.radiusOf(session) == 0,
 			"the reach clamps at zero instead of going negative, got " + reach.radiusOf(session));
+		helper.succeed();
+	}
+
+	/**
+	 * The simulation-distance trigger of handover.md: a client's accepted update recomputes the session's radius, and
+	 * that recomputed radius is the reach the claim path samples, so the same member stops being requested once the
+	 * client reports a smaller distance. No other input changes: the ledger, the unit and the player stay where they
+	 * were, which is what makes this the trigger and not a coincidence of a second signal.
+	 */
+	@GameTest
+	public void anAcceptedSimulationDistanceUpdateChangesWhatTheSessionMayClaim(GameTestHelper helper) {
+		Identifier dimension = helper.getLevel().dimension().identifier();
+		var position = helper.absolutePos(new BlockPos(0, 100, 0));
+		var member = new TransferUnit(dimension,
+			Set.of(new ChunkPos(position.getX() >> 4, position.getZ() >> 4)));
+		var fiveChunksAway = new ClaimArbiter.Position(dimension, position.getX() + 5 * 16, position.getZ());
+		SessionManager sessions = new SessionManager(4);
+		UUID session = sessions.acceptSession(8, 8);
+		LiveClaimFacts.ClaimRadius reach = LiveClaimFacts.effective(sessions, 8);
+		helper.assertTrue(ClaimArbiter.requests(member, fiveChunksAway, reach.radiusOf(session)),
+			"a member 5 chunks away must be requested at the radius the session was accepted with");
+
+		helper.assertTrue(sessions.applySimulationDistance(session, 3, 1, 8)
+				== SessionManager.UpdateResult.ACCEPTED,
+			"the client's smaller simulation distance must be accepted");
+		helper.assertTrue(reach.radiusOf(session) == 3,
+			"the accepted update must recompute the radius, got " + reach.radiusOf(session));
+		helper.assertFalse(ClaimArbiter.requests(member, fiveChunksAway, reach.radiusOf(session)),
+			"the same member must stop being requested once the session's radius drops to 3");
+
+		helper.assertTrue(sessions.applySimulationDistance(session, 8, 1, 8)
+				== SessionManager.UpdateResult.STALE_SEQUENCE,
+			"a replayed update must be refused as stale");
+		helper.assertTrue(reach.radiusOf(session) == 3,
+			"a refused update must leave the radius exactly as it was, got " + reach.radiusOf(session));
 		helper.succeed();
 	}
 
