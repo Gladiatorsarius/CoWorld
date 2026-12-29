@@ -125,7 +125,7 @@ Live block entities save through the native full-metadata `ValueOutput` overload
 | 5 | `LevelTicks` container maps and transient dispatch collections | Cross-check/consistency at capture; not authoritative content. |
 | 6 | `PistonMovingBlockEntity` transient fields | `progress`, `lastTicked`, `deathTicks` are not fully saved. |
 | 7 | `Entity` `random` and transient counters | Per-entity RNG and tick continuity. |
-| 8 | `CollectingNeighborUpdater` internals | Last resort only; see [neighbor updates](#neighbor-updates). |
+| 8 | `CollectingNeighborUpdater` internals | Not used. The updater drains inside the tick, so the empty-at-boundary property cannot fail on 26.3; see [neighbor updates](#neighbor-updates). |
 | 9 | `Mob.target`, `GoalSelector`, `WrappedGoal`, `Goal` transient state | Target references and running or locked goals. |
 | 10 | `PathNavigation`, `Brain`, `Sensor`, `Sensing` transient state | Path, activity and sensing continuity. |
 
@@ -134,7 +134,7 @@ Rules for every site:
 - The accessor declares the expected owner class, member name, member type and, for a method, the descriptor. The mod verifies the declaration at startup against the pinned artifact. A mismatch is a fail-closed error, not a warning.
 - Accessors are narrow. No broad "reflect over all fields" helper, and no accessor that mutates state outside capture/restore.
 - A mixin is used only where an accessor cannot reach the member. Every mixin is listed with its site number and reason in the implementation, and the list is kept beside the code.
-- Site 8 is enabled only if the empty-at-boundary invariant in [neighbor updates](#neighbor-updates) fails in testing. Its use must be documented at the call site and in this section.
+- Site 8 is not used: the updater drains inside the tick, so the empty-at-boundary property cannot fail on 26.3, and the game-test canary is its only reader.
 - Category 5 is diagnostic. If `LevelTicks` and `LevelChunkTicks` disagree at capture, fail closed rather than choosing one. `NativeScheduledTickBoundary` checks both registered container identities and the next-due index against each native queue head, and requires the transient dispatch collections to be empty before `ChunkSnapshotCapture` writes a root. A pending native NBT list is not part of the due index; the queue capture still reads it explicitly. This is read-only and does not establish the tick tail or global tick eligibility.
 
 ## Native source capture entry point
@@ -151,15 +151,15 @@ There is no supported exclusive scoped pause for this path. In 26.3, `ChunkTaskD
 
 Vanilla scheduled dispatch runs against the level's game time. Making the target ineligible for dispatch would still allow new rows to be scheduled and would leave due rows behind as shared game time advanced. It would not stop block events, neighbor updates, entity work, block-entity ticks or per-chunk random, weather and spawning paths, each of which has its own entry point. Until the runtime closes these paths and proves the exact logical continuation, treat native singleton pause eligibility as unsupported: no live hold, no final-stop acknowledgement and no tick grant. Do not drop work to force a quiet tail or use a whole-level freeze to claim a scoped pause.
 
-Manual runtime checks for `inspect` (all are point-in-time observations, not hold tests):
+Manual runtime checks for `inspect` (all are point-in-time observations, not hold tests). Two rows are asserted by a game test, `NativeSchedulerEligibilityGameTest`: an inspection from another thread, and an eligible resident chunk inspected on the server thread. They stay in the table because they are the same observation, and they are no longer manual:
 
 | Fixture condition at inspection | Expected result |
 |---|---|
-| Exact resident chunk on its server thread, normal non-debug level, block-ticking holder and loaded entities | `ELIGIBLE_FOR_SCHEDULED_DISPATCH`, whether or not a row is pending. |
+| Exact resident chunk on its server thread, normal non-debug level, block-ticking holder and loaded entities | `ELIGIBLE_FOR_SCHEDULED_DISPATCH`, whether or not a row is pending. Asserted by a game test. |
 | Detached, replaced, or wrong-level chunk object on the server thread | `NOT_RESIDENT`, without loading a chunk. |
 | Exact resident chunk on its server thread, but outside native block-ticking range or with entities not yet loaded | `CHUNK_NOT_TICKING_WITH_ENTITIES_LOADED`. |
 | Exact resident chunk on its server thread, debug world or frozen with no step running | `LEVEL_NOT_RUNNING_SCHEDULED_TICKS`. |
-| Inspection from another thread | `WRONG_THREAD`, before looking up the resident chunk. |
+| Inspection from another thread | `WRONG_THREAD`, before looking up the resident chunk. Asserted by a game test. |
 
 ## `random` compound
 
@@ -264,7 +264,7 @@ Emit `extra.block_events` as a list of compounds `{x: Int, y: Int, z: Int, block
 - Capture only events whose position is in the transfer unit, in `blockEvents` iteration order.
 - A level that is not a `ServerLevel` has no boundary queue, so capture emits an empty list.
 - `BlockEventCapture.replaceAtPausedTickTail` uses a staged exact-unit envelope at the caller-owned paused tail on the server thread. This slice requires a resident singleton in the same dimension and at the same completed logical tick. It decodes the exact fields and registry keys, checks the reschedule list is empty, and rejects out-of-chunk and repeated identical input rows before effects. Distinct parameter pairs at one position remain distinct.
-- Replace only that chunk’s events in `blockEvents` in captured order. Other chunks’ events retain their relative order. On a runtime error, attempt to restore the exact original native queue order, and keep the pause through failure. `isHandlingTick()` becoming false does not prove that the level has finished entity ticking or that the caller owns the pause. The caller establishes the real completed tail and current attempt independently. The primitive installs no other state and has no production caller.
+- Replace only that chunk’s events in `blockEvents` in captured order. Other chunks’ events retain their relative order. On a runtime error, attempt to restore the exact original native queue order, and keep the pause through failure. `isHandlingTick()` becoming false does not prove that the level has finished entity ticking or that the caller owns the pause. The caller establishes the real completed tail and current attempt independently. The primitive installs no other state. The general install calls it after the scheduled queues and before its recapture, and a refused replacement refuses the install.
 - An empty list is valid and is the common case.
 - Cross-chunk ordering is not preserved by this field. The existing [sync ordering](sync.md) and whole-set rules decide which unit runs first.
 
@@ -303,9 +303,9 @@ Biomes reach the destination only through that staging: an install writes the sn
 
 ## Neighbor updates
 
-**Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. Capture asserts this in tests and debug builds.
+**Proposed.** The intended invariant is that `CollectingNeighborUpdater` is empty at the completed boundary: `stack` and `addedThisLayer` are empty and `count` is zero. On 26.3 that cannot fail: `addAndRun` pushes a cascade and drains it inside the same tick, and `count` returns to zero as the outermost cascade unwinds, so the collections hold state only while a cascade runs and never across a tick boundary. The game test asserts the property anyway, as a canary: a vanilla version that left the queue populated across a tick would fail it, and that is the signal to define an encoding. Capture reads none of it.
 
-If testing proves the invariant can fail, enable accessor category 8 and capture `stack`, `addedThisLayer` and `count` in order, including each inner update type's fields. The exact per-type member encoding is **Unresolved** until that test exists. Until then, a non-empty updater at capture fails closed; it is never silently dropped.
+Accessor category 8 has no production accessor. The canary reads the updater from the game-test source set, so nothing on a capture path claims site 8.
 
 ## Entities and AI
 
@@ -474,7 +474,9 @@ Any of these declines offloading for the affected world or chunk and makes the a
 | `keepPacked` or coordinate keys survive into canonical `block_entities.data` | Decline. |
 | Coordinate validation fails under the validating variant | Decline. |
 | Non-empty `blockEventsToReschedule` at capture | Decline. |
-| Non-empty `CollectingNeighborUpdater` at capture (until site 8 exists) | Decline. |
+| More than 256 boundary `block_events` rows in one unit | Decline: the queue is level-global and dispatched on the next tick, so an uncapped list would let a relayed snapshot queue unbounded work for the whole level. |
+| A refusal after the block-event section (light, entities, verification) | Decline. The caller keeps the chunk paused, but that does not contain the block events: the queue is level-global and dispatches on the next tick whatever the caller does with the chunk, so those events run against a chunk that is neither its old state nor the snapshot's. Pausing the chunk limits the damage to that chunk; it does not prevent the dispatch. |
+| Non-empty `CollectingNeighborUpdater` at capture | Not checked at capture; the game-test canary is the only reader. |
 | Non-`FULL` `chunk_status` at capture | Decline. |
 | Non-empty `UpgradeData` or non-null `BlendingData` | Decline. |
 | Non-empty `redstone` compound in V1 | Decline. |
@@ -529,7 +531,6 @@ Debug:
 - `[adapter] capture end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}`
 - `[adapter] restore start unit={} tick={}`
 - `[adapter] restore end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}`
-- `[adapter] boundary block_events={} reschedule={} neighbor_updater_empty={} ticks_consistent={}`
 - `[adapter] manifest entry used kind={} target={}`
 - `[adapter] goal coverage miss goal_class={} entity_type={}`
 - `[adapter] rng routing tick={} routed={} unscoped={}`
@@ -547,7 +548,7 @@ Every message is listed in [loggingmessages](loggingmessages.md).
 
 ## Unresolved and open questions
 
-1. **Neighbor-update encoding (test-gated).** Keep site 8 off unless the empty-at-boundary invariant fails. If it fails, define the per-type member encoding before enabling.
+1. **Neighbor-update encoding (closed for V1).** Site 8 is off and no encoding is defined. On 26.3 the updater drains inside the tick, so the empty-at-boundary property cannot fail and capture needs nothing from it; the game test is a canary for a version bump that changes that.
 2. **Cross-chunk block-event ordering.** The field preserves within-unit order only. Confirm that [sync](sync.md) ordering is sufficient, or pin order-sensitive units.
 3. **Entity overlay completeness.** The overlay table is a starting point; the per-class save/load round-trip test is the authority. A class that fails the round trip is pinned until its overlay is declared.
 4. **`rejoin.md` wording change.** Replacing the "not yet specified" paragraph with a pointer to this document is a doc edit that should land with approval, not before.
