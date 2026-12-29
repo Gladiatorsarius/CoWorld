@@ -8,12 +8,29 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
 /** Private, verified byte snapshot for one offer. It is never loaded or executed. */
 public final class FrozenExecutionSource implements SyncAdmission.PartSource, AutoCloseable {
 	private static final int BUFFER_BYTES = 64 * 1024;
+	/**
+	 * How many files are copied at once. A revision is hundreds of megabytes and every entry is written at its own
+	 * offset, so the copies do not depend on each other; the freeze sits on the join path, ahead of the manifest the
+	 * session waits for.
+	 */
+	private static final int COPY_THREADS = Math.clamp(Runtime.getRuntime().availableProcessors(), 1, 4);
+	private static final ExecutorService COPY_POOL = Executors.newFixedThreadPool(COPY_THREADS, task -> {
+		Thread thread = new Thread(task, "coworld-frozen-copy");
+		thread.setDaemon(true);
+		return thread;
+	});
 	private final SyncManifest manifest;
 	private final FileChannel file;
 	private final long[] starts;
@@ -43,14 +60,7 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 			}
 			snapshot = FileChannel.open(temp, StandardOpenOption.READ, StandardOpenOption.WRITE,
 				StandardOpenOption.DELETE_ON_CLOSE, LinkOption.NOFOLLOW_LINKS);
-			ExecutionSource resolver = new ExecutionSource(roots);
-			ByteBuffer buffer = ByteBuffer.allocate(BUFFER_BYTES);
-			for (int index = 0; index <= entries; index++) {
-				byte[] expected = index == entries ? manifest.runtimeArtifact().sha256()
-					: manifest.manifest().get(index).sha256();
-				copyVerified(resolver.resolve(manifest, index), snapshot, buffer,
-					starts[index + 1] - starts[index], expected);
-			}
+			copyAll(manifest, roots, snapshot, starts);
 			captured = true;
 			return new FrozenExecutionSource(manifest, snapshot, starts);
 		} finally {
@@ -62,11 +72,51 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 		}
 	}
 
-	private static void copyVerified(Path input, FileChannel output, ByteBuffer buffer,
-									 long length, byte[] expected) throws IOException, SyncFailure {
+	/**
+	 * Copies and verifies every entry at its own offset, on the copy pool. Each entry's bytes are read, hashed and
+	 * written at that entry's position in the frozen file, so the copies need no order between them. The first failure
+	 * fails the whole capture, and every task is collected before the channel is handed over, so nothing is still
+	 * writing when the caller starts reading.
+	 */
+	private static void copyAll(SyncManifest manifest, SelectedRoots roots, FileChannel snapshot, long[] starts)
+		throws IOException, SyncFailure {
+		int entries = manifest.manifest().size();
+		ExecutionSource resolver = new ExecutionSource(roots);
+		List<Future<?>> copies = new ArrayList<>(entries + 1);
+		for (int index = 0; index <= entries; index++) {
+			Path input = resolver.resolve(manifest, index);
+			long offset = starts[index];
+			long length = starts[index + 1] - offset;
+			byte[] expected = index == entries ? manifest.runtimeArtifact().sha256()
+				: manifest.manifest().get(index).sha256();
+			copies.add(COPY_POOL.submit(() -> {
+				copyVerified(input, snapshot, offset, length, expected);
+				return null;
+			}));
+		}
+		Throwable failure = null;
+		for (Future<?> copy : copies) {
+			try {
+				copy.get();
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				failure = interrupted;
+			} catch (ExecutionException failed) {
+				if (failure == null) failure = failed.getCause();
+			}
+		}
+		if (failure instanceof SyncFailure syncFailure) throw syncFailure;
+		if (failure instanceof IOException ioFailure) throw ioFailure;
+		if (failure != null) throw new IllegalStateException("frozen revision copy failed", failure);
+	}
+
+	private static void copyVerified(Path input, FileChannel output, long offset, long length, byte[] expected)
+		throws IOException, SyncFailure {
 		MessageDigest digest = ManifestBuilder.digest();
+		ByteBuffer buffer = ByteBuffer.allocate(BUFFER_BYTES);
 		try (FileChannel source = FileChannel.open(input, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
 			long remaining = length;
+			long position = offset;
 			while (remaining > 0) {
 				buffer.clear().limit((int) Math.min(buffer.capacity(), remaining));
 				int read = source.read(buffer);
@@ -77,7 +127,7 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 				buffer.flip();
 				digest.update(buffer.asReadOnlyBuffer());
 				while (buffer.hasRemaining()) {
-					output.write(buffer);
+					position += output.write(buffer, position);
 				}
 			}
 			if (source.size() != length || !MessageDigest.isEqual(digest.digest(), expected)) {
