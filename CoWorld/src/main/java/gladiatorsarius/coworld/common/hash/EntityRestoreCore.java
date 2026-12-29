@@ -63,11 +63,6 @@ public final class EntityRestoreCore {
 	}
 
 	/**
-	 * The saved data without the links it carries, so creating the entity does not create or attach its passengers.
-	 * The capture writes them as {@code passengers} and {@code vehicle} next to the vanilla fields and removes the
-	 * vanilla {@code Passengers} list, so both spellings are taken out.
-	 */
-	/**
 	 * Whether a saved entity type is a player. A player is never a member of a transfer unit - it has its own authority
 	 * path - so both the snapshot graph and the group install refuse one, and this is the rule they share.
 	 */
@@ -75,6 +70,11 @@ public final class EntityRestoreCore {
 		return typeId != null && typeId.equals(Identifier.withDefaultNamespace("player"));
 	}
 
+	/**
+	 * The saved data without the links it carries, so creating the entity does not create or attach its passengers.
+	 * The capture writes them as {@code passengers} and {@code vehicle} next to the vanilla fields and removes the
+	 * vanilla {@code Passengers} list, so both spellings are taken out.
+	 */
 	public static CompoundTag withoutPassengers(CompoundTag data) {
 		Objects.requireNonNull(data, "data");
 		var copy = data.copy();
