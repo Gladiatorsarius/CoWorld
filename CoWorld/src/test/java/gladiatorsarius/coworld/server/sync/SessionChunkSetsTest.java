@@ -35,6 +35,14 @@ class SessionChunkSetsTest {
 	}
 
 	@Test
+	void theSquaresAreCentredOnTheSessionsChunk() {
+		var sets = SessionChunkSets.around(DIMENSION, new ChunkPos(5, -3), 0, 1, SESSION, owning());
+
+		assertTrue(sets.view().contains(new ChunkPos(6, -2)), "one chunk east of the centre");
+		assertTrue(sets.view().contains(new ChunkPos(4, -4)), "one chunk north west of the centre");
+	}
+
+	@Test
 	void anotherSessionsChunkIsNotThisSessionsOwnership() {
 		var sets = SessionChunkSets.around(DIMENSION, new ChunkPos(0, 0), 1, 0, SESSION,
 			(dimension, position) -> Optional.of(OTHER));

@@ -86,6 +86,17 @@ class ConsolidationAttemptLedgerTest {
     }
 
     @Test
+    void aHoldCanBeGrantedAtTickZeroAndIsTimedFromThere() {
+        var ledger = new OwnershipLedger(100);
+        var unit = new TransferUnit(WORLD, Set.of(A));
+        var hold = ledger.reserveConsolidation(unit, Map.of(A, new Ownership(INSTANCE, 0)), 0).orElseThrow();
+
+        assertTrue(ledger.expireConsolidation(hold, 0).isEmpty(), "the deadline counts from the grant tick");
+        assertFalse(ledger.retireConsolidation(hold), "a timed hold ends by deadline or abort, not by retirement");
+        assertTrue(ledger.expireConsolidation(hold, 100).isPresent(), "a hold granted at zero still expires");
+    }
+
+    @Test
     void detachedHoldCannotAcquireADeadlineLater() {
         var ledger = ledger();
         var hold = ledger.reserveConsolidation(UNIT, OLD).orElseThrow();

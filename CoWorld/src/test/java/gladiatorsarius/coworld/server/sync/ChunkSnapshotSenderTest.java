@@ -220,6 +220,15 @@ class ChunkSnapshotSenderTest {
 	}
 
 	@Test
+	void aBoundaryAtTheStartOfTheWorldIsAccepted() {
+		var boundary = new ChunkSnapshotSender.Boundary(0L, 0L, 0L);
+
+		assertEquals(0L, boundary.completedTick(), "tick zero is a boundary, not a negative one");
+		assertEquals(0L, boundary.version());
+		assertEquals(0L, boundary.generation());
+	}
+
+	@Test
 	void aCaptureTheBudgetRefusesKeepsItsTurn() {
 		var budget = new ServerCaptureBudget();
 		var order = new java.util.ArrayList<ChunkHashComparer.ChunkKey>();

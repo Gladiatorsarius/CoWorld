@@ -35,6 +35,38 @@ class OwnershipLedgerTest {
 	private final OwnershipLedger ledger = new OwnershipLedger(10);
 
 	@Test
+	void aNonPositiveOfferTimeoutIsRefused() {
+		assertThrows(IllegalArgumentException.class, () -> new OwnershipLedger(0));
+		assertThrows(IllegalArgumentException.class, () -> new OwnershipLedger(-1));
+	}
+
+	@Test
+	void theOfferIdBudgetAllowsAnEmptyBatchAndRefusesANegativeOne() {
+		assertTrue(ledger.hasOfferIdCapacity(0));
+		assertFalse(ledger.hasOfferIdCapacity(-1));
+	}
+
+	@Test
+	void aCompletedTransferTellsTheCommitListenerOnce() {
+		var commits = new java.util.ArrayList<Commit>();
+		ledger.onCommit(commits::add);
+
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+
+		assertEquals(1, commits.size(), "the listener hears the one commit and nothing else");
+		assertEquals(FINAL, commits.getFirst().installed());
+	}
+
+	@Test
+	void aCompletedTransferMovesTheCommitCounter() {
+		long before = ledger.commits();
+
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+
+		assertEquals(before + 1, ledger.commits());
+	}
+
+	@Test
 	void exactAndOverlappingUnitsShareTheSameReservationButDimensionsDoNot() {
 		offer(INSTANCE, ALICE, 100);
 
@@ -546,6 +578,7 @@ class OwnershipLedgerTest {
 		var reclaim = ledger.reclaim(ALICE);
 
 		assertEquals(List.of(attempt), retired);
+		assertTrue(ledger.abandonSource(ALICE).isEmpty(), "a retired attempt is not retired a second time");
 		assertEquals(Set.of(WEST, EAST), reclaim.reclaimed().stream().map(ReclaimedMember::position)
 			.collect(Collectors.toSet()));
 		assertSame(INSTANCE, ledger.ownership(OVERWORLD, WEST).owner());
@@ -568,6 +601,7 @@ class OwnershipLedgerTest {
 		var retired = ledger.abandonSource(ALICE);
 
 		assertEquals(List.of(stopped), retired);
+		assertTrue(ledger.abandonSource(ALICE).isEmpty(), "a released cancel is not released a second time");
 		assertEquals(Set.of(WEST, EAST), ledger.reclaim(ALICE).reclaimed().stream()
 			.map(ReclaimedMember::position).collect(Collectors.toSet()));
 		assertSame(INSTANCE, ledger.ownership(OVERWORLD, WEST).owner());
