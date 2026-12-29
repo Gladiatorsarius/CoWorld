@@ -35,7 +35,11 @@ public final class SubServerStops {
 		Optional<SubServerChunkVersions.Boundary> completed(Identifier dimension, ChunkPos position);
 	}
 
-	/** Where the boundary an install anchored a member to comes from, which tells a produced tick from an anchored one. */
+	/**
+	 * Where a member's install anchor comes from: the boundary the install itself put the chunk at, which no produced
+	 * cycle moves. A stop compares it with the boundary the driver produced, so a produced boundary that still names the
+	 * anchor is a member no cycle has reported a completed tick for.
+	 */
 	public interface Anchors {
 		Optional<SubServerChunkVersions.Boundary> anchored(Identifier dimension, ChunkPos position);
 	}

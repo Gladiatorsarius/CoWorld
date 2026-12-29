@@ -675,4 +675,26 @@ class SubServerSnapshotIntakeTest {
 			"the older snapshot was installed over the pending newer one");
 		assertEquals(1, intake.pendingCount(), "the pending install was dropped for an older snapshot");
 	}
+
+	@Test
+	void aSnapshotBehindTheProducedFrontierIsRefused() {
+		own(CHUNK);
+		var intake = intake(4);
+		assertTrue(intake.accept(snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION)));
+		assertEquals(1, intake.drainAtTickTail(installer()).stream()
+			.filter(attempt -> attempt.installed() != null).count(), "the snapshot at the install tick was installed");
+		// A cycle then produces five ticks past the install, which moves the boundary a stale check measures a
+		// snapshot against without touching where the install put the chunk.
+		assertTrue(versions.produced(DIMENSION, CHUNK, TICK + 5, VERSION + 1));
+
+		assertTrue(intake.accept(snapshot(SESSION, CHUNK, TICK + 2, VERSION + 1, GENERATION)));
+		var refused = intake.drainAtTickTail(installer());
+
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_SUPERSEDED, refused.getFirst().refusal(),
+			"a snapshot behind the produced frontier was installed");
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 5, VERSION + 1),
+			versions.boundary(DIMENSION, CHUNK).orElseThrow(), "the produced boundary moved backwards");
+		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION),
+			versions.installedAnchor(DIMENSION, CHUNK).orElseThrow(), "production moved the install anchor");
+	}
 }

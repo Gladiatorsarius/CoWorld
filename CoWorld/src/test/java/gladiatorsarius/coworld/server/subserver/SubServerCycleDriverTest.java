@@ -192,6 +192,25 @@ class SubServerCycleDriverTest {
 	}
 
 	@Test
+	void aProducedCycleLeavesTheInstallAnchorWhereTheInstallPutIt() {
+		assertTrue(versions.anchor(DIMENSION, CHUNK, TICK, VERSION), "the install anchored the chunk");
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		assertTrue(driver.track(null, scope(CHUNK), SELECTED, boundary(TICK, VERSION), HISTORY, List.of()));
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
+
+		driver.tail(noEntities(), TICK + 1).orElseThrow();
+
+		// Production moves the boundary a stale check reads, and leaves the anchor a stop reply reads where the install
+		// put it: an anchor that followed production would make every produced chunk read as anchored, and its reply
+		// would be refused for a tick that has completed.
+		assertEquals(new SubServerChunkVersions.Boundary(TICK + 1, VERSION),
+			versions.boundary(DIMENSION, CHUNK).orElseThrow());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION),
+			versions.installedAnchor(DIMENSION, CHUNK).orElseThrow(), "the install anchor moved with production");
+	}
+
+	@Test
 	void aTrackedChunkEmitsOneCyclePerCompletedTick() {
 		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
 			new byte[] {1}));

@@ -91,7 +91,7 @@ class SubServerStopsTest {
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
 
-		assertEquals(1, stops.capture(oneTickPast(versions), versions::boundary, channel, 40L), "the stop is frozen once");
+		assertEquals(1, stops.capture(oneTickPast(versions), versions::installedAnchor, channel, 40L), "the stop is frozen once");
 		var pending = stops.nextToReport(41L);
 
 		assertNotNull(pending, "the tail after the capture answers it");
@@ -122,7 +122,7 @@ class SubServerStopsTest {
 			}
 			return versions.boundary(dimension, position)
 				.map(boundary -> new SubServerChunkVersions.Boundary(boundary.completedTick() + 1, boundary.version()));
-		}, versions::boundary, channel, 40L);
+		}, versions::installedAnchor, channel, 40L);
 
 		assertEquals(1, captured, "only the attempt still in the book is frozen");
 		assertNotNull(stops.nextToReport(41L), "and the one still in the book is answered");
@@ -137,7 +137,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
-		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::installedAnchor, channel, 40L);
 
 		assertNull(stops.nextToReport(40L), "the tick after the stop has not completed at the tail that froze it");
 		assertNotNull(stops.nextToReport(41L), "it is answered one tail later");
@@ -153,7 +153,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(9L, UNIT));
-		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::installedAnchor, channel, 40L);
 
 		var pending = stops.nextToReport(41L);
 
@@ -175,7 +175,7 @@ class SubServerStopsTest {
 
 		// The source reports exactly the anchor, which is what happens when no cycle has run for this chunk - or when the
 		// cycles are registered after the capture. Either way a reply now would name a tick nothing produced.
-		stops.capture(versions::boundary, versions::boundary, channel, 40L);
+		stops.capture(versions::boundary, versions::installedAnchor, channel, 40L);
 		var pending = stops.nextToReport(41L);
 
 		assertNotNull(pending);
@@ -186,6 +186,28 @@ class SubServerStopsTest {
 			"and no window is encoded for a reply that cannot be sent - the lane still comes back from frozen()");
 		assertTrue(pending.getValue().frozen().containsKey(CHUNK),
 			"which is what the hand-back restores from");
+	}
+
+	@Test
+	void aProducedCycleIsWhatMakesTheReplyAnswerable() {
+		var channel = channel();
+		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(1L, CAUSE)));
+		var versions = new SubServerChunkVersions();
+		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
+		assertTrue(versions.produced(WORLD, CHUNK, 41L, 4L), "the cycle moved the produced boundary past the anchor");
+		var stops = new SubServerStops();
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
+
+		// The driver reports 41 and the install put the chunk at 40, so a cycle has reported a completed tick and the
+		// reply names it. With one map holding both, the produced boundary was the anchor it was compared with, and this
+		// reply was refused for a tick that had completed.
+		stops.capture(versions::boundary, versions::installedAnchor, channel, 41L);
+		var pending = stops.nextToReport(42L);
+
+		assertNotNull(pending);
+		assertNull(pending.getValue().refusal(), "a produced tick past the install anchor answers the reply");
+		assertTrue(pending.getValue().windows().containsKey(CHUNK), "and the window travels with it");
+		assertEquals(41L, pending.getValue().stoppedAt().get(CHUNK), "the reply names the tick the cycle produced");
 	}
 
 	@Test
@@ -206,7 +228,7 @@ class SubServerStopsTest {
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(11L, unit));
 
-		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::installedAnchor, channel, 40L);
 		var pending = stops.nextToReport(41L);
 
 		assertNotNull(pending);
@@ -228,7 +250,7 @@ class SubServerStopsTest {
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(12L, unit));
 
-		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::installedAnchor, channel, 40L);
 		var pending = stops.nextToReport(41L);
 
 		assertNotNull(pending);
@@ -250,7 +272,7 @@ class SubServerStopsTest {
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(13L, unit));
 
-		stops.capture(versions::boundary, versions::boundary, channel, 40L);
+		stops.capture(versions::boundary, versions::installedAnchor, channel, 40L);
 		var pending = stops.nextToReport(41L);
 
 		assertNotNull(pending);
@@ -266,7 +288,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(14L, UNIT));
-		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::installedAnchor, channel, 40L);
 		var answered = stops.nextToReport(41L);
 		assertNotNull(answered);
 		assertFalse(answered.getValue().windows().isEmpty(), "the capture encoded the window it carried");
@@ -292,7 +314,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
-		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::installedAnchor, channel, 40L);
 
 		var dropped = stops.abort(7L);
 
@@ -324,7 +346,7 @@ class SubServerStopsTest {
 		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
 		var stops = new SubServerStops();
 		assertEquals(SubServerStops.Admission.NEW, stops.stop(7L, UNIT));
-		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
+		stops.capture(oneTickPast(versions), versions::installedAnchor, channel, 40L);
 		var refused = new java.util.ArrayList<Long>();
 
 		// The selection is "not answered yet", so a refusal that left its attempt in place would be selected again on

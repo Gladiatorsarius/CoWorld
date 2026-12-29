@@ -192,21 +192,23 @@ public final class SubServerCycleDriver {
 	}
 
 	/**
-	 * Records the boundary each produced chunk reached in the cycle just emitted, so the record the installs read moves
-	 * with production rather than staying at the anchor: without it the stale check accepts a snapshot older than the
-	 * state this child already produced and re-baselines the chunk backwards, and the frontier the child then
-	 * advertises goes backwards too, which the real server refuses.
+	 * Records the boundary each produced chunk reached in the cycle just emitted, so the produced boundary moves with
+	 * production rather than staying at the anchor: without it the stale check accepts a snapshot older than the state
+	 * this child already produced and re-baselines the chunk backwards, and the frontier the child then advertises goes
+	 * backwards too, which the real server refuses. The install anchor is deliberately left alone, because a stop reply
+	 * compares a produced tick with it to tell a produced cycle from an anchored one.
 	 *
-	 * <p>One {@link Identifier}, one {@link ChunkPos} and one map key per produced chunk per tick: the frontier already
-	 * carries the chunk identity, and a key type that takes it directly would remove two of those, which is a change to
-	 * the versions map rather than to this call.
+	 * <p>One {@link Identifier} per frontier rather than one per chunk: every chunk of a frontier is in that frontier's
+	 * own dimension, which the history already names, so only the position is read per chunk.
 	 */
 	private void noteProduced(Produced cycle) {
-		for (var frontier : cycle.frontiers().values()) {
-			for (var entry : frontier.chunks().entrySet()) {
-				var target = entry.getKey();
-				versions.anchor(Identifier.parse(target.dimension()), new ChunkPos(target.x(), target.z()),
-					frontier.tick(), entry.getValue().version());
+		for (var entry : cycle.frontiers().entrySet()) {
+			var frontier = entry.getValue();
+			var dimension = Identifier.parse(entry.getKey().dimension());
+			for (var chunk : frontier.chunks().entrySet()) {
+				var target = chunk.getKey();
+				versions.produced(dimension, new ChunkPos(target.x(), target.z()), frontier.tick(),
+					chunk.getValue().version());
 			}
 		}
 	}

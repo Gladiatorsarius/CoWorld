@@ -935,7 +935,7 @@ public final class SubServerAgent {
 			stopReport.restore(back);
 		}
 		if (stops.isEmpty()) return;
-		int captured = stops.capture(this::completedBoundary, versions::boundary, inputs, tick);
+		int captured = stops.capture(this::completedBoundary, versions::installedAnchor, inputs, tick);
 		if (captured > 0) {
 			CoWorldLog.debug("[subserver] stops captured count={}", captured);
 		}
