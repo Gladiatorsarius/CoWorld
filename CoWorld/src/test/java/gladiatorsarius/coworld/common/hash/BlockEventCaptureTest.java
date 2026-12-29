@@ -7,6 +7,7 @@ import net.minecraft.world.level.BlockEventData;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 
@@ -40,6 +41,33 @@ class BlockEventCaptureTest {
 		assertArrayEquals(HexFormat.of().parseHex(
 			"0a000000010000000c626c6f636b5f6576656e747309000000010a0000000600000005626c6f636b080000000f6d696e6563726166743a636865737400000007706172616d5f61030000000400000007706172616d5f62030000000500000001780300000001000000017903fffffffe000000017a0300000003"),
 			writer.toByteArray());
+	}
+
+	@Test
+	void refusesMoreInChunkRowsThanOneUnitMayCarry() {
+		List<BlockEventData> queue = new ArrayList<>();
+		for (int i = 0; i <= BlockEventCapture.MAX_EVENTS; i++) queue.add(event(1, i));
+		CanonicalWriter writer = new CanonicalWriter();
+		writer.rootCompound();
+
+		// The capture enforces the same cap the install refuses with, and it counts before the writer opens the list,
+		// so a queue this large never reaches a block id and never leaves a half-written row behind.
+		var refused = assertThrows(IllegalArgumentException.class, () ->
+			BlockEventCapture.write(queue, 0, 0, event -> {
+				throw new AssertionError("no row may be written past the cap");
+			}, writer));
+		assertTrue(refused.getMessage().contains("over " + BlockEventCapture.MAX_EVENTS), refused.getMessage());
+	}
+
+	@Test
+	void countsOnlyRowsOfTheCapturedChunkAgainstTheCap() {
+		List<BlockEventData> inChunk = new ArrayList<>();
+		for (int i = 0; i < BlockEventCapture.MAX_EVENTS; i++) inChunk.add(event(1, i));
+		List<BlockEventData> withForeignRow = new ArrayList<>(inChunk);
+		withForeignRow.add(event(16, 0));
+
+		assertEquals(hex(inChunk), hex(withForeignRow),
+			"a row outside the captured chunk is skipped, so it cannot count against the cap");
 	}
 
 	@Test
@@ -145,6 +173,14 @@ class BlockEventCaptureTest {
 		assertTrue(BlockEventCapture.decode(new ListTag(), id -> {
 			throw new AssertionError("an empty snapshot must not resolve a block");
 		}).isEmpty());
+	}
+
+	private static String hex(List<BlockEventData> queue) {
+		CanonicalWriter writer = new CanonicalWriter();
+		writer.rootCompound();
+		BlockEventCapture.write(queue, 0, 0, event -> "minecraft:chest", writer);
+		writer.end();
+		return HexFormat.of().formatHex(writer.toByteArray());
 	}
 
 	private static CompoundTag savedEvent(String block) {
