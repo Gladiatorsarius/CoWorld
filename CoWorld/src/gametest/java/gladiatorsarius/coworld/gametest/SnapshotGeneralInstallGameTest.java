@@ -525,9 +525,12 @@ public final class SnapshotGeneralInstallGameTest {
 						outcome.set(refusal.name());
 						return;
 					}
-					// The same tail, before the level dispatches anything: this is the destination's own queue.
-					var after = SnapshotAdapter.decodeRoot(capture(level, position), LIMITS,
-						level.dimension().identifier(), position);
+					// The same tail, before the level dispatches anything: this is the destination's own queue. The
+					// read leaves the light out, the way the install's own tail comparison does: the install has just
+					// queued its sections, and a read that includes the light can meet the engine's publication gate,
+					// which refuses the read rather than the section this compares.
+					var after = CanonicalReader.decodeRoot(ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(
+						level, chunk, level.getGameTime(), List.of(), partitions), LIMITS);
 					var kept = after.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
 					if (!anyRowAt(kept, at)) {
 						outcome.set("the destination queue lost the row: " + kept);
