@@ -269,6 +269,28 @@ class ConsolidationPacketsTest {
     }
 
     @Test
+    void aPrepareRequestAtExactlyItsMemberBoundIsAccepted() {
+        int bound = ConsolidationPackets.MAX_HISTORY_CHUNKS * ConsolidationPackets.MAX_HISTORIES;
+        var chunks = new java.util.HashSet<ChunkPos>();
+        for (int index = 0; index < bound; index++) {
+            chunks.add(new ChunkPos(index, 0));
+        }
+
+        assertEquals(bound, new ConsolidationPackets.PrepareRequest(WORLD, chunks).chunks().size());
+    }
+
+    @Test
+    void aPrepareRequestBeyondItsMemberBoundIsRefused() {
+        int bound = ConsolidationPackets.MAX_HISTORY_CHUNKS * ConsolidationPackets.MAX_HISTORIES;
+        var chunks = new java.util.HashSet<ChunkPos>();
+        for (int index = 0; index <= bound; index++) {
+            chunks.add(new ChunkPos(index, 0));
+        }
+
+        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.PrepareRequest(WORLD, chunks));
+    }
+
+    @Test
     void aPrepareRequestNamingNoChunkIsRefused() {
         var chunks = new java.util.HashSet<ChunkPos>();
         chunks.add(null);
