@@ -61,7 +61,7 @@ public final class SnapshotGeneralInstallGameTest {
 		// What the chunk looked like at the tail that wrote it, which is the only tail where every section the install
 		// owns is exactly the snapshot's. The verdict arrives later, and the level keeps ticking until it does.
 		var atInstall = new AtomicReference<List<String>>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (result.get() != null || problem.get() != null) return true;
 			var level = helper.getLevel();
 			if (!resident(level, chunk)) {
@@ -98,13 +98,21 @@ public final class SnapshotGeneralInstallGameTest {
 
 		// The light worker's publish time is not fixed, so the test waits for the verdict rather than counting ticks.
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
-			helper.assertTrue(install.installed(), "the general install refused: " + install.outcome()
-				+ " fields=" + ResidentChunkGeneralInstall.differingFieldsAsInstalled(helper.getLevel(),
-					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
-					LIMITS));
+			// The comparison below captures and decodes the whole chunk, so it is built only when the install really
+			// refused: a pending verdict is not a failure, and building it on every tick of the wait was a full
+			// capture per tick.
+			if (!install.installed() && install.pending() == null) {
+				helper.fail("the general install refused: " + install.outcome()
+					+ " fields=" + ResidentChunkGeneralInstall.differingFieldsAsInstalled(helper.getLevel(),
+						capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
+						LIMITS));
+			}
+			helper.assertTrue(install.installed(), "the general install is still pending at the verdict tail: "
+				+ install.outcome());
 			// The proof is the comparison taken at the install tail, where the chunk was exactly the snapshot's. The
 			// verdict above is the light's: it is INSTALLED only once the engine has published the snapshot's rows.
 			var fields = atInstall.get();
@@ -131,7 +139,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var atVerdict = new AtomicReference<String>();
 		var byId = new AtomicReference<Boolean>();
 		var byChunkQuery = new AtomicReference<Boolean>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (result.get() != null || problem.get() != null) return true;
 			var level = helper.getLevel();
 			if (!resident(level, chunk)) {
@@ -167,13 +175,19 @@ public final class SnapshotGeneralInstallGameTest {
 		// The verdict arrives when the light worker publishes, and the entity is the snapshot's once it does, so the
 		// test waits for both instead of counting ticks.
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
-			helper.assertTrue(install.installed(), "the entity install refused: " + install.outcome()
-				+ " fields=" + ResidentChunkGeneralInstall.differingFields(
-					capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
-					LIMITS));
+			// Built only on a refusal, never while the light is still publishing.
+			if (!install.installed() && install.pending() == null) {
+				helper.fail("the entity install refused: " + install.outcome()
+					+ " fields=" + ResidentChunkGeneralInstall.differingFields(
+						capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
+						LIMITS));
+			}
+			helper.assertTrue(install.installed(), "the entity install is still pending at the verdict tail: "
+				+ install.outcome());
 			// Checked at the verdict tail, where the install was true: the chunk query the install verifies with, and
 			// the UUID lookup a caller would use. A later re-read would only say what the level did next.
 			helper.assertTrue(atVerdict.get() != null, "the verdict never recorded the entity");
@@ -204,7 +218,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var collected = new java.util.LinkedHashMap<String, ResidentChunkGeneralInstall.Outcome>();
 		var waiting = new java.util.LinkedHashMap<String, java.util.function.Supplier<
 			ResidentChunkGeneralInstall.Outcome>>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (outcomes.get() != null || problem.get() != null) return true;
 			var level = helper.getLevel();
 			try {
@@ -258,6 +272,7 @@ public final class SnapshotGeneralInstallGameTest {
 		// The verification case settles once the light worker has published, so the test waits for every case's
 		// verdict rather than counting ticks.
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var seen = outcomes.get();
 			helper.assertTrue(seen != null, "the refusals never ran");

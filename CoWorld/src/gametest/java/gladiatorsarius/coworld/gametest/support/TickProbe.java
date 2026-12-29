@@ -17,8 +17,9 @@ import net.minecraft.server.MinecraftServer;
  * and a step removes itself when it is done, when it throws, or when its lifetime is over. Nothing a finished test
  * owned is reachable from a later one.
  *
- * <p>The steps run concurrently because the game test server runs a batch of tests at the same time, so this is a list
- * rather than one active slot: two tests in the same batch must both see their own step.
+ * <p>Several steps are open at once, because the game test server ticks a batch of tests in the same tick. They run one
+ * after another on the server thread, so this is a list rather than one active slot: two tests in the same batch must
+ * both see their own step.
  *
  * <p>The step does the work that only the tick boundary can do; the assertions stay in the test, in a check that waits
  * for the condition rather than for a tick count. A step that throws is not retried: its failure is recorded and
@@ -30,25 +31,35 @@ public final class TickProbe {
 		boolean tick(MinecraftServer server);
 	}
 
-	/**
-	 * How long a step may stay registered. Twice the longest budget any game test asks for, so a test that fails
-	 * without closing its step still leaves nothing behind for the rest of the run.
-	 */
-	private static final long LIFETIME_TICKS = 400;
+	/** The framework's default budget for a game test, used when a test does not ask for a longer one. */
+	private static final int DEFAULT_BUDGET_TICKS = 20;
+
+	/** How far past its own budget a step may live, so a step that never finishes still ends shortly after its test. */
+	private static final long GRACE_TICKS = 20;
 
 	private static final List<TickProbe> OPEN = new CopyOnWriteArrayList<>();
 	private static boolean installed;
 
 	private final Step step;
 	private final AtomicReference<Throwable> thrown = new AtomicReference<>();
+	private long budget;
 	private volatile long deadline;
 
 	private TickProbe(Step step) {
 		this.step = step;
 	}
 
-	/** Registers a step for the running test. It is removed the moment it has nothing left to do. */
+	/** Registers a step for a test that keeps the framework's default budget. */
 	public static TickProbe open(Step step) {
+		return open(DEFAULT_BUDGET_TICKS, step);
+	}
+
+	/**
+	 * Registers a step for a test with its own {@code maxTicks}. The step is removed the moment it has nothing left to
+	 * do, and otherwise at most its own budget plus {@link #GRACE_TICKS} after it first ran, so a step whose test
+	 * failed cannot keep running into later tests for longer than that test would have run.
+	 */
+	public static TickProbe open(int budgetTicks, Step step) {
 		synchronized (TickProbe.class) {
 			if (!installed) {
 				ServerTickEvents.END_SERVER_TICK.register(TickProbe::dispatch);
@@ -56,6 +67,7 @@ public final class TickProbe {
 			}
 		}
 		var probe = new TickProbe(step);
+		probe.budget = budgetTicks + GRACE_TICKS;
 		OPEN.add(probe);
 		return probe;
 	}
@@ -64,7 +76,7 @@ public final class TickProbe {
 		if (OPEN.isEmpty()) return;
 		long now = server.getTickCount();
 		for (var probe : OPEN) {
-			if (probe.deadline == 0L) probe.deadline = now + LIFETIME_TICKS;
+			if (probe.deadline == 0L) probe.deadline = now + probe.budget;
 			if (now > probe.deadline) {
 				probe.close();
 				continue;

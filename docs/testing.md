@@ -1,8 +1,9 @@
 # Testing
 
-Every feature gets a test, written before the feature, in both places: a unit test and a game test, however small
-the feature. Where a behaviour only exists inside the running game, put the logic in a plain class the unit test can
-reach, and let the game test prove the wiring.
+Every feature gets a test, written before the feature, in both places: a unit test for its logic and a game test that
+runs it in the game, however small the feature. The two are not alternatives: the unit test is the fast, deterministic
+one and the game test is the one that proves the wiring inside the running game. Where a behaviour only exists in the
+game, put the logic in a plain class the unit test can reach, and let the game test prove it end to end.
 
 - Tests are JUnit 5, live in `CoWorld/src/test/`, and cover only shared code that needs no running game.
 - Run them from `CoWorld/` with `./gradlew test`.
@@ -23,7 +24,7 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 - The live snapshot install test moves one block between stone and andesite, because the one-slot restore handles exactly
   that pair today; it proves the path, not a general restore.
 - Client game tests join a real dedicated server from a real client, so they cover the handshake end to end. The server must be a separate process that runs the mod's server entrypoint; an in-process server inside the client JVM never loads it. Start one with `./gradlew runServer`, pass its address in `COWORLD_GAMETEST_SERVER` (default `127.0.0.1:25565`), then run `./gradlew runClientGameTest`, which needs a display; CI runs it under xvfb.
-- They run on a real headless dedicated server with the mod loaded, so they may assert real world and adapter state. Anything a JUnit test can cover stays in `CoWorld/src/test/`.
+- They run on a real headless dedicated server with the mod loaded, so they may assert real world and adapter state. A unit test covering the same logic does not replace the game test, and the game test does not replace the unit test.
 - One behavior per test, named for what it checks, and no sleeping or waiting on wall-clock time.
 - A failing run leaves the server log in `CoWorld/build/run/gameTest/logs/`.
 - A new game-test class needs no entrypoint edit: the build registers every class that declares a `@GameTest` method, leaves out anything under a `support` package and an abstract class, and `GameTestRegistrationTest` fails if the registered list and the sources ever differ. A class that extends another class that declares game tests fails the build, because the scan does not follow inherited test methods yet. A class that declares no test method never runs, and the run still reports every test it did find as passed.
@@ -45,7 +46,8 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 - One behavior per test, named for what it checks (e.g. `rejectsUnknownProtocolVersion`).
 - A test does not assert what its own fixture already looped until true, and does not recompute the answer the code
   under test computes; it asserts something that can fail for the reason the test names.
-- Arrange, act, assert, with no logic (no loops or ifs) in the test.
+- Arrange, act, assert, with no logic (no loops or ifs) in the assertions. A game test whose effect arrives over
+  several ticks keeps that state machine in its tick step, not in the assertions.
 - Fast and deterministic: no game runtime, no network, no sleeping, no randomness.
 - Test public behavior, not private details.
 - A bug fix gets a test that fails before the fix.

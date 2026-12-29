@@ -67,7 +67,7 @@ public final class HandBackInstallGameTest {
 		var written = new AtomicReference<Boolean>();
 		var problem = new AtomicReference<String>();
 		var step = new AtomicInteger();
-		TickProbe.open(server -> {
+		TickProbe.open(VERDICT_TICKS, server -> {
 			if (problem.get() != null || (result.get() != null && result.get().installed())) return true;
 			try {
 				var tick = step.getAndIncrement();

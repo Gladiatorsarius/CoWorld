@@ -69,7 +69,7 @@ public final class HeldChunkCaptureGameTest {
 		var held = new ChunkPos((origin.getX() >> 4) + 48, (origin.getZ() >> 4) + 48);
 		var result = new AtomicReference<String>();
 		var ticks = new int[1];
-		var probe = TickProbe.open(server -> {
+		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();
@@ -128,7 +128,7 @@ public final class HeldChunkCaptureGameTest {
 		var scan = new AtomicReference<CompletableFuture<Void>>();
 		var ticks = new int[1];
 		var regionFilesBefore = new TreeSet<String>();
-		var scanProbe = TickProbe.open(server -> {
+		var scanProbe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();

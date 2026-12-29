@@ -40,6 +40,8 @@ public final class ChunkScheduledTickMarksGameTest {
 			switch (stage.get()) {
 				case 0 -> {
 					if (!marks.marked(chunk).contains(ServerChunkMarks.Family.SCHEDULED_TICK)) return false;
+					// Consume the block tick's mark, so the next stage proves the fluid tick and not this one again.
+					marks.takeChanged(chunk);
 					level.getFluidTicks().schedule(new ScheduledTick<>(
 						Blocks.WATER.defaultBlockState().getFluidState().getType(), pos, 1L, 0L));
 					stage.set(1);

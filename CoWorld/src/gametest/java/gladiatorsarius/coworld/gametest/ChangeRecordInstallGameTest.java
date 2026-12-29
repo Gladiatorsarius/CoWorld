@@ -28,7 +28,7 @@ public final class ChangeRecordInstallGameTest {
 		var base = helper.absolutePos(new BlockPos(4, 3, 4));
 		var chunkPos = new ChunkPos(base.getX() >> 4, base.getZ() >> 4);
 		var result = new AtomicReference<String>();
-		var probe = TickProbe.open(server -> {
+		var probe = TickProbe.open(200, server -> {
 			try {
 				var level = helper.getLevel();
 				level.getChunk(chunkPos.x(), chunkPos.z());

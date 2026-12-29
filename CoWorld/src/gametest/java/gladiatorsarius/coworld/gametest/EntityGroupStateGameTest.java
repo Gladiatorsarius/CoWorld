@@ -36,7 +36,7 @@ public final class EntityGroupStateGameTest {
 	public void aBoatAndItsRiderTravelAsOneGroup(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		TickProbe.open(200, server -> {
 			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();
@@ -112,7 +112,7 @@ public final class EntityGroupStateGameTest {
 	public void aMemberTheLevelNoLongerHoldsIsNotRead(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(6, 1, 6));
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		TickProbe.open(200, server -> {
 			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();
