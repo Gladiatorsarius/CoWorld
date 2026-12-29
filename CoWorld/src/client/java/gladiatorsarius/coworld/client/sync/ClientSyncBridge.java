@@ -209,12 +209,16 @@ public final class ClientSyncBridge {
 	}
 
 	void onManifest(Object sender, SyncManifest manifest) {
+		CoWorldLog.info("[sync] manifest received session={}", manifest.sessionId());
 		SyncAttempt created = null;
 		Play current;
 		long offeredGeneration;
 		synchronized (this) {
 			current = activeSender(sender);
-			if (current == null) return;
+			if (current == null) {
+				CoWorldLog.warn("[sync] manifest dropped reason=no live sender");
+				return;
+			}
 			offeredGeneration = generation;
 			if (acceptedSession == null || !acceptedSession.equals(manifest.sessionId())) {
 				CoWorldLog.warn("[sync] manifest for an unaccepted session; refusing it");
@@ -240,9 +244,14 @@ public final class ClientSyncBridge {
 				retention = new Retention();
 			}
 		}
-		if (created != null) created.open(manifest);
-		else sendCurrent(current, offeredGeneration, SyncAdmissionResult.reject(manifest.sessionId(),
-			manifest.revisionId(), SyncPackets.REJECT_PROTOCOL_VIOLATION));
+		if (created != null) {
+			created.open(manifest);
+			CoWorldLog.info("[sync] attempt opened session={} entries={}",
+				manifest.sessionId(), manifest.manifest().size());
+		} else {
+			sendCurrent(current, offeredGeneration, SyncAdmissionResult.reject(manifest.sessionId(),
+				manifest.revisionId(), SyncPackets.REJECT_PROTOCOL_VIOLATION));
+		}
 	}
 
 	void onPart(Object sender, SyncFilePart part) {

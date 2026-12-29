@@ -376,6 +376,8 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 					return;
 				}
 				ServerPlayNetworking.send(player, manifest);
+				CoWorldLog.info("[sync] manifest sent player={} session={} bytes={}",
+					player.getGameProfile().name(), session.sessionId, session.manifestBytes);
 				try {
 					session.admission.begin(manifest);
 				} catch (SyncFailure failure) {

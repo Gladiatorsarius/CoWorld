@@ -22,6 +22,11 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[sync]` | `execution files admitted from cache player={}` | The client verified the existing revision without requesting transfers. |
 | `CoWorldServer` | `[sync]` | `admission started player={} session={} limit={} declared={}` | A session entered file admission, with the limit it was granted and whether it declared a cache. |
 | `CoWorldServer` | `[sync]` | `manifest building player={} session={}` | The manifest task began; the client is waiting for a manifest from this point. |
+| `CoWorldServer` | `[sync]` | `manifest sent player={} session={} bytes={}` | The manifest was handed to the connection for this session; a client that logs no received line after it never saw the packet. |
+| `CoWorldClient` | `[sync]` | `attempt opened session={} entries={}` | The client's sync attempt was opened for the manifest, with how many execution files it names; a manifest that arrives and logs no opened line stopped between the two. |
+| `CoWorldClient` | `[sync]` | `cache status sent session={} cached={}` | The client told the server what it already holds, which is what lets the transfer start; a session that stalls before publishing has usually stopped before this line. |
+| `CoWorldClient` | `[sync]` | `manifest received session={}` | The client's sync receiver ran for a manifest, before any check of whether it belongs to this session. |
+| `CoWorldClient` | `[sync]` | `manifest dropped reason=no live sender` | The manifest arrived from a sender this client does not have bound as its live play connection, so it was dropped. |
 | `CoWorldServer` | `[sync]` | `manifest built player={} session={} bytes={}` | The manifest task returned, with the encoded size the session will be sent. |
 | `CoWorldServer` | `[sync]` | `manifest build failed player={} error={}` | The manifest task threw where a Future would have kept it: the session is failed and the reason is stated here. |
 | `CoWorldServer` | `[sync]` | `manifest deadline passed player={} session={}` | The session waited past the manifest deadline with no manifest, so the admission is abandoned and the client is told why. |
