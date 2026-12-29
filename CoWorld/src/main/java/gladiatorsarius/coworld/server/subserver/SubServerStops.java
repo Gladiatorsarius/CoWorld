@@ -113,24 +113,36 @@ public final class SubServerStops {
 	}
 
 	private void captureOne(Pending pending, SubServerChunkVersions versions, SubServerInputChannel inputs) {
+		// The frame bound is spent per member as the windows are encoded, so a unit too large to travel stops encoding
+		// at the bound instead of encoding every member and refusing afterwards.
+		long budget = SubServerStopReply.MAX_ENCODED_BYTES
+			- ((long) SubServerStopReply.PER_MEMBER_BYTES * pending.unit.chunks().size()
+				+ SubServerStopReply.STATE_OVERHEAD_BYTES);
+		long encoded = 0L;
 		for (var chunk : pending.unit.chunks()) {
 			versions.boundary(pending.unit.dimension(), chunk).ifPresentOrElse(member -> {
 				pending.stoppedAt.put(chunk, member.completedTick());
 				pending.frontier.put(chunk, member);
 			}, () -> pending.unbound.add(chunk));
 			var key = new ChunkHashComparer.ChunkKey(pending.unit.dimension(), chunk);
-			var window = inputs.snapshot(key);
+			var lane = inputs.lane(key);
+			var window = inputs.takeSnapshotAndForget(key);
 			if (window.isPresent()) {
+				lane.ifPresent(held -> pending.frozen.put(chunk,
+					new Frozen(held.ownerSession(), held.generation(), window.get())));
+				if (pending.refusal != null) continue;
 				try {
-					pending.windows.put(chunk, InputSnapshotCodecs.BLOCK_UPDATES.encode(window.get()));
+					byte[] bytes = InputSnapshotCodecs.BLOCK_UPDATES.encode(window.get());
+					encoded += bytes.length;
+					if (encoded > budget) {
+						pending.refusal = "bookkeeping does not fit the frame: " + encoded + " bytes";
+						continue;
+					}
+					pending.windows.put(chunk, bytes);
 				} catch (java.io.IOException | RuntimeException notEncodable) {
 					pending.refusal = "bookkeeping for " + chunk + " does not encode: " + notEncodable.getMessage();
 				}
-				var lane = inputs.lane(key);
-				lane.ifPresent(held -> pending.frozen.put(chunk,
-					new Frozen(held.ownerSession(), held.generation(), window.get())));
 			}
-			inputs.forget(key);
 		}
 		if (!pending.unbound.isEmpty()) {
 			pending.refusal = "no completed boundary for " + pending.unbound;

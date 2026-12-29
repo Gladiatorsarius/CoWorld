@@ -154,6 +154,21 @@ public final class SubServerInputChannel {
 		return open.putIfAbsent(chunk, lane) == null;
 	}
 
+	/**
+	 * Take this chunk's window and stop holding its lane in one step. Two calls would leave a delivery accepted between
+	 * them holding a lane that is no longer in the map, so its action would vanish from the bookkeeping.
+	 *
+	 * @return the window the lane held, or empty when this child had no lane for the chunk
+	 */
+	public synchronized Optional<gladiatorsarius.coworld.common.inputsync.InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey,
+			InputPackets.BlockUpdate>> takeSnapshotAndForget(ChunkHashComparer.ChunkKey chunk) {
+		var lane = open.remove(Objects.requireNonNull(chunk, "chunk"));
+		if (lane == null) return Optional.empty();
+		var window = snapshot(chunk);
+		lane.retire();
+		return window;
+	}
+
 	/** The lane this channel holds for one chunk, or empty when it holds none. */
 	public synchronized Optional<SubServerInputLane> lane(ChunkHashComparer.ChunkKey chunk) {
 		return Optional.ofNullable(open.get(Objects.requireNonNull(chunk, "chunk")));

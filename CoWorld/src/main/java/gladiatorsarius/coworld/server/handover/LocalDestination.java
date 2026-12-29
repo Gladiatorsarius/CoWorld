@@ -183,7 +183,11 @@ public final class LocalDestination {
 	private boolean finalMarker(HandoverPackets.FinalMarker marker) {
 		var attempt = held.get(marker.attemptId());
 		if (attempt == null) return false;
-		held.put(marker.attemptId(), new Held(attempt.unit(), attempt.sourceGenerations(), marker.state(),
+		// The marker's bookkeeping is applied to the world, not kept: this destination never reads it again, and holding
+		// it would keep up to the frame bound of bytes alive per attempt against a bounded hold table.
+		var state = marker.state();
+		held.put(marker.attemptId(), new Held(attempt.unit(), attempt.sourceGenerations(),
+			new HandoverPackets.FinalState(state.lastCompletedTicksAtStop(), state.boundary(), state.stateId()),
 			attempt.ready(), attempt.installed(), attempt.finalInstalled()));
 		return true;
 	}

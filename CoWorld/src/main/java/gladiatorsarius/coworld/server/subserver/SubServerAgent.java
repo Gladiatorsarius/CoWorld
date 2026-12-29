@@ -695,7 +695,8 @@ public final class SubServerAgent {
 			}
 		} catch (RuntimeException refused) {
 			// A reply that cannot be built or framed is a refusal, never a reason to stop reading the link.
-			CoWorldLog.warn("[subserver] stop reply refused attempt={} reason={}", attemptId, refused.getMessage());
+			CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId,
+				pending.unit(), refused.getMessage());
 			restoring.add(pending);
 		}
 	}
