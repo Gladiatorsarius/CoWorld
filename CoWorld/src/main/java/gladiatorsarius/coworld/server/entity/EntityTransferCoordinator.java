@@ -168,33 +168,31 @@ public final class EntityTransferCoordinator {
 			// A member nobody has seen yet is where its group is: spawning or joining is not a crossing.
 			for (UUID member : group.members()) owners.putIfAbsent(member, destination.owner());
 		}
-		// A hold ends when the group it carries is no longer the group the level has: a group whose entities are gone
-		// is not waiting for an install any more, and a group whose membership changed cannot be installed as the
-		// payload that is already on its way, so its new member would be left with the owner it came from. Both go
-		// back to the planning step instead of being carried as an install that no longer describes the level.
+		// A hold ends when the group it carries is no longer the group the level has, or when the destination never
+		// answered it. One walk over the holds decides both: a group whose entities are gone is not waiting for an
+		// install any more, a group whose membership changed cannot be installed as the payload that is on its way, and
+		// a group past the transfer window is not going to be answered at all.
 		for (var held : transfers.pending()) {
 			if (!held.group().dimension().equals(dimension)) continue;
-			var current = topology.groups().get(held.group().lead());
-			if (current != null && current.members().equals(held.members())) continue;
+			UUID lead = held.group().lead();
+			var current = topology.groups().get(lead);
+			boolean gone = current == null;
+			boolean regrouped = !gone && !current.members().equals(held.members());
+			boolean expired = !gone && !regrouped && completedTick - held.tick() >= TRANSFER_TIMEOUT_TICKS;
+			if (!gone && !regrouped && !expired) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
-			if (current == null) continue;
-			refusals.put(held.group().lead(), new Refused(completedTick + RETRY_TICKS, 0, "members changed", null,
-				Set.of()));
-			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=members changed", dimension,
-				held.group().lead());
-		}
-		// A hold the destination never answered ends here: the group goes back to the owner it still has, and the
-		// next attempt waits a short backoff instead of repeating every tick.
-		for (var held : transfers.pending()) {
-			if (!held.group().dimension().equals(dimension)) continue;
-			if (completedTick - held.tick() < TRANSFER_TIMEOUT_TICKS) continue;
-			transfers.release(held.group(), held.generation(), held.tick());
+			if (gone) continue;
+			if (regrouped) {
+				// A changed group is not a failed attempt: it waits one window and is planned again from the topology.
+				refusals.put(lead, new Refused(completedTick + RETRY_TICKS, 0, "members changed", null, Set.of()));
+				CoWorldLog.debug("[entity] group released dimension={} lead={} reason=members changed", dimension,
+					lead);
+				continue;
+			}
 			// A hold nobody answered counts as a failed attempt, so a destination that never installs is abandoned
 			// like one that refuses, instead of costing a capture every timeout for as long as the group stands.
-			countFailure(dimension, completedTick, held.group().lead(), held.destination(), held.members(),
-				"no install");
-			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=no install", dimension,
-				held.group().lead());
+			countFailure(dimension, completedTick, lead, held.destination(), held.members(), "no install");
+			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=no install", dimension, lead);
 		}
 		var old = new ArrayList<EntityOwnershipTracker.CompletedGroup>(topology.groups().size());
 		for (Group group : topology.groups().values()) {
