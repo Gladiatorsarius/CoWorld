@@ -309,24 +309,58 @@ public final class ClientChain {
 	 */
 	public static void awaitChildLine(ClientGameTestContext context, Capture capture, List<String> wanted,
 									  int ticks, String failure) {
+		awaitChildLine(context, capture, wanted, List.of(), List.of(), ticks, failure);
+	}
+
+	/**
+	 * The same wait, with the failure lines a caller wants to stop on.
+	 *
+	 * <p>The wanted lines are matched as substrings and looked for in the client's forwarded copy and in the child's
+	 * own log, because the child's line reaches the client with the child's tag in front of it: a prefix match
+	 * against the client log can never see it, which is how a link that came up was waited for as though it had
+	 * not. The failure lines are the client's own and are matched the way {@link #await} matches them.
+	 */
+	public static void awaitChildLine(ClientGameTestContext context, Capture capture, List<String> wanted,
+									  List<String> broken, List<String> brokenAnywhere, int ticks,
+									  String failure) {
 		for (int waited = 0; ; waited += POLL_TICKS) {
+			for (String needle : brokenAnywhere) {
+				String line = capture.firstContaining(needle);
+				if (line != null) {
+					trace("stopped", failure + " :: " + line);
+					throw new AssertionError(failure + ". The client reported: " + line);
+				}
+			}
+			for (String prefix : broken) {
+				String line = capture.first(prefix);
+				if (line != null) {
+					trace("stopped", failure + " :: " + line);
+					throw new AssertionError(failure + ". The client reported: " + line);
+				}
+			}
 			for (String needle : wanted) {
-				if (capture.firstContaining(needle) != null || childLogContains(needle)) {
+				String line = capture.firstContaining(needle);
+				if (line != null) {
+					trace("ok", line);
+					return;
+				}
+				if (childLogContains(needle)) {
+					trace("ok", needle + " (child log)");
 					return;
 				}
 			}
 			if (waited >= ticks) {
+				trace("timeout", failure);
 				Path log = childLog();
 				throw new AssertionError(failure + " within " + ticks + " ticks. The child's own log is "
 					+ (log == null ? "not present: no child working directory was found under " + cacheRoot()
 					: log + " and carries " + (Files.isRegularFile(log) ? "no such line" : "nothing"))
-					+ "; a child running at the normal log level writes none of its own install lines, so the job's"
-					+ " server config has to set log_level=debug for this link to be observable."
 					+ " CoWorld lines seen: " + capture.summary());
 			}
 			context.waitTicks(POLL_TICKS);
 		}
 	}
+
 
 	/**
 	 * Waits for {@code prefix} to appear at least {@code atLeast} times, which is how a second connection is told from

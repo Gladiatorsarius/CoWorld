@@ -34,7 +34,9 @@ public final class ChildBootClientGameTest implements FabricClientGameTest {
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
 				"child boot: the client never decided what world its child runs, so the launch stopped before the"
 					+ " process started");
-			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
+			// The link's own line is the child's, and the client forwards it with the child's tag in front, so it is
+			// waited for as a substring in both logs rather than as a prefix in the client's alone.
+			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED,
 					ClientChain.SNAPSHOT_RELAY_FAILED),
 				List.of(ClientChain.SNAPSHOT_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
