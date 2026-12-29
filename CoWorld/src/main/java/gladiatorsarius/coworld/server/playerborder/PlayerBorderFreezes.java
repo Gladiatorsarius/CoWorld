@@ -113,6 +113,15 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 			// for the same session would take a second player out of publication with nowhere for their state to
 			// live - and the arrivals drain keeps only the newest, so the first would be destroyed while still frozen.
 			// Asking first also means a refused crossing costs no state read at all.
+			// A player already frozen for another child is refused before their state is read: reading it would be
+			// wasted, and freezing them for the new child would take them away from the child that holds the only
+			// copy. The crossing changes nothing and the player stays with the child that has them.
+			Optional<UUID> held = freeze.sessionOf(moved.playerId());
+			if (held.isPresent() && !held.get().equals(session)) {
+				CoWorldLog.debug("[playerborder] crossing refused, player frozen for another child player={} held_by={}"
+					+ " asked_for={}", moved.playerId(), held.get(), session);
+				return Outcome.UNCHANGED;
+			}
 			if (freeze.ownsFrozenPlayer(session)) {
 				// Refused, and said so: a crossing that changes nothing for a reason nobody can see is how a player
 				// ends up published by neither side while every log line says the crossing was handled.

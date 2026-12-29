@@ -248,4 +248,33 @@ class PlayerBorderFreezesTest {
 			"the freeze was lifted before the state came home, so the returning state would be refused");
 	}
 
+	@Test
+	void aPlayerFrozenForOneChildIsNotReadForAnother() {
+		UUID other = new UUID(0, 905);
+		freeze.freeze(PLAYER, other, 8L);
+		var asked = new ArrayList<Long>();
+		var freezes = new PlayerBorderFreezes(freeze,
+			playerId -> crossing(18L, OwnershipLedger.RealServer.INSTANCE,
+				new OwnershipLedger.SubServer(SESSION)),
+			new PlayerBorderFreezes.Transfers() {
+				@Override
+				public java.util.Optional<gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer> stateFor(
+						UUID playerId, UUID sessionId, long destinationGeneration) {
+					asked.add(destinationGeneration);
+					return java.util.Optional.empty();
+				}
+
+				@Override
+				public void send(UUID playerId,
+						gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer transfer) {
+					throw new IllegalStateException("nothing is sent to a child that is refused");
+				}
+			});
+
+		assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()));
+		assertTrue(asked.isEmpty(), "the player's state was read for a child that will not get them");
+		assertEquals(other, freeze.sessionOf(PLAYER).orElseThrow(),
+			"the player left the child that holds their state");
+	}
+
 }
