@@ -8,6 +8,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Objects;
 
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.redstone.capture.PistonProposalHold;
+
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
@@ -40,6 +43,22 @@ public final class BorderTopology {
         this.registry = Objects.requireNonNull(registry);
     }
 
+    /**
+     * One boundary's connectivity changed, which is a set merging or splitting. The listener sees the two accepted
+     * bands that decided it, so a caller can classify the resulting sets without re-reading the topology.
+     */
+    @FunctionalInterface
+    public interface SetChange {
+        void boundaryChanged(String dimension, Boundary boundary, Summary first, Summary second);
+    }
+
+    private volatile SetChange setChange;
+
+    /** Installs the one listener a server has, or null to stop reporting. Server thread only. */
+    public void setSetChange(SetChange listener) {
+        this.setChange = listener;
+    }
+
     /** The identity every summary this store evaluates must carry. */
     public DependencyRuleRegistry.Identity identity() {
         return registry.identity();
@@ -61,7 +80,12 @@ public final class BorderTopology {
         private final Map<Chunk, Revision> revisions = new HashMap<>();
         private final Map<Band, Summary> accepted = new HashMap<>();
         private final Map<Boundary, Status> statuses = new HashMap<>();
+        /** The last connectivity each resolved boundary reported, so a merge or a split is reported once. */
+        private final Map<Boundary, Boolean> connected = new HashMap<>();
+        /** The last revision number handed out in this dimension; a block change moves it, the tracked set does not. */
         private long version;
+        /** How often a chunk started or stopped being tracked, which is the only thing the boundary list depends on. */
+        private long trackedSetVersion;
         /** The tracked boundaries of this dimension, rebuilt only when the tracked set changes. */
         private List<Boundary> trackedBoundaries = List.of();
         private long trackedVersion = -1;
@@ -87,16 +111,19 @@ public final class BorderTopology {
         var revision = new Revision(0, ++store.version);
         store.revisions.put(chunk, revision);
         store.graph.observe(chunk, revision);
+        store.trackedSetVersion++;
         return revision;
     }
 
     /**
      * The tracked boundaries of one dimension, in chunk order, rebuilt only when a chunk starts or stops being
      * tracked. The claim round asks for this list every round, and walking every tracked chunk to rebuild a list
-     * that cannot have changed is the one cost of the round that grows with the whole tracked world.
+     * that cannot have changed is the one cost of the round that grows with the whole tracked world. The stamp is
+     * the tracked set, not the revision counter: a block change revises a chunk and cannot add or remove a
+     * boundary, so it must not throw this list away and make the next round walk the whole tracked world again.
      */
     private List<Boundary> trackedBoundaries(DimensionStore store) {
-        if (store.trackedVersion == store.version) {
+        if (store.trackedVersion == store.trackedSetVersion) {
             return store.trackedBoundaries;
         }
         var seen = new HashSet<Boundary>();
@@ -110,8 +137,31 @@ public final class BorderTopology {
             }
         }
         store.trackedBoundaries = List.copyOf(boundaries);
-        store.trackedVersion = store.version;
+        store.trackedVersion = store.trackedSetVersion;
         return store.trackedBoundaries;
+    }
+
+    /**
+     * Starts a new revision for a tracked chunk, so the next capture of its bands is not skipped as already held.
+     * Call when something inside one of its bands changed: a band is only ever re-read at a revision newer than the
+     * summary the topology holds, which is what keeps a stale band from standing beside a current one. A revision
+     * does not change the tracked set, so the cached boundary list of the claim round survives it.
+     *
+     * @return the new revision, or null when this dimension does not track the chunk
+     */
+    public Revision revise(String dimension, Chunk chunk) {
+        var store = dimensions.get(dimension);
+        if (store == null || !store.revisions.containsKey(chunk)) {
+            return null;
+        }
+        var revision = new Revision(0, ++store.version);
+        store.revisions.put(chunk, revision);
+        store.graph.observe(chunk, revision);
+        for (var boundary : Boundary.around(chunk)) {
+            store.accepted.remove(new Band(boundary, chunk));
+            store.statuses.remove(boundary);
+        }
+        return revision;
     }
 
     /** Stops tracking a chunk and drops its summaries, so a boundary it was part of refuses again. */
@@ -120,7 +170,7 @@ public final class BorderTopology {
         if (store == null || store.revisions.remove(chunk) == null) {
             return;
         }
-        store.version++;
+        store.trackedSetVersion++;
         store.graph.retire(chunk);
         for (var boundary : Boundary.around(chunk)) {
             store.accepted.remove(new Band(boundary, chunk));
@@ -162,6 +212,16 @@ public final class BorderTopology {
             return Status.STALE;
         }
         store.accepted.put(new Band(summary.boundary(), summary.chunk()), summary);
+        // A piston move that is still pending makes this pair a state that is about to change, so the boundary is
+        // held unresolved instead of published as a completed summary. The hold expires on its own.
+        var proposalHold = PistonProposalHold.installed();
+        if (proposalHold != null && proposalHold.pending(summary.dimension(), summary.boundary())) {
+            // The stored status is dropped rather than set to UNSUPPORTED: a verdict recorded here would outlive the
+            // hold and read as a refusal the bands themselves never gave, which is the one thing this must not leave
+            // behind. The boundary reads unresolved until the release path reads it again.
+            store.statuses.remove(summary.boundary());
+            return Status.MISSING;
+        }
         return evaluate(store, summary.boundary());
     }
 
@@ -203,11 +263,27 @@ public final class BorderTopology {
     private Status evaluate(DimensionStore store, Boundary boundary) {
         var first = store.accepted.get(new Band(boundary, boundary.first()));
         var second = store.accepted.get(new Band(boundary, boundary.second()));
-        var status = first == null || second == null
-                ? Status.MISSING
-                : store.graph.update(boundary, first, second).status();
-        store.statuses.put(boundary, status);
-        return status;
+        if (first == null || second == null) {
+            store.statuses.put(boundary, Status.MISSING);
+            return Status.MISSING;
+        }
+        var detection = store.graph.update(boundary, first, second);
+        store.statuses.put(boundary, detection.status());
+        if (detection.status() == Status.RESOLVED) {
+            var previous = store.connected.put(boundary, detection.connected());
+            var listener = setChange;
+            if (listener != null && previous != null && previous != detection.connected()) {
+                try {
+                    listener.boundaryChanged(first.dimension(), boundary, first, second);
+                } catch (RuntimeException failure) {
+                    // The verdict is already stored, and a listener that throws must not take the capture pass down
+                    // with it: a lost merge report costs one late reaction, a throw out of the tick costs the server.
+                    CoWorldLog.warn("[redstone] set change listener failed boundary={} error={}", boundary,
+                        failure.toString(), failure);
+                }
+            }
+        }
+        return detection.status();
     }
 
     private DimensionStore store(String dimension, int minY, int height) {

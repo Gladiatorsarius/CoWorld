@@ -30,6 +30,8 @@ public final class SessionManager {
 		private int nominalRadius;
 		private int reduction;
 		private long lastUpdateSequence;
+		private long childStateSequence;
+		private boolean childRunning;
 
 		private Session(int simulationDistance, int nominalRadius) {
 			this.simulationDistance = simulationDistance;
@@ -40,6 +42,26 @@ public final class SessionManager {
 			return simulationDistance;
 		}
 
+		/**
+		 * Whether the client has attested that this session's sub-server child is running. Absent means not running: a
+		 * session that never reports one claims nothing, and a child that stopped stops being a claim destination.
+		 */
+		public synchronized boolean childRunning() {
+			return childRunning;
+		}
+
+		/**
+		 * Applies one child attestation. A report that does not advance the session's own sequence changes nothing, so a
+		 * replayed or reordered report cannot revive a child that already stopped.
+		 *
+		 * @return whether the report was applied
+		 */
+		public synchronized boolean childState(long sequence, boolean running) {
+			if (sequence <= childStateSequence) return false;
+			childStateSequence = sequence;
+			childRunning = running;
+			return true;
+		}
 		/** The effective ownership radius: what the accepted distances name, less the TPS guard's reduction. */
 		public synchronized int requestedRadius() {
 			return Math.max(0, nominalRadius - reduction);
