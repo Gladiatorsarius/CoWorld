@@ -2,10 +2,11 @@ package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import net.minecraft.resources.Identifier;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
 import java.util.Collections;
 import java.util.EnumSet;
@@ -59,7 +60,13 @@ public final class ServerChunkMarks {
 	private static final Map<Object, Identifier> TICK_SOURCES =
 		Collections.synchronizedMap(new WeakHashMap<>());
 
-	private final Map<ChunkHashComparer.ChunkKey, EnumSet<Family>> marks = new HashMap<>();
+	/**
+	 * The watched chunks, per dimension, keyed by the packed chunk position instead of a {@link ChunkHashComparer.ChunkKey}.
+	 * A native entry point runs on every changed block, block entity, scheduled tick and entity move, so it may not
+	 * build a key object per event: the packed position is the same map entry a {@code ChunkKey} names, reached without
+	 * allocating, and the outer map is the dimension lookup that key would have hashed anyway.
+	 */
+	private final Map<Identifier, Long2ObjectOpenHashMap<EnumSet<Family>>> marks = new HashMap<>();
 
 	/**
 	 * Makes the native entry points report to this instance. Call once the chain exists, the way
@@ -100,9 +107,22 @@ public final class ServerChunkMarks {
 	/** Record that this chunk changed in this family. An unwatched chunk records nothing. */
 	public void mark(ChunkHashComparer.ChunkKey chunk, Family family) {
 		Objects.requireNonNull(chunk, "chunk");
+		mark(chunk.dimension(), chunk.position().x(), chunk.position().z(), family);
+	}
+
+	/** The same mark for a chunk a native entry point already holds as block coordinates. */
+	void mark(Identifier dimension, int chunkX, int chunkZ, Family family) {
+		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(family, "family");
-		EnumSet<Family> families = marks.get(chunk);
+		Long2ObjectOpenHashMap<EnumSet<Family>> watched = marks.get(dimension);
+		if (watched == null) return;
+		EnumSet<Family> families = watched.get(pack(chunkX, chunkZ));
 		if (families != null) families.add(family);
+	}
+
+	/** One chunk's identity as a long, exact for every int chunk coordinate. */
+	private static long pack(int chunkX, int chunkZ) {
+		return ((long) chunkX << 32) ^ (chunkZ & 0xffffffffL);
 	}
 
 	/**
@@ -120,7 +140,7 @@ public final class ServerChunkMarks {
 		ServerChunkMarks marks = installed;
 		if (marks == null || marks.marks.isEmpty()) return;
 		if (dimension == null) return;
-		marks.mark(new ChunkHashComparer.ChunkKey(dimension, new ChunkPos(blockX >> 4, blockZ >> 4)), family);
+		marks.mark(dimension, blockX >> 4, blockZ >> 4, family);
 	}
 
 	/** Register a level's scheduled-tick container against the dimension it belongs to. */
@@ -190,22 +210,30 @@ public final class ServerChunkMarks {
 	private static void markEntityChunk(net.minecraft.resources.Identifier dimension, int blockX, int blockZ) {
 		ServerChunkMarks marks = installed;
 		if (marks == null || marks.marks.isEmpty()) return;
-		marks.mark(new ChunkHashComparer.ChunkKey(dimension, new ChunkPos(blockX >> 4, blockZ >> 4)), Family.ENTITY);
+		marks.mark(dimension, blockX >> 4, blockZ >> 4, Family.ENTITY);
 	}
 
 	/** Start watching this chunk. */
 	public void watch(ChunkHashComparer.ChunkKey chunk) {
-		marks.putIfAbsent(Objects.requireNonNull(chunk, "chunk"), EnumSet.noneOf(Family.class));
+		Objects.requireNonNull(chunk, "chunk");
+		marks.computeIfAbsent(chunk.dimension(), dimension -> new Long2ObjectOpenHashMap<>())
+			.putIfAbsent(pack(chunk.position().x(), chunk.position().z()), EnumSet.noneOf(Family.class));
 	}
 
 	/** Stop watching this chunk and forget its marks. */
 	public boolean unwatch(ChunkHashComparer.ChunkKey chunk) {
-		return marks.remove(Objects.requireNonNull(chunk, "chunk")) != null;
+		Objects.requireNonNull(chunk, "chunk");
+		Long2ObjectOpenHashMap<EnumSet<Family>> watched = marks.get(chunk.dimension());
+		if (watched == null || watched.remove(pack(chunk.position().x(), chunk.position().z())) == null) {
+			return false;
+		}
+		if (watched.isEmpty()) marks.remove(chunk.dimension());
+		return true;
 	}
 
 	/** Whether anything changed since the last consumption, clearing the marks either way. */
 	public boolean takeChanged(ChunkHashComparer.ChunkKey chunk) {
-		EnumSet<Family> families = marks.get(Objects.requireNonNull(chunk, "chunk"));
+		EnumSet<Family> families = families(Objects.requireNonNull(chunk, "chunk"));
 		if (families == null || families.isEmpty()) return false;
 		families.clear();
 		return true;
@@ -213,13 +241,19 @@ public final class ServerChunkMarks {
 
 	/** The families currently marked for this chunk. */
 	public Set<Family> marked(ChunkHashComparer.ChunkKey chunk) {
-		EnumSet<Family> families = marks.get(Objects.requireNonNull(chunk, "chunk"));
+		EnumSet<Family> families = families(Objects.requireNonNull(chunk, "chunk"));
 		return families == null ? Set.of() : Set.copyOf(families);
 	}
 
 	/** Whether this chunk is watched. */
 	public boolean watching(ChunkHashComparer.ChunkKey chunk) {
-		return marks.containsKey(Objects.requireNonNull(chunk, "chunk"));
+		Objects.requireNonNull(chunk, "chunk");
+		return families(chunk) != null;
+	}
+
+	private EnumSet<Family> families(ChunkHashComparer.ChunkKey chunk) {
+		Long2ObjectOpenHashMap<EnumSet<Family>> watched = marks.get(chunk.dimension());
+		return watched == null ? null : watched.get(pack(chunk.position().x(), chunk.position().z()));
 	}
 
 	/** How many chunks are watched. */
