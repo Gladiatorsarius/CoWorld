@@ -80,7 +80,7 @@ common/
 │   ├── ScheduledTickClock.java        # moves scheduled due times between the source's clock and the child's
 │   ├── ResidentOutputCycleFacts.java  # validate one accepted output as candidate cycle facts
 │   ├── FixedChunkCycleFacts.java     # collect candidate frontiers for a fixed active chunk-only scope
-│   ├── ResidentChunkLightBoundary.java # exact published native layers before restoring the light flag
+│   ├── ResidentChunkLightBoundary.java # exact published native layers: flag restore, light re-queue, publication state
 │   ├── ResidentChunkMetadataRestore.java # packed heightmaps and inhabited time of a paused resident singleton
 │   ├── NativeScheduledQueueRestore.java # replace two native registered queues on a paused singleton
 │   ├── NativeScheduledTickBoundary.java # read-only native scheduler consistency gate, site 5

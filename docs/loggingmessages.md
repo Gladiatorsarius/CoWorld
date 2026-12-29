@@ -58,8 +58,12 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[install]` | `entities refused chunk={} reason={} detail={}` | The entity restore reported a refusal outcome, with the outcome and the detail it carried. |
 | `CoWorldCommon` | `[install]` | `entities refused chunk={} detail={}` | The chunk's recaptured entity list is not the snapshot's, at the one tail where the two can be compared; the differing entities are named. |
 | `CoWorldCommon` | `[install]` | `entities refused chunk={} reason={}` | Comparing the recaptured entities with the snapshot threw, so the install reports `REFUSED_ENTITIES`. |
-| `CoWorldCommon` | `[install]` | `light refused chunk={} reason={}` | The light the engine published is not the snapshot's, and waiting for a later tail cannot change that. |
+| `CoWorldCommon` | `[install]` | `light requeued chunk={} reason={}` | The engine holds other light for sections the install wrote, so the install queues its rows again and the verification waits for the next tail instead of refusing a chunk it wrote. The reason names the publication state that was found: `BYTES_DIFFER` or `MISSING`. |
+| `CoWorldCommon` | `[install]` | `light refused chunk={} reason={} requeue={}` | Queuing the snapshot's rows again threw, so the install cannot get the engine to hold them and reports `REFUSED_LIGHT`; the reason is the publication state found and the failure is the throw. |
+| `CoWorldCommon` | `[install]` | `install comparison failed chunk={} reason={}` | The install tail's own capture or comparison threw, so the install reports `FAILED`: the chunk is written and the caller cannot be told nothing. |
+| `CoWorldCommon` | `[install]` | `verification failed chunk={} reason={}` | The verification tail's comparison threw after the light was verified, so the install reports `FAILED`. |
 | `CoWorldCommon` | `[install]` | `recapture differs chunk={} fields={} sub_tick expected={} captured={}` | The recapture at the verification tail disagrees with the snapshot: which fields differ, and the expected and captured sub-tick counts. |
+| `CoWorldCommon` | `[install]` | `recapture differs chunk={} fields=unreadable sub_tick expected=unreadable captured=unreadable reason=native light publication in progress` | The same refusal, decided by the publication state, where the recapture that names the fields could not be taken because a publication was in progress: the refusal goes out without a field list rather than turning a decided refusal into a wait. |
 
 ## Debug
 
@@ -176,7 +180,13 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `commit attempt={} generation={} owned={}` | The real server committed an attempt this child was stopped for; the unit is owned at that generation and its chunks are retained, or handed back if the commit names the real server. |
 | `CoWorldServer` | `[subserver]` | `abort attempt={}` | The attempt ended without a commit; the child owns nothing from it. |
 | `CoWorldServer` | `[subserver]` | `offer attempt={} held={}` | The real server offered this child a unit to prepare before its commit; held is false when the offer names another session or the attempt is already known or retired. |
-| `CoWorldServer` | `[subserver]` | `snapshot refused chunk={} reason={}` | A relayed snapshot was not installed and why: another session, the intake is full, not authorized at this generation, or the install's own outcome. |
+| `CoWorldServer` | `[subserver]` | `snapshot refused chunk={} reason={}` | A relayed snapshot was not installed and why: another session, the intake is full, not authorized at this generation, a newer boundary is already installed, a newer snapshot is still being verified, or the install's own outcome. |
+| `CoWorldServer` | `[subserver]` | `snapshot deferred chunk={} reason={}` | The snapshot waits for a later paused tail instead of being installed or dropped, because a light publication was in progress at this one. The reason is the refusal that deferred it. |
+| `CoWorldServer` | `[subserver]` | `snapshot superseded while deferred chunk={}` | A newer snapshot for the same chunk arrived while this one was deferred, so this one is dropped instead of being installed over it. |
+| `CoWorldServer` | `[subserver]` | `snapshot dropped after {} tails without a readable capture chunk={}` | The deferral bound was reached: no tail in the budget gave a capture, so the chunk is dropped rather than deferred forever. |
+| `CoWorldServer` | `[subserver]` | `snapshot dropped because the intake is full chunk={}` | The snapshot arrived with no room left to queue it; the source will offer it again on a fresh attempt. |
+| `CoWorldServer` | `[subserver]` | `snapshot anchored behind the chunk's boundary chunk={} tick={} version={}` | The snapshot is older than the boundary this chunk already reached, so it is refused instead of re-baselining the chunk backwards. |
+| `CoWorldServer` | `[subserver]` | `verified snapshot anchored behind the chunk's boundary chunk={} tick={} version={}` | The same staleness check at the verification tail, after the install: the chunk keeps the newer boundary it reached. |
 | `CoWorldServer` | `[subserver]` | `snapshot installed chunk={} tick={} version={} generation={}` | A relayed snapshot was installed into this child's chunk; tick is the child level's own completed tick the chunk continues from. |
 | `CoWorldServer` | `[subserver]` | `cycle sent sequence={} histories={} records={}` | One completed cycle went to the link for the client to relay: its sequence, how many logical histories its frontier names and how many changed records it carries. |
 | `CoWorldServer` | `[subserver]` | `chunk tracking refused chunk={} reason={}` | An installed chunk is not produced: the level is not loaded, or the baseline the producer captured did not verify. |
@@ -229,7 +239,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[handshake]` | `mod-state evidence unavailable reason={}` | The table or the mods root could not be read, so no evidence exists and every child launch is refused. |
 
 | `CoWorldClient` | `[subserver]` | `hand-back failed reason={}` | A queued hand-back threw on the hand-back thread; the failure is logged and the thread keeps draining. |
-| `CoWorldServer` | `[subserver]` | `chunk abandoned after an unverified install chunk={}` | A snapshot whose install never verified is dropped rather than kept as if it had. |
+| `CoWorldServer` | `[subserver]` | `chunk abandoned after an install that could not be verified chunk={}` | A snapshot whose install never verified is dropped rather than kept as if it had, and the real server is told so it reclaims the session's chunks now. |
 | `CoWorldServer` | `[subserver]` | `input delivery dropped reason={}` | One input frame on the child's link threw and was dropped; the link stays open. |
 | `CoWorldServer` | `[subserver]` | `snapshot install failed chunk={} reason={}` | The snapshot install threw; the chunk is not installed and the reason is kept. |
 | `CoWorldServer` | `[subserver]` | `chunk abandoned after {} tails without a published light chunk={}` | The engine never published the light the install queued within the tail budget, so the chunk is dropped instead of waiting forever. |
