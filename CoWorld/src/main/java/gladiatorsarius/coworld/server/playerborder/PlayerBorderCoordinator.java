@@ -211,7 +211,7 @@ public final class PlayerBorderCoordinator {
 		// The replacement starts at the next tick, because this one is already being handled: a tracker opened at this
 		// tick expects its first begin at this tick, the next tick is refused as out of order, and resync runs again -
 		// which replaced the tracker every tick for ever and left the player's first crossing their last one.
-		tracked.tracker = open(tick == Long.MAX_VALUE ? tick : tick + 1, position);
+		tracked.tracker = open(tick + 1, position);
 		tracked.standby = null;
 		if (!previous.equals(tracked.tracker.owner())) {
 			CoWorldLog.debug("[playerborder] authority follows ledger player={} from={} to={} reason={}",

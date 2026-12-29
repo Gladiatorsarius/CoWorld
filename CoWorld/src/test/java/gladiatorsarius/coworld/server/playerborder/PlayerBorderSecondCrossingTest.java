@@ -57,6 +57,8 @@ class PlayerBorderSecondCrossingTest {
 		var home = coordinator.crossing(PLAYER);
 		assertNotNull(home, "the crossing home was never recorded, so nothing lifts the freeze");
 		assertEquals(2L, home.id(), "the crossing home is a new crossing, not the first one read again");
+		assertEquals(23L, home.completedTick(), "the crossing home was recorded on the first tick after the first"
+			+ " crossing, not on a later one after the tracker was refused again");
 		assertEquals(SERVER, home.destination());
 	}
 
