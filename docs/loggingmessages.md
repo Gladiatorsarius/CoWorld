@@ -48,6 +48,17 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[adapter]` | `accessor mismatch site={} target={} member={}` | A required accessor target or member is missing or incompatible. |
 | `CoWorldCommon` | `[adapter]` | `declined unit={} reason={}` | Terminal adapter decline for a unit, with the fail-closed reason. |
 
+| `CoWorldCommon` | `[install]` | `section refused chunk={} section=terrain reason={}` | A snapshot's terrain rows were refused at the paused install tail; the chunk keeps what it had and the install reports `REFUSED_TERRAIN`. |
+| `CoWorldCommon` | `[install]` | `section refused chunk={} section=metadata reason={}` | The metadata section was refused at the paused install tail, so the install stops before entities and reports `REFUSED_METADATA`. |
+| `CoWorldCommon` | `[install]` | `section refused chunk={} section=scheduled reason={}` | The scheduled-tick queues were refused at the paused install tail, so the install reports `REFUSED_SCHEDULED`. |
+| `CoWorldCommon` | `[install]` | `section refused chunk={} section=light reason={}` | Restoring the light threw at the paused install tail, so the install reports `REFUSED_LIGHT`. |
+| `CoWorldCommon` | `[install]` | `section refused chunk={} section=entities reason={}` | The entity restore threw at the paused install tail, so the install reports `REFUSED_ENTITIES`. |
+| `CoWorldCommon` | `[install]` | `entities refused chunk={} reason={} detail={}` | The entity restore reported a refusal outcome, with the outcome and the detail it carried. |
+| `CoWorldCommon` | `[install]` | `entities refused chunk={} detail={}` | The chunk's recaptured entity list is not the snapshot's, at the one tail where the two can be compared; the differing entities are named. |
+| `CoWorldCommon` | `[install]` | `entities refused chunk={} reason={}` | Comparing the recaptured entities with the snapshot threw, so the install reports `REFUSED_ENTITIES`. |
+| `CoWorldCommon` | `[install]` | `light refused chunk={} reason={}` | The light the engine published is not the snapshot's, and waiting for a later tail cannot change that. |
+| `CoWorldCommon` | `[install]` | `recapture differs chunk={} fields={} sub_tick expected={} captured={}` | The recapture at the verification tail disagrees with the snapshot: which fields differ, and the expected and captured sub-tick counts. |
+
 ## Debug
 
 | Logger | Tag | Message | Purpose |
@@ -169,6 +180,15 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `chunk tracking refused chunk={} reason={}` | An installed chunk is not produced: the level is not loaded, or the baseline the producer captured did not verify. |
 | `CoWorldServer` | `[subserver]` | `handover step ignored kind={}` | A handover message this child has no use for arrived; it changed nothing. |
 
+| `CoWorldServer` | `[ownership]` | `offer held back by a child failure offer={} session={} failures={} unit={}` | A won claim was not offered to a destination whose child recently failed; the cooldown count and the unit are named, so a failing chunk cannot loop. |
+| `CoWorldServer` | `[disconnect]` | `offers held back session={} failures={} until={}` | A session's child failed, so it takes no new offers until the named tick; the failure count it carries is named with it. |
+| `CoWorldServer` | `[disconnect]` | `session timed out session={} reclaimed={} kept={}` | A session's completed-cycle liveness timer expired: how many chunks went back to the real server and how many a live attempt still fenced. |
+| `CoWorldServer` | `[subserver]` | `snapshot pending verification chunk={} tick={}` | The install is correct so far but the engine has not published the light it queued yet, so the chunk waits at the given snapshot tick. |
+| `CoWorldServer` | `[subserver]` | `snapshot verified chunk={} tick={} version={}` | The install verified at the given tail, and the chunk's version anchor was published with the completed tick and version. |
+| `CoWorldClient` | `[rejoin]` | `declared cached chunks count={} radius={} view={}` | The client declared its cached chunks for this join: how many it sent, the radius it covered and its view radius. |
+| `CoWorldClient` | `[subserver]` | `snapshot part for another session refused` | A snapshot part named a session this client does not serve, so it was dropped instead of relayed. |
+| `CoWorldClient` | `[subserver]` | `snapshot part refused reason={}` | The snapshot reassembler refused a part and names why. |
+
 ## Warnings and errors (always shown)
 
 | Logger | Tag | Message | Purpose |
@@ -205,3 +225,11 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[ownership]` | `occupied release distance={} threshold={} members={}` | A won claim's unit was pinned by an unmodded player, but every occupied member is farther than the configured release distance from the old owner's player, so the distance exception released it: the farthest occupied member's chunk distance, the threshold, and how many members were occupied. |
 | `CoWorldServer` | `[handshake]` | `mod-state evidence entries={} mods={} verdict={}` | Startup: how many curated entries the table holds, how many mod files were hashed, and the launch verdict they produce. |
 | `CoWorldServer` | `[handshake]` | `mod-state evidence unavailable reason={}` | The table or the mods root could not be read, so no evidence exists and every child launch is refused. |
+
+| `CoWorldClient` | `[subserver]` | `hand-back failed reason={}` | A queued hand-back threw on the hand-back thread; the failure is logged and the thread keeps draining. |
+| `CoWorldServer` | `[subserver]` | `chunk abandoned after an unverified install chunk={}` | A snapshot whose install never verified is dropped rather than kept as if it had. |
+| `CoWorldServer` | `[subserver]` | `input delivery dropped reason={}` | One input frame on the child's link threw and was dropped; the link stays open. |
+| `CoWorldServer` | `[subserver]` | `snapshot install failed chunk={} reason={}` | The snapshot install threw; the chunk is not installed and the reason is kept. |
+| `CoWorldServer` | `[subserver]` | `chunk abandoned after {} tails without a published light chunk={}` | The engine never published the light the install queued within the tail budget, so the chunk is dropped instead of waiting forever. |
+| `CoWorldServer` | `[sync]` | `snapshot refused: the session limit cannot pay for one part` | The session's sync bucket cannot fund a single snapshot part, so no snapshot is queued for it. |
+| `CoWorldServer` | `[handshake]` | `server properties unreadable path={} reason={}` | The server's own `server.properties` could not be read, so the gameplay settings it carries stay at their defaults; the path and the reason are named. |

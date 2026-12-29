@@ -17,15 +17,26 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Joins a real out-of-process dedicated server and checks that CoWorld's handshake completes. The
+ * Joins a real out-of-process dedicated server and checks what CoWorld's handshake did. The
  * server must be running the mod with its server entrypoint loaded, which an in-process server in a
  * client JVM never does, so the address comes from the harness (COWORLD_GAMETEST_SERVER).
+ *
+ * <p>The same test runs twice in the client job. By default it expects the server's Accept. With
+ * {@code COWORLD_GAMETEST_EXPECT=decline} it expects the Decline a server sends when offloading is
+ * switched off in its config ({@code offload_enabled=false}), names the reason it must carry
+ * ({@code COWORLD_GAMETEST_DECLINE_REASON}) and still requires the player to be in the world, because
+ * a Decline is not a rejection: the client plays normally without a child.
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class HandshakeClientGameTest implements FabricClientGameTest {
 	private static final String ACCEPTED = "[handshake] accepted";
 	private static final String DECLINED = "[handshake] declined";
 	private static final int HANDSHAKE_TIMEOUT_TICKS = 1_200;
+	/** {@code accept} for a server that admits this client, {@code decline} for one that turns offloading off. */
+	private static final String EXPECT = "COWORLD_GAMETEST_EXPECT";
+	/** The reason the server must name in its Decline, as the client prints it. */
+	private static final String DECLINE_REASON = "COWORLD_GAMETEST_DECLINE_REASON";
+	private static final String DEFAULT_DECLINE_REASON = "offloading disabled";
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -41,13 +52,25 @@ public final class HandshakeClientGameTest implements FabricClientGameTest {
 		capture.start();
 		root.addAppender(capture);
 		try {
+			String expect = System.getenv().getOrDefault(EXPECT, "accept");
+			String reason = System.getenv().getOrDefault(DECLINE_REASON, DEFAULT_DECLINE_REASON);
 			context.runOnClient(client -> connect(client, address));
 			context.waitFor(client -> client.player != null, HANDSHAKE_TIMEOUT_TICKS);
-			context.waitFor(client -> lines.stream().anyMatch(line -> line.startsWith(ACCEPTED)),
-				HANDSHAKE_TIMEOUT_TICKS);
-			for (String line : lines) {
-				if (line.startsWith(DECLINED)) {
-					throw new AssertionError("CoWorld declined the handshake: " + line);
+			if ("decline".equals(expect)) {
+				context.waitFor(client -> lines.stream().anyMatch(
+					line -> line.startsWith(DECLINED) && line.contains("reason=" + reason)), HANDSHAKE_TIMEOUT_TICKS);
+				for (String line : lines) {
+					if (line.startsWith(ACCEPTED)) {
+						throw new AssertionError("the server accepted a client it should have declined: " + line);
+					}
+				}
+			} else {
+				context.waitFor(client -> lines.stream().anyMatch(line -> line.startsWith(ACCEPTED)),
+					HANDSHAKE_TIMEOUT_TICKS);
+				for (String line : lines) {
+					if (line.startsWith(DECLINED)) {
+						throw new AssertionError("CoWorld declined the handshake: " + line);
+					}
 				}
 			}
 			context.runOnClient(client -> {
