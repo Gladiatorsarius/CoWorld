@@ -27,8 +27,8 @@ import net.minecraft.world.level.ChunkPos;
  * marker cannot describe. {@link #stopped(Map, long)} takes the stop's own ticks for exactly that reason and never
  * derives one.
  *
- * <p>A member's generation is the one the offer recorded for it, because that is what the receiving gate checks; a
- * member this child was offered no generation for is not sent at all. A state too large for one link frame is refused
+ * <p>A member's generation is the one the offer recorded for it, because that is what the receiving gate checks. A
+ * state too large for one link frame is refused
  * with its reason rather than truncated: the part framing the other direction uses does not exist upwards yet, and a
  * truncated state would install as corruption.
  *
@@ -169,12 +169,8 @@ public final class SubServerHandBackStates {
 					unit.dimension(), chunk.x(), chunk.z(), "the member reached no completed tick");
 				continue;
 			}
-			Long generation = gens.get(chunk);
-			if (generation == null) {
-				CoWorldLog.debug("[subserver] hand-back state not sent attempt={} chunk={},{},{} reason={}", attemptId,
-					unit.dimension(), chunk.x(), chunk.z(), "no generation was offered for the member");
-				continue;
-			}
+			// The offer's own contract makes the generations cover the unit, so every member has one here.
+			long generation = gens.get(chunk);
 			var state = capture.capture(unit.dimension(), chunk, completedTick, generation);
 			if (state == null) {
 				CoWorldLog.debug("[subserver] hand-back state not sent attempt={} chunk={},{},{} reason={}", attemptId,

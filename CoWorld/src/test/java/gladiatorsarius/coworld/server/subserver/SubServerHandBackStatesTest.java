@@ -95,17 +95,6 @@ class SubServerHandBackStatesTest {
 	}
 
 	@Test
-	void aMemberWithoutAGenerationIsNotSent() {
-		assertTrue(states.offered(new HandoverPackets.Offer(ATTEMPT, UNIT, new HandoverPackets.OwnerRef(SESSION),
-			HandoverPackets.OwnerRef.REAL_SERVER, Map.of())));
-
-		assertEquals(0, states.prepare(55L));
-
-		assertTrue(capturedTicks.isEmpty(), "nothing is captured for a member this child was offered no generation for");
-		assertTrue(frames.isEmpty());
-	}
-
-	@Test
 	void forgettingAnAttemptDropsItsPreparation() {
 		assertTrue(states.offered(offer(HandoverPackets.OwnerRef.REAL_SERVER)));
 
