@@ -2,15 +2,11 @@ package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
-import gladiatorsarius.coworld.server.deltasync.InputSnapshotCodecs;
-import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.world.level.ChunkPos;
 
-import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -39,20 +35,38 @@ public final class SubServerStopReply {
 	private SubServerStopReply() {
 	}
 
+	/** Either the state to send or the reason this child cannot send one. */
+	public sealed interface Reply {
+		/** The state to send. */
+		record Sent(HandoverPackets.FinalState state) implements Reply {
+			public Sent {
+				Objects.requireNonNull(state, "state");
+			}
+		}
+
+		/** No state to send, and why. A reply nothing retries has to say what went wrong, not stay silent. */
+		record Refused(String reason) implements Reply {
+			public Refused {
+				Objects.requireNonNull(reason, "reason");
+			}
+		}
+	}
+
 	/**
 	 * The final state for one stopped unit.
 	 *
 	 * @param stoppedAt the completed tick each member had when the stop arrived, captured at that tail
 	 * @param stoppedFrontier the frontier each member stopped at, which has to be exactly one tick past {@code stoppedAt}
-	 * @param inputs the lanes this child holds, which is where the unapplied actions are
+	 * @param windows the bookkeeping each member's lane held when it was frozen at the stop, already encoded
 	 * @param stateId the correlation id this stop's marker and its installed state share
 	 */
-	public static Optional<HandoverPackets.FinalState> stateFor(TransferUnit unit, Map<ChunkPos, Long> stoppedAt,
-			Map<ChunkPos, SubServerChunkVersions.Boundary> stoppedFrontier, SubServerInputChannel inputs, UUID stateId) {
+	public static Reply stateFor(TransferUnit unit, Map<ChunkPos, Long> stoppedAt,
+			Map<ChunkPos, SubServerChunkVersions.Boundary> stoppedFrontier, Map<ChunkPos, byte[]> windows,
+			UUID stateId) {
 		Objects.requireNonNull(unit, "unit");
 		Objects.requireNonNull(stoppedAt, "stoppedAt");
 		Objects.requireNonNull(stoppedFrontier, "stoppedFrontier");
-		Objects.requireNonNull(inputs, "inputs");
+		Objects.requireNonNull(windows, "windows");
 		Objects.requireNonNull(stateId, "stateId");
 		var ticks = new HashMap<ChunkPos, Long>();
 		var boundary = new HashMap<ChunkPos, HandoverPackets.Frontier>();
@@ -64,22 +78,23 @@ public final class SubServerStopReply {
 			if (atStop == null || frontier == null || frontier.completedTick() != atStop + 1) {
 				// A frontier that is not the tick after the stop is a state the ledger refuses, so it is refused here
 				// rather than sent to be refused there.
-				return Optional.empty();
+				return new Reply.Refused("member " + chunk + " has no frontier one tick past its stop");
 			}
 			ticks.put(chunk, atStop);
 			boundary.put(chunk, new HandoverPackets.Frontier(frontier.completedTick(), frontier.version()));
-			var window = inputs.snapshot(new ChunkHashComparer.ChunkKey(unit.dimension(), chunk));
-			if (window.isEmpty()) continue;
+			byte[] bytes = windows.get(chunk);
+			if (bytes == null) continue;
 			try {
-				byte[] bytes = InputSnapshotCodecs.BLOCK_UPDATES.encode(window.get());
 				encoded = Math.addExact(encoded, bytes.length);
-				if (encoded > MAX_ENCODED_BYTES) return Optional.empty();
-				carried.put(chunk, new HandoverPackets.InputBookkeeping(bytes));
-			} catch (IOException | ArithmeticException tooLarge) {
-				return Optional.empty();
+			} catch (ArithmeticException tooLarge) {
+				return new Reply.Refused("bookkeeping does not fit the frame");
 			}
+			if (encoded > MAX_ENCODED_BYTES) {
+				return new Reply.Refused("bookkeeping does not fit the frame: " + encoded + " bytes");
+			}
+			carried.put(chunk, new HandoverPackets.InputBookkeeping(bytes));
 		}
-		return Optional.of(new HandoverPackets.FinalState(ticks, new HandoverPackets.Boundary(boundary), stateId,
+		return new Reply.Sent(new HandoverPackets.FinalState(ticks, new HandoverPackets.Boundary(boundary), stateId,
 			carried));
 	}
 }

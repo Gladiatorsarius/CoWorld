@@ -54,16 +54,39 @@ public final class SubServerStopReplyGameTest {
 
 		var versions = new SubServerChunkVersions();
 		helper.assertTrue(versions.anchor(chunk, 40L, 3L), "the install anchored the member");
-		var stoppedAt = new HashMap<ChunkPos, Long>();
-		stoppedAt.put(chunk, 40L);
-		var stoppedFrontier = new HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
-		stoppedFrontier.put(chunk, new SubServerChunkVersions.Boundary(41L, 3L));
+		helper.assertTrue(versions.advance(chunk, 41L), "the next completed tick changed the chunk");
+		helper.assertTrue(versions.unchanged(chunk, 42L), "and the one after it did not");
+		var boundary = versions.boundary(chunk).orElse(null);
+		helper.assertTrue(boundary != null && boundary.completedTick() == 42L,
+			"the child reached tick 42, not the tick it was anchored at");
 
-		var reply = SubServerStopReply.stateFor(unit, stoppedAt, stoppedFrontier, channel, STATE_ID).orElse(null);
-		helper.assertTrue(reply != null, "the stop reply is built for an anchored member");
-		helper.assertTrue(reply.lastCompletedTicksAtStop().get(chunk) == 40L,
-			"it names the tick the member had at the stop");
-		var carried = reply.inputs().get(chunk).bytes();
+		var stoppedAt = new HashMap<ChunkPos, Long>();
+		stoppedAt.put(chunk, boundary.completedTick());
+		var stoppedFrontier = new HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
+		stoppedFrontier.put(chunk, new SubServerChunkVersions.Boundary(boundary.completedTick() + 1,
+			boundary.version()));
+
+		var windows = new HashMap<ChunkPos, byte[]>();
+		try {
+			windows.put(chunk, InputSnapshotCodecs.BLOCK_UPDATES.encode(channel.snapshot(key).orElseThrow()));
+		} catch (java.io.IOException notEncodable) {
+			helper.fail("the lane's window does not encode: " + notEncodable.getMessage());
+			return;
+		}
+		// The unit is stopping, so its lane goes: the window the reply carries is the one frozen here, and nothing
+		// this child applies afterwards can change it.
+		channel.forget(key);
+		helper.assertTrue(channel.snapshot(key).isEmpty(),
+			"a stopped unit's lane is gone, so it cannot apply an action the reply reported as pending");
+
+		var reply = SubServerStopReply.stateFor(unit, stoppedAt, stoppedFrontier, windows, STATE_ID);
+		helper.assertTrue(reply instanceof SubServerStopReply.Reply.Sent, "the stop reply is built for a stopped member");
+		var finalState = ((SubServerStopReply.Reply.Sent) reply).state();
+		helper.assertTrue(finalState.lastCompletedTicksAtStop().get(chunk) == 42L,
+			"it names the tick the child actually reached, not the tick an install anchored it to");
+		helper.assertTrue(finalState.boundary().chunks().get(chunk).completedTick() == 43L,
+			"and the frontier is exactly one tick past it");
+		var carried = finalState.inputs().get(chunk).bytes();
 		helper.assertTrue(carried != null && carried.length > 0,
 			"and it carries the window the lane is holding");
 
