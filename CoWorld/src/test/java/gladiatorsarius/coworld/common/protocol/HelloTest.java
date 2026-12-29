@@ -38,7 +38,7 @@ class HelloTest {
 
 	@Test
 	void rejectsUnsupportedProtocolVersion() {
-		Check.rejects(() -> new Hello("2.1.0", 3, false, 0, 0, "coworld-v1", 1, null));
+		Check.rejects(() -> new Hello("2.1.0", 4, false, 0, 0, "coworld-v1", 1, null));
 	}
 
 	@Test
@@ -64,6 +64,18 @@ class HelloTest {
 	@Test
 	void typeReturnsHelloType() {
 		assertEquals(Hello.TYPE, hello().type());
+	}
+
+	@Test
+	void codecRoundTripsACurrentVersionHello() {
+		// The version the build announces is the one the codec has to carry; a widened accepted set is only real if a
+		// current-version Hello survives a round trip.
+		Hello decoded = Wire.decode(encode(new Hello("2.1.0", ProtocolVersion.CURRENT, false, 0, 0,
+			"coworld-v1", 1, null)));
+
+		assertTrue(decoded.valid());
+		assertEquals(ProtocolVersion.CURRENT, decoded.protocolVersion());
+		assertEquals("coworld-v1", decoded.schemaId());
 	}
 
 	@Test
@@ -190,7 +202,7 @@ class HelloTest {
 
 	@Test
 	void decodeFallsBackOnUnsupportedProtocol() {
-		assertFalse(Wire.decode(Wire.hello("2.1.0", 3, false, 0, 0)).valid());
+		assertFalse(Wire.decode(Wire.hello("2.1.0", 4, false, 0, 0)).valid());
 	}
 
 	@Test

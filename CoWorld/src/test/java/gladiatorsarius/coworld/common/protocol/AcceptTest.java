@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class AcceptTest {
 	@Test
 	void rejectsUnsupportedProtocolVersion() {
-		Check.rejects(() -> new Accept(3, 0, 0, Wire.SERVER_UUID, CoWorldPackets.ModStateVerdict.COMPATIBLE));
+		Check.rejects(() -> new Accept(4, 0, 0, Wire.SERVER_UUID, CoWorldPackets.ModStateVerdict.COMPATIBLE));
 	}
 
 	@Test
@@ -56,6 +56,21 @@ class AcceptTest {
 	void rejectsASettingOutsideTheCarriedAllowlist() {
 		Check.rejects(() -> new Accept(1, 0, 0, Wire.SERVER_UUID, CoWorldPackets.ModStateVerdict.COMPATIBLE,
 			java.util.Map.of("rcon.password", "hunter2")));
+	}
+
+	@Test
+	void codecRoundTripsACurrentVersionAccept() {
+		Accept value = new Accept(ProtocolVersion.CURRENT, 8, 1024, Wire.SERVER_UUID,
+			CoWorldPackets.ModStateVerdict.COMPATIBLE);
+		FriendlyByteBuf buf = Wire.buffer();
+		Accept.CODEC.encode(buf, value);
+
+		Accept decoded = Accept.CODEC.decode(buf);
+
+		assertEquals(ProtocolVersion.CURRENT, decoded.protocolVersion());
+		assertEquals(8, decoded.requestedRadius());
+		assertEquals(1024L, decoded.syncSpeedLimit());
+		assertEquals(Wire.SERVER_UUID, decoded.sessionId());
 	}
 
 	@Test
