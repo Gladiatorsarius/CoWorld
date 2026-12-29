@@ -22,11 +22,11 @@ import java.util.List;
  *
  * <p>The builder is the production one; only the root is a fixture, because a game test server's own directory holds no
  * mods root to manifest. What a fixture cannot fake here is the filesystem: a symbolic link and a platform collision
- * are decided by the real provider under the game directory, not by a described one.
+ * are decided by the real provider of the JVM's temporary directory, not by a described one.
  */
 public final class SyncManifestGameTest {
 	@GameTest(maxTicks = 100)
-	public void theManifestOfARootCarriesEveryFileWithItsLengthAndHash(GameTestHelper helper) {
+	public void theManifestOfARootCarriesEveryFileWithItsLengthHashAndOrder(GameTestHelper helper) {
 		try {
 			Path root = Files.createTempDirectory("coworld-manifest-root");
 			write(root.resolve("A.txt"), "alpha");

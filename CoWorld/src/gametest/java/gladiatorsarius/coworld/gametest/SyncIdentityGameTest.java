@@ -18,12 +18,12 @@ import java.util.stream.Stream;
  * on every later start, and declined instead of re-drawn when the record is unusable.
  *
  * <p>A second start is a second {@link IdentityStore} over the same two directories, which is what a server restart
- * does. The directories are fixtures under the game directory so a test never touches the running server's own
- * records.
+ * does. The directories are fixtures in the JVM's temporary directory, so a test never touches the running server's
+ * own records.
  */
 public final class SyncIdentityGameTest {
 	@GameTest(maxTicks = 100)
-	public void theIdentityIsCreatedOnceAndReusedOnTheNextStart(GameTestHelper helper) {
+	public void theIdentityIsCreatedOnceAndRecordedForTheNextStart(GameTestHelper helper) {
 		try {
 			Path install = Files.createTempDirectory("coworld-identity-install");
 			Path world = Files.createTempDirectory("coworld-identity-world");
@@ -41,11 +41,25 @@ public final class SyncIdentityGameTest {
 			helper.assertTrue(Files.readString(world.resolve(IdentityStore.WORLD_FILE)).trim()
 					.equals(created.worldId().toString()),
 				"the world record does not hold the identity the store returned");
+			helper.succeed();
+		} catch (Exception failure) {
+			helper.fail("the identity could not be created or reused: " + failure);
+		}
+	}
+
+	@GameTest(maxTicks = 100)
+	public void theIdentityRecordLeavesNoTemporaryFileBehind(GameTestHelper helper) {
+		try {
+			Path install = Files.createTempDirectory("coworld-identity-temporary-install");
+			Path world = Files.createTempDirectory("coworld-identity-temporary-world");
+
+			new IdentityStore(install, world).loadOrCreate();
+
 			helper.assertTrue(tempFiles(install).isEmpty() && tempFiles(world).isEmpty(),
 				"a temporary identity file survived the record it was moved into");
 			helper.succeed();
 		} catch (Exception failure) {
-			helper.fail("the identity could not be created or reused: " + failure);
+			helper.fail("the identity could not be created: " + failure);
 		}
 	}
 

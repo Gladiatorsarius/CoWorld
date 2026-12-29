@@ -19,8 +19,8 @@ import java.util.UUID;
  * oldest use first, and the bytes the ledger credits afterwards.
  *
  * <p>The production cache worker is the flow, the guard, the use index and the pin registry together, so the test
- * builds all four over a cache root under the game directory. That is what makes it a game test rather than the unit
- * test: the guard's directory handles and the index's atomic replace are the real provider's.
+ * builds all four over a cache root in the JVM's temporary directory. That is what makes it a game test rather than the
+ * unit test: the guard's directory handles and the index's atomic replace are the real provider's.
  */
 public final class SyncCacheEvictionGameTest {
 	private static final SyncIdentity OLDEST = new SyncIdentity(
@@ -33,7 +33,7 @@ public final class SyncCacheEvictionGameTest {
 	private static final long ALREADY_COMMITTED = 300;
 
 	@GameTest(maxTicks = 100)
-	public void theOldestUnpinnedCacheDirectoryIsEvictedWhole(GameTestHelper helper) {
+	public void theOldestUnpinnedCacheDirectoryIsEvictedWholeAndCredited(GameTestHelper helper) {
 		try {
 			Cache cache = cache("coworld-eviction-oldest");
 			write(cache.uses.directory(OLDEST).resolve("revisions/rev/mods/a.jar"), 100);
