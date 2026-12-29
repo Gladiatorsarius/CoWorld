@@ -106,7 +106,12 @@ public final class LocalDestination {
 		var attempt = held.get(attemptId);
 		if (attempt == null || !attempt.ready() || attempt.finalState() == null) return false;
 		held.remove(attemptId);
-		attest.accept(new HandoverPackets.Installed(attemptId, attempt.finalState()));
+		// The attestation echoes the numbers the coordinator commits on and nothing else. The bookkeeping is the source's
+		// to send and this class does not read it, so echoing it would put up to the whole frame bound on the wire for
+		// no one.
+		var installed = attempt.finalState();
+		attest.accept(new HandoverPackets.Installed(attemptId, new HandoverPackets.FinalState(
+			installed.lastCompletedTicksAtStop(), installed.boundary(), installed.stateId())));
 		return true;
 	}
 
@@ -178,7 +183,12 @@ public final class LocalDestination {
 	private boolean finalMarker(HandoverPackets.FinalMarker marker) {
 		var attempt = held.get(marker.attemptId());
 		if (attempt == null) return false;
-		held.put(marker.attemptId(), new Held(attempt.unit(), attempt.sourceGenerations(), marker.state(),
+		// The marker's per-member bookkeeping is dropped, not kept: this destination installs from the snapshot the
+		// attempt carried and reads the marker for the tick and the frontier only, so holding up to the frame bound of
+		// bytes per attempt against a bounded hold table would buy nothing.
+		var state = marker.state();
+		held.put(marker.attemptId(), new Held(attempt.unit(), attempt.sourceGenerations(),
+			new HandoverPackets.FinalState(state.lastCompletedTicksAtStop(), state.boundary(), state.stateId()),
 			attempt.ready(), attempt.installed(), attempt.finalInstalled()));
 		return true;
 	}

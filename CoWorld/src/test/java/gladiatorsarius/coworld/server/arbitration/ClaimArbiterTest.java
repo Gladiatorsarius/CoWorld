@@ -145,9 +145,13 @@ class ClaimArbiterTest {
 	@Test
 	void shrinkKeepsAWholeSetWhileItStillTouchesButZeroRequestsNothing() {
 		var player = new Position(WORLD, -0.01, 8);
+		var standingInside = new Position(WORLD, 8, 8);
 
 		assertTrue(ClaimArbiter.requests(SET, player, 1));
 		assertFalse(ClaimArbiter.requests(SET, player, 0));
+		assertTrue(ClaimArbiter.requests(SET, standingInside, 1));
+		assertFalse(ClaimArbiter.requests(SET, standingInside, 0),
+			"a zero radius requests nothing even from inside a member, not just from outside the square");
 	}
 
 	@Test
@@ -231,7 +235,7 @@ class ClaimArbiterTest {
 
 	@Test
 	void theWinnerIsTheFirstOfTheRankingWhateverTheDistanceSpread() {
-		var view = view(SINGLE, Map.of(), null);
+		var view = view(SINGLE, Map.of(CENTER, FREE), null);
 		var near = claimant(FIRST, FIRST, 0, 0);
 		var middle = claimant(SECOND, SECOND, 6, 0);
 		var far = claimant(OLD, OLD, 0, 9);
@@ -241,7 +245,8 @@ class ClaimArbiterTest {
 		var ranked = POLICY.rank(WORLD, CENTER, view, candidates);
 		var winner = POLICY.winner(WORLD, CENTER, view, candidates);
 
-		assertEquals(ranked.isEmpty() ? null : ranked.getFirst(), winner,
+		assertEquals(List.of(OLD, SECOND, FIRST), ranked.stream().map(Proposal::destinationSessionId).toList());
+		assertEquals(ranked.getFirst(), winner,
 			"the winner is the ranking's first element, whatever the distances and however many are eligible");
 	}
 
