@@ -67,7 +67,7 @@ public final class HandBackInstallGameTest {
 		var written = new AtomicReference<Boolean>();
 		var problem = new AtomicReference<String>();
 		var step = new AtomicInteger();
-		TickProbe.open(VERDICT_TICKS, server -> {
+		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (problem.get() != null || (result.get() != null && result.get().installed())) return true;
 			try {
 				var tick = step.getAndIncrement();
@@ -112,6 +112,7 @@ public final class HandBackInstallGameTest {
 
 		// The light worker's publish time is not fixed, so the test waits for the verdict rather than counting ticks.
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var outcome = result.get();
 			helper.assertTrue(outcome != null, "the install never ran");

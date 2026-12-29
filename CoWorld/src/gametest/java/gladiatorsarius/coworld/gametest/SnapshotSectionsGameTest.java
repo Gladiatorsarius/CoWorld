@@ -53,7 +53,7 @@ public final class SnapshotSectionsGameTest {
 	private static void captureAtTickTail(GameTestHelper helper, BlockPos target,
 			ServerChunkCaptures.Entities entities, Check check) {
 		var result = new AtomicReference<String>("not run");
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			if (!"not run".equals(result.get())) return true;
 			try {
 				var level = helper.getLevel();
@@ -71,6 +71,7 @@ public final class SnapshotSectionsGameTest {
 			return true;
 		});
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue("ok".equals(result.get()), "snapshot section: " + result.get());
 		});
 	}

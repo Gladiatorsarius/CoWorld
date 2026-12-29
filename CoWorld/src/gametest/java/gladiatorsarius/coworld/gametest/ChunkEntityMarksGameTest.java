@@ -1,11 +1,11 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.level.ChunkPos;
 
@@ -30,10 +30,20 @@ public final class ChunkEntityMarksGameTest {
 			new ChunkPos(here.getX() >> 4, here.getZ() >> 4));
 		marks.watch(origin);
 
-		Entity pig = helper.spawn(EntityTypes.PIG, new BlockPos(1, 1, 1));
-		// The tracking start is what marks the chunk, and it lands on a later tick; the check waits for the mark rather
-		// than for a fixed tick, and clears the installed marks on the tick it passes.
+		// The spawn and the install happen in the same tick, so the tracking start cannot be recorded against another
+		// test's marks; the check then waits for the mark rather than for a fixed tick.
+		var spawned = new java.util.concurrent.atomic.AtomicBoolean();
+		var probe = TickProbe.open(server -> {
+			if (!spawned.get()) {
+				ServerChunkMarks.install(marks);
+				helper.spawn(EntityTypes.PIG, new BlockPos(1, 1, 1));
+				spawned.set(true);
+				return false;
+			}
+			return marks.marked(origin).contains(ServerChunkMarks.Family.ENTITY);
+		});
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			var marked = marks.marked(origin);
 			helper.assertTrue(marked.contains(ServerChunkMarks.Family.ENTITY),
 				"an added entity marked nothing, marks were " + marked);

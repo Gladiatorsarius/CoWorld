@@ -30,13 +30,16 @@ import java.util.concurrent.atomic.AtomicReference;
  * handling a tick.
  */
 public final class EntityGroupStateGameTest {
+	/** The install verdict bound the tests wait on. */
+	private static final int VERDICT_TICKS = 200;
+
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 
-	@GameTest(maxTicks = 200)
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aBoatAndItsRiderTravelAsOneGroup(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
 		var result = new AtomicReference<String>();
-		TickProbe.open(200, server -> {
+		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();
@@ -104,15 +107,18 @@ public final class EntityGroupStateGameTest {
 			return true;
 		});
 
-		helper.succeedWhen(() -> helper.assertTrue("installed".equals(result.get()),
-			"the group did not travel: " + result.get()));
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue("installed".equals(result.get()),
+			"the group did not travel: " + result.get());
+		});
 	}
 
-	@GameTest(maxTicks = 200)
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aMemberTheLevelNoLongerHoldsIsNotRead(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(6, 1, 6));
 		var result = new AtomicReference<String>();
-		TickProbe.open(200, server -> {
+		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();
@@ -138,7 +144,10 @@ public final class EntityGroupStateGameTest {
 			return true;
 		});
 
-		helper.succeedWhen(() -> helper.assertTrue("refused".equals(result.get()),
-			"a missing member was not refused: " + result.get()));
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue("refused".equals(result.get()),
+			"a missing member was not refused: " + result.get());
+		});
 	}
 }

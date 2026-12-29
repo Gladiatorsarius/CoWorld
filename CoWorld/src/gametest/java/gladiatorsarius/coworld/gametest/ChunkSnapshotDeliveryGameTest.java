@@ -108,7 +108,7 @@ public final class ChunkSnapshotDeliveryGameTest {
 		var direct = new AtomicReference<byte[]>();
 		var step = new AtomicInteger();
 		var failed = new AtomicReference<Throwable>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			if (failed.get() != null) return true;
 			try {
 				switch (step.getAndIncrement()) {
@@ -150,6 +150,7 @@ public final class ChunkSnapshotDeliveryGameTest {
 		});
 
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(failed.get() == null, "the chain failed: " + failed.get());
 			helper.assertTrue(sent.size() == 2, "expected two snapshots, received " + sent.size());
 			SnapshotPackets.Snapshot first = sent.get(0);

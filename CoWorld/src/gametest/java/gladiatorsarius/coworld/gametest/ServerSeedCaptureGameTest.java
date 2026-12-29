@@ -36,7 +36,7 @@ public final class ServerSeedCaptureGameTest {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunkPos = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			try {
 				var level = helper.getLevel();
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos);
@@ -52,8 +52,11 @@ public final class ServerSeedCaptureGameTest {
 			return true;
 		});
 
-		helper.succeedWhen(() -> helper.assertTrue("captured".equals(result.get()),
-			"the server's own seed draw did not produce a readable chunk snapshot: " + result.get()));
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue("captured".equals(result.get()),
+			"the server's own seed draw did not produce a readable chunk snapshot: " + result.get());
+		});
 	}
 
 	@GameTest
@@ -61,7 +64,7 @@ public final class ServerSeedCaptureGameTest {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunkPos = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			try {
 				var level = helper.getLevel();
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos);
@@ -77,7 +80,10 @@ public final class ServerSeedCaptureGameTest {
 			return true;
 		});
 
-		helper.succeedWhen(() -> helper.assertTrue("same".equals(result.get()),
-			"two captures of an unchanged chunk disagreed: " + result.get()));
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue("same".equals(result.get()),
+			"two captures of an unchanged chunk disagreed: " + result.get());
+		});
 	}
 }

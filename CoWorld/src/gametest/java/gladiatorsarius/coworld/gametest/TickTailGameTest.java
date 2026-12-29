@@ -20,13 +20,14 @@ public final class TickTailGameTest {
 		var recorded = new AtomicBoolean();
 		var handling = new AtomicBoolean(true);
 		var level = helper.getLevel();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			recorded.set(true);
 			handling.set(level.isHandlingTick());
 			return true;
 		});
 
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(recorded.get(), "the end-of-tick event never fired");
 			helper.assertFalse(handling.get(),
 				"the level still reports handling a tick at the end-of-tick event, so no paused-tail install can run there");

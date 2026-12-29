@@ -41,7 +41,7 @@ public final class ChunkSnapshotCaptureGameTest {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunkPos = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			try {
 				var level = helper.getLevel();
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos);
@@ -57,14 +57,17 @@ public final class ChunkSnapshotCaptureGameTest {
 			return true;
 		});
 
-		helper.succeedWhen(() -> helper.assertTrue("same".equals(result.get()),
-			"capture was not repeatable: " + result.get()));
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue("same".equals(result.get()),
+			"capture was not repeatable: " + result.get());
+		});
 	}
 
 	@GameTest
 	public void anUnloadedChunkIsNotCaptured(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			try {
 				var level = helper.getLevel();
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), new ChunkPos(9_000, 9_000));
@@ -78,7 +81,10 @@ public final class ChunkSnapshotCaptureGameTest {
 			return true;
 		});
 
-		helper.succeedWhen(() -> helper.assertTrue("empty".equals(result.get()),
-			"an unloaded chunk was captured: " + result.get()));
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue("empty".equals(result.get()),
+			"an unloaded chunk was captured: " + result.get());
+		});
 	}
 }

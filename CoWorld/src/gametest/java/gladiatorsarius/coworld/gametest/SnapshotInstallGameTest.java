@@ -79,6 +79,7 @@ public final class SnapshotInstallGameTest {
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
 		var problem = new AtomicReference<String>();
 		var placed = new AtomicReference<BlockPos>();
+		var restored = new AtomicReference<Boolean>();
 		var probe = TickProbe.open(server -> {
 			var level = helper.getLevel();
 			if (!resident(level, chunk)) {
@@ -101,6 +102,8 @@ public final class SnapshotInstallGameTest {
 			placed.set(slot);
 			result.set(SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)), snapshot(level, chunk, bytes),
 				new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), new SubServerChunkRandoms()));
+			// Read at the install's own tail: a later tick says what the level did next, not what the install wrote.
+			restored.set(level.getBlockState(slot).is(Blocks.STONE));
 			return true;
 		});
 
@@ -111,8 +114,8 @@ public final class SnapshotInstallGameTest {
 			helper.assertTrue(install != null, "the install never ran");
 			helper.assertTrue(install.installed(), "the install refused: " + install.outcome());
 			helper.assertTrue(placed.get() != null, "the test never placed the differing slot");
-			helper.assertTrue(helper.getLevel().getBlockState(placed.get()).is(Blocks.STONE),
-				"the one differing slot went back to the snapshot's state");
+			helper.assertTrue(Boolean.TRUE.equals(restored.get()),
+				"the one differing slot did not go back to the snapshot's state at the install tail");
 		});
 	}
 

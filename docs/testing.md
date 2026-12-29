@@ -1,9 +1,10 @@
 # Testing
 
 Every feature gets a test, written before the feature, in both places: a unit test for its logic and a game test that
-runs it in the game, however small the feature. The two are not alternatives: the unit test is the fast, deterministic
-one and the game test is the one that proves the wiring inside the running game. Where a behaviour only exists in the
-game, put the logic in a plain class the unit test can reach, and let the game test prove it end to end.
+runs it in the game, however small the feature, as long as the game test API can reach the behaviour at all. The two
+are not alternatives: the unit test is the fast, deterministic one and the game test is the one that proves the wiring
+inside the running game. Where a behaviour only exists in the game, put the logic in a plain class the unit test can
+reach, and let the game test prove it end to end.
 
 - Tests are JUnit 5, live in `CoWorld/src/test/`, and cover only shared code that needs no running game.
 - Run them from `CoWorld/` with `./gradlew test`.
@@ -45,7 +46,8 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 
 - One behavior per test, named for what it checks (e.g. `rejectsUnknownProtocolVersion`).
 - A test does not assert what its own fixture already looped until true, and does not recompute the answer the code
-  under test computes; it asserts something that can fail for the reason the test names.
+  under test computes; it asserts something that can fail for the reason the test names. The tick step is the one place
+  that loops by design, and the assertions after it are still the test's.
 - Arrange, act, assert, with no logic (no loops or ifs) in the assertions. A game test whose effect arrives over
   several ticks keeps that state machine in its tick step, not in the assertions.
 - Fast and deterministic: no game runtime, no network, no sleeping, no randomness.

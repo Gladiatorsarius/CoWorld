@@ -74,7 +74,7 @@ public final class RejoinGameTest {
 	@GameTest
 	public void theServersOwnSeedDrawHashesALiveChunk(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
@@ -96,6 +96,7 @@ public final class RejoinGameTest {
 		});
 
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue("32/64/true/true".equals(result.get()),
 				"the server did not hash its own capture as format 1: " + result.get());
 		});
@@ -111,7 +112,7 @@ public final class RejoinGameTest {
 		var first = new AtomicReference<byte[]>();
 		var ticks = new AtomicInteger();
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
@@ -132,6 +133,7 @@ public final class RejoinGameTest {
 			return result.get() != null;
 		});
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue("changed".equals(result.get()),
 				"a changed chunk kept its digest: " + result.get());
 		});
@@ -144,7 +146,7 @@ public final class RejoinGameTest {
 	@GameTest
 	public void aDeclaredDigestOfTheServersOwnCaptureIsReused(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
@@ -166,6 +168,7 @@ public final class RejoinGameTest {
 		});
 
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue("1/REUSE/0".equals(result.get()),
 				"a matching declared digest was not reused: " + result.get());
 		});
@@ -175,7 +178,7 @@ public final class RejoinGameTest {
 	@GameTest
 	public void aDeclaredDigestThatDiffersTakesTheFullChunk(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
@@ -199,6 +202,7 @@ public final class RejoinGameTest {
 		});
 
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue("REPLACEMENT".equals(result.get()),
 				"a differing declared digest was not replaced: " + result.get());
 		});
@@ -211,7 +215,7 @@ public final class RejoinGameTest {
 	@GameTest
 	public void aChunkASubServerOwnsIsNeverReused(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
@@ -233,6 +237,7 @@ public final class RejoinGameTest {
 		});
 
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue("REPLACEMENT".equals(result.get()),
 				"a chunk another side owns was confirmed from this server's copy: " + result.get());
 		});
@@ -242,7 +247,7 @@ public final class RejoinGameTest {
 	@GameTest
 	public void aDeclarationAfterTheWindowIsIgnored(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		TickProbe.open(server -> {
+		var probe = TickProbe.open(server -> {
 			if (result.get() != null) return true;
 			try {
 				var chunk = structureChunk(helper);
@@ -262,6 +267,7 @@ public final class RejoinGameTest {
 		});
 
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue("0".equals(result.get()),
 				"a late declaration was kept: " + result.get());
 		});

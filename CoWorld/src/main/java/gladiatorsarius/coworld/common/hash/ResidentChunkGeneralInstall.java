@@ -162,8 +162,10 @@ public final class ResidentChunkGeneralInstall {
 			if (!matchesAsInstalled(wanted, settled, ExtraCapture.currentSubTickCount(level), limits)) {
 				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
 					position.x() + "," + position.z(),
-					differingFields(settled, withEntities(withSubTickCount(wanted,
-						ExtraCapture.currentSubTickCount(level), limits), settled, limits), limits),
+					differingFieldsAsInstalledAtInstallTail(level, settled, wanted, limits),
+					ExtraCapture.currentSubTickCount(level), subTickCountOf(settled, limits));
+				return Outcome.REFUSED_VERIFICATION;
+			}
 					ExtraCapture.currentSubTickCount(level), subTickCountOf(settled, limits));
 				return Outcome.REFUSED_VERIFICATION;
 			}
