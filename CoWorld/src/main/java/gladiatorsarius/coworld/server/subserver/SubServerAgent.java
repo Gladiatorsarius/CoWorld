@@ -646,6 +646,9 @@ public final class SubServerAgent {
 						state.playerId(), state.dimension());
 					return java.util.Optional.empty();
 				}
+				// A new state for the player this child already simulates replaces that player: the old one is taken
+				// out of the level first, because two registered players cannot share a UUID.
+				positionSender.stop();
 				var made = gladiatorsarius.coworld.server.playerborder.ChildSidePlayer.spawn(level, state);
 				made.ifPresent(player -> positionSender.simulate(player, state.sessionId()));
 				if (made.isEmpty()) {
