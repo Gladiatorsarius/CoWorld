@@ -53,8 +53,7 @@ public final class VanillaDustRule implements Rule {
 
     @Override
     public List<Dependency> dependencies(Bands bands) {
-        var boundary = bands.boundary();
-        var across = boundary.first().x() != boundary.second().x() ? Direction.EAST : Direction.SOUTH;
+        var across = BandSteps.across(bands);
         var edges = new ArrayList<Dependency>();
         collect(bands, bands.firstStates(), across, 15, edges);
         collect(bands, bands.secondStates(), across.getOpposite(), 0, edges);
@@ -64,11 +63,9 @@ public final class VanillaDustRule implements Rule {
     /** Only a seam column can hold a dust cell whose link crosses the boundary. */
     private void collect(Bands bands, Map<Position, String> states, Direction across, int column,
                          List<Dependency> edges) {
-        boolean xBorder = across.getAxis() == Direction.Axis.X;
         for (var cell : states.entrySet()) {
             var dust = cell.getKey();
-            int axis = xBorder ? dust.x() : dust.z();
-            if ((axis & 15) != column) continue;
+            if (!BandSteps.onSeam(bands, dust, column)) continue;
             // The StateResolver contract makes a token the block id followed by its state properties, so a
             // token that does not start with the wire's id cannot name a dust cell. The gate can only
             // over-admit, and it keeps the rule from needing a resolver at all.
@@ -103,7 +100,7 @@ public final class VanillaDustRule implements Rule {
      * wire: in 26.3 a wire's collision shape is empty, so the conductor predicate is false for it.
      */
     private static boolean conductor(Bands bands, String token, Position cell) {
-        if (air(token) || isWire(token)) return false;
+        if (BandSteps.air(token) || isWire(token)) return false;
         return bands.flag(new BandFacts.Fact(Query.CONDUCTOR, cell, cell, null));
     }
 
@@ -112,8 +109,4 @@ public final class VanillaDustRule implements Rule {
         return token.startsWith(WIRE);
     }
 
-    private static boolean air(String token) {
-        return "minecraft:air".equals(token) || "minecraft:cave_air".equals(token)
-                || "minecraft:void_air".equals(token);
-    }
 }
