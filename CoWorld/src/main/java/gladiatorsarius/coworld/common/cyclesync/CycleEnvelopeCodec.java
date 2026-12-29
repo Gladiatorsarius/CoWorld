@@ -567,6 +567,11 @@ public final class CycleEnvelopeCodec {
 		private final byte[] data;
 		private final int limit;
 		private int position;
+		// The last dimension name this reader decoded, with the bytes it came from. Every chunk of one
+		// dimension repeats the same name, so decoding and allocating it once per envelope instead of once
+		// per target removes most of the decode cost of a large frontier.
+		private byte[] lastDimensionBytes;
+		private String lastDimension;
 
 		Reader(byte[] data) {
 			this(data, 0, data.length);
@@ -625,12 +630,21 @@ public final class CycleEnvelopeCodec {
 		String readDimension(int maxBytes) {
 			int length = readInt();
 			if (length < 1 || length > maxBytes || length > remaining()) throw new IllegalArgumentException("invalid dimension length");
+			if (lastDimensionBytes != null && lastDimensionBytes.length == length
+					&& Arrays.equals(data, position, position + length, lastDimensionBytes, 0, length)) {
+				position += length;
+				return lastDimension;
+			}
 			byte[] bytes = readBytes(length);
+			String decoded;
 			try {
-				return STRICT_UTF8.get().decode(ByteBuffer.wrap(bytes)).toString();
+				decoded = STRICT_UTF8.get().decode(ByteBuffer.wrap(bytes)).toString();
 			} catch (CharacterCodingException exception) {
 				throw new IllegalArgumentException("invalid dimension encoding", exception);
 			}
+			lastDimensionBytes = bytes;
+			lastDimension = decoded;
+			return decoded;
 		}
 
 		Target readTarget(int maxDimensionBytes) {
