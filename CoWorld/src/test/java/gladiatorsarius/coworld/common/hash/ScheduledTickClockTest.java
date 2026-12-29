@@ -7,7 +7,9 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ScheduledTickClockTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(1 << 20, 32, 10_000);
@@ -133,5 +135,31 @@ class ScheduledTickClockTest {
 		root.put("fluid_ticks", new ListTag());
 
 		assertThrows(IllegalArgumentException.class, () -> ScheduledTickClock.shift(root, 3L));
+	}
+
+	@Test
+	void aShiftOfNothingReportsThatNothingMoved() {
+		CompoundTag root = CanonicalReader.decodeRoot(root(DUE_LOGICAL, DUE_LOGICAL + 1L), LIMITS);
+
+		assertFalse(ScheduledTickClock.shift(root, 0L), "a caller that only needs the bytes keeps the ones it has");
+	}
+
+	@Test
+	void anEmptyQueueHasNothingToMove() {
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginList("block_ticks").end();
+		writer.beginList("fluid_ticks").end();
+		CompoundTag root = CanonicalReader.decodeRoot(writer.end().toByteArray(), LIMITS);
+
+		assertFalse(ScheduledTickClock.shift(root, 5L));
+	}
+
+	@Test
+	void aShiftThatMovesADueTimeReportsIt() {
+		CompoundTag root = CanonicalReader.decodeRoot(root(DUE_LOGICAL, DUE_LOGICAL + 1L), LIMITS);
+
+		assertTrue(ScheduledTickClock.shift(root, -OFFSET));
+		assertEquals(CHILD + 7L, root.getList("block_ticks").orElseThrow().getCompound(0).orElseThrow()
+			.getLongOr("due_tick", -1L), "the root is moved in place");
 	}
 }
