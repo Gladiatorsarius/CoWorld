@@ -38,10 +38,12 @@ public final class HighPingHandBackGameTest {
 		var session = new OwnershipLedger.SubServer(sessionId);
 		var ledger = new OwnershipLedger(10);
 		var offered = new CopyOnWriteArrayList<TransferUnit>();
-		var handovers = new HandoverCoordinator(ledger, offer -> {
-			offered.add(offer.unit());
-			return true;
-		}, owner -> payload -> { });
+		// The offer reaches both roles through the peers, which is the seam this test is about.
+		var handovers = new HandoverCoordinator(ledger, offer -> true, owner -> payload -> {
+			if (payload instanceof gladiatorsarius.coworld.common.protocol.HandoverPackets.Offer offer) {
+				offered.add(offer.unit());
+			}
+		});
 		commit(ledger, unit, session, helper.getLevel().getGameTime());
 
 		var requests = new HandBackRequests();
@@ -52,12 +54,14 @@ public final class HighPingHandBackGameTest {
 		helper.assertTrue(started.sessions().equals(List.of(sessionId)), "the wrong session was acted on: "
 			+ started.sessions());
 		helper.assertTrue(started.attempts() == 1, "the unit was not handed back: " + started.attempts());
-		helper.assertTrue(offered.equals(List.of(unit)), "the destination was not offered the unit: " + offered);
+		helper.assertTrue(offered.size() == 2 && offered.stream().allMatch(candidate -> candidate.equals(unit)),
+			"the unit was not offered to both roles: " + offered);
 		helper.assertTrue(!requests.waiting(), "the request was not drained, so it would fire again next tick");
 
 		var again = RequestedHandBacks.start(ledger, handovers, (d, chunk) -> unit, requests, 31L, 8);
 		helper.assertTrue(again.sessions().isEmpty() && again.attempts() == 0,
 			"a drained request started another hand-back: " + again);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = 40)
@@ -75,6 +79,7 @@ public final class HighPingHandBackGameTest {
 
 		helper.assertTrue(started.sessions().size() == 1, "the request was not acted on at all: " + started);
 		helper.assertTrue(started.attempts() == 0, "an attempt was begun for a session that owns nothing: " + started);
+		helper.succeed();
 	}
 
 	/** Commits one unit to a session, from the real server at the given tick. */

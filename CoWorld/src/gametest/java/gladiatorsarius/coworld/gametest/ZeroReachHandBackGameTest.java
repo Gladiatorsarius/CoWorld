@@ -71,6 +71,7 @@ public final class ZeroReachHandBackGameTest {
 		helper.assertTrue(started.attempts() == 1, "the unit was not handed back: " + started);
 		helper.assertTrue(offered.size() == 2 && offered.stream().allMatch(candidate -> candidate.equals(unit)),
 			"the unit was not offered to both peers: " + offered);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = 40)
@@ -87,6 +88,7 @@ public final class ZeroReachHandBackGameTest {
 		helper.assertTrue(ZeroReachHandBacks.record(sessions, List.of(closed), requests) == 0,
 			"a session that still has reach recorded a hand-back request");
 		helper.assertTrue(!requests.waiting(), "a request was queued for a session that can still claim");
+		helper.succeed();
 	}
 
 	/** One whole window for one session, the way the server tick drives it. */
