@@ -48,8 +48,8 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theServersTicksDoNotMoveAFrozenPlayer(GameTestHelper helper) {
-		ServerPlayer frozen = mockPlayer(helper);
-		ServerPlayer control = mockPlayer(helper);
+		ServerPlayer frozen = helper.makeMockServerPlayerInLevel();
+		ServerPlayer control = helper.makeMockServerPlayerInLevel();
 		int frozenTicks = frozen.tickCount;
 		int controlTicks = control.tickCount;
 		var freeze = PlayerFreeze.server();
@@ -79,14 +79,14 @@ public final class PlayerFreezeGameTest {
 				"the control player was not ticked either, so the ticks never reached the players and this proves "
 					+ "nothing: " + control.tickCount + " ticks from " + controlTicks);
 			freeze.unfreeze(frozen.getUUID(), PlayerFreeze.Reason.RETURNED);
-			succeed(helper);
+			helper.succeed();
 		});
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aSaveTakenWhileFrozenIsTheServersOwnLastState(GameTestHelper helper) {
-		ServerPlayer source = mockPlayer(helper);
-		ServerPlayer target = mockPlayer(helper);
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		ServerPlayer target = helper.makeMockServerPlayerInLevel();
 		source.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 3));
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
@@ -109,12 +109,12 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(freeze.unfreeze(source.getUUID(), PlayerFreeze.Reason.RECLAIMED),
 			"a shutdown left the player frozen");
 		helper.assertTrue(!freeze.frozen(source.getUUID()), "the player is still frozen after the shutdown lifted it");
-		succeed(helper);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void anAutosaveDuringTheFreezeWritesTheServersOwnPlayerFile(GameTestHelper helper) {
-		ServerPlayer player = mockPlayer(helper);
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
 		player.getInventory().setItem(0, new ItemStack(Items.EMERALD, 4));
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
@@ -149,13 +149,13 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(read.getList("Inventory").isPresent() || read.contains("Inventory"),
 			"the file holds no inventory: the server's own last state was lost across the freeze");
 		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RETURNED);
-		succeed(helper);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void anArrivedTransferInstallsAndLiftsTheFreeze(GameTestHelper helper) {
-		ServerPlayer child = mockPlayer(helper);
-		ServerPlayer home = mockPlayer(helper);
+		ServerPlayer child = helper.makeMockServerPlayerInLevel();
+		ServerPlayer home = helper.makeMockServerPlayerInLevel();
 		child.getInventory().setItem(0, new ItemStack(Items.GOLD_INGOT, 6));
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
@@ -174,12 +174,12 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(home.getInventory().getItem(0).is(Items.GOLD_INGOT), "the returned state was not applied");
 		helper.assertTrue(home.getInventory().getItem(0).getCount() == 6,
 			"the returned stack size was not applied: " + home.getInventory().getItem(0).getCount());
-		succeed(helper);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChildsPositionMovesAFrozenPlayerAndAStaleOneDoesNot(GameTestHelper helper) {
-		ServerPlayer player = mockPlayer(helper);
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
 		UUID session = new UUID(0, 75);
@@ -201,7 +201,7 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(Math.abs(player.getX() - (startX + 3.0)) < 1.0e-6,
 			"the player is not where the child has them: " + player.getX() + " instead of " + (startX + 3.0));
 		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RETURNED);
-		succeed(helper);
+		helper.succeed();
 	}
 
 	private static PlayerPosition position(UUID playerId, UUID session, long tick, double x) {
@@ -210,7 +210,7 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aDriftedClientIsCorrectedAndASmallOneIsNot(GameTestHelper helper) {
-		ServerPlayer player = mockPlayer(helper);
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
 		player.setPos(0.0, 64.0, 0.0);
 		var corrections = new java.util.ArrayList<PlayerPosition>();
 		var target = new RecordingTarget(new ServerPlayerPositionTarget(player), corrections);
@@ -223,7 +223,7 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(far == PlayerPositionApplier.Result.MOVED_AND_CORRECTED,
 			"a client five blocks out was not corrected: " + far);
 		helper.assertTrue(corrections.size() == 1, "the client was corrected " + corrections.size() + " times");
-		succeed(helper);
+		helper.succeed();
 	}
 
 	/** A real player's target with the correction recorded, because a mock player has no connection to send it to. */
@@ -257,7 +257,7 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aCrossingIntoAChildsUnitFreezesTheRealPlayer(GameTestHelper helper) {
-		ServerPlayer player = mockPlayer(helper);
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
 		UUID session = new UUID(0, 79);
@@ -277,7 +277,7 @@ public final class PlayerFreezeGameTest {
 		helper.assertTrue(frozenOnEntry, "the real server still publishes a player a child now simulates");
 		helper.assertTrue(returned == PlayerBorderFreezes.Outcome.LIFTED, "coming home did not lift: " + returned);
 		helper.assertTrue(!freeze.frozen(player.getUUID()), "the player is still frozen after coming home");
-		succeed(helper);
+		helper.succeed();
 	}
 
 	private static PlayerBorderMoves.Crossing moved(UUID playerId) {
@@ -298,8 +298,8 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theStateSentToAChildReadsBackAsThePlayer(GameTestHelper helper) {
-		ServerPlayer player = mockPlayer(helper);
-		ServerPlayer other = mockPlayer(helper);
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		ServerPlayer other = helper.makeMockServerPlayerInLevel();
 		player.getInventory().setItem(0, new ItemStack(Items.LAPIS_LAZULI, 7));
 		UUID session = new UUID(0, 80);
 		var transfer = new ServerPlayerStateTransfer(id -> java.util.Optional.of(player), () -> 40L)
@@ -316,7 +316,7 @@ public final class PlayerFreezeGameTest {
 			"the stack size did not survive the transfer");
 		helper.assertTrue(transfer.sessionId().equals(session), "the transfer names another session");
 		helper.assertTrue(transfer.destinationGeneration() == 3L, "the transfer names another generation");
-		succeed(helper);
+		helper.succeed();
 	}
 
 	/** The player's own save, exactly as the player list takes it before writing the file. */
@@ -343,38 +343,4 @@ public final class PlayerFreezeGameTest {
 		}
 		return bytes.toByteArray();
 	}
-
-	/** The mock players this class created, so each one can be taken back out of the level before the test ends. */
-	private static final java.util.List<net.minecraft.server.level.ServerPlayer> MOCKS =
-		new java.util.ArrayList<>();
-
-	/**
-	 * A mock player registered with the level, remembered so it can be removed again.
-	 *
-	 * <p>A mock player left in the level is a player the save writes, and a game test that leaves state behind changes
-	 * what the next test sees - the world bootstrap capture counts the save's player files, so a leaked player is a
-	 * staged entry it never asked for.
-	 */
-	private static net.minecraft.server.level.ServerPlayer mockPlayer(GameTestHelper helper) {
-		net.minecraft.server.level.ServerPlayer player = helper.makeMockServerPlayerInLevel();
-		MOCKS.add(player);
-		return player;
-	}
-
-	/** Ends the test after taking every mock player back out of the level, and says so if one survives. */
-	private static void succeed(GameTestHelper helper) {
-		int before = helper.getLevel().players().size();
-		int removed = 0;
-		for (net.minecraft.server.level.ServerPlayer player : MOCKS) {
-			if (!helper.getLevel().players().contains(player)) continue;
-			player.level().removePlayerImmediately(player, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
-			removed++;
-		}
-		MOCKS.clear();
-		int left = helper.getLevel().players().size();
-		helper.assertTrue(left == before - removed,
-			"a mock player was left in the level: " + left + " left of " + before + " after removing " + removed);
-		helper.succeed();
-	}
-
 }

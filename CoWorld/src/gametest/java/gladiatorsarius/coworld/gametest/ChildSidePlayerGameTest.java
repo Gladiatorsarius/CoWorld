@@ -31,7 +31,7 @@ public final class ChildSidePlayerGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChildSidePlayerStartsAsTheTransferSays(GameTestHelper helper) {
-		ServerPlayer source = mockPlayer(helper);
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		source.getInventory().setItem(0, new ItemStack(Items.STONE, 5));
 		source.containerMenu.setCarried(new ItemStack(Items.DIRT, 2));
 		source.setDeltaMovement(0.5, 0.0, -0.25);
@@ -49,12 +49,12 @@ public final class ChildSidePlayerGameTest {
 		helper.assertTrue(child.getInventory().getItem(0).getCount() == 5, "the stack size did not arrive");
 		helper.assertTrue(child.containerMenu.getCarried().is(Items.DIRT), "the cursor stack did not arrive");
 		helper.assertTrue(Math.abs(child.getDeltaMovement().x - 0.5) < 1.0e-9, "the velocity did not arrive");
-		succeed(helper);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aTransferThatDoesNotReadCreatesNoPlayer(GameTestHelper helper) {
-		ServerPlayer source = mockPlayer(helper);
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		var broken = new PlayerStatePackets.Transfer(source.getUUID(), new UUID(0, 91), 40L,
 			net.minecraft.resources.Identifier.withDefaultNamespace("overworld"), 0.0, 0.0, 0.0, 1L, false,
@@ -62,12 +62,12 @@ public final class ChildSidePlayerGameTest {
 
 		helper.assertTrue(ChildSidePlayer.spawn(helper.getLevel(), broken).isEmpty(),
 			"a transfer that does not read produced a player");
-		succeed(helper);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theChildPublishesWhereItsPlayerIs(GameTestHelper helper) {
-		ServerPlayer source = mockPlayer(helper);
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
 		child.setPos(12.5, 70.0, -3.25);
@@ -86,12 +86,12 @@ public final class ChildSidePlayerGameTest {
 		helper.assertTrue(Math.abs(position.x() - 12.5) < 1.0e-9, "the x the child has is not the x it published");
 		helper.assertTrue(Math.abs(position.z() + 3.25) < 1.0e-9, "the z the child has is not the z it published");
 		helper.assertTrue(Math.abs(position.yaw() - 45.0f) < 1.0e-6, "the rotation did not travel");
-		succeed(helper);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theChildSendsOneFramePerTickForItsPlayer(GameTestHelper helper) {
-		ServerPlayer source = mockPlayer(helper);
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
 		child.setPos(8.5, 70.0, 2.25);
@@ -114,12 +114,12 @@ public final class ChildSidePlayerGameTest {
 		helper.assertTrue(Math.abs(position.x() - 8.5) < 1.0e-9, "the frame does not carry where the child has them");
 		sender.stop();
 		helper.assertTrue(!sender.simulating(), "the sender still simulates a player who went home");
-		succeed(helper);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void anArrivedStateBecomesThePlayerThisChildSimulates(GameTestHelper helper) {
-		ServerPlayer source = mockPlayer(helper);
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		var arrivals = new gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals();
 		arrivals.arrived(transfer(state));
@@ -137,12 +137,12 @@ public final class ChildSidePlayerGameTest {
 		helper.assertTrue(sender.simulating(), "the child does not simulate the player whose state arrived");
 		helper.assertTrue(ticked, "the player whose state arrived published no position");
 		helper.assertTrue(frames.size() == 1, "the link was handed " + frames.size() + " frames for one tick");
-		succeed(helper);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theLevelTicksTheChildsPlayer(GameTestHelper helper) {
-		ServerPlayer source = mockPlayer(helper);
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 92))).orElseThrow();
 		// Somewhere with air above it, so nothing but gravity decides where the player goes.
@@ -157,13 +157,13 @@ public final class ChildSidePlayerGameTest {
 			helper.assertTrue(child.tickCount > startedAtTick,
 				"the level never ticked the child's player: " + child.tickCount + " from " + startedAtTick);
 			child.discard();
-			succeed(helper);
+			helper.succeed();
 		});
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void forwardedInputMovesTheChildsPlayer(GameTestHelper helper) {
-		ServerPlayer source = mockPlayer(helper);
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 93))).orElseThrow();
 		var start = helper.absolutePos(new net.minecraft.core.BlockPos(4, 3, 4));
@@ -203,12 +203,12 @@ public final class ChildSidePlayerGameTest {
 				+ " (zza=" + child.zza + ", delta=" + child.getDeltaMovement() + ", ai=" + child.isEffectiveAi()
 				+ ", onGround=" + child.onGround() + ")");
 		child.discard();
-		succeed(helper);
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void inputForAnotherPlayerIsRefused(GameTestHelper helper) {
-		ServerPlayer source = mockPlayer(helper);
+		ServerPlayer source = helper.makeMockServerPlayerInLevel();
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
 		var session = new UUID(0, 96);
@@ -222,7 +222,7 @@ public final class ChildSidePlayerGameTest {
 		helper.assertTrue(!applied, "input for another player was applied");
 		helper.assertTrue(child.getZ() == before, "a refused input moved the player");
 		child.discard();
-		succeed(helper);
+		helper.succeed();
 	}
 
 	private static PlayerStatePackets.Transfer transfer(PlayerStateRead.State state) {
@@ -248,38 +248,4 @@ public final class ChildSidePlayerGameTest {
 		}
 		return bytes.toByteArray();
 	}
-
-	/** The mock players this class created, so each one can be taken back out of the level before the test ends. */
-	private static final java.util.List<net.minecraft.server.level.ServerPlayer> MOCKS =
-		new java.util.ArrayList<>();
-
-	/**
-	 * A mock player registered with the level, remembered so it can be removed again.
-	 *
-	 * <p>A mock player left in the level is a player the save writes, and a game test that leaves state behind changes
-	 * what the next test sees - the world bootstrap capture counts the save's player files, so a leaked player is a
-	 * staged entry it never asked for.
-	 */
-	private static net.minecraft.server.level.ServerPlayer mockPlayer(GameTestHelper helper) {
-		net.minecraft.server.level.ServerPlayer player = helper.makeMockServerPlayerInLevel();
-		MOCKS.add(player);
-		return player;
-	}
-
-	/** Ends the test after taking every mock player back out of the level, and says so if one survives. */
-	private static void succeed(GameTestHelper helper) {
-		int before = helper.getLevel().players().size();
-		int removed = 0;
-		for (net.minecraft.server.level.ServerPlayer player : MOCKS) {
-			if (!helper.getLevel().players().contains(player)) continue;
-			player.level().removePlayerImmediately(player, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
-			removed++;
-		}
-		MOCKS.clear();
-		int left = helper.getLevel().players().size();
-		helper.assertTrue(left == before - removed,
-			"a mock player was left in the level: " + left + " left of " + before + " after removing " + removed);
-		helper.succeed();
-	}
-
 }
