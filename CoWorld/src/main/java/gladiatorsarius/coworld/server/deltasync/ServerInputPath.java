@@ -111,9 +111,13 @@ public final class ServerInputPath {
 	/**
 	 * Decide one action at one position: left alone when no child owns the chunk, forwarded as this owner's next
 	 * sequenced delivery when one does, and refused when the chunk has an owner this server has no route for.
+	 *
+	 * @param cause the identity of the action, so a retry of it is the same action
+	 * @param actor the player whose action this is, which is the client a given-up prediction is corrected on
 	 */
 	public ServerInputForwarding.Forwarding action(Identifier dimension, BlockPos position, UUID cause, UUID actor,
 			InputPackets.BlockUpdate update) {
+		Objects.requireNonNull(actor, "actor");
 		var chunk = ServerInputForwarding.target(dimension, position);
 		var owner = owners.ownerOf(chunk);
 		if (owner.isEmpty()) return LEFT_ALONE;
