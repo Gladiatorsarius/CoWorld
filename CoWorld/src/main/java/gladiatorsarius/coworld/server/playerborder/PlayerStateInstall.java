@@ -59,7 +59,12 @@ public final class PlayerStateInstall {
 		/** The transfer does not read, so the player was not touched. */
 		REFUSED_UNREADABLE,
 		/** Applying it failed and the player was put back to the state they had. */
-		ROLLED_BACK
+		ROLLED_BACK,
+		/**
+		 * This server never sent this transfer, or it is not for the freeze it names: the player is not this child's to
+		 * publish. Nothing was read and nothing changed.
+		 */
+		REFUSED_NOT_OWNER
 	}
 
 	/** The transfer a player was last given: the session it belonged to and the generation it carried. */

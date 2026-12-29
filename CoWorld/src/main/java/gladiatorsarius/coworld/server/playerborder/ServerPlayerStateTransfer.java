@@ -32,8 +32,21 @@ public final class ServerPlayerStateTransfer implements PlayerBorderFreezes.Tran
 		Optional<ServerPlayer> player(UUID playerId);
 	}
 
+	/** One transfer this server sent: the session it belonged to and the generation it carried. */
+	private record Sent(UUID sessionId, long destinationGeneration) {
+	}
+
 	private final Players players;
 	private final LongSupplier tick;
+	/**
+	 * What this server has sent, per player.
+	 *
+	 * <p>A transfer arriving from a client is not evidence that this server ever produced one. A modded client can
+	 * send a Transfer of its own at any time, with any state it likes; the only transfer that may install is one this
+	 * server built, for this player, for this session and this generation. One record per player, so it is bounded by
+	 * how many players a server has.
+	 */
+	private final java.util.Map<UUID, Sent> sent = new java.util.HashMap<>();
 
 	public ServerPlayerStateTransfer(Players players, LongSupplier tick) {
 		this.players = Objects.requireNonNull(players, "players");
@@ -63,7 +76,29 @@ public final class ServerPlayerStateTransfer implements PlayerBorderFreezes.Tran
 	public void send(UUID playerId, PlayerStatePackets.Transfer transfer) {
 		Objects.requireNonNull(playerId, "playerId");
 		Objects.requireNonNull(transfer, "transfer");
-		players.player(playerId).ifPresent(here -> ServerPlayNetworking.send(here, transfer));
+		players.player(playerId).ifPresent(here -> {
+			sent.put(playerId, new Sent(transfer.sessionId(), transfer.destinationGeneration()));
+			ServerPlayNetworking.send(here, transfer);
+		});
+	}
+
+	/**
+	 * Whether this server sent exactly this transfer for this player.
+	 *
+	 * <p>Compared on the session and the generation the server recorded, not on anything the message carries: a
+	 * transfer that names the right player and the right session but a state the server never produced is still not
+	 * this server's transfer.
+	 */
+	public boolean wasSent(PlayerStatePackets.Transfer transfer) {
+		Objects.requireNonNull(transfer, "transfer");
+		Sent recorded = sent.get(transfer.playerId());
+		return recorded != null && recorded.sessionId().equals(transfer.sessionId())
+			&& recorded.destinationGeneration() == transfer.destinationGeneration();
+	}
+
+	/** Forget what was sent for this player, so a freeze that ends does not leave a record behind. */
+	public void forget(UUID playerId) {
+		sent.remove(Objects.requireNonNull(playerId, "playerId"));
 	}
 
 	private static byte[] write(CompoundTag tag) {

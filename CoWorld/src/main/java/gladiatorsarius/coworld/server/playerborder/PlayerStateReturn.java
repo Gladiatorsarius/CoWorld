@@ -31,9 +31,25 @@ public final class PlayerStateReturn {
 
 	private final PlayerStateInstall install = new PlayerStateInstall();
 	private final PlayerFreeze freeze;
+	private final java.util.function.Predicate<PlayerStatePackets.Transfer> sent;
 
-	public PlayerStateReturn(PlayerFreeze freeze) {
+	public PlayerStateReturn(PlayerFreeze freeze, java.util.function.Predicate<PlayerStatePackets.Transfer> sent) {
 		this.freeze = Objects.requireNonNull(freeze, "freeze");
+		this.sent = Objects.requireNonNull(sent, "sent");
+	}
+
+	/**
+	 * Whether this transfer is one this server is waiting for.
+	 *
+	 * <p>Three things have to hold before a byte of it is read: freezing is on at all, this player is frozen for the
+	 * session the transfer names, and this server sent this transfer. Without them, a client can send a Transfer of
+	 * its own at any moment - no freeze needed, no crossing needed - and install whatever inventory, experience,
+	 * effects and attributes it likes onto its own player.
+	 */
+	private boolean isOurs(PlayerStatePackets.Transfer transfer) {
+		if (!freeze.enabled()) return false;
+		if (!freeze.sessionOf(transfer.playerId()).filter(transfer.sessionId()::equals).isPresent()) return false;
+		return sent.test(transfer);
 	}
 
 	/**
@@ -46,6 +62,7 @@ public final class PlayerStateReturn {
 		Objects.requireNonNull(targets, "targets");
 		Optional<PlayerStateInstall.Target> target = targets.targetFor(transfer.playerId());
 		if (target.isEmpty()) return Optional.empty();
+		if (!isOurs(transfer)) return Optional.of(new Outcome(PlayerStateInstall.Result.REFUSED_NOT_OWNER, false));
 		PlayerStateInstall.Result result = install.install(transfer, target.get());
 		boolean unfrozen = result == PlayerStateInstall.Result.INSTALLED
 			&& freeze.unfreeze(transfer.playerId(), PlayerFreeze.Reason.RETURNED);

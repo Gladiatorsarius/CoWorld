@@ -27,7 +27,7 @@ class PlayerStateReturnTest {
 	@Test
 	void aTransferForAPlayerWhoIsNotHereLiftsNothing() {
 		freeze.freeze(PLAYER, SESSION, 1L);
-		var returned = new PlayerStateReturn(freeze);
+		var returned = new PlayerStateReturn(freeze, transfer -> true);
 
 		Optional<PlayerStateReturn.Outcome> outcome = returned.returned(transfer(garbage()), playerId -> Optional.empty());
 
@@ -38,7 +38,7 @@ class PlayerStateReturnTest {
 	@Test
 	void aRefusedTransferLiftsNothing() {
 		freeze.freeze(PLAYER, SESSION, 1L);
-		var returned = new PlayerStateReturn(freeze);
+		var returned = new PlayerStateReturn(freeze, transfer -> true);
 		var target = new RecordingTarget();
 
 		Optional<PlayerStateReturn.Outcome> outcome = returned.returned(transfer(garbage()),
@@ -55,7 +55,7 @@ class PlayerStateReturnTest {
 	@Test
 	void aTransferForAnotherPlayerIsNotInstalledOnThisOne() {
 		freeze.freeze(PLAYER, SESSION, 1L);
-		var returned = new PlayerStateReturn(freeze);
+		var returned = new PlayerStateReturn(freeze, transfer -> true);
 		UUID asked = new UUID(0, 203);
 		var seen = new HashMap<UUID, Boolean>();
 
@@ -70,6 +70,11 @@ class PlayerStateReturnTest {
 
 	private static PlayerStatePackets.Transfer transfer(byte[] savedData) {
 		return new PlayerStatePackets.Transfer(PLAYER, SESSION, 40L, Identifier.withDefaultNamespace("overworld"),
+			0.0, 0.0, 0.0, 1L, false, savedData, garbage());
+	}
+
+	private static PlayerStatePackets.Transfer transferWithSession(byte[] savedData, UUID session) {
+		return new PlayerStatePackets.Transfer(PLAYER, session, 40L, Identifier.withDefaultNamespace("overworld"),
 			0.0, 0.0, 0.0, 1L, false, savedData, garbage());
 	}
 
@@ -91,4 +96,59 @@ class PlayerStateReturnTest {
 			restored.put("state", state);
 		}
 	}
+	@Test
+	void aTransferThisServerNeverSentIsRefused() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		var returned = new PlayerStateReturn(freeze, transfer -> false);
+		var target = new RecordingTarget();
+
+		Optional<PlayerStateReturn.Outcome> outcome = returned.returned(transfer(garbage()),
+			playerId -> Optional.of(target));
+
+		assertTrue(outcome.isPresent());
+		assertEquals(PlayerStateInstall.Result.REFUSED_NOT_OWNER, outcome.get().result(),
+			"a transfer this server never sent was not refused");
+		assertFalse(outcome.get().unfrozen(), "a transfer this server never sent lifted the freeze");
+		assertTrue(freeze.frozen(PLAYER), "the player stopped being frozen");
+		assertTrue(!!target.restored.isEmpty(), "a transfer this server never sent was written to the player");
+	}
+
+	@Test
+	void aTransferForASessionThePlayerIsNotFrozenForIsRefused() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		var returned = new PlayerStateReturn(freeze, transfer -> true);
+		var target = new RecordingTarget();
+		var otherSession = new UUID(0, 299);
+
+		Optional<PlayerStateReturn.Outcome> outcome = returned.returned(transferWithSession(garbage(), otherSession),
+			playerId -> Optional.of(target));
+
+		assertTrue(outcome.isPresent());
+		assertEquals(PlayerStateInstall.Result.REFUSED_NOT_OWNER, outcome.get().result(),
+			"a transfer for another session was not refused");
+		assertTrue(freeze.frozen(PLAYER), "a transfer for another session lifted the freeze");
+		assertTrue(!!target.restored.isEmpty(), "a transfer for another session was written to the player");
+	}
+
+	@Test
+	void nothingIsAcceptedWhileFreezingIsOff() {
+		freeze.setEnabled(false);
+		try {
+			freeze.freeze(PLAYER, SESSION, 1L);
+			var returned = new PlayerStateReturn(freeze, transfer -> true);
+			var target = new RecordingTarget();
+
+			Optional<PlayerStateReturn.Outcome> outcome = returned.returned(transfer(garbage()),
+				playerId -> Optional.of(target));
+
+			assertTrue(outcome.isPresent());
+			assertEquals(PlayerStateInstall.Result.REFUSED_NOT_OWNER, outcome.get().result(),
+				"a transfer installed while freezing was off");
+			assertTrue(!!target.restored.isEmpty(), "a transfer was written to the player while freezing was off");
+		} finally {
+			freeze.setEnabled(true);
+			freeze.unfreeze(PLAYER, PlayerFreeze.Reason.RETURNED);
+		}
+	}
+
 }

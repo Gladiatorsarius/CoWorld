@@ -148,6 +148,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static double positionCorrectionThreshold;
 	/** Where a player's state comes home from the child that was publishing it. */
 	private static gladiatorsarius.coworld.server.playerborder.PlayerStateReturn playerStateReturns;
+	/** What this server sent down, so a transfer that arrives back can be checked against it. */
+	private static gladiatorsarius.coworld.server.playerborder.ServerPlayerStateTransfer playerStateTransfers;
 	/** The breaks that left the real server and wait for the owner's cycle to confirm them before they drop. */
 	private static gladiatorsarius.coworld.server.deltasync.PendingDrops pendingDrops;
 	/** The server's tick as of its last completed tick, which is the clock the input path ages by. */
@@ -218,15 +220,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// Built per server start, not once per process: a server that stops and starts again in the same JVM gets
 			// these back, and a receiver that outlived its table would drop every position and every returned state.
 			playerPositions = new gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay(PlayerFreeze.server());
-			playerStateReturns = new gladiatorsarius.coworld.server.playerborder.PlayerStateReturn(PlayerFreeze.server());
+			playerStateTransfers = new gladiatorsarius.coworld.server.playerborder.ServerPlayerStateTransfer(
+				playerId -> java.util.Optional.ofNullable(server.getPlayerList().getPlayer(playerId)),
+				server::getTickCount);
+			playerStateReturns = new gladiatorsarius.coworld.server.playerborder.PlayerStateReturn(PlayerFreeze.server(),
+				transfer -> playerStateTransfers != null && playerStateTransfers.wasSent(transfer));
 			playerCrossings = ownership == null ? null
 				: new gladiatorsarius.coworld.server.playerborder.PlayerBorderCrossingFeed();
 			playerFreezes = ownership == null ? null
 				: new gladiatorsarius.coworld.server.playerborder.PlayerBorderFreezes(PlayerFreeze.server(),
 					playerBorders::crossing,
-					new gladiatorsarius.coworld.server.playerborder.ServerPlayerStateTransfer(
-						playerId -> java.util.Optional.ofNullable(server.getPlayerList().getPlayer(playerId)),
-						server::getTickCount));
+					playerStateTransfers);
 			claimRounds = ownership == null || borders == null ? null
 				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
 			claimEligibility = claimRounds == null ? null
@@ -324,6 +328,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			forwardPlayerInput = false;
 			playerPositions = null;
 			playerStateReturns = null;
+			playerStateTransfers = null;
 			modStateEvidence = ModStateEvidence.NONE;
 			carriedSettings = java.util.Map.of();
 			RedstoneRuleGate.stop();
