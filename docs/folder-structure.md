@@ -133,7 +133,8 @@ common/
 ├── log/
 │   └── CoWorldLog.java                 # CoWorldCommon logger and shared debug switch
 ├── config/
-│   └── CoWorldDefaults.java            # every default from configs.md in one place
+│   ├── CoWorldDefaults.java            # every default from configs.md in one place
+│   └── OffloadLevel.java               # offload_level's two documented spellings, and their parse
 ├── entityhandover/
 │   └── EntityGroupMath.java            # group membership; lowest unsigned eligible lead, or lowest member if none
 └── redstone/

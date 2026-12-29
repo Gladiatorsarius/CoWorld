@@ -196,6 +196,59 @@ class ClaimRoundsTest {
         }
     }
 
+    @Test
+    void offersAUnitAwayFromEverySessionOnlyWhenTheFactsAllowClaimingAway() {
+        resolveBothSides();
+        var far = new Claimant(SESSION, PLAYER, new Position(WORLD, NEAR.x() - 400, NEAR.z()), 8, true, true);
+
+        assertTrue(roundWith(far, false, true, 100).isEmpty(),
+            "at the default level a unit outside the claimant's square is not its to claim");
+        assertEquals(1, roundWith(far, true, true, 101).size(),
+            "offload_level=maximum hands an away unit to a session the facts allow to claim away");
+        assertTrue(roundWith(far, true, false, 102).isEmpty(),
+            "an away claim still needs the session's own ping and TPS evidence");
+    }
+
+    /** A round on its own ledger, so a reserved unit in one case cannot answer for another. */
+    private List<ClaimRounds.Won> roundWith(Claimant claimant, boolean away, boolean mayClaimAway, long tick) {
+        var fresh = new ClaimRounds(new OwnershipLedger(10), new ClaimArbiter(4, 12), topology);
+        return fresh.round(tick, true, List.of(new Seed(WORLD, A_POS)), new AwayFacts(claimant, away, mayClaimAway))
+            .orElse(List.of());
+    }
+
+    /** Facts for a claimant standing far from the unit, with the two away answers the test chose. */
+    private record AwayFacts(Claimant claimant, boolean away, boolean mayClaimAway) implements Facts {
+        @Override
+        public List<Claimant> candidates() {
+            return List.of(claimant);
+        }
+
+        @Override
+        public boolean caughtUp(UUID sessionId, TransferUnit unit) {
+            return claimant.sessionId().equals(sessionId);
+        }
+
+        @Override
+        public boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member) {
+            return false;
+        }
+
+        @Override
+        public Position ownerPosition(UUID sessionId) {
+            return claimant.position();
+        }
+
+        @Override
+        public boolean awayFromEverySession(TransferUnit unit) {
+            return away;
+        }
+
+        @Override
+        public boolean mayClaimAway(UUID sessionId) {
+            return mayClaimAway && claimant.sessionId().equals(sessionId);
+        }
+    }
+
     private static List<Dependency> cross(Boundary side) {
         if (!side.equals(EAST)) {
             return List.of();

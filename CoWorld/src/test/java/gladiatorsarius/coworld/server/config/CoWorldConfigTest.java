@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.config;
 
+import gladiatorsarius.coworld.common.config.OffloadLevel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -173,5 +174,28 @@ class CoWorldConfigTest {
 			properties.load(reader);
 		}
 		return properties;
+	}
+
+	@Test
+	void defaultsToTheDocumentedOffloadLevelAndWritesIt() throws Exception {
+		assertEquals(OffloadLevel.DEFAULT, CoWorldConfig.defaults().offloadLevel());
+
+		CoWorldConfig.load(configDirectory);
+
+		assertEquals("default", readProperties().getProperty("offload_level"));
+	}
+
+	@Test
+	void loadsTheMaximumOffloadLevel() throws Exception {
+		Files.writeString(configFile(), "offload_level=maximum");
+
+		assertEquals(OffloadLevel.MAXIMUM, CoWorldConfig.load(configDirectory).offloadLevel());
+	}
+
+	@Test
+	void rejectsAnOffloadLevelTheDocumentationDoesNotName() throws Exception {
+		Files.writeString(configFile(), "offload_level=everywhere");
+
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
 	}
 }

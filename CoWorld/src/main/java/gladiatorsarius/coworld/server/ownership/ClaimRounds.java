@@ -58,6 +58,24 @@ public final class ClaimRounds {
         /** Whether an unmodded player occupies this member, which pins the unit for routine handover. */
         boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member);
 
+        /**
+         * Whether this unit lies outside every modded session's own square, so no client stands near it: a unit a chunk
+         * loader holds, one a thrown pearl keeps loaded, or one loaded around a player without the mod.
+         * {@code offload_level=maximum} is the only level that ranks such a unit for a claim away from a player.
+         */
+        default boolean awayFromEverySession(TransferUnit unit) {
+            return false;
+        }
+
+        /**
+         * Whether this session may simulate chunks away from itself at all: {@code offload_level=maximum}, a latest
+         * completed ping sample at or below {@code max_ping}, and no TPS window failed. A caller with no such evidence
+         * answers no, which is the documented default level.
+         */
+        default boolean mayClaimAway(UUID sessionId) {
+            return false;
+        }
+
         /** The authoritative position of a session's player, or null when it is unavailable. */
         Position ownerPosition(UUID sessionId);
     }
@@ -248,7 +266,25 @@ public final class ClaimRounds {
                 caughtUp.add(candidate.sessionId());
             }
         }
-        return new Sample(tick, unit, members, round.positions, candidates, caughtUp);
+        return new Sample(tick, unit, members, round.positions, candidates, caughtUp, away(round, unit, candidates));
+    }
+
+    /**
+     * The candidates that may claim this unit although it lies outside their own square. The unit has to be away from
+     * every session first, so a chunk another client stands near is never handed to a client that is not near it, and
+     * then each candidate answers for itself with its ping and its sub-server's TPS.
+     */
+    private static Set<UUID> away(RoundFacts round, TransferUnit unit, List<Claimant> candidates) {
+        if (candidates.isEmpty() || !round.facts.awayFromEverySession(unit)) {
+            return Set.of();
+        }
+        var away = new HashSet<UUID>(candidates.size() * 2);
+        for (var candidate : candidates) {
+            if (round.facts.mayClaimAway(candidate.sessionId())) {
+                away.add(candidate.sessionId());
+            }
+        }
+        return Set.copyOf(away);
     }
 
     /**

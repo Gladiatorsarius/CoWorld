@@ -33,7 +33,7 @@ public final class ServerConfigFileGameTest {
 		CoWorldConfig loaded = CoWorldConfig.load();
 		for (String key : new String[] {"offload_enabled", "require_coworld", "max_ping", "max_ownership_radius",
 				"disconnect_grace_ticks", "min_subserver_tps", "redstone_claim_radius_chunks",
-				"forward_player_input"}) {
+				"forward_player_input", "offload_level"}) {
 			helper.assertTrue(properties.containsKey(key), "the written config file has no " + key);
 		}
 		helper.assertTrue(Integer.parseInt(properties.getProperty("max_ping")) == loaded.maxPing(),

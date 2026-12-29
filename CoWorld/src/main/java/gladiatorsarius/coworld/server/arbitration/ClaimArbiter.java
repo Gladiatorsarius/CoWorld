@@ -58,6 +58,15 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 
 		/** Verified snapshot and ordered catch-up to a known boundary for every member of this unit. */
 		boolean caughtUp(UUID sessionId, TransferUnit unit);
+
+		/**
+		 * Whether this session may claim this unit although it lies outside the session's requested square, which is
+		 * {@code offload_level=maximum}'s away claim (docs/configs.md). A view with no such evidence answers no, and
+		 * that answer is the documented default level.
+		 */
+		default boolean awayClaimable(UUID sessionId, TransferUnit unit) {
+			return false;
+		}
 	}
 
 	/**
@@ -118,7 +127,8 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 	/** Whether this candidate may take this unit from this source, as both entry points decide it. */
 	private boolean eligible(TransferUnit unit, Owner source, View view, Claimant candidate) {
 		return candidate.accepted && candidate.running && !candidate.sessionId.equals(source.sessionId)
-			&& requests(unit, candidate.position, candidate.radius) && view.caughtUp(candidate.sessionId, unit);
+			&& (requests(unit, candidate.position, candidate.radius) || view.awayClaimable(candidate.sessionId, unit))
+			&& view.caughtUp(candidate.sessionId, unit);
 	}
 
 	/**

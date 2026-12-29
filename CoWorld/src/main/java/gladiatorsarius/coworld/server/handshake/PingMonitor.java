@@ -41,6 +41,8 @@ public final class PingMonitor {
 	private static final HandBackRequest NO_REQUEST = (sessionId, rttMillis, ticksAbove) -> {
 	};
 	private static final Map<Long, PingMonitor> PROBES = new ConcurrentHashMap<>();
+	/** The one monitor per accepted session, so the ownership path can ask for its ping without a probe id. */
+	private static final Map<UUID, PingMonitor> BY_SESSION = new ConcurrentHashMap<>();
 	private static volatile HandBackRequest handBack = NO_REQUEST;
 
 	private final ServerGamePacketListenerImpl listener;
@@ -66,6 +68,19 @@ public final class PingMonitor {
 			id = Long.MIN_VALUE | (ThreadLocalRandom.current().nextLong() & Long.MAX_VALUE);
 		} while (PROBES.putIfAbsent(id, this) != null);
 		this.probeId = id;
+		BY_SESSION.put(sessionId, this);
+	}
+
+	/**
+	 * Whether this session's latest completed post-Accept sample is at or below {@code max_ping}, which is the evidence
+	 * {@code offload_level=maximum} needs before a client may simulate chunks away from itself. A session with no
+	 * monitor, or with no completed sample yet, answers no: an unmeasured ping is not a clear one.
+	 */
+	public static boolean atOrBelowCap(UUID sessionId) {
+		if (sessionId == null) return false;
+		PingMonitor monitor = BY_SESSION.get(sessionId);
+		return monitor != null && !monitor.closed && monitor.counter.samples() > 0
+			&& monitor.counter.ticksAbove() == 0;
 	}
 
 	/** Installs the sink the ownership path records a request through; without one, a request is only logged. */
@@ -122,6 +137,7 @@ public final class PingMonitor {
 	public void close() {
 		closed = true;
 		PROBES.remove(probeId, this);
+		BY_SESSION.remove(sessionId, this);
 	}
 
 	/** Network-thread write timestamp for the probe that is currently outstanding. */

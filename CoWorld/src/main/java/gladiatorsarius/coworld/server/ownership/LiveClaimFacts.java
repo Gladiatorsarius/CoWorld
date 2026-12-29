@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.server.ownership;
 
+import gladiatorsarius.coworld.common.config.OffloadLevel;
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Claimant;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Position;
@@ -49,6 +51,15 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
     @FunctionalInterface
     public interface ClaimRadius {
         int radiusOf(UUID sessionId);
+
+        /**
+         * How far this session's sub-server has fallen below {@code min_subserver_tps}, in chunks of reduction. A
+         * session with no reduction is at or above its floor, and {@code offload_level=maximum} takes nothing new away
+         * from itself once a window failed.
+         */
+        default int reductionOf(UUID sessionId) {
+            return 0;
+        }
     }
 
     /**
@@ -60,10 +71,19 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
     public static ClaimRadius effective(SessionManager sessions, int claimRadiusChunks) {
         Objects.requireNonNull(sessions, "sessions");
         if (claimRadiusChunks < 0) throw new IllegalArgumentException("negative claim radius");
-        return sessionId -> {
-            var accepted = sessions.session(sessionId);
-            return accepted == null ? claimRadiusChunks
-                : Math.max(0, Math.min(claimRadiusChunks, accepted.requestedRadius()));
+        return new ClaimRadius() {
+            @Override
+            public int radiusOf(UUID sessionId) {
+                var accepted = sessions.session(sessionId);
+                return accepted == null ? claimRadiusChunks
+                    : Math.max(0, Math.min(claimRadiusChunks, accepted.requestedRadius()));
+            }
+
+            @Override
+            public int reductionOf(UUID sessionId) {
+                var accepted = sessions.session(sessionId);
+                return accepted == null ? 0 : accepted.reduction();
+            }
         };
     }
 
@@ -72,6 +92,8 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
     private final SessionReadiness readiness;
     private final ClaimRadius radius;
     private final ChildLiveness liveness;
+    private final OffloadLevel level;
+    private final ClaimPing ping;
 
     /**
      * Whether a session's client has attested a running child. The real server cannot see the child, which links to the
@@ -84,19 +106,37 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
     }
 
     /**
+     * Whether a session's latest completed post-Accept ping sample is at or below {@code max_ping}. A session with no
+     * completed sample answers no: an unmeasured ping is not evidence of a clear one, and only a clear one may carry
+     * chunks away from its own player (docs/configs.md {@code offload_level}).
+     */
+    @FunctionalInterface
+    public interface ClaimPing {
+        boolean atOrBelowCap(UUID sessionId);
+    }
+
+    /**
      * The chunk each unmodded player stands in, per dimension, built on the first member the round asks about.
      * A round asks this for every member of every unit, so scanning the standing players per member was the round
      * paying once per chunk for an answer that only the players decide.
      */
     private Map<Identifier, Set<Long>> unmoddedChunks;
 
+    /** The facts of a server at {@code offload_level=default}: nothing may claim a unit away from its own player. */
     public LiveClaimFacts(List<Standing> standing, OwnershipSessions sessions, SessionReadiness readiness,
                           ClaimRadius radius, ChildLiveness liveness) {
+        this(standing, sessions, readiness, radius, liveness, OffloadLevel.DEFAULT, sessionId -> false);
+    }
+
+    public LiveClaimFacts(List<Standing> standing, OwnershipSessions sessions, SessionReadiness readiness,
+                          ClaimRadius radius, ChildLiveness liveness, OffloadLevel level, ClaimPing ping) {
         this.standing = List.copyOf(standing);
         this.sessions = Objects.requireNonNull(sessions);
         this.readiness = Objects.requireNonNull(readiness);
         this.radius = Objects.requireNonNull(radius, "radius");
         this.liveness = Objects.requireNonNull(liveness, "liveness");
+        this.level = Objects.requireNonNull(level, "level");
+        this.ping = Objects.requireNonNull(ping, "ping");
     }
 
     @Override
@@ -128,6 +168,35 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
     public boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member) {
         var chunks = unmoddedChunks().get(unit.dimension());
         return chunks != null && chunks.contains(member.pack());
+    }
+
+    /**
+     * Whether this unit lies outside every modded session's square. A player without the mod does not narrow it: the
+     * chunks loaded around that player are exactly the far chunks {@code offload_level=maximum} may hand out, while the
+     * one chunk the player stands in stays pinned by the occupied-chunk rule.
+     */
+    @Override
+    public boolean awayFromEverySession(TransferUnit unit) {
+        Objects.requireNonNull(unit, "unit");
+        for (var player : standing) {
+            if (!player.modded() || !player.dimension().equals(unit.dimension())) continue;
+            var session = sessions.session(player.playerId());
+            if (session == null) continue;
+            var position = new Position(player.dimension(), player.x(), player.z());
+            if (ClaimArbiter.requests(unit, position, radius.radiusOf(session))) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether this session may simulate chunks away from itself: the configured level has to be {@code maximum}, the
+     * latest completed ping sample has to be at or below {@code max_ping}, and no TPS window may have failed. A child
+     * that fell below {@code min_subserver_tps} takes nothing new, which is its own TPS floor.
+     */
+    @Override
+    public boolean mayClaimAway(UUID sessionId) {
+        if (level != OffloadLevel.MAXIMUM || sessionId == null || !ping.atOrBelowCap(sessionId)) return false;
+        return sessions.player(sessionId) != null && radius.reductionOf(sessionId) == 0;
     }
 
     private Map<Identifier, Set<Long>> unmoddedChunks() {

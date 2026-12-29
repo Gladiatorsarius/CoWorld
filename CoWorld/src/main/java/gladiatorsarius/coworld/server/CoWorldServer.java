@@ -228,6 +228,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static volatile ClaimRounds.Facts lastClaimFacts;
 	/** Whether a won claim may be handed over, from the server config. */
 	private static boolean offloadEnabled;
+	/** {@code offload_level}: whether a session at or below max_ping may also claim tracked units away from itself. */
+	private static gladiatorsarius.coworld.common.config.OffloadLevel offloadLevel =
+		gladiatorsarius.coworld.common.config.OffloadLevel.DEFAULT;
 	/** The launch verdict this server's selected mod files and the curated table support. */
 	private static ModStateEvidence modStateEvidence = ModStateEvidence.NONE;
 	/** The gameplay settings every accept carries, read once from this server's own dedicated properties. */
@@ -336,6 +339,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			offloadEnabled = config.offloadEnabled();
+			offloadLevel = config.offloadLevel();
+			CoWorldLog.debug("[ownership] offload level={} away claims={}", offloadLevel.configName(),
+				offloadLevel == gladiatorsarius.coworld.common.config.OffloadLevel.MAXIMUM);
 			modStateEvidence = tableEvidence(server);
 			// Only a dedicated server has properties to carry; an integrated one carries nothing.
 			carriedSettings = server instanceof DedicatedServer dedicated
@@ -1008,7 +1014,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			});
 		}
 		var facts = new LiveClaimFacts(standing, sessions, sync == null ? SessionReadiness.NONE : sync,
-			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks), CoWorldServer::childRunning);
+			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks), CoWorldServer::childRunning,
+			offloadLevel, PingMonitor::atOrBelowCap);
 		lastClaimFacts = facts;
 		var eligibility = claimEligibility;
 		var coordinator = handovers;

@@ -160,7 +160,7 @@ class ClaimArbiterTest {
 		var inactive = new Claimant(FIRST, FIRST, position, 1, false, true);
 		var stopped = new Claimant(SECOND, SECOND, position, 1, true, false);
 		var unready = claimant(OLD, OLD, 8, 8);
-		var view = new Fixture(SINGLE, Map.of(CENTER, FREE), null, Set.of(FIRST, SECOND));
+		var view = new Fixture(SINGLE, Map.of(CENTER, FREE), null, Set.of(FIRST, SECOND), Set.of());
 
 		assertEquals(List.of(), ranked(view, inactive, stopped, unready));
 	}
@@ -251,6 +251,18 @@ class ClaimArbiterTest {
 	}
 
 	@Test
+	void anAwayClaimIsEligibleOnlyForTheSessionTheViewAllows() {
+		var far = claimant(FIRST, FIRST, 400, 0);
+
+		assertNull(POLICY.winner(WORLD, CENTER, freeView(), List.of(far)),
+			"a claimant outside its square wins nothing at the default level");
+		assertEquals(FIRST, POLICY.winner(WORLD, CENTER, awayView(FIRST), List.of(far)).destinationSessionId(),
+			"an away claim makes the same unit eligible for the session the view allows");
+		assertNull(POLICY.winner(WORLD, CENTER, awayView(SECOND), List.of(far)),
+			"the permission belongs to one session, not to every claimant in the round");
+	}
+
+	@Test
 	void aRoundWithNoEligibleCandidateHasNoWinner() {
 		var occupied = view(SINGLE, Map.of(CENTER, OCCUPIED), null);
 
@@ -266,14 +278,20 @@ class ClaimArbiterTest {
 	}
 
 	private static View view(TransferUnit unit, Map<ChunkPos, State> states, Position oldPosition) {
-		return new Fixture(unit, states, oldPosition, Set.of(FIRST, SECOND, OLD));
+		return new Fixture(unit, states, oldPosition, Set.of(FIRST, SECOND, OLD), Set.of());
+	}
+
+	/** A view in which the named sessions may claim the unit away from their own square. */
+	private static View awayView(UUID... sessions) {
+		return new Fixture(SINGLE, Map.of(CENTER, FREE), null, Set.of(FIRST, SECOND, OLD), Set.of(sessions));
 	}
 
 	private static List<UUID> ranked(View view, Claimant... candidates) {
 		return POLICY.rank(WORLD, CENTER, view, List.of(candidates)).stream().map(Proposal::destinationSessionId).toList();
 	}
 
-	private record Fixture(TransferUnit unit, Map<ChunkPos, State> states, Position oldPosition, Set<UUID> ready) implements View {
+	private record Fixture(TransferUnit unit, Map<ChunkPos, State> states, Position oldPosition, Set<UUID> ready,
+						  Set<UUID> away) implements View {
 		@Override
 		public TransferUnit completeUnit(Identifier dimension, ChunkPos member) { return unit; }
 
@@ -285,5 +303,8 @@ class ClaimArbiterTest {
 
 		@Override
 		public boolean caughtUp(UUID sessionId, TransferUnit unit) { return ready.contains(sessionId); }
+
+		@Override
+		public boolean awayClaimable(UUID sessionId, TransferUnit unit) { return away.contains(sessionId); }
 	}
 }
