@@ -122,6 +122,8 @@ public final class BorderBandCaptureDriver {
     private int queuedTotal;
     private int capturedTotal;
     private int refusedTotal;
+    /** Visits whose boundary ended anything but RESOLVED, which is what leaves its component unresolved. */
+    private int notResolvedTotal;
     private long ticks;
     /** How many ticks apart the driver says it is alive and what it has seen. */
     static final int STATS_INTERVAL_TICKS = 100;
@@ -194,7 +196,8 @@ public final class BorderBandCaptureDriver {
 
     /** What this driver has seen since the server started. */
     public Stats stats() {
-        return new Stats(observedTotal, queuedTotal, queue.size(), capturedTotal, refusedTotal, ticks);
+        return new Stats(observedTotal, queuedTotal, queue.size(), capturedTotal, refusedTotal, notResolvedTotal,
+            ticks);
     }
 
     /**
@@ -231,16 +234,19 @@ public final class BorderBandCaptureDriver {
                     captured, refused, queue.size(), (System.nanoTime() - started) / 1_000L);
         }
         if (ticks % STATS_INTERVAL_TICKS == 0) {
-            // The driver is alive and this is everything it has been given: a capture that is never attempted logs
-            // nothing, so a chain that never resolves has to be able to tell "never ticked" from "never queued".
-            CoWorldLog.debug("[redstone] capture tick ticks={} observed={} queued_total={} queued={} waiting={}"
-                    + " captured={} refused={}",
-                ticks, observedTotal, queuedTotal, queue.size(), waiting.size(), capturedTotal, refusedTotal);
+            // Info, not debug: the jobs that need this line run the server at info, and a capture that is never
+            // attempted writes nothing at all, so a chain that never resolves has to be able to tell "never ticked"
+            // from "never queued" from "read and refused" from "read, accepted and still not resolved".
+            CoWorldLog.info("[redstone] capture tick ticks={} observed={} queued_total={} queued={} waiting={}"
+                    + " captured={} refused={} not_resolved={}",
+                ticks, observedTotal, queuedTotal, queue.size(), waiting.size(), capturedTotal, refusedTotal,
+                notResolvedTotal);
         }
     }
 
     /** What this driver has done since the server started, for a caller that has to say why nothing was captured. */
-    public record Stats(int observed, int queued, int waiting, int captured, int refused, long ticks) {
+    public record Stats(int observed, int queued, int waiting, int captured, int refused, int notResolved,
+                        long ticks) {
     }
 
     /**
@@ -395,6 +401,9 @@ public final class BorderBandCaptureDriver {
             topology.accept(summary.get());
         }
         var status = topology.status(dimension, boundary);
+        if (status != Status.RESOLVED) {
+            notResolvedTotal++;
+        }
         if (logged.put(tracked, status) != status) {
             CoWorldLog.debug("[redstone] band evaluated dimension={} boundary={} status={}", dimension, boundary, status);
         }
