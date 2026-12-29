@@ -621,6 +621,44 @@ class SubServerSnapshotIntakeTest {
 	}
 
 	@Test
+	void aSnapshotOlderThanOneAlreadyQueuedIsRefused() {
+		own(CHUNK);
+		var intake = intake(4);
+		var newer = snapshot(SESSION, CHUNK, TICK + 10, VERSION + 5, GENERATION);
+		var older = snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION);
+
+		assertTrue(intake.accept(newer));
+		assertFalse(intake.accept(older), "an older snapshot arriving behind a newer queued one is refused");
+		assertEquals(1, intake.waiting(), "the newer one keeps its place");
+	}
+
+	@Test
+	void aSnapshotOlderThanOneBeingVerifiedIsRefusedBeforeItInstalls() {
+		own(CHUNK);
+		var intake = intake(4);
+		var newer = snapshot(SESSION, CHUNK, TICK + 10, VERSION + 5, GENERATION);
+		var older = snapshot(SESSION, CHUNK, TICK, VERSION, GENERATION);
+		pendingChunks.add(CHUNK);
+		var lateArrival = new java.util.concurrent.atomic.AtomicBoolean();
+		assertTrue(intake.accept(newer));
+		// The older snapshot arrives while the newer one is being installed at this tail, so it is not in the queue when
+		// the newer one's pending entry is written: the install path, not accept, is what has to refuse it.
+		var installer = installer();
+		SubServerSnapshotInstall.Intake.Installer racing = (snapshot, session) -> {
+			if (lateArrival.compareAndSet(false, true)) intake.accept(older);
+			return installer.install(snapshot, session);
+		};
+		var first = intake.drainAtTickTail(racing);
+		assertEquals(1, first.size());
+
+		var second = intake.drainAtTickTail(installer());
+
+		assertEquals(1, second.size());
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_STALE, second.get(0).refusal(),
+			"the older snapshot is refused rather than replacing the newer one under verification");
+	}
+
+	@Test
 	void aSnapshotOlderThanAPendingVerificationIsRefusedAndThePendingOneStays() {
 		own(CHUNK);
 		pendingChunks.add(CHUNK);

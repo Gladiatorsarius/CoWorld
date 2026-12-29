@@ -550,6 +550,13 @@ public final class SubServerSnapshotInstall {
 			// A newer snapshot supersedes the one still queued for the same chunk, for the same reason the pending
 			// attempt is dropped: installing the older one afterwards would write stale terrain over the newer state, and
 			// the boundary would refuse to move back, leaving the chunk producing from a state its boundary does not name.
+			// The other order does not supersede anything: an older snapshot that arrives while a newer one is queued is
+			// refused here, because it would install after the newer one and write stale terrain over it.
+			for (var queued : waiting) {
+				if (sameChunk(queued.snapshot(), snapshot) && olderThan(snapshot, queued.snapshot())) {
+					return refuse(snapshot, "a newer snapshot is already queued");
+				}
+			}
 			waiting.removeIf(queued -> sameChunk(queued.snapshot(), snapshot) && olderThan(queued.snapshot(), snapshot));
 			if (waiting.size() >= capacity) {
 				return refuse(snapshot, "the intake is full");
@@ -613,6 +620,17 @@ public final class SubServerSnapshotInstall {
 				// a state its boundary does not name, so it is refused before anything is touched.
 				refuse(snapshot, "a newer boundary is already installed");
 				return new Attempt(snapshot, null, Outcome.REFUSED_STALE);
+			}
+			// The same rule at the other end of the window: a newer snapshot can reach the pending map after this one was
+			// queued (it was drained while this one waited, or it arrived during that drain), and installing this older
+			// one would replace state a newer snapshot has already written and is still verifying.
+			synchronized (this) {
+				var held = pending.get(keyOf(snapshot));
+				var verifying = held == null ? null : snapshotOf(held.state());
+				if (verifying != null && olderThan(snapshot, verifying)) {
+					refuse(snapshot, "a newer snapshot is still being verified");
+					return new Attempt(snapshot, null, Outcome.REFUSED_STALE);
+				}
 			}
 			var catchUp = new ChunkCatchUpSession(UUID.randomUUID());
 			Result result = installer.install(snapshot, catchUp);
