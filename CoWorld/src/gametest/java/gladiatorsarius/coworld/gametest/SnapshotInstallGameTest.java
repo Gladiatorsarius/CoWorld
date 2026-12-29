@@ -1,7 +1,5 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.gametest.support.TickProbe;
-
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.RngCapture;
@@ -9,6 +7,7 @@ import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
 import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;

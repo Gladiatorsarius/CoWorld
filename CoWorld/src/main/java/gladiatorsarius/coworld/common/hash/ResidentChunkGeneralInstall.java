@@ -166,9 +166,6 @@ public final class ResidentChunkGeneralInstall {
 					ExtraCapture.currentSubTickCount(level), subTickCountOf(settled, limits));
 				return Outcome.REFUSED_VERIFICATION;
 			}
-					ExtraCapture.currentSubTickCount(level), subTickCountOf(settled, limits));
-				return Outcome.REFUSED_VERIFICATION;
-			}
 		} catch (RuntimeException failure) {
 			return Outcome.FAILED;
 		}
@@ -296,6 +293,21 @@ public final class ResidentChunkGeneralInstall {
 		return differingFields(withoutDeferredLight(after, limits), withoutDeferredLight(expected, limits), limits);
 	}
 
+	/**
+	 * The same canonical chunk without the light it defers: the light rows and the light-correct flag. Both belong to
+	 * the later tail, because the engine publishes the light then and the flag is restored with it - so comparing them
+	 * at the install tail would refuse an install for a field the install has not set yet.
+	 */
+	static byte[] withoutDeferredLight(byte[] canonical, CanonicalReader.Limits limits) {
+		var root = CanonicalReader.decodeRoot(canonical, limits);
+		var extra = root.getCompound("extra").orElseThrow();
+		extra.remove("light");
+		extra.remove("light_correct");
+		var writer = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(root, writer);
+		return writer.end().toByteArray();
+	}
+
 	/** The snapshot's bytes as the install leaves them: the level's sub-tick counter, and the capture's entity rows. */
 	private static byte[] expectedAsInstalled(ServerLevel level, byte[] after, byte[] wanted,
 			CanonicalReader.Limits limits) {
@@ -368,12 +380,24 @@ public final class ResidentChunkGeneralInstall {
 			var recaptured = CanonicalReader.decodeRoot(after, limits);
 			var expected = CanonicalReader.decodeRoot(wanted, limits);
 			var differing = new java.util.ArrayList<String>();
+			// A field added to the canonical form and not named below would be compared by nobody, so the key sets
+			// have to agree as well: a format change then shows up as a refusal instead of a weaker gate.
+			var recapturedKeys = new java.util.TreeSet<>(recaptured.keySet());
+			var expectedKeys = new java.util.TreeSet<>(expected.keySet());
+			if (!recapturedKeys.equals(expectedKeys)) {
+				differing.add("root fields " + recapturedKeys + " vs " + expectedKeys);
+			}
 			for (String key : ROOT_FIELDS) {
 				if (!Objects.equals(recaptured.get(key), expected.get(key))) differing.add(key);
 			}
 			var recapturedExtra = recaptured.getCompound("extra").orElse(null);
 			var expectedExtra = expected.getCompound("extra").orElse(null);
 			if (recapturedExtra != null && expectedExtra != null) {
+				var recapturedExtraKeys = new java.util.TreeSet<>(recapturedExtra.keySet());
+				var expectedExtraKeys = new java.util.TreeSet<>(expectedExtra.keySet());
+				if (!recapturedExtraKeys.equals(expectedExtraKeys)) {
+					differing.add("extra fields " + recapturedExtraKeys + " vs " + expectedExtraKeys);
+				}
 				for (String key : EXTRA_FIELDS) {
 					if (!Objects.equals(recapturedExtra.get(key), expectedExtra.get(key))) {
 						differing.add("extra." + key);

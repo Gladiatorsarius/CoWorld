@@ -1,17 +1,16 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.gametest.support.TickProbe;
-
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
+import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
-import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
-import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
 import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
@@ -67,6 +66,7 @@ public final class SnapshotGeneralInstallGameTest {
 		// The write itself: the states the snapshot carries at the positions the fixture damages, recorded before the
 		// damage. What the install wrote is these, or it did not write the chunk.
 		var written = new AtomicReference<String>();
+		var refused = new AtomicReference<String>();
 		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (result.get() != null || problem.get() != null) return true;
 			var level = helper.getLevel();
@@ -86,11 +86,30 @@ public final class SnapshotGeneralInstallGameTest {
 				var third = new BlockPos(first.getX(), first.getY() + 1, first.getZ());
 				damaged.set(List.of(first, second, third));
 				carried.set(List.of(level.getBlockState(first), level.getBlockState(second), level.getBlockState(third)));
-				level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
-				level.setBlockAndUpdate(second, Blocks.STONE.defaultBlockState());
-				level.setBlockAndUpdate(third, Blocks.DIRT.defaultBlockState());
+				// Each damage is the state that block is not, so every position really changes and the install has
+				// more than one slot to restore: a position that already held the damage block would prove nothing,
+				// and two of them holding it would send the install down the one-slot path.
+				level.setBlockAndUpdate(first, carried.get().get(0).is(Blocks.DIRT)
+					? Blocks.STONE.defaultBlockState() : Blocks.DIRT.defaultBlockState());
+				level.setBlockAndUpdate(second, carried.get().get(1).is(Blocks.STONE)
+					? Blocks.DIRT.defaultBlockState() : Blocks.STONE.defaultBlockState());
+				level.setBlockAndUpdate(third, carried.get().get(2).is(Blocks.DIRT)
+					? Blocks.STONE.defaultBlockState() : Blocks.DIRT.defaultBlockState());
+				for (int at = 0; at < damaged.get().size(); at++) {
+					if (level.getBlockState(damaged.get().get(at)).equals(carried.get().get(at))) {
+						problem.set("the damage left " + damaged.get().get(at) + " as it was, so it proves nothing");
+						return true;
+					}
+				}
 			}
 			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
+			if (refused.get() == null && result.get() != null && !result.get().installed()
+				&& result.get().pending() == null) {
+				// Built once, when the refusal arrives: it decodes two whole captures, and the check retries.
+				refused.set("the general install refused: " + result.get().outcome() + " fields="
+					+ ResidentChunkGeneralInstall.differingFieldsAsInstalled(level,
+						capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
+			}
 			if (written.get() == null
 				&& (pending.get() != null || (result.get() != null && result.get().installed()))) {
 				// Read at the tail that wrote the chunk, where the blocks are the snapshot's and cannot have moved
@@ -118,18 +137,12 @@ public final class SnapshotGeneralInstallGameTest {
 			// The comparison below captures and decodes the whole chunk, so it is built only when the install really
 			// refused: a pending verdict is not a failure, and building it on every tick of the wait was a full
 			// capture per tick.
-			if (!install.installed() && install.pending() == null) {
-				helper.fail("the general install refused: " + install.outcome()
-					+ " fields=" + ResidentChunkGeneralInstall.differingFieldsAsInstalled(helper.getLevel(),
-						capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
-						LIMITS));
-			}
+			if (refused.get() != null) helper.fail(refused.get());
 			helper.assertTrue(install.installed(), "the general install is still pending at the verdict tail: "
 				+ install.outcome());
 			// The proof is what the install wrote at the tail that wrote it. The verdict above is the light's: it is
 			// INSTALLED only once the engine has published the snapshot's rows.
 			var wrote = written.get();
-			helper.assertTrue(wrote != null, "the install tail never carried the comparison");
 			if (!wrote.isEmpty()) {
 				helper.fail("the install did not write the snapshot's blocks: " + wrote + " fields="
 					+ ResidentChunkGeneralInstall.differingFieldsAsInstalledAtInstallTail(helper.getLevel(),
@@ -156,6 +169,7 @@ public final class SnapshotGeneralInstallGameTest {
 		// cause. A real install bug still fails: the UUID lookup must resolve at the verdict tail.
 		var atVerdict = new AtomicReference<String>();
 		var byId = new AtomicReference<Boolean>();
+		var refused = new AtomicReference<String>();
 		var byChunkQuery = new AtomicReference<Boolean>();
 		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (result.get() != null || problem.get() != null) return true;
@@ -179,6 +193,13 @@ public final class SnapshotGeneralInstallGameTest {
 					chunk.getMinBlockZ() + 11), Blocks.STONE.defaultBlockState());
 			}
 			installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
+			if (refused.get() == null && result.get() != null && !result.get().installed()
+				&& result.get().pending() == null) {
+				// Built once, when the refusal arrives: it decodes two whole captures, and the check retries.
+				refused.set("the entity install refused: " + result.get().outcome() + " fields="
+					+ ResidentChunkGeneralInstall.differingFields(
+						capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
+			}
 			if (result.get() != null && atVerdict.get() == null) {
 				var found = level.getEntity(carried.get());
 				var seen = entitiesOf(level, chunk).stream()
@@ -197,13 +218,7 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var install = result.get();
 			helper.assertTrue(install != null, "the install never ran");
-			// Built only on a refusal, never while the light is still publishing.
-			if (!install.installed() && install.pending() == null) {
-				helper.fail("the entity install refused: " + install.outcome()
-					+ " fields=" + ResidentChunkGeneralInstall.differingFields(
-						capture(helper.getLevel(), chunk, entitiesOf(helper.getLevel(), chunk)), snapshotBytes.get(),
-						LIMITS));
-			}
+			if (refused.get() != null) helper.fail(refused.get());
 			helper.assertTrue(install.installed(), "the entity install is still pending at the verdict tail: "
 				+ install.outcome());
 			// Checked at the verdict tail, where the install was true: the chunk query the install verifies with, and

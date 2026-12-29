@@ -6,7 +6,7 @@ are not alternatives: the unit test is the fast, deterministic one and the game 
 inside the running game. Where a behaviour only exists in the game, put the logic in a plain class the unit test can
 reach, and let the game test prove it end to end.
 
-- Tests are JUnit 5, live in `CoWorld/src/test/`, and cover only shared code that needs no running game.
+- Tests are JUnit 5, live in `CoWorld/src/test/`, and cover only code that needs no running game.
 - Run them from `CoWorld/` with `./gradlew test`.
 - CI runs them on every pull request that is ready for review; a draft pull request runs nothing until it is marked ready (see `.github/workflows/build.yml`).
 - Mutation check: run `./gradlew pitest` from `CoWorld/`; CI fails unless the shared-protocol mutation score reaches 100% and uploads the report from `build/reports/pitest`.
@@ -51,8 +51,9 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 - A test does not assert what its own fixture already looped until true, and does not recompute the answer the code
   under test computes; it asserts something that can fail for the reason the test names. The tick step is the one place
   that loops by design, and the assertions after it are still the test's.
-- Arrange, act, assert, with no logic (no loops or ifs) in the assertions. A game test whose effect arrives over
-  several ticks keeps that state machine in its tick step, not in the assertions.
+- Arrange, act, assert, with no logic (no loops or ifs) in the assertions beyond a loop over a fixed expectation
+  table. A game test whose effect arrives over several ticks keeps that state machine in its tick step, not in the
+  assertions.
 - A unit test is fast and deterministic: no game runtime, no network, no sleeping, no randomness.
 - Test public behavior, not private details.
 - A bug fix gets a test that fails before the fix.

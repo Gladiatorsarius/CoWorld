@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.gametest.support.TickProbe;
-
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;

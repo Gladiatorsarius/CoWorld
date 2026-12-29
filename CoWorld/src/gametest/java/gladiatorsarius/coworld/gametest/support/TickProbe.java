@@ -14,8 +14,8 @@ import net.minecraft.server.MinecraftServer;
  * <p>Fabric offers no way to unregister a server tick listener, so a test that registered its own left it running for
  * the rest of the run: every later test paid for it on every tick, and it kept that test's helper, its capture buffers
  * and its result references alive. This keeps a single registration for the whole run and one step per running test,
- * and a step removes itself when it is done, when it throws, or when its lifetime is over. Nothing a finished test
- * owned is reachable from a later one.
+ * and a step removes itself when it is done, when it throws, or at its budget plus {@link #GRACE_TICKS} ticks. A
+ * finished test's step therefore holds nothing beyond that window, and the window is the most a failed test can leak.
  *
  * <p>Several steps are open at once, because the game test server ticks a batch of tests in the same tick. They run one
  * after another on the server thread, so this is a list rather than one active slot: two tests in the same batch must

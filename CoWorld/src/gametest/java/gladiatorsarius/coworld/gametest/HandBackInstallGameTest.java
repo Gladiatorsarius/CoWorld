@@ -1,12 +1,11 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.gametest.support.TickProbe;
-
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.handover.HandBackMemberInstall;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotAssembly;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;

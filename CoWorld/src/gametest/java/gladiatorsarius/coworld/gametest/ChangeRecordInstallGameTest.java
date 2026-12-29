@@ -1,9 +1,8 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.gametest.support.TickProbe;
-
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.hash.PlainSlotState;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.deltasync.LevelChunkSlots;
 import gladiatorsarius.coworld.server.deltasync.ServerChunkInstall;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;

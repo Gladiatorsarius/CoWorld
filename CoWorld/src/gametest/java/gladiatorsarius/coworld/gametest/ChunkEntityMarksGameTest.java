@@ -1,10 +1,9 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.gametest.support.TickProbe;
-
-import java.util.concurrent.atomic.AtomicBoolean;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;

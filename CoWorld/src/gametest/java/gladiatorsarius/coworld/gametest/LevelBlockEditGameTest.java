@@ -1,8 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.gametest.support.TickProbe;
-
 import gladiatorsarius.coworld.common.protocol.InputPackets;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.subserver.LevelBlockEdit;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
