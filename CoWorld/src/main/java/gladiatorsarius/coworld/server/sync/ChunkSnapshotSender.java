@@ -146,8 +146,11 @@ public final class ChunkSnapshotSender {
 			Optional<Boundary> boundary = boundaries.boundaryOf(key);
 			if (boundary.isEmpty()) return Optional.empty();
 			// One full capture per server tick is the server-wide limit; a session refused here keeps its turn and
-			// its snapshot waits for the next tick rather than being dropped from the plan.
-			if (!budget.tryTake(ticks.completedTick(), sessionId)) {
+			// its snapshot waits for the next tick rather than being dropped from the plan. The tick is read once: a
+			// refund has to name the tick the capture was taken for, and the clock can roll over while the capture
+			// runs.
+			long tick = ticks.completedTick();
+			if (!budget.tryTake(tick, sessionId)) {
 				queue.requeueFront(chunk);
 				return Optional.empty();
 			}
@@ -159,7 +162,7 @@ public final class ChunkSnapshotSender {
 				// Only an attempt that read nothing gives the tick's capture back. One that declined after reading the
 				// chunk has already spent the work this budget bounds, and refunding it would let a busy engine put one
 				// capture per session into a single tick.
-				if (!attempt.spent()) budget.refund(ticks.completedTick());
+				if (!attempt.spent()) budget.refund(tick);
 				return Optional.empty();
 			}
 			byte[] canonical = attempt.canonical();
