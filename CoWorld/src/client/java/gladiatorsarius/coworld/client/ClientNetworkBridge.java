@@ -500,6 +500,10 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(
 			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE,
 			(payload, context) -> handovers.toChild(payload));
+		// The word that the child no longer simulates that player crosses the same way.
+		ClientPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.PlayerRelease.TYPE,
+			(payload, context) -> handovers.toChild(payload));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> distanceUpdates
 			.poll(client.options.simulationDistance().get())
 			.ifPresent(ClientPlayNetworking::send));

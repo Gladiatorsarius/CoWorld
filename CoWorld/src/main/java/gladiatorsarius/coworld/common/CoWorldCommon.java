@@ -52,6 +52,10 @@ public class CoWorldCommon implements ModInitializer {
 			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE,
 			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC,
 			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.TRANSFER_PAYLOAD_LIMIT);
+		// And the word that a child no longer simulates that player.
+		PayloadTypeRegistry.clientboundPlay().register(
+			gladiatorsarius.coworld.common.protocol.PlayerRelease.TYPE,
+			gladiatorsarius.coworld.common.protocol.PlayerRelease.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(InputPackets.Watermark.TYPE, InputPackets.Watermark.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(RejoinPackets.ChunkHashes.TYPE,
 			RejoinPackets.ChunkHashes.CODEC);

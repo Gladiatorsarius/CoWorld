@@ -384,6 +384,16 @@ public final class SubServerAgent {
 				CoWorldLog.debug("[subserver] player state arrived player={} tick={}", transfer.playerId(),
 					transfer.completedTick());
 			}
+			case gladiatorsarius.coworld.common.protocol.PlayerRelease release -> {
+				// The real server has this player's state back and publishes them again, so this child stops.
+				positionSender.simulated()
+					.filter(player -> release.forPlayer(ownership.session().orElse(null), player.getUUID()))
+					.ifPresentOrElse(player -> {
+						positionSender.stop();
+						CoWorldLog.debug("[subserver] released player={}", release.playerId());
+					}, () -> CoWorldLog.debug("[subserver] release for another player ignored player={}",
+						release.playerId()));
+			}
 			case HashRelay.Request request -> {
 				// The level is only touched at a tail, so a question waits for the next one rather than reading here.
 				hashQuestions.add(request);

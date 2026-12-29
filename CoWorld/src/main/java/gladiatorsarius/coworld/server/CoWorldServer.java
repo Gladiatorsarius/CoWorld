@@ -464,9 +464,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 						return player == null ? java.util.Optional.empty()
 							: java.util.Optional.of(new gladiatorsarius.coworld.server.playerborder.ServerPlayerTarget(player));
 					});
-					outcome.ifPresent(result -> CoWorldLog.debug(
-						"[playerborder] returned state player={} result={} unfrozen={}", transfer.playerId(),
-						result.result().name().toLowerCase(java.util.Locale.ROOT), result.unfrozen()));
+					outcome.ifPresent(result -> {
+						CoWorldLog.debug("[playerborder] returned state player={} result={} unfrozen={}",
+							transfer.playerId(), result.result().name().toLowerCase(java.util.Locale.ROOT),
+							result.unfrozen());
+						if (result.result()
+							== gladiatorsarius.coworld.server.playerborder.PlayerStateInstall.Result.INSTALLED) {
+							// The state came home, so this server publishes them again and the child stops
+							// simulating them. It goes through their own connection like the state did.
+							ServerPlayNetworking.send(sender,
+								new gladiatorsarius.coworld.common.protocol.PlayerRelease(transfer.sessionId(),
+									transfer.playerId()));
+						}
+					});
 				});
 			});
 		ServerPlayNetworking.registerGlobalReceiver(
