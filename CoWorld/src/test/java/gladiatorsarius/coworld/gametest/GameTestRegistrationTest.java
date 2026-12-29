@@ -63,7 +63,7 @@ class GameTestRegistrationTest {
 			"the mod json lists classes by hand again; the build writes that list from the sources");
 	}
 
-	private static List<String> sources() throws IOException {
+	private static List<Path> sources() throws IOException {
 		try (Stream<Path> files = Files.walk(SOURCES)) {
 			return files.filter(Files::isRegularFile).filter(file -> file.toString().endsWith(".java")).toList();
 		}
