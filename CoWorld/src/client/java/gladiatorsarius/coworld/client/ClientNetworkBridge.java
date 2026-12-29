@@ -77,6 +77,10 @@ public final class ClientNetworkBridge {
 	private final SnapshotParts.Assembler snapshotAssemblies =
 		new SnapshotParts.Assembler(SNAPSHOT_ASSEMBLY_IDLE_NANOS, System::nanoTime);
 
+	/** Names one relayed set, so the child can tell one snapshot's parts from another's. */
+	private final java.util.concurrent.atomic.AtomicLong relaySnapshotIds =
+		new java.util.concurrent.atomic.AtomicLong();
+
 	/**
 	 * The digests this client may declare on a rejoin, for this connection only. A rejoin starts a new child whose
 	 * world this client has not seen, so nothing from the last connection can be declared until that child names the
@@ -190,6 +194,20 @@ public final class ClientNetworkBridge {
 			RejoinPackets.MAX_CHUNKS, ClientPlayNetworking::send);
 		CoWorldLog.debug("[rejoin] declared cached chunks count={} radius={} view={}", declared,
 			Math.max(area.baseOwnershipRadius(), area.viewRadius()), area.viewRadius());
+	}
+
+	/**
+	 * One snapshot goes to the child: as one link frame when it fits the link's bound, and otherwise as the parts it
+	 * is split into, which the child reassembles before its intake sees a snapshot. Nothing is truncated.
+	 */
+	private void toChildSnapshot(SnapshotPackets.Snapshot snapshot) {
+		try {
+			for (byte[] frame : SnapshotRelay.frames(snapshot, relaySnapshotIds.incrementAndGet())) {
+				toChild(frame);
+			}
+		} catch (RuntimeException unframable) {
+			CoWorldLog.debug("[subserver] snapshot to the child failed reason={}", unframable.getMessage());
+		}
 	}
 
 	/** One frame goes to the child, or nowhere when this client runs none; a failed write is a dropped frame. */
@@ -468,7 +486,7 @@ public final class ClientNetworkBridge {
 			// declarable until the child reports holding the chunk.
 			digests.received(payload.dimension(), new ChunkPos(payload.x(), payload.z()),
 				CanonicalChunkHasher.hash(payload.canonical()));
-			toChild(SnapshotRelay.frame(payload));
+			toChildSnapshot(payload);
 		});
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE, (payload, context) -> {
 			// A part names the session it belongs to, and this client serves exactly one: anything else is not ours.
@@ -476,10 +494,11 @@ public final class ClientNetworkBridge {
 				CoWorldLog.debug("[subserver] snapshot part for another session refused");
 				return;
 			}
-			// The child receives one snapshot, never a part stream: a set is relayed only once it is complete.
+			// A set is relayed only once it is complete. A snapshot too large for one link frame goes out as that
+			// kind's parts, and the child reassembles them before its intake sees one snapshot.
 			SnapshotParts.Result result = snapshotAssemblies.accept(payload);
 			switch (result.outcome()) {
-				case COMPLETE -> toChild(SnapshotRelay.frame(result.snapshot()));
+				case COMPLETE -> toChildSnapshot(result.snapshot());
 				case REFUSED -> CoWorldLog.debug("[subserver] snapshot part refused reason={}", result.reason());
 				case PART -> {
 				}

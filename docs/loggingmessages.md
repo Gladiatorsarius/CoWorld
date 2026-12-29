@@ -168,6 +168,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `link listening port={}` | The loopback link socket is bound and announced. |
 | `CoWorldServer` | `[subserver]` | `snapshot received chunk={} version={} bytes={}` | One chunk snapshot arrived for this child: its coordinates, the version the boundary carries and the canonical byte count. It waits for the next paused tail. |
 | `CoWorldServer` | `[subserver]` | `snapshot dropped reason={}` | A snapshot frame did not decode; it is dropped and the child keeps running. |
+| `CoWorldServer` | `[subserver]` | `snapshot part dropped reason={}` | A snapshot part frame did not decode; it is dropped, the set it belonged to stays incomplete and the child keeps running. |
+| `CoWorldServer` | `[subserver]` | `snapshot part refused reason={}` | The child refused one part of a snapshot that arrived in link-sized parts: a duplicate index, a boundary its set does not carry, a set over the snapshot bound, or too many sets in flight. |
 | `CoWorldClient` | `[subserver]` | `no child to send a snapshot to` | A snapshot arrived from the real server while this client runs no child; it is dropped rather than queued. |
 | `CoWorldClient` | `[subserver]` | `snapshot to the child failed reason={}` | The loopback link refused a snapshot frame; the child will ask for it again with a fresh attempt. |
 | `CoWorldServer` | `[subserver]` | `session accepted session={}` | The client told the child which session the real server accepted, so a commit can be attributed to this child rather than to the other sub-server of a sub-to-sub handover. |
