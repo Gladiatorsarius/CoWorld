@@ -1,6 +1,12 @@
 package gladiatorsarius.coworld.client;
 
+import gladiatorsarius.coworld.client.deltasync.RelayedCycleApplier;
+import gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import gladiatorsarius.coworld.common.protocol.GroupRelay;
+import gladiatorsarius.coworld.common.protocol.InputPackets;
+import gladiatorsarius.coworld.common.protocol.InputRelay;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Accept;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
@@ -71,8 +77,7 @@ public final class ClientNetworkBridge {
 	private static final long SNAPSHOT_ASSEMBLY_IDLE_NANOS = 60_000_000_000L;
 
 	/** Other owners' relayed results, applied to this client's own copy of the chunks it does not simulate. */
-	private final gladiatorsarius.coworld.client.deltasync.RelayedCycleApplier relayed =
-		new gladiatorsarius.coworld.client.deltasync.RelayedCycleApplier();
+	private final RelayedCycleApplier relayed = new RelayedCycleApplier();
 
 	private final SnapshotParts.Assembler snapshotAssemblies =
 		new SnapshotParts.Assembler(SNAPSHOT_ASSEMBLY_IDLE_NANOS, System::nanoTime);
@@ -198,13 +203,13 @@ public final class ClientNetworkBridge {
 	private void toChild(byte[] frame) {
 		SubServerHandoverRelay.Link link = childLink;
 		if (link == null) {
-			CoWorldLog.debug("[subserver] no child to send a snapshot to");
+			CoWorldLog.debug("[subserver] no child to send a frame to");
 			return;
 		}
 		try {
 			link.send(frame);
 		} catch (java.io.IOException | RuntimeException exception) {
-			CoWorldLog.debug("[subserver] snapshot to the child failed reason={}", exception.getMessage());
+			CoWorldLog.debug("[subserver] frame to the child failed reason={}", exception.getMessage());
 		}
 	}
 
@@ -358,6 +363,16 @@ public final class ClientNetworkBridge {
 				}
 				host.onFailure(reason -> Minecraft.getInstance().execute(
 					() -> ClientPlayNetworking.send(new CoWorldPackets.SubServerFailed(reason))));
+				host.onGroupInstalled(frame -> {
+					GroupPackets.GroupInstalled answer;
+					try {
+						answer = GroupRelay.installedPayload(frame);
+					} catch (RuntimeException undecodable) {
+						CoWorldLog.debug("[entity] child install answer dropped reason={}", undecodable.getMessage());
+						return;
+					}
+					Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(answer));
+				});
 				host.onCycle(frame -> {
 					CyclePackets.Cycle cycle;
 					try {
@@ -440,14 +455,14 @@ public final class ClientNetworkBridge {
 			var blocks = level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK);
 			var expected = from.parse(blocks);
 			var next = to.parse(blocks);
-			var decision = gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.decide(
+			var decision = RelayedSlotReconciliation.decide(
 				level.getBlockState(position), expected, next);
 			// A player's own action was predicted here before the server answered, so the record may find its own
 			// target already in place. That is applied, not dropped; only a slot that holds neither state is refused.
-			if (decision == gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.Decision.ALREADY_APPLIED) {
+			if (decision == RelayedSlotReconciliation.Decision.ALREADY_APPLIED) {
 				return true;
 			}
-			if (decision == gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation.Decision.REFUSED) return false;
+			if (decision == RelayedSlotReconciliation.Decision.REFUSED) return false;
 			level.setBlock(position, next, net.minecraft.world.level.block.Block.UPDATE_ALL);
 			return level.getBlockState(position) == next;
 		});
@@ -500,8 +515,8 @@ public final class ClientNetworkBridge {
 		// A forwarded action is for the child, never for this client: it is relayed into the link the child reads, and
 		// the child routes it to the lane for the chunk its own ownership gave it.
 		ClientPlayNetworking.registerGlobalReceiver(
-			gladiatorsarius.coworld.common.protocol.InputPackets.Delivery.TYPE,
-			(payload, context) -> toChild(gladiatorsarius.coworld.common.protocol.InputRelay.deliveryFrame(payload)));
+			InputPackets.Delivery.TYPE,
+			(payload, context) -> toChild(InputRelay.deliveryFrame(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE, (payload, context) -> {
 			// Hash the canonical bytes here, on the connection's thread and before anything can change this chunk's
 			// copy: the digest then describes exactly the snapshot the child is about to receive. It is not
@@ -525,6 +540,11 @@ public final class ClientNetworkBridge {
 				}
 			}
 		});
+		// An entity group is for the child, never for this client: it is relayed into the link the child reads, the
+		// same way a snapshot is, because the child is the owner that installs the group.
+		ClientPlayNetworking.registerGlobalReceiver(
+			GroupPackets.EntityGroupState.TYPE,
+			(payload, context) -> toChild(GroupRelay.frame(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Offer.TYPE,
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Stop.TYPE,

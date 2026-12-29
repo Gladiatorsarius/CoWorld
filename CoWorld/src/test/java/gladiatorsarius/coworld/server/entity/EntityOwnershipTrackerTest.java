@@ -41,25 +41,23 @@ class EntityOwnershipTrackerTest {
 	@Test
 	void trailingMemberCrossingDoesNotNeedEvenALookupOfItsChunk() {
 		var topology = mount(WEST, EAST);
-		var old = List.of(new CompletedGroup(A, Set.of(A, B), RealServer.INSTANCE));
+		var old = List.of(settled(A, RealServer.INSTANCE, A, B));
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, Map.of(WEST.chunk(), WEST_OWNER), old, topology);
 
 		assertEquals(Map.of(A, WEST_OWNER), plan.destinations());
-		assertTrue(plan.regrouped().isEmpty());
 		assertTrue(plan.transfers().isEmpty());
 	}
 
 	@Test
 	void leadCrossingCarriesEveryMemberAndUsesCommittedDestinationGeneration() {
 		var topology = mount(EAST, WEST);
-		var old = List.of(new CompletedGroup(A, Set.of(A, B), RealServer.INSTANCE));
+		var old = List.of(settled(A, RealServer.INSTANCE, A, B));
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, topology);
 
 		assertEquals(DIMENSION, plan.dimension());
 		assertEquals(10, plan.completedTick());
-		assertTrue(plan.regrouped().isEmpty());
 		assertEquals(Map.of(A, new TransferCandidate(topology.groups().get(A), EAST_OWNER,
 			Map.of(A, RealServer.INSTANCE, B, RealServer.INSTANCE), Set.of(A))), plan.transfers());
 	}
@@ -67,11 +65,10 @@ class EntityOwnershipTrackerTest {
 	@Test
 	void splitProducesOnlyTheDetachedGroupThatChangesOwner() {
 		var topology = EntityGroupMath.resolve(Map.of(A, WEST, B, EAST), Set.of(), List.of(), List.of());
-		var old = List.of(new CompletedGroup(A, Set.of(A, B), RealServer.INSTANCE));
+		var old = List.of(settled(A, RealServer.INSTANCE, A, B));
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, topology);
 
-		assertEquals(Set.of(A, B), plan.regrouped());
 		assertEquals(Map.of(A, WEST_OWNER, B, EAST_OWNER), plan.destinations());
 		assertEquals(Map.of(B, new TransferCandidate(topology.groups().get(B), EAST_OWNER,
 			Map.of(B, RealServer.INSTANCE), Set.of(A))), plan.transfers());
@@ -82,12 +79,11 @@ class EntityOwnershipTrackerTest {
 		var third = new SubServer(new UUID(0, 6));
 		var topology = EntityGroupMath.resolve(Map.of(A, WEST, B, EAST, C, EAST), Set.of(PLAYER),
 			List.of(new Riding(B, List.of(PLAYER, C))), List.of(new Leash(B, A)));
-		var old = List.of(new CompletedGroup(A, Set.of(A), RealServer.INSTANCE),
-			new CompletedGroup(B, Set.of(B), REMOTE), new CompletedGroup(C, Set.of(C), third));
+		var old = List.of(settled(A, RealServer.INSTANCE, A),
+			settled(B, REMOTE, B), settled(C, third, C));
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, topology);
 
-		assertEquals(Set.of(A), plan.regrouped());
 		assertEquals(Map.of(A, new TransferCandidate(topology.groups().get(A), WEST_OWNER,
 			Map.of(A, RealServer.INSTANCE, B, REMOTE, C, third), Set.of(A, B, C))), plan.transfers());
 		assertEquals(topology, plan.topology());
@@ -97,12 +93,11 @@ class EntityOwnershipTrackerTest {
 	void simultaneousSplitAndMergeShareTheOldGroupWithoutDuplicatingMembers() {
 		var topology = EntityGroupMath.resolve(Map.of(A, EAST, B, WEST, C, EAST), Set.of(),
 			List.of(new Riding(C, List.of(B))), List.of());
-		var old = List.of(new CompletedGroup(A, Set.of(A, B), RealServer.INSTANCE),
-			new CompletedGroup(C, Set.of(C), REMOTE));
+		var old = List.of(settled(A, RealServer.INSTANCE, A, B),
+			settled(C, REMOTE, C));
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, topology);
 
-		assertEquals(Set.of(A, C), plan.regrouped());
 		assertEquals(Map.of(A, new TransferCandidate(topology.groups().get(A), EAST_OWNER,
 			Map.of(A, RealServer.INSTANCE), Set.of(A)), C, new TransferCandidate(topology.groups().get(C), EAST_OWNER,
 			Map.of(B, RealServer.INSTANCE, C, REMOTE), Set.of(A, C))), plan.transfers());
@@ -111,11 +106,10 @@ class EntityOwnershipTrackerTest {
 	@Test
 	void committedOwnerChangeTriggersTransferWithoutMovingTheLead() {
 		var topology = EntityGroupMath.resolve(Map.of(A, EAST), Set.of(), List.of(), List.of());
-		var old = List.of(new CompletedGroup(A, Set.of(A), RealServer.INSTANCE));
+		var old = List.of(settled(A, RealServer.INSTANCE, A));
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, topology);
 
-		assertTrue(plan.regrouped().isEmpty());
 		assertEquals(Map.of(A, new TransferCandidate(topology.groups().get(A), EAST_OWNER,
 			Map.of(A, RealServer.INSTANCE), Set.of(A))), plan.transfers());
 	}
@@ -124,12 +118,11 @@ class EntityOwnershipTrackerTest {
 	void leadChangeAndNewChunkGenerationDoNotTriggerATransferBetweenSameOwner() {
 		var topology = EntityGroupMath.resolve(Map.of(A, WEST, B, EAST), Set.of(),
 			List.of(new Riding(B, List.of(A))), List.of());
-		var old = List.of(new CompletedGroup(A, Set.of(A, B), RealServer.INSTANCE));
+		var old = List.of(settled(A, RealServer.INSTANCE, A, B));
 		var committed = new Ownership(RealServer.INSTANCE, 8);
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, Map.of(EAST.chunk(), committed), old, topology);
 
-		assertEquals(Set.of(B), plan.regrouped());
 		assertEquals(Map.of(B, committed), plan.destinations());
 		assertTrue(plan.transfers().isEmpty());
 	}
@@ -137,7 +130,7 @@ class EntityOwnershipTrackerTest {
 	@Test
 	void disappearedGroupNeverBecomesATransferCandidate() {
 		var topology = EntityGroupMath.resolve(Map.of(), Set.of(), List.of(), List.of());
-		var old = List.of(new CompletedGroup(A, Set.of(A), REMOTE));
+		var old = List.of(settled(A, REMOTE, A));
 
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, Map.of(), old, topology);
 
@@ -147,7 +140,7 @@ class EntityOwnershipTrackerTest {
 
 	@Test
 	void refusesCurrentEntityWithoutKnownPriorAuthority() {
-		var old = List.of(new CompletedGroup(A, Set.of(A), RealServer.INSTANCE));
+		var old = List.of(settled(A, RealServer.INSTANCE, A));
 
 		assertThrows(IllegalArgumentException.class,
 			() -> EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, mount(WEST, EAST)));
@@ -155,7 +148,7 @@ class EntityOwnershipTrackerTest {
 
 	@Test
 	void refusesMissingCommittedLeadOwner() {
-		var old = List.of(new CompletedGroup(A, Set.of(A, B), RealServer.INSTANCE));
+		var old = List.of(settled(A, RealServer.INSTANCE, A, B));
 
 		assertThrows(IllegalArgumentException.class,
 			() -> EntityOwnershipTracker.plan(DIMENSION, 10, Map.of(EAST.chunk(), EAST_OWNER), old, mount(WEST, EAST)));
@@ -163,8 +156,8 @@ class EntityOwnershipTrackerTest {
 
 	@Test
 	void refusesOverlappingOldGroups() {
-		var old = List.of(new CompletedGroup(A, Set.of(A, B), RealServer.INSTANCE),
-			new CompletedGroup(B, Set.of(B), REMOTE));
+		var old = List.of(settled(A, RealServer.INSTANCE, A, B),
+			settled(B, REMOTE, B));
 
 		assertThrows(IllegalArgumentException.class,
 			() -> EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, mount(WEST, EAST)));
@@ -174,7 +167,7 @@ class EntityOwnershipTrackerTest {
 	void refusesOverlappingCurrentGroups() {
 		var topology = new Topology(Map.of(A, new Group(A, WEST.chunk(), Set.of(A, B)),
 			B, new Group(B, EAST.chunk(), Set.of(B))), List.of(), List.of());
-		var old = List.of(new CompletedGroup(A, Set.of(A, B), RealServer.INSTANCE));
+		var old = List.of(settled(A, RealServer.INSTANCE, A, B));
 
 		assertThrows(IllegalArgumentException.class,
 			() -> EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, topology));
@@ -182,7 +175,7 @@ class EntityOwnershipTrackerTest {
 
 	@Test
 	void resultAndWholeGroupSourcesAreImmutable() {
-		var old = new ArrayList<>(List.of(new CompletedGroup(A, Set.of(A, B), RealServer.INSTANCE)));
+		var old = new ArrayList<>(List.of(settled(A, RealServer.INSTANCE, A, B)));
 		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, OWNERS, old, mount(EAST, WEST));
 
 		old.clear();
@@ -190,6 +183,34 @@ class EntityOwnershipTrackerTest {
 		assertEquals(Set.of(A, B), plan.transfers().get(A).previousOwners().keySet());
 		assertThrows(UnsupportedOperationException.class, () -> plan.transfers().clear());
 		assertThrows(UnsupportedOperationException.class, () -> plan.transfers().get(A).previousOwners().clear());
+	}
+
+	/** One old group whose members were all last settled with the same owner. */
+	@Test
+	void aMemberJoiningFromAnotherOwnerMakesTheGroupCross() {
+		// The lead's own owner is the destination, so only the member that came from elsewhere shows the crossing.
+		var topology = mount(WEST, WEST);
+		var old = List.of(new CompletedGroup(A, Set.of(A, B), Map.of(A, RealServer.INSTANCE, B, REMOTE)));
+
+		var plan = EntityOwnershipTracker.plan(DIMENSION, 10, Map.of(WEST.chunk(), WEST_OWNER), old, topology);
+
+		assertEquals(Map.of(A, new TransferCandidate(topology.groups().get(A), WEST_OWNER,
+			Map.of(A, RealServer.INSTANCE, B, REMOTE), Set.of(A))), plan.transfers());
+	}
+
+	@Test
+	void refusesAMemberTheBoundaryViewHasNoAuthorityFor() {
+		var old = List.of(new CompletedGroup(A, Set.of(A, B), Map.of(A, RealServer.INSTANCE)));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> EntityOwnershipTracker.plan(DIMENSION, 10, Map.of(WEST.chunk(), WEST_OWNER), old, mount(WEST, WEST)));
+	}
+
+	private static CompletedGroup settled(UUID lead, gladiatorsarius.coworld.server.ownership.OwnershipLedger.Owner owner,
+			UUID... members) {
+		var authority = new java.util.HashMap<UUID, gladiatorsarius.coworld.server.ownership.OwnershipLedger.Owner>();
+		for (UUID member : members) authority.put(member, owner);
+		return new CompletedGroup(lead, Set.of(members), authority);
 	}
 
 	private static Topology mount(Position vehicle, Position rider) {
