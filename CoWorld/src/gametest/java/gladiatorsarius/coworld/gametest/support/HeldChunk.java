@@ -44,8 +44,9 @@ public final class HeldChunk {
 	 * The hold an install fixture takes: the chunk is loaded and simulated, and the ticket expires on its own.
 	 *
 	 * <p>The ticket's timeout is its release, because nothing here removes a ticket and a run that outlives the test
-	 * must not keep a chunk loaded for the life of the server. It is longer than any test that holds it may run, so the
-	 * chunk cannot unload under a fixture.
+	 * must not keep a chunk loaded for the life of the server. 400 ticks is longer than the fixtures that hold it may
+	 * run - their {@code maxTicks} is 320 - so the chunk cannot unload under a fixture; a fixture with a longer
+	 * {@code maxTicks} has to raise this with it, and there is nothing here that can check that.
 	 */
 	public static final TicketType HOLD = new TicketType(400,
 		TicketType.FLAG_LOADING | TicketType.FLAG_SIMULATION);
@@ -227,8 +228,9 @@ public final class HeldChunk {
 			if (surface.isAir() || !surface.getFluidState().isEmpty()) {
 				return "the held chunk's column " + column[0] + "," + column[1] + " has no dry ground: " + surface;
 			}
-			// A plant or a torch at or above the ground is simply replaced by the fixture's own block, so only a fluid
-			// there is a reason to leave: it is what a water column leaves behind, and it flows on its own schedule.
+			// The height is MOTION_BLOCKING, so a plant or a torch at or below it is not part of what was measured: it
+			// stays where it is, and the fixtures write above the height, which is why only a fluid in those two
+			// blocks is a reason to leave - a water column leaves one behind, and it flows on its own schedule.
 			for (int y = ground; y <= ground + 1; y++) {
 				var above = level.getBlockState(new BlockPos(x, y, z));
 				if (!above.getFluidState().isEmpty()) {
