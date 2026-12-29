@@ -214,8 +214,8 @@ public final class SubServerAgent {
 		// owner now writes.
 		inputs.forget(new ChunkHashComparer.ChunkKey(parsed, position));
 		versions.drop(parsed, position);
-		if (randoms.holds(position)) {
-			randoms.release(position);
+		if (randoms.holds(parsed, position)) {
+			randoms.release(parsed, position);
 		}
 		SubServerCycleDriver driver = drivers.get(parsed);
 		if (driver != null) {
