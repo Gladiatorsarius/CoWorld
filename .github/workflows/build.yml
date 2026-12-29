@@ -49,6 +49,9 @@ jobs:
         # The game tests run in their own job; build runs them too, so exclude them here instead of
         # running the same suite twice. A game test failure reds the gametest job only.
         run: ./gradlew build -x runGameTest
+      - name: test the build logic
+        # Gradle builds only the buildSrc jar the main build needs, so buildSrc's own tests need this task.
+        run: ./gradlew buildSrc:build
       - name: capture build artifacts
         if: ${{ !startsWith(github.ref, 'refs/heads/release-stage/') }}
         uses: actions/upload-artifact@v7
