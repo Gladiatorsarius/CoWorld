@@ -22,10 +22,11 @@ public final class ProtocolVersion {
 
 	/**
 	 * Whether this build speaks a peer's protocol. The versions are contiguous, so this is a range: V1 peers are
-	 * still accepted because a chunk-only session is unchanged by V2, and V3 is accepted because the release-version
-	 * check already decides which builds may talk at all. Acceptance is not a capability: nothing here promises a
-	 * payload the peer announced a version for, and the attestation is gated on the attestation arriving, never on
-	 * the announced number.
+	 * still accepted because a chunk-only session is unchanged by V2, and V3 is accepted because the accepted range is
+	 * what admits a peer at all. The handshake checks this first and the release version second, so a peer of another
+	 * release is declined by the release check, not here. Acceptance is not a capability: nothing here promises a
+	 * payload the peer announced a version for, and the attestation is gated on the attestation arriving, never on the
+	 * announced number. Add a version by extending this range, and keep the numbers contiguous.
 	 */
 	public static boolean isSupported(int protocolVersion) {
 		return protocolVersion >= V1 && protocolVersion <= CURRENT;

@@ -22,6 +22,7 @@ class SubServerLinkTest {
 		assertEquals(2, SubServerLink.VERSION,
 			"the loopback link version is its own contract, not ProtocolVersion.CURRENT");
 	}
+
 	private static byte[] token() {
 		byte[] token = new byte[SubServerLink.TOKEN_BYTES];
 		for (int index = 0; index < token.length; index++) {

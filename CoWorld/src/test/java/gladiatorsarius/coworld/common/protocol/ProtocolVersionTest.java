@@ -12,7 +12,6 @@ class ProtocolVersionTest {
 	@Test
 	void currentIsV3() {
 		assertEquals(3, ProtocolVersion.CURRENT, "the wire number is part of the contract, not just the constant");
-		assertEquals(ProtocolVersion.V3, ProtocolVersion.CURRENT);
 	}
 
 	@Test

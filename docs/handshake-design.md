@@ -174,7 +174,7 @@ Malformed length prefixes are rejected before allocation.
 
 | Record | Field | Type and bounds | Required validation |
 |---|---|---|---|
-| Hello | release version | UTF-8 string, 1-32 encoded bytes | Exact CoWorld release match; the release check runs before the protocol version |
+| Hello | release version | UTF-8 string, 1-32 encoded bytes | Exact CoWorld release match; the protocol version is checked first, then the release version |
 | Hello | protocol version | Signed 32-bit `int` | A version `ProtocolVersion.isSupported` accepts; no downgrade. The play connection announces V1 today |
 | Hello | offloading preference | Boolean | Required |
 | Hello | disk allowance | Signed 64-bit `long`, bytes | Negative values make Hello invalid; zero or negative declines; values above `Long.MAX_VALUE` are not representable |
@@ -208,7 +208,7 @@ with no terminator or end tag.
 |---|---|---|---|
 | Keepalive probe | ID | Signed 64-bit `long` with the sign bit set | Unique per connection, never a vanilla millisecond challenge; only an ID owned by this listener is consumed |
 | Keepalive probe | sequence | Implicit 1-3 | Follow-up probes are sent only after the previous ID is echoed; a reply for another sequence declines |
-| Accept | protocol version | Signed 32-bit `int` | Must equal the agreed V1 protocol |
+| Accept | protocol version | Signed 32-bit `int` | Must be a version `ProtocolVersion.isSupported` accepts, not a specific one |
 | Accept | requested ownership radius | Signed 32-bit `int`, chunks | `min(client simulation distance, max_ownership_radius)`, non-negative |
 | Accept | sync speed limit | Signed 64-bit `long`, bytes/second | Must be the configured non-negative server value |
 | Accept | session ID | 16-byte UUID | Freshly generated for this accepted connection |
@@ -293,7 +293,7 @@ send Hello -> vanilla echo of keepalive 1 -> vanilla echo of keepalive 2 -> vani
 
 ### Hello validation and cache handoff
 
-Hello carries the CoWorld release version, exact protocol version, offloading
+Hello carries the CoWorld release version, a protocol version `ProtocolVersion.isSupported` accepts, offloading
 preference, signed 64-bit disk allowance, client simulation distance, and the
 live schema identity/version. Both endpoints take that identity from
 `ProtocolVersion.V1_SCHEMA_ID` and `ProtocolVersion.V1_SCHEMA_VERSION`; the
@@ -693,8 +693,9 @@ Common CoWorldPackets <----> Server HandshakeHandler
 
 * **Build**: Run `./gradlew build` inside `CoWorld/`.
 * **Protocol checks**: The three payload IDs and their codecs are registered once
-  by the common entrypoint for both sides; exact V1 matching needs a manual or
-  in-game check. There is no round-trip encoding suite.
+  by the common entrypoint for both sides. Hello and Accept round-trip through their
+  codecs in the unit tests, including at the current protocol version; the handshake
+  sequence itself still needs a manual or in-game check.
 * **Behavior checks**: Manually check an unexpected keepalive before Hello,
   packets after a terminal state, a null schema on both sides, and three
   vanilla echoes reaching Accept. Other failure paths need manual or in-game
