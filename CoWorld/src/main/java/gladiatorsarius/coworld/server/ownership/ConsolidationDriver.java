@@ -78,6 +78,19 @@ public final class ConsolidationDriver {
         }
     }
 
+    /**
+     * The live hold whose unit is exactly these chunks in this dimension, or null. A preparation observation arrives
+     * without an attempt id - the hold is what it names - and a unit under a live hold is unique, because the ledger
+     * refuses a second hold on any member.
+     */
+    public ConsolidationHold live(Identifier dimension, java.util.Set<ChunkPos> chunks) {
+        if (dimension == null || chunks == null || chunks.isEmpty()) return null;
+        for (var hold : holds) {
+            if (hold.unit().dimension().equals(dimension) && hold.unit().chunks().equals(chunks)) return hold;
+        }
+        return null;
+    }
+
     /** Expires every hold whose deadline passed, so a set is never pinned for longer than one decision needs. */
     public void tick(long now) {
         if (holds.isEmpty()) {

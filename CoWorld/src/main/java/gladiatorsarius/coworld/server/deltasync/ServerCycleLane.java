@@ -116,6 +116,11 @@ public final class ServerCycleLane {
 		return session;
 	}
 
+	/** What this lane has installed, in the shape a preparation receipt is compared against. */
+	public Optional<CompletedCycles.InstalledScope> installedScope() {
+		return cycles.installedScope();
+	}
+
 	/** The frontier this lane was opened at, which the owner's first cycle has to continue. */
 	public Map<History, Frontier> baseline() {
 		return baseline;
