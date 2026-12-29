@@ -226,11 +226,6 @@ public final class BorderBandIndex {
             throw unsupported();
         }
 
-        public int proposedLevel(BandFacts.Fact fact) {
-            if (proposedFact(fact) instanceof BandFacts.Answer.Level answer) return answer.value();
-            throw unsupported();
-        }
-
         /** The post-change state token of a proposed cell, or a refusal when the cell is not proposed. */
         public String proposedStateAt(Position position) {
             var cell = sideAt(position).facts().proposed().get(position);
