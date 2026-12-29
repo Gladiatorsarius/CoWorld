@@ -119,15 +119,11 @@ public final class EntityRestoreCore {
 	 */
 	public static Optional<UUID> leashHolderOf(CompoundTag data) {
 		Objects.requireNonNull(data, "data");
-		var leash = data.get("leash");
-		if (leash == null) leash = data.get("Leash");
-		if (leash == null) return Optional.empty();
-		var captured = capturedUuid(leash);
-		if (captured != null) return Optional.of(captured);
-		var nativeId = nativeUuid(leash);
-		if (nativeId != null) return Optional.of(nativeId);
-		if (leash instanceof CompoundTag compound) return Optional.ofNullable(nativeUuid(compound.get("UUID")));
-		return Optional.empty();
+		// The leash is saved under "leash" as Leashable.LeashData.CODEC, an Either of the holder's UUID and the knot's
+		// block position, and both sides are an int array: four ints for the UUID, three for the position. Only the
+		// UUID side is a holder this side can attach; a knot is a position, not an entity, so nothing is returned for
+		// it and the member stays loose until a level that has the knot reads the member again.
+		return Optional.ofNullable(nativeUuid(data.get("leash")));
 	}
 
 	/** A captured identity: sixteen bytes, most significant first. */

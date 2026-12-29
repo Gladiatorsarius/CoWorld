@@ -106,7 +106,10 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				if (holderId == null) continue;
 				var leashed = level.getEntity(members.get(index).uuid());
 				var holder = level.getEntity(holderId);
-				// A holder outside this group is not this install's to attach: it is not in the payload.
+				// The holder need not be a member: a player who leashed a member is not in the payload, and it is
+				// attached to all the same when this level already has it, so the member does not come back loose.
+				// A holder this level does not have is the one case left loose, the same outcome as the roster
+				// dropping a link whose other end the level does not hold.
 				if (!(leashed instanceof Leashable leashable) || holder == null) continue;
 				leashable.setLeashedTo(holder, true);
 			}

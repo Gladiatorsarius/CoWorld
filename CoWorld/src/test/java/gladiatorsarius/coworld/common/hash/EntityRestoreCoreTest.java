@@ -29,6 +29,12 @@ class EntityRestoreCoreTest {
 		return new ByteArrayTag(bytes.array());
 	}
 
+	private static IntArrayTag vanillaUuid(UUID id) {
+		return new IntArrayTag(new int[]{
+			(int) (id.getMostSignificantBits() >> 32), (int) id.getMostSignificantBits(),
+			(int) (id.getLeastSignificantBits() >> 32), (int) id.getLeastSignificantBits()});
+	}
+
 	private static CompoundTag vanillaPassenger(UUID id) {
 		var tag = new CompoundTag();
 		tag.putString("id", "minecraft:armor_stand");
@@ -67,6 +73,24 @@ class EntityRestoreCoreTest {
 
 		assertEquals(java.util.Optional.of(SECOND), EntityRestoreCore.vehicleOf(data));
 		assertTrue(EntityRestoreCore.vehicleOf(new CompoundTag()).isEmpty());
+	}
+
+	@Test
+	void theEntityAMemberIsLeashedToIsRead() {
+		var data = new CompoundTag();
+		data.put("leash", vanillaUuid(SECOND));
+
+		assertEquals(java.util.Optional.of(SECOND), EntityRestoreCore.leashHolderOf(data));
+		assertTrue(EntityRestoreCore.leashHolderOf(new CompoundTag()).isEmpty(), "no leash, no holder");
+	}
+
+	@Test
+	void aLeashOnAFenceKnotNamesNoEntity() {
+		// The other side of LeashData.CODEC: a block position, three ints, which is not a holder this side can attach.
+		var data = new CompoundTag();
+		data.put("leash", new IntArrayTag(new int[]{12, 64, -7}));
+
+		assertTrue(EntityRestoreCore.leashHolderOf(data).isEmpty());
 	}
 
 	@Test
