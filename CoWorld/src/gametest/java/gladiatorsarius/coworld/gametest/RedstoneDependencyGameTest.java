@@ -256,11 +256,21 @@ public final class RedstoneDependencyGameTest {
 				"a held boundary must not be published as a completed band, got "
 					+ fixture.topology().status(fixture.dimension(), boundary));
 
-			hold.advance(tick + PistonProposalHold.HOLD_TICKS + 1);
+			var released = hold.advance(tick + PistonProposalHold.HOLD_TICKS + 1);
+			helper.assertTrue(released.contains(new PistonProposalHold.Held(fixture.dimension(), boundary)),
+				"the expired proposal must release the boundary it held, released " + released);
+			helper.assertTrue(!hold.pending(fixture.dimension(), boundary),
+				"a released boundary must not still be held");
 			// The release path the server takes: both sides are read again, because nothing in the level changed
 			// while the hold stood and a side still holding a summary at its revision is skipped by the capture.
-			fixture.driver().recapture(fixture.dimension(), boundary);
+			for (var held : released) {
+				fixture.driver().recapture(held.dimension(), held.boundary());
+			}
 			capture(helper, fixture);
+			helper.assertTrue(fixture.topology().summary(fixture.dimension(), boundary, fixture.chunks().get(0))
+					!= null, "the release must read the west side again");
+			helper.assertTrue(fixture.topology().summary(fixture.dimension(), boundary, fixture.chunks().get(1))
+					!= null, "the release must read the east side again");
 			helper.assertTrue(fixture.topology().status(fixture.dimension(), boundary) == Status.RESOLVED,
 				"the boundary must resolve again once the proposal's hold expired, got "
 					+ fixture.topology().status(fixture.dimension(), boundary));

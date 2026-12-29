@@ -215,8 +215,11 @@ public final class BorderTopology {
         // held unresolved instead of published as a completed summary. The hold expires on its own.
         var proposalHold = PistonProposalHold.installed();
         if (proposalHold != null && proposalHold.pending(summary.dimension(), summary.boundary())) {
-            store.statuses.put(summary.boundary(), Status.UNSUPPORTED);
-            return Status.UNSUPPORTED;
+            // The stored status is dropped rather than set to UNSUPPORTED: a verdict recorded here would outlive the
+            // hold and read as a refusal the bands themselves never gave, which is the one thing this must not leave
+            // behind. The boundary reads unresolved until the release path reads it again.
+            store.statuses.remove(summary.boundary());
+            return Status.MISSING;
         }
         return evaluate(store, summary.boundary());
     }
