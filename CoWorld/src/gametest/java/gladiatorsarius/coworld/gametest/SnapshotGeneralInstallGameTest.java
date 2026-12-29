@@ -159,6 +159,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var problem = new AtomicReference<String>();
 		var tick = new AtomicInteger();
 		var carried = new AtomicReference<UUID>();
+		var destination = new AtomicReference<UUID>();
 		var inSnapshot = new AtomicReference<net.minecraft.world.entity.Entity>();
 		// Both lookups, taken at the tail that produced the verdict: the entity manager's UUID lookup and the chunk
 		// query the install itself verifies with. Taken here because the level keeps ticking afterwards, and an entity
@@ -178,7 +179,7 @@ public final class SnapshotGeneralInstallGameTest {
 				} else if (!install.installed()) {
 					problem.set("the entity install refused: " + install.outcome() + " fields="
 						+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()) + " "
-						+ entityRows(helper.getLevel(), held.position(), snapshotBytes.get()));
+						+ entityRows(helper.getLevel(), held.position(), snapshotBytes.get(), carried.get(), destination.get()));
 				} else {
 					problem.set("the verdict never recorded the entity");
 				}
@@ -210,7 +211,7 @@ public final class SnapshotGeneralInstallGameTest {
 					standing.discard();
 					inSnapshot.set(null);
 					// The destination carries one the snapshot does not, so the install has to remove it.
-					stand(level, chunk, held.ground(10, 10) + 1, 10);
+					destination.set(stand(level, chunk, held.ground(10, 10) + 1, 10).getUUID());
 					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, held.ground(4, 4) + 1,
 						chunk.getMinBlockZ() + 4), Blocks.DIRT.defaultBlockState());
 					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, held.ground(11, 11) + 1,
@@ -239,7 +240,7 @@ public final class SnapshotGeneralInstallGameTest {
 			if (!install.installed()) {
 				helper.fail("the entity install refused: " + install.outcome() + " fields="
 					+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()) + " "
-					+ entityRows(helper.getLevel(), held.position(), snapshotBytes.get()));
+					+ entityRows(helper.getLevel(), held.position(), snapshotBytes.get(), carried.get(), destination.get()));
 			}
 			// Checked at the verdict tail, where the install was true: the chunk query the install verifies with, and
 			// the UUID lookup a caller would use. A later re-read would only say what the level did next.
@@ -503,12 +504,23 @@ public final class SnapshotGeneralInstallGameTest {
 	 * behind it substitutes the capture's own entity rows into the snapshot, so an entity-only difference reports no
 	 * field at all. A refusal that says {@code fields=[]} has to say this instead.
 	 */
-	private static String entityRows(ServerLevel level, ChunkPos position, byte[] wanted) {
-		var captured = entitiesOf(level, position).stream().map(entity -> entity.getUUID().toString()).sorted()
+	private static String entityRows(ServerLevel level, ChunkPos position, byte[] wanted, UUID prologue,
+			UUID destination) {
+		var captured = entitiesOf(level, position).stream()
+			.map(entity -> entity.getUUID() + "/" + entity.getType().toString() + "/removed=" + entity.isRemoved())
+			.sorted()
 			.toList();
-		var expected = wanted == null ? -1
-			: CanonicalReader.decodeRoot(wanted, LIMITS).getList("entities").map(rows -> rows.size()).orElse(-1);
-		return "entities expected=" + expected + " captured=" + captured.size() + " " + captured;
+		var rows = wanted == null ? null
+			: CanonicalReader.decodeRoot(wanted, LIMITS).getList("entities").orElse(null);
+		var expected = rows == null ? -1 : rows.size();
+		var snapshot = new java.util.ArrayList<String>();
+		if (rows != null) {
+			for (int index = 0; index < rows.size(); index++) {
+				rows.getCompound(index).ifPresent(row -> snapshot.add(String.valueOf(row.get("uuid"))));
+			}
+		}
+		return "entities expected=" + expected + " captured=" + captured.size() + " " + captured
+			+ " prologue=" + prologue + " destination=" + destination + " snapshot=" + snapshot;
 	}
 
 	/** The capture a fixture takes, on the chunk its hold already handed it. */

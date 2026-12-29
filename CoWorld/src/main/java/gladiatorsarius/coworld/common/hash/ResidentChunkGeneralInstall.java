@@ -408,10 +408,22 @@ public final class ResidentChunkGeneralInstall {
 		return writer.end().toByteArray();
 	}
 
+	/** The identities in one entity row list, for a count refusal that has to say which entities are in play. */
+	private static List<String> entityIds(ListTag rows) {
+		var ids = new ArrayList<String>();
+		for (int index = 0; index < rows.size(); index++) {
+			rows.getCompound(index).ifPresent(row -> ids.add(String.valueOf(row.get("uuid"))));
+		}
+		return ids;
+	}
+
 	/** Which entity and which of its keys disagree, for the log an entity refusal leaves behind. */
 	private static String differingEntity(ListTag expected, ListTag captured) {
 		if (expected.size() != captured.size()) {
-			return "count expected=" + expected.size() + " captured=" + captured.size();
+			// A count refusal that does not say which entities are in play cannot be told apart from the snapshot's own
+			// row arriving twice, so both sides are named.
+			return "count expected=" + expected.size() + " captured=" + captured.size()
+				+ " expected_ids=" + entityIds(expected) + " captured_ids=" + entityIds(captured);
 		}
 		for (int index = 0; index < expected.size(); index++) {
 			var want = expected.getCompound(index).orElse(null);
