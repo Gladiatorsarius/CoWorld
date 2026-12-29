@@ -60,8 +60,9 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * power, not the legal-state set. A conductor or support answer a modelled path needs but the band does
  * not carry, and a receiver the rule cannot prove inert, widen the edge set instead of refusing: the plan
  * carries its answers only for the certified classes, so a refusal there would leave every ordinary seam
- * unresolved. An unmodelled source at a conductor, an unresolvable state token and a position outside the
- * paired bands still refuse. An empty result never proves a boundary disconnected.
+ * unresolved. An unmodelled source at a conductor counts as powered for the same reason, which publishes the
+ * conductor's own receiver edge and widens the set instead of refusing it; an unresolvable state token and a
+ * position outside the paired bands still refuse. An empty result never proves a boundary disconnected.
  */
 public final class VanillaConductorRule implements Rule {
     @Override
@@ -110,10 +111,9 @@ public final class VanillaConductorRule implements Rule {
                 answered = true;
             }
             if (!isConductor) return;
-            // An unmodelled source may give a conductor its direct signal, but a non-conductor carries nothing.
-            if (output == Output.UNMODELLED) {
-                throw bands.unsupported("unmodelled source at a conductor: " + bands.stateAt(source) + " at " + source);
-            }
+            // An unmodelled source may give a conductor its direct signal, and a non-conductor carries nothing. The
+            // rule cannot prove which, so the conductor counts as powered: that widens the dependency set this unit
+            // keeps together, while refusing would leave the boundary unresolved for as long as the block stands.
             powered = true;
             if (conductor.crossesChunk(source)) {
                 edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(source), Node.block(conductor))));

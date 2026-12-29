@@ -453,10 +453,13 @@ class VanillaConductorRuleTest {
     }
 
     @Test
-    void refusesAnUnmodelledSourceAtAConductor() {
+    void anUnmodelledSourceAtAConductorPublishesTheReceiverEdge() {
+        // A lever may give the conductor its direct signal, and the rule cannot prove which faces it reaches. The
+        // conductor counts as powered, so its own receiver edge is published: that widens the set the unit keeps
+        // together, while refusing would leave the boundary unresolved for as long as the lever stands.
         var result = sidePath("lever", "lamp", Answer.flag(true));
 
-        assertEquals(REFUSED, result);
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), result);
     }
 
     @Test

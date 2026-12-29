@@ -22,11 +22,15 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * torches and dust into diode inputs, plus the potential edge a standing torch, a wall torch or a
  * redstone block makes into any other receiver across the seam.
  *
- * <p>A receiver that is not a diode refuses the boundary, with one exception: a standing torch, a
- * wall torch or a redstone block publishes its own potential edge into it. Those three sources are
- * constant or already face-checked, so a mechanism across the seam reads them whatever the
- * contraption is doing, and no other rule publishes that edge. A source this rule does not model at
- * a diode input refuses too. No matches does not establish that the boundary is disconnected.
+ * <p>A receiver that is not a diode takes a published potential edge instead of refusing the boundary
+ * when the source is one this rule cannot prove: a standing torch, a wall torch or a redstone block is
+ * constant or already face-checked, and a source the rule does not model at all - a lever, a button, a
+ * pressure plate, a detector rail - may power the receiver across the seam on a face the rule cannot
+ * project. Publishing widens the dependency set this unit keeps together; refusing would leave the
+ * boundary unresolved for as long as the block stands. A modelled source into a receiver this rule
+ * cannot characterise still refuses, because there the read is the one thing the rule could have
+ * proved. A source this rule does not model at a diode input refuses too. No matches does not
+ * establish that the boundary is disconnected.
  */
 public final class VanillaDirectedSignalRule implements Rule {
     @Override
@@ -106,7 +110,16 @@ public final class VanillaDirectedSignalRule implements Rule {
                     edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(from), Node.block(to))));
                     continue;
                 }
-                throw bands.unsupported();
+                // A source this rule does not model may power the receiver across the seam, and which faces its
+                // direct signal reaches is not modelled, so the edge is published instead of refused: that widens
+                // the dependency set this unit keeps together, while refusing would leave the boundary unresolved
+                // for as long as the block stands.
+                if (output == Output.UNMODELLED) {
+                    edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(from), Node.block(to))));
+                    continue;
+                }
+                throw bands.unsupported("a modelled source at a receiver this rule cannot characterise: " + source
+                    + " at " + from + " into " + receiver);
             }
 
             var rear = BandSteps.facing(bands, receiver, DiodeBlock.FACING);
