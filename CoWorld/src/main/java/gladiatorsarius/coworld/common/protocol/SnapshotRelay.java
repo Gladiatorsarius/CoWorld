@@ -339,7 +339,12 @@ public final class SnapshotRelay {
 	 * The most bytes one part may carry for this snapshot. The header is measured by encoding a part with a one-byte
 	 * payload, so a long dimension identifier costs its own room instead of a guessed margin.
 	 */
-	private static int maxPartBytes(Snapshot snapshot, long snapshotId) {
+	/**
+	 * The payload bytes one part may carry for this snapshot. Package-private so the bounds test can pin the
+	 * arithmetic at its edge: a part of exactly this size must fit the link, and the two bytes the length prefix can
+	 * grow into must be the only slack - one more byte past them is refused.
+	 */
+	static int maxPartBytes(Snapshot snapshot, long snapshotId) {
 		// The probe carries this part's real header, down to the id and the values that are varints: their width grows
 		// with the value, so a probe built from zeros measured a header several bytes shorter than the part it was
 		// sizing, and a real part then overflowed the frame it was supposed to fit. The index and the total are probed

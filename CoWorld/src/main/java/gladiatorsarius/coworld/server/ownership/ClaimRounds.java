@@ -87,7 +87,7 @@ public final class ClaimRounds {
      * where it lost the round instead of only that it did. Every counter describes the same single round.
      */
     public record Measure(int units, int noGraph, int unresolved, int noRevision, int readyCandidates,
-                          boolean refused, int offers) {
+                          int largest, boolean refused, int offers) {
     }
 
     private final OwnershipLedger ledger;
@@ -107,6 +107,8 @@ public final class ClaimRounds {
     private int measureNoRevision;
     private boolean measureRefused;
     private int measureOffers;
+    /** The chunk count of the largest unit the round sampled, against the arbiter's set cap. */
+    private int measureLargest;
     private final Set<UUID> measureReady = new HashSet<>();
 
     /** One dimension's seeds, with the tracked boundary list they were built from. */
@@ -212,7 +214,7 @@ public final class ClaimRounds {
      */
     public Measure measure() {
         return new Measure(measureUnits, measureNoGraph, measureUnresolved, measureNoRevision, measureReady.size(),
-            measureRefused, measureOffers);
+            measureLargest, measureRefused, measureOffers);
     }
 
     private void resetMeasure() {
@@ -222,6 +224,7 @@ public final class ClaimRounds {
         measureNoRevision = 0;
         measureRefused = false;
         measureOffers = 0;
+        measureLargest = 0;
         measureReady.clear();
     }
 
@@ -281,6 +284,10 @@ public final class ClaimRounds {
             chunks.add(new ChunkPos(chunk.x(), chunk.z()));
         }
         var unit = new TransferUnit(dimension, chunks);
+        // A unit larger than the arbiter's set cap is sampled and then refused by every rank, which is a round that
+        // offers nothing while its seeds, its candidates and its readiness all look healthy. The largest unit is
+        // reported against that cap in the round line.
+        measureLargest = Math.max(measureLargest, unit.chunks().size());
         var sampled = new HashMap<ChunkPos, MemberSample>(chunks.size() * 2);
         for (var position : unit.chunks()) {
             var revision = topology.revision(key, new Chunk(position.x(), position.z()));

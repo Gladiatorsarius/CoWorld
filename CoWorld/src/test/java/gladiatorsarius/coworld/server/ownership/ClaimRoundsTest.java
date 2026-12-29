@@ -182,9 +182,10 @@ class ClaimRoundsTest {
         assertFalse(measure.refused(), "a reserved round was not refused");
         assertEquals(0, measure.noGraph() + measure.unresolved() + measure.noRevision(),
             "nothing was skipped, got " + measure);
+        assertEquals(offers.getFirst().offer().unit().chunks().size(), measure.largest(),
+            "the largest sampled unit is the one that was offered");
     }
 
-    /** Tracks the same neighbourhood without accepting a boundary, so no component can resolve. */
     private void observeBothSides() {
         for (int x = A.x() - 1; x <= B.x() + 1; x++) {
             for (int z = A.z() - 1; z <= A.z() + 1; z++) {
