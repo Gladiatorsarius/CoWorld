@@ -183,4 +183,12 @@ class GroupPacketsTest {
 		assertThrows(IllegalArgumentException.class,
 			() -> new GroupPackets.GroupInstalled(0L, OVERWORLD, LEAD, 0L, -1L, true));
 	}
+
+	@Test
+	void anInstallReportNamesItselfOnTheWire() {
+		var report = new GroupPackets.GroupInstalled(0L, OVERWORLD, LEAD, 0L, 0L, false);
+
+		assertEquals(GroupPackets.GroupInstalled.TYPE, report.type());
+		assertEquals(GroupPackets.GroupInstalled.TYPE.id(), report.type().id());
+	}
 }

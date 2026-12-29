@@ -99,4 +99,30 @@ class GroupRelayTest {
 		byte[] tooBig = new byte[SubServerLink.MAX_FRAME_BYTES];
 		assertThrows(IllegalArgumentException.class, () -> GroupRelay.frame(group(tooBig)));
 	}
+
+	@Test
+	void anInstallAnswerSurvivesTheFrame() {
+		var answer = new GroupPackets.GroupInstalled(4L, OVERWORLD, LEAD, 7L, 41L, true);
+
+		byte[] frame = GroupRelay.installedFrame(answer);
+
+		assertTrue(GroupRelay.isInstalledFrame(frame));
+		assertFalse(GroupRelay.isGroupFrame(frame));
+		var read = GroupRelay.installedPayload(frame);
+		assertEquals(4L, read.attemptId());
+		assertEquals(OVERWORLD, read.dimension());
+		assertEquals(LEAD, read.lead());
+		assertEquals(7L, read.generation());
+		assertEquals(41L, read.completedTick());
+		assertTrue(read.installed());
+	}
+
+	@Test
+	void anotherKindOfFrameOrAShortOneIsNotAnInstallAnswer() {
+		assertFalse(GroupRelay.isInstalledFrame(new byte[] {GroupRelay.GROUP, 1}));
+		assertFalse(GroupRelay.isInstalledFrame(new byte[] {GroupRelay.GROUP_INSTALLED}));
+		assertFalse(GroupRelay.isInstalledFrame(null));
+		assertThrows(IllegalArgumentException.class,
+			() -> GroupRelay.installedPayload(new byte[] {GroupRelay.GROUP, 1}));
+	}
 }
