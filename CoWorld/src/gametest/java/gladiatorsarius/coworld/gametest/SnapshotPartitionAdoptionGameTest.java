@@ -2,18 +2,19 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.gametest.support.HeldChunk;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
 import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -24,7 +25,7 @@ import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -35,11 +36,22 @@ import java.util.concurrent.atomic.AtomicReference;
  * did. Only a live level has partitions to install into and a capture that reads them back, so the install runs at one
  * tail and the check at the next. One test proves the destination's live partition, another proves what a capture of
  * that partition reads, because those are two behaviours.
+ *
+ * <p>The chunk under test is taken from {@link HeldChunk}, which docs/testing.md asks of every fixture that installs
+ * into a chunk: the gametest area's grid is not chunk aligned, so every chunk inside it holds parts of up to four
+ * plots, and a neighbouring plot's writes land in the chunk an install owns. The hold also refuses a capture that still
+ * carries the chunk's own scheduled work, so a tick pending there cannot fire after the install and be read as the
+ * install's doing.
  */
 public final class SnapshotPartitionAdoptionGameTest {
 	private static final CanonicalReader.Limits LIMITS =
 		new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 	private static final long GENERATION = 7;
+	/**
+	 * How long the test may take: the hold's load budget (120) and settle budget (60), then the tails the install and
+	 * the check need, inside the hold's ticket timeout of 400 ticks.
+	 */
+	private static final int VERDICT_TICKS = 320;
 	/**
 	 * The source's stream, chosen here so a destination that kept its own stream cannot match it. It is only the value
 	 * the source is built from: capture reports a stream by its internal 48-bit seed, which vanilla scrambles on the way
@@ -50,84 +62,105 @@ public final class SnapshotPartitionAdoptionGameTest {
 	/** The stream the destination already had, which the install has to replace rather than keep. */
 	private static final long DESTINATION_SEED = 7L;
 
-	@GameTest
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theInstalledBaselineBecomesTheDestinationStream(GameTestHelper helper) {
-		var chunk = testChunk(helper);
+		var held = HeldChunk.of(helper);
 		var randoms = new SubServerChunkRandoms();
-		var phase = new AtomicInteger();
+		var chunkPos = new AtomicReference<ChunkPos>();
 		var problem = new AtomicReference<String>();
 		var result = new AtomicReference<String>("not run");
 		var baseline = new AtomicReference<RngCapture.PartitionState>();
+		var installed = new AtomicBoolean();
 		// A destination that kept its own stream could only pass the comparison below if the two streams captured the
 		// same state, so that has to be false before the comparison means anything.
 		helper.assertTrue(!sourceState().draws().equals(destinationState()),
 			"the source and destination streams capture the same state");
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (!"not run".equals(result.get()) || problem.get() != null) return;
+		var probe = TickProbe.open(VERDICT_TICKS - 20, server -> {
+			if (problem.get() != null || "ok".equals(result.get())) return true;
 			try {
 				var level = helper.getLevel();
+				// The hold's prologue, once per tail and before anything else this tail does.
+				var ready = held.at(level);
+				if (ready.problem() != null) {
+					problem.set(ready.problem());
+					return true;
+				}
+				if (ready.chunk() == null) return false;
+				var chunk = ready.chunk().getPos();
+				chunkPos.set(chunk);
 				if (!resident(level, chunk)) {
 					problem.set("the chunk is not resident at the tail: " + chunk);
-					return;
+					return true;
 				}
-				if (phase.getAndIncrement() == 0) {
+				if (!installed.get()) {
 					var source = sourceState();
 					baseline.set(source);
-					installBaseline(level, chunk, randoms, source);
-					return;
+					if (!installBaseline(level, chunk, randoms, source, held)) {
+						if (held.exhausted()) problem.set(held.lastProblem());
+						return false;
+					}
+					installed.set(true);
+					// The destination's live partition is read at the next tail, where the install left it.
+					return false;
 				}
 				if (!randoms.holds(level.dimension().identifier(), chunk)) {
 					result.set("the install kept no partition for the chunk");
-					return;
+					return true;
 				}
 				var expected = baseline.get();
-				if (expected == null) {
-					problem.set("the first tail installed no baseline");
-					return;
-				}
 				var adopted = randoms.capture(level.dimension().identifier(), List.of(chunk)).get(chunk);
 				result.set(adopted.equals(expected) ? "ok"
 					: "the destination draws from " + describe(adopted) + " instead of the baseline's "
 						+ describe(expected));
+				return true;
 			} catch (RuntimeException failed) {
 				problem.set("failed: " + failed);
+				return true;
 			}
 		});
 
-		helper.runAfterDelay(6, () -> {
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			helper.assertTrue(chunkPos.get() != null, "the hold never handed over a chunk");
 			helper.assertTrue("ok".equals(result.get()), "random adoption: " + result.get());
-			helper.succeed();
 		});
 	}
 
-	@GameTest
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theCaptureAfterAnInstallReadsTheInstalledBaseline(GameTestHelper helper) {
-		var chunk = testChunk(helper);
+		var held = HeldChunk.of(helper);
 		var randoms = new SubServerChunkRandoms();
-		var phase = new AtomicInteger();
 		var problem = new AtomicReference<String>();
 		var result = new AtomicReference<String>("not run");
 		var baseline = new AtomicReference<RngCapture.PartitionState>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (!"not run".equals(result.get()) || problem.get() != null) return;
+		var installed = new AtomicBoolean();
+		var probe = TickProbe.open(VERDICT_TICKS - 20, server -> {
+			if (problem.get() != null || "ok".equals(result.get())) return true;
 			try {
 				var level = helper.getLevel();
+				var ready = held.at(level);
+				if (ready.problem() != null) {
+					problem.set(ready.problem());
+					return true;
+				}
+				if (ready.chunk() == null) return false;
+				var chunk = ready.chunk().getPos();
 				if (!resident(level, chunk)) {
 					problem.set("the chunk is not resident at the tail: " + chunk);
-					return;
+					return true;
 				}
-				if (phase.getAndIncrement() == 0) {
+				if (!installed.get()) {
 					var source = sourceState();
 					baseline.set(source);
-					installBaseline(level, chunk, randoms, source);
-					return;
+					if (!installBaseline(level, chunk, randoms, source, held)) {
+						if (held.exhausted()) problem.set(held.lastProblem());
+						return false;
+					}
+					installed.set(true);
+					return false;
 				}
 				var expected = baseline.get();
-				if (expected == null) {
-					problem.set("the first tail installed no baseline");
-					return;
-				}
 				LevelChunk loaded = level.getChunk(chunk.x(), chunk.z());
 				byte[] recapture = ChunkSnapshotCapture.captureAtTickTail(level, loaded, level.getGameTime(),
 					List.of(), randoms.partitions(level.dimension().identifier()));
@@ -137,21 +170,18 @@ public final class SnapshotPartitionAdoptionGameTest {
 				result.set(stream.equals(expected) ? "ok"
 					: "a capture after the install reads " + describe(stream) + " instead of the baseline's "
 						+ describe(expected));
+				return true;
 			} catch (RuntimeException failed) {
 				problem.set("failed: " + failed);
+				return true;
 			}
 		});
 
-		helper.runAfterDelay(6, () -> {
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			helper.assertTrue("ok".equals(result.get()), "random adoption in the capture: " + result.get());
-			helper.succeed();
 		});
-	}
-
-	private static ChunkPos testChunk(GameTestHelper helper) {
-		var target = helper.absolutePos(new BlockPos(0, 1, 0));
-		return new ChunkPos(target.getX() >> 4, target.getZ() >> 4);
 	}
 
 	private static RngCapture.PartitionState sourceState() {
@@ -165,20 +195,30 @@ public final class SnapshotPartitionAdoptionGameTest {
 
 	/**
 	 * Installs the source's snapshot at the level, on a stream the destination did not have before, so that what the
-	 * destination draws afterwards can only come from the install.
+	 * destination draws afterwards can only come from the install. Answers false when the tail could not be the
+	 * install's: the capture met light the engine has not published, or it still carried the chunk's own scheduled
+	 * work, in which case the next tail asks again.
 	 */
-	private static void installBaseline(ServerLevel level, ChunkPos chunk, SubServerChunkRandoms randoms,
-			RngCapture.PartitionState baseline) {
+	private static boolean installBaseline(ServerLevel level, ChunkPos chunk, SubServerChunkRandoms randoms,
+			RngCapture.PartitionState baseline, HeldChunk held) {
 		var partitions = new RngCapture.Partitions();
 		partitions.install(chunk, baseline);
 		LevelChunk loaded = level.getChunk(chunk.x(), chunk.z());
-		byte[] bytes = ChunkSnapshotCapture.captureAtTickTail(level, loaded, level.getGameTime(), List.of(),
-			partitions);
+		byte[] bytes;
+		try {
+			bytes = ChunkSnapshotCapture.captureAtTickTail(level, loaded, level.getGameTime(), List.of(), partitions);
+		} catch (PublishedLightGate.Busy busy) {
+			return false;
+		}
+		if (held.settle(bytes, LIMITS) != HeldChunk.Settle.READY) {
+			return false;
+		}
 		randoms.adopt(level.dimension().identifier(), chunk,
 			new RngCapture.PartitionState(destinationState(), 0));
 		var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)),
 			snapshot(level, chunk, bytes), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), randoms);
 		if (!install.installed()) throw new IllegalStateException("the install refused: " + install.outcome());
+		return true;
 	}
 
 	/** A partition state as capture reports it: the internal stream seed and the position state. */
