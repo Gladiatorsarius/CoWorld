@@ -51,13 +51,18 @@ end it, so an aborted attempt - which is what the offer timeout produces - attes
 installed late cannot revive it.
 
 The boundary readiness names is the one the install anchored the chunk to, which is the state this child actually
-holds from the source. Two links are still missing before the chain can complete. A destination that only installs a
-snapshot cannot stay level with a source that goes on ticking: the ledger accepts readiness only at or after the
-source's own frontier, so the child needs the source's deltas applied to a unit it does not own yet, and nothing
-applies them today - the client applies a relayed cycle to its own world, not to its child. And the final marker
-reaches no child at all: the client registers the offer, the stop, the commit and the abort on its connection, so a
-child destination never receives `coworld:handover_final` and cannot attest the installation that follows it. Both
-are work on the client chain, not gaps in the destination role itself.
+holds from the source. The ledger accepts it when it is at or after the frontier the chunk's committed state carries,
+which is the boundary the last commit installed - for a chunk the real server has always owned, the zero frontier -
+and not the tick the source has reached, so a fresh install anchor is enough for readiness. What catch-up is needed
+for is the installation that follows the stop: the destination attests the source's state through the stop tick M, and
+a destination that only holds a snapshot at N does not have it. Nothing applies the source's deltas to a child today -
+the client applies a relayed cycle to its own world copy, not to its child - so the child needs those results as its
+own preparation before it can answer installation.
+
+One more link is missing with it: the final marker reaches no child at all. The client registers the offer, the stop,
+the commit and the abort on its connection, so a child destination never receives `coworld:handover_final` and cannot
+install or attest the state that follows it. Both are work on the client chain, not gaps in the destination role
+itself.
 
 ## Messages
 
