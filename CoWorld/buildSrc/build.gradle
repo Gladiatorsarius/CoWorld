@@ -9,9 +9,15 @@ repositories {
 	mavenCentral()
 }
 
+// The build logic is tested with the same JUnit the mod uses, so the version lives in one place.
+def junitVersion = new Properties().with { properties ->
+	file('../gradle.properties').withInputStream { properties.load(it) }
+	properties.getProperty('junit_version')
+}
+
 dependencies {
 	implementation gradleApi()
-	testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+	testImplementation "org.junit.jupiter:junit-jupiter:${junitVersion}"
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

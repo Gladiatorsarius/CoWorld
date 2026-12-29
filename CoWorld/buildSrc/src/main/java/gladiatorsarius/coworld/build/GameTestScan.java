@@ -33,9 +33,10 @@ public final class GameTestScan {
 	private static final Pattern ANNOTATION = Pattern.compile("(?m)^[ \t]*@GameTest\\b");
 	private static final Pattern METHOD = Pattern.compile("([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\(");
 	private static final Pattern ABSTRACT_CLASS = Pattern.compile(
-		"(?m)^\\s*(?:(?:public|protected|private|final|sealed|non-sealed|strictfp)\\s+)*abstract\\s+class\\b");
+		"(?m)^(?:(?:public|protected|private|final|sealed|non-sealed|strictfp)\\s+)*abstract\\s+class\\b");
 	private static final Pattern EXTENDS = Pattern.compile(
-		"(?m)^.*\\bclass\\s+[A-Za-z0-9_$]+[^{]*\\bextends\\s+([A-Za-z0-9_$.]+)");
+		"(?m)^(?:(?:public|protected|private|final|sealed|non-sealed|strictfp|abstract)\\s+)*class\\s+"
+			+ "[A-Za-z0-9_$]+(?:\\s*<[^>]*>)?\\s+extends\\s+([A-Za-z0-9_$.]+)");
 	private static final Pattern CLIENT_TEST = Pattern.compile("implements\\s+[^{]*\\bFabricClientGameTest\\b");
 
 	private GameTestScan() {
@@ -71,16 +72,17 @@ public final class GameTestScan {
 			List<String> methods = declared.get(className);
 			if (ABSTRACT_CLASS.matcher(text).find()) {
 				if (!methods.isEmpty()) {
-					throw new IllegalStateException(className + " is abstract and declares a game test: the server"
-						+ " instantiates every entrypoint class, so declare the test in a concrete class");
+					throw new IllegalStateException(className + " is abstract and declares a game test on line "
+						+ lineNumber(text, text.indexOf("@GameTest")) + ": the server instantiates every entrypoint class,"
+						+ " so declare the test in a concrete class");
 				}
 				continue;
 			}
 			Matcher parent = EXTENDS.matcher(text);
 			if (parent.find() && testClasses.contains(lastSegment(parent.group(1)))) {
 				throw new IllegalStateException(className + " extends " + parent.group(1) + ", which declares game"
-					+ " tests: the scan does not follow inherited @GameTest methods, so declare the test in the class"
-					+ " that is registered");
+					+ " tests, on line " + lineNumber(text, parent.start()) + ": the scan does not follow inherited"
+					+ " @GameTest methods, so declare the test in the class that is registered");
 			}
 			if (!methods.isEmpty()) server.add(className);
 			if (CLIENT_TEST.matcher(text).find()) client.add(className);
@@ -91,28 +93,15 @@ public final class GameTestScan {
 		return new Result(List.copyOf(server), List.copyOf(client), List.copyOf(ids));
 	}
 
-	/** The lines of a generated list, without the blank ones. */
-	public static List<String> readList(File file) {
-		try {
-			List<String> lines = new ArrayList<>();
-			for (String line : Files.readAllLines(file.toPath(), StandardCharsets.UTF_8)) {
-				if (!line.isBlank()) lines.add(line.trim());
-			}
-			return lines;
-		} catch (IOException error) {
-			throw new UncheckedIOException("cannot read " + file, error);
-		}
-	}
-
 	/** The source without its comments, with the line structure kept: a comment cannot be read as code. */
-	static String code(String text) {
+	private static String code(String text) {
 		Matcher comment = Pattern.compile("(?s)/\\*.*?\\*/").matcher(text);
 		return comment.replaceAll(found -> found.group().replaceAll("[^\\n]", " "))
 			.replaceAll("(?m)//.*$", "");
 	}
 
 	/** The test method names a class declares, in source order. */
-	static List<String> methods(String className, String code) {
+	private static List<String> methods(String className, String code) {
 		List<String> methods = new ArrayList<>();
 		Matcher annotation = ANNOTATION.matcher(code);
 		while (annotation.find()) {
@@ -135,7 +124,15 @@ public final class GameTestScan {
 				cursor = close + 1;
 			}
 			String method = methodName(line.substring(cursor));
-			if (method == null) method = methodName(nextCodeLine(code, lineEnd));
+			if (method == null) {
+				int next = nextCodeLine(code, lineEnd);
+				String nextLine = next < 0 ? "" : code.substring(next, lineEnd(code, next));
+				if (nextLine.trim().startsWith("@")) {
+					throw new IllegalStateException(className + ": an annotation between @GameTest and its method is not"
+						+ " supported, on line " + lineNumber(code, next) + ": " + nextLine.trim());
+				}
+				method = methodName(nextLine);
+			}
 			if (method == null) {
 				throw new IllegalStateException(className + ": no method signature after @GameTest on line "
 					+ lineNumber(code, annotation.start()) + "; put the signature on the annotation's line or the next one");
@@ -145,22 +142,20 @@ public final class GameTestScan {
 		return methods;
 	}
 
-	private static String nextCodeLine(String code, int from) {
+	/** Where the next line with code on it starts, or -1 when there is none. */
+	private static int nextCodeLine(String code, int from) {
 		int index = from;
 		while (index < code.length()) {
-			int end = code.indexOf('\n', index);
-			if (end < 0) end = code.length();
-			String line = code.substring(index, end);
-			if (!line.isBlank()) {
-				if (line.trim().startsWith("@")) {
-					throw new IllegalStateException("an annotation between @GameTest and its method is not supported: "
-						+ line.trim());
-				}
-				return line;
-			}
+			int end = lineEnd(code, index);
+			if (!code.substring(index, end).isBlank()) return index;
 			index = end + 1;
 		}
-		return "";
+		return -1;
+	}
+
+	private static int lineEnd(String code, int from) {
+		int end = code.indexOf('\n', from);
+		return end < 0 ? code.length() : end;
 	}
 
 	private static String methodName(String text) {
@@ -210,7 +205,7 @@ public final class GameTestScan {
 	}
 
 	/** The id the server derives from an entrypoint class and a method, in the mod's namespace. */
-	static String camelToSnake(String input) {
+	private static String camelToSnake(String input) {
 		return input.replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT);
 	}
 

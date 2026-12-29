@@ -1,6 +1,6 @@
 import gladiatorsarius.coworld.build.GameTestEntrypoints
+import gladiatorsarius.coworld.build.GameTestFiles
 import gladiatorsarius.coworld.build.GameTestFilesTask
-import gladiatorsarius.coworld.build.GameTestScan
 import gladiatorsarius.coworld.build.GameTestSelector
 import gladiatorsarius.coworld.build.GameTestServerLog
 
@@ -78,6 +78,7 @@ tasks.register('generateGameTestFiles', GameTestFilesTask) {
 	group = 'verification'
 	description = 'Write the game test ids and the gametest entrypoint lists from the sources.'
 	sourceRoot = gameTestSourceRoot
+	sources.from(gameTestSources)
 	modId = gameTestModId
 	outputDirectory = generatedGameTestFiles
 }
@@ -93,7 +94,7 @@ tasks.named(gametestSourceSet.processResourcesTaskName, ProcessResources) {
 	dependsOn 'generateGameTestFiles'
 	inputs.dir(generatedGameTestFiles).withPropertyName('gameTestFiles')
 	filesMatching('fabric.mod.json') {
-		filter { line -> gameTestEntrypoints.transform(line) }
+		filter(gameTestEntrypoints)
 	}
 }
 
@@ -102,7 +103,7 @@ tasks.register('gameTestIds') {
 	description = 'Print every server game test id, so one can be picked for -PgameTestFilter.'
 	dependsOn 'generateGameTestFiles'
 	doLast {
-		println GameTestScan.readList(new File(generatedGameTestFiles.get().asFile, 'ids.txt')).join('\n')
+		println GameTestFiles.read(generatedGameTestFiles.get().asFile, GameTestFiles.IDS).join('\n')
 	}
 }
 
@@ -123,7 +124,7 @@ tasks.register('checkGameTestFilter') {
 			selected.setText('', 'UTF-8')
 			return
 		}
-		def ids = GameTestScan.readList(new File(generatedGameTestFiles.get().asFile, 'ids.txt'))
+		def ids = GameTestFiles.read(generatedGameTestFiles.get().asFile, GameTestFiles.IDS)
 		def pattern = GameTestSelector.pattern(selector)
 		if (!pattern.equals(selector)) {
 			logger.warn("-PgameTestFilter=${selector} reaches the server as ${pattern}: it stops at the first character "
@@ -150,14 +151,14 @@ tasks.register('verifyGameTestFilter') {
 	doLast {
 		def selector = gameTestFilter.getOrNull()
 		if (selector == null) return
-		def selected = GameTestScan.readList(gameTestSelected.get().asFile)
+		def selected = GameTestFiles.read(gameTestSelected.get().asFile)
 		def report = GameTestServerLog.reported(gameTestLogFile.get().asFile)
 		if (!report.selector().equals(selector)) {
-			throw new GradleException("-PgameTestFilter=${selector} reached the server as ${report.selector()}")
+			throw new GradleException("-PgameTestFilter=${selector} reached the server as ${report.selector()}: " + report.line())
 		}
 		if (report.count() != selected.size()) {
 			throw new GradleException("-PgameTestFilter=${selector} selects ${selected.size()} ids here but the server "
-				+ "ran ${report.count()} tests, so the selector model and the server disagree")
+				+ "ran ${report.count()} tests, so the selector model and the server disagree: " + report.line())
 		}
 		println "the game test server ran ${selected.size()} tests for -PgameTestFilter=${selector}"
 	}

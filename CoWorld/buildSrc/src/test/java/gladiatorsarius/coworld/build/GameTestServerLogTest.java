@@ -6,6 +6,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GameTestServerLogTest {
 	@Test
@@ -14,6 +15,8 @@ class GameTestServerLogTest {
 			"[02:10:00] [main/INFO] (FabricGameTest) Will run tests matching coworld-gametest:chunk_* (6 tests)"));
 		assertEquals("coworld-gametest:chunk_*", report.selector());
 		assertEquals(6, report.count());
+		assertEquals("[02:10:00] [main/INFO] (FabricGameTest) Will run tests matching coworld-gametest:chunk_* (6 tests)",
+			report.line());
 	}
 
 	@Test
@@ -27,6 +30,6 @@ class GameTestServerLogTest {
 	void aLogWithoutTheLineIsUnverified() {
 		IllegalStateException error = assertThrows(IllegalStateException.class,
 			() -> GameTestServerLog.reported(List.of("[02:10:00] [main/INFO] starting")));
-		assertEquals(true, error.getMessage().contains("never reported which tests"));
+		assertTrue(error.getMessage().contains("never reported which tests"), error.getMessage());
 	}
 }

@@ -21,7 +21,7 @@ public final class GameTestServerLog {
 	private GameTestServerLog() {
 	}
 
-	public record Report(String selector, int count) {
+	public record Report(String selector, int count, String line) {
 	}
 
 	public static Report reported(File log) {
@@ -45,6 +45,6 @@ public final class GameTestServerLog {
 		if (!reported.find()) {
 			throw new IllegalStateException("the server log line carries no selector and test count: " + line.get().trim());
 		}
-		return new Report(reported.group(1), Integer.parseInt(reported.group(2)));
+		return new Report(reported.group(1), Integer.parseInt(reported.group(2)), line.get().trim());
 	}
 }

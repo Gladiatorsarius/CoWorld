@@ -38,15 +38,15 @@ public final class GameTestEntrypoints implements Transformer<String, String> {
 
 	private String entries(boolean server) {
 		if (server) {
-			if (serverEntries == null) serverEntries = entries("server.txt");
+			if (serverEntries == null) serverEntries = entries(GameTestFiles.SERVER);
 			return serverEntries;
 		}
-		if (clientEntries == null) clientEntries = entries("client.txt");
+		if (clientEntries == null) clientEntries = entries(GameTestFiles.CLIENT);
 		return clientEntries;
 	}
 
 	private String entries(String name) {
-		List<String> classes = GameTestScan.readList(new File(directory, name));
+		List<String> classes = GameTestFiles.read(directory, name);
 		StringBuilder quoted = new StringBuilder();
 		for (String className : classes) {
 			if (quoted.length() > 0) quoted.append(", ");
