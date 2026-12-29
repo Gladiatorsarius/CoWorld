@@ -124,6 +124,11 @@ public final class BorderBandCaptureDriver {
     private int refusedTotal;
     /** Visits whose boundary ended anything but RESOLVED, which is what leaves its component unresolved. */
     private int notResolvedTotal;
+    /**
+     * The statuses a boundary has ended with so far, so the first boundary of each kind is named at info. A server
+     * whose sets never resolve has to say which refusal it is, and the per-boundary line is debug.
+     */
+    private final Set<Status> reportedStatuses = new HashSet<>();
     private long ticks;
     /** How many ticks apart the driver says it is alive and what it has seen. */
     static final int STATS_INTERVAL_TICKS = 100;
@@ -403,6 +408,13 @@ public final class BorderBandCaptureDriver {
         var status = topology.status(dimension, boundary);
         if (status != Status.RESOLVED) {
             notResolvedTotal++;
+            if (reportedStatuses.add(status)) {
+                // Once per status for the life of this server: MISSING is a side that was never accepted, UNSUPPORTED
+                // is a band or a seam the rules cannot read, STALE is a revision that moved. Info, because the jobs
+                // that need it run at info and the per-boundary line below is debug.
+                CoWorldLog.info("[redstone] band unresolved first status={} dimension={} boundary={}",
+                        status, dimension, boundary);
+            }
         }
         if (logged.put(tracked, status) != status) {
             CoWorldLog.debug("[redstone] band evaluated dimension={} boundary={} status={}", dimension, boundary, status);
