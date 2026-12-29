@@ -82,7 +82,7 @@ jobs:
 
   client-gametest:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: CoWorld
@@ -137,6 +137,57 @@ jobs:
           exit 1
       - name: run client game tests against it
         run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+      - name: stop the dedicated server after the accepting run
+        run: |
+          if [ -f server.pid ]; then kill "$(cat server.pid)" 2>/dev/null || true; fi
+          pkill -f '[n]et.minecraft.server.MinecraftServer' || true
+          for i in $(seq 1 120); do
+            if ! pgrep -f '[n]et.minecraft.server.MinecraftServer' > /dev/null; then
+              echo 'the dedicated server stopped'
+              exit 0
+            fi
+            sleep 1
+          done
+          echo 'the dedicated server did not stop, so the next run cannot bind its port'
+          exit 1
+      - name: prepare a dedicated server that turns offloading off
+        run: |
+          mkdir -p run/config
+          # offload_enabled=false makes the server decline every Hello, and require_coworld is on in the same
+          # file, so the rejection rule is live too. A CoWorld client still sends its Hello, so it gets the
+          # Decline and plays normally, which is exactly what the second client run asserts.
+          printf 'offload_enabled=false\nrequire_coworld=true\n' > run/config/coworld-server.properties
+      - name: start the declining dedicated server with CoWorld
+        run: |
+          timeout --kill-after=5s 900 ./gradlew runServer > server-declining.log 2>&1 &
+          echo $! > server.pid
+          for i in $(seq 1 240); do
+            if grep -Fq '(CoWorldServer) Server loading' server-declining.log && grep -Fq 'Done (' server-declining.log; then
+              echo 'the declining dedicated server is up with CoWorld loaded'
+              exit 0
+            fi
+            if ! kill -0 "$(cat server.pid)" 2>/dev/null; then
+              echo 'the declining dedicated server exited before startup completed'
+              cat server-declining.log
+              exit 1
+            fi
+            sleep 1
+          done
+          echo 'timed out waiting for the declining dedicated server'
+          cat server-declining.log
+          exit 1
+      - name: run the client game test against the declining server
+        env:
+          COWORLD_GAMETEST_EXPECT: decline
+          COWORLD_GAMETEST_DECLINE_REASON: offloading disabled
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+      - name: check the client recorded the decline
+        run: |
+          if ! grep -rFq 'declined reason=offloading disabled' build/run/clientGameTest/logs/; then
+            echo 'the second client run recorded no decline, so it proved nothing'
+            tail -200 build/run/clientGameTest/logs/latest.log 2>/dev/null || true
+            exit 1
+          fi
       - name: stop the dedicated server
         if: always()
         run: |
@@ -147,7 +198,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: client-gametest-server-log
-          path: CoWorld/server.log
+          path: |
+            CoWorld/server.log
+            CoWorld/server-declining.log
           retention-days: 14
           if-no-files-found: ignore
       - name: capture client game test logs
