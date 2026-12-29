@@ -68,6 +68,12 @@ public class CoWorldCommon implements ModInitializer {
 			GroupPackets.EntityGroupState.CODEC, GroupPackets.GROUP_PAYLOAD_LIMIT);
 		PayloadTypeRegistry.serverboundPlay().register(GroupPackets.EntityGroupInstalled.TYPE,
 			GroupPackets.EntityGroupInstalled.CODEC);
+		// The reverse direction: an owner sends a group whose lead left its chunks back through the real server,
+		// which answers with the confirmation above.
+		PayloadTypeRegistry.serverboundPlay().registerLarge(GroupPackets.EntityGroupState.TYPE,
+			GroupPackets.EntityGroupState.CODEC, GroupPackets.GROUP_PAYLOAD_LIMIT);
+		PayloadTypeRegistry.clientboundPlay().register(GroupPackets.EntityGroupInstalled.TYPE,
+			GroupPackets.EntityGroupInstalled.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Offer.TYPE, HandoverPackets.Offer.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Stop.TYPE, HandoverPackets.Stop.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.FinalMarker.TYPE,

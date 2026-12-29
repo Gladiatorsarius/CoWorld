@@ -1,9 +1,16 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Leash;
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
+import gladiatorsarius.coworld.server.entity.EntityGroupStateProducer;
 import gladiatorsarius.coworld.server.entity.EntityTickGate;
+import gladiatorsarius.coworld.server.entity.ServerEntityGroupRecovery;
+import gladiatorsarius.coworld.server.entity.ServerEntityStates;
 import gladiatorsarius.coworld.server.entity.ServerEntityTopology;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
+import gladiatorsarius.coworld.server.subserver.SubServerGroupInstall;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -11,6 +18,8 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EntitySpawnReason;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -27,6 +36,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * or the hold is wrong. Every case runs inside the end-of-tick event, where the level is not handling a tick.
  */
 public final class EntityHandoverLiveGameTest {
+	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(8 * 1024 * 1024, 32, 4_000_000);
+
 	@GameTest(maxTicks = 200)
 	public void aLeashedMemberTravelsWithItsGroup(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(2, 2, 2));
@@ -80,6 +91,111 @@ public final class EntityHandoverLiveGameTest {
 
 		helper.succeedWhen(() -> helper.assertTrue("ok".equals(result.get()),
 			"a leashed member must travel with the group its holder belongs to: " + result.get()));
+	}
+
+	/** The state kept when a group is sent away is enough to install it again, which is what a lost session needs. */
+	@GameTest(maxTicks = 200)
+	public void aGroupAwayComesBackWhenItsSessionIsGone(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(2, 2, 2));
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var dimension = level.dimension().identifier();
+				var boat = EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.STRUCTURE);
+				if (boat == null) {
+					result.set("could not create the member");
+					return;
+				}
+				boat.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(boat)) {
+					result.set("the level refused the member");
+					return;
+				}
+				var lead = boat.getUUID();
+				var group = ServerEntityTopology.of(level, List.of(boat)).groups().get(lead);
+				var produced = EntityGroupStateProducer.produce(group, List.of(), List.of(),
+					new ServerEntityStates(level)).orElseThrow(() -> new IllegalStateException("refused"));
+				var session = new SubServer(UUID.randomUUID());
+				var recovery = new ServerEntityGroupRecovery();
+				recovery.remember(new EntityGroupInstalls.GroupKey(dimension, lead),
+					new ServerEntityGroupRecovery.Baseline(1L, dimension, lead, 2L, 100L, produced.members(), session));
+				// The group lives on the session now, so the real server holds no instance of it.
+				var slots = new gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots(level, LIMITS);
+				for (var member : produced.members()) slots.remove(member.uuid());
+				var lost = recovery.lost(session);
+				if (lost.size() != 1) {
+					result.set("the lost session gave back " + lost.size() + " groups");
+					return;
+				}
+				if (!recovery.install(level, lost.getFirst())) {
+					result.set("the kept state did not install");
+					return;
+				}
+				result.set(level.getEntity(lead) == null ? "the member is not back" : "ok");
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("ok".equals(result.get()),
+			"a group away must come back from the state the real server kept: " + result.get()));
+	}
+
+	/** A group whose lead left the child's chunks goes back once, and its instances leave when the answer arrives. */
+	@GameTest(maxTicks = 200)
+	public void aGroupWhoseLeadLeftIsSentBackAndDroppedOnTheAnswer(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(2, 2, 2));
+		var result = new AtomicReference<String>();
+		var sent = Collections.synchronizedList(new ArrayList<net.minecraft.network.protocol.common.custom.CustomPacketPayload>());
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var dimension = level.dimension().identifier();
+				var boat = EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.STRUCTURE);
+				if (boat == null) {
+					result.set("could not create the member");
+					return;
+				}
+				boat.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(boat)) {
+					result.set("the level refused the member");
+					return;
+				}
+				var lead = boat.getUUID();
+				var group = ServerEntityTopology.of(level, List.of(boat)).groups().get(lead);
+				var produced = EntityGroupStateProducer.produce(group, List.of(), List.of(),
+					new ServerEntityStates(level)).orElseThrow(() -> new IllegalStateException("refused"));
+				var child = new SubServerGroupInstall(
+					key -> key.equals(dimension) ? level : null, sent::add, LIMITS, 8);
+				child.accept(new GroupPackets.EntityGroupState(1L, dimension, lead, 2L, 100L, produced.members()));
+				child.drain();
+				if (child.held() != 1 || level.getEntity(lead) == null) {
+					result.set("the group was not installed: held=" + child.held());
+					return;
+				}
+				// No chunk of this child holds the lead, so the group belongs somewhere else now.
+				child.returning((key, chunk) -> false);
+				GroupPackets.EntityGroupState back = null;
+				for (var payload : sent) {
+					if (payload instanceof GroupPackets.EntityGroupState state) back = state;
+				}
+				if (back == null) {
+					result.set("the group was not sent back");
+					return;
+				}
+				child.confirmed(new GroupPackets.EntityGroupInstalled(back.attemptId(), dimension, lead, 2L, 100L));
+				result.set(child.held() == 0 && level.getEntity(lead) == null ? "ok"
+					: "the answer did not drop the instances: held=" + child.held());
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("ok".equals(result.get()),
+			"a group whose lead left must go back once and drop its instances on the answer: " + result.get()));
 	}
 
 	@GameTest(maxTicks = 400)

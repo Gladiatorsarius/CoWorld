@@ -19,6 +19,7 @@ import java.util.UUID;
 
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.InputRelay;
@@ -71,8 +72,13 @@ public final class SubServerAgent {
 		new CanonicalReader.Limits(SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
 	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
 	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
+	/** The bounds a group payload is read under, which are the group's own and not a snapshot's. */
+	private static final CanonicalReader.Limits GROUP_LIMITS =
+		new CanonicalReader.Limits(GroupPackets.GROUP_PAYLOAD_LIMIT, 32, 4_000_000);
 	/** Groups that may wait for one tail, bounded for the same reason the snapshot intake is. */
 	private static final int GROUP_INTAKE_CAPACITY = 64;
+	/** How often a held group is checked for a lead that left this child's chunks. */
+	private static final int GROUP_RETURN_INTERVAL_TICKS = 20;
 
 	/** The one agent of this process, for callers that report a failure from elsewhere. */
 	private static volatile SubServerAgent instance;
@@ -111,7 +117,7 @@ public final class SubServerAgent {
 		SubServerSnapshotInstall.ownedOrOffered(ownership, offers);
 	/** Entity groups the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerGroupInstall groups = new SubServerGroupInstall(this::levelFor,
-		payload -> send(HandoverRelay.frame(payload)), SNAPSHOT_LIMITS, GROUP_INTAKE_CAPACITY);
+		payload -> send(HandoverRelay.frame(payload)), GROUP_LIMITS, GROUP_INTAKE_CAPACITY);
 	/** One producing driver per level, built the first time a chunk of that level is installed. */
 	private final Map<Identifier, SubServerCycleDriver> drivers = new HashMap<>();
 	private volatile MinecraftServer server;
@@ -370,11 +376,13 @@ public final class SubServerAgent {
 				offers.retire(abort.attemptId());
 				CoWorldLog.debug("[subserver] abort attempt={}", abort.attemptId());
 			}
-			case gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupState state -> {
+			case GroupPackets.EntityGroupState state -> {
 				boolean held = groups.accept(state);
 				CoWorldLog.debug("[subserver] group received lead={} attempt={} held={}", state.lead(),
 					state.attemptId(), held);
 			}
+			case GroupPackets.EntityGroupInstalled installed ->
+				groups.confirmed(installed);
 			default -> CoWorldLog.debug("[subserver] handover step ignored kind={}", payload.type().id());
 		}
 	}
@@ -420,6 +428,11 @@ public final class SubServerAgent {
 				settle(attempt);
 			}
 			groups.drain();
+			// A group whose lead left the chunks this child owns goes back to the real server on a cadence: the check
+			// reads one entity and its chunk per held group.
+			if (current.getTickCount() % GROUP_RETURN_INTERVAL_TICKS == 0) {
+				groups.returning((dimension, chunk) -> ownership.generationOf(dimension, chunk).isPresent());
+			}
 		});
 	}
 

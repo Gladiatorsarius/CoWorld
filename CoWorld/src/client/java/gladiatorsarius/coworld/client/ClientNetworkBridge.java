@@ -497,6 +497,10 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(
 			gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupState.TYPE,
 			(payload, context) -> handovers.toChild(payload));
+		// The real server's answer to a group the child sent back: the child drops the instances it still holds.
+		ClientPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupInstalled.TYPE,
+			(payload, context) -> handovers.toChild(payload));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> distanceUpdates
 			.poll(client.options.simulationDistance().get())
 			.ifPresent(ClientPlayNetworking::send));

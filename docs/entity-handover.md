@@ -14,6 +14,8 @@ The destination installs that final state before starting logical tick N+1. The 
 
 The destination confirms the install with `coworld:entity_group_installed`, naming the attempt, the lead, the generation and the completed tick it installed. The source keeps its authoritative instances until that confirmation arrives, so an unconfirmed transfer never leaves two owners or none; a transfer that is not confirmed within a bounded wait is abandoned, releasing the group and keeping the source's instances.
 
+A group travels back the same way. A destination sends `coworld:entity_group_state` back once for a group whose lead is no longer in a chunk that destination owns, and the real server installs it again or forwards it to the session that owns the lead's chunk now. The real server keeps the state it last sent for a group until the group is confirmed or a bounded number of groups and bytes is exceeded, so a session that drops returns every group it held to the real server instead of losing them. A returned group's instances leave the returning destination when its confirmation arrives. A group the real server owns itself is never returned.
+
 No entity prediction or shadow simulation is required. Velocity and rotation continue from the source instead of restarting movement from a standstill.
 
 ## Related entities and block references

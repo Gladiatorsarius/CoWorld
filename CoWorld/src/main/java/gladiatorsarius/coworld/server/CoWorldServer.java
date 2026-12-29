@@ -206,7 +206,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			entityHandover = ownership == null || ownershipSessions == null ? null
 				: new ServerEntityHandover(ownership.ledger(), ownershipSessions,
 					dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)));
-			if (entityHandover != null) entityHandover.install();
 			rejoinHashes = ownership == null ? null : new RejoinHashExchange();
 			claimRounds = ownership == null || borders == null ? null
 				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
@@ -335,6 +334,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (session != null && declared != null) declared.forget(session.sessionId());
 				var coordinator = handovers;
 				if (session != null && coordinator != null) coordinator.abandon(session);
+				// The child stops with this connection, so every group it held comes back from the state the real
+				// server kept, rather than being lost with the session.
+				var entities = entityHandover;
+				if (session != null && entities != null) entities.forgetSession(session);
 				var lanes = cycleLanes;
 				if (session != null && lanes != null) lanes.disconnect(session.sessionId());
 				// A session id is never reused, so its failure history ends with the connection.
@@ -415,6 +418,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayNetworking.registerGlobalReceiver(
 			gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupInstalled.TYPE,
 			(payload, context) -> receiveGroupInstalled(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupState.TYPE,
+			(payload, context) -> receiveReturnedGroup(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerFailed.TYPE,
 			(payload, context) -> receiveChildFailure(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
@@ -738,6 +744,20 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var session = owned.session(player.getUUID());
 		if (session == null) return;
 		handover.receive(new OwnershipLedger.SubServer(session), installed);
+	}
+
+	/**
+	 * One group an owner sent back because its lead left the chunks that owner holds. The session comes from the
+	 * connection, so a message cannot move a group it does not own.
+	 */
+	private static void receiveReturnedGroup(ServerPlayer player,
+			gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupState state) {
+		var handover = entityHandover;
+		var owned = ownershipSessions;
+		if (handover == null || owned == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		handover.receiveGroupState(new OwnershipLedger.SubServer(session), state);
 	}
 
 	private static void receiveHandover(ServerPlayer player, CustomPacketPayload payload) {
