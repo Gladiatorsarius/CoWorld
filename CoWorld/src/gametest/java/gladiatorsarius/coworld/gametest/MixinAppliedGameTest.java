@@ -43,13 +43,30 @@ public final class MixinAppliedGameTest {
 		// them stops is a freeze that sometimes does not happen, so both are checked to be present rather than assumed.
 		List<String> onPlayer = injectedHandlers(net.minecraft.server.level.ServerPlayer.class);
 		List<String> onLevel = injectedHandlers(net.minecraft.server.level.ServerLevel.class);
+		// The whole list, not a count: when one handler of several is missing, which one it is is the whole diagnosis.
 		CoWorldLog.info("[gametest] ServerPlayer handlers={} ServerLevel handlers={}", onPlayer, onLevel);
 
+		// Whether the mixin class is in this runtime at all is a different question from whether its inject landed, and
+		// the two have different fixes - a missing class is packaging, a missing handler is the inject. Ask both.
+		boolean playerMixinPresent = classIsPresent("gladiatorsarius.coworld.server.mixin.ServerPlayerFreezeMixin");
+		CoWorldLog.info("[gametest] ServerPlayerFreezeMixin on the classpath={}", playerMixinPresent);
+
+		helper.assertTrue(playerMixinPresent,
+			"the player freeze mixin is not in this runtime at all, so its inject could not have run");
 		helper.assertTrue(onPlayer.contains("coworld$skipTickWhileFrozen"),
 			"the player's own tick is not guarded against a freeze: handlers=" + onPlayer);
 		helper.assertTrue(onLevel.contains("coworld$skipFrozenPlayer"),
 			"the level's per-entity tick is not guarded against a freeze: handlers=" + onLevel);
 		helper.succeed();
+	}
+
+	private static boolean classIsPresent(String name) {
+		try {
+			Class.forName(name, false, MixinAppliedGameTest.class.getClassLoader());
+			return true;
+		} catch (ClassNotFoundException absent) {
+			return false;
+		}
 	}
 
 	@GameTest
