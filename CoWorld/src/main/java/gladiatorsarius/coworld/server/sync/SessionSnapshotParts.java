@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotParts;
+import gladiatorsarius.coworld.common.sync.TokenBucket;
 
 import java.util.ArrayDeque;
 import java.util.HashMap;
@@ -37,6 +38,35 @@ public final class SessionSnapshotParts {
 		long snapshotId = nextSnapshotId++;
 		queues.put(session, new ArrayDeque<>(SnapshotParts.split(snapshot, snapshotId, partBytes)));
 		return true;
+	}
+
+	/** Where a drained part goes. The caller owns the connection and the failure handling. */
+	public interface Sends {
+		void send(SnapshotPackets.SnapshotPart part);
+	}
+
+	/**
+	 * Sends every part this session's bucket pays for, in order, and returns how many went out.
+	 *
+	 * <p>The bucket is what paces a snapshot: a part costs the bucket {@code header + length} before it is sent, so a
+	 * session with a 10 MB/s limit pays for about 500 KB of parts per tick and a session with no limit pays for the
+	 * whole snapshot at once. Stopping after one part per tick instead made the tick the pacing, which capped every
+	 * snapshot at 32 KiB per tick - 640 KB/s regardless of the limit the session was granted, and 13 seconds for the
+	 * 8 MB a full chunk's snapshot takes. The first part the bucket cannot pay for ends the drain and stays queued.
+	 */
+	public int drain(UUID session, TokenBucket bucket, Sends sends) {
+		Objects.requireNonNull(bucket, "bucket");
+		Objects.requireNonNull(sends, "sends");
+		int sent = 0;
+		for (SnapshotPackets.SnapshotPart part = next(session); part != null; part = next(session)) {
+			if (!bucket.tryTake(SnapshotParts.headerBytes() + part.partLength())) {
+				return sent;
+			}
+			sent(session);
+			sends.send(part);
+			sent++;
+		}
+		return sent;
 	}
 
 	/** The part to send next for this session, or null when nothing is queued. */
