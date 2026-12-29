@@ -8,7 +8,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
-import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -164,11 +164,12 @@ public final class ResidentChunkGeneralInstall {
 			// capture above leaves the light out instead of waiting for the engine's publication gate, which the worker
 			// holds while it publishes any column of the level: a publication in progress would otherwise fail a
 			// comparison that never reads the light, and the caller would drop a chunk the install got right.
-			byte[] expectedSettled = withEntities(
-				withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), settled, limits);
-			if (!Arrays.equals(withoutDeferredLight(settled, limits), withoutDeferredLight(expectedSettled, limits))) {
-				// Named from the same two roots the comparison just compared: this capture carries no light, so the
-				// snapshot's light rows would otherwise be reported as a difference the install never judged.
+			long subTickCount = ExtraCapture.currentSubTickCount(level);
+			if (!matchesAsInstalled(wanted, settled, subTickCount, limits)) {
+				// Only a refusal pays for the byte copies: they name the fields from the same two roots the comparison
+				// just compared, with the light taken out of both, because this capture carries none and the snapshot's
+				// light rows would otherwise be reported as a difference the install never judged.
+				byte[] expectedSettled = withEntities(withSubTickCount(wanted, subTickCount, limits), settled, limits);
 				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
 					position.x() + "," + position.z(),
 					differingFields(withoutDeferredLight(settled, limits),
@@ -278,30 +279,47 @@ public final class ResidentChunkGeneralInstall {
 		}
 	}
 
+	private static Set<String> comparableRootKeys(CompoundTag root) {
+		var keys = new HashSet<>(root.keySet());
+		keys.remove("entities");
+		keys.remove("extra");
+		return keys;
+	}
+
+	private static Set<String> comparableExtraKeys(CompoundTag extra) {
+		var keys = new HashSet<>(extra.keySet());
+		keys.remove("light");
+		keys.remove("light_correct");
+		keys.remove("sub_tick_count");
+		return keys;
+	}
+
 	/**
-	 * Whether a recapture is the snapshot as this install leaves it: the fields the install owns, compared the way the
-	 * byte comparison compares them, but between decoded roots instead of between re-encoded copies.
+	 * Whether a recapture is the snapshot as this install leaves it: the fields the install owns, compared between
+	 * decoded roots.
 	 *
-	 * <p>The canonical writer and reader are inverses of each other, so two roots encode to the same bytes exactly when
-	 * the roots are equal; comparing the roots therefore decides what comparing the bytes decides, without spending a
-	 * decode and an encode of the whole chunk on building the two byte arrays. Only the fields the install defers are
-	 * left out: the light rows and the light-correct flag belong to the later verify tail, the entity rows are the ones
-	 * the install tick compared above, and the sub-tick counter belongs to the destination and is compared against what
-	 * the destination itself states rather than against the snapshot's.
+	 * <p>This is the install tail's comparison. The canonical writer and reader are inverses of each other, so two roots
+	 * encode to the same bytes exactly when the roots are equal; comparing the roots therefore decides what comparing
+	 * the bytes decides, and it costs two decodes where building the two byte arrays costs three decodes and two
+	 * encodes of the whole chunk. Only the fields the install defers are left out: the light rows and the light-correct
+	 * flag belong to the later verify tail, the entity rows are the ones the install tail compared above, and the
+	 * sub-tick counter belongs to the destination and is compared against what the destination itself states rather
+	 * than against the snapshot's.
 	 */
 	static boolean matchesAsInstalled(byte[] wanted, byte[] recaptured, long subTickCount, CanonicalReader.Limits limits) {
 		var expected = CanonicalReader.decodeRoot(wanted, limits);
 		var actual = CanonicalReader.decodeRoot(recaptured, limits);
-		if (!expected.keySet().equals(actual.keySet())) return false;
-		for (String key : expected.keySet()) {
-			if (key.equals("entities") || key.equals("extra")) continue;
+		// The deferred members are left out of the key sets as well as out of the values: a capture taken without the
+		// published light carries no light members at all, and the snapshot it is compared with does, so requiring the
+		// same keys would refuse every install that has a snapshot to compare with.
+		if (!comparableRootKeys(expected).equals(comparableRootKeys(actual))) return false;
+		for (String key : comparableRootKeys(expected)) {
 			if (!Objects.equals(expected.get(key), actual.get(key))) return false;
 		}
 		var expectedExtra = expected.getCompound("extra").orElseThrow();
 		var actualExtra = actual.getCompound("extra").orElseThrow();
-		if (!expectedExtra.keySet().equals(actualExtra.keySet())) return false;
-		for (String key : expectedExtra.keySet()) {
-			if (key.equals("light") || key.equals("light_correct") || key.equals("sub_tick_count")) continue;
+		if (!comparableExtraKeys(expectedExtra).equals(comparableExtraKeys(actualExtra))) return false;
+		for (String key : comparableExtraKeys(expectedExtra)) {
 			if (!Objects.equals(expectedExtra.get(key), actualExtra.get(key))) return false;
 		}
 		return actualExtra.getLongOr("sub_tick_count", Long.MIN_VALUE) == subTickCount;
@@ -312,8 +330,9 @@ public final class ResidentChunkGeneralInstall {
 	 * the later tail, because the engine publishes the light then and the flag is restored with it - so comparing them
 	 * at the install tail would refuse an install for a field the install has not set yet.
 	 *
-	 * <p>{@link #matchesAsInstalled} decides the same question between decoded roots for the tests that hold roots; the
-	 * install tail compares bytes, because that is what the verification reads and what the snapshot is transferred as.
+	 * <p>This is the refusal's naming path, not its verdict: {@link #matchesAsInstalled} decides whether the recapture
+	 * is the snapshot, and only a refusal pays for these two copies, because {@code differingFields} names differences
+	 * between encoded documents and the snapshot's light rows are not a difference this install judged.
 	 */
 	static byte[] withoutDeferredLight(byte[] canonical, CanonicalReader.Limits limits) {
 		var root = CanonicalReader.decodeRoot(canonical, limits);
