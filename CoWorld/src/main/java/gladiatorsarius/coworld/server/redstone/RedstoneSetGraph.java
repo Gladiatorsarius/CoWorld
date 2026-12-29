@@ -13,11 +13,23 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
 /** Owner-thread metadata index. A component is proven complete only after every incident border resolves. */
 public final class RedstoneSetGraph {
     private final BorderBandIndex index;
+    /**
+     * The registry's coverage cannot change after the graph is built, so its status is resolved once here instead
+     * of on every component walk and every accepted boundary.
+     */
+    private final Status registryStatus;
     private final Map<Chunk, Revision> versions = new HashMap<>();
     private final Map<Boundary, Edge> edges = new HashMap<>();
+    /**
+     * The component each chunk belongs to, as last walked. A claim round asks for the component of every seed and
+     * the arbitration step asks again for the unit it is about to rank; the answer only changes when an edge
+     * changes, so every mutation drops the components a change at that boundary could have moved.
+     */
+    private final Map<Chunk, Component> components = new HashMap<>();
 
     public RedstoneSetGraph(BorderBandIndex index) {
         this.index = Objects.requireNonNull(index);
+        this.registryStatus = index.registryStatus();
     }
 
     public record Component(Status status, Set<Chunk> chunks) {
@@ -76,6 +88,7 @@ public final class RedstoneSetGraph {
             if (old != null) {
                 invalidate(chunk, false);
             }
+            forgetAround(chunk);
         }
     }
 
@@ -83,6 +96,29 @@ public final class RedstoneSetGraph {
     public void retire(Chunk chunk) {
         if (versions.remove(Objects.requireNonNull(chunk)) != null) {
             invalidate(chunk, true);
+            forgetAround(chunk);
+        }
+    }
+
+    /**
+     * Drops the cached component of this chunk and of every component that touches one of its sides. A change at
+     * a boundary can merge, split or re-status exactly the components its two endpoints belong to, and no other.
+     */
+    private void forgetAround(Chunk chunk) {
+        forgetComponent(chunk);
+        for (var boundary : Boundary.around(chunk)) {
+            forgetComponent(boundary.first());
+            forgetComponent(boundary.second());
+        }
+    }
+
+    private void forgetComponent(Chunk chunk) {
+        var cached = components.remove(chunk);
+        if (cached == null) {
+            return;
+        }
+        for (var member : cached.chunks()) {
+            components.remove(member);
         }
     }
 
@@ -97,7 +133,7 @@ public final class RedstoneSetGraph {
 
     /** Refresh each side independently. Unusable retransmissions cannot replace current evidence. */
     public Detection update(Boundary boundary, Summary first, Summary second) {
-        var registryStatus = index.registryStatus();
+        var registryStatus = this.registryStatus;
         if (registryStatus != Status.RESOLVED) {
             return refuse(registryStatus);
         }
@@ -132,6 +168,8 @@ public final class RedstoneSetGraph {
         boolean connected = result.status() == Status.RESOLVED ? result.connected() : prior != null && prior.connected();
         if (firstStamp != null || secondStamp != null) {
             edges.put(boundary, new Edge(result.status(), connected, firstBand, secondBand, evaluation));
+            forgetComponent(boundary.first());
+            forgetComponent(boundary.second());
         }
         return result;
     }
@@ -308,11 +346,21 @@ public final class RedstoneSetGraph {
 
     /** Recompute through cached metadata only; stale links conservatively retain their known members. */
     public Component component(Chunk start) {
-        var status = index.registryStatus();
-        if (status != Status.RESOLVED || !versions.containsKey(start)) {
-            return new Component(worst(status, Status.MISSING), Set.of(start));
+        var cached = components.get(start);
+        if (cached != null) {
+            return cached;
         }
-        return walk(start, null);
+        var status = registryStatus;
+        if (status != Status.RESOLVED || !versions.containsKey(start)) {
+            var refused = new Component(worst(status, Status.MISSING), Set.of(start));
+            components.put(start, refused);
+            return refused;
+        }
+        var component = walk(start, null);
+        for (var member : component.chunks()) {
+            components.put(member, component);
+        }
+        return component;
     }
 
     private Component walk(Chunk start, Map<Boundary, Boolean> replacements) {

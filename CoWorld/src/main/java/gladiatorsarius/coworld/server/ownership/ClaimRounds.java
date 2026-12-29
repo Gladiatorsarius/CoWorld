@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -86,6 +87,16 @@ public final class ClaimRounds {
     private final BorderTopology topology;
     private Map<Identifier, RedstoneSetGraph> graphs = Map.of();
     private ArbitrationRoundReservations reservations;
+    /** The seeds of each dimension, kept while the tracked boundaries of that dimension are unchanged. */
+    private final Map<Identifier, TrackedSeeds> seedCache = new HashMap<>();
+    /** The seed list and dimension set of the previous round, so a repeat round over the same list rebuilds neither. */
+    private List<Seed> lastSeeds;
+    private Set<Identifier> lastDimensions = Set.of();
+
+    /** One dimension's seeds, with the tracked boundary list they were built from. */
+    private record TrackedSeeds(java.util.List<gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary> tracked,
+                                List<Seed> seeds) {
+    }
 
     public ClaimRounds(OwnershipLedger ledger, ClaimArbiter arbiter, BorderTopology topology) {
         this.ledger = Objects.requireNonNull(ledger);
@@ -100,8 +111,30 @@ public final class ClaimRounds {
     public static List<Seed> seeds(BorderTopology topology, Identifier dimension) {
         Objects.requireNonNull(topology);
         Objects.requireNonNull(dimension);
+        return seedsOf(topology.tracked(dimension.toString()), dimension);
+    }
+
+    /**
+     * The seeds of one dimension, rebuilt only when that dimension's tracked boundaries change. A round runs on a
+     * cadence over a topology that usually did not change since the previous round, so the list is normally read
+     * rather than rebuilt.
+     */
+    public List<Seed> seeds(Identifier dimension) {
+        Objects.requireNonNull(dimension);
+        var tracked = topology.tracked(dimension.toString());
+        var cached = seedCache.get(dimension);
+        if (cached != null && cached.tracked() == tracked) {
+            return cached.seeds();
+        }
+        var seeds = seedsOf(tracked, dimension);
+        seedCache.put(dimension, new TrackedSeeds(tracked, seeds));
+        return seeds;
+    }
+
+    private static List<Seed> seedsOf(java.util.List<gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary> tracked,
+                                      Identifier dimension) {
         var members = new java.util.LinkedHashSet<ChunkPos>();
-        for (var boundary : topology.tracked(dimension.toString())) {
+        for (var boundary : tracked) {
             members.add(new ChunkPos(boundary.first().x(), boundary.first().z()));
             members.add(new ChunkPos(boundary.second().x(), boundary.second().z()));
         }
@@ -122,10 +155,17 @@ public final class ClaimRounds {
     public Optional<List<Won>> round(long tick, boolean completeAndJoinFree, List<Seed> seeds, Facts facts) {
         Objects.requireNonNull(seeds);
         Objects.requireNonNull(facts);
+        var round = new RoundFacts(facts);
         var samples = new ArrayList<Sample>(seeds.size());
         var byUnit = new HashMap<TransferUnit, Sample>(seeds.size());
+        // One sample per component: every seed inside the same unit would rank the same unit with the same facts.
+        var sampled = new java.util.IdentityHashMap<RedstoneSetGraph.Component, Boolean>();
         for (var seed : seeds) {
-            var sample = sample(tick, seed, facts);
+            var component = component(seed, round);
+            if (component == null || sampled.put(component, Boolean.TRUE) != null) {
+                continue;
+            }
+            var sample = sample(tick, seed, component, round);
             if (sample != null && byUnit.putIfAbsent(sample.unit(), sample) == null) {
                 samples.add(sample);
             }
@@ -144,43 +184,71 @@ public final class ClaimRounds {
             });
     }
 
-    private Sample sample(long tick, Seed seed, Facts facts) {
-        var dimension = seed.dimension().toString();
-        var graph = topology.graph(dimension);
-        if (graph == null) {
-            return null;
+    /**
+     * The facts one round samples once and shares across every unit in it: the eligible candidates, their
+     * authoritative positions, and the dimension keys the topology is asked by. A round's candidates are the same
+     * for every unit, so asking for them per unit was the round paying once per seed for an answer that cannot
+     * change inside the round.
+     */
+    private static final class RoundFacts {
+        private final Facts facts;
+        private final List<Claimant> candidates;
+        private final Map<UUID, Position> positions;
+        private final Map<Identifier, String> dimensionKeys = new HashMap<>();
+
+        private RoundFacts(Facts facts) {
+            this.facts = facts;
+            this.candidates = facts.candidates();
+            var sampled = new HashMap<UUID, Position>(candidates.size() * 2);
+            for (var candidate : candidates) {
+                var position = facts.ownerPosition(candidate.sessionId());
+                if (position != null) {
+                    sampled.put(candidate.sessionId(), position);
+                }
+            }
+            this.positions = sampled;
         }
-        var component = graph.component(new Chunk(seed.member().x(), seed.member().z()));
+
+        private String dimensionKey(Identifier dimension) {
+            return dimensionKeys.computeIfAbsent(dimension, Identifier::toString);
+        }
+    }
+
+    /** The component a seed ranks, or null when this server has no graph for its dimension. */
+    private RedstoneSetGraph.Component component(Seed seed, RoundFacts round) {
+        var graph = topology.graph(round.dimensionKey(seed.dimension()));
+        return graph == null ? null : graph.component(new Chunk(seed.member().x(), seed.member().z()));
+    }
+
+    private Sample sample(long tick, Seed seed, RedstoneSetGraph.Component component, RoundFacts round) {
+        var dimension = seed.dimension();
+        var key = round.dimensionKey(dimension);
         if (component.status() != Status.RESOLVED || component.chunks().isEmpty()) {
             return null;
         }
-        var chunks = new HashSet<ChunkPos>();
+        var chunks = new HashSet<ChunkPos>(component.chunks().size() * 2);
         for (var chunk : component.chunks()) {
-            if (topology.revision(dimension, chunk) == null) {
+            if (topology.revision(key, chunk) == null) {
                 return null;
             }
             chunks.add(new ChunkPos(chunk.x(), chunk.z()));
         }
-        var unit = new TransferUnit(seed.dimension(), chunks);
-        var members = new HashMap<ChunkPos, MemberSample>();
-        for (var chunk : component.chunks()) {
-            var position = new ChunkPos(chunk.x(), chunk.z());
-            members.put(position, new MemberSample(topology.revision(dimension, chunk),
-                    facts.occupiedByVanillaPlayer(unit, position)));
+        var unit = new TransferUnit(dimension, chunks);
+        var sampled = new HashMap<ChunkPos, MemberSample>(chunks.size() * 2);
+        for (var position : unit.chunks()) {
+            var revision = topology.revision(key, new Chunk(position.x(), position.z()));
+            sampled.put(position, new MemberSample(revision,
+                    round.facts.occupiedByVanillaPlayer(unit, position)));
         }
-        var candidates = facts.candidates();
-        var positions = new HashMap<UUID, Position>();
-        var caughtUp = new HashSet<UUID>();
+        var members = Map.copyOf(sampled);
+        var candidates = round.candidates;
+        var caughtUp = new HashSet<UUID>(candidates.size() * 2);
         for (var candidate : candidates) {
-            var position = facts.ownerPosition(candidate.sessionId());
-            if (position != null) {
-                positions.put(candidate.sessionId(), position);
-            }
-            if (facts.caughtUp(candidate.sessionId(), unit)) {
+            if (round.facts.caughtUp(candidate.sessionId(), unit)) {
                 caughtUp.add(candidate.sessionId());
             }
         }
-        return new Sample(tick, unit, members, positions, candidates, caughtUp);
+        return new Sample(tick, unit, members, round.positions, candidates, caughtUp);
     }
 
     /**
@@ -189,8 +257,13 @@ public final class ClaimRounds {
      * the new instance, which is why a rebuild only happens before that tick's round is reserved.
      */
     private ArbitrationRoundReservations reservations(List<Seed> seeds) {
+        if (seeds == lastSeeds && reservations != null && lastDimensions.equals(graphs.keySet())) {
+            return reservations;
+        }
         var wanted = new HashSet<Identifier>();
         for (var seed : seeds) wanted.add(seed.dimension());
+        lastSeeds = seeds;
+        lastDimensions = Set.copyOf(wanted);
         if (reservations != null && wanted.equals(graphs.keySet())) {
             return reservations;
         }

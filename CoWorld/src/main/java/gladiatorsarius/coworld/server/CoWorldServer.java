@@ -622,7 +622,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		for (var dimensionId : topology.dimensions()) {
 			var dimension = net.minecraft.resources.Identifier.parse(dimensionId);
 			var dimensionSeeds = MovementClaims.priority(
-				ClaimRounds.seeds(topology, dimension), moved.stream()
+				rounds.seeds(dimension), moved.stream()
 					.filter(seed -> seed.dimension().equals(dimension)).toList());
 			// A member whose mods nobody declared pins to the real server, so it is never ranked for a move. The
 			// answer is one palette probe per section plus one per declared mod, never a walk of the chunk.
