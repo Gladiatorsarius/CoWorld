@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SubServerAgentTest {
@@ -215,6 +217,35 @@ class SubServerAgentTest {
 	@Test
 	void aFailedInstallAnswersThatItDidNotInstall() {
 		assertFalse(SubServerAgent.answerTo(group(7, 3, 41), false).installed());
+	}
+
+	@Test
+	void anInstallThatThrowsIsStillAnsweredFailed() {
+		var answered = new ArrayList<GroupPackets.GroupInstalled>();
+
+		assertThrows(IllegalStateException.class, () -> SubServerAgent.installAndAnswer(group(7, 3, 41),
+			unused -> {
+				throw new IllegalStateException("level gone");
+			}, answered::add));
+
+		assertEquals(1, answered.size(), "the answer is written before the failure reaches the drain's catch");
+		assertEquals(3L, answered.getFirst().attemptId());
+		assertFalse(answered.getFirst().installed());
+	}
+
+	@Test
+	void everyInstallOutcomeIsAnsweredWithItsOwnVerdict() {
+		var answered = new ArrayList<GroupPackets.GroupInstalled>();
+
+		assertEquals(SubServerGroupInstall.Outcome.INSTALLED, SubServerAgent.installAndAnswer(group(7, 3, 41),
+			unused -> SubServerGroupInstall.Outcome.INSTALLED, answered::add));
+		assertEquals(SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED, SubServerAgent.installAndAnswer(group(7, 3, 41),
+			unused -> SubServerGroupInstall.Outcome.REFUSED_NOT_OWNED, answered::add));
+		assertEquals(SubServerGroupInstall.Outcome.FAILED, SubServerAgent.installAndAnswer(group(7, 3, 41),
+			unused -> SubServerGroupInstall.Outcome.FAILED, answered::add));
+
+		assertEquals(List.of(true, false, false),
+			answered.stream().map(GroupPackets.GroupInstalled::installed).toList());
 	}
 
 	@Test

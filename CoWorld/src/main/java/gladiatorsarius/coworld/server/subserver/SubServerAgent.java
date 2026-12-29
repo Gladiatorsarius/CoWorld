@@ -517,17 +517,40 @@ public final class SubServerAgent {
 		return residents;
 	}
 
+	/**
+	 * Install one group a tail drained and answer it, including when the install itself throws: an unanswered group
+	 * keeps the server's hold for the whole transfer window, and the drain's catch would record a failure nobody
+	 * on the server side ever hears about. The failure is rethrown after the answer, so the drain still logs it and
+	 * still records the attempt as failed.
+	 */
+	static SubServerGroupInstall.Outcome installAndAnswer(GroupPackets.EntityGroupState group,
+			SubServerGroupInstall.Install install, java.util.function.Consumer<GroupPackets.GroupInstalled> answer) {
+		SubServerGroupInstall.Outcome outcome;
+		try {
+			outcome = install.install(group);
+		} catch (RuntimeException failure) {
+			answer.accept(answerTo(group, false));
+			throw failure;
+		}
+		answer.accept(answerTo(group, outcome == SubServerGroupInstall.Outcome.INSTALLED));
+		return outcome;
+	}
+
 	/** Tell the real server whether this child installed one group, so the hold the server keeps ends at the answer. */
 	private void answer(GroupPackets.EntityGroupState group, boolean installed) {
+		answer(answerTo(group, installed));
+	}
+
+	/** Write one install answer to the link, if this child still has one. */
+	private void answer(GroupPackets.GroupInstalled answer) {
 		OutputStream out = linkOut;
 		if (out == null) return;
-		var answer = answerTo(group, installed);
 		try {
 			synchronized (out) {
 				SubServerLink.writeFrame(out, GroupRelay.installedFrame(answer));
 			}
 		} catch (IOException failed) {
-			CoWorldLog.debug("[subserver] install answer not sent lead={} reason={}", group.lead(),
+			CoWorldLog.debug("[subserver] install answer not sent lead={} reason={}", answer.lead(),
 				failed.getMessage());
 		}
 	}
@@ -555,11 +578,8 @@ public final class SubServerAgent {
 				settle(attempt);
 			}
 			// A relayed entity group installs at the same paused tail, after the chunks it may sit in.
-			for (var outcome : groups.drainAtTickTail(group -> {
-				var installed = installGroup(group);
-				answer(group, installed == SubServerGroupInstall.Outcome.INSTALLED);
-				return installed;
-			})) {
+			for (var outcome : groups.drainAtTickTail(
+				group -> installAndAnswer(group, this::installGroup, this::answer))) {
 				if (outcome != SubServerGroupInstall.Outcome.INSTALLED) {
 					CoWorldLog.debug("[subserver] entity group not installed outcome={}", outcome);
 				}
