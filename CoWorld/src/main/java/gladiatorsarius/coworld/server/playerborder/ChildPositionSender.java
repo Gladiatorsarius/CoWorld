@@ -34,10 +34,19 @@ public final class ChildPositionSender {
 		this.publisher = new ChildPositionPublisher(Objects.requireNonNull(sessionId, "sessionId"), player.getUUID());
 	}
 
-	/** Stop simulating: the player went home, and their position is the real server's again. */
+	/**
+	 * Stop simulating: the player went home, and their position is the real server's again.
+	 *
+	 * <p>The player is taken out of this child's level as well. It was registered with that level, so leaving it there
+	 * would keep it ticked and saved for a player who is no longer this child's to simulate.
+	 */
 	public void stop() {
+		ServerPlayer going = player;
 		player = null;
 		publisher = null;
+		if (going != null) {
+			going.level().removePlayerImmediately(going, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+		}
 	}
 
 	/** Whether this child is simulating a player at all. */
