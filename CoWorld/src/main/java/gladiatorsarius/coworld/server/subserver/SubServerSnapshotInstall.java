@@ -85,7 +85,11 @@ public final class SubServerSnapshotInstall {
 		REFUSED_UNVERIFIED,
 		/** The arguments or the snapshot's own bytes are unusable. */
 		REFUSED_MALFORMED,
-		/** The primitive threw; it installs all of a cycle or none of it, so nothing is installed. */
+		/**
+		 * The primitive threw. That is not the same as "nothing was written": a cycle that throws before its first
+		 * write leaves the chunk as it was, and one that throws after it leaves the chunk part of the snapshot's, which
+		 * is why {@code untrustworthy()} treats this outcome the way it treats a refused verification.
+		 */
 		FAILED
 	}
 

@@ -55,7 +55,7 @@ class ChunkSnapshotSenderTest {
 		var sender = new ChunkSnapshotSender(chunk -> Optional.of(boundary(0L)),
 			(chunk, at) -> {
 				captured.add(chunk);
-				return Optional.of(new byte[]{1, 2, 3});
+				return ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3});
 			}, new ServerCaptureBudget(), new Clock(), (session, chunk, canonical) -> {
 				asked.add(chunk);
 				return session.equals(SESSION) && chunk.position().equals(OWNED);
@@ -76,7 +76,7 @@ class ChunkSnapshotSenderTest {
 	@Test
 	void anUnconfirmedCaptureIsSent() {
 		var sender = new ChunkSnapshotSender(chunk -> Optional.of(boundary(0L)),
-			(chunk, at) -> Optional.of(new byte[]{1, 2, 3}), new ServerCaptureBudget(), new Clock(),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}), new ServerCaptureBudget(), new Clock(),
 			(session, chunk, canonical) -> false);
 
 		var first = sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(VIEWED), Map.of());
@@ -91,7 +91,7 @@ class ChunkSnapshotSenderTest {
 			chunk -> Optional.of(boundary(0L)),
 			(chunk, at) -> {
 				order.add(chunk);
-				return Optional.of(new byte[]{1, 2, 3});
+				return ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3});
 			});
 
 		var first = sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(VIEWED), Map.of());
@@ -108,7 +108,7 @@ class ChunkSnapshotSenderTest {
 
 	@Test
 	void thePacketCarriesTheBoundaryTheRealServerStates() {
-		var sender = sender(chunk -> Optional.of(boundary(4L)), (chunk, at) -> Optional.of(new byte[]{7, 8}));
+		var sender = sender(chunk -> Optional.of(boundary(4L)), (chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{7, 8}));
 
 		var snapshot = sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of()).orElseThrow();
 
@@ -124,14 +124,14 @@ class ChunkSnapshotSenderTest {
 
 	@Test
 	void aChunkWhoseBoundaryCannotBeStatedIsNotSent() {
-		var sender = sender(chunk -> Optional.empty(), (chunk, at) -> Optional.of(new byte[]{1}));
+		var sender = sender(chunk -> Optional.empty(), (chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
 
 		assertTrue(sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of()).isEmpty());
 	}
 
 	@Test
 	void aChunkThatCannotBeCapturedIsNotSent() {
-		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> Optional.empty());
+		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> ChunkSnapshotSender.Captures.Captured.declined(false));
 
 		assertTrue(sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of()).isEmpty());
 	}
@@ -139,7 +139,8 @@ class ChunkSnapshotSenderTest {
 	@Test
 	void aRefusedChunkDoesNotBlockTheNextOne() {
 		var sender = sender(chunk -> Optional.of(boundary(0L)),
-			(chunk, at) -> chunk.position().equals(OWNED) ? Optional.empty() : Optional.of(new byte[]{1}));
+			(chunk, at) -> chunk.position().equals(OWNED) ? ChunkSnapshotSender.Captures.Captured.declined(false)
+				: ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
 
 		assertTrue(sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(VIEWED), Map.of()).isEmpty());
 		var next = sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(VIEWED), Map.of());
@@ -149,7 +150,7 @@ class ChunkSnapshotSenderTest {
 
 	@Test
 	void aSessionWithNothingPendingSendsNothing() {
-		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> Optional.of(new byte[]{1}));
+		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
 
 		assertTrue(sender.next(SESSION, null, SAMPLE, List.of(), List.of(), Map.of()).isEmpty());
 		assertEquals(1, sender.sessionCount());
@@ -157,7 +158,7 @@ class ChunkSnapshotSenderTest {
 
 	@Test
 	void retiringASessionDropsItsQueue() {
-		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> Optional.of(new byte[]{1}));
+		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
 		sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of());
 
 		sender.retire(SESSION);
@@ -168,7 +169,7 @@ class ChunkSnapshotSenderTest {
 
 	@Test
 	void eachSessionIsPlannedSeparately() {
-		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> Optional.of(new byte[]{1}));
+		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
 		UUID other = new UUID(0L, 122L);
 
 		sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of());
@@ -183,7 +184,7 @@ class ChunkSnapshotSenderTest {
 		var sender = sender(chunk -> Optional.of(boundary(0L)),
 			(chunk, at) -> {
 				order.add(chunk.position());
-				return Optional.of(new byte[]{1});
+				return ChunkSnapshotSender.Captures.Captured.of(new byte[]{1});
 			});
 		Map<Identifier, List<ChunkPos>> background = new HashMap<>();
 		background.put(DIMENSION, List.of(new ChunkPos(20, 20)));
@@ -198,13 +199,13 @@ class ChunkSnapshotSenderTest {
 	@Test
 	void refusesToWorkWithoutItsInputs() {
 		assertThrows(NullPointerException.class, () -> new ChunkSnapshotSender(chunk -> Optional.empty(),
-			(chunk, at) -> Optional.empty(), null, new Clock()));
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.declined(false), null, new Clock()));
 		assertThrows(NullPointerException.class, () -> new ChunkSnapshotSender(chunk -> Optional.empty(),
-			(chunk, at) -> Optional.empty(), new ServerCaptureBudget(), null));
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.declined(false), new ServerCaptureBudget(), null));
 		assertThrows(NullPointerException.class, () -> new ChunkSnapshotSender(null,
-			(chunk, at) -> Optional.of(new byte[]{1}), new ServerCaptureBudget(), new Clock()));
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}), new ServerCaptureBudget(), new Clock()));
 		assertThrows(NullPointerException.class, () -> new ChunkSnapshotSender(chunk -> Optional.empty(), null, new ServerCaptureBudget(), new Clock()));
-		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> Optional.of(new byte[]{1}));
+		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
 		assertThrows(NullPointerException.class,
 			() -> sender.next(null, null, SAMPLE, List.of(), List.of(), Map.of()));
 		assertThrows(NullPointerException.class,
@@ -227,7 +228,7 @@ class ChunkSnapshotSenderTest {
 		var sender = sender(chunk -> Optional.of(new ChunkSnapshotSender.Boundary(tick[0], 3L, 0L)),
 			(chunk, at) -> {
 				order.add(chunk);
-				return Optional.of(new byte[]{1});
+				return ChunkSnapshotSender.Captures.Captured.of(new byte[]{1});
 			}, budget);
 		assertTrue(budget.tryTake(tick[0], new UUID(0L, 122L)), "the tick's capture was not available");
 
@@ -244,7 +245,7 @@ class ChunkSnapshotSenderTest {
 	@Test
 	void retiringASessionReleasesItsBudgetPlace() {
 		var budget = new ServerCaptureBudget();
-		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> Optional.of(new byte[]{1}), budget);
+		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}), budget);
 		assertTrue(budget.tryTake(10L, new UUID(0L, 123L)), "another session already has this tick");
 		assertTrue(sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of()).isEmpty());
 		assertEquals(1, budget.waitingCount(), "the refused session is waiting for a tick");

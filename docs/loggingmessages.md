@@ -193,6 +193,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `snapshot part for another session refused` | A snapshot part named a session this client does not serve, so it was dropped instead of relayed. |
 | `CoWorldClient` | `[subserver]` | `snapshot part refused reason={}` | The snapshot reassembler refused a part and names why. |
 | `CoWorldCommon` | `[install]` | `verification deferred chunk={} reason={}` | The deferred verification could not take a light read at this tail (the worker holds the publication gate, or a queued section is not published yet); the chunk stays pending and a later tail reads it. |
+| `CoWorldServer` | `[sync]` | `snapshot capture declined: light publication busy` | The engine's worker held the publication gate, so this column's capture was declined for this tick. The gate's normal one-shot refusal, which the sender retries on a later tick. |
 
 ## Warnings and errors (always shown)
 

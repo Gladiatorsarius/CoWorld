@@ -92,8 +92,8 @@ public final class HeldChunkCaptureGameTest {
 		var randoms = new ServerChunkRandoms(ignored -> seed(9L));
 		var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
 		var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L);
-		var first = captures.capture(key, boundary);
-		var second = captures.capture(key, boundary);
+		var first = captures.capture(key, boundary).bytes();
+		var second = captures.capture(key, boundary).bytes();
 		if (first.isEmpty() || second.isEmpty()) return "one capture came back empty: " + first.isPresent() + "/"
 			+ second.isPresent();
 		return Arrays.equals(first.get(), second.get()) ? "same:" + first.get().length : "different";

@@ -63,7 +63,7 @@ public final class RejoinGameTest {
 			ChunkHashComparer.ChunkKey chunk) {
 		var level = helper.getLevel();
 		return captures.capture(chunk, new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L))
-			.orElseThrow(() -> new IllegalStateException("the server did not capture its own loaded chunk"));
+			.bytes().orElseThrow(() -> new IllegalStateException("the server did not capture its own loaded chunk"));
 	}
 
 	/**
