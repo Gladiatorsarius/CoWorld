@@ -125,8 +125,11 @@ public final class ResidentChunkGeneralInstall {
 				position.x() + "," + position.z(), refused);
 			return Outcome.REFUSED_BLOCK_EVENTS;
 		} catch (RuntimeException failure) {
-			// The queue was already being replaced and the rollback did not put it back: terrain, metadata and schedules
-			// are the snapshot's, the block events are not, so the caller has to keep this chunk paused.
+			// Not the snapshot's own rows being refused, so what is known here is narrower: the replace threw somewhere
+			// between the paused-tail checks and the rollback, and whether the queue ended up the snapshot's, the old
+			// one, or something between the two is not something this catch can tell. Terrain, metadata and schedules
+			// are already the snapshot's, so the chunk is neither its old state nor the snapshot's and has to stay
+			// paused; the caller is told the block events are the part that is uncertain.
 			CoWorldLog.warn("[install] section failed chunk={} section=block-events reason={}",
 				position.x() + "," + position.z(), failure);
 			return Outcome.REFUSED_BLOCK_EVENTS;

@@ -475,7 +475,7 @@ Any of these declines offloading for the affected world or chunk and makes the a
 | Coordinate validation fails under the validating variant | Decline. |
 | Non-empty `blockEventsToReschedule` at capture | Decline. |
 | More than 256 boundary `block_events` rows in one unit | Decline: the queue is level-global and dispatched on the next tick, so an uncapped list would let a relayed snapshot queue unbounded work for the whole level. |
-| A refusal after the block-event section (light, entities, verification) | Decline, and the caller keeps the chunk paused: the snapshot's block events are already in the level's queue and dispatch on the next tick against a chunk that is neither its old state nor the snapshot's. |
+| A refusal after the block-event section (light, entities, verification) | Decline. The caller keeps the chunk paused, but that does not contain the block events: the queue is level-global and dispatches on the next tick whatever the caller does with the chunk, so those events run against a chunk that is neither its old state nor the snapshot's. Pausing the chunk limits the damage to that chunk; it does not prevent the dispatch. |
 | Non-empty `CollectingNeighborUpdater` at capture | Not checked at capture; the game-test canary is the only reader. |
 | Non-`FULL` `chunk_status` at capture | Decline. |
 | Non-empty `UpgradeData` or non-null `BlendingData` | Decline. |
