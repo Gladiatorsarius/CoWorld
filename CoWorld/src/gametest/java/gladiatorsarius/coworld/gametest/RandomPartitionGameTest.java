@@ -9,6 +9,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
+import java.util.List;
+
 /**
  * The {@code random} root of a captured chunk, filled from the partition the production seed provider creates.
  *
@@ -28,17 +30,14 @@ public final class RandomPartitionGameTest {
 		var target = helper.absolutePos(new BlockPos(0, 1, 0));
 		GameTestCapture.onceAtServerTail(helper, "random partition", level -> {
 			var position = GameTestCapture.chunkOf(target);
-			var key = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), position);
-			var state = new ServerChunkSeeds(new LegacyRandomSource(0x5EEDL)).seedFor(key);
-			var partitions = new RngCapture.Partitions();
-			partitions.install(position, state);
+			var partitions = GameTestCapture.partitionsAt(level, position);
 			var live = partitions.drawsAt(target);
 			// Draw first, so the captured state has to carry a stream that has already moved: a capture that wrote the
 			// seed it was given, and nothing else, cannot pass the continuation check below.
 			for (int draw = 0; draw < DRAWS; draw++) {
 				live.nextInt();
 			}
-			var root = GameTestCapture.rootAt(level, position, partitions);
+			var root = GameTestCapture.rootAtWithPartitions(level, position, List.of(), partitions);
 			var captured = RngCapture.PartitionState.read(root.getCompound("random").orElseThrow());
 			var restoredPartitions = new RngCapture.Partitions();
 			restoredPartitions.install(position, captured);

@@ -119,11 +119,16 @@ public final class ResidentChunkGeneralInstall {
 			// The boundary block events are the snapshot's own next-tick work, so they are replaced with the
 			// scheduled queues and before the recapture that has to equal the snapshot byte for byte.
 			BlockEventCapture.replaceAtPausedTickTail(level, target, batch);
-		} catch (RuntimeException events) {
-			// Terrain, metadata and schedules are already the snapshot's while the block events are not, so the caller
-			// has to keep this chunk paused: that is a warning, not a routine section refusal.
-			CoWorldLog.warn("[install] section refused chunk={} section=block-events reason={}",
-				position.x() + "," + position.z(), events);
+		} catch (IllegalArgumentException refused) {
+			// The snapshot's own rows were refused before anything was written, so this is a routine section refusal.
+			CoWorldLog.info("[install] section refused chunk={} section=block-events reason={}",
+				position.x() + "," + position.z(), refused);
+			return Outcome.REFUSED_BLOCK_EVENTS;
+		} catch (RuntimeException failure) {
+			// The queue was already being replaced and the rollback did not put it back: terrain, metadata and schedules
+			// are the snapshot's, the block events are not, so the caller has to keep this chunk paused.
+			CoWorldLog.warn("[install] section failed chunk={} section=block-events reason={}",
+				position.x() + "," + position.z(), failure);
 			return Outcome.REFUSED_BLOCK_EVENTS;
 		}
 		try {

@@ -56,7 +56,8 @@ public final class SubTickCountRestoreGameTest {
 				ExtraCapture.restoreSubTickCount(level, List.of(first, second));
 				return "a unit whose chunks disagree was accepted";
 			} catch (IllegalArgumentException refused) {
-				return "ok";
+				return "inconsistent sub tick count".equals(refused.getMessage()) ? "ok"
+					: "the unit was refused for another reason: " + refused.getMessage();
 			}
 		});
 	}
@@ -70,7 +71,8 @@ public final class SubTickCountRestoreGameTest {
 				ExtraCapture.restoreSubTickCount(level, List.of(exhausted));
 				return "an exhausted counter was accepted";
 			} catch (IllegalArgumentException refused) {
-				return "ok";
+				return "exhausted sub tick count".equals(refused.getMessage()) ? "ok"
+					: "the counter was refused for another reason: " + refused.getMessage();
 			}
 		});
 	}

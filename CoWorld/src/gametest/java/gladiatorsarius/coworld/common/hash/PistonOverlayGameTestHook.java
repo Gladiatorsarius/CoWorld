@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.hash;
 
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 
 /**
@@ -17,7 +18,7 @@ public final class PistonOverlayGameTestHook {
 
 	public static void set(PistonMovingBlockEntity piston, float progress, float progressO, long lastTicked,
 			int deathTicks) {
-		var data = new net.minecraft.nbt.CompoundTag();
+		var data = new CompoundTag();
 		data.putFloat("progress", progress);
 		data.putFloat("progress_o", progressO);
 		data.putLong("last_ticked", lastTicked);

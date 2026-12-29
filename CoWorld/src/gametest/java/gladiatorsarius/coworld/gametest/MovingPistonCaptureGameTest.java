@@ -26,7 +26,7 @@ public final class MovingPistonCaptureGameTest {
 	private static final float PROGRESS = 0.25F;
 	private static final float PROGRESS_O = 0.75F;
 	private static final long LAST_TICKED = 7L;
-	private static final int DEATH_TICKS = 0;
+	private static final int DEATH_TICKS = 3;
 
 	@GameTest
 	public void aLiveMovingPistonBlockEntityCarriesItsTransientState(GameTestHelper helper) {

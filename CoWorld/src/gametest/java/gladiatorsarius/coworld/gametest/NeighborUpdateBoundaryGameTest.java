@@ -5,6 +5,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -20,7 +21,7 @@ public final class NeighborUpdateBoundaryGameTest {
 	public void theNeighborUpdateQueueIsEmptyAtTheLevelTail(GameTestHelper helper) {
 		var outcome = new AtomicReference<String>("not run");
 		// A timed-out test keeps its listener registered, so the listener stops for good once the assertion has run.
-		var finished = new java.util.concurrent.atomic.AtomicBoolean();
+		var finished = new AtomicBoolean();
 		ServerTickEvents.END_LEVEL_TICK.register(fired -> {
 			if (finished.get() || !"not run".equals(outcome.get()) || fired != helper.getLevel()) return;
 			try {

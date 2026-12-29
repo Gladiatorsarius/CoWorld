@@ -26,6 +26,7 @@ public final class BlockEventBoundaryGameTest {
 		var first = helper.absolutePos(new BlockPos(2, 1, 2));
 		var second = helper.absolutePos(new BlockPos(3, 1, 2));
 		GameTestCapture.onceAtServerTail(helper, "block events", level -> {
+			// blockEvent returns void on 26.3, so the queueing is proved by the capture below rather than by a return.
 			level.blockEvent(first, Blocks.STONE, 7, 9);
 			level.blockEvent(second, Blocks.STONE, 1, 2);
 			CompoundTag root = GameTestCapture.rootAt(level, GameTestCapture.chunkOf(first));

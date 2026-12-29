@@ -41,7 +41,7 @@ public final class NeighborUpdateBoundary {
 	private NeighborUpdateBoundary() {
 	}
 
-	public static synchronized void verify() {
+	private static synchronized void verify() {
 		if (verified) return;
 		try {
 			updater = AdapterAccessor.field(SITE, Level.class, "neighborUpdater", CollectingNeighborUpdater.class);
