@@ -61,7 +61,7 @@ public final class SnapshotSectionsGameTest {
 					new ServerChunkRandoms(ignored -> seed(11L)), LIMITS);
 				byte[] bytes = captures.capture(
 					new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos),
-					new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L)).orElseThrow();
+					new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L)).bytes().orElseThrow();
 				String problem = check.problem(CanonicalReader.decodeRoot(bytes, LIMITS));
 				result.set(problem == null ? "ok" : problem);
 			} catch (RuntimeException failed) {

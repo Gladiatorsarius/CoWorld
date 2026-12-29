@@ -34,6 +34,25 @@ public final class ChunkSnapshotCapture {
 	 */
 	public static byte[] captureAtTickTail(ServerLevel level, LevelChunk chunk, long completedTick,
 			List<? extends Entity> entities, RngCapture.Partitions partitions) {
+		return captureAtTickTail(level, chunk, completedTick, entities, partitions, true);
+	}
+
+	/**
+	 * The same capture without the published light section, for a caller that compares everything but the light. The
+	 * light read is the one part of a capture that can meet the engine's publication gate, so a caller that does not
+	 * need it cannot be refused by a section the engine has queued but not published.
+	 *
+	 * <p>These bytes are not a snapshot: they carry no light rows, so they cannot be hashed as a chunk's state, sent
+	 * to a session, or installed. They exist to be compared against a snapshot by a caller that already holds one, and
+	 * the comparison must leave the light out for the same reason.
+	 */
+	public static byte[] captureAtTickTailWithoutPublishedLight(ServerLevel level, LevelChunk chunk,
+			long completedTick, List<? extends Entity> entities, RngCapture.Partitions partitions) {
+		return captureAtTickTail(level, chunk, completedTick, entities, partitions, false);
+	}
+
+	private static byte[] captureAtTickTail(ServerLevel level, LevelChunk chunk, long completedTick,
+			List<? extends Entity> entities, RngCapture.Partitions partitions, boolean publishedLight) {
 		if (!level.getServer().isSameThread() || level.isHandlingTick()
 			|| completedTick < 0 || level.getGameTime() != completedTick) {
 			throw new IllegalStateException("not the supplied completed level tick");
@@ -54,7 +73,11 @@ public final class ChunkSnapshotCapture {
 			EntityCapture.capture(entities, writer);
 			ScheduledTickCapture.captureBlockTicks(chunk, completedTick, writer);
 			ScheduledTickCapture.captureFluidTicks(chunk, completedTick, writer);
-			ExtraCapture.capture(chunk, writer);
+			if (publishedLight) {
+				ExtraCapture.capture(chunk, writer);
+			} else {
+				ExtraCapture.captureWithoutPublishedLight(chunk, writer);
+			}
 		});
 	}
 

@@ -2,18 +2,17 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.gametest.support.HeldChunk;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.StreamTagVisitor;
 import net.minecraft.nbt.TagType;
-import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.storage.LevelResource;
@@ -46,12 +45,6 @@ public final class HeldChunkCaptureGameTest {
 	 */
 	private static final int VERDICT_TICKS = 200;
 
-	/**
-	 * The hold a child takes on a chunk it means to hash: it loads the chunk and keeps it resident, and it does not
-	 * simulate it, so the content being hashed cannot change under the capture.
-	 */
-	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
-
 	private static RngCapture.PartitionState seed(long value) {
 		var draws = new CompoundTag();
 		draws.putString("kind", RngCapture.State.LEGACY);
@@ -64,32 +57,27 @@ public final class HeldChunkCaptureGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChunkHeldWithoutTickingCapturesTheSameBytesTwice(GameTestHelper helper) {
-		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
-		var held = new ChunkPos((origin.getX() >> 4) + 48, (origin.getZ() >> 4) + 48);
+		var held = HeldChunk.inert(helper);
 		var result = new AtomicReference<String>();
-		var ticks = new int[1];
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (result.get() != null) return;
 			try {
 				var level = helper.getLevel();
-				var source = level.getChunkSource();
-				if (ticks[0]++ == 0) {
-					source.addTicketWithRadius(HOLD, held, 0);
+				var ready = held.at(level);
+				if (ready.problem() != null) {
+					result.set(ready.problem());
 					return;
 				}
-				var chunk = source.getChunk(held.getMinBlockX() >> 4, held.getMinBlockZ() >> 4, ChunkStatus.FULL,
-					false);
-				if (chunk == null) {
-					if (ticks[0] > VERDICT_TICKS - 40) result.set("the held chunk never loaded");
+				if (ready.chunk() == null) return;
+				if (ready.chunk().getFullStatus().isOrAfter(net.minecraft.server.level.FullChunkStatus.BLOCK_TICKING)) {
+					result.set("the held chunk is ticking, so the hold is wrong");
 					return;
 				}
-				if (!(chunk instanceof net.minecraft.world.level.chunk.LevelChunk full)) {
-					result.set("the held chunk is not a full chunk");
-					return;
-				}
-				result.set(full.getFullStatus().isOrAfter(net.minecraft.server.level.FullChunkStatus.BLOCK_TICKING)
-					? "the held chunk is ticking, so the hold is wrong"
-					: captures(level, held));
+				// A capture can be declined for a column the engine has not published yet. This fixture holds an
+				// INERT chunk, so it is the one most exposed to that: it asks again at the next tail rather than
+				// failing on the first refusal.
+				var outcome = captures(level, ready.chunk().getPos());
+				if (outcome != null) result.set(outcome);
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
@@ -103,15 +91,15 @@ public final class HeldChunkCaptureGameTest {
 		});
 	}
 
+	/** The verdict, or null when a capture was declined and the tail should be tried again. */
 	private static String captures(net.minecraft.server.level.ServerLevel level, ChunkPos position) {
 		var key = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), position);
 		var randoms = new ServerChunkRandoms(ignored -> seed(9L));
 		var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
 		var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L);
-		var first = captures.capture(key, boundary);
-		var second = captures.capture(key, boundary);
-		if (first.isEmpty() || second.isEmpty()) return "one capture came back empty: " + first.isPresent() + "/"
-			+ second.isPresent();
+		var first = captures.capture(key, boundary).bytes();
+		var second = captures.capture(key, boundary).bytes();
+		if (first.isEmpty() || second.isEmpty()) return null;
 		return Arrays.equals(first.get(), second.get()) ? "same:" + first.get().length : "different";
 	}
 

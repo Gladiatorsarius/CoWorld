@@ -10,10 +10,32 @@ public final class PublishedLightGate {
 		PublishedLightGate coworld$lightPublicationGate();
 	}
 
-	/** Expected one-shot refusal, distinct from an adapter or result callback failure. */
-	static final class Busy extends IllegalStateException {
+	/**
+	 * Expected one-shot refusal, distinct from an adapter or result callback failure: this tail cannot read the light,
+	 * because the engine's worker is publishing, because a section this column queued has not been published, or
+	 * because the publication moved under the read. Public because the install gametest that retries it is in another
+	 * package; the native tail capture that declines it is in this one.
+	 */
+	public static final class Busy extends IllegalStateException {
+		private final boolean gate;
+
 		Busy() {
 			super("native light reconciliation is in progress");
+			gate = true;
+		}
+
+		/** The same one-shot refusal from a read that found the light mid-publication, with what it saw. */
+		Busy(String reason) {
+			super(reason);
+			gate = false;
+		}
+
+		/**
+		 * Whether this is the gate's own refusal, which any tail may meet, rather than a column whose light has not
+		 * settled: the two are the same answer to a caller that retries, and not the same news in a log.
+		 */
+		public boolean gate() {
+			return gate;
 		}
 	}
 

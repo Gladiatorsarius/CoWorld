@@ -2,6 +2,8 @@ package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.PublishedLightGate;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
@@ -46,6 +48,9 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 	private final ServerChunkRandoms randoms;
 	private final CanonicalReader.Limits limits;
 
+	/** Columns already reported as unreadable, so a column that stays queued is named once rather than every tick. */
+	private final java.util.Set<String> warnedColumns = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
 	public ServerChunkCaptures(Levels levels, Entities entities, ServerChunkRandoms randoms,
 			CanonicalReader.Limits limits) {
 		this.levels = Objects.requireNonNull(levels, "levels");
@@ -55,24 +60,45 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 	}
 
 	@Override
-	public Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, ChunkSnapshotSender.Boundary boundary) {
+	public ChunkSnapshotSender.Captures.Captured capture(ChunkHashComparer.ChunkKey chunk,
+			ChunkSnapshotSender.Boundary boundary) {
 		return capture(chunk, boundary, Set.of());
 	}
 
 	@Override
-	public Optional<byte[]> capture(ChunkHashComparer.ChunkKey chunk, ChunkSnapshotSender.Boundary boundary,
-			Set<UUID> carriedMembers) {
+	public ChunkSnapshotSender.Captures.Captured capture(ChunkHashComparer.ChunkKey chunk,
+			ChunkSnapshotSender.Boundary boundary, Set<UUID> carriedMembers) {
 		Objects.requireNonNull(chunk, "chunk");
 		Objects.requireNonNull(boundary, "boundary");
 		Objects.requireNonNull(carriedMembers, "carriedMembers");
 		ServerLevel level = levels.level(chunk.dimension());
-		if (level == null) return Optional.empty();
-		if (level.isHandlingTick()) return Optional.empty();
+		// Nothing has been read yet on any of these, so a caller may give the tick's capture back.
+		if (level == null) return ChunkSnapshotSender.Captures.Captured.declined(false);
+		if (level.isHandlingTick()) return ChunkSnapshotSender.Captures.Captured.declined(false);
 		LevelChunk loaded = level.getChunkSource().getChunkNow(chunk.position().x(), chunk.position().z());
-		if (loaded == null) return Optional.empty();
+		if (loaded == null) return ChunkSnapshotSender.Captures.Captured.declined(false);
 		randoms.adopt(chunk);
-		return Optional.of(ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
-			withoutEntities(entities.entities(level, chunk.position()), carriedMembers), randoms.partitions(chunk.dimension())));
+		try {
+			var captured = ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
+				withoutEntities(entities.entities(level, chunk.position()), carriedMembers),
+				randoms.partitions(chunk.dimension()));
+			warnedColumns.remove(chunk.dimension() + "@" + chunk.position());
+			return ChunkSnapshotSender.Captures.Captured.of(captured);
+		} catch (PublishedLightGate.Busy busy) {
+			// A column whose light has not settled is a tail this capture cannot read, and the sender asks again on a
+			// later tick. Letting it out would abort the whole tick's snapshot planning for every session over one
+			// column. The gate's own refusal is the engine's normal one-shot answer and stays at debug; a column that
+			// stays queued is worth one warning, not one per tick for as long as it lasts.
+			if (busy.gate()) {
+				CoWorldLog.debug("[sync] snapshot capture declined: light publication busy");
+			} else if (warnedColumns.add(chunk.dimension() + "@" + chunk.position())) {
+				CoWorldLog.warn("[sync] snapshot capture declined chunk={},{} reason={}", chunk.position().x(),
+					chunk.position().z(), busy.getMessage());
+			}
+			// The blocks, the entities and the queues were already written before the light read was refused, so this
+			// attempt spent the work the caller's budget bounds and must not give it back.
+			return ChunkSnapshotSender.Captures.Captured.declined(true);
+		}
 	}
 
 	/**

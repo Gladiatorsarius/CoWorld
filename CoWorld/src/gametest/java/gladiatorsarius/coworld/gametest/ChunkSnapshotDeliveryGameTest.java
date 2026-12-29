@@ -119,6 +119,7 @@ public final class ChunkSnapshotDeliveryGameTest {
 							new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed()), LIMITS)
 							.capture(chunk, new ChunkSnapshotSender.Boundary(first.completedTick(), first.version(),
 								first.generation()))
+							.bytes()
 							.orElseThrow(() -> new IllegalStateException("the chunk was not captured directly")));
 					}
 					case 1 -> {
