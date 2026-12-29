@@ -49,7 +49,22 @@ class SubServerTpsMeterTest {
 		meter.tick(0);
 
 		assertEquals(1, meter.tick(1_000_000_000L).orElseThrow().completedTicks());
-		assertEquals(1_000_000_000L, meter.tick(2_000_000_000L).orElseThrow().elapsedNanos());
+		SubServerTpsMeter.Sample second = meter.tick(2_000_000_000L).orElseThrow();
+		assertEquals(1_000_000_000L, second.elapsedNanos());
+		assertEquals(1, second.completedTicks(), "the new window counts its own ticks, not the last window's");
+	}
+
+	@Test
+	void theWindowStartsAtTheFirstTicksTimestamp() {
+		SubServerTpsMeter meter = new SubServerTpsMeter(1);
+
+		assertTrue(meter.tick(7_000_000_000L).isEmpty());
+
+		SubServerTpsMeter.Sample sample = meter.tick(8_000_000_000L).orElseThrow();
+
+		assertEquals(1_000_000_000L, sample.elapsedNanos(),
+			"the window's clock starts on its first tick, not at zero");
+		assertEquals(1, sample.ticksPerSecond());
 	}
 
 	@Test
