@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.handover.HandBackMemberInstall;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotAssembly;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
@@ -12,7 +13,6 @@ import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkEntities;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -66,8 +66,8 @@ public final class HandBackInstallGameTest {
 		var written = new AtomicReference<Boolean>();
 		var problem = new AtomicReference<String>();
 		var step = new AtomicInteger();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (problem.get() != null || (result.get() != null && result.get().installed())) return;
+		var probe = TickProbe.open(VERDICT_TICKS, server -> {
+			if (problem.get() != null || (result.get() != null && result.get().installed())) return true;
 			try {
 				var tick = step.getAndIncrement();
 				if (captured.get() == null) {
@@ -78,16 +78,16 @@ public final class HandBackInstallGameTest {
 						.bytes().orElse(null);
 					// A column whose light the engine has not published declines the capture: this tick stages
 					// nothing and the next one asks again, rather than failing the fixture over a busy engine.
-					if (bytes == null) return;
+					if (bytes == null) return false;
 					before.set(level.getBlockState(target));
 					captured.set(new HandBackSnapshotAssembly.Assembled(1L, dimension, chunkPos, level.getGameTime(),
 						0L, 0L, bytes));
 					// A write the install has to undo, so the test proves a real write and not a no-op.
 					level.setBlock(target, before.get().isAir()
 						? Blocks.DIRT.defaultBlockState() : Blocks.AIR.defaultBlockState(), 3);
-					return;
+					return false;
 				}
-				if (tick < 2) return;
+				if (tick < 2) return false;
 				var state = captured.get();
 				if (written.get() == null) {
 					var installed = HandBackMemberInstall.install(level, state, LIMITS,
@@ -96,7 +96,7 @@ public final class HandBackInstallGameTest {
 					written.set(Boolean.TRUE);
 					// The install's own tail is already the verdict when it does not defer.
 					if (installed.installed()) atVerdict.set(level.getBlockState(target));
-					return;
+					return false;
 				}
 				if (result.get() != null && result.get().pending()) {
 					var verdict = HandBackMemberInstall.verify(level, state, LIMITS,
@@ -109,10 +109,12 @@ public final class HandBackInstallGameTest {
 			} catch (Throwable thrown) {
 				problem.set(thrown.getClass().getName() + ": " + thrown.getMessage());
 			}
+			return false;
 		});
 
 		// The light worker's publish time is not fixed, so the test waits for the verdict rather than counting ticks.
 		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			var outcome = result.get();
 			helper.assertTrue(outcome != null, "the install never ran");

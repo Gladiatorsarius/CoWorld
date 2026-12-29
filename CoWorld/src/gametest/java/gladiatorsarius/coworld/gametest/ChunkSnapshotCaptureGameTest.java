@@ -2,11 +2,11 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -40,8 +40,7 @@ public final class ChunkSnapshotCaptureGameTest {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunkPos = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		var probe = TickProbe.open(server -> {
 			try {
 				var level = helper.getLevel();
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos);
@@ -54,19 +53,20 @@ public final class ChunkSnapshotCaptureGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
-			helper.assertTrue("same".equals(result.get()), "capture was not repeatable: " + result.get());
-			helper.succeed();
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue("same".equals(result.get()),
+				"capture was not repeatable: " + result.get());
 		});
 	}
 
 	@GameTest
 	public void anUnloadedChunkIsNotCaptured(GameTestHelper helper) {
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		var probe = TickProbe.open(server -> {
 			try {
 				var level = helper.getLevel();
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), new ChunkPos(9_000, 9_000));
@@ -77,11 +77,13 @@ public final class ChunkSnapshotCaptureGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
-			helper.assertTrue("empty".equals(result.get()), "an unloaded chunk was captured: " + result.get());
-			helper.succeed();
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue("empty".equals(result.get()),
+				"an unloaded chunk was captured: " + result.get());
 		});
 	}
 }

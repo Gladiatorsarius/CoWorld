@@ -2,9 +2,9 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.hash.PlainSlotState;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.deltasync.LevelChunkSlots;
 import gladiatorsarius.coworld.server.deltasync.ServerChunkInstall;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -22,13 +22,15 @@ import java.util.concurrent.atomic.AtomicReference;
  * lands in. The write is made at the end of the tick, where the level is not handling one.
  */
 public final class ChangeRecordInstallGameTest {
-	@GameTest(maxTicks = 200)
+	/** The install verdict bound the tests wait on. */
+	private static final int VERDICT_TICKS = 200;
+
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChangeRecordAppliesIntoTheLiveChunkAndRestores(GameTestHelper helper) {
 		var base = helper.absolutePos(new BlockPos(4, 3, 4));
 		var chunkPos = new ChunkPos(base.getX() >> 4, base.getZ() >> 4);
 		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			try {
 				var level = helper.getLevel();
 				level.getChunk(chunkPos.x(), chunkPos.z());
@@ -49,12 +51,13 @@ public final class ChangeRecordInstallGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
 
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue("applied and restored".equals(result.get()),
 				"a change record did not apply into the live chunk: " + result.get());
-			helper.succeed();
 		});
 	}
 }

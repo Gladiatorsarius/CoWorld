@@ -2,11 +2,11 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -52,8 +52,8 @@ public final class SnapshotSectionsGameTest {
 	private static void captureAtTickTail(GameTestHelper helper, BlockPos target,
 			ServerChunkCaptures.Entities entities, Check check) {
 		var result = new AtomicReference<String>("not run");
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (!"not run".equals(result.get())) return;
+		var probe = TickProbe.open(server -> {
+			if (!"not run".equals(result.get())) return true;
 			try {
 				var level = helper.getLevel();
 				var chunkPos = new ChunkPos(target.getX() >> 4, target.getZ() >> 4);
@@ -67,10 +67,11 @@ public final class SnapshotSectionsGameTest {
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
+			return true;
 		});
-		helper.runAfterDelay(4, () -> {
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
 			helper.assertTrue("ok".equals(result.get()), "snapshot section: " + result.get());
-			helper.succeed();
 		});
 	}
 
