@@ -109,8 +109,10 @@ public final class PlayerBorderRoundTripGameTest {
 		// 6. The crossing home lifts the freeze, and the player is this server's again.
 		decided.set(crossing(32L, real.getUUID(), OwnershipLedger.RealServer.INSTANCE));
 		var home = freezes.accept(moved(real.getUUID(), 32L));
-		helper.assertTrue(home == PlayerBorderFreezes.Outcome.LIFTED || home == PlayerBorderFreezes.Outcome.UNCHANGED,
-			"coming home did not leave the player published: " + home);
+		// LIFTED, not LIFTED-or-UNCHANGED: the player was frozen, so a crossing home has something to lift, and an
+		// assertion that accepts UNCHANGED passes whether the lift happened or not.
+		helper.assertTrue(home == PlayerBorderFreezes.Outcome.LIFTED,
+			"coming home did not lift the freeze: " + home);
 		helper.assertTrue(!freeze.frozen(real.getUUID()), "the player is still frozen after coming home");
 		helper.succeed();
 	}
