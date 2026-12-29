@@ -230,6 +230,7 @@ public final class BorderBandCaptureDriver {
                 && topology.revision(dimension, boundary.second()) != null) {
             if (queue.add(new Tracked(dimension, boundary))) {
                 queuedTotal++;
+                topology.noteQueued(dimension, boundary);
             }
         }
     }
@@ -423,6 +424,7 @@ public final class BorderBandCaptureDriver {
     private Outcome visit(MinecraftServer server, Tracked tracked, int budget) {
         var dimension = tracked.dimension();
         var boundary = tracked.boundary();
+        topology.noteVisited(dimension, boundary);
         var height = buildHeights.get(dimension);
         if (height == null) {
             return new Outcome(0, 0, true);

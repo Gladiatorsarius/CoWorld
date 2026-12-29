@@ -243,6 +243,36 @@ public final class BorderTopology {
         }
     }
 
+    /** How often each boundary was queued for capture and how often it was visited, per dimension. */
+    private final Map<String, Map<Boundary, int[]>> captureCounts = new HashMap<>();
+
+    /** Records that a boundary was queued for capture, which is the only way its band is ever read. */
+    public void noteQueued(String dimension, Boundary boundary) {
+        counts(dimension, boundary)[0]++;
+    }
+
+    /** Records that a boundary was visited, whether or not a side was read. */
+    public void noteVisited(String dimension, Boundary boundary) {
+        counts(dimension, boundary)[1]++;
+    }
+
+    /** How many times a boundary was queued for capture. Zero means nothing ever marked it dirty. */
+    public int queuedEver(String dimension, Boundary boundary) {
+        var counts = captureCounts.getOrDefault(dimension, Map.of()).get(boundary);
+        return counts == null ? 0 : counts[0];
+    }
+
+    /** How many times a boundary was visited by the capture driver. */
+    public int visits(String dimension, Boundary boundary) {
+        var counts = captureCounts.getOrDefault(dimension, Map.of()).get(boundary);
+        return counts == null ? 0 : counts[1];
+    }
+
+    private int[] counts(String dimension, Boundary boundary) {
+        return captureCounts.computeIfAbsent(dimension, ignored -> new HashMap<>())
+            .computeIfAbsent(boundary, ignored -> new int[2]);
+    }
+
     /** The dimensions this server tracks at least one chunk in, as a snapshot the caller may iterate. */
     public Set<String> dimensions() {
         if (dimensionSnapshotVersion != dimensionVersion) {
