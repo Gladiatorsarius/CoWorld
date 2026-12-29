@@ -265,21 +265,20 @@ public final class ClientNetworkBridge {
 	private void toChildSnapshot(SnapshotPackets.Snapshot snapshot) {
 		var relay = handovers;
 		int room = relay == null ? -1 : relay.intakeRoom();
-		if (room > 0) {
-			// The child said it has room again: what this client held while the intake was full goes first, oldest
-			// snapshot first, up to the room it reported. Nothing is sent twice: a held snapshot leaves the hold
-			// when it is relayed.
-			for (var held : snapshotHold.take(room)) {
-				relaySnapshot(held);
-			}
-		} else if (room == 0) {
-			// A full intake refuses what it is given, so the snapshot waits here instead of being dropped there.
-			if (!snapshotHold.hold(snapshot)) {
-				CoWorldLog.debug("[subserver] snapshot hold full chunk={},{}", snapshot.x(), snapshot.z());
-			}
+		// Every snapshot goes into the hold first, so a relay never overtakes one already waiting and a snapshot
+		// that cannot be held is reported instead of being sent into a refusal. A child that has not reported a
+		// room yet is not assumed to have one: it reports its room at its first tick tail, before it can install
+		// anything, so waiting for that number costs one report and prevents the burst that fills the intake.
+		if (!snapshotHold.hold(snapshot)) {
+			CoWorldLog.debug("[subserver] snapshot hold full chunk={},{}", snapshot.x(), snapshot.z());
 			return;
 		}
-		relaySnapshot(snapshot);
+		if (room <= 0) {
+			return;
+		}
+		for (var held : snapshotHold.take(room)) {
+			relaySnapshot(held);
+		}
 	}
 
 	/** One snapshot down the link, framed in as many parts as its bytes need. */
