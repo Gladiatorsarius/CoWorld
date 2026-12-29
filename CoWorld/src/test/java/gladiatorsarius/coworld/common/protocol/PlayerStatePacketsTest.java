@@ -10,6 +10,8 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerStatePacketsTest {
@@ -218,5 +220,34 @@ class PlayerStatePacketsTest {
 
 	private static byte[] cursor() {
 		return new byte[]{10, 0, 0};
+	}
+
+	@Test
+	void aStateAtTheFrameBoundCrossesTheLink() {
+		// The whole point of MAX_TOTAL_BYTES: the largest state this payload allows must still be one link frame,
+		// because that is how it travels. Before the bound, a state at both field caps was accepted here and then
+		// thrown out by the relay as a payload that does not cross the link.
+		var transfer = transfer(PlayerStatePackets.MAX_SAVED_DATA_BYTES, PlayerStatePackets.MAX_CURSOR_BYTES);
+
+		var frame = gladiatorsarius.coworld.common.handover.HandoverRelay.frame(transfer);
+
+		assertTrue(frame.length <= gladiatorsarius.coworld.common.protocol.SubServerLink.MAX_FRAME_BYTES,
+			"the largest allowed state does not fit one link frame: " + frame.length);
+		var decoded = assertInstanceOf(PlayerStatePackets.Transfer.class,
+			gladiatorsarius.coworld.common.handover.HandoverRelay.payload(frame));
+		assertEquals(transfer.savedData().length, decoded.savedData().length);
+	}
+
+	@Test
+	void aStatePastTheFrameBoundIsRefusedWhole() {
+		assertThrows(IllegalArgumentException.class,
+			() -> transfer(PlayerStatePackets.MAX_SAVED_DATA_BYTES + 1, 1),
+			"a state that cannot cross the link was accepted");
+	}
+
+	private static PlayerStatePackets.Transfer transfer(int savedBytes, int cursorBytes) {
+		return new PlayerStatePackets.Transfer(new UUID(0L, 21L), new UUID(0L, 22L), 40L,
+			net.minecraft.resources.Identifier.withDefaultNamespace("overworld"), 0.0, 0.0, 0.0, 1L, false,
+			new byte[savedBytes], new byte[cursorBytes]);
 	}
 }
