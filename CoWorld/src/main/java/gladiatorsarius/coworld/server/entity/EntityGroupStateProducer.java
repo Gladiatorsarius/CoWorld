@@ -30,6 +30,13 @@ public final class EntityGroupStateProducer {
 	}
 
 	/** One group, ready to send: its members in the order the destination must write them. */
+	/** A member whose captured state is larger than one link frame carries, which no retry can change. */
+	public static final class MemberTooLarge extends RuntimeException {
+		private MemberTooLarge(java.util.UUID member, RuntimeException cause) {
+			super("member state too large: " + member, cause);
+		}
+	}
+
 	public record Produced(Group group, List<Member> members) {
 		public Produced {
 			Objects.requireNonNull(group, "group");
@@ -64,7 +71,13 @@ public final class EntityGroupStateProducer {
 			var state = states.state(member);
 			// One missing member refuses the group: a short group is not a transfer.
 			if (state.isEmpty()) return Optional.empty();
-			members.add(new Member(member, state.get()));
+			try {
+				members.add(new Member(member, state.get()));
+			} catch (IllegalArgumentException tooLarge) {
+				// The captured state is larger than one frame can carry. No retry can shrink it, so the caller must
+				// refuse the group as too large instead of counting it against the momentary-unreadable budget.
+				throw new MemberTooLarge(member, tooLarge);
+			}
 		}
 		return Optional.of(new Produced(group, members));
 	}

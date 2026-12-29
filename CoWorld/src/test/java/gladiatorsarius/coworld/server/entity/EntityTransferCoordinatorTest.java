@@ -164,6 +164,60 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
+	void aGroupLargerThanTheProtocolDescribesIsRefusedAndTheLevelKeepsReconciling() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		var hugeLead = new UUID(0L, 0x900);
+		var passengers = new UUID[GroupPackets.MAX_MEMBERS];
+		var roster = new Roster().at(hugeLead, 1, 1).at(LEAD, 145, 145);
+		for (int index = 0; index < passengers.length; index++) {
+			passengers[index] = new UUID(0L, 0x1000L + index);
+			roster.at(passengers[index], 2, 2);
+		}
+		roster.riding(hugeLead, passengers);
+		coordinator.tick(OVERWORLD, 40, roster, committed, states(true));
+
+		// Both chunks move to the sub-server: the small group travels, the one the protocol cannot describe does not.
+		int begun = coordinator.tick(OVERWORLD, 41, roster,
+			committed.owns(new ChunkPos(0, 0), OFFLOADED).owns(new ChunkPos(9, 9), OFFLOADED), states(true));
+
+		assertEquals(1, begun);
+		assertEquals(1, delivery.sent.size());
+		assertEquals(LEAD, delivery.sent.getFirst().lead());
+		assertTrue(coordinator.mayTick(hugeLead), "a group that was refused was never held");
+	}
+
+	@Test
+	void aBoundaryWithoutTheGroupDoesNotHandItsRefusalsAFreshBudget() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 39, horseAndRider(), committed, states(true));
+		var offloaded = committed.owns(new ChunkPos(0, 0), OFFLOADED);
+		long tick = 40;
+		// Four attempts the destination answered failed, each after the backoff the last one set.
+		for (int attempt = 1; attempt <= 4; attempt++) {
+			assertEquals(1, coordinator.tick(OVERWORLD, tick, horseAndRider(), offloaded, states(true)));
+			assertTrue(coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 7, tick, tick,
+				new SubServer(SESSION)));
+			tick += EntityTransferCoordinator.RETRY_TICKS;
+		}
+		// One boundary the level does not show the group in, between its fourth and fifth attempt.
+		assertEquals(0, coordinator.tick(OVERWORLD, tick - 10, new Roster(), offloaded, states(true)));
+		assertEquals(1, coordinator.tick(OVERWORLD, tick, horseAndRider(), offloaded, states(true)));
+		assertTrue(coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 7, tick, tick,
+			new SubServer(SESSION)));
+		for (long later = tick + EntityTransferCoordinator.RETRY_TICKS; later < tick + 400;
+				later += EntityTransferCoordinator.RETRY_TICKS) {
+			assertEquals(0, coordinator.tick(OVERWORLD, later, horseAndRider(), offloaded, states(true)));
+		}
+
+		assertEquals(5, delivery.sent.size(),
+			"the fifth attempt was its last, so the boundary without the group gave it no fresh budget");
+	}
+
+	@Test
 	void aLeadCrossingSendsTheWholeGroupOnceAndHoldsEveryMember() {
 		var delivery = new Delivery();
 		var committed = new Committed();
@@ -488,26 +542,6 @@ class EntityTransferCoordinatorTest {
 		assertEquals(0, coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED),
 			states(true)));
 		assertTrue(coordinator.mayTick(LEAD), "the hold the send left behind is released");
-	}
-
-	@Test
-	void theCountOfFailedAttemptsGrowsWithEveryRefusal() {
-		var delivery = new Delivery();
-		var committed = new Committed();
-		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
-		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
-		committed.owns(new ChunkPos(0, 0), OFFLOADED);
-		coordinator.tick(OVERWORLD, 41, horseAndRider(), committed, states(true));
-		coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 7, 41, 41, new SubServer(SESSION));
-
-		assertEquals(1, coordinator.failures(OVERWORLD, LEAD));
-
-		coordinator.tick(OVERWORLD, 61, horseAndRider(), committed, states(true));
-
-		assertEquals(1, coordinator.failures(OVERWORLD, LEAD), "a send does not clear the count it was refused for");
-		coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 7, 61, 61, new SubServer(SESSION));
-
-		assertEquals(2, coordinator.failures(OVERWORLD, LEAD));
 	}
 
 	@Test

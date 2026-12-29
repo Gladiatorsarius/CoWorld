@@ -137,6 +137,8 @@ public final class EntityTransferCoordinator {
 	private final Map<Identifier, Map<UUID, Owner>> authority = new HashMap<>();
 	/** When each member was last in its level's roster, per dimension, so a member that left is forgotten. */
 	private final Map<Identifier, Map<UUID, Long>> lastSeen = new HashMap<>();
+	/** When each refused lead was last in its level's roster, so a flicker does not hand it a fresh budget. */
+	private final Map<Identifier, Map<UUID, Long>> refusalSeen = new HashMap<>();
 	/** How many times a group has been refused, and when it may try again, per dimension and lead. */
 	private final Map<Identifier, Map<UUID, Refused>> refused = new HashMap<>();
 	/** The attempt id of the payloads this server has sent, which the destination echoes back. */
@@ -164,12 +166,14 @@ public final class EntityTransferCoordinator {
 		var owners = authority.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var seen = lastSeen.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var refusals = refused.computeIfAbsent(dimension, unused -> new HashMap<>());
+		var refusedSeen = refusalSeen.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var byChunk = new HashMap<ChunkPos, Ownership>();
 		var destinations = new HashMap<UUID, Ownership>();
 		for (Group group : topology.groups().values()) {
 			Ownership destination = committed.ownership(group.chunk());
 			byChunk.put(group.chunk(), destination);
 			destinations.put(group.lead(), destination);
+			refusedSeen.put(group.lead(), completedTick);
 			// A member nobody has seen yet is where its group is: spawning or joining is not a crossing.
 			for (UUID member : group.members()) {
 				owners.putIfAbsent(member, destination.owner());
@@ -230,10 +234,19 @@ public final class EntityTransferCoordinator {
 				CoWorldLog.debug("[entity] group kept dimension={} lead={} reason=real server", dimension, lead);
 				continue;
 			}
+			// A group larger than the protocol describes can never travel, and building its payload would throw out of
+			// this boundary and end the reconcile for the whole level: refuse it here, before a capture is taken.
+			if (candidate.group().members().size() > GroupPackets.MAX_MEMBERS) {
+				refused(dimension, completedTick, lead, candidate, "too large");
+				continue;
+			}
 			Optional<EntityGroupStateProducer.Produced> produced;
 			try {
 				produced = EntityGroupStateProducer.produce(candidate.group(), topology.riding(), topology.leashes(),
 					states);
+			} catch (EntityGroupStateProducer.MemberTooLarge tooLarge) {
+				refused(dimension, completedTick, lead, candidate, "too large");
+				continue;
 			} catch (RuntimeException unreadable) {
 				// One group the level cannot read must not stop the others in this dimension from being reconciled.
 				refused(dimension, completedTick, lead, candidate, "incomplete");
@@ -245,9 +258,17 @@ public final class EntityTransferCoordinator {
 				continue;
 			}
 			long attempt = ++attempts;
-			var payload = new GroupPackets.EntityGroupState(attempt, dimension, lead,
-				candidate.group().chunk(), candidate.destination().generation(), completedTick,
-				produced.get().members());
+			GroupPackets.EntityGroupState payload;
+			try {
+				payload = new GroupPackets.EntityGroupState(attempt, dimension, lead,
+					candidate.group().chunk(), candidate.destination().generation(), completedTick,
+					produced.get().members());
+			} catch (RuntimeException undescribable) {
+				// The count check above should have caught this; anything else the protocol refuses here is just as
+				// permanent, so it is refused the same way rather than ending this level's reconcile.
+				refused(dimension, completedTick, lead, candidate, "too large");
+				continue;
+			}
 			// The child frames this group into one link frame, so a group that cannot fit one can never be installed:
 			// refuse it here, before anything is held, rather than let the destination time out on it.
 			if (payload.encodedSize() > GroupPackets.GROUP_PAYLOAD_LIMIT) {
@@ -298,7 +319,16 @@ public final class EntityTransferCoordinator {
 			seen.remove(id);
 		}
 		seen.keySet().retainAll(owners.keySet());
-		refusals.keySet().retainAll(topology.groups().keySet());
+		// A refusal is forgotten by the same window as authority: a group the level misses for one boundary must not
+		// come back with a fresh budget and five more captures.
+		for (var lead = refusals.keySet().iterator(); lead.hasNext();) {
+			UUID id = lead.next();
+			long seenAt = refusedSeen.getOrDefault(id, completedTick);
+			if (completedTick - seenAt <= AUTHORITY_WINDOW_TICKS) continue;
+			lead.remove();
+			refusedSeen.remove(id);
+		}
+		refusedSeen.keySet().retainAll(refusals.keySet());
 		return begun;
 	}
 
@@ -406,17 +436,11 @@ public final class EntityTransferCoordinator {
 		}
 	}
 
-	/** How many failed attempts one group has been counted for, for a test that has to see the count itself. */
-	int failures(Identifier dimension, UUID lead) {
-		var byLead = refused.get(dimension);
-		var record = byLead == null ? null : byLead.get(lead);
-		return record == null ? 0 : record.count();
-	}
-
 	/** Forget everything, for a shutdown that ends the server rather than a transfer that ended. */
 	public void clear() {
 		authority.clear();
 		lastSeen.clear();
+		refusalSeen.clear();
 		refused.clear();
 		transfers.clear();
 		installs.clear();
