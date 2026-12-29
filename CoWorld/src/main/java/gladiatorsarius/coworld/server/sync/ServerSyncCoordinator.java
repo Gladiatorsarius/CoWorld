@@ -37,6 +37,7 @@ import gladiatorsarius.coworld.common.sync.ExecutionSnapshot;
 import gladiatorsarius.coworld.common.sync.FrozenExecutionSource;
 import gladiatorsarius.coworld.common.sync.IdentityStore;
 import gladiatorsarius.coworld.common.sync.ManifestBuilder;
+import gladiatorsarius.coworld.common.sync.ManifestHashCache;
 import gladiatorsarius.coworld.common.sync.RuntimeArtifactSelection;
 import gladiatorsarius.coworld.common.sync.SelectedRoots;
 import gladiatorsarius.coworld.common.sync.SyncAdmission;
@@ -68,6 +69,8 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	/** The players a chunk snapshot may be queued for, kept past file admission: snapshots outlive it. */
 	private final Map<ServerPlayer, SnapshotSession> snapshotSessions = new ConcurrentHashMap<>();
 	private final ExecutorService manifestExecutor = boundedExecutor("coworld-sync-manifest", 16);
+	/** Digests of this installation's execution files, reused while their size and modification time are unchanged. */
+	private final ManifestHashCache manifestHashes = new ManifestHashCache();
 	private final ExecutorService readExecutor = boundedExecutor("coworld-sync-read", 64);
 
 	private static ExecutorService boundedExecutor(String name, int queued) {
@@ -262,7 +265,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 				return;
 			}
-			ExecutionSnapshot snapshot = new ManifestBuilder().build(roots, ceiling - headerBytes);
+			ExecutionSnapshot snapshot = new ManifestBuilder(manifestHashes).build(roots, ceiling - headerBytes);
 			SyncManifest manifest = manifest(sessionId, identity, release, minecraft,
 				snapshot.artifact(), snapshot.manifest());
 			session.manifestBytes = encodedSize(manifest);
