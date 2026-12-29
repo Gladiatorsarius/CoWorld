@@ -58,6 +58,11 @@ public final class SnapshotGeneralInstallGameTest {
 	 * hold's own timeout of 400, which is what releases the chunk.
 	 */
 	private static final int VERDICT_TICKS = 320;
+	/**
+	 * How many tails the entity check waits after the install's verdict. An entity created at a paused tail reaches the
+	 * level's own lookup only when the entity manager registers it, which is a later tick.
+	 */
+	private static final int ENTITY_SETTLE_TICKS = 5;
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aHeldChunkThatDiffersFromTheSnapshotIsReplacedByIt(GameTestHelper helper) {
@@ -163,6 +168,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var tick = new AtomicInteger();
 		var carried = new AtomicReference<UUID>();
 		var destinationStand = new AtomicReference<net.minecraft.world.entity.Entity>();
+		var settled = new AtomicInteger();
 		var destination = new AtomicReference<UUID>();
 		var inSnapshot = new AtomicReference<net.minecraft.world.entity.Entity>();
 		// Both lookups, taken at the tail that produced the verdict: the entity manager's UUID lookup and the chunk
@@ -226,12 +232,19 @@ public final class SnapshotGeneralInstallGameTest {
 				installThenVerify(level, chunk, snapshotBytes.get(), withStands(level, chunk, inSnapshot.get(),
 					destinationStand.get()), result, pending);
 				if (result.get() != null && atVerdict.get() == null) {
+					// The verdict tail is not evidence about the entity yet. The install creates it at a paused tail,
+					// which hands it to the entity manager; the manager registers it on a later tick, and until then
+					// neither the identity lookup nor the chunk query finds it. The check runs a few tails later, and it
+					// still fails if the entity never appears - a wrong entity, a wrong chunk or an install that never
+					// created it all stay failures.
+					if (++settled < ENTITY_SETTLE_TICKS) return;
 					var found = level.getEntity(carried.get());
 					var seen = entitiesOf(level, chunk).stream()
 						.anyMatch(entity -> entity.getUUID().equals(carried.get()));
 					byId.set(found != null);
 					byChunkQuery.set(seen);
-					atVerdict.set("byId=" + (found == null ? "null" : found.position().toString()) + " inChunk=" + seen);
+					atVerdict.set("after " + settled + " tails byId=" + (found == null ? "null"
+						: found.position().toString()) + " inChunk=" + seen);
 				}
 			} catch (RuntimeException failure) {
 				problem.set(describe(failure));
