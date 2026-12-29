@@ -154,7 +154,8 @@ public final class PlayerBorderHandoverGameTest {
 		commit(ledger, dimension, chunk, session, 10);
 		var coordinator = coordinator(ledger, level.getServer());
 		var player = standing(dimension, chunk.x() * 16 - 0.1, chunk.z() * 16 + 8.0);
-		var across = standing(dimension, chunk.x() * 16 + 0.1, chunk.z() * 16 + 8.0);
+		// The same player one step further east: a crossing is one player moving, not two players standing.
+		var across = step(player, 0.2);
 
 		coordinator.tick(20, List.of(player));
 		coordinator.tick(21, List.of(across));
@@ -187,7 +188,8 @@ public final class PlayerBorderHandoverGameTest {
 		commit(ledger, dimension, chunk, session, 10);
 		var coordinator = coordinator(ledger, level.getServer());
 		var player = standing(dimension, chunk.x() * 16 - 40.0, chunk.z() * 16 + 8.0);
-		var landed = standing(dimension, chunk.x() * 16 + 2.0, chunk.z() * 16 + 8.0);
+		// The same player, landed inside the chunk: a teleport is one player jumping, not two players standing.
+		var landed = new Standing(player.playerId(), dimension, chunk.x() * 16 + 2.0, chunk.z() * 16 + 8.0);
 
 		coordinator.tick(30, List.of(player));
 		coordinator.tick(31, List.of(landed));
