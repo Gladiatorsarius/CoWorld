@@ -185,7 +185,10 @@ jobs:
           }
           # The readiness marker is a message-only tag on purpose: a real install prints "[thread/LEVEL]: <message>" with
           # no logger name, so a marker that names the logger - as a dev run prints it - can never match here.
-          (cd server && exec timeout --kill-after=5s 900 java -Xmx2G -jar fabric-server-launch.jar nogui) > server.log 2>&1 &
+          # 2G was not enough headroom for the execution-file transfer: the server's tick rate decayed from 20/s to one
+          # tick every nine seconds and then stopped, which is what heap pressure looks like from outside. The
+          # transfer is the whole execution root, hundreds of megabytes, and the job has the memory to give it.
+          (cd server && exec timeout --kill-after=5s 900 java -Xmx4G -jar fabric-server-launch.jar nogui) > server.log 2>&1 &
           echo $! > server.pid
           for i in $(seq 1 240); do
             if grep -Fq '[ownership] spine ready' server.log && grep -Fq 'Done (' server.log; then
@@ -275,6 +278,16 @@ jobs:
             echo "=== $f"
             tail -150 "$f" || true
           done
+      - name: show the end of the server log
+        # A server that dies mid-transfer leaves the client waiting with no CoWorld line at all: no abort, no error, no
+        # disconnect. The end of the server's own log is the only place that says whether the process was killed, ran
+        # out of memory, or simply stopped writing. Its own step, because annotations are capped per step.
+        if: always()
+        run: |
+          echo '--- the dedicated server log, last 9 lines ---'
+          tail -9 server.log 2>/dev/null \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
       - name: stop the dedicated server
         if: always()
         run: |
