@@ -155,6 +155,13 @@ public final class ResidentChunkGeneralInstall {
 					differingEntity(expectedEntities, capturedEntities));
 				return Outcome.REFUSED_ENTITIES;
 			}
+		} catch (PublishedLightGate.Busy busy) {
+			// The recapture reads the published light, and a section this install queued may not be published yet, so
+			// the read is a wait and not an entity refusal. The chunk is already the snapshot's, so the caller takes
+			// the verification at a later tail instead of dropping a correct install.
+			CoWorldLog.debug("[install] recapture deferred chunk={} reason={}", position.x() + "," + position.z(),
+				busy.getMessage());
+			return Outcome.PENDING_VERIFICATION;
 		} catch (RuntimeException failure) {
 			CoWorldLog.info("[install] entities refused chunk={} reason={}", position.x() + "," + position.z(), failure);
 			return Outcome.REFUSED_ENTITIES;
@@ -206,8 +213,18 @@ public final class ResidentChunkGeneralInstall {
 			|| level.getChunkSource().getChunkNow(position.x(), position.z()) != target) {
 			throw new IllegalStateException("not the resident destination chunk at its paused verify boundary");
 		}
-		var lightRows = root.getCompound("extra").orElseThrow().getList("light").orElseThrow();
-		var publication = ResidentChunkLightBoundary.publication(level, position, lightRows);
+		ListTag lightRows;
+		ResidentChunkLightBoundary.Publication publication;
+		try {
+			// The snapshot's own rows, staged against this engine: a row the engine will not accept throws here, and
+			// this is the one read in the method that a caller cannot survive as an escape into its tick.
+			lightRows = root.getCompound("extra").orElseThrow().getList("light").orElseThrow();
+			publication = ResidentChunkLightBoundary.publication(level, position, lightRows);
+		} catch (RuntimeException failure) {
+			CoWorldLog.warn("[install] verification failed chunk={} reason={} at={}",
+				position.x() + "," + position.z(), failure, frame(failure));
+			return Outcome.FAILED;
+		}
 		if (publication == ResidentChunkLightBoundary.Publication.QUEUED) {
 			// The engine has not published the light this install queued yet. That is a wait, not a verdict.
 			return Outcome.PENDING_VERIFICATION;

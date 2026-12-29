@@ -60,6 +60,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[install]` | `entities refused chunk={} reason={}` | Comparing the recaptured entities with the snapshot threw, so the install reports `REFUSED_ENTITIES`. |
 | `CoWorldCommon` | `[install]` | `light refused chunk={} reason={}` | The light the engine published is not the snapshot's, and waiting for a later tail cannot change that. |
 | `CoWorldCommon` | `[install]` | `recapture differs chunk={} fields={} sub_tick expected={} captured={}` | The recapture at the verification tail disagrees with the snapshot: which fields differ, and the expected and captured sub-tick counts. |
+| `CoWorldCommon` | `[install]` | `light requeue refused chunk={} reason={}` | The deferred verification found the published light different from the snapshot's and re-queuing the snapshot's rows threw, so the install reports `REFUSED_LIGHT` instead of waiting for another tail. |
 
 ## Debug
 
@@ -190,6 +191,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[rejoin]` | `declared cached chunks count={} radius={} view={}` | The client declared its cached chunks for this join: how many it sent, the radius it covered and its view radius. |
 | `CoWorldClient` | `[subserver]` | `snapshot part for another session refused` | A snapshot part named a session this client does not serve, so it was dropped instead of relayed. |
 | `CoWorldClient` | `[subserver]` | `snapshot part refused reason={}` | The snapshot reassembler refused a part and names why. |
+| `CoWorldCommon` | `[install]` | `verification deferred chunk={} reason={}` | The deferred verification could not take a light read at this tail (the worker holds the publication gate, or a queued section is not published yet); the chunk stays pending and a later tail reads it. |
+| `CoWorldCommon` | `[install]` | `recapture deferred chunk={} reason={}` | The install tail's recapture could not take a light read, so the entity and whole-chunk comparisons are left to the deferred verification rather than refusing a correct install. |
 
 ## Warnings and errors (always shown)
 
@@ -237,3 +240,5 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[sync]` | `snapshot refused: the session limit cannot pay for one part` | The session's sync bucket cannot fund a single snapshot part, so no snapshot is queued for it. |
 | `CoWorldServer` | `[handshake]` | `server properties unreadable path={} reason={}` | The server's own `server.properties` could not be read, so the gameplay settings it carries stay at their defaults; the path and the reason are named. |
 | `CoWorldServer` | `[ownership]` | `state-domains.json failed closed: {}` | The mod state-domain declaration could not be read or was malformed, so every modded chunk is pinned to the real server for this run: the parse or read failure. |
+| `CoWorldCommon` | `[install]` | `comparison failed chunk={} reason={} at={}` | The install tail's comparison threw instead of answering; the frame that threw is named and the install reports `FAILED`. |
+| `CoWorldCommon` | `[install]` | `verification failed chunk={} reason={} at={}` | The deferred verification threw instead of answering, including on its first light read; the frame that threw is named and the install reports `FAILED`. |
