@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Claimant;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Proposal;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.Sample;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
@@ -25,6 +26,11 @@ public final class ArbitrationRoundReservations {
     private final OwnershipLedger ledger;
     private final Map<Identifier, LedgerBackedArbitration> dimensions;
     private long closedTick = -1;
+    /** The candidate list whose uniqueness was last answered, so one round checks one list. */
+    private List<Claimant> checkedCandidates;
+    private boolean checkedUnique;
+    /** Scratch state for one round's validation, kept so a round over many units reuses its collections. */
+    private final Map<Identifier, Set<ChunkPos>> claimedChunks = new HashMap<>();
 
     public ArbitrationRoundReservations(OwnershipLedger ledger, ClaimArbiter arbiter,
                                         Map<Identifier, RedstoneSetGraph> graphs) {
@@ -62,8 +68,8 @@ public final class ArbitrationRoundReservations {
         var winners = new ArrayList<Proposal>();
         for (var sample : round.units) {
             var unit = sample.unit();
-            var ranked = dimensions.get(unit.dimension()).rank(unit.chunks().iterator().next(), sample);
-            if (!ranked.isEmpty()) winners.add(ranked.getFirst());
+            var winner = dimensions.get(unit.dimension()).rankWinner(unit.chunks().iterator().next(), sample);
+            if (winner != null) winners.add(winner);
         }
         // Check the whole batch before the first write. Independent units cannot consume one
         // another's reservations, and only this owner thread can consume the checked ID capacity.
@@ -79,17 +85,26 @@ public final class ArbitrationRoundReservations {
     }
 
     private boolean validUnits(Round round) {
-        var seen = new HashMap<Identifier, Set<ChunkPos>>();
+        claimedChunks.values().forEach(Set::clear);
         for (var sample : round.units) {
             var unit = sample.unit();
             if (sample.tick() != round.tick || !dimensions.containsKey(unit.dimension())
                     || !unit.chunks().equals(sample.members().keySet())
-                    || !LedgerBackedArbitration.hasUniqueCandidates(sample.candidates())) return false;
-            var chunks = seen.computeIfAbsent(unit.dimension(), ignored -> new HashSet<>());
+                    || !uniqueCandidates(sample.candidates())) return false;
+            var chunks = claimedChunks.computeIfAbsent(unit.dimension(), ignored -> new HashSet<>());
             for (var member : unit.chunks()) {
                 if (!chunks.add(member)) return false;
             }
         }
         return true;
+    }
+
+    /** Whether this list's candidates are unique, answered once per list instance. */
+    private boolean uniqueCandidates(List<Claimant> candidates) {
+        if (candidates != checkedCandidates) {
+            checkedUnique = LedgerBackedArbitration.hasUniqueCandidates(candidates);
+            checkedCandidates = candidates;
+        }
+        return checkedUnique;
     }
 }

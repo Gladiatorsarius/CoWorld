@@ -34,6 +34,12 @@ public final class LedgerBackedArbitration {
     private final RedstoneSetGraph topology;
     private final OwnershipLedger ledger;
     private final ClaimArbiter arbiter;
+    /**
+     * The candidate list whose uniqueness was last answered. Every unit of one round carries the same immutable
+     * candidate list, so the same answer stands for all of them instead of one pair of sets per unit.
+     */
+    private java.util.List<Claimant> checkedCandidates;
+    private boolean checkedUnique;
 
     public LedgerBackedArbitration(Identifier dimension, RedstoneSetGraph topology, OwnershipLedger ledger,
                                    ClaimArbiter arbiter) {
@@ -65,15 +71,35 @@ public final class LedgerBackedArbitration {
     }
 
     public List<Proposal> rank(ChunkPos member, Sample sample) {
-        if (!matchesComponent(member, sample) || !hasUniqueCandidates(sample.candidates)) return List.of();
+        if (!matchesComponent(member, sample) || !uniqueCandidates(sample.candidates())) return List.of();
         var view = project(sample, ledger.view(sample.unit, sample.tick), null);
         return view == null ? List.of() : arbiter.rank(dimension, member, view, sample.candidates);
+    }
+
+    /**
+     * The one proposal {@link #rank} would put first, or null. A claim round reserves the winner of each unit, so
+     * this is the same decision without the sort and the per-candidate proposals the round never reads.
+     */
+    public Proposal rankWinner(ChunkPos member, Sample sample) {
+        if (sample.candidates.isEmpty() || !matchesComponent(member, sample)
+                || !uniqueCandidates(sample.candidates)) return null;
+        var view = project(sample, ledger.view(sample.unit, sample.tick), null);
+        return view == null ? null : arbiter.winner(dimension, member, view, sample.candidates);
+    }
+
+    /** Whether this list's candidates are unique, answered once per list instance. */
+    private boolean uniqueCandidates(List<Claimant> candidates) {
+        if (candidates != checkedCandidates) {
+            checkedUnique = hasUniqueCandidates(candidates);
+            checkedCandidates = candidates;
+        }
+        return checkedUnique;
     }
 
     /** Recheck the chosen destination only, using fresh external facts and the caller's own exact
      * ledger offer. This does not certify ledger phase/hand-over readiness or authorize stop. */
     public boolean recheck(ChunkPos member, Sample sample, Offer own) {
-        if (!matchesComponent(member, sample) || !hasUniqueCandidates(sample.candidates)
+        if (!matchesComponent(member, sample) || !uniqueCandidates(sample.candidates)
                 || own == null || !(own.destination() instanceof SubServer destination)) {
             return false;
         }
@@ -83,8 +109,8 @@ public final class LedgerBackedArbitration {
         if (view == null) return false;
         for (var claimant : sample.candidates) {
             if (!destination.sessionId().equals(claimant.sessionId())) continue;
-            var eligible = arbiter.rank(dimension, member, view, List.of(claimant));
-            return !eligible.isEmpty() && eligible.getFirst().source().equals(owner(own.source()));
+            var eligible = arbiter.winner(dimension, member, view, List.of(claimant));
+            return eligible != null && eligible.source().equals(owner(own.source()));
         }
         return false;
     }
