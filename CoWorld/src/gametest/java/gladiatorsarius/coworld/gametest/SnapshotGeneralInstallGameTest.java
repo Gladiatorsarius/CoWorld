@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -458,6 +459,68 @@ public final class SnapshotGeneralInstallGameTest {
 			&& "minecraft:stone".equals(row.getString("block").orElse(""))
 			&& row.getInt("param_a").orElse(Integer.MIN_VALUE) == 7
 			&& row.getInt("param_b").orElse(Integer.MIN_VALUE) == 9;
+	}
+
+	/**
+	 * The boundary block-event section installs what the unit carried: the source queues one event, the install runs to
+	 * INSTALLED, and the destination's own capture afterwards still holds that row.
+	 */
+	@GameTest
+	public void aQueuedBlockEventReachesTheDestination(GameTestHelper helper) {
+		var base = helper.absolutePos(new BlockPos(2, 1, 2));
+		var position = new ChunkPos(base.getX() >> 4, base.getZ() >> 4);
+		var outcome = new AtomicReference<String>("not run");
+		var problem = new AtomicReference<String>();
+		var started = new AtomicBoolean();
+		var settle = new AtomicReference<java.util.function.Supplier<ResidentChunkGeneralInstall.Outcome>>();
+		var target = new AtomicReference<BlockPos>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (problem.get() != null || !"not run".equals(outcome.get())) return;
+			var level = helper.getLevel();
+			try {
+				if (!started.getAndSet(true)) {
+					var at = new BlockPos(position.getMinBlockX() + 4, ground(level, position, 4) + 1,
+						position.getMinBlockZ() + 4);
+					target.set(at);
+					level.blockEvent(at, Blocks.STONE, 7, 9);
+					var refusal = installWith(level, position, false, root -> { }, null);
+					settle.set(refusal.settle());
+					if (refusal.outcome() != ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
+						outcome.set(refusal.outcome().name());
+					}
+					return;
+				}
+				var waiting = settle.get();
+				if (waiting == null) {
+					outcome.set("the install settled nothing");
+					return;
+				}
+				var verdict = waiting.get();
+				if (verdict == null) return;
+				if (verdict != ResidentChunkGeneralInstall.Outcome.INSTALLED) {
+					outcome.set(verdict.name());
+					return;
+				}
+				var after = SnapshotAdapter.decodeRoot(capture(level, position), LIMITS,
+					level.dimension().identifier(), position);
+				var kept = after.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
+				boolean present = false;
+				for (Tag tag : kept) {
+					if (sameEvent((CompoundTag) tag, target.get())) {
+						present = true;
+						break;
+					}
+				}
+				outcome.set(present ? "INSTALLED" : "the destination queue lost the row: " + kept);
+			} catch (RuntimeException failure) {
+				problem.set(failure.toString());
+			}
+		});
+
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			helper.assertTrue("INSTALLED".equals(outcome.get()), "block event install: " + outcome.get());
+		});
 	}
 
 	/**
