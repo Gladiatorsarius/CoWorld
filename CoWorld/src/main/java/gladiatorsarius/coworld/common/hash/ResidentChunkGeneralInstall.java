@@ -49,9 +49,6 @@ public final class ResidentChunkGeneralInstall {
 		REFUSED_METADATA,
 		/** The scheduled queues could not be replaced; terrain and metadata were already written. */
 		REFUSED_SCHEDULED,
-		/** The block event queue could not be replaced; terrain, metadata and the scheduled queues were already
-		 * written. */
-		REFUSED_BLOCK_EVENTS,
 		/** The light layers could not be queued; the chunk's state is already partly the snapshot's. */
 		REFUSED_LIGHT,
 		/** The entity set could not be replaced; the chunk's state is already partly the snapshot's. */
@@ -115,15 +112,6 @@ public final class ResidentChunkGeneralInstall {
 			CoWorldLog.info("[install] section refused chunk={} section=scheduled reason={}",
 				position.x() + "," + position.z(), scheduled);
 			return Outcome.REFUSED_SCHEDULED;
-		}
-		try {
-			// The other boundary queue: the snapshot's block events go back into the level's ordered queue for this
-			// chunk, so a piston that was mid-push at the capture is mid-push here rather than dropped.
-			BlockEventCapture.replaceAtPausedTickTail(level, target, batch);
-		} catch (RuntimeException events) {
-			CoWorldLog.info("[install] section refused chunk={} section=block_events reason={}",
-				position.x() + "," + position.z(), events);
-			return Outcome.REFUSED_BLOCK_EVENTS;
 		}
 		try {
 			restoreLight(level, target, root);

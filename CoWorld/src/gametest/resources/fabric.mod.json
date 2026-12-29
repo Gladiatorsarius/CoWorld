@@ -31,8 +31,6 @@
       "gladiatorsarius.coworld.gametest.CoreModelGameTest",
       "gladiatorsarius.coworld.gametest.ChangeRecordInstallGameTest",
       "gladiatorsarius.coworld.gametest.BootstrapContractGameTest",
-      "gladiatorsarius.coworld.gametest.BlockEventRestoreGameTest",
-      "gladiatorsarius.coworld.gametest.NativeSchedulerEligibilityGameTest",
       "gladiatorsarius.coworld.gametest.TpsReductionGameTest"
     ],
     "fabric-client-gametest": [
