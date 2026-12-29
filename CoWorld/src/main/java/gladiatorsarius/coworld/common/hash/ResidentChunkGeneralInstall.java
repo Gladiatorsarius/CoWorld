@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.SectionPos;
+import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
@@ -10,6 +11,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -255,7 +257,8 @@ public final class ResidentChunkGeneralInstall {
 	 * the destination itself states rather than against the snapshot's.
 	 *
 	 * <p>The same rule with the fields named is {@link #differingFieldsAsInstalled}, which a caller asks when it has to
-	 * say what differed.
+	 * say what differed. That one keeps the light in, so it is the rule for a tail where the engine has published the
+	 * snapshot's light, not for this one.
 	 */
 	static boolean matchesAsInstalled(byte[] wanted, byte[] recaptured, long subTickCount, CanonicalReader.Limits limits) {
 		var expected = CanonicalReader.decodeRoot(wanted, limits);
@@ -298,6 +301,9 @@ public final class ResidentChunkGeneralInstall {
 	 * own computation of light the source never published, and requiring its absence is a condition a live destination
 	 * can never meet. Comparing the whole light list instead would refuse a correct install for a row the snapshot
 	 * never had. Every other field belongs to the install tail, where the chunk is still the snapshot's.
+	 *
+	 * <p>A row is compared by its layer data alone, keyed by the section and layer it names: that is what the verdict's
+	 * own publication check compares, and a row's other keys are the row's own bookkeeping rather than the light.
 	 */
 	public static List<String> differingVerdictFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
 		var recaptured = CanonicalReader.decodeRoot(after, limits);
@@ -309,30 +315,32 @@ public final class ResidentChunkGeneralInstall {
 		if (!Objects.equals(recapturedExtra.get("light_correct"), expectedExtra.get("light_correct"))) {
 			differing.add("extra.light_correct");
 		}
-		var expectedRows = rowsBySectionAndLayer(expectedExtra);
+		var expectedRows = layerDataBySectionAndLayer(expectedExtra);
 		if (expectedRows.isEmpty()) {
 			// A snapshot with no light rows is not one whose light this can vouch for: an empty expectation would let
 			// every capture pass.
 			differing.add("extra.light");
 			return List.copyOf(differing);
 		}
-		var recapturedRows = rowsBySectionAndLayer(recapturedExtra);
+		var recapturedRows = layerDataBySectionAndLayer(recapturedExtra);
 		for (var row : expectedRows.entrySet()) {
-			if (!Objects.equals(recapturedRows.get(row.getKey()), row.getValue())) {
+			var published = recapturedRows.get(row.getKey());
+			if (published == null || !Arrays.equals(published, row.getValue())) {
 				differing.add("extra.light[" + row.getKey() + "]");
 			}
 		}
 		return List.copyOf(differing);
 	}
 
-	/** One capture's light rows, keyed by the section and the layer they name. */
-	private static Map<String, CompoundTag> rowsBySectionAndLayer(CompoundTag extra) {
-		var rows = new LinkedHashMap<String, CompoundTag>();
+	/** One capture's light rows, keyed by the section and the layer they name, holding the layer's data alone. */
+	private static Map<String, byte[]> layerDataBySectionAndLayer(CompoundTag extra) {
+		var rows = new LinkedHashMap<String, byte[]>();
 		var list = extra.getList("light").orElse(null);
 		if (list == null) return rows;
 		for (var row : list) {
 			if (!(row instanceof CompoundTag compound)) continue;
-			rows.put(compound.getIntOr("y", Integer.MIN_VALUE) + "/" + compound.getStringOr("layer", "?"), compound);
+			rows.put(compound.getIntOr("y", Integer.MIN_VALUE) + "/" + compound.getStringOr("layer", "?"),
+				compound.get("data") instanceof ByteArrayTag data ? data.getAsByteArray() : null);
 		}
 		return rows;
 	}

@@ -12,9 +12,9 @@ public final class PublishedLightGate {
 
 	/**
 	 * Expected one-shot refusal, distinct from an adapter or result callback failure: the engine's worker is publishing
-	 * some column's light, so this tail cannot be read. Public because the callers that must tell it apart from a real
-	 * failure - the capture path, the block restore, the snapshot install and the gametests that exercise them - are not
-	 * all in this package.
+	 * some column's light, so this tail cannot be read. Public because the two callers that tell it apart from a real
+	 * failure are not in this package: the native tail capture, which declines the request, and the install gametest,
+	 * which asks again at the next tail.
 	 */
 	public static final class Busy extends IllegalStateException {
 		Busy() {

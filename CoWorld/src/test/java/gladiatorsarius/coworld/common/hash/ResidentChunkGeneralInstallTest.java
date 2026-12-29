@@ -75,6 +75,30 @@ class ResidentChunkGeneralInstallTest {
 	}
 
 	@Test
+	void aRowKeyTheVerdictDoesNotCompareIsNotADifferenceAtTheVerdictTail() {
+		// The verdict compares the bytes the engine published for a layer, not the row's bookkeeping: a capture whose row
+		// carries another key with the snapshot's own data is the same light. A capture writes exactly y, layer and data,
+		// so this pins the rule rather than a shape a capture produces.
+		var snapshot = lightRoot(4L, true, 0, 0);
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginCompound("extra")
+			.putLong("sub_tick_count", 4L)
+			.putByte("light_correct", (byte) 1)
+			.beginList("light");
+		writer.addCompound()
+			.putInt("y", 0)
+			.putString("layer", "sky")
+			.putByteArray("data", new byte[2048])
+			.putInt("bookkeeping", 7)
+			.end();
+		writer.end().end();
+		writer.beginList("entities").end();
+		var recaptured = writer.end().toByteArray();
+
+		assertEquals(List.of(), ResidentChunkGeneralInstall.differingVerdictFields(recaptured, snapshot, LIMITS));
+	}
+
+	@Test
 	void aSnapshotWithNoLightRowsIsNotVouchedFor() {
 		// An empty expectation would let every capture pass, so a snapshot that carries no light rows is a difference
 		// rather than a vacuous yes.
