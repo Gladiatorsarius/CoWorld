@@ -140,18 +140,22 @@ def release_anchor(repository, base, repo):
 
 
 BREAKING_FOOTER = re.compile(r'^BREAKING[ -]CHANGE:[ \t]+\S')
+TRAILER_LINE = re.compile(r'^[A-Za-z][A-Za-z0-9-]*(?:[ -][A-Za-z0-9-]+)*:[ \t]+\S')
 
 
 def breaking_trailer(body):
-    """Whether the last paragraph of a body carries a breaking footer, which is where git puts trailers.
+    """Whether a trailer paragraph of a body carries a breaking footer, which is where git puts trailers.
 
     Reading the whole body would take prose that mentions the footer, or a message that quotes one, as a
-    breaking change and plan a major for it.
+    breaking change and plan a major for it. git writes trailers as a paragraph of trailer-shaped lines, so
+    the paragraphs are walked from the end while they hold nothing but those lines: the footer is found
+    where it sits, above the `Signed-off-by:` that `git commit -s` adds in a paragraph of its own.
     """
-    for line in reversed(body.rstrip().splitlines()):
-        if not line.strip():
-            break
-        if BREAKING_FOOTER.match(line):
+    for paragraph in reversed(re.split(r'\n[ \t]*\n', body.rstrip())):
+        lines = [line for line in paragraph.splitlines() if line.strip()]
+        if not lines or not all(TRAILER_LINE.match(line) for line in lines):
+            return False
+        if any(BREAKING_FOOTER.match(line) for line in lines):
             return True
     return False
 

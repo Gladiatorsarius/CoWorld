@@ -99,6 +99,14 @@ class ReleaseAppTests(unittest.TestCase):
                 self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix', '-m', footer)
                 self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
 
+    def test_a_footer_above_a_sign_off_still_bumps_the_major(self):
+        self.git('switch', '-qc', 'signed-off-footer', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-s', '-m', 'fix: a fix', '-m', 'BREAKING CHANGE: the wire format changed')
+        self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+        self.git('switch', '-qc', 'signed-off-fix', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-s', '-m', 'fix: a fix')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
     def test_a_lowercase_footer_is_ignored(self):
         self.git('switch', '-qc', 'lowercase-footer', self.anchor)
         self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix', '-m', 'breaking change: the wire format changed')
