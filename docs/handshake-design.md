@@ -175,7 +175,7 @@ Malformed length prefixes are rejected before allocation.
 | Record | Field | Type and bounds | Required validation |
 |---|---|---|---|
 | Hello | release version | UTF-8 string, 1-32 encoded bytes | Exact CoWorld release match; the protocol version is checked first, then the release version |
-| Hello | protocol version | Signed 32-bit `int` | A version `ProtocolVersion.isSupported` accepts; there is no negotiation down to a lower version. The play connection announces V1 today |
+| Hello | protocol version | Signed 32-bit `int` | A version `ProtocolVersion.isSupported` accepts; there is no negotiation down to a lower version. The protocol check cannot fire for a valid Hello, because the codec already refuses an unsupported version. The play connection announces `ProtocolVersion.ANNOUNCED`, which is V1 today |
 | Hello | offloading preference | Boolean | Required |
 | Hello | disk allowance | Signed 64-bit `long`, bytes | Negative values make Hello invalid; zero or negative declines; values above `Long.MAX_VALUE` are not representable |
 | Hello | client simulation distance | Signed 32-bit `int`, chunks | Negative values make Hello invalid; zero remains valid but yields zero radius |
@@ -208,7 +208,7 @@ with no terminator or end tag.
 |---|---|---|---|
 | Keepalive probe | ID | Signed 64-bit `long` with the sign bit set | Unique per connection, never a vanilla millisecond challenge; only an ID owned by this listener is consumed |
 | Keepalive probe | sequence | Implicit 1-3 | Follow-up probes are sent only after the previous ID is echoed; a reply for another sequence declines |
-| Accept | protocol version | Signed 32-bit `int` | Must be a version `ProtocolVersion.isSupported` accepts, not a specific one. The server always writes V1, whatever the peer announced |
+| Accept | protocol version | Signed 32-bit `int` | The codec accepts any version `ProtocolVersion.isSupported` admits, and the server writes `ProtocolVersion.ANNOUNCED` whatever the peer announced. The client then requires exactly the version it announced, so a session needs both sides on `ANNOUNCED`: a peer that announced V2 or V3 is admitted by the codec and then dropped by the client |
 | Accept | requested ownership radius | Signed 32-bit `int`, chunks | `min(client simulation distance, max_ownership_radius)`, non-negative |
 | Accept | sync speed limit | Signed 64-bit `long`, bytes/second | Must be the configured non-negative server value |
 | Accept | session ID | 16-byte UUID | Freshly generated for this accepted connection |
@@ -231,7 +231,8 @@ validate an incoming session ID.
 |---|---|---|
 | No Hello received by the Hello deadline | None | Continue normal play |
 | Malformed Hello or invalid integer/string field | Decline, reason `failed negotiation` | Continue normal play |
-| CoWorld or protocol version mismatch | Decline, reason `incompatible versions` | Continue normal play |
+| CoWorld release mismatch | Decline, reason `incompatible versions` | Continue normal play |
+| Protocol version unsupported | Decline, reason `failed negotiation`, because the codec makes such a Hello invalid before the handler sees a version to compare | Continue normal play |
 | Live schema ID/version mismatch against the V1 constants | Decline, reason `incompatible versions` | Continue normal play; no adapter manifest or sync fallback exists |
 | Server `offload_enabled=false` | Decline, reason `offloading disabled` | Continue normal play; no hand-back request is sent on this branch |
 | Client preference is opt-out | Decline, reason `client opted out` | Continue normal play |
@@ -694,8 +695,10 @@ Common CoWorldPackets <----> Server HandshakeHandler
 * **Build**: Run `./gradlew build` inside `CoWorld/`.
 * **Protocol checks**: The three payload IDs and their codecs are registered once
   by the common entrypoint for both sides. Hello and Accept round-trip through their
-  codecs in the unit tests, including at the current protocol version; the handshake
-  sequence itself still needs a manual or in-game check.
+  codecs in the unit tests, including at the current protocol version, and the server
+  gametests walk the probe sequence to an Accept. What is not covered: a real
+  two-client in-game handshake, and the client's refusal of an Accept whose version
+  differs from the one it announced.
 * **Behavior checks**: Manually check an unexpected keepalive before Hello,
   packets after a terminal state, a null schema on both sides, and three
   vanilla echoes reaching Accept. Other failure paths need manual or in-game

@@ -24,10 +24,15 @@ class ProtocolVersionTest {
 		assertEquals(2, ProtocolVersion.V1_SCHEMA_VERSION);
 	}
 
-	@ParameterizedTest
-	@ValueSource(ints = {ProtocolVersion.V1, ProtocolVersion.V2, ProtocolVersion.V3})
-	void acceptsEveryVersionInTheRange(int version) {
-		assertTrue(ProtocolVersion.isSupported(version));
+	@Test
+	void acceptsEveryVersionInTheRangeAndNothingOutsideIt() {
+		for (int version = ProtocolVersion.V1; version <= ProtocolVersion.CURRENT; version++) {
+			assertTrue(ProtocolVersion.isSupported(version), "the range must be contiguous at " + version);
+		}
+		assertFalse(ProtocolVersion.isSupported(ProtocolVersion.V1 - 1));
+		assertFalse(ProtocolVersion.isSupported(ProtocolVersion.CURRENT + 1));
+		assertTrue(ProtocolVersion.ANNOUNCED >= ProtocolVersion.V1
+			&& ProtocolVersion.ANNOUNCED <= ProtocolVersion.CURRENT, "the announced version is inside the range");
 	}
 
 	@ParameterizedTest

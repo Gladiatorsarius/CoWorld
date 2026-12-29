@@ -147,7 +147,10 @@ public final class HandshakeServerGameTest {
 	 * serverbound keepalive that ends it. Returns what the handler answers the echo with.
 	 */
 	private static Object answer(Negotiation negotiation, Object probe) {
-		ClientboundKeepAlivePacket keepAlive = (ClientboundKeepAlivePacket) probe;
+		if (!(probe instanceof ClientboundKeepAlivePacket keepAlive)) {
+			// Returning null lets the caller's own assertion report what it expected instead of a cast failing here.
+			return null;
+		}
 		PingProber.onPacketSent(keepAlive);
 		PingProber.onServerboundKeepAlive(negotiation.listener(), keepAlive.getId());
 		return negotiation.handler().pollKeepAlive();
@@ -234,8 +237,8 @@ public final class HandshakeServerGameTest {
 		helper.assertTrue(first instanceof ClientboundKeepAlivePacket, "a current-version Hello starts the probes");
 		helper.assertTrue(second instanceof ClientboundKeepAlivePacket, "a second probe follows the first echo");
 		helper.assertTrue(fourth instanceof Accept, "the third echo accepts a current-version Hello");
-		helper.assertTrue(((Accept) fourth).protocolVersion() == ProtocolVersion.V1,
-			"the server answers with the version it announces, V1");
+		helper.assertTrue(((Accept) fourth).protocolVersion() == ProtocolVersion.ANNOUNCED,
+			"the server answers with the version it writes, ANNOUNCED");
 		helper.succeed();
 	}
 
@@ -366,7 +369,8 @@ public final class HandshakeServerGameTest {
 
 		Accept accept = accept(negotiation, hello(true, ALLOWANCE, SIMULATION_DISTANCE));
 
-		helper.assertTrue(accept.protocolVersion() == ProtocolVersion.V1, "the accepted protocol is V1");
+		helper.assertTrue(accept.protocolVersion() == ProtocolVersion.ANNOUNCED,
+			"the accepted protocol is the one the server writes");
 		helper.assertTrue(accept.requestedRadius() == 3, "the radius is the client's distance capped by the server");
 		helper.assertTrue(accept.syncSpeedLimit() == CoWorldConfig.defaults().syncSpeedLimit(),
 			"the accept carries the server's sync speed limit");

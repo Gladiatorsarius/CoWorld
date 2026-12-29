@@ -10,8 +10,13 @@ public final class ProtocolVersion {
 	 * this constant does not by itself change what a peer sends.
 	 */
 	public static final int V3 = 3;
-	/** The top of the accepted range, which is not what this build announces: the play connection announces V1. */
+	/** The top of the accepted range. Not what this build announces: see {@link #ANNOUNCED}. */
 	public static final int CURRENT = V3;
+	/**
+	 * The version this build announces in its Hello and writes in its Accept. The two must be the same number or the
+	 * client refuses the answer, so both sides read this constant rather than spelling a version out.
+	 */
+	public static final int ANNOUNCED = V1;
 	public static final String V1_SCHEMA_ID = "coworld-v1";
 	/**
 	 * The version of the {@code coworld-v1} schema this build writes. It moves when a chunk's canonical bytes or their

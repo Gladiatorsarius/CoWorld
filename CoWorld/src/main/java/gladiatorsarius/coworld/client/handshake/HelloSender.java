@@ -7,7 +7,7 @@ import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 
 public final class HelloSender {
 	/** The protocol version this build announces in its Hello. The Accept has to carry this one back. */
-	public static final int ANNOUNCED = ProtocolVersion.V1;
+	public static final int ANNOUNCED = ProtocolVersion.ANNOUNCED;
 
 	private final String releaseVersion;
 	private final String schemaId;
