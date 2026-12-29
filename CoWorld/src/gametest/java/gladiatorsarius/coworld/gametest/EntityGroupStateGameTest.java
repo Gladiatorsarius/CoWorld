@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath;
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Group;
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Riding;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
