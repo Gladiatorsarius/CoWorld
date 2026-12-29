@@ -115,11 +115,10 @@ public final class ClientNetworkBridge {
 			}
 			ClientPlayNetworking.send(payload);
 		}));
-		payload -> Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(payload)));
 	/** How long a quit waits for the real server to say this session owns nothing, before closing anyway. */
-	private static final int CLEAN_SHUTDOWN_TIMEOUT_TICKS = 100;	private final SimulationDistanceSender distanceUpdates = new SimulationDistanceSender();
 	private static final int CLEAN_SHUTDOWN_TIMEOUT_TICKS = 100;
-	private final SimulationDistanceSender distanceUpdates = new SimulationDistanceSender();	/** The child lane, built once this client first accepts a revision and the cache root is known. */
+	private final SimulationDistanceSender distanceUpdates = new SimulationDistanceSender();
+	/** The child lane, built once this client first accepts a revision and the cache root is known. */
 	private volatile ClientSubServerLane subServers;
 	/**
 	 * Hands this client's child back when the connection to the real server ends. The stop is dispatched to its own
