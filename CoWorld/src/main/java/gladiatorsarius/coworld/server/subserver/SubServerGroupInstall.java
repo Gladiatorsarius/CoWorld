@@ -60,10 +60,6 @@ public final class SubServerGroupInstall {
 		return true;
 	}
 
-	/** How many groups are waiting for a tail. */
-	public synchronized int waiting() {
-		return waiting.size();
-	}
 
 	/** Install every group that arrived since the last tail, in arrival order. */
 	public List<Outcome> drainAtTickTail(Install install) {

@@ -28,7 +28,12 @@ class SubServerGroupInstallTest {
 
 		assertTrue(intake.accept(group(1)));
 		assertFalse(intake.accept(group(2)));
-		assertEquals(1, intake.waiting());
+		var drained = new java.util.ArrayList<Long>();
+		intake.drainAtTickTail(group -> {
+			drained.add(group.attemptId());
+			return SubServerGroupInstall.Outcome.INSTALLED;
+		});
+		assertEquals(List.of(1L), drained, "the refused group never reached the queue");
 	}
 
 	@Test
@@ -46,7 +51,8 @@ class SubServerGroupInstallTest {
 		assertEquals(List.of(1L, 2L), installed);
 		assertEquals(List.of(SubServerGroupInstall.Outcome.INSTALLED, SubServerGroupInstall.Outcome.INSTALLED),
 			outcomes);
-		assertEquals(0, intake.waiting());
+		assertTrue(intake.drainAtTickTail(group -> SubServerGroupInstall.Outcome.INSTALLED).isEmpty(),
+			"the queue is empty");
 	}
 
 	@Test
@@ -75,6 +81,11 @@ class SubServerGroupInstallTest {
 		});
 
 		assertEquals(1, outcomes.size());
-		assertEquals(1, intake.waiting());
+		var next = new java.util.ArrayList<Long>();
+		intake.drainAtTickTail(group -> {
+			next.add(group.attemptId());
+			return SubServerGroupInstall.Outcome.INSTALLED;
+		});
+		assertEquals(List.of(2L), next, "the group that arrived mid-tail waits for the next one");
 	}
 }
