@@ -111,19 +111,19 @@ public final class SnapshotGeneralInstallGameTest {
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
-	public void aLightPublicationInProgressDoesNotRefuseTheInstall(GameTestHelper helper) {
+	public void aLightPublicationInProgressDefersTheInstallInsteadOfDroppingIt(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
 		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var snapshotBytes = new AtomicReference<byte[]>();
-		var heldOutcome = new AtomicReference<SubServerSnapshotInstall.Outcome>();
+		var deferred = new AtomicReference<SubServerSnapshotInstall.Outcome>();
+		var differedAtDeferral = new AtomicReference<List<String>>();
 		var problem = new AtomicReference<String>();
-		// The engine's worker holds the publication gate while it publishes any column of the level, and every light
-		// read takes it. A loaded server reaches that state on its own; this test holds it deliberately, at the tail
-		// the install runs at, which is the tail where the install compares everything except the light. A comparison
-		// that does not read the light must not be refused for a publication, and a refused install is not a wait: the
-		// caller drops the chunk. So the install has to reach its pending verdict with the gate held.
+		// The capture that decides how a chunk installs reads the light, and that read takes the engine's publication
+		// gate, which the worker holds while it publishes any column of the level. A loaded server reaches that state
+		// on its own; this test holds it at the tail the install runs at. Nothing has been written at that point, so
+		// the snapshot is a snapshot to try again at the next tail - not a chunk to drop, which is what a refusal does.
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (result.get() != null || problem.get() != null) return;
 			var level = helper.getLevel();
@@ -140,7 +140,7 @@ public final class SnapshotGeneralInstallGameTest {
 				level.setBlockAndUpdate(second, Blocks.STONE.defaultBlockState());
 				return;
 			}
-			if (heldOutcome.get() != null) {
+			if (deferred.get() != null) {
 				// The gate is free again and the engine publishes on its own schedule, so the verdict is waited for.
 				installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending);
 				return;
@@ -160,20 +160,107 @@ public final class SnapshotGeneralInstallGameTest {
 				return install.outcome();
 			});
 			// Null means the worker held the gate at this tail, so the install did not run and the next tail tries.
-			heldOutcome.set(outcome);
+			if (outcome == null) return;
+			deferred.set(outcome);
+			// Nothing was written, so the destination is still the destination: this is what a drop would have thrown away.
+			differedAtDeferral.set(ResidentChunkGeneralInstall.differingFieldsAsInstalled(level,
+				capture(level, chunk, entitiesOf(level, chunk)), snapshotBytes.get(), LIMITS));
 		});
 
 		helper.succeedWhen(() -> {
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
-			helper.assertTrue(heldOutcome.get() != null, "the install never ran with the publication gate held");
-			helper.assertTrue(heldOutcome.get() == SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
-				"an install whose comparison does not read the light was refused by a light publication: "
-					+ heldOutcome.get());
+			helper.assertTrue(deferred.get() != null, "the install never ran with the publication gate held");
+			helper.assertTrue(deferred.get() == SubServerSnapshotInstall.Outcome.DEFERRED_PUBLICATION,
+				"an install that could not read its capture was refused instead of deferred: " + deferred.get());
+			helper.assertTrue(!differedAtDeferral.get().isEmpty(),
+				"the deferred install wrote the chunk: " + differedAtDeferral.get());
 			var verdict = result.get();
 			helper.assertTrue(verdict != null, "the install never reached a verdict");
 			helper.assertTrue(verdict.installed(),
 				"the install did not finish once the gate was free: " + verdict.outcome());
 		});
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void theInstallTailComparisonDoesNotTakeTheLightGate(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
+		var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		var staged = new AtomicReference<Staged>();
+		var written = new AtomicReference<ResidentChunkGeneralInstall.Outcome>();
+		var verdict = new AtomicReference<ResidentChunkGeneralInstall.Outcome>();
+		var problem = new AtomicReference<String>();
+		// The install compares everything except light at the tail that wrote the chunk, and that comparison used to
+		// take the publication gate for a light read it never looked at: a publication in progress then failed the
+		// install and the caller dropped a chunk the install got right. Here the gate is held across that tail alone,
+		// and the comparison has to reach the pending verdict anyway.
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (verdict.get() == ResidentChunkGeneralInstall.Outcome.INSTALLED || problem.get() != null) return;
+			var level = helper.getLevel();
+			if (!resident(level, chunk)) {
+				problem.set("the chunk is not resident at the tail: " + chunk);
+				return;
+			}
+			if (!(level.getLightEngine() instanceof PublishedLightGate.Access access)) {
+				problem.set("the level's light engine has no publication gate: "
+					+ level.getLightEngine().getClass().getName());
+				return;
+			}
+			var gate = access.coworld$lightPublicationGate();
+			if (staged.get() == null) {
+				// The snapshot and the batch both belong to this tail, so the staging and the install share it.
+				staged.set(stageGeneral(level, chunk));
+				var first = new BlockPos(chunk.getMinBlockX() + 3, origin.getY() + 1, chunk.getMinBlockZ() + 3);
+				var second = new BlockPos(chunk.getMinBlockX() + 9, origin.getY() + 1, chunk.getMinBlockZ() + 9);
+				level.setBlockAndUpdate(first, Blocks.DIRT.defaultBlockState());
+				level.setBlockAndUpdate(second, Blocks.STONE.defaultBlockState());
+			}
+			if (written.get() == null) {
+				var one = staged.get();
+				var held = whilePublishing(gate, () -> ResidentChunkGeneralInstall.installAtPausedTickTail(level,
+					one.chunk(), one.root(), one.wanted(), one.batch(), LIMITS, List.of(), one.partitions()));
+				written.set(held);
+				return;
+			}
+			// The verification tail, with the gate free: the light the install queued is published there, and the
+			// snapshot's own light is what the verdict compares.
+			var one = staged.get();
+			var unit = new TransferUnit(level.dimension().identifier(), Set.of(chunk));
+			var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(chunk,
+				level.getGameTime(), 1, GENERATION, one.root())));
+			verdict.set(ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, one.chunk(), one.root(), one.wanted(),
+				batch, LIMITS, entitiesOf(level, chunk), one.partitions()));
+		});
+
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			helper.assertTrue(written.get() != null, "the install tail never ran with the publication gate held");
+			helper.assertTrue(written.get() == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION,
+				"the install tail refused the chunk it wrote because a publication held the gate: " + written.get());
+			var result = verdict.get();
+			helper.assertTrue(result != null, "the verification never ran");
+			helper.assertTrue(result == ResidentChunkGeneralInstall.Outcome.INSTALLED,
+				"the install did not verify once the gate was free: " + result);
+		});
+	}
+
+	/**
+	 * One general install's staged inputs, taken at the tail it installs at: the envelope batch states that tail, so a
+	 * test that wants the gate held around the install tail alone stages and installs in the same one.
+	 */
+	private record Staged(LevelChunk chunk, CompoundTag root, byte[] wanted, SnapshotEnvelopeBatch batch,
+			RngCapture.Partitions partitions) {
+	}
+
+	private static Staged stageGeneral(ServerLevel level, ChunkPos position) {
+		level.getChunk(position.x(), position.z());
+		LevelChunk chunk = level.getChunk(position.x(), position.z());
+		var partitions = partitions(position);
+		var source = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(), partitions);
+		var root = SnapshotAdapter.decodeRoot(source, LIMITS, level.dimension().identifier(), position);
+		var unit = new TransferUnit(level.dimension().identifier(), Set.of(position));
+		var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+			level.getGameTime(), 1, GENERATION, root)));
+		return new Staged(chunk, root, source, batch, partitions);
 	}
 
 	/**
@@ -184,7 +271,7 @@ public final class SnapshotGeneralInstallGameTest {
 	private static <T> T whilePublishing(PublishedLightGate gate, java.util.function.Supplier<T> work) {
 		try {
 			return gate.read(work);
-		} catch (IllegalStateException busy) {
+		} catch (PublishedLightGate.Busy busy) {
 			return null;
 		}
 	}

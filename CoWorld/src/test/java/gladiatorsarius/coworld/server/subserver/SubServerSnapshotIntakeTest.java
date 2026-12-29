@@ -181,6 +181,30 @@ class SubServerSnapshotIntakeTest {
 	}
 
 	@Test
+	void aDeferredInstallKeepsTheSnapshotForTheNextTail() {
+		own(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		// The first tail could not read the capture that decides how the chunk installs, so the install wrote nothing.
+		var installs = installer();
+		var first = intake.drainAtTickTail((snapshot, session) -> new SubServerSnapshotInstall.Result(
+			SubServerSnapshotInstall.Outcome.DEFERRED_PUBLICATION, null));
+
+		assertEquals(SubServerSnapshotInstall.Outcome.DEFERRED_PUBLICATION, first.getFirst().refusal());
+		assertFalse(first.getFirst().untrustworthy(), "a deferred install wrote nothing, so the chunk is not dropped");
+		assertTrue(versions.boundary(CHUNK).isEmpty());
+		assertEquals(1, intake.waiting(), "the snapshot keeps its place for the next tail");
+
+		// The next tail reads the capture, so the snapshot installs and the queue drains.
+		var second = intake.drainAtTickTail(installs);
+
+		assertEquals(List.of(CHUNK), attempted, "the deferred tail never reached the install path");
+		assertEquals(1, second.stream().filter(attempt -> attempt.installed() != null).count());
+		assertEquals(0, intake.waiting());
+		assertEquals(new SubServerChunkVersions.Boundary(TICK, VERSION), versions.boundary(CHUNK).orElseThrow());
+	}
+
+	@Test
 	void aRepeatOfAWaitingSnapshotIsRefused() {
 		own(CHUNK);
 		var intake = intake(4);

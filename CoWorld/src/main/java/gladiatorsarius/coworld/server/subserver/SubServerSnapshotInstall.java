@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore;
 import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
@@ -68,6 +69,12 @@ public final class SubServerSnapshotInstall {
 		 * at a later paused tail before it counts as installed or is advertised as caught up.
 		 */
 		PENDING_VERIFICATION,
+		/**
+		 * Nothing was written: the capture that decides how this chunk installs could not be read, because the engine's
+		 * worker held the light publication gate at this tail. That is a tail to try again at, not a verdict - the chunk
+		 * is untouched and still this child's, so it must not be dropped.
+		 */
+		DEFERRED_PUBLICATION,
 		/** The child is not authorized for this unit at the generation the snapshot names. */
 		REFUSED_NOT_OWNED,
 		/** The level is handling a tick, so there is no paused tail to install at. */
@@ -141,6 +148,11 @@ public final class SubServerSnapshotInstall {
 		/** Whether the chunk is written and waiting for its light to publish before the verification. */
 		public boolean awaitsVerification() {
 			return outcome == Outcome.PENDING_VERIFICATION && pending != null;
+		}
+
+		/** Whether nothing was written and the snapshot should be tried again at a later paused tail. */
+		public boolean deferred() {
+			return outcome == Outcome.DEFERRED_PUBLICATION;
 		}
 	}
 
@@ -259,6 +271,13 @@ public final class SubServerSnapshotInstall {
 			randoms.adopt(position, partition);
 			return new Result(Outcome.INSTALLED,
 				new Anchor(position, snapshot.completedTick(), snapshot.version(), snapshot.generation(), slot));
+		} catch (PublishedLightGate.Busy busy) {
+			// The capture that decides how this chunk installs reads the light, and the engine's worker holds that gate
+			// while it publishes any column of the level. Nothing has been written, so this is a tail to try again at:
+			// a refusal here would drop a chunk the child still owns and never touched.
+			CoWorldLog.debug("[subserver] snapshot deferred chunk={} reason={}",
+				position.x() + "," + position.z(), busy.getMessage());
+			return new Result(Outcome.DEFERRED_PUBLICATION, null);
 		} catch (ResidentChunkBlockRestore.UnsupportedBlockPairException unsupported) {
 			return refuse(Outcome.REFUSED_UNSUPPORTED_PAIR, snapshot,
 				"the one-slot restore does not handle this block pair");
@@ -508,6 +527,14 @@ public final class SubServerSnapshotInstall {
 			}
 			var catchUp = new ChunkCatchUpSession(UUID.randomUUID());
 			Result result = installer.install(snapshot, catchUp);
+			if (result != null && result.deferred()) {
+				// Nothing was written: the tail could not be read, so the snapshot keeps its place at the front of the
+				// queue and is installed at the next one. The chunk was never touched, so it is not dropped.
+				synchronized (this) {
+					waiting.addFirst(snapshot);
+				}
+				return new Attempt(snapshot, null, result.outcome());
+			}
 			if (result != null && result.awaitsVerification()) {
 				synchronized (this) {
 					pending.put(new Key(snapshot.dimension().toString(), position), new Held(result.pending(), 0));
