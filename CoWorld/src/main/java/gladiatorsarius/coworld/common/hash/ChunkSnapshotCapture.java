@@ -12,6 +12,12 @@ import java.util.function.Consumer;
 
 /** Assembles one format-1 chunk root; {@link NativeTailCapture} supplies the opt-in native tail entry point. */
 public final class ChunkSnapshotCapture {
+	/**
+	 * The canonical-bytes version this build writes and reads. It moves when the bytes or their interpretation change:
+	 * 3 carries one palette-encoded row per non-air section instead of one row per block.
+	 */
+	public static final int HASH_FORMAT = 3;
+
 	private ChunkSnapshotCapture() {
 	}
 
@@ -87,7 +93,7 @@ public final class ChunkSnapshotCapture {
 			Consumer<CanonicalWriter> nativeSections) {
 		Objects.requireNonNull(partition, "partition");
 		var writer = new CanonicalWriter().rootCompound()
-			.putInt("hash_format", 2).putString("dimension", dimension.toString())
+			.putInt("hash_format", HASH_FORMAT).putString("dimension", dimension.toString())
 			.putInt("chunk_x", position.x()).putInt("chunk_z", position.z());
 		writer.beginCompound("redstone").end();
 		writer.beginCompound("random");

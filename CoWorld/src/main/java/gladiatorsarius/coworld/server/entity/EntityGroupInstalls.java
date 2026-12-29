@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.entity;
 import net.minecraft.resources.Identifier;
 
 import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -43,7 +44,11 @@ public final class EntityGroupInstalls {
 	}
 
 	private final Map<GroupKey, Pending> pending = new HashMap<>();
-	private final Map<UUID, GroupKey> byMember = new HashMap<>();
+	/**
+	 * The group holding each member. Concurrent because the entity tick reads it for every entity on the server while
+	 * a transfer may be writing it: the read must not take the monitor the transfer holds.
+	 */
+	private final Map<UUID, GroupKey> byMember = new ConcurrentHashMap<>();
 
 	/**
 	 * Record that this group is being installed at this attempt, and hold every member of it until it is released.
@@ -69,7 +74,7 @@ public final class EntityGroupInstalls {
 	}
 
 	/** Whether this entity may tick: false while a group holding it waits for its install. */
-	public synchronized boolean mayTick(UUID member) {
+	public boolean mayTick(UUID member) {
 		Objects.requireNonNull(member, "member");
 		return !byMember.containsKey(member);
 	}

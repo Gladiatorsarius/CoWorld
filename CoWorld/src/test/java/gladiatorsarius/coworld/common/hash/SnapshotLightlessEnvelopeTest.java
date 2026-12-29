@@ -73,7 +73,7 @@ class SnapshotLightlessEnvelopeTest {
 
 	private static CompoundTag root(boolean publishedLight, ChunkPos chunk) {
 		var root = new CompoundTag();
-		root.putInt("hash_format", 2);
+		root.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT);
 		root.putString("dimension", DIMENSION.toString());
 		root.putInt("chunk_x", chunk.x());
 		root.putInt("chunk_z", chunk.z());

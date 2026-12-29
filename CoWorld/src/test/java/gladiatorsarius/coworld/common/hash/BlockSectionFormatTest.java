@@ -1,0 +1,358 @@
+package gladiatorsarius.coworld.common.hash;
+
+import net.minecraft.SharedConstants;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.server.Bootstrap;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class BlockSectionFormatTest {
+	@BeforeAll
+	static void bootstrapRegistries() {
+		SharedConstants.tryDetectVersion();
+		Bootstrap.bootStrap();
+	}
+
+	@Test
+	void aPaletteOfOneEntryNeedsNoData() {
+		var row = BlockSectionFormat.encode(-16, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]);
+
+		assertFalse(row.contains(BlockSectionFormat.DATA), "one entry means every cell holds it");
+		assertEquals(BlockSectionFormat.CELLS, BlockSectionFormat.decodeSection(row).cells().length);
+	}
+
+	@Test
+	void everyCellIndexSurvivesTheRoundTrip() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < cells.length; cell += 97) cells[cell] = 1;
+		cells[0] = 1;
+		cells[BlockSectionFormat.CELLS - 1] = 1;
+
+		var decoded = BlockSectionFormat.decodeSection(
+			BlockSectionFormat.encode(32, palette("minecraft:air", "minecraft:stone"), cells));
+
+		assertEquals(32, decoded.y());
+		assertEquals("minecraft:stone", decoded.entry(0).state());
+		assertEquals("minecraft:stone", decoded.entry(BlockSectionFormat.CELLS - 1).state());
+		assertEquals("minecraft:air", decoded.entry(1).state());
+	}
+
+	@Test
+	void packedDataRoundTripsAtEveryPaletteWidth() {
+		for (int size : new int[] {2, 3, 4, 5, 15, 16, 17, 255, 256, 257, 4095, 4096}) {
+			int[] cells = new int[BlockSectionFormat.CELLS];
+			for (int cell = 0; cell < cells.length; cell++) cells[cell] = cell % size;
+			long[] data = BlockSectionFormat.pack(cells, size);
+
+			assertEquals(BlockSectionFormat.dataLength(size), data.length, "width " + size);
+			assertEquals(size, used(data, cells, size));
+			assertTrue(java.util.Arrays.equals(cells, BlockSectionFormat.unpack(data, size)), "width " + size);
+		}
+	}
+
+	private static int used(long[] data, int[] cells, int size) {
+		boolean[] seen = new boolean[size];
+		for (int cell : BlockSectionFormat.unpack(data, size)) seen[cell] = true;
+		int count = 0;
+		for (boolean one : seen) if (one) count++;
+		return count;
+	}
+
+	@Test
+	void thePaletteIsOrderedByStateAndThenProperties() {
+		var oak = new CompoundTag();
+		oak.putString("axis", "x");
+		var birch = new CompoundTag();
+		birch.putString("axis", "y");
+		var first = BlockSectionFormat.key("minecraft:oak_log", oak);
+		var second = BlockSectionFormat.key("minecraft:oak_log", birch);
+
+		assertTrue(first.compareTo(second) < 0);
+		assertTrue(BlockSectionFormat.key("minecraft:andesite", new CompoundTag())
+			.compareTo(BlockSectionFormat.key("minecraft:oak_log", new CompoundTag())) < 0);
+	}
+
+	@Test
+	void anAbsentSectionIsAir() {
+		var blocks = new ListTag();
+
+		assertEquals(BlockSectionFormat.AIR, BlockSectionFormat.entryAt(blocks, 0, 0).state());
+	}
+
+	@Test
+	void setStateAddsAnEntryAndKeepsThePaletteOrdered() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), stoneAt(0)));
+
+		BlockSectionFormat.setState(blocks, 0, 1, "minecraft:dirt", new CompoundTag());
+
+		var section = BlockSectionFormat.decodeSection((CompoundTag) blocks.get(0));
+		assertEquals(List.of("minecraft:air", "minecraft:dirt", "minecraft:stone"), states(section));
+		assertEquals("minecraft:dirt", section.entry(1).state());
+		assertEquals("minecraft:stone", section.entry(0).state());
+	}
+
+	@Test
+	void setStateCreatesASectionTheListDidNotCarry() {
+		var blocks = new ListTag();
+
+		BlockSectionFormat.setState(blocks, -16, 5, "minecraft:stone", new CompoundTag());
+
+		var section = BlockSectionFormat.decodeSection((CompoundTag) blocks.get(0));
+		assertEquals(-16, section.y());
+		assertEquals("minecraft:stone", section.entry(5).state());
+		assertEquals("minecraft:air", section.entry(4).state());
+	}
+
+	@Test
+	void setStateRemovesASectionItLeavesAllAir() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), stoneAt(0)));
+
+		BlockSectionFormat.setState(blocks, 0, 0, "minecraft:air", new CompoundTag());
+
+		assertTrue(blocks.isEmpty(), "an all-air section is absent from the list");
+	}
+
+	@Test
+	void setStateLeavesNoEntryForTheDecodeToRefuse() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), stoneAt(0)));
+
+		BlockSectionFormat.setState(blocks, 0, 0, "minecraft:dirt", new CompoundTag());
+
+		var section = BlockSectionFormat.decodeSection((CompoundTag) blocks.get(0));
+		assertEquals(List.of("minecraft:air", "minecraft:dirt"), states(section));
+		assertEquals("minecraft:dirt", section.entry(0).state());
+	}
+
+	@Test
+	void setStateDropsAnEntryTheSectionNoLongerHolds() {
+		var blocks = new ListTag();
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[0] = 1;
+		cells[1] = 2;
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:dirt", "minecraft:stone"), cells));
+
+		BlockSectionFormat.setState(blocks, 0, 1, "minecraft:dirt", new CompoundTag());
+
+		var section = BlockSectionFormat.decodeSection((CompoundTag) blocks.get(0));
+		assertEquals(List.of("minecraft:air", "minecraft:dirt"), states(section));
+		assertEquals("minecraft:dirt", section.entry(0).state());
+		assertEquals("minecraft:dirt", section.entry(1).state());
+	}
+
+	@Test
+	void setStateKeepsTheRowOrder() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(16, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+
+		BlockSectionFormat.setState(blocks, -16, 0, "minecraft:stone", new CompoundTag());
+
+		assertEquals(-16, ((IntTag) ((CompoundTag) blocks.get(0)).get(BlockSectionFormat.Y)).value());
+		assertEquals(16, ((IntTag) ((CompoundTag) blocks.get(1)).get(BlockSectionFormat.Y)).value());
+	}
+
+	@Test
+	void rejectsAnUnorderedPalette() {
+		var row = BlockSectionFormat.encode(0, palette("minecraft:stone", "minecraft:air"), stoneAt(0));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row));
+	}
+
+	@Test
+	void rejectsAnUnusedPaletteEntry() {
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), new int[BlockSectionFormat.CELLS]);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row));
+	}
+
+	@Test
+	void rejectsDataWithANonZeroPaddingBit() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < 5; cell++) cells[cell] = cell;
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:dirt", "minecraft:granite",
+			"minecraft:sand", "minecraft:stone"), cells);
+		long[] data = ((net.minecraft.nbt.LongArrayTag) row.get(BlockSectionFormat.DATA)).getAsLongArray().clone();
+		data[data.length - 1] |= 1L << 3;
+		row.put(BlockSectionFormat.DATA, new net.minecraft.nbt.LongArrayTag(data));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row),
+			"five entries need three bits, so one cell fills the last long and bit 3 is padding");
+	}
+
+	@Test
+	void decodesACanonicalRowAtAWidthThatDoesNotDivideSixtyFour() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) cells[cell] = cell % 6;
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:andesite", "minecraft:dirt",
+			"minecraft:granite", "minecraft:sand", "minecraft:stone"), cells);
+
+		var section = BlockSectionFormat.decodeSection(row);
+
+		assertTrue(java.util.Arrays.equals(cells, section.cells()),
+			"the writer leaves every long's unused high bits zero, so the decoder accepts what it wrote");
+	}
+
+	@Test
+	void rejectsANonZeroPaddingBitInAnInteriorLong() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < 6; cell++) cells[cell] = cell;
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:andesite", "minecraft:dirt",
+			"minecraft:granite", "minecraft:sand", "minecraft:stone"), cells);
+		long[] data = ((net.minecraft.nbt.LongArrayTag) row.get(BlockSectionFormat.DATA)).getAsLongArray().clone();
+		assertEquals(196, data.length, "six entries need three bits, twenty-one to a long");
+		data[1] |= 1L << 63;
+		row.put(BlockSectionFormat.DATA, new net.minecraft.nbt.LongArrayTag(data));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row),
+			"three bits leave bit 63 unused in every long, not only in the last one");
+	}
+
+	@Test
+	void rejectsAnIndexOutsideThePalette() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[0] = 1;
+		cells[1] = 2;
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:dirt", "minecraft:stone"), cells);
+		var data = ((net.minecraft.nbt.LongArrayTag) row.get(BlockSectionFormat.DATA)).getAsLongArray().clone();
+		data[0] = 3L;
+		row.put(BlockSectionFormat.DATA, new net.minecraft.nbt.LongArrayTag(data));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row));
+	}
+
+	@Test
+	void rejectsDataOfTheWrongLength() {
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), stoneAt(0));
+		row.put(BlockSectionFormat.DATA, new net.minecraft.nbt.LongArrayTag(new long[1]));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row));
+	}
+
+	@Test
+	void rejectsASingleEntryPaletteThatCarriesData() {
+		var row = BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]);
+		row.put(BlockSectionFormat.DATA, new net.minecraft.nbt.LongArrayTag(new long[1]));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row));
+	}
+
+	@Test
+	void rejectsASectionOfNothingButAir() {
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air"), new int[BlockSectionFormat.CELLS]);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row));
+	}
+
+	@Test
+	void rejectsASectionWhosePaletteNamesOnlyAirVariants() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < 3; cell++) cells[cell] = cell;
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:cave_air", "minecraft:void_air"),
+			cells);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row),
+			"cave air and void air are air, so the section holds no block");
+	}
+
+	@Test
+	void setStateRemovesASectionItLeavesOnlyCaveAir() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), stoneAt(0)));
+
+		BlockSectionFormat.setState(blocks, 0, 0, "minecraft:cave_air", new CompoundTag());
+
+		assertTrue(blocks.isEmpty(), "a section of cave air holds no block and is absent from the list");
+	}
+
+	@Test
+	void rejectsARowWithAnUndeclaredMember() {
+		var row = BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]);
+		row.putInt("x", 0);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row));
+	}
+
+	@Test
+	void rejectsAPaletteEntryWithAnUndeclaredMember() {
+		var row = BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]);
+		var entries = (ListTag) row.get(BlockSectionFormat.PALETTE);
+		((CompoundTag) entries.get(0)).putInt("x", 0);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row));
+	}
+
+	@Test
+	void rejectsAPropertyValueThatIsNotAString() {
+		var row = BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]);
+		var entries = (ListTag) row.get(BlockSectionFormat.PALETTE);
+		((CompoundTag) ((CompoundTag) entries.get(0)).get(BlockSectionFormat.PROPERTIES)).putInt("axis", 1);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row));
+	}
+
+	@Test
+	void rejectsASectionOutsideTheDestinationHeight() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(32, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> BlockSectionFormat.decode(blocks, -16, 2));
+	}
+
+	@Test
+	void rejectsASectionThatIsNotOnASectionBoundary() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(1, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decode(blocks, 0, 2));
+	}
+
+	@Test
+	void rejectsDuplicateOrUnorderedRows() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:dirt"), new int[BlockSectionFormat.CELLS]));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decode(blocks, 0, 2));
+	}
+
+	@Test
+	void acceptsRowsInAscendingOrder() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(-16, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:dirt"), new int[BlockSectionFormat.CELLS]));
+
+		assertEquals(2, BlockSectionFormat.decode(blocks, -16, 2).size());
+	}
+
+	private static int[] stoneAt(int cell) {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[cell] = 1;
+		return cells;
+	}
+
+	private static List<BlockSectionFormat.PaletteEntry> palette(String... states) {
+		var palette = new ArrayList<BlockSectionFormat.PaletteEntry>(states.length);
+		for (String state : states) palette.add(new BlockSectionFormat.PaletteEntry(state, new CompoundTag()));
+		return palette;
+	}
+
+	private static List<String> states(BlockSectionFormat.Section section) {
+		var states = new ArrayList<String>(section.palette().size());
+		for (BlockSectionFormat.PaletteEntry entry : section.palette()) states.add(entry.state());
+		return states;
+	}
+}

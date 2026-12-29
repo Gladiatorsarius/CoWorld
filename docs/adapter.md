@@ -28,7 +28,7 @@ Capture and restore both happen at that boundary only. Nothing in this document 
 | Field | Value | Source |
 |---|---|---|
 | `schemaId` | `coworld-v1` | `ProtocolVersion.V1_SCHEMA_ID` |
-| `schemaVersion` | `2` | `ProtocolVersion.V1_SCHEMA_VERSION` |
+| `schemaVersion` | `3` | `ProtocolVersion.V1_SCHEMA_VERSION` |
 
 Consequences:
 
@@ -54,7 +54,7 @@ Consequences:
 
 | Root field | Native source | Mapping notes |
 |---|---|---|
-| `blocks` | `LevelChunk` sections, states and properties | Include air. Full namespaced block id. Property values as strings. Sort `(y, z, x)` per [rejoin](rejoin.md#canonical-chunk-hash-format-1). |
+| `blocks` | `LevelChunk` sections, states and properties | One palette-encoded row per section that holds a non-air block, ascending by section Y; a section that is all air is omitted. Full namespaced block id, property values as strings, palette in canonical order, one packed index per cell in `(y, z, x)` order, per [rejoin](rejoin.md#canonical-chunk-hash-format-1). |
 | `block_entities` | `LevelChunk` block entities, `BlockEntity.saveWithFullMetadata` | Complete saved data, plus the transient overlay from [block entities](#block-entities-and-pistons). Normalize per [block entity canonical data hygiene](#block-entities-canonical-data-hygiene). Sorted `(y, z, x)`. |
 | `entities` | `Entity` complete saved data plus overlay | Follow [entity handover](entity-handover.md#related-entities-and-block-references) grouping. Full NBT plus [entity overlay](#entities-and-ai). Sort by unsigned 128-bit UUID. |
 | `block_ticks`, `fluid_ticks` | Runtime `LevelChunkTicks`: `tickQueue` and `pendingTicks` | Fields from `ScheduledTick`, not `SavedTick`. See [scheduled ticks](#scheduled-ticks). |
@@ -69,7 +69,7 @@ The method has no production caller. The server-thread, level game time, handlin
 
 ### Blocks restore staging
 
-`BlockSnapshotRestore.stage` validates the complete `blocks` list for the destination dimension's supplied build height. It requires the exact five typed fields per row, all positions including air in canonical `(y, z, x)` order, full registered block IDs, and the exact declared properties with their canonical string values. An unknown block never becomes air, and a missing property never becomes a default. A refusal returns no palettes.
+`BlockSnapshotRestore.stage` validates the complete `blocks` list for the destination dimension's supplied build height. It requires the three typed row members, rows strictly ascending and inside the build height, a present section holding at least one non-air cell (air being `minecraft:air`, `minecraft:cave_air` or `minecraft:void_air`, so a palette naming only those is refused), a palette strictly ordered by canonical key with every entry used, indices inside the palette, and `data` of exactly the length the palette size implies. Full registered block IDs and the exact declared properties with their canonical string values are required; an unknown block never becomes air, and a missing property never becomes a default. A section the list does not name stages as all air. A refusal returns no palettes.
 
 The result is privately built native block-state palettes, one per section in bottom-up order. These are only block-state inputs to later construction of native sections with their separately restored biomes. The stage does not mutate a loaded chunk, create a block entity, restore metadata or install a section. The caller holds the decoded input stable and validates the other required sections before any live installation.
 
@@ -427,7 +427,7 @@ Top-level fields:
 | Field | Type | Rule |
 |---|---|---|
 | `schema_id` | String | Must equal `coworld-v1`. |
-| `schema_version` | Int | Must equal `2`; any mapping change bumps it. |
+| `schema_version` | Int | Must equal `3`; any mapping change bumps it. |
 | `entries` | List | Sorted by `kind`, then `target`. |
 
 Each entry:

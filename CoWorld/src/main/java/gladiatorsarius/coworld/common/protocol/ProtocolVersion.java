@@ -21,9 +21,10 @@ public final class ProtocolVersion {
 	public static final String V1_SCHEMA_ID = "coworld-v1";
 	/**
 	 * The version of the {@code coworld-v1} schema this build writes. It moves when a chunk's canonical bytes or their
-	 * interpretation change: entity groups now travel in their own payload and are left out of a chunk's entity list.
+	 * interpretation change: entity groups now travel in their own payload and are left out of a chunk's entity list,
+	 * and the blocks root now carries one palette-encoded row per non-air section instead of one row per block.
 	 */
-	public static final int V1_SCHEMA_VERSION = 2;
+	public static final int V1_SCHEMA_VERSION = 3;
 
 	private ProtocolVersion() {
 	}

@@ -111,6 +111,30 @@ public final class EntityRestoreCore {
 		return Optional.ofNullable(capturedUuid(data.get("vehicle")));
 	}
 
+	/**
+	 * The entity this member is leashed to, when its saved data names one.
+	 *
+	 * <p>A leash is not a link the level re-attaches on its own: the entity that carries one is loaded with the holder's
+	 * identity and nothing looks that holder up, so the destination has to attach it once both ends are in the level.
+	 */
+	public static Optional<UUID> leashHolderOf(CompoundTag data) {
+		Objects.requireNonNull(data, "data");
+		// Leashable saves the link under "leash" as Codec.xor(UUIDUtil.CODEC.fieldOf("leash").codec(), BlockPos.CODEC).
+		// The entity side is a UUID - four ints - and the knot side is a block position, three ints, which names no
+		// holder this side can attach. Where the xor nests the identity is not part of the link's meaning, so it is
+		// read wherever it sits: the value itself, or the one field of a compound the xor wrapped it in.
+		var leash = data.get("leash");
+		if (leash == null) return Optional.empty();
+		var direct = nativeUuid(leash);
+		if (direct != null) return Optional.of(direct);
+		if (!(leash instanceof CompoundTag wrapper)) return Optional.empty();
+		for (String key : wrapper.keySet()) {
+			var nested = nativeUuid(wrapper.get(key));
+			if (nested != null) return Optional.of(nested);
+		}
+		return Optional.empty();
+	}
+
 	/** A captured identity: sixteen bytes, most significant first. */
 	private static UUID capturedUuid(net.minecraft.nbt.Tag value) {
 		if (!(value instanceof net.minecraft.nbt.ByteArrayTag encoded) || encoded.getAsByteArray().length != 16) {

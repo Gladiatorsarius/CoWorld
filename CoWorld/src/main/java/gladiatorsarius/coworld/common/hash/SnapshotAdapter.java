@@ -89,7 +89,7 @@ public final class SnapshotAdapter {
 	private static void validateRootEnvelope(CompoundTag root, Identifier dimension, ChunkPos chunk,
 			boolean publishedLight) {
 		if (root.size() != AdapterManifest.ROOTS.size() + 4
-			|| !IntTag.valueOf(2).equals(root.get("hash_format"))
+			|| !IntTag.valueOf(ChunkSnapshotCapture.HASH_FORMAT).equals(root.get("hash_format"))
 			|| !StringTag.valueOf(dimension.toString()).equals(root.get("dimension"))
 			|| !IntTag.valueOf(chunk.x()).equals(root.get("chunk_x"))
 			|| !IntTag.valueOf(chunk.z()).equals(root.get("chunk_z"))) {

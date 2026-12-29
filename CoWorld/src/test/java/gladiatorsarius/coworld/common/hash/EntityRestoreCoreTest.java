@@ -14,7 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The two pure parts of an entity restore: the passengers a saved entity lists, and the data with that list taken out.
+ * The pure parts of an entity restore: the passengers a saved entity lists, the vehicle it rides, the holder it is
+ * leashed to, and the data with the link lists taken out.
  *
  * <p>The rest of the class creates and removes entities in a live level, which only a game test can reach.
  */
@@ -27,6 +28,12 @@ class EntityRestoreCoreTest {
 		bytes.putLong(id.getMostSignificantBits());
 		bytes.putLong(id.getLeastSignificantBits());
 		return new ByteArrayTag(bytes.array());
+	}
+
+	private static IntArrayTag vanillaUuid(UUID id) {
+		return new IntArrayTag(new int[]{
+			(int) (id.getMostSignificantBits() >> 32), (int) id.getMostSignificantBits(),
+			(int) (id.getLeastSignificantBits() >> 32), (int) id.getLeastSignificantBits()});
 	}
 
 	private static CompoundTag vanillaPassenger(UUID id) {
@@ -67,6 +74,32 @@ class EntityRestoreCoreTest {
 
 		assertEquals(java.util.Optional.of(SECOND), EntityRestoreCore.vehicleOf(data));
 		assertTrue(EntityRestoreCore.vehicleOf(new CompoundTag()).isEmpty());
+	}
+
+	@Test
+	void theEntityAMemberIsLeashedToIsRead() {
+		// The form Leashable writes: "leash" is a compound that names the holder's identity under the same key again.
+		var holder = new CompoundTag();
+		holder.put("leash", vanillaUuid(SECOND));
+		var data = new CompoundTag();
+		data.put("leash", holder);
+
+		assertEquals(java.util.Optional.of(SECOND), EntityRestoreCore.leashHolderOf(data));
+		assertTrue(EntityRestoreCore.leashHolderOf(new CompoundTag()).isEmpty(), "no leash, no holder");
+
+		// The same identity with the xor's wrapper left out: the link's meaning does not depend on the nesting.
+		var bare = new CompoundTag();
+		bare.put("leash", vanillaUuid(FIRST));
+		assertEquals(java.util.Optional.of(FIRST), EntityRestoreCore.leashHolderOf(bare));
+	}
+
+	@Test
+	void aLeashOnAFenceKnotNamesNoEntity() {
+		// The other side of LeashData.CODEC: a block position, three ints, which is not a holder this side can attach.
+		var data = new CompoundTag();
+		data.put("leash", new IntArrayTag(new int[]{12, 64, -7}));
+
+		assertTrue(EntityRestoreCore.leashHolderOf(data).isEmpty());
 	}
 
 	@Test

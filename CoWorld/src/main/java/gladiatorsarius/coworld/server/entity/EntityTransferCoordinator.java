@@ -39,9 +39,10 @@ import java.util.UUID;
  * its old authority until {@link #installed} reports the install, which is what makes an interrupted transfer
  * retryable instead of silently half-done.
  *
- * <p>The hold this records is bookkeeping in this change: nothing in the production tick path consults
- * {@link #mayTick} yet, because the entity tick gate that would is not part of this PR. Until it lands, a member of a
- * group on its way keeps ticking where it is, and the doc's "no duplicate authoritative tick" is not yet enforced.
+ * <p>The hold this records is enforced on the entity path: the server's tick asks {@link EntityTickHold}, which asks
+ * {@link #mayTick}, so a member of a group on its way does not tick where it stands. The timeout is decided by
+ * {@link #expire} on the server's own tick rather than in the per-level reconcile, so a level that is gone or a
+ * reconcile that throws cannot keep a member frozen past the transfer window.
  *
  * <p>Server thread only, at a completed-tick boundary. The roster read is proportional to the entities in the level,
  * which is why the caller runs this only for a level some session owns chunks in.
@@ -222,9 +223,7 @@ public final class EntityTransferCoordinator {
 			boolean regrouped = !gone && !current.members().equals(held.members());
 			Ownership settled = destinations.get(lead);
 			boolean moved = !gone && settled != null && settled.generation() != held.generation();
-			boolean expired = !gone && !regrouped && !moved
-				&& completedTick - held.tick() >= TRANSFER_TIMEOUT_TICKS;
-			if (!gone && !regrouped && !moved && !expired) continue;
+			if (!gone && !regrouped && !moved) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
 			if (gone) continue;
 			if (moved) {
@@ -243,10 +242,6 @@ public final class EntityTransferCoordinator {
 					lead);
 				continue;
 			}
-			// A hold nobody answered counts as a failed attempt, so a destination that never installs is abandoned
-			// like one that refuses, instead of costing a capture every timeout for as long as the group stands.
-			countFailure(dimension, completedTick, lead, held.destination(), held.members(), "no install");
-			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=no install", dimension, lead);
 		}
 		var old = new ArrayList<EntityOwnershipTracker.CompletedGroup>(topology.groups().size());
 		for (Group group : topology.groups().values()) {
@@ -414,6 +409,25 @@ public final class EntityTransferCoordinator {
 	}
 
 	/**
+	 * End every hold that has waited too long, without a level: a hold outlives the reconcile whenever a level is gone
+	 * or its reconcile threw, and a hold nobody answers freezes its members for as long as the server runs. So the
+	 * timeout is decided here, once a tick, on the holds alone.
+	 *
+	 * <p>A hold nobody answered counts as a failed attempt, so a destination that never installs is abandoned like one
+	 * that refuses, instead of costing a capture every timeout for as long as the group stands.
+	 */
+	public void expire(long tick) {
+		for (var held : transfers.pending()) {
+			if (tick - held.tick() < TRANSFER_TIMEOUT_TICKS) continue;
+			transfers.release(held.group(), held.generation(), held.tick());
+			countFailure(held.group().dimension(), tick, held.group().lead(), held.destination(), held.members(),
+				"no install");
+			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=no install",
+				held.group().dimension(), held.group().lead());
+		}
+	}
+
+	/**
 	 * Record that the destination installed one group at the attempt that was sent, which moves its authority and
 	 * releases its members.
 	 *
@@ -486,8 +500,8 @@ public final class EntityTransferCoordinator {
 	/**
 	 * Whether this entity may tick: false while a group holding it is on its way to another owner.
 	 *
-	 * <p>Bookkeeping for now: the tick gate that would consult this on the entity path is not part of this change, so
-	 * nothing in production calls it yet.
+	 * <p>The entity tick consults this through {@link EntityTickHold}: a member of a group in flight does not tick
+	 * where it stands.
 	 */
 	public boolean mayTick(UUID member) {
 		return installs.mayTick(member);

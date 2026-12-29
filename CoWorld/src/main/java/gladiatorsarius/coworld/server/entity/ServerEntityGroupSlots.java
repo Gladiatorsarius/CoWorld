@@ -8,8 +8,8 @@ import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.ArrayList;
@@ -97,6 +97,28 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				}
 				if (!passenger.startRiding(vehicle)) {
 					throw new IllegalStateException("passenger refused its vehicle: " + member.uuid());
+				}
+			}
+			// Then the leashes, on the same rule: the entity that carries one is created with the holder's identity and
+			// nothing attaches it, so both ends have to be in the level before the link is made.
+			for (int index = 0; index < members.size(); index++) {
+				var holderId = EntityRestoreCore.leashHolderOf(decoded.get(index)).orElse(null);
+				if (holderId == null) continue;
+				var leashed = level.getEntity(members.get(index).uuid());
+				var holder = level.getEntity(holderId);
+				// The holder need not be a member: a player who leashed a member is not in the payload, and it is
+				// attached to all the same when this level already has it, so the member does not come back loose.
+				// A holder this level does not have is the one case left loose, the same outcome as the roster
+				// dropping a link whose other end the level does not hold.
+				if (!(leashed instanceof Leashable leashable) || holder == null) continue;
+				leashable.setLeashedTo(holder, true);
+				// The identity the restore could not resolve is the level's own recovery: it re-looks the holder up
+				// every tick, and a hundred ticks on it drops the lead and the link. Once the link is attached here it
+				// has nothing left to resolve, so it goes - but only where the attach is final, both ends able to
+				// interact with the level. Where it is not, the delay is the level's way to finish the job itself.
+				if (leashed.canInteractWithLevel() && holder.canInteractWithLevel()) {
+					var leashData = leashable.getLeashData();
+					if (leashData != null) leashData.delayedLeashInfo = null;
 				}
 			}
 		} catch (RuntimeException failure) {
