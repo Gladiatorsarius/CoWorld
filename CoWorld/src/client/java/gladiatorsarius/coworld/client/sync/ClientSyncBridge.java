@@ -315,8 +315,14 @@ public final class ClientSyncBridge {
 			CoWorldLog.warn("[sync] payload dropped reason=not current id={}", payload.type().id());
 			return;
 		}
+		// The handler the payload is written through is named here, with the connection this client is on now: a
+		// payload that leaves through a handler from an earlier connection looks exactly like one never sent at all.
+		Object handler = expected.sender();
+		Object live = Minecraft.getInstance().getConnection();
 		expected.send().accept(payload);
-		CoWorldLog.info("[sync] payload sent id={}", payload.type().id());
+		CoWorldLog.info("[sync] payload sent id={} handler={}#{} live={}#{}",
+			payload.type().id(), handler.getClass().getSimpleName(), System.identityHashCode(handler),
+			live == null ? "none" : live.getClass().getSimpleName(), System.identityHashCode(live));
 	}
 
 	/**
