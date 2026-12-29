@@ -641,7 +641,9 @@ public final class ClientNetworkBridge {
 					Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(cycle));
 				});
 				subServers = lane;
+				CoWorldLog.info("[subserver] child lane ready");
 			}
+			CoWorldLog.info("[subserver] child start calling the lane");
 			lane.start(manifest, modState);
 			if (lane.host().running()) {
 				sendChildState(true);
