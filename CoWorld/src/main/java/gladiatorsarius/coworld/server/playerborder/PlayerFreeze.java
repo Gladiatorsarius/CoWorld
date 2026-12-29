@@ -79,6 +79,15 @@ public final class PlayerFreeze {
 		var wanted = new Frozen(sessionId, ticketId);
 		Frozen current = frozen.get(playerId);
 		if (wanted.equals(current)) return false;
+		if (current != null && !current.sessionId().equals(sessionId)) {
+			// A player frozen for one child cannot be frozen for another by overwriting the entry: the first child
+			// keeps the only copy of their state and would never be told to hand it back, so a second freeze here
+			// would lose everything the player did there. The crossing is refused instead and the player stays with
+			// the child that holds them.
+			CoWorldLog.debug("[playerborder] second freeze refused player={} held_by={} asked_for={}", playerId,
+				current.sessionId(), sessionId);
+			return false;
+		}
 		frozen.put(playerId, wanted);
 		return true;
 	}

@@ -146,4 +146,18 @@ class PlayerFreezeTest {
 		assertTrue(seen.get(3).endsWith("RECLAIMED"), "a reclaim did not carry its reason: " + seen.get(3));
 	}
 
+	@Test
+	void aSecondFreezeForAnotherChildIsRefusedRatherThanReplacingTheFirst() {
+		var freeze = new PlayerFreeze();
+		freeze.setEnabled(true);
+		UUID player = new UUID(0, 611);
+		UUID first = new UUID(0, 612);
+		UUID second = new UUID(0, 613);
+
+		assertTrue(freeze.freeze(player, first, 1L), "the first freeze was refused");
+		assertFalse(freeze.freeze(player, second, 2L), "a second child took a player the first one holds");
+		assertEquals(first, freeze.sessionOf(player).orElseThrow(),
+			"the player moved to a child that does not hold their state");
+	}
+
 }
