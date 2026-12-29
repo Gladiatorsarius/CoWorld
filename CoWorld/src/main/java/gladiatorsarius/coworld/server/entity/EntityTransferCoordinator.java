@@ -417,7 +417,7 @@ public final class EntityTransferCoordinator {
 	 * that refuses, instead of costing a capture every timeout for as long as the group stands.
 	 */
 	public void expire(long tick) {
-		for (var held : List.copyOf(transfers.pending())) {
+		for (var held : transfers.pending()) {
 			if (tick - held.tick() < TRANSFER_TIMEOUT_TICKS) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
 			countFailure(held.group().dimension(), tick, held.group().lead(), held.destination(), held.members(),

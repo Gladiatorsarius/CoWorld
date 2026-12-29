@@ -9,12 +9,12 @@ import java.util.UUID;
  * <p>{@code docs/entity-handover.md} has the source stop every member of a group after its final tick N and the
  * destination install the whole group before any member starts tick N+1, so a member of a group on its way must not
  * tick. This is that rule on the entity path: {@link EntityGroupInstalls} is the bookkeeping and this is the single
- * static the mixin consults, which makes the ordinary case - nothing in flight anywhere - one volatile read and no map
- * lookup at all.
+ * static the mixin consults, so the cost of an ordinary entity tick is one volatile read and one lookup that finds
+ * nothing.
  *
- * <p>Armed once, by the real server that owns the coordinator, and cleared when that server stops. Being armed costs
- * one volatile read per entity tick and nothing more: the answer comes from the installs object's own concurrent map
- * of held members, which is empty whenever nothing is in flight.
+ * <p>Armed once, by the real server that owns the coordinator, and cleared when that server stops. While it is armed
+ * the answer is one lookup in the installs object's concurrent map of held members, which does not take the monitor a
+ * transfer holds; while nothing is in flight that map is empty, so the lookup finds nothing and the tick goes on.
  *
  * <p>Server thread only, like the holds it reads.
  */

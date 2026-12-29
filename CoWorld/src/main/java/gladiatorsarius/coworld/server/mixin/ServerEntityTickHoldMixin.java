@@ -20,8 +20,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * {@code tickNonPassenger}, and its passengers are ticked there too, so a member riding a player is not held here.
  * {@code docs/entity-handover.md} records that as not done.
  *
- * <p>When nothing is in flight the check is one volatile read of a null, which is the ordinary case on a server that is
- * not moving an entity group.
+ * <p>The check is one volatile read and, while the gate is armed, one lookup in a concurrent map that takes no lock:
+ * on a server that is not moving an entity group the map is empty and every entity ticks as it did before.
  */
 @Mixin(ServerLevel.class)
 public final class ServerEntityTickHoldMixin {
