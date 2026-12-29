@@ -27,28 +27,13 @@ public final class OwnedChunkTickets {
 
 	/** Chunks that must be forced now; they count as forced until {@link #takeToRelease()}. */
 	public synchronized long[] takeToForce() {
-		long[] force = new long[owned.size()];
-		int count = 0;
-		for (long packed : owned) {
-			if (forced.add(packed)) {
-				force[count++] = packed;
-			}
-		}
-		return java.util.Arrays.copyOf(force, count);
+		return owned.stream().filter(forced::add).mapToLong(Long::longValue).toArray();
 	}
 
 	/** Chunks that must stop being forced now. */
 	public synchronized long[] takeToRelease() {
-		long[] release = new long[forced.size()];
-		int count = 0;
-		for (long packed : forced) {
-			if (!owned.contains(packed)) {
-				release[count++] = packed;
-			}
-		}
-		for (int index = 0; index < count; index++) {
-			forced.remove(release[index]);
-		}
-		return java.util.Arrays.copyOf(release, count);
+		long[] release = forced.stream().filter(chunk -> !owned.contains(chunk)).mapToLong(Long::longValue).toArray();
+		for (long packed : release) forced.remove(packed);
+		return release;
 	}
 }
