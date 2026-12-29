@@ -42,12 +42,10 @@ public final class SessionHandBack {
 	 * What one call started, how many chunks it could not turn into an attempt, and how many of the session's units are
 	 * still to begin on a later tick.
 	 */
-	public record Started(List<Long> attempts, List<TransferUnit> units, int skipped, int remaining) {
+	public record Started(List<Long> attempts, int skipped, int remaining) {
 		public Started {
 			attempts = List.copyOf(attempts);
-			units = List.copyOf(units);
 			if (skipped < 0 || remaining < 0) throw new IllegalArgumentException("negative count");
-			if (attempts.size() != units.size()) throw new IllegalArgumentException("attempt without its unit");
 		}
 
 		public int begun() {
@@ -87,7 +85,6 @@ public final class SessionHandBack {
 		var inFlight = new HashSet<TransferUnit>();
 		for (var live : ledger.liveAttempts(session, now)) inFlight.add(live.unit());
 		var attempts = new ArrayList<Long>(maxAttempts);
-		var begun = new ArrayList<TransferUnit>(maxAttempts);
 		int remaining = 0;
 		for (var unit : owned) {
 			if (inFlight.contains(unit)) continue;
@@ -98,15 +95,13 @@ public final class SessionHandBack {
 			var started = handovers.begin(unit, session, OwnershipLedger.RealServer.INSTANCE, now);
 			if (started.isPresent()) {
 				attempts.add(started.get().id());
-				// The unit travels with its attempt so the caller can say what the destination looks like.
-				begun.add(unit);
 			} else {
 				// A unit this tick could not begin is not work left: the next trigger offers it again rather than this
 				// path asking every tick for a reservation the coordinator keeps refusing.
 				skipped++;
 			}
 		}
-		return new Started(attempts, begun, skipped, remaining);
+		return new Started(attempts, skipped, remaining);
 	}
 
 	/** Every member of the unit is committed to that session, so the unit can travel whole. */

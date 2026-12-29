@@ -785,7 +785,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/**
 	 * Measure every owning session's sub-server TPS over its own window and apply the reduction a failed window
 	 * earns. A reduction lowers the radius the session may claim next, so a child that cannot keep up offloads
-	 * less without any transfer: nothing moves here, and the chunks it already owns keep their owner.
+	 * less without any transfer: the chunks it already owns keep their owner. A session the window left with no
+	 * reach at all cannot claim anything next, so it is recorded on the hand-back queue, which the tick drains.
 	 */
 	private static void guardSubServerTps(long tick) {
 		var windows = tpsWindows;
@@ -809,7 +810,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		int exhausted = gladiatorsarius.coworld.server.handover.ZeroReachHandBacks.record(spine.ledger(), live, closed,
 			requests);
 		if (exhausted > 0) {
-			CoWorldLog.debug("[tps] reach exhausted sessions={} handed back on this tick's drain", exhausted);
+			CoWorldLog.debug("[tps] reach exhausted sessions={} queued for the next hand-back drain", exhausted);
 		}
 	}
 

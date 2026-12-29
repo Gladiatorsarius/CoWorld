@@ -68,7 +68,7 @@ public final class PingMonitor {
 		this.probeId = id;
 	}
 
-	/** Installs the sink the ownership path will use; without one, a request is only logged. */
+	/** Installs the sink the ownership path records a request through; without one, a request is only logged. */
 	public static void setHandBackRequest(HandBackRequest request) {
 		handBack = request == null ? NO_REQUEST : request;
 	}
