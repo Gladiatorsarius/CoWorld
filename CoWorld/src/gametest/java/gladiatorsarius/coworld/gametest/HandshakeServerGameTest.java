@@ -398,16 +398,22 @@ public final class HandshakeServerGameTest {
 
 		helper.assertTrue(required.handler().expiredResult() == null,
 			"require_coworld refused a login before the configured Hello window of " + window + " ticks closed");
-		helper.assertTrue(optional.handler().expiredResult() == null,
-			"a login that may play unmodded was ended before the configured Hello window closed");
+		helper.assertTrue(optional.handler().state() == HandshakeHandler.State.WAITING_FOR_HELLO,
+			"a login that may play unmodded left the Hello wait before the configured window of " + window
+				+ " ticks closed");
 
 		required.handler().tick(window);
 		optional.handler().tick(window);
 
 		helper.assertTrue(required.handler().expiredResult() instanceof Rejection,
 			"require_coworld did not refuse the login at handshake_hello_timeout_ticks=" + window);
+		// Without require_coworld the window ends the same way and the answer is null, so the state is what shows
+		// the login was decided rather than left waiting.
 		helper.assertTrue(optional.handler().expiredResult() == null,
-			"without require_coworld a login at handshake_hello_timeout_ticks=" + window + " plays normally");
+			"without require_coworld the login at handshake_hello_timeout_ticks=" + window + " was refused");
+		helper.assertTrue(optional.handler().state() == HandshakeHandler.State.NORMAL_PLAY,
+			"without require_coworld the login was still waiting for a Hello at handshake_hello_timeout_ticks="
+				+ window + ", so the configured window did not end it");
 		helper.succeed();
 	}
 

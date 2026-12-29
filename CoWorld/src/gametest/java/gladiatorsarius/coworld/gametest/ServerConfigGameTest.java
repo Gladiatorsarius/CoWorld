@@ -112,13 +112,14 @@ public final class ServerConfigGameTest {
 	public void theClaimReachIsTheConfiguredRadiusCappedByTheSession(GameTestHelper helper) {
 		CoWorldConfig config = CoWorldConfig.load();
 		int configured = config.redstoneClaimRadiusChunks();
+		int wideRadius = configured + 24;
 		SessionManager sessions = new SessionManager(2);
-		UUID wider = sessions.acceptSession(32, 32);
+		UUID wider = sessions.acceptSession(wideRadius, wideRadius);
 		UUID narrower = sessions.acceptSession(3, 3);
 		LiveClaimFacts.ClaimRadius reach = LiveClaimFacts.effective(sessions, configured);
 
 		helper.assertTrue(reach.radiusOf(wider) == configured,
-			"a session accepted for 32 chunks reaches " + reach.radiusOf(wider)
+			"a session accepted for " + wideRadius + " chunks reaches " + reach.radiusOf(wider)
 				+ " with redstone_claim_radius_chunks=" + configured + ", so the setting did not cap it");
 		helper.assertTrue(reach.radiusOf(narrower) == Math.min(3, configured),
 			"a session accepted for 3 chunks reaches " + reach.radiusOf(narrower)

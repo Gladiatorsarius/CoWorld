@@ -58,7 +58,7 @@ class CoWorldConfigTest {
 	 * above a cap has to reject startup just as a malformed number does. {@code handover_verification_ticks} also
 	 * accepts zero, but its only bound is the integer range, so {@link #invalidValues()} covers it instead.
 	 */
-	private record Limit(String key, long maximum) {
+	private record Limit(String key, long maximum, ToLongFunction<CoWorldConfig> read) {
 		@Override
 		public String toString() {
 			return key;
@@ -67,24 +67,12 @@ class CoWorldConfigTest {
 
 	private static Stream<Limit> cappedSettings() {
 		return Stream.of(
-			new Limit("max_sub_servers", 10_000L),
-			new Limit("max_ping", 60_000L),
-			new Limit("max_ownership_radius", 512L),
-			new Limit("sync_speed_limit", 1_000_000_000_000L),
-			new Limit("handshake_hello_timeout_ticks", 1_000_000L),
-			new Limit("ping_probe_timeout_ticks", 1_000_000L));
-	}
-
-	private static long readCapped(CoWorldConfig config, String key) {
-		return switch (key) {
-			case "max_sub_servers" -> config.maxSubServers();
-			case "max_ping" -> config.maxPing();
-			case "max_ownership_radius" -> config.maxOwnershipRadius();
-			case "sync_speed_limit" -> config.syncSpeedLimit();
-			case "handshake_hello_timeout_ticks" -> config.helloTimeoutTicks();
-			case "ping_probe_timeout_ticks" -> config.pingProbeTimeoutTicks();
-			default -> throw new IllegalArgumentException("no reader for " + key);
-		};
+			new Limit("max_sub_servers", 10_000L, CoWorldConfig::maxSubServers),
+			new Limit("max_ping", 60_000L, CoWorldConfig::maxPing),
+			new Limit("max_ownership_radius", 512L, CoWorldConfig::maxOwnershipRadius),
+			new Limit("sync_speed_limit", 1_000_000_000_000L, CoWorldConfig::syncSpeedLimit),
+			new Limit("handshake_hello_timeout_ticks", 1_000_000L, CoWorldConfig::helloTimeoutTicks),
+			new Limit("ping_probe_timeout_ticks", 1_000_000L, CoWorldConfig::pingProbeTimeoutTicks));
 	}
 
 	@ParameterizedTest
@@ -94,7 +82,7 @@ class CoWorldConfigTest {
 
 		CoWorldConfig config = CoWorldConfig.load(configDirectory);
 
-		assertEquals(limit.maximum(), readCapped(config, limit.key()));
+		assertEquals(limit.maximum(), limit.read().applyAsLong(config));
 	}
 
 	@ParameterizedTest
