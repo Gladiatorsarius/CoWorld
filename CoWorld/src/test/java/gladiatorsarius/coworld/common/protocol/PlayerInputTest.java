@@ -17,6 +17,13 @@ class PlayerInputTest {
 	private static final Input KEYS = new Input(true, false, false, false, true, false, true);
 
 	@Test
+	void thePayloadTypeIsTheRegisteredOne() {
+		var input = new PlayerInput(SESSION, PLAYER, 1L, KEYS, 0.0f, 0.0f);
+
+		assertEquals(PlayerInput.TYPE, input.type(), "the payload registers itself under its own type");
+	}
+
+	@Test
 	void aPlayerInputRoundTrips() {
 		var input = new PlayerInput(SESSION, PLAYER, 40L, KEYS, 12.5f, -30.0f);
 		FriendlyByteBuf buf = Wire.buffer();

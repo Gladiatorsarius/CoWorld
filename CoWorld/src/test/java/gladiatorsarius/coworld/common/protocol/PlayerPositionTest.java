@@ -15,6 +15,13 @@ class PlayerPositionTest {
 	private static final UUID PLAYER = new UUID(0, 402);
 
 	@Test
+	void thePayloadTypeIsTheRegisteredOne() {
+		var position = new PlayerPosition(SESSION, PLAYER, 1L, 0.0, 64.0, 0.0, 0.0, 0.0, 0.0, 0.0f, 0.0f, false);
+
+		assertEquals(PlayerPosition.TYPE, position.type(), "the payload registers itself under its own type");
+	}
+
+	@Test
 	void aPositionSurvivesTheCodec() {
 		PlayerPosition position = new PlayerPosition(SESSION, PLAYER, 12L, 1.5, 64.0, -3.25, 0.1, -0.2, 0.3,
 			90.0f, -12.5f, true);
