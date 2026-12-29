@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.server.redstone;
 
 import net.minecraft.core.Direction;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CommandBlock;
 import net.minecraft.world.level.block.CopperBulbBlock;
@@ -69,9 +68,6 @@ public final class VanillaConductorRule implements Rule {
         return Family.CONDUCTORS;
     }
 
-    private static final Direction[] FACES = Direction.values();
-    private static final Direction[] HORIZONTAL = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
-
     private final VanillaObserverRule.StateResolver resolver;
 
     public VanillaConductorRule(VanillaObserverRule.StateResolver resolver) {
@@ -91,10 +87,9 @@ public final class VanillaConductorRule implements Rule {
 
     /** Only a seam column can hold a conductor whose path crosses the boundary. */
     private void collect(Bands bands, Map<Position, String> states, int column, List<Dependency> edges) {
-        boolean alongX = bands.boundary().first().x() != bands.boundary().second().x();
         for (var cell : states.entrySet()) {
             var conductor = cell.getKey();
-            if (((alongX ? conductor.x() : conductor.z()) & 15) != column) continue;
+            if (!BandSteps.onSeam(bands, conductor, column)) continue;
             powerPaths(bands, conductor, edges);
             supportPath(bands, conductor, edges);
         }
@@ -104,7 +99,7 @@ public final class VanillaConductorRule implements Rule {
         boolean answered = false;
         boolean isConductor = false;
         boolean powered = false;
-        for (var in : FACES) {
+        for (var in : BandSteps.FACES) {
             var source = BandSteps.inside(bands, conductor, in);
             if (source == null) continue;
             var output = output(bands, bands.stateAt(source), in);
@@ -124,11 +119,11 @@ public final class VanillaConductorRule implements Rule {
         // The weak power a conductor offers its receivers does not depend on a source this band can see:
         // a corner cell's source sits in the perpendicular chunk, whose boundary publishes that edge.
         boolean outside = hasOutsideNeighbour(bands, conductor);
-        for (var out : FACES) {
+        for (var out : BandSteps.FACES) {
             var receiver = BandSteps.inside(bands, conductor, out);
             if (receiver == null || !conductor.crossesChunk(receiver)) continue;
             // Known air carries nothing, so it needs no answer and must not turn into a refusal.
-            if (air(bands.stateAt(receiver))) continue;
+            if (BandSteps.air(bands.stateAt(receiver))) continue;
             if (!powered && !outside) continue;
             if (!answered) {
                 isConductor = conductor(bands, conductor);
@@ -141,7 +136,7 @@ public final class VanillaConductorRule implements Rule {
     }
 
     private void supportPath(Bands bands, Position component, List<Dependency> edges) {
-        var towardSupport = attachment(bands, resolve(bands, bands.stateAt(component)));
+        var towardSupport = attachment(bands, BandSteps.state(bands, bands.stateAt(component), resolver));
         if (towardSupport == null) return;
         var support = BandSteps.inside(bands, component, towardSupport);
         if (support == null || !support.crossesChunk(component)) return;
@@ -156,13 +151,13 @@ public final class VanillaConductorRule implements Rule {
      */
     private static Direction attachment(Bands bands, BlockState state) {
         if (state.is(Blocks.REDSTONE_WALL_TORCH)) {
-            return facing(bands, state, RedstoneWallTorchBlock.FACING).getOpposite();
+            return BandSteps.facing(bands, state, RedstoneWallTorchBlock.FACING).getOpposite();
         }
         if (state.getBlock() instanceof FaceAttachedHorizontalDirectionalBlock) {
             return switch (state.getValue(FaceAttachedHorizontalDirectionalBlock.FACE)) {
                 case FLOOR -> Direction.DOWN;
                 case CEILING -> Direction.UP;
-                case WALL -> facing(bands, state, HorizontalDirectionalBlock.FACING).getOpposite();
+                case WALL -> BandSteps.facing(bands, state, HorizontalDirectionalBlock.FACING).getOpposite();
             };
         }
         return null;
@@ -170,8 +165,8 @@ public final class VanillaConductorRule implements Rule {
 
     /** A cell's potential direct signal toward the face a neighbour asks it with. */
     private Output output(Bands bands, String token, Direction towardSource) {
-        if (air(token)) return Output.NONE; // Known air is no source, whatever token carries it.
-        var state = resolve(bands, token);
+        if (BandSteps.air(token)) return Output.NONE; // Known air is no source, whatever token carries it.
+        var state = BandSteps.state(bands, token, resolver);
         // A redstone block gives a signal but no direct signal, so a conductor beside it carries nothing.
         if (state.is(Blocks.REDSTONE_BLOCK)) return Output.NONE;
         // Dust gives its own power as a direct signal to the face below it, and to a horizontal face only
@@ -185,10 +180,10 @@ public final class VanillaConductorRule implements Rule {
             return towardSource == Direction.DOWN ? Output.DIRECT : Output.NONE;
         }
         if (state.is(Blocks.OBSERVER)) {
-            return facing(bands, state, ObserverBlock.FACING) == towardSource ? Output.DIRECT : Output.NONE;
+            return BandSteps.facing(bands, state, ObserverBlock.FACING) == towardSource ? Output.DIRECT : Output.NONE;
         }
         if (state.is(Blocks.REPEATER) || state.is(Blocks.COMPARATOR)) {
-            return facing(bands, state, DiodeBlock.FACING) == towardSource ? Output.DIRECT : Output.NONE;
+            return BandSteps.facing(bands, state, DiodeBlock.FACING) == towardSource ? Output.DIRECT : Output.NONE;
         }
         // A source this rule does not model may give a conductor its direct signal, so it refuses instead
         // of staying silent. An analog output alone cannot: it never reaches a conductor as a direct signal.
@@ -197,21 +192,21 @@ public final class VanillaConductorRule implements Rule {
 
     /** Whether a cell reads the weak power of the conductor it touches on this face. */
     private boolean reads(Bands bands, Position receiver, Direction towardConductor) {
-        var state = resolve(bands, bands.stateAt(receiver));
+        var state = BandSteps.state(bands, bands.stateAt(receiver), resolver);
         if (state.isAir()) return false; // Known air reads nothing.
         if (state.is(Blocks.OBSERVER)) return false; // Watched-face updates are a separate rule family.
         if (state.is(Blocks.REDSTONE_WIRE)) return true; // Dust reads a conductor on every face, including its own line.
         if (state.is(Blocks.REPEATER) || state.is(Blocks.COMPARATOR)) {
             // Only the rear input reads a signal; a side takes diode direct signals and an output face nothing.
-            return facing(bands, state, DiodeBlock.FACING) == towardConductor;
+            return BandSteps.facing(bands, state, DiodeBlock.FACING) == towardConductor;
         }
         if (state.is(Blocks.REDSTONE_TORCH)) return towardConductor == Direction.DOWN;
         if (state.is(Blocks.REDSTONE_WALL_TORCH)) {
-            return facing(bands, state, RedstoneWallTorchBlock.FACING).getOpposite() == towardConductor;
+            return BandSteps.facing(bands, state, RedstoneWallTorchBlock.FACING).getOpposite() == towardConductor;
         }
         if (state.getBlock() instanceof PistonBaseBlock) {
             // A piston reads every face except the one it points at.
-            return facing(bands, state, PistonBaseBlock.FACING) != towardConductor;
+            return BandSteps.facing(bands, state, PistonBaseBlock.FACING) != towardConductor;
         }
         if (readsAnyFace(state)) return true;
         // A source that is not one of the readers above reads no signal of its own: every vanilla source
@@ -219,7 +214,7 @@ public final class VanillaConductorRule implements Rule {
         if (state.isSignalSource() || state.hasAnalogOutputSignal()) return false;
         // A plain block has no behaviour beyond a block, so it cannot read. Any other block could, and the
         // boundary stays unresolved instead of receiving an optimistic answer.
-        if (inert(state)) return false;
+        if (BandSteps.inert(state)) return false;
         throw bands.unsupported();
     }
 
@@ -233,12 +228,6 @@ public final class VanillaConductorRule implements Rule {
                 || block instanceof CommandBlock;
     }
 
-    /** A plain block is the same test the certified fact set uses for a block with no behaviour of its own. */
-    private static boolean inert(BlockState state) {
-        return state.getBlock().getClass() == Block.class
-                && !state.hasBlockEntity() && !state.isSignalSource() && !state.hasAnalogOutputSignal();
-    }
-
     private boolean conductor(Bands bands, Position cell) {
         return bands.flag(new BandFacts.Fact(BandFacts.Query.CONDUCTOR, cell, cell, null));
     }
@@ -247,34 +236,16 @@ public final class VanillaConductorRule implements Rule {
         return bands.flag(new BandFacts.Fact(BandFacts.Query.SUPPORT, support, support, BandFacts.Face.of(face)));
     }
 
-    private BlockState resolve(Bands bands, String token) {
-        if ("minecraft:air".equals(token)) return Blocks.AIR.defaultBlockState(); // Omitted cells are known air.
-        var state = resolver.resolve(token);
-        if (state == null) throw bands.unsupported();
-        return state;
-    }
-
-
     /**
      * Whether a horizontal face of a cell leaves the paired bands, which only a corner cell of a seam
      * column does. Only a horizontal step can reach the perpendicular chunk; a vertical step leaves the
      * build height, where no cell exists.
      */
     private static boolean hasOutsideNeighbour(Bands bands, Position cell) {
-        for (var face : HORIZONTAL) {
+        for (var face : BandSteps.HORIZONTAL) {
             if (BandSteps.inside(bands, cell, face) == null) return true;
         }
         return false;
     }
 
-    private static boolean air(String token) {
-        return "minecraft:air".equals(token) || "minecraft:cave_air".equals(token)
-                || "minecraft:void_air".equals(token);
-    }
-
-
-    private static Direction facing(Bands bands, BlockState state, EnumProperty<Direction> property) {
-        if (!state.hasProperty(property)) throw bands.unsupported();
-        return state.getValue(property);
-    }
 }

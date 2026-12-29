@@ -66,6 +66,7 @@ import gladiatorsarius.coworld.server.deltasync.ServerCycleLanes;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
@@ -80,13 +81,20 @@ import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
+import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
+import gladiatorsarius.coworld.server.entity.EntityTransferCoordinator;
+import gladiatorsarius.coworld.server.entity.ServerEntityGroupDelivery;
+import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
+import gladiatorsarius.coworld.server.entity.ServerEntityStates;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
 import gladiatorsarius.coworld.server.handover.HandBackEligibility;
 import gladiatorsarius.coworld.server.handover.LocalDestination;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -94,6 +102,31 @@ import java.util.UUID;
 
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import java.util.concurrent.ConcurrentHashMap;
+import gladiatorsarius.coworld.common.hash.PlainSlotState;
+import gladiatorsarius.coworld.common.hash.ResidentChangeRecord;
+import gladiatorsarius.coworld.common.inputsync.InputScope;
+import gladiatorsarius.coworld.common.protocol.InputRelay;
+import gladiatorsarius.coworld.common.protocol.PlayerPosition;
+import gladiatorsarius.coworld.common.protocol.PlayerRelease;
+import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
+import gladiatorsarius.coworld.server.deltasync.CycleInstaller;
+import gladiatorsarius.coworld.server.deltasync.PendingDrops;
+import gladiatorsarius.coworld.server.deltasync.PlayerInputAction;
+import gladiatorsarius.coworld.server.deltasync.ResultBroadcaster;
+import gladiatorsarius.coworld.server.deltasync.ServerInputForwarding;
+import gladiatorsarius.coworld.server.deltasync.ServerInputLanes;
+import gladiatorsarius.coworld.server.deltasync.ServerInputPath;
+import gladiatorsarius.coworld.server.playerborder.PlayerBorderCrossingFeed;
+import gladiatorsarius.coworld.server.playerborder.PlayerBorderFreezes;
+import gladiatorsarius.coworld.server.playerborder.PlayerBorderMoves;
+import gladiatorsarius.coworld.server.playerborder.PlayerPositionApplier;
+import gladiatorsarius.coworld.server.playerborder.PlayerPositionRelay;
+import gladiatorsarius.coworld.server.playerborder.PlayerStateReturn;
+import gladiatorsarius.coworld.server.playerborder.ServerPlayerPositionTarget;
+import gladiatorsarius.coworld.server.playerborder.ServerPlayerStateTransfer;
+import gladiatorsarius.coworld.server.playerborder.ServerPlayerTarget;
+import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
+import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 
 public class CoWorldServer implements DedicatedServerModInitializer {
 	public static final String MOD_ID = "coworld";
@@ -116,6 +149,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static HandBackSnapshotIntake handBackIntake;
 	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
 	private static LocalDestination localDestination;
+	/** The entity groups on their way to another owner, reconciled once per completed tick per owned level. */
+	private static EntityTransferCoordinator entityTransfers;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
@@ -125,20 +160,32 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static final MovementClaims movementClaims = new MovementClaims();
 	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
 	private static PlayerBorderCoordinator playerBorders;
+	/** The crossings the coordinator decided and this server has not handed on yet. */
+	private static PlayerBorderCrossingFeed playerCrossings;
+	/** What a handed-on crossing does: freeze for the child it enters, lift for the server it comes home to. */
+	private static PlayerBorderFreezes playerFreezes;
 	/** What each accepted session declared it already holds, and the answer its next capture gets. */
 	private static RejoinHashExchange rejoinHashes;
 	private static ClaimEligibility claimEligibility;
 	/** The completed-cycle lane of every session that owns something, ticked for liveness. */
 	private static ServerCycleLanes cycleLanes;
 	/** Routes one installed cycle's changed chunks to the other sessions whose view holds them. */
-	private static gladiatorsarius.coworld.server.deltasync.ResultBroadcaster cycleRelays;
+	private static ResultBroadcaster cycleRelays;
 	/** The input routes and acknowledged floors of every session that owns something. */
-	private static gladiatorsarius.coworld.server.deltasync.ServerInputLanes inputLanes;
-	private static gladiatorsarius.coworld.server.deltasync.ServerInputPath inputPath;
+	private static ServerInputLanes inputLanes;
+	private static ServerInputPath inputPath;
 	/** Whether a player action on a chunk a child owns leaves the real server as that owner's input. */
 	private static boolean forwardPlayerInput;
+	/** Where a frozen player's position comes from while a child simulates them. */
+	private static PlayerPositionRelay playerPositions;
+	/** How far a frozen player's client may drift before it is corrected, in blocks. */
+	private static double positionCorrectionThreshold;
+	/** Where a player's state comes home from the child that was publishing it. */
+	private static PlayerStateReturn playerStateReturns;
+	/** What this server sent down, so a transfer that arrives back can be checked against it. */
+	private static ServerPlayerStateTransfer playerStateTransfers;
 	/** The breaks that left the real server and wait for the owner's cycle to confirm them before they drop. */
-	private static gladiatorsarius.coworld.server.deltasync.PendingDrops pendingDrops;
+	private static PendingDrops pendingDrops;
 	/** The server's tick as of its last completed tick, which is the clock the input path ages by. */
 	private static long serverTick;
 	/** The facts of the last ranked round, so an eligibility check can ask what is true now. */
@@ -172,6 +219,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			.resolve("coworld/state-domains.json"));
 		stateDomains.report();
 		forwardPlayerInput = config.forwardPlayerInput();
+		// Off unless the config says otherwise: a freeze without the whole player round trip leaves players stuck.
+		PlayerFreeze.server().setEnabled(config.playerFreezeEnabled());
+		positionCorrectionThreshold = config.playerPositionCorrectionThreshold();
 		CoWorldLog.configure(config.logLevel());
 		SnapshotAdapter.load();
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
@@ -179,7 +229,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			RedstoneRuleGate.start(server);
 			borders = borderCapture();
 			if (borders != null) BandChangeTrigger.install(borders);
-			var missingRoots = gladiatorsarius.coworld.server.sync.ServerSyncCoordinator.missingRoots(
+			var missingRoots = ServerSyncCoordinator.missingRoots(
 				server.getServerDirectory());
 			if (missingRoots.contains("mods")) {
 				// The mod set is the one root a session cannot be described without: the mod-state rule already treats
@@ -201,6 +251,37 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			playerBorders = ownership == null ? null : new PlayerBorderCoordinator(ownership.ledger(),
 				dimension -> knownDimension(server, dimension), config.playerHandoverPredictionTicks());
 			rejoinHashes = ownership == null ? null : new RejoinHashExchange();
+			// Built per server start, not once per process: a server that stops and starts again in the same JVM gets
+			// these back, and a receiver that outlived its table would drop every position and every returned state.
+			playerPositions = new PlayerPositionRelay(PlayerFreeze.server());
+			playerStateTransfers = new ServerPlayerStateTransfer(
+				playerId -> java.util.Optional.ofNullable(server.getPlayerList().getPlayer(playerId)),
+				server::getTickCount);
+			// The child is told to stop publishing a player whenever that player's freeze ends, whatever ended it: a
+			// state that came home, a crossing home, a send that failed, a session reclaimed, a shutdown. A child left
+			// simulating a player nobody owns is a second authority over the same inventory.
+			PlayerFreeze.server().onLifted((playerId, sessionId, reason) -> {
+				var released = server.getPlayerList().getPlayer(playerId);
+				if (released != null) {
+					// A write to a connection during a disconnect or a shutdown can throw, and this runs inside the
+					// freeze table's own lift: letting it out would take the caller down with it, on the one path that
+					// has no second chance to tell the other children anything.
+					try {
+						ServerPlayNetworking.send(released, new PlayerRelease(sessionId, playerId));
+					} catch (RuntimeException unsendable) {
+						CoWorldLog.debug("[playerborder] release did not reach the child player={} session={} why={}",
+							playerId, sessionId, unsendable.getMessage());
+					}
+				}
+			});
+			playerStateReturns = new PlayerStateReturn(PlayerFreeze.server(),
+				transfer -> playerStateTransfers != null && playerStateTransfers.wasSent(transfer));
+			playerCrossings = ownership == null ? null
+				: new PlayerBorderCrossingFeed();
+			playerFreezes = ownership == null ? null
+				: new PlayerBorderFreezes(PlayerFreeze.server(),
+					playerBorders::crossing,
+					playerStateTransfers);
 			claimRounds = ownership == null || borders == null ? null
 				: new ClaimRounds(ownership.ledger(), ownership.arbiter(), borders.topology());
 			claimEligibility = claimRounds == null ? null
@@ -240,19 +321,24 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				handovers.handBackEligibility(new HandBackEligibility(ownership.ledger(), handBackFacts(server),
 					HandBackEligibility.Reason.ROUTINE, config.vanillaPlayerHandoverReleaseDistance()));
 			}
+			entityTransfers = ownership == null || ownershipSessions == null ? null
+				: new EntityTransferCoordinator(new EntityGroupInstalls(),
+					new ServerEntityGroupDelivery(
+						playerId -> server.getPlayerList().getPlayer(playerId), ownershipSessions,
+						ServerPlayNetworking::send));
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
-				cycleRelays = new gladiatorsarius.coworld.server.deltasync.ResultBroadcaster();
+				cycleRelays = new ResultBroadcaster();
 				cycleLanes = new ServerCycleLanes(ownership.ledger(), handovers,
 					new ServerChunkInstall(new LevelChunkSlots(dimension -> server.getLevel(LevelChunkSlots.key(dimension))),
 						chain.versions()),
 					config.disconnectTimeoutTicks(), server::getTickCount);
 				ownership.ledger().onCommit(cycleLanes::committed);
 				cycleLanes.relay(CoWorldServer::relayInstalled);
-				inputLanes = new gladiatorsarius.coworld.server.deltasync.ServerInputLanes();
-				inputPath = new gladiatorsarius.coworld.server.deltasync.ServerInputPath(
+				inputLanes = new ServerInputLanes();
+				inputPath = new ServerInputPath(
 					CoWorldServer::committedOwner, inputLanes);
-				pendingDrops = new gladiatorsarius.coworld.server.deltasync.PendingDrops();
+				pendingDrops = new PendingDrops();
 				cycleLanes.inputs(inputLanes);
 			}
 			if (ownership != null) {
@@ -262,8 +348,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			// Nothing outlives this server's freeze: a player frozen at shutdown is a player whose file was never
+			// written as the server last had them.
+			PlayerFreeze.server().reclaim(PlayerFreeze.Reason.RECLAIMED);
 			BandChangeTrigger.clear();
 			ServerChunkMarks.clear();
+			offloaded = java.util.Set.of();
+			offloadedVersion = -1;
+			lastReconcileFailure.clear();
 			var snapshots = chunkSnapshots;
 			if (snapshots != null) snapshots.stop();
 			chunkSnapshots = null;
@@ -280,6 +372,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			handBackIntake = null;
 			if (localDestination != null) localDestination.clear();
 			localDestination = null;
+			if (entityTransfers != null) entityTransfers.clear();
+			entityTransfers = null;
 			claimRounds = null;
 			claimEligibility = null;
 			lastClaimFacts = null;
@@ -289,8 +383,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			inputPath = null;
 			pendingDrops = null;
 			playerBorders = null;
+			playerCrossings = null;
+			playerFreezes = null;
 			rejoinHashes = null;
 			forwardPlayerInput = false;
+			playerPositions = null;
+			playerStateReturns = null;
+			playerStateTransfers = null;
 			modStateEvidence = ModStateEvidence.NONE;
 			carriedSettings = java.util.Map.of();
 			RedstoneRuleGate.stop();
@@ -309,6 +408,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			HANDSHAKES.put(listener.player, handler);
 		});
 		ServerPlayConnectionEvents.DISCONNECT.register((listener, server) -> {
+			// A player who leaves while frozen must not stay frozen: nobody is left to lift it, and the next join would
+			// find a player this server had stopped publishing.
+			PlayerFreeze.server().unfreeze(listener.player.getUUID(), PlayerFreeze.Reason.DISCONNECTED);
 			var drops = pendingDrops;
 			if (drops != null) drops.forgetPlayer(listener.player.getUUID());
 			var bordersView = playerBorders;
@@ -391,6 +493,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			guardSubServerTps(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 			tickPlayerBorders(server, server.getTickCount());
+			tickEntityTransfers(server);
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Ready.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
@@ -406,12 +509,97 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveHandBackSnapshot(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE,
 			(payload, context) -> receiveHandBackPart(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(GroupPackets.GroupInstalled.TYPE, (payload, context) -> {
+			var coordinator = entityTransfers;
+			var owned = ownershipSessions;
+			if (coordinator == null || owned == null) return;
+			var owner = owned.owner(context.player().getUUID());
+			// Only a session owns chunks, so a report from a player with no accepted session cannot end a hold.
+			if (!(owner instanceof OwnershipLedger.SubServer)) return;
+			boolean applied = payload.installed()
+				? coordinator.installed(payload.attemptId(), payload.dimension(), payload.lead(), payload.generation(),
+					payload.completedTick(), owner)
+				: coordinator.failed(payload.attemptId(), payload.dimension(), payload.lead(), payload.generation(),
+					payload.completedTick(), serverTick, owner);
+			if (!applied) {
+				CoWorldLog.debug("[entity] install report refused lead={} attempt={} installed={}",
+					payload.lead(), payload.attemptId(), payload.installed());
+			}
+		});
 		ServerPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE,
 			(payload, context) -> receiveCycle(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(InputPackets.Watermark.TYPE,
 			(payload, context) -> receiveWatermark(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(RejoinPackets.ChunkHashes.TYPE,
 			(payload, context) -> receiveDeclaredHashes(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(
+			PlayerStatePackets.Transfer.TYPE, (transfer, context) -> {
+				var sender = context.player();
+				context.server().execute(() -> {
+					var returns = playerStateReturns;
+					if (returns == null) return;
+					if (!transfer.playerId().equals(sender.getUUID())) {
+						CoWorldLog.debug("[playerborder] returned state for another player dropped player={} from={}",
+							transfer.playerId(), sender.getUUID());
+						return;
+					}
+					java.util.Optional<gladiatorsarius.coworld.server.playerborder.PlayerStateReturn.Outcome> outcome;
+					try {
+						outcome = returns.returned(transfer, playerId -> {
+							var player = context.server().getPlayerList().getPlayer(playerId);
+							return player == null ? java.util.Optional.empty()
+								: java.util.Optional.of(new ServerPlayerTarget(player));
+						});
+					} catch (RuntimeException unreadable) {
+						// Reading the target's own state to roll back to, or the install itself, can throw. The freeze
+						// stays and the deadline recovers the player; a throw here would come out of a packet handler.
+						CoWorldLog.debug("[playerborder] returned state could not be applied player={} why={}",
+							transfer.playerId(), unreadable.getMessage());
+						return;
+					}
+					outcome.ifPresent(result -> {
+						CoWorldLog.debug("[playerborder] returned state player={} result={} unfrozen={}",
+							transfer.playerId(), result.result().name().toLowerCase(java.util.Locale.ROOT),
+							result.unfrozen());
+						// The release is not sent here: every freeze that ends is lifted through the freeze table, and
+						// the table's listener sends the release. One path for one fact, whichever way the freeze
+						// ended.
+						if (result.unfrozen()) {
+							// The freeze is over, so the record of what was sent for it has done its job. Left behind,
+							// it is one entry per player per session for as long as the server runs, and a later
+							// session's return would be checked against a chain nobody is on.
+							var transfers = playerStateTransfers;
+							if (transfers != null) transfers.forget(transfer.playerId());
+							// The install record belongs to the freeze that just ended, for the same reason: a player
+							// who crosses into the same child again is stamped with the same destination generation,
+							// so a record kept from this freeze would refuse the next one's return as stale.
+							var stateReturns = playerStateReturns;
+							if (stateReturns != null) stateReturns.forget(transfer.playerId());
+						}
+					});
+				});
+			});
+		ServerPlayNetworking.registerGlobalReceiver(
+			PlayerPosition.TYPE, (position, context) -> {
+				var player = context.player();
+				context.server().execute(() -> {
+					var relay = playerPositions;
+					if (relay == null) return;
+					if (!position.playerId().equals(player.getUUID())) {
+						CoWorldLog.debug("[playerborder] position for another player dropped player={} from={}",
+							position.playerId(), player.getUUID());
+						return;
+					}
+					var applier = new PlayerPositionApplier(
+						new ServerPlayerPositionTarget(player),
+						positionCorrectionThreshold);
+					var result = relay.accept(position, applier);
+					if (result != PlayerPositionRelay.Result.APPLIED) {
+						CoWorldLog.debug("[playerborder] position dropped player={} reason={}", player.getUUID(),
+							result.name().toLowerCase(java.util.Locale.ROOT));
+					}
+				});
+			});
 		ServerPlayNetworking.registerGlobalReceiver(SimulationDistanceUpdate.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.get(context.player());
 			if (handler != null) handler.receiveSimulationDistance(payload);
@@ -485,6 +673,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				player.level().dimension().identifier(), player.getX(), player.getZ()));
 		}
 		view.tick(tick, standing);
+		var crossings = playerCrossings;
+		var freezes = playerFreezes;
+		var spine = ownership;
+		if (crossings == null || freezes == null || spine == null) return;
+		// Nothing to hand on while freezing is off, so the whole loop costs one boolean read in that case.
+		if (!PlayerFreeze.server().enabled()) return;
+		var ids = new java.util.ArrayList<java.util.UUID>(standing.size());
+		for (var state : standing) ids.add(state.playerId());
+		crossings.tick(ids,
+			PlayerBorderCrossingFeed.crossingsOf(view),
+			PlayerBorderMoves.unitsOf(spine.ledger()), freezes);
 	}
 
 	/**
@@ -739,7 +938,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			return;
 		}
 		var lane = received.get();
-		if (lane.install() == gladiatorsarius.coworld.server.deltasync.CycleInstaller.Outcome.INSTALLED) {
+		if (lane.install() == CycleInstaller.Outcome.INSTALLED) {
 			var drops = pendingDrops;
 			if (drops != null) dropConfirmed(drops, cycle, server);
 		}
@@ -759,20 +958,20 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			net.minecraft.world.level.block.state.BlockState state) {
 		var path = inputPath;
 		if (!forwardPlayerInput || path == null) return false;
-		gladiatorsarius.coworld.common.hash.PlainSlotState carried;
+		PlainSlotState carried;
 		try {
-			carried = gladiatorsarius.coworld.common.hash.PlainSlotState.of(state);
+			carried = PlainSlotState.of(state);
 		} catch (IllegalArgumentException notOneWrite) {
 			return false;
 		}
-		var chunk = new gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey(dimension,
+		var chunk = new ChunkHashComparer.ChunkKey(dimension,
 			new net.minecraft.world.level.ChunkPos(position.getX() >> 4, position.getZ() >> 4));
 		var owner = committedOwner(chunk);
 		if (owner.isEmpty()) return false;
 		var forwarding = path.action(dimension, position,
-			gladiatorsarius.coworld.server.deltasync.PlayerInputAction.cause(dimension, position, carried.id()),
+			PlayerInputAction.cause(dimension, position, carried.id()),
 			new InputPackets.BlockUpdate(position.getX(), position.getY(), position.getZ(), carried.id()));
-		if (forwarding.decision() != gladiatorsarius.coworld.server.deltasync.ServerInputForwarding.Decision.FORWARDED) {
+		if (forwarding.decision() != ServerInputForwarding.Decision.FORWARDED) {
 			CoWorldLog.debug("[deltasync] player action not forwarded chunk={},{} decision={}", chunk.position().x(),
 				chunk.position().z(), forwarding.decision());
 			return false;
@@ -785,8 +984,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var drops = pendingDrops;
 		if (drops != null && state.isAir()) {
 			try {
-				drops.broke(gladiatorsarius.coworld.server.deltasync.PlayerInputAction.player(), dimension, position,
-					gladiatorsarius.coworld.common.hash.PlainSlotState.of(previous), currentTick());
+				drops.broke(PlayerInputAction.player(), dimension, position,
+					PlainSlotState.of(previous), currentTick());
 			} catch (IllegalArgumentException notOneWrite) {
 				return true;
 			}
@@ -803,14 +1002,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * The chunk's committed owner as the input path asks for it: the real server's own routing, and nothing when no
 	 * child owns the chunk or the real server holds it itself.
 	 */
-	private static java.util.Optional<gladiatorsarius.coworld.common.inputsync.InputScope<
-			gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey>> committedOwner(
-			gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey chunk) {
+	private static java.util.Optional<InputScope<
+			ChunkHashComparer.ChunkKey>> committedOwner(
+			ChunkHashComparer.ChunkKey chunk) {
 		var spine = ownership;
 		if (spine == null) return java.util.Optional.empty();
 		var committed = spine.ledger().ownership(chunk.dimension(), chunk.position());
 		if (!(committed.owner() instanceof OwnershipLedger.SubServer owner)) return java.util.Optional.empty();
-		return java.util.Optional.of(new gladiatorsarius.coworld.common.inputsync.InputScope<>(chunk,
+		return java.util.Optional.of(new InputScope<>(chunk,
 			owner.sessionId(), committed.generation()));
 	}
 
@@ -865,7 +1064,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var path = inputPath;
 		if (path == null) return false;
 		for (var change : cycle.records().values()) {
-			var payload = gladiatorsarius.coworld.common.hash.ResidentChangeRecord.decode(change.encoded()).orElse(null);
+			var payload = ResidentChangeRecord.decode(change.encoded()).orElse(null);
 			if (payload == null) continue;
 			if (!(change.target() instanceof CompletedCycles.Chunk chunk)) continue;
 			if (path.predicted(producer, net.minecraft.resources.Identifier.parse(chunk.dimension()),
@@ -879,10 +1078,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * the real server owes for it is produced here, from the state the owner confirmed rather than from a copy this
 	 * server no longer maintains. A cycle that removed nothing, or one whose payload does not decode, owes nothing.
 	 */
-	private static void dropConfirmed(gladiatorsarius.coworld.server.deltasync.PendingDrops drops,
+	private static void dropConfirmed(PendingDrops drops,
 			CyclePackets.Cycle cycle, net.minecraft.server.MinecraftServer server) {
 		for (var change : cycle.records().values()) {
-			var payload = gladiatorsarius.coworld.common.hash.ResidentChangeRecord.decode(change.encoded()).orElse(null);
+			var payload = ResidentChangeRecord.decode(change.encoded()).orElse(null);
 			if (payload == null || !payload.to().id().equals("minecraft:air")) continue;
 			if (!(change.target() instanceof CompletedCycles.Chunk chunk)) continue;
 			var dimension = net.minecraft.resources.Identifier.parse(chunk.dimension());
@@ -895,7 +1094,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/** Produce the one drop the player is owed for a break the owner confirmed. */
-	private static void drop(gladiatorsarius.coworld.server.deltasync.PendingDrops.Broken broken,
+	private static void drop(PendingDrops.Broken broken,
 			net.minecraft.server.MinecraftServer server) {
 		var level = server.getLevel(net.minecraft.resources.ResourceKey.create(
 			net.minecraft.core.registries.Registries.DIMENSION, broken.dimension()));
@@ -921,14 +1120,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * sends nothing.
 	 */
 	private static boolean forwardInput(UUID owner,
-			gladiatorsarius.coworld.server.deltasync.ServerInputForwarding.Forwarding forwarding) {
-		if (forwarding.decision() != gladiatorsarius.coworld.server.deltasync.ServerInputForwarding.Decision.FORWARDED) {
+			ServerInputForwarding.Forwarding forwarding) {
+		if (forwarding.decision() != ServerInputForwarding.Decision.FORWARDED) {
 			return false;
 		}
 		var view = snapshotSessions;
 		var player = view == null ? null : view.player(owner);
 		if (player == null) return false;
-		var delivery = gladiatorsarius.coworld.common.protocol.InputRelay.delivery(forwarding.frame().orElseThrow());
+		var delivery = InputRelay.delivery(forwarding.frame().orElseThrow());
 		long bytes = InputPackets.accountedBytes(delivery);
 		var sync = CoWorldServer.sync;
 		if (sync == null || !sync.chargeRelay(player, (int) Math.min(Integer.MAX_VALUE, bytes))) {
@@ -952,7 +1151,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var broadcaster = cycleRelays;
 		var view = snapshotSessions;
 		if (broadcaster == null || view == null) return;
-		var subscribers = new java.util.ArrayList<gladiatorsarius.coworld.server.deltasync.ResultBroadcaster.Subscriber>();
+		var subscribers = new java.util.ArrayList<ResultBroadcaster.Subscriber>();
 		for (UUID session : view.sessions()) {
 			// The producer is normally excluded: it already has what its own child produced. A player's forwarded
 			// action is the exception, because that client drew the write itself and has never been told the answer.
@@ -968,7 +1167,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					chunks.add(new CompletedCycles.Chunk(dimension, center.x() + dx, center.z() + dz));
 				}
 			}
-			subscribers.add(new gladiatorsarius.coworld.server.deltasync.ResultBroadcaster.Subscriber(session, chunks));
+			subscribers.add(new ResultBroadcaster.Subscriber(session, chunks));
 		}
 		var plan = broadcaster.plan(header, cycle.records(), producer, subscribers);
 		long bytes = CyclePackets.accountedBytes(cycle);
@@ -1125,6 +1324,65 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				return ledger.ownership(chunk.dimension(), chunk.position()).generation();
 			}
 		};
+	}
+
+	/** What a failure says about itself, which is its own class when it carries no message. */
+	private static String reason(RuntimeException failed) {
+		return failed.getMessage() == null ? failed.getClass().getName() : failed.getMessage();
+	}
+
+	/** The levels some session owned a chunk in at the last commit, and the commit count they were read at. */
+	private static java.util.Set<Identifier> offloaded = java.util.Set.of();
+	private static long offloadedVersion = -1;
+	/** The completed tick a dimension's reconcile failure was last said out loud at. */
+	private static final Map<Identifier, Long> lastReconcileFailure = new HashMap<>();
+	/** How long a level's reconcile failure waits before it is said again: 30 seconds at 20 ticks. */
+	private static final long RECONCILE_FAILURE_LOG_TICKS = 600;
+
+	/**
+	 * Reconcile entity authority for every level a session owns chunks in, at this completed tick
+	 * ([entity handover](../../../../../docs/entity-handover.md)).
+	 *
+	 * <p>Only a level that some accepted session owns a chunk in can have a group whose lead chunk belongs to that
+	 * session, so the others are skipped before the roster is read: the read is proportional to the entities in the
+	 * level, and a level nobody offloads in has nothing to reconcile.
+	 */
+	private static void tickEntityTransfers(MinecraftServer server) {
+		var coordinator = entityTransfers;
+		var spine = ownership;
+		var owned = ownershipSessions;
+		if (coordinator == null || spine == null || owned == null || !offloadEnabled) return;
+		long tick = server.getTickCount();
+		// The levels some session owns a chunk in, read once per commit rather than once per tick: the committed map
+		// keeps every chunk it has ever handed over, and only a commit can change a level's answer.
+		long version = spine.ledger().commits();
+		if (version != offloadedVersion) {
+			offloaded = spine.ledger().offloadedDimensions();
+			offloadedVersion = version;
+		}
+		// A hold in a level that stopped being offloaded has nothing left to answer for, so it ends here rather than
+		// waiting for a reconcile that no longer runs for it.
+		coordinator.releaseDimensionsNotIn(offloaded);
+		for (Identifier dimension : offloaded) {
+			ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
+			if (level == null) continue;
+			try {
+				coordinator.tick(dimension, tick, ServerEntityRoster.of(level),
+					position -> spine.ledger().ownership(dimension, position), new ServerEntityStates(level));
+			} catch (RuntimeException failed) {
+				// A topology that cannot be reconciled is retried at the next completed tick, not fatal to the tick.
+				// It is said at normal level, rate-limited, because one entity that cannot be described stops that
+				// level's whole reconcile and would otherwise be invisible.
+				long now = server.getTickCount();
+				Long last = lastReconcileFailure.get(dimension);
+				if (last == null || now - last >= RECONCILE_FAILURE_LOG_TICKS) {
+					lastReconcileFailure.put(dimension, now);
+					CoWorldLog.info("[entity] reconcile failed dimension={} reason={}", dimension, reason(failed));
+					continue;
+				}
+				CoWorldLog.debug("[entity] reconcile failed dimension={} reason={}", dimension, reason(failed));
+			}
+		}
 	}
 
 	/** One tick of the chunk snapshot chain: every tracked version moves, then one snapshot per joined session. */

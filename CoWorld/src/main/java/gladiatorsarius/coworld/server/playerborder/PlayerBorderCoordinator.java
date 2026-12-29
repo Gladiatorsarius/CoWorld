@@ -19,6 +19,7 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
 
 /**
  * The real server's player authority view: which simulator the committed ledger makes authoritative for each standing
@@ -69,6 +70,16 @@ public final class PlayerBorderCoordinator {
 		}
 	}
 
+	/**
+	 * One crossing this server decided: the chunk the player left, the chunk they entered, and the owners either side
+	 * of it. The id is monotonic, so a caller that reads the same crossing twice can tell it is the same one and a
+	 * handover cannot be started twice for it.
+	 */
+	public record Crossing(long id, UUID playerId, Identifier fromDimension, ChunkPos from, Identifier toDimension,
+		ChunkPos to, OwnershipLedger.Owner source, OwnershipLedger.Owner destination, long destinationGeneration,
+		long completedTick) {
+	}
+
 	/** One player's authority view: the simulator the ledger commits, and the one warming for a crossing. */
 	public record View(OwnershipLedger.Owner authority, OwnershipLedger.Owner standby) {
 		public View {
@@ -84,6 +95,7 @@ public final class PlayerBorderCoordinator {
 		private double z;
 		private OwnershipLedger.Owner standby;
 		private Transfer<OwnershipLedger.Owner> owed;
+		private Crossing crossing;
 
 		private Tracked(PlayerAuthorityTracker<OwnershipLedger.Owner> tracker, Sample sample) {
 			this.tracker = tracker;
@@ -96,6 +108,8 @@ public final class PlayerBorderCoordinator {
 	private final LedgerOwnerLookup owners;
 	private final int predictionTicks;
 	private final Map<UUID, Tracked> players = new HashMap<>();
+	/** Counts the crossings this server has decided, so a repeated read of one cannot look like a new crossing. */
+	private long crossings;
 	/** Reused so a tick over standing players allocates nothing for membership alone. */
 	private final Set<UUID> seen = new HashSet<>();
 
@@ -143,6 +157,9 @@ public final class PlayerBorderCoordinator {
 		// as speed; a standstill is no movement either, and predicts nothing.
 		double velocityX = teleport ? 0 : sample.x() - tracked.x;
 		double velocityZ = teleport ? 0 : sample.z() - tracked.z;
+		double previousX = tracked.x;
+		double previousZ = tracked.z;
+		Identifier previousDimension = tracked.dimension;
 		tracked.dimension = sample.dimension();
 		tracked.x = sample.x();
 		tracked.z = sample.z();
@@ -172,6 +189,10 @@ public final class PlayerBorderCoordinator {
 		Transfer<OwnershipLedger.Owner> transfer = completion.transfer();
 		if (transfer == null) return;
 		tracked.owed = transfer;
+		tracked.crossing = new Crossing(++crossings, sample.playerId(), previousDimension,
+			new ChunkPos(floorChunk(previousX), floorChunk(previousZ)), sample.dimension(),
+			new ChunkPos(floorChunk(sample.x()), floorChunk(sample.z())), transfer.source(),
+			transfer.destination(), transfer.destinationGeneration(), transfer.completedTick());
 		CoWorldLog.debug("[playerborder] crossing player={} from={} to={} generation={} tick={} teleport={}",
 			sample.playerId(), name(transfer.source()), name(transfer.destination()), transfer.destinationGeneration(),
 			transfer.completedTick(), transfer.teleport());
@@ -200,6 +221,22 @@ public final class PlayerBorderCoordinator {
 		Assignment<OwnershipLedger.Owner> committed = owners.assignmentAt(position.dimension(), position.chunkX(),
 			position.chunkZ());
 		return new PlayerAuthorityTracker<>(committed.owner(), position, tick, predictionTicks, owners);
+	}
+
+	/**
+	 * The last crossing this player's authority produced, or null when there has not been one since they were tracked.
+	 *
+	 * <p>The id is monotonic across the server, so a caller reading it twice sees the same id and knows it is the same
+	 * crossing rather than a second one.
+	 */
+	public Crossing crossing(UUID player) {
+		Tracked tracked = players.get(Objects.requireNonNull(player, "player"));
+		return tracked == null ? null : tracked.crossing;
+	}
+
+	/** The chunk a block coordinate falls in, which is what a crossing names. */
+	private static int floorChunk(double coordinate) {
+		return (int) Math.floor(coordinate) >> 4;
 	}
 
 	/** The authority view of one tracked player, or null when it is not standing. */

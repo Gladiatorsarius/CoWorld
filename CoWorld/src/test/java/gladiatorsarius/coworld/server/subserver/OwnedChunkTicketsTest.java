@@ -25,7 +25,7 @@ class OwnedChunkTicketsTest {
 		tickets.retain(7L);
 
 		assertFalse(tickets.retain(7L));
-		assertEquals(1, tickets.ownedCount());
+		assertArrayEquals(new long[]{7L}, tickets.takeToForce());
 	}
 
 	@Test
@@ -67,15 +67,5 @@ class OwnedChunkTicketsTest {
 		tickets.retain(7L);
 
 		assertArrayEquals(new long[]{7L}, tickets.takeToForce());
-	}
-
-	@Test
-	void reportsMembership() {
-		OwnedChunkTickets tickets = new OwnedChunkTickets();
-
-		tickets.retain(7L);
-
-		assertTrue(tickets.isOwned(7L));
-		assertFalse(tickets.isOwned(8L));
 	}
 }

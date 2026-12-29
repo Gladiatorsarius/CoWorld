@@ -4,6 +4,8 @@ import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Group;
 import gladiatorsarius.coworld.common.entityhandover.EntityGroupMath.Riding;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.EntityStateBytes;
+import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import gladiatorsarius.coworld.server.subserver.SubServerGroupInstall;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
 import gladiatorsarius.coworld.server.entity.EntityGroupStateProducer;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
@@ -29,6 +31,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * handling a tick.
  */
 public final class EntityGroupStateGameTest {
+
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 
 	@GameTest(maxTicks = 200)
@@ -79,7 +82,7 @@ public final class EntityGroupStateGameTest {
 				var slots = new ServerEntityGroupSlots(level, LIMITS);
 				slots.remove(riderId);
 				slots.remove(boatId);
-				var outcome = EntityGroupInstall.install(slots, produced.members(), Set.of());
+				var outcome = EntityGroupInstall.install(slots, produced.members());
 				if (outcome != EntityGroupInstall.Outcome.INSTALLED) {
 					result.set("install refused: " + outcome);
 					return;
@@ -138,4 +141,72 @@ public final class EntityGroupStateGameTest {
 		helper.succeedWhen(() -> helper.assertTrue("refused".equals(result.get()),
 			"a missing member was not refused: " + result.get()));
 	}
+
+	@GameTest(maxTicks = 200)
+	public void aRelayedGroupInstallsAtTheTailThroughTheIntake(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(10, 1, 10));
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var boat = EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.STRUCTURE);
+				var rider = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
+				if (boat == null || rider == null) {
+					result.set("could not create the group");
+					return;
+				}
+				boat.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				rider.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(boat) || !level.addFreshEntity(rider) || !rider.startRiding(boat)) {
+					result.set("level refused the group");
+					return;
+				}
+				var boatId = boat.getUUID();
+				var riderId = rider.getUUID();
+				var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+				var produced = EntityGroupStateProducer.produce(
+					new Group(boatId, chunk, Set.of(boatId, riderId)),
+					List.of(new Riding(boatId, List.of(riderId))), List.of(), new ServerEntityStates(level))
+					.orElseThrow(() -> new IllegalStateException("the group could not be read"));
+				// The group is the authority: the originals leave before the relayed payload is installed.
+				var slots = new ServerEntityGroupSlots(level, LIMITS);
+				slots.remove(riderId);
+				slots.remove(boatId);
+				var payload = new GroupPackets.EntityGroupState(1L, level.dimension().identifier(), boatId, chunk, 0L,
+					100L, produced.members());
+				var intake = new SubServerGroupInstall(4);
+				if (!intake.accept(payload)) {
+					result.set("the intake refused a group with room");
+					return;
+				}
+				var outcomes = intake.drainAtTickTail(group -> EntityGroupInstall.install(
+						new ServerEntityGroupSlots(level, LIMITS), group.members())
+					== EntityGroupInstall.Outcome.INSTALLED
+					? SubServerGroupInstall.Outcome.INSTALLED : SubServerGroupInstall.Outcome.FAILED);
+				if (outcomes.size() != 1 || outcomes.getFirst() != SubServerGroupInstall.Outcome.INSTALLED) {
+					result.set("the intake did not install the group: " + outcomes);
+					return;
+				}
+				var backRider = level.getEntity(riderId);
+				var backBoat = level.getEntity(boatId);
+				if (backRider == null || backBoat == null) {
+					result.set("a member did not come back");
+					return;
+				}
+				var vehicle = backRider.getVehicle();
+				if (vehicle == null || !vehicle.getUUID().equals(boatId)) {
+					result.set("the rider came back detached");
+					return;
+				}
+				result.set("installed");
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("installed".equals(result.get()),
+			"the relayed group did not install: " + result.get()));
+	}
+
 }
