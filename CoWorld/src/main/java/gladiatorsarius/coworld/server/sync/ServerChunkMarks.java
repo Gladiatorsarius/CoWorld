@@ -7,14 +7,15 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.resources.Identifier;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 
-import java.util.Collections;
+import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.WeakHashMap;
 
 /**
  * The cheap change marks that replace a per-tick full capture.
@@ -57,8 +58,23 @@ public final class ServerChunkMarks {
 	 * scheduled tick can name the chunk it belongs to. Keys are weak, so a level that goes away takes its entries with
 	 * it. A container that is not registered marks nothing rather than guessing a dimension.
 	 */
-	private static final Map<Object, Identifier> TICK_SOURCES =
-		Collections.synchronizedMap(new WeakHashMap<>());
+	private static volatile Source[] TICK_SOURCES = new Source[0];
+
+	/** Guards registration, which happens once per level rather than on any tick path. */
+	private static final Object TICK_SOURCES_LOCK = new Object();
+
+	/**
+	 * One level's scheduled-tick container, held weakly so a level that goes away takes its entry with it.
+	 *
+	 * <p>An array of these rather than a synchronized {@code WeakHashMap}: registration happens once per level, but the
+	 * lookup happens on every scheduled tick, and a lookup may not take a lock or hash an identity the map then has to
+	 * expunge. A server holds a handful of levels, so the scan is a few weak reads.
+	 */
+	private record Source(WeakReference<Object> container, Identifier dimension) {
+		boolean names(Object candidate) {
+			return container.get() == candidate;
+		}
+	}
 
 	/**
 	 * The watched chunks, per dimension, keyed by the packed chunk position instead of a {@link ChunkHashComparer.ChunkKey}.
@@ -145,12 +161,43 @@ public final class ServerChunkMarks {
 
 	/** Register a level's scheduled-tick container against the dimension it belongs to. */
 	public static void registerTickSource(Object levelTicks, Identifier dimension) {
-		TICK_SOURCES.put(Objects.requireNonNull(levelTicks, "levelTicks"), Objects.requireNonNull(dimension, "dimension"));
+		Objects.requireNonNull(levelTicks, "levelTicks");
+		Objects.requireNonNull(dimension, "dimension");
+		synchronized (TICK_SOURCES_LOCK) {
+			Source[] current = TICK_SOURCES;
+			Source[] updated = new Source[current.length + 1];
+			int kept = 0;
+			for (Source source : current) {
+				Object container = source.container().get();
+				if (container == null || container == levelTicks) continue;
+				updated[kept++] = source;
+			}
+			updated[kept] = new Source(new WeakReference<>(levelTicks), dimension);
+			TICK_SOURCES = Arrays.copyOf(updated, kept + 1);
+		}
 	}
 
 	/** Forget a container whose level is going away. */
 	public static void unregisterTickSource(Object levelTicks) {
-		TICK_SOURCES.remove(Objects.requireNonNull(levelTicks, "levelTicks"));
+		Objects.requireNonNull(levelTicks, "levelTicks");
+		synchronized (TICK_SOURCES_LOCK) {
+			Source[] current = TICK_SOURCES;
+			Source[] updated = new Source[current.length];
+			int kept = 0;
+			for (Source source : current) {
+				if (source.names(levelTicks)) continue;
+				updated[kept++] = source;
+			}
+			TICK_SOURCES = Arrays.copyOf(updated, kept);
+		}
+	}
+
+	/** The dimension a level's scheduled-tick container belongs to, or null when it is not registered. */
+	private static Identifier dimensionOf(Object levelTicks) {
+		for (Source source : TICK_SOURCES) {
+			if (source.names(levelTicks)) return source.dimension();
+		}
+		return null;
 	}
 
 	/**
@@ -162,12 +209,26 @@ public final class ServerChunkMarks {
 	public static void onScheduledTick(Object levelTicks, BlockPos pos) {
 		ServerChunkMarks marks = installed;
 		if (marks == null || marks.marks.isEmpty()) return;
-		Identifier dimension = TICK_SOURCES.get(levelTicks);
+		Identifier dimension = dimensionOf(levelTicks);
 		if (dimension == null) return;
 		markFromNative(Family.SCHEDULED_TICK, dimension, pos.getX(), pos.getZ());
 	}
 
-	private static final Map<java.util.UUID, long[]> DEPARTURES = new HashMap<>();
+	/** No departure is recorded for an entity. */
+	private static final long NO_DEPARTURE = Long.MIN_VALUE;
+
+	/**
+	 * The section each entity is leaving, keyed by the entity.
+	 *
+	 * <p>A primitive-valued map rather than a {@code long[]} per entity: this is written on every tracked entity's
+	 * section change, so the record may not allocate. The absent value is outside the range a section packs to, so a
+	 * departure from section (0, 0) is still a departure.
+	 */
+	private static final Object2LongOpenHashMap<java.util.UUID> DEPARTURES = new Object2LongOpenHashMap<>();
+
+	static {
+		DEPARTURES.defaultReturnValue(NO_DEPARTURE);
+	}
 
 	/**
 	 * Remember the section an entity is leaving, from the section manager's own record of it.
@@ -179,13 +240,13 @@ public final class ServerChunkMarks {
 	 */
 	public static void recordDeparture(java.util.UUID entity, int sectionX, int sectionZ) {
 		if (entity == null) return;
-		DEPARTURES.put(entity, new long[]{sectionX, sectionZ});
+		DEPARTURES.put(entity, pack(sectionX, sectionZ));
 	}
 
 	/** Forgets one entity's recorded departure: it was removed, or it stopped being tracked. */
 	public static void clearDeparture(java.util.UUID entity) {
 		if (entity == null) return;
-		DEPARTURES.remove(entity);
+		DEPARTURES.removeLong(entity);
 	}
 
 	/** How many departures are recorded, so a caller can tell that cleanup works. */
@@ -202,9 +263,9 @@ public final class ServerChunkMarks {
 	public static void onEntityArrived(net.minecraft.resources.Identifier dimension, java.util.UUID entity,
 									   int blockX, int blockZ) {
 		markEntityChunk(dimension, blockX, blockZ);
-		long[] departure = entity == null ? null : DEPARTURES.remove(entity);
-		if (departure == null) return;
-		markEntityChunk(dimension, (int) departure[0] << 4, (int) departure[1] << 4);
+		long departure = entity == null ? NO_DEPARTURE : DEPARTURES.removeLong(entity);
+		if (departure == NO_DEPARTURE) return;
+		markEntityChunk(dimension, (int) (departure >> 32) << 4, (int) departure << 4);
 	}
 
 	private static void markEntityChunk(net.minecraft.resources.Identifier dimension, int blockX, int blockZ) {
