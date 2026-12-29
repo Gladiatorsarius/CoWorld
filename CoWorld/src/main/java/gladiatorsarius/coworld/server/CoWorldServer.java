@@ -1141,7 +1141,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					var coordinator = sync;
 					// A session still sending the parts of its last snapshot keeps its place in the plan: a second
 					// snapshot would replace the unfinished set, and the receiver holds one assembly per session.
-					return player == null || coordinator == null || !coordinator.snapshotBusy(player);
+					// A session whose execution files are not admitted yet keeps its place too: the client has no
+					// child to install a chunk into until then, so nothing is captured and no queue can grow.
+					return player == null || coordinator == null
+						|| (!coordinator.admissionPending(player) && !coordinator.snapshotBusy(player));
 				}
 
 				@Override

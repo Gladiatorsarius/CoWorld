@@ -437,6 +437,17 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		return session != null && session.parts.pending(session.sessionId);
 	}
 
+	/**
+	 * Whether this player's execution files are still being admitted.
+	 *
+	 * <p>The child is started from the revision the client published, so until admission ends there is nothing on the
+	 * client to install a chunk into: a capture taken now would sit in a queue that only the admission nobody is
+	 * waiting for could drain, which is what grew the heap until the server died.
+	 */
+	public boolean admissionPending(ServerPlayer player) {
+		return sessions.containsKey(player);
+	}
+
 	public boolean sendSnapshot(ServerPlayer player, SnapshotPackets.Snapshot snapshot) {
 		SnapshotSession session = snapshotSessions.get(player);
 		if (session == null) {
@@ -630,6 +641,11 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		tellClientOfRejection(player, session, reason);
 		close(session);
 		sessions.remove(player);
+		// An aborted admission will never be followed by a child, so the queue it was filling goes with it.
+		SnapshotSession snapshots = snapshotSessions.remove(player);
+		if (snapshots != null) {
+			snapshots.parts.drop(session.sessionId);
+		}
 	}
 
 	/**
