@@ -36,7 +36,11 @@ public final class EntityGroupStateProducer {
 		}
 	}
 
-	/** One group, ready to send: its members in the order the destination must write them. */
+	/**
+	 * One group, ready to send. The order here is {@link EntityGroupOrder}'s topological one, which proves the group
+	 * has no cycle and lost no member; the wire carries the members in UUID order, so the destination writes them in
+	 * that order instead.
+	 */
 	public record Produced(Group group, List<Member> members) {
 		public Produced {
 			Objects.requireNonNull(group, "group");
@@ -54,7 +58,8 @@ public final class EntityGroupStateProducer {
 	/**
 	 * Read one group.
 	 *
-	 * @return the payload's members in install order, or empty when the group cannot be sent whole
+	 * @return the payload's members in the order the topology check worked out, or empty when the group cannot be
+	 *     sent whole
 	 * @throws IllegalArgumentException when the group itself is malformed
 	 */
 	public static Optional<Produced> produce(Group group, List<Riding> riding, List<Leash> leashes, States states) {
