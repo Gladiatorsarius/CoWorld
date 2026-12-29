@@ -55,8 +55,21 @@ public final class BlockEntityDataHygieneGameTest {
 			if (!"minecraft:chest".equals(data.getString("id").orElse(""))) {
 				return "the captured block entity id is " + data.getString("id").orElse("<none>");
 			}
-			return data.toString().contains("minecraft:diamond") ? "ok" : "the captured chest lost its items";
+			return itemProblem(data);
 		}
 		return "no block entity entry at " + pos;
+	}
+
+	/** The chest's own contents, by item id and count rather than by a substring of the whole compound. */
+	private static String itemProblem(CompoundTag data) {
+		var items = data.getList("items").or(() -> data.getList("Items")).orElseThrow();
+		if (items.isEmpty()) return "the captured chest carries no items";
+		var entry = items.getCompound(0).orElseThrow();
+		String id = entry.getString("id").orElse("");
+		if (!"minecraft:diamond".equals(id)) {
+			return "the captured chest holds " + id + " instead of minecraft:diamond";
+		}
+		int count = entry.getInt("count").or(() -> entry.getInt("Count")).orElse(-1);
+		return count == 3 ? "ok" : "the captured chest holds " + count + " diamonds instead of 3";
 	}
 }

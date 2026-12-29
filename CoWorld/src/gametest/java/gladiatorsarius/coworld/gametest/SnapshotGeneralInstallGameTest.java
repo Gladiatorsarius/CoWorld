@@ -262,6 +262,55 @@ public final class SnapshotGeneralInstallGameTest {
 	}
 
 	/**
+	 * The boundary block-event section refuses a row that names a block the registry does not hold, and the refusal
+	 * leaves the live queue as it found it: the section stages before it writes, so a rejected row never reaches the
+	 * level's own queue and the event the fixture raised is still pending afterwards.
+	 */
+	@GameTest
+	public void aBlockEventRowNamingAnUnknownBlockIsRefused(GameTestHelper helper) {
+		var base = helper.absolutePos(new BlockPos(2, 1, 2));
+		var position = new ChunkPos(base.getX() >> 4, base.getZ() >> 4);
+		var outcome = new AtomicReference<String>("not run");
+		var problem = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (!"not run".equals(outcome.get()) || problem.get() != null) return;
+			var level = helper.getLevel();
+			try {
+				var target = new BlockPos(position.getMinBlockX() + 4, ground(level, position, 4) + 1,
+					position.getMinBlockZ() + 4);
+				level.blockEvent(target, Blocks.STONE, 7, 9);
+				var refusal = installWith(level, position, false, root -> {
+					var events = root.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
+					var row = new CompoundTag();
+					row.putInt("x", target.getX());
+					row.putInt("y", target.getY());
+					row.putInt("z", target.getZ());
+					row.putString("block", "coworld:not_a_block");
+					row.putInt("param_a", 7);
+					row.putInt("param_b", 9);
+					events.add(row);
+				}, null);
+				if (refusal.outcome() != ResidentChunkGeneralInstall.Outcome.REFUSED_BLOCK_EVENTS) {
+					problem.set("the install answered " + refusal.outcome());
+					return;
+				}
+				var after = SnapshotAdapter.decodeRoot(capture(level, position), LIMITS,
+					level.dimension().identifier(), position);
+				var kept = after.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
+				outcome.set(kept.size() == 1 ? "ok"
+					: "the queue holds " + kept.size() + " events after the refusal, not the fixture's own");
+			} catch (RuntimeException failure) {
+				problem.set(failure.toString());
+			}
+		});
+
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			helper.assertTrue("ok".equals(outcome.get()), "block event refusal: " + outcome.get());
+		});
+	}
+
+	/**
 	 * One refusal against one destination chunk: capture the chunk, make it differ in more than one block, damage the
 	 * one field a section reads, then install. The partition is the chunk's own, so a refusal is never about randoms.
 	 */

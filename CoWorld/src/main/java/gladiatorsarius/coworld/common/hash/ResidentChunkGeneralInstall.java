@@ -19,13 +19,14 @@ import java.util.Set;
  * <p>{@link ResidentChunkSnapshotInstall} proves that a destination continues a source exactly, and can only accept a
  * chunk that already agrees everywhere but one block slot. A destination that was never that source agrees nowhere, so
  * this is the general step: terrain, block entities, heightmaps and chunk metadata, scheduled block and fluid ticks,
- * and light all come from the snapshot, in the order their dependencies run.
+ * the boundary block events, and light all come from the snapshot, in the order their dependencies run.
  *
  * <p>Order matters and is the reason this class exists rather than the caller calling each piece: light is computed
  * from terrain, heightmaps are derived from terrain, and the scheduled queues are indexed against the sections they
- * point into. The steps run terrain, metadata, scheduled queues, light, entities, and only then the verification,
- * which recaptures the chunk and requires it to equal the snapshot byte for byte. The entities go last because
- * replacing them is the only step that reaches outside the chunk's own storage and into the level's entity manager.
+ * point into. The steps run terrain, metadata, scheduled queues, boundary block events, light, entities, and only
+ * then the verification, which recaptures the chunk and requires it to equal the snapshot byte for byte. The entities
+ * go last because replacing them is the only step that reaches outside the chunk's own storage and into the level's
+ * entity manager.
  *
  * <p>Fail closed, and honestly: every step stages and checks what it needs before it writes, so a refusal before the
  * first write leaves the destination exactly as it was. A failure after a write has already changed the chunk, so the

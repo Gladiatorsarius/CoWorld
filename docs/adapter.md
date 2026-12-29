@@ -125,7 +125,7 @@ Live block entities save through the native full-metadata `ValueOutput` overload
 | 5 | `LevelTicks` container maps and transient dispatch collections | Cross-check/consistency at capture; not authoritative content. |
 | 6 | `PistonMovingBlockEntity` transient fields | `progress`, `lastTicked`, `deathTicks` are not fully saved. |
 | 7 | `Entity` `random` and transient counters | Per-entity RNG and tick continuity. |
-| 8 | `CollectingNeighborUpdater` internals | Last resort only; see [neighbor updates](#neighbor-updates). |
+| 8 | `CollectingNeighborUpdater` internals | Last resort only; see [neighbor updates](#neighbor-updates). The invariant test reads them as a diagnostic; that read encodes nothing. |
 | 9 | `Mob.target`, `GoalSelector`, `WrappedGoal`, `Goal` transient state | Target references and running or locked goals. |
 | 10 | `PathNavigation`, `Brain`, `Sensor`, `Sensing` transient state | Path, activity and sensing continuity. |
 
@@ -134,7 +134,7 @@ Rules for every site:
 - The accessor declares the expected owner class, member name, member type and, for a method, the descriptor. The mod verifies the declaration at startup against the pinned artifact. A mismatch is a fail-closed error, not a warning.
 - Accessors are narrow. No broad "reflect over all fields" helper, and no accessor that mutates state outside capture/restore.
 - A mixin is used only where an accessor cannot reach the member. Every mixin is listed with its site number and reason in the implementation, and the list is kept beside the code.
-- Site 8 is enabled only if the empty-at-boundary invariant in [neighbor updates](#neighbor-updates) fails in testing. Its use must be documented at the call site and in this section.
+- Site 8 is enabled only if the empty-at-boundary invariant in [neighbor updates](#neighbor-updates) fails in testing. Its use must be documented at the call site and in this section; the invariant test's own diagnostic read is the one exception, and it encodes nothing.
 - Category 5 is diagnostic. If `LevelTicks` and `LevelChunkTicks` disagree at capture, fail closed rather than choosing one. `NativeScheduledTickBoundary` checks both registered container identities and the next-due index against each native queue head, and requires the transient dispatch collections to be empty before `ChunkSnapshotCapture` writes a root. A pending native NBT list is not part of the due index; the queue capture still reads it explicitly. This is read-only and does not establish the tick tail or global tick eligibility.
 
 ## Native source capture entry point

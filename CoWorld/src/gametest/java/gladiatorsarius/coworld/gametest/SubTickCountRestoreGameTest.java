@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.ExtraCapture;
+import gladiatorsarius.coworld.common.hash.SubTickCountGameTestHook;
 import gladiatorsarius.coworld.gametest.support.GameTestCapture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -37,7 +38,7 @@ public final class SubTickCountRestoreGameTest {
 				return after == captured + RAISE ? "ok"
 					: "the counter reads " + after + " instead of " + (captured + RAISE);
 			} finally {
-				ExtraCapture.setSubTickCount(level, captured);
+				SubTickCountGameTestHook.setSubTickCount(level, captured);
 			}
 		});
 	}

@@ -17,9 +17,11 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 
-import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * The {@code extra} metadata a live chunk carries: status, inhabited time, light flag, biomes, light and heightmaps.
@@ -44,49 +46,51 @@ public final class ExtraMetadataGameTest {
 			var extra = extraOf(level, GameTestCapture.chunkOf(target));
 			ListTag heightmaps = extra.getList("heightmaps").orElseThrow();
 			List<ChunkHeightmapRestore.Layer> stagedMaps = ChunkHeightmapRestore.stage(heightmaps, level);
-			if (stagedMaps.size() != heightmaps.size()) {
-				return "the heightmap stage kept " + stagedMaps.size() + " of " + heightmaps.size() + " maps";
-			}
-			var capturedCells = new ArrayList<long[]>();
+			var capturedCells = new HashMap<String, long[]>();
 			for (Tag tag : heightmaps) {
-				capturedCells.add(((LongArrayTag) ((CompoundTag) tag).get("data")).getAsLongArray());
+				var row = (CompoundTag) tag;
+				capturedCells.put(row.getString("type").orElseThrow(),
+					((LongArrayTag) row.get("data")).getAsLongArray());
 			}
+			var stagedCells = new HashMap<String, long[]>();
 			for (ChunkHeightmapRestore.Layer layer : stagedMaps) {
-				if (!holds(capturedCells, layer.cells().getRaw())) {
-					return "the staged " + layer.type() + " heightmap carries cells the root does not";
+				stagedCells.put(layer.type().getSerializationKey(), layer.cells().getRaw());
+			}
+			String problem = sameKeys(capturedCells, stagedCells, "heightmap");
+			if (problem != null) return problem;
+			for (Map.Entry<String, long[]> entry : capturedCells.entrySet()) {
+				if (!Arrays.equals(entry.getValue(), stagedCells.get(entry.getKey()))) {
+					return "the staged " + entry.getKey() + " heightmap does not carry the captured cells";
 				}
 			}
 			ListTag light = extra.getList("light").orElseThrow();
 			List<ChunkLightRestore.Layer> stagedLight = ChunkLightRestore.stage(light, level.getLightEngine());
-			if (stagedLight.size() != light.size()) {
-				return "the light stage kept " + stagedLight.size() + " of " + light.size() + " layers";
-			}
-			var capturedLayers = new ArrayList<byte[]>();
+			var capturedLayers = new HashMap<String, byte[]>();
 			for (Tag tag : light) {
-				capturedLayers.add(((ByteArrayTag) ((CompoundTag) tag).get("data")).getAsByteArray());
+				var row = (CompoundTag) tag;
+				capturedLayers.put(row.getInt("y").orElseThrow() + "/" + row.getString("layer").orElseThrow(),
+					((ByteArrayTag) row.get("data")).getAsByteArray());
 			}
+			var stagedLayers = new HashMap<String, byte[]>();
 			for (ChunkLightRestore.Layer layer : stagedLight) {
-				if (!holdsBytes(capturedLayers, layer.data().getData())) {
-					return "the staged " + layer.light() + " layer at " + layer.sectionY()
-						+ " carries bytes the root does not";
+				stagedLayers.put(layer.sectionY() + "/" + layer.light().name().toLowerCase(Locale.ROOT),
+					layer.data().getData());
+			}
+			problem = sameKeys(capturedLayers, stagedLayers, "light");
+			if (problem != null) return problem;
+			for (Map.Entry<String, byte[]> entry : capturedLayers.entrySet()) {
+				if (!Arrays.equals(entry.getValue(), stagedLayers.get(entry.getKey()))) {
+					return "the staged light layer " + entry.getKey() + " does not carry the captured bytes";
 				}
 			}
 			return "ok";
 		});
 	}
 
-	private static boolean holds(List<long[]> captured, long[] staged) {
-		for (long[] row : captured) {
-			if (Arrays.equals(row, staged)) return true;
-		}
-		return false;
-	}
-
-	private static boolean holdsBytes(List<byte[]> captured, byte[] staged) {
-		for (byte[] row : captured) {
-			if (Arrays.equals(row, staged)) return true;
-		}
-		return false;
+	/** The stage has to produce exactly the rows the root carries, keyed the same way. */
+	private static String sameKeys(Map<String, ?> captured, Map<String, ?> staged, String what) {
+		return captured.keySet().equals(staged.keySet()) ? null
+			: "the stage produced " + what + " rows " + staged.keySet() + " for the root's " + captured.keySet();
 	}
 
 	private static String problem(CompoundTag extra) {
@@ -122,6 +126,7 @@ public final class ExtraMetadataGameTest {
 	}
 
 	private static String lightProblem(ListTag rows) {
+		if (rows.isEmpty()) return "the chunk carries no light rows";
 		int previousY = Integer.MIN_VALUE;
 		String previousLayer = "";
 		for (Tag tag : rows) {

@@ -20,11 +20,11 @@ public final class NeighborUpdateBoundaryGameTest {
 	@GameTest
 	public void theNeighborUpdateQueueIsEmptyAtTheLevelTail(GameTestHelper helper) {
 		var outcome = new AtomicReference<String>("not run");
-		ServerTickEvents.END_LEVEL_TICK.register(level -> {
-			if (!"not run".equals(outcome.get())) return;
+		ServerTickEvents.END_LEVEL_TICK.register(fired -> {
+			if (!"not run".equals(outcome.get()) || fired != helper.getLevel()) return;
 			try {
-				NeighborUpdateBoundary.requireEmpty(level);
-				var counts = NeighborUpdateBoundary.counts(level);
+				NeighborUpdateBoundary.requireEmpty(fired);
+				var counts = NeighborUpdateBoundary.counts(fired);
 				outcome.set("ok: stack=" + counts.stack() + " addedThisLayer=" + counts.addedThisLayer()
 					+ " count=" + counts.count());
 			} catch (RuntimeException failed) {
