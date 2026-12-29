@@ -260,29 +260,7 @@ public final class ResidentChunkGeneralInstall {
 			return Outcome.PENDING_VERIFICATION;
 		}
 		if (publication == ResidentChunkLightBoundary.Publication.BYTES_DIFFER) {
-			// The engine has published light for these sections and it is not the snapshot's. A recompute the worker
-			// was already running when the install queued its rows lands after them and wins, and what is published
-			// is then the destination's own light over the snapshot's. The install owns these sections, so publish
-			// the snapshot's rows again and read a later tail: a busy engine is not a reason to drop a correct
-			// install. A difference that survives a few re-queues is the destination's light and not a busy engine,
-			// so the re-queues are bounded here rather than by the caller's attempt count.
-			var column = columnKey(level, position);
-			int requeued = lightRequeues.merge(column, 1, Integer::sum);
-			if (requeued > MAX_LIGHT_REQUEUES) {
-				lightRequeues.remove(column);
-				CoWorldLog.info("[install] light refused chunk={} reason={} requeues={}",
-					position.x() + "," + position.z(), publication, requeued - 1);
-				return Outcome.REFUSED_LIGHT;
-			}
-			try {
-				restoreLight(level, target, root);
-			} catch (RuntimeException requeue) {
-				lightRequeues.remove(column);
-				CoWorldLog.info("[install] light requeue refused chunk={} reason={}",
-					position.x() + "," + position.z(), requeue);
-				return Outcome.REFUSED_LIGHT;
-			}
-			return Outcome.PENDING_VERIFICATION;
+			return requeueLight(level, target, root);
 		}
 		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
 			// The engine neither queued nor published a layer the snapshot carries: it was dropped rather than
@@ -292,8 +270,6 @@ public final class ResidentChunkGeneralInstall {
 				publication);
 			return Outcome.REFUSED_LIGHT;
 		}
-		// The snapshot's light is published: nothing is left to re-queue for this column.
-		lightRequeues.remove(columnKey(level, position));
 		try {
 			ResidentChunkLightBoundary.restoreFlagAtPausedTickTail(level, target, batch);
 		} catch (PublishedLightGate.Busy busy) {
@@ -315,13 +291,21 @@ public final class ResidentChunkGeneralInstall {
 			// uses: a section the snapshot has no row for is light the destination computed over the snapshot's own
 			// terrain, not a copy of anything the snapshot owns.
 			var published = ResidentChunkLightBoundary.publication(level, position, lightRows);
-			if (published == ResidentChunkLightBoundary.Publication.PUBLISHED) return Outcome.INSTALLED;
-			if (published == ResidentChunkLightBoundary.Publication.QUEUED
-				|| published == ResidentChunkLightBoundary.Publication.BYTES_DIFFER) {
-				// This is the same state the first read answers a wait for: the engine is still writing the light the
-				// restore just re-queued, so bytes that differ here are a tail to read again, not a verdict. Only a
-				// layer the engine never queued at all means no later tail publishes the snapshot's light.
+			if (published == ResidentChunkLightBoundary.Publication.PUBLISHED) {
+				// The snapshot's light is published and the flag is the snapshot's: nothing is left to re-queue here.
+				lightRequeues.remove(columnKey(level, position));
+				return Outcome.INSTALLED;
+			}
+			if (published == ResidentChunkLightBoundary.Publication.QUEUED) {
+				// The engine has not published what it queued yet: a tail to read again, not a verdict.
 				return Outcome.PENDING_VERIFICATION;
+			}
+			if (published == ResidentChunkLightBoundary.Publication.BYTES_DIFFER) {
+				// The publication moved under the flag restore, which is the state the first read answers by
+				// publishing the snapshot's rows again. Answer it the same way and under the same bound, so a light
+				// that keeps differing is refused with its reason rather than waiting out the caller's attempt count
+				// and being dropped with no field list to name.
+				return requeueLight(level, target, root);
 			}
 			byte[] expected = withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits);
 			byte[] after = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), entities,
@@ -510,6 +494,36 @@ public final class ResidentChunkGeneralInstall {
 	 * Queues the snapshot's light layers into the level's light engine, then runs the queued updates. The engine is the
 	 * only writer of stored light, so this goes through its own queue rather than into the storage.
 	 */
+	/**
+	 * The engine has published light for the snapshot's sections and it is not the snapshot's. A recompute the worker
+	 * was already running when the install queued its rows lands after them and wins, so what is published is the
+	 * destination's own light over the snapshot's. The install owns those sections, so publish the snapshot's rows
+	 * again and read a later tail: a busy engine is not a reason to drop a correct install. A difference that survives
+	 * a few re-queues is the destination's light and not a busy engine, so the re-queues are bounded here rather than
+	 * by the caller's attempt count.
+	 */
+	private static Outcome requeueLight(ServerLevel level, LevelChunk target, CompoundTag root) {
+		ChunkPos position = target.getPos();
+		var column = columnKey(level, position);
+		int requeued = lightRequeues.merge(column, 1, Integer::sum);
+		if (requeued > MAX_LIGHT_REQUEUES) {
+			lightRequeues.remove(column);
+			CoWorldLog.info("[install] light refused chunk={} reason={} requeues={}",
+				position.x() + "," + position.z(), ResidentChunkLightBoundary.Publication.BYTES_DIFFER,
+				requeued - 1);
+			return Outcome.REFUSED_LIGHT;
+		}
+		try {
+			restoreLight(level, target, root);
+		} catch (RuntimeException requeue) {
+			lightRequeues.remove(column);
+			CoWorldLog.info("[install] light requeue refused chunk={} reason={}",
+				position.x() + "," + position.z(), requeue);
+			return Outcome.REFUSED_LIGHT;
+		}
+		return Outcome.PENDING_VERIFICATION;
+	}
+
 	private static void restoreLight(ServerLevel level, LevelChunk target, CompoundTag root) {
 		ChunkPos position = target.getPos();
 		var engine = level.getChunkSource().getLightEngine();
