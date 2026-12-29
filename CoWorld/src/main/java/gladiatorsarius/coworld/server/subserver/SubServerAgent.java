@@ -442,10 +442,29 @@ public final class SubServerAgent {
 		var refusal = refusal(ownership.generationOf(group.dimension(), group.leadChunk()), group.generation(),
 			level.isHandlingTick());
 		if (refusal.isPresent()) return refusal.get();
-		var outcome = EntityGroupInstall.install(new ServerEntityGroupSlots(level, GROUP_LIMITS), group.members(),
-			residents(level, group.leadChunk()));
-		return outcome == EntityGroupInstall.Outcome.INSTALLED
-			? SubServerGroupInstall.Outcome.INSTALLED : SubServerGroupInstall.Outcome.FAILED;
+		var slots = new ServerEntityGroupSlots(level, GROUP_LIMITS);
+		var present = presentMembers(slots, group.members());
+		// A repeated attempt finds the group it already installed: the child answered and the answer was lost, or the
+		// child died after installing. Creating the members again would duplicate every one of them, so the group that
+		// is here is the answer, and a half-installed one is replaced whole rather than added to.
+		if (present.size() == group.members().size()) return SubServerGroupInstall.Outcome.INSTALLED;
+		for (UUID member : present) slots.remove(member);
+		var outcome = EntityGroupInstall.install(slots, group.members(), residents(level, group.leadChunk()));
+		if (outcome == EntityGroupInstall.Outcome.INSTALLED) return SubServerGroupInstall.Outcome.INSTALLED;
+		if (outcome == EntityGroupInstall.Outcome.FAILED_ROLLBACK) {
+			// Neither the old state nor the new one is here, which the caller cannot retry from: it is its own line.
+			CoWorldLog.debug("[subserver] entity group install left neither state lead={}", group.lead());
+		}
+		return SubServerGroupInstall.Outcome.FAILED;
+	}
+
+	/** The members of this group the level already holds, which a repeated install must not create again. */
+	static Set<UUID> presentMembers(EntityGroupInstall.Slots slots, List<GroupPackets.Member> members) {
+		var present = new HashSet<UUID>();
+		for (GroupPackets.Member member : members) {
+			if (slots.resident(member.uuid()).isPresent()) present.add(member.uuid());
+		}
+		return present;
 	}
 
 	/**
@@ -465,7 +484,9 @@ public final class SubServerAgent {
 	/** The entities a group replaces in its lead chunk: every non-player resident of that chunk. */
 	public static Set<UUID> residents(ServerLevel level, ChunkPos chunk) {
 		var residents = new HashSet<UUID>();
-		for (var entity : level.getEntities(EntityTypeTest.forClass(Entity.class),
+		var box = new net.minecraft.world.phys.AABB(chunk.getMinBlockX(), level.getMinY(), chunk.getMinBlockZ(),
+			chunk.getMaxBlockX() + 1.0, level.getMaxY() + 1.0, chunk.getMaxBlockZ() + 1.0);
+		for (var entity : level.getEntities(EntityTypeTest.forClass(Entity.class), box,
 				entity -> entity.chunkPosition().equals(chunk))) {
 			// A player is never a member and never something a group replaces.
 			if (entity instanceof net.minecraft.server.level.ServerPlayer) continue;

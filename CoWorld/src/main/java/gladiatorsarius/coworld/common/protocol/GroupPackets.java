@@ -143,6 +143,8 @@ public final class GroupPackets {
 		 * codec's own arithmetic: every field's wire width, added up.
 		 */
 		public int encodedSize() {
+			// An identifier's charset is ASCII, so its characters are its UTF-8 bytes and the length is the width
+			// writeUtf prefixes.
 			int dimensionBytes = dimension.toString().length();
 			int size = varLongBytes(attemptId) + varIntBytes(dimensionBytes) + dimensionBytes + 16
 				+ varIntBytes(leadChunk.x()) + varIntBytes(leadChunk.z()) + varLongBytes(generation)

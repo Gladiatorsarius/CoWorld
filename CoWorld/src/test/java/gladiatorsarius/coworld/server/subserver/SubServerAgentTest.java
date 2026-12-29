@@ -1,10 +1,12 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import gladiatorsarius.coworld.server.entity.EntityGroupInstall;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.OptionalLong;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -212,5 +214,48 @@ class SubServerAgentTest {
 	@Test
 	void aFailedInstallAnswersThatItDidNotInstall() {
 		assertFalse(SubServerAgent.answerTo(group(7, 3, 41), false).installed());
+	}
+
+	@Test
+	void aMemberTheLevelAlreadyHoldsIsNotCreatedAgain() {
+		var slots = new FakeSlots(Set.of(LEAD));
+
+		assertEquals(Set.of(LEAD), SubServerAgent.presentMembers(slots, group(7, 3, 41).members()));
+	}
+
+	@Test
+	void aMemberTheLevelDoesNotHoldIsNotReportedAsPresent() {
+		var slots = new FakeSlots(Set.of());
+
+		assertEquals(Set.of(), SubServerAgent.presentMembers(slots, group(7, 3, 41).members()));
+	}
+
+	/** The one thing a repeated install asks the destination: does it already hold this member. */
+	private static final class FakeSlots implements EntityGroupInstall.Slots {
+		private final Set<UUID> held;
+
+		private FakeSlots(Set<UUID> held) {
+			this.held = held;
+		}
+
+		@Override
+		public EntityGroupInstall.Undo install(List<GroupPackets.Member> members) {
+			throw new IllegalStateException("nothing is installed here");
+		}
+
+		@Override
+		public Optional<byte[]> resident(UUID member) {
+			return held.contains(member) ? Optional.of(new byte[] {1}) : Optional.empty();
+		}
+
+		@Override
+		public void remove(UUID member) {
+			throw new IllegalStateException("nothing is removed here");
+		}
+
+		@Override
+		public void restore(UUID member, byte[] state) {
+			throw new IllegalStateException("nothing is restored here");
+		}
 	}
 }

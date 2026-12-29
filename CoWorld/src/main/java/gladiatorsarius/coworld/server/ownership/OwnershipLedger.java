@@ -219,14 +219,14 @@ public final class OwnershipLedger {
 	}
 
 	/**
-	 * The dimensions this session owns at least one committed chunk in, without building or ordering the chunk lists: a
-	 * caller that only needs the levels to reconcile pays for the ownership it reads and nothing else. Read-only.
+	 * The dimensions any session owns at least one committed chunk in: one pass over the committed map, no chunk lists
+	 * and no sort, so a caller that only needs the levels to reconcile pays for the ownership it reads and nothing
+	 * else. Read-only.
 	 */
-	public Set<Identifier> dimensionsOf(SubServer session) {
-		Objects.requireNonNull(session, "session");
+	public Set<Identifier> offloadedDimensions() {
 		var dimensions = new HashSet<Identifier>();
 		for (var entry : committed.entrySet()) {
-			if (!session.equals(entry.getValue().ownership().owner())) continue;
+			if (!(entry.getValue().ownership().owner() instanceof SubServer)) continue;
 			dimensions.add(entry.getKey().dimension());
 		}
 		return dimensions;

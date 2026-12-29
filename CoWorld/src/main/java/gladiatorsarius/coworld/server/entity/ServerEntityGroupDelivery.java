@@ -3,7 +3,6 @@ package gladiatorsarius.coworld.server.entity;
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.Objects;
@@ -25,12 +24,17 @@ public final class ServerEntityGroupDelivery implements EntityTransferCoordinato
 		void send(ServerPlayer player, GroupPackets.EntityGroupState payload);
 	}
 
-	private final MinecraftServer server;
+	/** The online player for a player identity, or null: the routing is provable without a running server. */
+	public interface Players {
+		ServerPlayer online(UUID playerId);
+	}
+
+	private final Players players;
 	private final OwnershipSessions sessions;
 	private final Sink sink;
 
-	public ServerEntityGroupDelivery(MinecraftServer server, OwnershipSessions sessions, Sink sink) {
-		this.server = Objects.requireNonNull(server, "server");
+	public ServerEntityGroupDelivery(Players players, OwnershipSessions sessions, Sink sink) {
+		this.players = Objects.requireNonNull(players, "players");
 		this.sessions = Objects.requireNonNull(sessions, "sessions");
 		this.sink = Objects.requireNonNull(sink, "sink");
 	}
@@ -41,7 +45,7 @@ public final class ServerEntityGroupDelivery implements EntityTransferCoordinato
 		if (!(destination instanceof OwnershipLedger.SubServer owner)) return false;
 		UUID playerId = sessions.player(owner.sessionId());
 		if (playerId == null) return false;
-		ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+		ServerPlayer player = players.online(playerId);
 		if (player == null) return false;
 		sink.send(player, payload);
 		return true;

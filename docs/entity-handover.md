@@ -25,3 +25,13 @@ Players are not members, candidate leads, or graph bridges for this rule. Preser
 AI references to blocks, such as a workstation or hive, retain their dimension and block positions. Those blocks do not move with the entity. This does not imply every cache has a current full world: nearby unowned state and outside inputs follow [delta sync](delta-sync.md); distant cached chunks must be checked before active reuse.
 
 Repeated lead crossings can cause repeated small transfers. Exact-edge membership uses the same coordinate rule for the lead (or singleton), not an arbitrary owner choice.
+
+## Status in v1
+
+What the code does today, and what it does not yet do.
+
+Implemented: the real server reconciles each completed tick for every level a session owns chunks in, resolves riding/leash groups, and detects a group whose lead chunk's committed owner changed. It reads the group's complete state once into one `coworld:entity_group_state` payload (`GroupPackets.EntityGroupState`: the attempt, dimension, lead, lead's chunk, generation, completed tick and every member's bytes), hands it to the destination owner's connection, and holds the group until that destination answers with `coworld:entity_group_installed` (`GroupPackets.GroupInstalled`: the attempt, boundary and verdict). The answer must name the attempt, the boundary and the destination that hold the group; a hold ends on that answer, on a 200-tick timeout, or when the group's membership changed under it. A group whose destination is the real server moves authority with no payload and no hold. The destination installs the whole group at a paused tail, and a repeated attempt for a group the destination already holds answers installed instead of creating the members twice.
+
+Not yet done, and required by the sections above: the source stops nothing. No tick gate consults the hold, so a member of a group on its way keeps ticking where it is, and nothing removes the source's authoritative copy after the destination installs. Until that lands, a transfer is coordinated and recorded but not enforced, and the "no duplicate authoritative tick" rule above is not met.
+
+The install answer is asserted by the destination's client, not proven: a client that answers installed for a group it did not install makes the real server move authority to it. That is accepted for v1 because a client already runs that simulation and can already report whatever it likes; it is the same trust the cycle and input paths extend, and it is worth revisiting with the anti-cheat work.

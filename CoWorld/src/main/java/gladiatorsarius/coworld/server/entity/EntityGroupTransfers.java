@@ -61,9 +61,8 @@ public final class EntityGroupTransfers {
 	 * Take one group transfer the tracker planned, hold its members, and record where it is going.
 	 *
 	 * @param attemptId the id of the payload that carries this attempt, which the destination echoes back
-	 * @return the transfer this one replaced, when the group was already on its way somewhere
 	 */
-	public Optional<Transfer> begin(Identifier dimension, long tick, long attemptId,
+	public void begin(Identifier dimension, long tick, long attemptId,
 			EntityOwnershipTracker.TransferCandidate candidate) {
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(candidate, "candidate");
@@ -71,14 +70,8 @@ public final class EntityGroupTransfers {
 		var key = new GroupKey(dimension, group.lead());
 		var destination = candidate.destination();
 		installs.expect(key, destination.generation(), tick, group.members());
-		var transfer = new Transfer(key, attemptId, destination.generation(), tick, group.members(),
-			destination.owner());
-		return Optional.ofNullable(transfers.put(key, transfer));
-	}
-
-	/** Whether this entity may tick: false while a group holding it is on its way to another owner. */
-	public boolean mayTick(UUID member) {
-		return installs.mayTick(member);
+		transfers.put(key, new Transfer(key, attemptId, destination.generation(), tick, group.members(),
+			destination.owner()));
 	}
 
 	/** The transfer of one group, for a caller that has to report or retry it. */

@@ -38,18 +38,33 @@ public final class ServerEntityRoster implements EntityTransferCoordinator.Roste
 		for (Entity entity : level.getAllEntities()) {
 			if (entity instanceof ServerPlayer || entity.isRemoved()) continue;
 			nonPlayers.put(entity.getUUID(), new Position(entity.getX(), entity.getZ()));
+		}
+		// A link whose other end this level does not hold is not a link the group rules can follow: they refuse a
+		// whole topology over it, which would leave this level unreconciled. So both ends are checked against what was
+		// read, and a link with an end that is not here is left out. A fence knot is an entity and is kept: a group
+		// leashed to one travels with it, exactly as it does for any other holder.
+		for (Entity entity : level.getAllEntities()) {
+			if (entity instanceof ServerPlayer || entity.isRemoved()) continue;
 			var passengers = entity.getPassengers();
 			if (!passengers.isEmpty()) {
 				var ids = new ArrayList<UUID>(passengers.size());
-				for (Entity passenger : passengers) ids.add(passenger.getUUID());
-				riding.add(new Riding(entity.getUUID(), ids));
+				for (Entity passenger : passengers) {
+					if (holds(passenger.getUUID())) ids.add(passenger.getUUID());
+				}
+				if (!ids.isEmpty()) riding.add(new Riding(entity.getUUID(), ids));
 			}
 			if (entity instanceof Leashable leashable) {
 				var holder = leashable.getLeashHolder();
-				// A fence knot is not an entity, so it is not a link the group rules can follow.
-				if (holder != null) leashes.add(new Leash(entity.getUUID(), holder.getUUID()));
+				if (holder != null && holds(holder.getUUID())) {
+					leashes.add(new Leash(entity.getUUID(), holder.getUUID()));
+				}
 			}
 		}
+	}
+
+	/** Whether this level holds the entity a link names, so the link can be followed. */
+	private boolean holds(UUID entity) {
+		return nonPlayers.containsKey(entity) || players.contains(entity);
 	}
 
 	/** Take one dimension's entities as they stand now. */

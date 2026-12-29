@@ -431,7 +431,7 @@ class EntityTransferCoordinatorTest {
 		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, member -> Optional.empty());
 
 		long boundary = 41;
-		for (int attempt = 0; attempt < EntityTransferCoordinator.MAX_SEND_ATTEMPTS; attempt++) {
+		for (int attempt = 0; attempt <= EntityTransferCoordinator.MAX_SEND_ATTEMPTS; attempt++) {
 			assertEquals(0, coordinator.tick(OVERWORLD, boundary, horseAndRider(),
 				committed.owns(new ChunkPos(0, 0), OFFLOADED), member -> Optional.empty()));
 			boundary += EntityTransferCoordinator.RETRY_TICKS;

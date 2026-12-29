@@ -93,6 +93,7 @@ import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
 import gladiatorsarius.coworld.server.handover.HandBackEligibility;
 import gladiatorsarius.coworld.server.handover.LocalDestination;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -250,7 +251,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			entityTransfers = ownership == null || ownershipSessions == null ? null
 				: new EntityTransferCoordinator(new EntityGroupInstalls(),
-					new ServerEntityGroupDelivery(server, ownershipSessions, ServerPlayNetworking::send));
+					new ServerEntityGroupDelivery(
+						playerId -> server.getPlayerList().getPlayer(playerId), ownershipSessions,
+						ServerPlayNetworking::send));
 			var chain = chunkSnapshots;
 			if (ownership != null && chain != null) {
 				cycleRelays = new gladiatorsarius.coworld.server.deltasync.ResultBroadcaster();
@@ -1166,20 +1169,20 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * session, so the others are skipped before the roster is read: the read is proportional to the entities in the
 	 * level, and a level nobody offloads in has nothing to reconcile.
 	 */
+	/** The completed tick a dimension's reconcile failure was last said out loud at. */
+	private static final Map<Identifier, Long> lastReconcileFailure = new HashMap<>();
+	/** How long a level's reconcile failure waits before it is said again: 30 seconds at 20 ticks. */
+	private static final long RECONCILE_FAILURE_LOG_TICKS = 600;
+
 	private static void tickEntityTransfers(MinecraftServer server) {
 		var coordinator = entityTransfers;
 		var spine = ownership;
 		var owned = ownershipSessions;
 		if (coordinator == null || spine == null || owned == null || !offloadEnabled) return;
 		long tick = server.getTickCount();
-		// The dimension names only: the chunk lists a per-session walk would build and sort are never read here.
-		var dimensions = new java.util.HashSet<Identifier>();
-		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-			var session = owned.session(player.getUUID());
-			if (session == null) continue;
-			dimensions.addAll(spine.ledger().dimensionsOf(new OwnershipLedger.SubServer(session)));
-		}
-		for (Identifier dimension : dimensions) {
+		// One pass over the committed map for every level some session owns a chunk in: no per-player walk, no chunk
+		// lists and no sort, which is all this needs.
+		for (Identifier dimension : spine.ledger().offloadedDimensions()) {
 			ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
 			if (level == null) continue;
 			try {
@@ -1187,6 +1190,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					position -> spine.ledger().ownership(dimension, position), new ServerEntityStates(level));
 			} catch (RuntimeException failed) {
 				// A topology that cannot be reconciled is retried at the next completed tick, not fatal to the tick.
+				// It is said at normal level, rate-limited, because one entity that cannot be described stops that
+				// level's whole reconcile and would otherwise be invisible.
+				long now = server.getTickCount();
+				Long last = lastReconcileFailure.get(dimension);
+				if (last == null || now - last >= RECONCILE_FAILURE_LOG_TICKS) {
+					lastReconcileFailure.put(dimension, now);
+					CoWorldLog.info("[entity] reconcile failed dimension={} reason={}", dimension, failed.getMessage());
+					continue;
+				}
 				CoWorldLog.debug("[entity] reconcile failed dimension={} reason={}", dimension, failed.getMessage());
 			}
 		}

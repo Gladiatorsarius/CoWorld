@@ -161,8 +161,10 @@ public final class EntityTransferCoordinator {
 			if (!held.group().dimension().equals(dimension)) continue;
 			if (completedTick - held.tick() < TRANSFER_TIMEOUT_TICKS) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
-			refusals.put(held.group().lead(), new Refused(completedTick + RETRY_TICKS, 0, held.destination(),
-				held.members()));
+			// A hold nobody answered counts as a failed attempt, so a destination that never installs is abandoned
+			// like one that refuses, instead of costing a capture every timeout for as long as the group stands.
+			countFailure(dimension, completedTick, held.group().lead(), held.destination(), held.members(),
+				"no install");
 			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=no install", dimension,
 				held.group().lead());
 		}
@@ -275,6 +277,23 @@ public final class EntityTransferCoordinator {
 		CoWorldLog.debug("[entity] group not sent dimension={} lead={} reason={}", dimension, lead, reason);
 	}
 
+
+	/**
+	 * Count one failed attempt for a group a destination refused or never answered, and log it: at debug while the
+	 * group may still travel, and once at normal when this was its last attempt. The count belongs to the group and
+	 * the destination it failed at, so a group that changed starts again from zero.
+	 */
+	private void countFailure(Identifier dimension, long boundary, UUID lead, Owner destination, Set<UUID> members,
+			String reason) {
+		var failures = refused.computeIfAbsent(dimension, unused -> new HashMap<>());
+		var previous = failures.get(lead);
+		int count = previous == null || !previous.describes(destination, members) ? 1 : previous.count() + 1;
+		failures.put(lead, new Refused(boundary + RETRY_TICKS, count, destination, members));
+		if (count >= MAX_SEND_ATTEMPTS) {
+			CoWorldLog.info("[entity] group abandoned dimension={} lead={} reason={}", dimension, lead, reason);
+		}
+	}
+
 	/**
 	 * Record that the destination installed one group at the attempt that was sent, which moves its authority and
 	 * releases its members.
@@ -314,8 +333,7 @@ public final class EntityTransferCoordinator {
 		var held = transfers.pending(key).orElse(null);
 		if (held == null || !held.answers(attemptId, generation, tick, destination)) return false;
 		transfers.release(key, generation, tick);
-		refused.computeIfAbsent(dimension, unused -> new HashMap<>())
-			.put(lead, new Refused(now + RETRY_TICKS, 0, held.destination(), held.members()));
+		countFailure(dimension, now, lead, held.destination(), held.members(), "refused");
 		return true;
 	}
 
@@ -326,7 +344,7 @@ public final class EntityTransferCoordinator {
 	 * nothing in production calls it yet.
 	 */
 	public boolean mayTick(UUID member) {
-		return transfers.mayTick(member);
+		return installs.mayTick(member);
 	}
 
 	/** Forget everything, for a shutdown that ends the server rather than a transfer that ended. */
