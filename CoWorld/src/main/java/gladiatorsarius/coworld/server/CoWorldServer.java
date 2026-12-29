@@ -109,6 +109,7 @@ import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
 import gladiatorsarius.coworld.server.entity.ServerEntityStates;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.handover.HandBackSnapshotIntake;
+import gladiatorsarius.coworld.server.handover.HandBackInstalls;
 import gladiatorsarius.coworld.server.handover.HandBackEligibility;
 import gladiatorsarius.coworld.server.handover.LocalDestination;
 
@@ -180,7 +181,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
 	private static LocalDestination localDestination;
 	/** The seam that writes an accepted hand-back member into the real server's own copy at a paused tick tail. */
-	private static gladiatorsarius.coworld.server.handover.HandBackInstalls handBackInstalls;
+	private static HandBackInstalls handBackInstalls;
 	/** The entity groups on their way to another owner, reconciled once per completed tick per owned level. */
 	private static EntityTransferCoordinator entityTransfers;
 	/** The members a group in flight holds out of the tick, shared with {@link EntityTickHold}. */
@@ -360,8 +361,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			localDestination = ownership == null ? null
 				: new LocalDestination(payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server));
 			handBackInstalls = localDestination == null ? null
-				: new gladiatorsarius.coworld.server.handover.HandBackInstalls(localDestination,
-					gladiatorsarius.coworld.server.handover.HandBackInstalls.Member.production(
+				: new HandBackInstalls(localDestination, HandBackInstalls.Member.production(
 						dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)),
 						new ServerChunkEntities()::entities));
 			var eligibility = claimEligibility;

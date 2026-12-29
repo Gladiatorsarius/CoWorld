@@ -21,7 +21,8 @@ import net.minecraft.world.level.ChunkPos;
  * SnapshotPackets#SNAPSHOT_LIMIT}. A second boundary for the same member, a repeated index, an index outside its
  * count and a total that would exceed the limit are each refused on their own, so a half-assembled member is never
  * handed on as if it were complete. Buffering is bounded by the attempt's own unit: {@code members *
- * SNAPSHOT_LIMIT} bytes in total, and one member may never hold more than {@link SnapshotPackets#SNAPSHOT_LIMIT}.
+ * SNAPSHOT_LIMIT} bytes per member it may send, and one member may never hold more than
+ * {@link SnapshotPackets#SNAPSHOT_LIMIT} at a time.
  *
  * <p>Nothing here installs, attests or authorizes: it holds bytes until the seam that owns the destination chunk
  * takes them, and {@link #forget(long)} drops an attempt the moment it ends. Server thread only.
@@ -190,7 +191,8 @@ public final class HandBackSnapshotAssembly {
 
 	private boolean spend(OwnershipLedger.Offer offer, int bytes) {
 		TransferUnit unit = offer.unit();
-		long allowance = (long) unit.chunks().size() * SnapshotPackets.SNAPSHOT_LIMIT;
+		long allowance = (long) unit.chunks().size() * HandBackSnapshotIntake.STATES_PER_MEMBER
+			* SnapshotPackets.SNAPSHOT_LIMIT;
 		long held = attemptBytes.getOrDefault(offer.id(), 0L);
 		if (held + bytes > allowance) return false;
 		attemptBytes.put(offer.id(), held + bytes);

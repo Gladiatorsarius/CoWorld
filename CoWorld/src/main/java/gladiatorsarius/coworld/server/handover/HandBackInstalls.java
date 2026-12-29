@@ -105,7 +105,11 @@ public final class HandBackInstalls {
 		}
 	}
 
-	/** How many tails a deferred write may wait for the engine to publish its light before it is abandoned. */
+	/**
+	 * How many tails a deferred write may wait for the engine to publish its light. A backstop, not the ordinary
+	 * bound: the attempt's own offer timeout (100 ticks by default) ends the attempt first, and a member the engine
+	 * never publishes is dropped with the attempt rather than here.
+	 */
 	static final int MAX_VERIFY_ATTEMPTS = 100;
 	/** How many members may wait for one tail. A unit's own size bounds one attempt; this bounds all of them. */
 	public static final int MAX_WAITING = 1024;
@@ -200,7 +204,7 @@ public final class HandBackInstalls {
 				continue;
 			}
 			iterator.remove();
-			refused(key, result.pending() ? "the light was never published" : String.valueOf(result.outcome()));
+			refused(key, result.pending() ? "the light was never published" : describe(result));
 		}
 	}
 
@@ -231,8 +235,14 @@ public final class HandBackInstalls {
 			pending.put(key, new Held(entry, 0));
 			return;
 		}
-		refused(key, result.outcome() == HandBackMemberInstall.Outcome.NOT_RESIDENT
-			? "the chunk is not resident" : String.valueOf(result.outcome()));
+		refused(key, describe(result));
+	}
+
+	/** The install's verdict and its own reason, which is the only place the adapter says why it refused. */
+	private static String describe(HandBackMemberInstall.Result result) {
+		var reason = result.reason();
+		return reason == null || reason.isBlank()
+			? String.valueOf(result.outcome()) : result.outcome() + ": " + reason;
 	}
 
 	/**
