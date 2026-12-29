@@ -167,7 +167,28 @@ class ClaimRoundsTest {
         assertTrue(measure.unresolved() > 0, "the counter must name the unresolved component, got " + measure);
         assertEquals(0, measure.emptyComponent(),
             "an unresolved component has members, so it must not be counted as an empty one: " + measure);
+        assertEquals(0, measure.unresolvedOwned(),
+            "both sides are tracked here, so the seam is a capture that has not happened yet, not one a unit owns: "
+                + measure);
         assertFalse(measure.refused(), "the round was not refused, it had nothing to rank");
+    }
+
+    /**
+     * A seam this server can never read is a different fault from a capture that has not happened yet: the
+     * neighbour is untracked and a unit of this server owns it, so no capture here will ever settle it.
+     */
+    @Test
+    void aRoundRefusedByASeamAUnitOwnsSaysTheSeamIsOwned() {
+        topology.ownedElsewhere((dimension, chunk) -> chunk.equals(B));
+        topology.observe(DIMENSION, -64, 384, A);
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()));
+
+        assertTrue(offers.isEmpty(), "an unresolved component ranks nothing");
+        var measure = rounds.measure();
+        assertEquals(1, measure.unresolved(), "the component is unresolved, got " + measure);
+        assertEquals(1, measure.unresolvedOwned(),
+            "its seam is an owned, untracked neighbour, which this server cannot read, got " + measure);
     }
 
     /** A round that does reserve reports the unit, the ready candidate and the offer it made, in one place. */

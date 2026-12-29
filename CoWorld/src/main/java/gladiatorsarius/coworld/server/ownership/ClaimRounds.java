@@ -88,7 +88,7 @@ public final class ClaimRounds {
      * where it lost the round instead of only that it did. Every counter describes the same single round.
      */
     public record Measure(int components, int units, int noGraph, int unresolved, int emptyComponent, int noRevision,
-                          int readyCandidates, int largest, boolean refused, int offers) {
+                          int readyCandidates, int largest, boolean refused, int offers, int unresolvedOwned) {
     }
 
     private final OwnershipLedger ledger;
@@ -106,6 +106,8 @@ public final class ClaimRounds {
     private int measureUnits;
     private int measureNoGraph;
     private int measureUnresolved;
+    /** How many of the unresolved components this round met are refused by a seam this server cannot read. */
+    private int measureUnresolvedOwned;
     private int measureEmptyComponent;
     private int measureNoRevision;
     private boolean measureRefused;
@@ -220,7 +222,7 @@ public final class ClaimRounds {
      */
     public Measure measure() {
         return new Measure(measureComponents, measureUnits, measureNoGraph, measureUnresolved, measureEmptyComponent,
-            measureNoRevision, measureReady.size(), measureLargest, measureRefused, measureOffers);
+            measureNoRevision, measureReady.size(), measureLargest, measureRefused, measureOffers, measureUnresolvedOwned);
     }
 
     private void resetMeasure() {
@@ -228,6 +230,7 @@ public final class ClaimRounds {
         measureUnits = 0;
         measureNoGraph = 0;
         measureUnresolved = 0;
+        measureUnresolvedOwned = 0;
         measureEmptyComponent = 0;
         measureNoRevision = 0;
         measureRefused = false;
@@ -268,6 +271,29 @@ public final class ClaimRounds {
 
     /** The boundaries whose refusal was already reported, so one broken seam writes one line, not one per round. */
     private static final java.util.Set<String> reportedUnresolved = new java.util.HashSet<>();
+
+    /**
+     * Whether the seam that refuses this component is one this server can never read: a boundary whose neighbour
+     * it does not track and a unit of this server owns. A component refused only by seams between chunks this
+     * server tracks is a capture that has not happened yet; one refused by an owned neighbour needs that owner's
+     * band, which no capture on this server produces.
+     */
+    private boolean ownsUnreadableSeam(String key, RedstoneSetGraph.Component component) {
+        for (var chunk : component.chunks()) {
+            for (var boundary : Boundary.around(chunk)) {
+                if (topology.status(key, boundary) == Status.RESOLVED) continue;
+                if (topology.revision(key, boundary.first()) == null
+                        && topology.ownedElsewhere(key, boundary.first())) {
+                    return true;
+                }
+                if (topology.revision(key, boundary.second()) == null
+                        && topology.ownedElsewhere(key, boundary.second())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
 
     /**
      * Names the seam a round could not rank on, once per boundary for the life of the process. A component that
@@ -330,6 +356,9 @@ public final class ClaimRounds {
         }
         if (component.status() != Status.RESOLVED) {
             measureUnresolved++;
+            if (ownsUnreadableSeam(key, component)) {
+                measureUnresolvedOwned++;
+            }
             reportUnresolvedComponent(key, dimension, component);
             return null;
         }

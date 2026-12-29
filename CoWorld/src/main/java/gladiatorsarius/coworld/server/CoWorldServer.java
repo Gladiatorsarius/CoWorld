@@ -1077,11 +1077,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var candidates = facts.candidates();
 			var phase = sync == null || candidates.isEmpty() ? "none" : sync.phaseOf(candidates.getFirst().sessionId());
 			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={} units={} no_graph={}"
-					+ " unresolved={} empty={} no_revision={} ready={} largest={} radius={} refused={} phase={} components={}",
+					+ " unresolved={} empty={} no_revision={} ready={} largest={} radius={} refused={} phase={}"
+					+ " components={} unresolved_owned={}",
 				tick, seeds, offers, complete, measured.units(), measured.noGraph(), measured.unresolved(),
 				measured.emptyComponent(), measured.noRevision(), measured.readyCandidates(), measured.largest(),
 				candidates.isEmpty() ? 0 : candidates.getFirst().radius(), measured.refused(), phase,
-				measured.components());
+				measured.components(), measured.unresolvedOwned());
 		}
 	}
 
