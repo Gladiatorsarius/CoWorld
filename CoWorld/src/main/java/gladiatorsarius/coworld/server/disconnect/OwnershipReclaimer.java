@@ -21,10 +21,10 @@ import net.minecraft.world.level.ChunkPos;
  * <p>{@link HandBackTracker} holds each session's phases. The grace starts at the disconnect tick, the committed
  * set is re-read on every tick after it, and a session that owns nothing is complete as soon as the grace is over.
  * The lane decides only <em>when</em> a session's ownership may be returned and what it still holds; the caller
- * does the returning. Today that return is the real server's own reclaim, because a connection that has already
- * gone cannot answer a coordinated handover. The coordinated form in {@code docs/disconnect.md} (readiness, stop,
- * final state, commit) needs a client that holds its connection open until the real server confirms, which is not
- * live; when it is, this lane hands the same session and set to that protocol instead of to the reclaim.
+ * does the returning. That return is the real server's own reclaim whether the grace started at the disconnect tick
+ * or at a {@code coworld:leaving} the client sent while its connection was still up. The connection hold that marker
+ * buys is live ({@code docs/disconnect.md}), but it is not a coordinated handover: the client has already torn its
+ * level down, so the return is still the reclaim rather than the readiness, stop, final-state and commit protocol.
  *
  * <p>Each committed chunk is reported as its own unit because the return here is per chunk. A coordinated
  * handover groups them into their topology units instead, so a redstone set moves whole.

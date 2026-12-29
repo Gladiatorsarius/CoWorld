@@ -30,6 +30,10 @@
 		{
 			"config": "coworld.mixins.json",
 			"environment": "server"
+		},
+		{
+			"config": "coworld.client.mixins.json",
+			"environment": "client"
 		}
 	],
 	"depends": {

@@ -368,6 +368,8 @@ client/                                 # src/main
 │   ├── ClientSubServerHost.java        # the client's one child: start, send, commit, hand back, close
 │   ├── ClientSubServerLane.java        # starts the child for an accepted revision and installs its link
 │   ├── ClientHandBacks.java            # hands the child back once per connection, off the client thread
+│   ├── CleanShutdown.java              # holds a leave's connection close until the real server says the session owns nothing
+│   ├── CleanShutdownGate.java          # the one place a close asks whether it may happen now
 │   ├── SubServerHandoverRelay.java     # carries handover messages between the real server and this client's child
 │   └── SubServerTpsMeter.java          # own completed ticks per elapsed second
 ├── deltasync/                          # delta-sync.md
@@ -391,6 +393,9 @@ client/                                 # src/main
 client/                                 # src/client
 ├── CoWorldClientClient.java            # client entrypoint
 ├── ClientNetworkBridge.java            # client networking to the shared protocol
+├── mixin/
+│   ├── ClientLeaveHoldMixin.java       # holds the connection close a menu disconnect ends in, for the clean shutdown
+│   └── ClientLeftDeliveryMixin.java    # lets the held leave's one answer past the closed packet listener
 └── ShutdownProgressOverlay.java        # keeps the game open until hand-back confirms
 ```
 
@@ -413,7 +418,7 @@ client/                                 # src/client
 
 - `protocol/` and `hash/` exist only in the common package. The server and client packages import them, so packet formats and the canonical chunk hash cannot drift apart.
 - The client side of the sub-server lives in the client package's `src/main`: it launches and supervises the child process and never touches client-only classes. The child runs the same jar as a real dedicated server, so its own role lives in the server package (`server/subserver`), which the dedicated server entrypoint selects through the reserved `coworld.role=subserver` property. Only the thin `ClientNetworkBridge` sits in `src/client`, because Fabric's client networking API is client-only.
-- One `fabric.mod.json` with environment `*` declares three entrypoints: `main` (`CoWorldCommon`), `server` (`CoWorldServer`) and `client` (`CoWorldClientClient`). Separate mixin configs hold the server keepalive mixins and the common snapshot accessor.
+- One `fabric.mod.json` with environment `*` declares three entrypoints: `main` (`CoWorldCommon`), `server` (`CoWorldServer`) and `client` (`CoWorldClientClient`). Separate mixin configs hold the server keepalive mixins, the common snapshot accessor and the client's leave hold (`coworld.client.mixins.json`, environment `client`).
 - `CoWorld/` carries the template's own `README.md`, `LICENSE` (CC0), `.gitignore`, and `.gitattributes`, local to the project.
 - The build needs JDK 25 (`./gradlew build` in `CoWorld/`). Template placeholders (description, authors, contact links) are unchanged from the generator.
 - GitHub Actions workflows live in the repository root's `.github/workflows/`; CI invokes the `CoWorld/` wrapper from there.
