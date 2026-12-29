@@ -126,7 +126,9 @@ public final class BlockEventCapture {
 	}
 
 	static void requireEmptyReschedule(List<BlockEventData> reschedule) {
-		if (!reschedule.isEmpty()) throw new IllegalStateException("block events to reschedule");
+		// A reschedule queue is a refusal of the snapshot, not a failure of the write: nothing has been written when the
+		// capture or the validation sees it, so it is an IllegalArgumentException and the install logs it as a refusal.
+		if (!reschedule.isEmpty()) throw new IllegalArgumentException("block events to reschedule");
 	}
 
 	static List<BlockEventData> decode(ListTag snapshot, Function<Identifier, Block> resolve) {
@@ -174,6 +176,14 @@ public final class BlockEventCapture {
 
 	static void write(Iterable<BlockEventData> events, int chunkX, int chunkZ,
 					  Function<BlockEventData, String> blockId, CanonicalWriter writer) {
+		// The cap is enforced at capture as well: a queue this large would produce a snapshot no destination may
+		// install, so the capture declines with the same reason the install refuses, before anything is written.
+		int rows = 0;
+		for (BlockEventData event : events) {
+			if (inChunk(event.pos(), chunkX, chunkZ) && ++rows > MAX_EVENTS) {
+				throw new IllegalArgumentException("too many boundary block events: over " + MAX_EVENTS);
+			}
+		}
 		writer.beginList("block_events");
 		for (BlockEventData event : events) {
 			if (!inChunk(event.pos(), chunkX, chunkZ)) continue;

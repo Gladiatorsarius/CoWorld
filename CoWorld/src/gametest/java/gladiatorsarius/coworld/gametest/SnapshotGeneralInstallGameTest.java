@@ -21,6 +21,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
@@ -34,6 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -458,6 +460,114 @@ public final class SnapshotGeneralInstallGameTest {
 			&& "minecraft:stone".equals(row.getString("block").orElse(""))
 			&& row.getInt("param_a").orElse(Integer.MIN_VALUE) == 7
 			&& row.getInt("param_b").orElse(Integer.MIN_VALUE) == 9;
+	}
+
+	/** Whether the captured rows hold any row at this position, whatever block and parameters it names. */
+	private static boolean anyRowAt(ListTag rows, BlockPos target) {
+		for (Tag tag : rows) {
+			if (!(tag instanceof CompoundTag row)) continue;
+			if (row.getInt("x").orElse(Integer.MIN_VALUE) == target.getX()
+				&& row.getInt("y").orElse(Integer.MIN_VALUE) == target.getY()
+				&& row.getInt("z").orElse(Integer.MIN_VALUE) == target.getZ()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The boundary block-event section installs what the unit carried: the source queues one event, and at the install
+	 * tail the destination's queue is the snapshot's own rows, with the carried row present and a row only the
+	 * destination held gone.
+	 *
+	 * <p>Compared at the install tail rather than after it, because the queue is level-global and dispatches on the next
+	 * tick: a row installed here is the level's own work from that tick on, so a capture after the dispatch says what the
+	 * level did with the row, not what the install carried. The row the destination holds and the snapshot does not is
+	 * what makes this a proof of replacement: an install that added nothing would leave that row in place.
+	 */
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void aQueuedBlockEventReachesTheDestination(GameTestHelper helper) {
+		var base = helper.absolutePos(new BlockPos(2, 1, 2));
+		var position = new ChunkPos(base.getX() >> 4, base.getZ() >> 4);
+		var outcome = new AtomicReference<String>("not run");
+		var problem = new AtomicReference<String>();
+		var replaced = new AtomicBoolean();
+		var started = new AtomicBoolean();
+		var settle = new AtomicReference<java.util.function.Supplier<ResidentChunkGeneralInstall.Outcome>>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (problem.get() != null || "INSTALLED".equals(outcome.get())) return;
+			var level = helper.getLevel();
+			try {
+				if (!started.getAndSet(true)) {
+					var chunk = level.getChunk(position.x(), position.z());
+					var partitions = partitions(position);
+					var at = new BlockPos(position.getMinBlockX() + 4, ground(level, position, 4) + 1,
+						position.getMinBlockZ() + 4);
+					var stale = new BlockPos(position.getMinBlockX() + 12, ground(level, position, 12) + 1,
+						position.getMinBlockZ() + 12);
+					level.blockEvent(at, Blocks.STONE, 7, 9);
+					var source = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(),
+						partitions);
+					var root = SnapshotAdapter.decodeRoot(source, LIMITS, level.dimension().identifier(), position);
+					var queued = root.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
+					if (!anyRowAt(queued, at)) {
+						outcome.set("the source capture lost the queued row: " + queued);
+						return;
+					}
+					// Queued after the capture, so the snapshot does not carry it: the install has to replace this
+					// chunk's rows with the snapshot's, not add the snapshot's to what the destination already holds.
+					level.blockEvent(stale, Blocks.STONE, 1, 2);
+					var unit = new TransferUnit(level.dimension().identifier(), Set.of(position));
+					var refusal = ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, root, source,
+						SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+							level.getGameTime(), 1, GENERATION, root))), LIMITS, List.of(), partitions);
+					if (refusal != ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
+						outcome.set(refusal.name());
+						return;
+					}
+					// The same tail, before the level dispatches anything: this is the destination's own queue. The
+					// read leaves the light out, the way the install's own tail comparison does: the install has just
+					// queued its sections, and a read that includes the light can meet the engine's publication gate,
+					// which refuses the read rather than the section this compares.
+					var after = CanonicalReader.decodeRoot(ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(
+						level, chunk, level.getGameTime(), List.of(), partitions), LIMITS);
+					var kept = after.getCompound("extra").orElseThrow().getList("block_events").orElseThrow();
+					if (!anyRowAt(kept, at)) {
+						outcome.set("the destination queue lost the row: " + kept);
+						return;
+					}
+					if (anyRowAt(kept, stale)) {
+						outcome.set("the destination's own row survived the install: " + kept);
+						return;
+					}
+					replaced.set(true);
+					settle.set(() -> ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, chunk, root, source,
+						SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+							level.getGameTime(), 1, GENERATION, root))), LIMITS, List.of(), partitions));
+					return;
+				}
+				var waiting = settle.get();
+				if (waiting == null) {
+					outcome.set("the install settled nothing");
+					return;
+				}
+				var verdict = waiting.get();
+				if (verdict == null) return;
+				if (verdict != ResidentChunkGeneralInstall.Outcome.INSTALLED) {
+					outcome.set(verdict.name());
+					return;
+				}
+				outcome.set("INSTALLED");
+			} catch (RuntimeException failure) {
+				problem.set(failure.toString());
+			}
+		});
+
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			helper.assertTrue(replaced.get(), "the install never replaced the queue: " + outcome.get());
+			helper.assertTrue("INSTALLED".equals(outcome.get()), "block event install: " + outcome.get());
+		});
 	}
 
 	/**
