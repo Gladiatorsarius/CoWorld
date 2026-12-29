@@ -766,7 +766,7 @@ public final class SubServerSnapshotInstall {
 		/** The newest boundary this chunk is known to continue from here, or null when nothing knows one. */
 		private SubServerChunkVersions.Boundary newestKnown(SnapshotPackets.Snapshot snapshot, ChunkPos position) {
 			synchronized (this) {
-				var newest = versions.boundary(position).orElse(null);
+				var newest = versions.boundary(snapshot.dimension(), position).orElse(null);
 				var held = pending.get(new Key(snapshot.dimension().toString(), position));
 				var heldSnapshot = held == null ? null : snapshotOf(held.state());
 				if (heldSnapshot == null) return newest;
