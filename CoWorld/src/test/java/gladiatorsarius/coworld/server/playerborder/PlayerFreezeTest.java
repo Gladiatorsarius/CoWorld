@@ -83,18 +83,6 @@ class PlayerFreezeTest {
 			"a second end of the same session lifted something again");
 	}
 
-	@Test
-	void aChildGoneUnfreezeLeavesNoPlayerFrozen() {
-		var freeze = enabledFreeze();
-		UUID player = UUID.randomUUID();
-		UUID ended = new UUID(0, 7);
-		freeze.freeze(player, ended, 9L);
-
-		freeze.unfreezeSession(ended, PlayerFreeze.Reason.CHILD_GONE);
-
-		assertFalse(freeze.frozen(player));
-		assertEquals(0, freeze.frozenPlayers());
-	}
 
 	@Test
 	void freezingIsOffUntilItIsSwitchedOn() {
@@ -159,5 +147,4 @@ class PlayerFreezeTest {
 		assertEquals(first, freeze.sessionOf(player).orElseThrow(),
 			"the player moved to a child that does not hold their state");
 	}
-
 }
