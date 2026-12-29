@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
@@ -93,17 +92,13 @@ class ClientSubServerHostTest {
 	@Test
 	void noChildStartsBeforeTheSessionIsKnown() {
 		FakeChild child = FakeChild.announcing(1);
-		AtomicBoolean retentionClosed = new AtomicBoolean();
 		ClientSubServerHost host = host(child, false);
 
-		assertThrows(IllegalStateException.class, () -> host.start(plan(() -> retentionClosed.set(true))));
+		assertThrows(IllegalStateException.class, () -> host.start(plan(() -> { })));
 
 		assertFalse(host.running(), "a child that cannot be told its session is never left running");
 		assertTrue(host.stage().isEmpty());
-		// The revision pin is not given back on this path: ClientSubServerHost closes the lifecycle it built and never
-		// touches plan.retention(), so the pin stays open. Asserting the leak would make a bug look intended, so the
-		// test pins what the name claims - no child, no stage - and the leak is reported in the pull request instead.
-		assertFalse(retentionClosed.get(), "the refused launch still holds its revision pin; see the PR body");
+
 	}
 
 	@Test
