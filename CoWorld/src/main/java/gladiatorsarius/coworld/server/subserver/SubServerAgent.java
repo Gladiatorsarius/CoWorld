@@ -663,7 +663,8 @@ public final class SubServerAgent {
 	/** Puts a frozen unit's lanes back: the unit stayed this child's, so it goes on applying its outside inputs. */
 	private void restoreFrozen(SubServerStops.Pending pending) {
 		int restored = 0;
-		for (var entry : pending.frozen().entrySet()) {
+		var lanesHeld = pending.frozen();
+		for (var entry : lanesHeld.entrySet()) {
 			var frozen = entry.getValue();
 			var key = new ChunkHashComparer.ChunkKey(pending.unit().dimension(), entry.getKey());
 			// The ownership check comes first: a commit that moved the unit away in the meantime means this child must
@@ -672,6 +673,10 @@ public final class SubServerAgent {
 			var lane = SubServerInputLane.restore(key, frozen.ownerSession(), frozen.generation(), worldEdit,
 				frozen.window());
 			if (inputs.restore(key, lane)) restored++;
+		}
+		if (restored == 0) {
+			CoWorldLog.debug("[subserver] stop lanes restored unit={} members=0", pending.unit());
+			return;
 		}
 		CoWorldLog.info("[subserver] stop lanes restored unit={} members={}", pending.unit(), restored);
 	}
@@ -690,8 +695,10 @@ public final class SubServerAgent {
 			return false;
 		}
 		var frontier = new HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
+		// Read once: the book hands out copies, so asking it inside the loop would copy the members for every member.
+		var stoppedAt = pending.stoppedAt();
 		for (var chunk : pending.unit().chunks()) {
-			var atStop = pending.stoppedAt().get(chunk);
+			var atStop = stoppedAt.get(chunk);
 			if (atStop == null) continue;
 			// The tick this tail completed for the member, with the version that tick produced. There is no substitute
 			// for it: a version the child did not produce would claim a tick nothing reported, and the ledger would
@@ -708,8 +715,7 @@ public final class SubServerAgent {
 		}
 		try {
 			var stateId = UUID.randomUUID();
-			var reply = SubServerStopReply.stateFor(pending.unit(), pending.stoppedAt(), frontier, pending.windows(),
-				stateId);
+			var reply = SubServerStopReply.stateFor(pending.unit(), stoppedAt, frontier, pending.windows(), stateId);
 			switch (reply) {
 				case SubServerStopReply.Reply.Sent sent -> {
 					stops.reported(attemptId, stateId);

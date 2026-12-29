@@ -39,6 +39,15 @@ public final class SubServerStopReply {
 	/** What the rest of a stop state costs once, whatever the member count: the state id, the counts and the tags. */
 	public static final int STATE_OVERHEAD_BYTES = 32;
 
+	/**
+	 * How many bytes of bookkeeping a reply of this many members may carry, which is the frame bound less what the rest
+	 * of the state costs. One owner for that arithmetic: the capture spends it while encoding and this class enforces
+	 * it when the state is built, and the two must be the same number or a reply passes one check and fails the other.
+	 */
+	public static long room(int members) {
+		return (long) MAX_ENCODED_BYTES - ((long) PER_MEMBER_BYTES * members + STATE_OVERHEAD_BYTES);
+	}
+
 	private SubServerStopReply() {
 	}
 
@@ -78,8 +87,7 @@ public final class SubServerStopReply {
 		var ticks = new HashMap<ChunkPos, Long>();
 		var boundary = new HashMap<ChunkPos, HandoverPackets.Frontier>();
 		var carried = new HashMap<ChunkPos, HandoverPackets.InputBookkeeping>();
-		long room = (long) MAX_ENCODED_BYTES
-			- ((long) PER_MEMBER_BYTES * unit.chunks().size() + STATE_OVERHEAD_BYTES);
+		long room = room(unit.chunks().size());
 		if (room <= 0) {
 			return new Reply.Refused("a unit of " + unit.chunks().size() + " members leaves no room for bookkeeping");
 		}

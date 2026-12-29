@@ -1,15 +1,21 @@
 package gladiatorsarius.coworld.server.subserver;
 
+import gladiatorsarius.coworld.common.handover.HandoverRelay;
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,7 +33,7 @@ class SubServerStopReplyTest {
 	}
 
 	/** The state a reply carries, failing the test when it refused instead. */
-	private static gladiatorsarius.coworld.common.protocol.HandoverPackets.FinalState sent(
+	private static HandoverPackets.FinalState sent(
 			SubServerStopReply.Reply reply) {
 		return ((SubServerStopReply.Reply.Sent) reply).state();
 	}
@@ -83,6 +89,40 @@ class SubServerStopReplyTest {
 			java.util.Arrays.toString(state.inputs().get(WEST).bytes()),
 			"the bookkeeping the lane held when it was frozen is what the reply carries");
 		assertFalse(state.inputs().containsKey(EAST), "a member with no window carries none");
+	}
+
+	@Test
+	void aReplyAtTheBoundStillFitsTheFrame() {
+		// The budget is arithmetic; the wire is not. A reply that spends the whole bookkeeping budget still has to carry
+		// the relay's own tag and length, so a budget equal to the frame bound would overflow by exactly that overhead.
+		for (int members : new int[] {1, 16, 64}) {
+			var unit = new TransferUnit(WORLD, IntStream.range(0, members).mapToObj(i -> new ChunkPos(i, 3))
+				.collect(Collectors.toSet()));
+			// A window is capped on its own, so below 16 members the cap binds and above it the budget does.
+			long each = Math.min(HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES, SubServerStopReply.room(members) / members);
+			var ticks = new HashMap<ChunkPos, Long>();
+			var frontier = new HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
+			var windows = new HashMap<ChunkPos, byte[]>();
+			for (ChunkPos chunk : unit.chunks()) {
+				ticks.put(chunk, 1L);
+				frontier.put(chunk, new SubServerChunkVersions.Boundary(2L, 5L));
+				windows.put(chunk, new byte[(int) each]);
+			}
+
+			byte[] frame = HandoverRelay.frame(
+				new HandoverPackets.FinalMarker(1L, sent(SubServerStopReply.stateFor(unit, ticks, frontier, windows,
+					STATE_ID))));
+
+			assertTrue(frame.length <= SubServerLink.MAX_FRAME_BYTES, "a reply of " + members
+				+ " members that spends the budget fits the frame, got " + frame.length + " of "
+				+ SubServerLink.MAX_FRAME_BYTES);
+			if (members >= 16) {
+				// The case only tests the bound while the budget binds: assert it really is filled to the brim, so a
+				// budget that later shrinks cannot leave this passing on a half-empty frame.
+				assertTrue(frame.length > SubServerLink.MAX_FRAME_BYTES - 1024, "the reply of " + members
+					+ " members fills the frame, got " + frame.length + " of " + SubServerLink.MAX_FRAME_BYTES);
+			}
+		}
 	}
 
 	@Test

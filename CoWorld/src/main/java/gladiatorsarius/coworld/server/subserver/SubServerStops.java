@@ -167,9 +167,7 @@ public final class SubServerStops {
 			SubServerInputChannel inputs) {
 		// The frame bound is spent per member as the windows are encoded, so a unit too large to travel stops encoding
 		// at the bound instead of encoding every member and refusing afterwards.
-		long budget = SubServerStopReply.MAX_ENCODED_BYTES
-			- ((long) SubServerStopReply.PER_MEMBER_BYTES * pending.unit.chunks().size()
-				+ SubServerStopReply.STATE_OVERHEAD_BYTES);
+		long budget = SubServerStopReply.room(pending.unit.chunks().size());
 		long encoded = 0L;
 		for (var chunk : pending.unit.chunks()) {
 			var boundary = boundaries.completed(pending.unit.dimension(), chunk);
