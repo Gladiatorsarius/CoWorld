@@ -184,13 +184,13 @@ public final class BorderBandIndex {
         /** The completed boolean answer for a fact, or a refusal when it is absent or unknown. */
         public boolean flag(BandFacts.Fact fact) {
             if (fact(fact) instanceof BandFacts.Answer.Flag answer) return answer.value();
-            throw unsupported();
+            throw unsupported("no " + fact.query() + " answer for " + fact.state());
         }
 
         /** The completed signal answer for a fact, or a refusal when it is absent or unknown. */
         public int level(BandFacts.Fact fact) {
             if (fact(fact) instanceof BandFacts.Answer.Level answer) return answer.value();
-            throw unsupported();
+            throw unsupported("no " + fact.query() + " answer for " + fact.state());
         }
 
         /**
@@ -255,7 +255,15 @@ public final class BorderBandIndex {
 
         /** The adapter cannot prove complete coverage for this boundary. */
         public UnsupportedDependency unsupported() {
-            return new UnsupportedDependency();
+            return new UnsupportedDependency(null);
+        }
+
+        /**
+         * A refusal that names the cell it refused, so the one line a refusing rule writes says what the rule could
+         * not prove instead of only which rule it was.
+         */
+        public UnsupportedDependency unsupported(String reason) {
+            return new UnsupportedDependency(reason);
         }
 
         private Summary sideAt(Position position) {
@@ -272,7 +280,17 @@ public final class BorderBandIndex {
     }
 
     public static final class UnsupportedDependency extends RuntimeException {
-        private UnsupportedDependency() {}
+        private final String reason;
+
+        private UnsupportedDependency(String reason) {
+            super(reason);
+            this.reason = reason;
+        }
+
+        /** The cell and token the rule could not prove, or null when the refusal names none. */
+        public String reason() {
+            return reason;
+        }
     }
 
     // Increasing refusal priority for aggregating the status of a whole component.
@@ -335,7 +353,7 @@ public final class BorderBandIndex {
                     dependencies.add(dependency);
                 }
             } catch (UnsupportedDependency e) {
-                reportRefusal(rule, first, second);
+                reportRefusal(rule, e, first, second);
                 return refuse(Status.UNSUPPORTED);
             }
         }
@@ -350,15 +368,16 @@ public final class BorderBandIndex {
     private static final java.util.Set<Class<?>> reportedRules = new java.util.HashSet<>();
 
     /** One line per refusing rule for the life of the process, with what the two sides of that boundary held. */
-    private static void reportRefusal(DependencyRuleRegistry.Rule rule, Summary first, Summary second) {
+    private static void reportRefusal(DependencyRuleRegistry.Rule rule, UnsupportedDependency refusal, Summary first,
+                                      Summary second) {
         if (!reportedRules.add(rule.getClass())) {
             return;
         }
         gladiatorsarius.coworld.server.log.CoWorldLog.info(
-            "[redstone] band unsupported rule={} boundary={} facts={}/{} states={}/{} sample={}/{}",
-            rule.getClass().getSimpleName(), first.boundary(), first.facts().answers().size(),
-            second.facts().answers().size(), first.states().size(), second.states().size(),
-            sample(first.states()), sample(second.states()));
+            "[redstone] band unsupported rule={} reason={} boundary={} facts={}/{} states={}/{} sample={}/{}",
+            rule.getClass().getSimpleName(), refusal.reason(), first.boundary(),
+            first.facts().answers().size(), second.facts().answers().size(), first.states().size(),
+            second.states().size(), sample(first.states()), sample(second.states()));
     }
 
     /** Up to four distinct non-air tokens of one side, so a log line names what the seam actually holds. */

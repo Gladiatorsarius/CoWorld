@@ -39,13 +39,13 @@ final class BandSteps {
     static BlockState state(Bands bands, String token, VanillaObserverRule.StateResolver resolver) {
         if ("minecraft:air".equals(token)) return Blocks.AIR.defaultBlockState();
         var state = resolver.resolve(token);
-        if (state == null) throw bands.unsupported();
+        if (state == null) throw bands.unsupported("unresolvable state token " + token);
         return state;
     }
 
     /** A directional property's value, refusing the band when the state does not carry it. */
     static Direction facing(Bands bands, BlockState state, EnumProperty<Direction> property) {
-        if (!state.hasProperty(property)) throw bands.unsupported();
+        if (!state.hasProperty(property)) throw bands.unsupported("state without property " + property.getName() + ": " + state);
         return state.getValue(property);
     }
 
@@ -81,7 +81,7 @@ final class BandSteps {
     static Position adjacent(Bands bands, Position origin, Direction face) {
         var target = new Position(origin.x() + face.getStepX(), origin.y() + face.getStepY(),
                 origin.z() + face.getStepZ());
-        if (!origin.isFaceAdjacent(target)) throw bands.unsupported();
+        if (!origin.isFaceAdjacent(target)) throw bands.unsupported("wrapped coordinate stepping " + face + " from " + origin);
         return target;
     }
 

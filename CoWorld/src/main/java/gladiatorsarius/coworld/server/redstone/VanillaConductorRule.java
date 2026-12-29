@@ -58,9 +58,10 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * <p>The two positional predicates come from the band facts: the conductor result and face sturdiness.
  * Signal behaviour is projected from the state token instead, because a captured answer is the current
  * power, not the legal-state set. A conductor or support answer a modelled path needs but the band does
- * not carry refuses the boundary. So does an unmodelled source at a conductor, a receiver the rule cannot
- * prove inert, an unresolvable state token and any position outside the paired bands. An empty result
- * never proves a boundary disconnected.
+ * not carry, and a receiver the rule cannot prove inert, widen the edge set instead of refusing: the plan
+ * carries its answers only for the certified classes, so a refusal there would leave every ordinary seam
+ * unresolved. An unmodelled source at a conductor, an unresolvable state token and a position outside the
+ * paired bands still refuse. An empty result never proves a boundary disconnected.
  */
 public final class VanillaConductorRule implements Rule {
     @Override
@@ -110,7 +111,9 @@ public final class VanillaConductorRule implements Rule {
             }
             if (!isConductor) return;
             // An unmodelled source may give a conductor its direct signal, but a non-conductor carries nothing.
-            if (output == Output.UNMODELLED) throw bands.unsupported();
+            if (output == Output.UNMODELLED) {
+                throw bands.unsupported("unmodelled source at a conductor: " + bands.stateAt(source) + " at " + source);
+            }
             powered = true;
             if (conductor.crossesChunk(source)) {
                 edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(source), Node.block(conductor))));
@@ -212,10 +215,13 @@ public final class VanillaConductorRule implements Rule {
         // A source that is not one of the readers above reads no signal of its own: every vanilla source
         // that also reads one is a torch, dust, diode or observer, and those are handled already.
         if (state.isSignalSource() || state.hasAnalogOutputSignal()) return false;
-        // A plain block has no behaviour beyond a block, so it cannot read. Any other block could, and the
-        // boundary stays unresolved instead of receiving an optimistic answer.
+        // A plain block has no behaviour beyond a block, so it cannot read. Any other block could, and an edge
+        // the read turns out not to need only widens the set, so it gets the edge instead of a refusal.
         if (BandSteps.inert(state)) return false;
-        throw bands.unsupported();
+        // A block this rule cannot prove inert may read the conductor's weak power, so it gets the edge.
+        // Publishing a read that turns out not to exist only widens the dependency set; a refused boundary
+        // would leave every ordinary seam - grass, leaves, sand, water - unresolved instead.
+        return true;
     }
 
     /** Mechanism families that read a signal from every face they touch. */
@@ -228,12 +234,31 @@ public final class VanillaConductorRule implements Rule {
                 || block instanceof CommandBlock;
     }
 
+    /**
+     * Whether a cell conducts. The fact plan carries this answer only for the certified classes, so an
+     * everyday block outside that set - grass, leaves, sand, water - has no answer at all. An absent answer
+     * cannot prove the cell is no conductor, and treating it as one only widens the edge set, so this asks
+     * the band and falls back to true instead of refusing the whole boundary.
+     */
     private boolean conductor(Bands bands, Position cell) {
-        return bands.flag(new BandFacts.Fact(BandFacts.Query.CONDUCTOR, cell, cell, null));
+        try {
+            return bands.flag(new BandFacts.Fact(BandFacts.Query.CONDUCTOR, cell, cell, null));
+        } catch (BorderBandIndex.UnsupportedDependency absent) {
+            return true;
+        }
     }
 
+    /**
+     * Whether a cell is a sturdy support for the face a component hangs on. Like the conductor answer, the
+     * plan carries it only for the certified classes, so an absent answer falls back to supported: that
+     * publishes a structural edge the boundary may not need, which only widens the dependency set.
+     */
     private static boolean supported(Bands bands, Position support, Direction face) {
-        return bands.flag(new BandFacts.Fact(BandFacts.Query.SUPPORT, support, support, BandFacts.Face.of(face)));
+        try {
+            return bands.flag(new BandFacts.Fact(BandFacts.Query.SUPPORT, support, support, BandFacts.Face.of(face)));
+        } catch (BorderBandIndex.UnsupportedDependency absent) {
+            return true;
+        }
     }
 
     /**

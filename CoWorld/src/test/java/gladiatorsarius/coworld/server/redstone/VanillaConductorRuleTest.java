@@ -408,17 +408,19 @@ class VanillaConductorRuleTest {
     }
 
     @Test
-    void refusesWhenTheConductorAnswerIsMissing() {
+    void aMissingConductorAnswerStillPublishesTheReceiverEdge() {
+        // The plan carries the conductor answer only for the certified classes, so ordinary terrain has none.
+        // Assuming the cell conducts publishes an edge the boundary may not need, and that only widens.
         var result = powerPath("torch", "lamp", null);
 
-        assertEquals(REFUSED, result);
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), result);
     }
 
     @Test
-    void refusesWhenTheConductorAnswerIsUnknown() {
+    void anUnknownConductorAnswerStillPublishesTheReceiverEdge() {
         var result = powerPath("torch", "lamp", Answer.unknown());
 
-        assertEquals(REFUSED, result);
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), result);
     }
 
     @Test
@@ -429,10 +431,11 @@ class VanillaConductorRuleTest {
     }
 
     @Test
-    void refusesAtAReceiverTheRuleCannotProveInert() {
+    void aReceiverTheRuleCannotProveInertGetsTheEdge() {
+        // Glass is no plain block, so the rule cannot prove it does not read. The edge is the safe answer.
         var result = powerPath("torch", "glass", Answer.flag(true));
 
-        assertEquals(REFUSED, result);
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), result);
     }
 
     @Test
@@ -464,20 +467,20 @@ class VanillaConductorRuleTest {
     }
 
     @Test
-    void refusesWhenTheSupportAnswerIsMissing() {
+    void aMissingSupportAnswerStillPublishesTheStructuralEdge() {
         var result = detect(X, Map.of(SEAM, "stone"), BandFacts.NONE,
                 Map.of(ACROSS, "wall-torch-east"), BandFacts.NONE);
 
-        assertEquals(REFUSED, result);
+        assertDetection(new Detection(Status.RESOLVED, List.of(supportEdge(SEAM, ACROSS)), true), result);
     }
 
     @Test
-    void refusesWhenTheSupportAnswerIsUnknown() {
+    void anUnknownSupportAnswerStillPublishesTheStructuralEdge() {
         var result = detect(X, Map.of(SEAM, "stone"),
                 facts(Map.of(support(SEAM, Direction.EAST), Answer.unknown())),
                 Map.of(ACROSS, "wall-torch-east"), BandFacts.NONE);
 
-        assertEquals(REFUSED, result);
+        assertDetection(new Detection(Status.RESOLVED, List.of(supportEdge(SEAM, ACROSS)), true), result);
     }
 
     @Test
