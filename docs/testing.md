@@ -1,6 +1,8 @@
 # Testing
 
-Every feature gets a test, written before the feature.
+Every feature gets a test, written before the feature, in both places: a unit test and a game test, however small
+the feature. Where a behaviour only exists inside the running game, put the logic in a plain class the unit test can
+reach, and let the game test prove the wiring.
 
 - Tests are JUnit 5, live in `CoWorld/src/test/`, and cover only shared code that needs no running game.
 - Run them from `CoWorld/` with `./gradlew test`.
@@ -29,11 +31,20 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
 - A redstone band is the whole column, because the resident capture always reads the level's full height. A vanilla rule refuses a band holding a state it cannot interpret, so a fixture that needs an accepted band tries a few locations and keeps the first the rules accept, rather than assuming one placement is clean.
 - A claim round ranks nothing for a unit larger than the arbiter's set cap, so a game test that expects an offer uses the server's own cap rather than a small one.
 - A band next to the test structure refuses: the framework's own blocks are states the vanilla rules cannot interpret. Place a fixture clear of the structure and load the chunks whose bands you track, since a band is only captured from a resident chunk.
+- Never assert at a fixed tick. Wait for the effect with `succeedWhen`, bounded by the test's `maxTicks`: a batch
+  runs about fifty tests at once, and a loaded runner misses a fixed tick while the same assertion passes on an idle
+  one. A test that idles to the end of its budget pays that on every run, so answer as soon as the condition holds.
+- Never register a server tick listener in a test. Fabric cannot unregister one, so it runs for the rest of the game
+  test server's life and keeps that test's helper and buffers alive. Use `TickProbe`, which holds one registration.
+- Derive positions from `absolutePos`. Two tests never work on the same absolute coordinates, and a shared
+  `ChunkPos` constant is a shared coordinate.
 - New log lines go in [loggingmessages.md](loggingmessages.md) in the same change.
 
 ## How a test looks
 
 - One behavior per test, named for what it checks (e.g. `rejectsUnknownProtocolVersion`).
+- A test does not assert what its own fixture already looped until true, and does not recompute the answer the code
+  under test computes; it asserts something that can fail for the reason the test names.
 - Arrange, act, assert, with no logic (no loops or ifs) in the test.
 - Fast and deterministic: no game runtime, no network, no sleeping, no randomness.
 - Test public behavior, not private details.
