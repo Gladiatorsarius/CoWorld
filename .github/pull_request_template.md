@@ -24,7 +24,7 @@
 - [ ] feat (minor)
 - [ ] fix (patch)
 - [ ] perf (patch)
-- [ ] breaking (major)
+- [ ] breaking: `!` in the title (major)
 - [ ] other (no bump)
 
 ## Checklist

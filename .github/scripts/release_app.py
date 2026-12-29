@@ -139,7 +139,7 @@ def release_anchor(repository, base, repo):
     return tag_commit
 
 
-BREAKING_FOOTER = re.compile(r'^BREAKING[ -]CHANGE: \S')
+BREAKING_FOOTER = re.compile(r'^BREAKING[ -]CHANGE:[ \t]+\S')
 
 
 def breaking_trailer(body):

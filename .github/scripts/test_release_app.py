@@ -91,17 +91,34 @@ class ReleaseAppTests(unittest.TestCase):
 
     def test_a_breaking_line_in_a_commit_body_bumps_the_major(self):
         for index, footer in enumerate(['BREAKING CHANGE: the wire format changed',
-                                        'BREAKING-CHANGE: the wire format changed']):
+                                        'BREAKING-CHANGE: the wire format changed',
+                                        'BREAKING CHANGE:  the wire format changed',
+                                        'BREAKING CHANGE:\tthe wire format changed']):
             with self.subTest(footer=footer):
                 self.git('switch', '-qc', f'breaking-body-{index}', self.anchor)
                 self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix', '-m', footer)
                 self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
 
+    def test_a_lowercase_footer_is_ignored(self):
+        self.git('switch', '-qc', 'lowercase-footer', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix', '-m', 'breaking change: the wire format changed')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_footer_whose_value_is_on_the_next_line_is_ignored(self):
+        self.git('switch', '-qc', 'next-line-footer', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix',
+                 '-m', 'BREAKING CHANGE:\nthe wire format changed')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
     def test_a_breaking_line_in_a_merge_commit_body_bumps_the_major(self):
-        self.git('switch', '-qc', 'merge-breaking', self.anchor)
-        self.git('commit', '-q', '--allow-empty', '-m', 'Merge pull request #8 from Gladiatorsarius/fix-wire-format',
-                 '-m', 'fix(wire): keep the frame size', '-m', 'BREAKING CHANGE: the wire format changed')
-        self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+        for index, footer in enumerate(['BREAKING CHANGE: the wire format changed',
+                                        'BREAKING-CHANGE: the wire format changed']):
+            with self.subTest(footer=footer):
+                self.git('switch', '-qc', f'merge-breaking-{index}', self.anchor)
+                self.git('commit', '-q', '--allow-empty',
+                         '-m', f'Merge pull request #{8 + index} from Gladiatorsarius/fix-wire-format',
+                         '-m', 'fix(wire): keep the frame size', '-m', footer)
+                self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
 
     def test_a_merge_commit_title_decides_the_bump_for_other_types(self):
         for index, (title, expected) in enumerate([
