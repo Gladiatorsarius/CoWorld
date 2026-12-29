@@ -229,6 +229,27 @@ class ClaimEligibilityTest {
     }
 
     @Test
+    void theSafetyBoundDropsTheOldestWinsWhenNothingReportsAnAttemptEnd() {
+        var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
+        resolveBothSides(topology);
+        var ledger = new OwnershipLedger(10);
+        var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), topology);
+        var first = rounds.round(100, true, List.of(new ClaimRounds.Seed(WORLD, A)), claiming()).orElseThrow()
+            .getFirst();
+        var eligibility = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12), ClaimEligibilityTest::claiming);
+        eligibility.remember(List.of(first));
+
+        var flood = new ArrayList<Won>();
+        for (long id = 5000; id < 9100; id++) {
+            flood.add(new Won(offer(id), sample()));
+        }
+        eligibility.remember(flood);
+
+        assertFalse(eligibility.stillEligible(first.offer()),
+            "a caller that never reports an end cannot grow the remembered wins without limit");
+    }
+
+    @Test
     void anAwayWinWhosePingOrTpsEvidenceIsGoneAtTheStopIsNotEligible() {
         var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
         resolveBothSides(topology);
