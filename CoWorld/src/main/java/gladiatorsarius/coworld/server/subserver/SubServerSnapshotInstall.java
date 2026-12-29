@@ -23,6 +23,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.ArrayDeque;
@@ -468,23 +469,20 @@ public final class SubServerSnapshotInstall {
 		}
 
 		/** What a pending install is keyed by: one chunk of one dimension. */
-		private record Key(String dimension, ChunkPos position) {
-		}
-
 		private final SubServerOwnership ownership;
 		private final Authority authority;
 		private final SubServerChunkVersions versions;
 		private final int capacity;
 		private final ArrayDeque<Waiting> waiting = new ArrayDeque<>();
 		/** Installs that wrote their chunk and are waiting for the engine to publish the light they queued. */
-		private final Map<Key, Held> pending = new LinkedHashMap<>();
+		private final Map<Chunk, Held> pending = new LinkedHashMap<>();
 		/**
 		 * The snapshots a drain has taken and the tails they had been deferred for. A drain empties the queue before it
 		 * installs, so without this a resend that arrives during the drain sees a chunk with nothing queued, starts the
 		 * deferral count again, and supersedes the deferred copy - a client that resends on every tick could then defer a
 		 * chunk for as long as it liked.
 		 */
-		private final Map<Key, Waiting> drained = new HashMap<>();
+		private final Map<Chunk, Waiting> drained = new HashMap<>();
 		/**
 		 * How many tails a pending install may wait for the engine to publish its light. One verification runs per
 		 * tail, so this is also the number of ticks: a worker that never publishes must not hold a chunk forever.
@@ -525,9 +523,7 @@ public final class SubServerSnapshotInstall {
 			if (snapshot == null) return false;
 			var session = ownership.session();
 			if (session.isEmpty() || !session.get().equals(snapshot.sessionId())) {
-				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-					snapshot.x() + "," + snapshot.z(), "another session");
-				return false;
+				return refuse(snapshot, "another session");
 			}
 			var key = keyOf(snapshot);
 			for (var queued : waiting) {
@@ -547,9 +543,7 @@ public final class SubServerSnapshotInstall {
 			if (held != null) {
 				var verifying = snapshotOf(held.state());
 				if (verifying != null && !olderThan(verifying, snapshot)) {
-					CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-						snapshot.x() + "," + snapshot.z(), "a newer snapshot is still being verified");
-					return false;
+					return refuse(snapshot, "a newer snapshot is still being verified");
 				}
 				pending.remove(key);
 			}
@@ -558,9 +552,7 @@ public final class SubServerSnapshotInstall {
 			// the boundary would refuse to move back, leaving the chunk producing from a state its boundary does not name.
 			waiting.removeIf(queued -> sameChunk(queued.snapshot(), snapshot) && olderThan(queued.snapshot(), snapshot));
 			if (waiting.size() >= capacity) {
-				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-					snapshot.x() + "," + snapshot.z(), "the intake is full");
-				return false;
+				return refuse(snapshot, "the intake is full");
 			}
 			waiting.addLast(new Waiting(snapshot, 0));
 			return true;
@@ -606,14 +598,12 @@ public final class SubServerSnapshotInstall {
 			var snapshot = queued.snapshot();
 			var session = ownership.session();
 			if (session.isEmpty() || !session.get().equals(snapshot.sessionId())) {
-				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-					snapshot.x() + "," + snapshot.z(), "another session");
+				refuse(snapshot, "another session");
 				return new Attempt(snapshot, null, Outcome.REFUSED_MALFORMED);
 			}
 			var position = new ChunkPos(snapshot.x(), snapshot.z());
 			if (!authority.authorizes(snapshot.dimension(), position, snapshot.generation())) {
-				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-					snapshot.x() + "," + snapshot.z(), "not authorized at this generation");
+				refuse(snapshot, "not authorized at this generation");
 				return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
 			}
 			var installedBoundary = versions.boundary(snapshot.dimension().toString(), position);
@@ -621,48 +611,17 @@ public final class SubServerSnapshotInstall {
 				&& olderThan(snapshot, installedBoundary.get())) {
 				// A newer state is already installed here. Writing this older one would leave the chunk producing from
 				// a state its boundary does not name, so it is refused before anything is touched.
-				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-					snapshot.x() + "," + snapshot.z(), "a newer boundary is already installed");
+				refuse(snapshot, "a newer boundary is already installed");
 				return new Attempt(snapshot, null, Outcome.REFUSED_STALE);
 			}
 			var catchUp = new ChunkCatchUpSession(UUID.randomUUID());
 			Result result = installer.install(snapshot, catchUp);
 			if (result != null && result.deferred()) {
-				// Nothing was written: the tail could not read the capture, so the snapshot keeps its place at the front
-				// of the queue and is installed at the next one. The chunk was never touched, so it is not dropped -
-				// unless every tail refuses, in which case it is abandoned like an install that never verified, because
-				// this child cannot produce from a state it never installed.
-				var deferrals = queued.deferrals() + 1;
-				if (deferrals >= MAX_DEFERRALS) {
-					// Nothing was written in any of those tails, so the chunk is untouched and still this child's: dropping
-					// the snapshot costs a resend, while calling it untrustworthy would halt a child over a chunk that was
-					// never written.
-					CoWorldLog.warn("[subserver] snapshot dropped after {} tails without a readable capture chunk={}",
-						deferrals, position.x() + "," + position.z());
-					return new Attempt(snapshot, null, Outcome.DEFERRED_DROPPED);
-				}
-				synchronized (this) {
-					// The queue was drained for this tail, so the link can have filled it again since: this snapshot
-					// goes back in front only if there is room and nothing queued for its chunk has superseded it.
-					if (waiting.size() >= capacity) {
-						CoWorldLog.warn("[subserver] snapshot dropped because the intake is full chunk={}",
-							position.x() + "," + position.z());
-						return new Attempt(snapshot, null, Outcome.DEFERRED_DROPPED);
-					}
-					if (superseded(snapshot)) {
-						// A newer snapshot for this chunk is queued and is the one that installs, so this one is not tried
-						// again. Nothing was written and the newer state wins, which is not a chunk to drop.
-						CoWorldLog.debug("[subserver] snapshot superseded while deferred chunk={}",
-							position.x() + "," + position.z());
-						return new Attempt(snapshot, null, Outcome.DEFERRED_DROPPED);
-					}
-					waiting.addFirst(new Waiting(snapshot, deferrals));
-				}
-				return new Attempt(snapshot, null, result.outcome());
+				return requeueAfterDeferral(snapshot, queued, position, result);
 			}
 			if (result != null && result.awaitsVerification()) {
 				synchronized (this) {
-					pending.put(new Key(snapshot.dimension().toString(), position), new Held(result.pending(), 0));
+					pending.put(keyOf(snapshot), new Held(result.pending(), 0));
 				}
 				CoWorldLog.debug("[subserver] snapshot pending verification chunk={} tick={}",
 					snapshot.x() + "," + snapshot.z(), snapshot.completedTick());
@@ -670,8 +629,7 @@ public final class SubServerSnapshotInstall {
 			}
 			if (result == null || !result.installed()) {
 				var outcome = result == null ? Outcome.REFUSED_MALFORMED : result.outcome();
-				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-					snapshot.x() + "," + snapshot.z(), result == null ? "no answer" : outcome);
+				refuse(snapshot, result == null ? "no answer" : outcome.toString());
 				return new Attempt(snapshot, null, outcome);
 			}
 			var anchor = result.anchor();
@@ -691,13 +649,51 @@ public final class SubServerSnapshotInstall {
 		}
 
 		/**
+		 * Puts a snapshot the tail could not read back at the front of the queue, or says why it is not going back.
+		 *
+		 * <p>Nothing was written, so the chunk was never touched and the snapshot is not dropped for this: it keeps its
+		 * place and is installed at the next tail. Three things stop that. A deferral bound reached means every tail
+		 * refused a readable capture, and this child cannot produce from a state it never installed. A queue the link
+		 * refilled in the meantime has no room for it. And a newer snapshot for the same chunk that is already queued is
+		 * the one that installs, so this one is not tried again - nothing was written and the newer state wins.
+		 */
+		private Attempt requeueAfterDeferral(SnapshotPackets.Snapshot snapshot, Waiting queued, ChunkPos position,
+				Result result) {
+			var deferrals = queued.deferrals() + 1;
+			if (deferrals >= MAX_DEFERRALS) {
+				// Nothing was written in any of those tails, so the chunk is untouched and still this child's: dropping
+				// the snapshot costs a resend, while calling it untrustworthy would halt a child over a chunk that was
+				// never written.
+				CoWorldLog.warn("[subserver] snapshot dropped after {} tails without a readable capture chunk={}",
+					deferrals, position.x() + "," + position.z());
+				return new Attempt(snapshot, null, Outcome.DEFERRED_DROPPED);
+			}
+			synchronized (this) {
+				// The queue was drained for this tail, so the link can have filled it again since: this snapshot goes
+				// back in front only if there is room and nothing queued for its chunk has superseded it.
+				if (waiting.size() >= capacity) {
+					CoWorldLog.warn("[subserver] snapshot dropped because the intake is full chunk={}",
+						position.x() + "," + position.z());
+					return new Attempt(snapshot, null, Outcome.DEFERRED_DROPPED);
+				}
+				if (superseded(snapshot)) {
+					CoWorldLog.debug("[subserver] snapshot superseded while deferred chunk={}",
+						position.x() + "," + position.z());
+					return new Attempt(snapshot, null, Outcome.DEFERRED_DROPPED);
+				}
+				waiting.addFirst(new Waiting(snapshot, deferrals));
+			}
+			return new Attempt(snapshot, null, result.outcome());
+		}
+
+		/**
 		 * Every deferred install, verified at this paused tail. A chunk whose light the engine has not published stays
 		 * pending; one that verifies is anchored and becomes an install; one that refuses is dropped. A pending chunk
 		 * whose session has changed is dropped without touching it, because this child no longer owns it.
 		 */
 		public List<Attempt> verifyAtTickTail(Verifier verifier) {
 			Objects.requireNonNull(verifier, "verifier");
-			List<Map.Entry<Key, Held>> taken;
+			List<Map.Entry<Chunk, Held>> taken;
 			synchronized (this) {
 				taken = new ArrayList<>(pending.entrySet());
 			}
@@ -720,7 +716,7 @@ public final class SubServerSnapshotInstall {
 						pending.remove(entry.getKey(), held);
 					}
 					CoWorldLog.warn("[subserver] chunk abandoned after {} tails without a published light chunk={}",
-						held.attempts(), entry.getKey().position().x() + "," + entry.getKey().position().z());
+						held.attempts(), entry.getKey().x() + "," + entry.getKey().z());
 					settled.add(new Attempt(snapshot, null, Outcome.REFUSED_UNVERIFIED));
 					continue;
 				}
@@ -737,23 +733,23 @@ public final class SubServerSnapshotInstall {
 				if (result == null || !result.installed()) {
 					var outcome = result == null ? Outcome.REFUSED_MALFORMED : result.outcome();
 					CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-						entry.getKey().position().x() + "," + entry.getKey().position().z(), outcome);
+						entry.getKey().x() + "," + entry.getKey().z(), outcome);
 					settled.add(new Attempt(snapshot, null, outcome));
 					continue;
 				}
 				var anchor = result.anchor();
-				if (!versions.anchor(entry.getKey().dimension(), entry.getKey().position(), anchor.completedTick(),
+				if (!versions.anchor(entry.getKey(), anchor.completedTick(),
 					anchor.version(), anchor.generation())) {
 					// The boundary moved past this anchor while the light was publishing, so this chunk holds a newer
 					// state than the verified one and must not be produced from under this boundary.
 					CoWorldLog.warn("[subserver] verified snapshot anchored behind the chunk's boundary chunk={}"
-							+ " tick={} version={}", entry.getKey().position().x() + "," + entry.getKey().position().z(),
+							+ " tick={} version={}", entry.getKey().x() + "," + entry.getKey().z(),
 						anchor.completedTick(), anchor.version());
 					settled.add(new Attempt(snapshot, null, Outcome.REFUSED_UNVERIFIED));
 					continue;
 				}
 				CoWorldLog.debug("[subserver] snapshot verified chunk={} tick={} version={}",
-					entry.getKey().position().x() + "," + entry.getKey().position().z(), anchor.completedTick(),
+					entry.getKey().x() + "," + entry.getKey().z(), anchor.completedTick(),
 					anchor.version());
 				settled.add(new Attempt(snapshot, new Installed(snapshot, anchor), null));
 			}
@@ -767,7 +763,7 @@ public final class SubServerSnapshotInstall {
 
 		/** Drop one chunk's deferred install: this child released it, or the session it belonged to ended. */
 		public synchronized boolean dropPending(String dimension, ChunkPos position) {
-			return pending.remove(new Key(dimension, position)) != null;
+			return pending.remove(new Chunk(dimension, position.x(), position.z())) != null;
 		}
 
 		/** Drop every deferred install, for a session that stopped or a commit that supersedes them. */
@@ -783,8 +779,18 @@ public final class SubServerSnapshotInstall {
 		}
 
 		/** The key one snapshot's chunk is queued, verified and anchored under. */
-		private static Key keyOf(SnapshotPackets.Snapshot snapshot) {
-			return new Key(snapshot.dimension().toString(), new ChunkPos(snapshot.x(), snapshot.z()));
+		/**
+		 * Refuses one snapshot for one reason, on the one line every refusal uses: the caller reads as the checks in
+		 * order, and a reason added later cannot pick a different shape for the message.
+		 */
+		private static boolean refuse(SnapshotPackets.Snapshot snapshot, String reason) {
+			CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+				snapshot.x() + "," + snapshot.z(), reason);
+			return false;
+		}
+
+		private static Chunk keyOf(SnapshotPackets.Snapshot snapshot) {
+			return new Chunk(snapshot.dimension().toString(), snapshot.x(), snapshot.z());
 		}
 
 		/** A snapshot this child already installed: same chunk, generation, boundary and version. */
