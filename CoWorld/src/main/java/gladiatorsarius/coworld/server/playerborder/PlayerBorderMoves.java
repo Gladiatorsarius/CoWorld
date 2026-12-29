@@ -22,6 +22,12 @@ import java.util.Optional;
  *
  * <p>A crossing that stays inside one unit moves nothing: the player never left it, so no owner changes. A chunk no
  * unit has ever covered has nothing to move either, which is what a chunk the real server has always owned looks like.
+ * That empty answer is load-bearing today: it is what the crossing feed uses to decide that a crossing moves nobody,
+ * so a player is never frozen for a crossing with nothing behind it.
+ *
+ * <p>The units a crossing does move are carried for the consumer that actually moves them - the ownership side that
+ * hands a unit back and lets the destination claim one. Nothing in this branch reads them yet, and a reader looking for
+ * their consumer should know that rather than conclude they are dead.
  *
  * <p>Server thread only.
  */
