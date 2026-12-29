@@ -5,9 +5,10 @@ import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
 /**
- * The one place a client's leave asks whether its connection may close now (docs/disconnect.md). One gate belongs to
- * one connection: {@link #install} puts it in place, and every close that connection ends in asks it until
- * {@link #uninstall} or the next install replaces it.
+ * The one place a client's leave asks whether its connection may close now (docs/disconnect.md). One gate is
+ * installed for this client at a time: {@link #install} puts it in place when a connection joins, every close that
+ * connection ends in asks it, and the next join replaces it after {@link #abandon} ends any wait the previous
+ * connection left behind, so a gate never outlives its own wait.
  *
  * <p>The decisions are plain state, so a unit test can hold them to every rule; the static accessors are only the seam
  * the client's leave, its tick and its reply reach it through.

@@ -10,7 +10,8 @@ package gladiatorsarius.coworld.client.subserver;
 public final class CleanShutdown {
 	private final int timeoutTicks;
 	private Runnable close;
-	private boolean waiting;
+	/** Written on the client thread, read by the listener's thread through {@link #waiting()}, so it is volatile. */
+	private volatile boolean waiting;
 	private boolean releasing;
 	private int ticks;
 
