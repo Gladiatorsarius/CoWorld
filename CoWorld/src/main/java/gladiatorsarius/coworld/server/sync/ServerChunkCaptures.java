@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.sync;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
+import gladiatorsarius.coworld.common.simulation.NativeSchedulerEligibility;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.resources.Identifier;
@@ -26,9 +27,11 @@ import java.util.Optional;
  * same bytes.
  *
  * <p>Every case it cannot capture is empty rather than a guess: a dimension the server does not have, a chunk that is
- * not loaded, and a level that is handling a tick all produce nothing, and the sender then sends no packet for that
- * chunk. It does not decide whether a chunk may be captured, prove that the bytes are the real server's authoritative
- * state, or send anything.
+ * not loaded, a level that is handling a tick, a capture taken off the server thread, a chunk the level no longer holds
+ * and a level that is not running scheduled ticks all produce nothing, and the sender then sends no packet for that
+ * chunk. A chunk outside scheduled dispatch range still captures, because offload covers chunks the server does not
+ * simulate. It does not decide whether a chunk may be captured, prove that the bytes are the real server's
+ * authoritative state, or send anything.
  *
  * <p>Server thread only.
  */
@@ -77,6 +80,16 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 		if (level.isHandlingTick()) return ChunkSnapshotSender.Captures.Captured.declined(false);
 		LevelChunk loaded = level.getChunkSource().getChunkNow(chunk.position().x(), chunk.position().z());
 		if (loaded == null) return ChunkSnapshotSender.Captures.Captured.declined(false);
+		// A snapshot names a completed tick of a running simulation. Offload covers chunks the server does not
+		// simulate, so a chunk outside scheduled dispatch range still captures; only a capture off the server thread,
+		// a chunk the level no longer holds and a level that is not running scheduled ticks have no boundary to name.
+		var eligibility = NativeSchedulerEligibility.inspect(level, loaded);
+		if (!captureAllowed(eligibility)) {
+			// While a level is frozen every tick spends the chain's one capture here, so the refusal is worth a line.
+			CoWorldLog.debug("[sync] capture refused eligibility={} dimension={} chunk={}", eligibility,
+				chunk.dimension(), chunk.position());
+			return ChunkSnapshotSender.Captures.Captured.declined(false);
+		}
 		randoms.adopt(chunk);
 		try {
 			var captured = ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
@@ -99,6 +112,18 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 			// attempt spent the work the caller's budget bounds and must not give it back.
 			return ChunkSnapshotSender.Captures.Captured.declined(true);
 		}
+	}
+
+	/**
+	 * Whether a capture can name a boundary for a chunk the scheduler reports this way. The two cases a capture keeps
+	 * are a chunk eligible for scheduled dispatch and a chunk outside dispatch range: offload covers chunks the server
+	 * does not simulate, so only the cases with no running simulation behind them are refused. The check is a whitelist
+	 * rather than a list of refusals, so a value added to the observation is refused until it is named here.
+	 */
+	static boolean captureAllowed(NativeSchedulerEligibility eligibility) {
+		Objects.requireNonNull(eligibility, "eligibility");
+		return eligibility == NativeSchedulerEligibility.ELIGIBLE_FOR_SCHEDULED_DISPATCH
+			|| eligibility == NativeSchedulerEligibility.CHUNK_NOT_TICKING_WITH_ENTITIES_LOADED;
 	}
 
 	/**
