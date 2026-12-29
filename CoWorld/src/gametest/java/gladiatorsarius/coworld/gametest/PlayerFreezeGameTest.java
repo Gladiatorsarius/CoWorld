@@ -48,6 +48,8 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theServersTicksDoNotMoveAFrozenPlayer(GameTestHelper helper) {
+		// The one case here whose subject is the level's own tick, so the one case whose players have to be in the
+		// level for it to be about anything.
 		ServerPlayer frozen = helper.makeMockServerPlayerInLevel();
 		ServerPlayer control = helper.makeMockServerPlayerInLevel();
 		int frozenTicks = frozen.tickCount;
@@ -85,8 +87,8 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aSaveTakenWhileFrozenIsTheServersOwnLastState(GameTestHelper helper) {
-		ServerPlayer source = helper.makeMockServerPlayerInLevel();
-		ServerPlayer target = helper.makeMockServerPlayerInLevel();
+		ServerPlayer source = unregisteredPlayer(helper);
+		ServerPlayer target = unregisteredPlayer(helper);
 		source.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 3));
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
@@ -114,7 +116,7 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void anAutosaveDuringTheFreezeWritesTheServersOwnPlayerFile(GameTestHelper helper) {
-		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		ServerPlayer player = unregisteredPlayer(helper);
 		player.getInventory().setItem(0, new ItemStack(Items.EMERALD, 4));
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
@@ -154,8 +156,8 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void anArrivedTransferInstallsAndLiftsTheFreeze(GameTestHelper helper) {
-		ServerPlayer child = helper.makeMockServerPlayerInLevel();
-		ServerPlayer home = helper.makeMockServerPlayerInLevel();
+		ServerPlayer child = unregisteredPlayer(helper);
+		ServerPlayer home = unregisteredPlayer(helper);
 		child.getInventory().setItem(0, new ItemStack(Items.GOLD_INGOT, 6));
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
@@ -185,7 +187,7 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChildsPositionMovesAFrozenPlayerAndAStaleOneDoesNot(GameTestHelper helper) {
-		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		ServerPlayer player = unregisteredPlayer(helper);
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
 		UUID session = new UUID(0, 75);
@@ -216,7 +218,7 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aDriftedClientIsCorrectedAndASmallOneIsNot(GameTestHelper helper) {
-		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		ServerPlayer player = unregisteredPlayer(helper);
 		player.setPos(0.0, 64.0, 0.0);
 		var corrections = new java.util.ArrayList<PlayerPosition>();
 		var target = new RecordingTarget(new ServerPlayerPositionTarget(player), corrections);
@@ -263,7 +265,7 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aCrossingIntoAChildsUnitFreezesTheRealPlayer(GameTestHelper helper) {
-		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		ServerPlayer player = unregisteredPlayer(helper);
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
 		UUID session = new UUID(0, 79);
@@ -304,8 +306,8 @@ public final class PlayerFreezeGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theStateSentToAChildReadsBackAsThePlayer(GameTestHelper helper) {
-		ServerPlayer player = helper.makeMockServerPlayerInLevel();
-		ServerPlayer other = helper.makeMockServerPlayerInLevel();
+		ServerPlayer player = unregisteredPlayer(helper);
+		ServerPlayer other = unregisteredPlayer(helper);
 		player.getInventory().setItem(0, new ItemStack(Items.LAPIS_LAZULI, 7));
 		UUID session = new UUID(0, 80);
 		var transfer = new ServerPlayerStateTransfer(id -> java.util.Optional.of(player), () -> 40L)
@@ -349,4 +351,19 @@ public final class PlayerFreezeGameTest {
 		}
 		return bytes.toByteArray();
 	}
+
+	/**
+	 * A player to read and write state on that never enters the level.
+	 *
+	 * <p>A mock registered with the level is ticked and saved by it, and it stays there for every case that runs
+	 * afterwards: the world bootstrap capture counts those players' files, and a case that expects the level to hold
+	 * the players it made is looking at everybody else's too. Only a case whose subject is the level's tick needs a
+	 * player the level ticks; everything else gets one that exists and is not registered.
+	 */
+	private static net.minecraft.server.level.ServerPlayer unregisteredPlayer(GameTestHelper helper) {
+		return new net.minecraft.server.level.ServerPlayer(helper.getLevel().getServer(), helper.getLevel(),
+			new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "coworld-gametest"),
+			net.minecraft.server.level.ClientInformation.createDefault());
+	}
+
 }

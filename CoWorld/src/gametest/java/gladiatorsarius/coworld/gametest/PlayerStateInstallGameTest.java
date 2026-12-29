@@ -30,8 +30,8 @@ public final class PlayerStateInstallGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aTransferPutsAnotherPlayersStateOnThisOne(GameTestHelper helper) {
-		ServerPlayer source = helper.makeMockServerPlayerInLevel();
-		ServerPlayer target = helper.makeMockServerPlayerInLevel();
+		ServerPlayer source = unregisteredPlayer(helper);
+		ServerPlayer target = unregisteredPlayer(helper);
 		source.getInventory().setItem(0, new ItemStack(Items.STONE, 5));
 		source.containerMenu.setCarried(new ItemStack(Items.DIRT, 2));
 		source.setDeltaMovement(0.5, 0.0, -0.25);
@@ -51,8 +51,8 @@ public final class PlayerStateInstallGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theSameTransferIsNotPutOnThePlayerTwice(GameTestHelper helper) {
-		ServerPlayer source = helper.makeMockServerPlayerInLevel();
-		ServerPlayer target = helper.makeMockServerPlayerInLevel();
+		ServerPlayer source = unregisteredPlayer(helper);
+		ServerPlayer target = unregisteredPlayer(helper);
 		source.getInventory().setItem(0, new ItemStack(Items.STONE, 5));
 		var install = new PlayerStateInstall();
 		var transfer = transfer(source.getUUID(), 1L, new ServerPlayerTarget(source).state());
@@ -83,4 +83,19 @@ public final class PlayerStateInstallGameTest {
 		}
 		return bytes.toByteArray();
 	}
+
+	/**
+	 * A player to read and write state on that never enters the level.
+	 *
+	 * <p>A mock registered with the level is ticked and saved by it, and it stays there for every case that runs
+	 * afterwards: the world bootstrap capture counts those players' files, and a case that expects the level to hold
+	 * the players it made is looking at everybody else's too. Only a case whose subject is the level's tick needs a
+	 * player the level ticks; everything else gets one that exists and is not registered.
+	 */
+	private static net.minecraft.server.level.ServerPlayer unregisteredPlayer(GameTestHelper helper) {
+		return new net.minecraft.server.level.ServerPlayer(helper.getLevel().getServer(), helper.getLevel(),
+			new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "coworld-gametest"),
+			net.minecraft.server.level.ClientInformation.createDefault());
+	}
+
 }

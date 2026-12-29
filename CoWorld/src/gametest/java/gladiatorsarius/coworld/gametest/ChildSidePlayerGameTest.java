@@ -31,7 +31,7 @@ public final class ChildSidePlayerGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChildSidePlayerStartsAsTheTransferSays(GameTestHelper helper) {
-		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		ServerPlayer source = unregisteredPlayer(helper);
 		source.getInventory().setItem(0, new ItemStack(Items.STONE, 5));
 		source.containerMenu.setCarried(new ItemStack(Items.DIRT, 2));
 		source.setDeltaMovement(0.5, 0.0, -0.25);
@@ -54,7 +54,7 @@ public final class ChildSidePlayerGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aTransferThatDoesNotReadCreatesNoPlayer(GameTestHelper helper) {
-		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		ServerPlayer source = unregisteredPlayer(helper);
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		var broken = new PlayerStatePackets.Transfer(source.getUUID(), new UUID(0, 91), 40L,
 			net.minecraft.resources.Identifier.withDefaultNamespace("overworld"), 0.0, 0.0, 0.0, 1L, false,
@@ -67,7 +67,7 @@ public final class ChildSidePlayerGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theChildPublishesWhereItsPlayerIs(GameTestHelper helper) {
-		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		ServerPlayer source = unregisteredPlayer(helper);
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
 		child.setPos(12.5, 70.0, -3.25);
@@ -91,7 +91,7 @@ public final class ChildSidePlayerGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theChildSendsOneFramePerTickForItsPlayer(GameTestHelper helper) {
-		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		ServerPlayer source = unregisteredPlayer(helper);
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
 		child.setPos(8.5, 70.0, 2.25);
@@ -119,7 +119,7 @@ public final class ChildSidePlayerGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void anArrivedStateBecomesThePlayerThisChildSimulates(GameTestHelper helper) {
-		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		ServerPlayer source = unregisteredPlayer(helper);
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		var arrivals = new gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals();
 		arrivals.arrived(transfer(state));
@@ -142,7 +142,7 @@ public final class ChildSidePlayerGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theLevelTicksTheChildsPlayer(GameTestHelper helper) {
-		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		ServerPlayer source = unregisteredPlayer(helper);
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 92))).orElseThrow();
 		// Somewhere with air above it, so nothing but gravity decides where the player goes.
@@ -163,7 +163,7 @@ public final class ChildSidePlayerGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void forwardedInputMovesTheChildsPlayer(GameTestHelper helper) {
-		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		ServerPlayer source = unregisteredPlayer(helper);
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 93))).orElseThrow();
 		var start = helper.absolutePos(new net.minecraft.core.BlockPos(4, 3, 4));
@@ -208,7 +208,7 @@ public final class ChildSidePlayerGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void inputForAnotherPlayerIsRefused(GameTestHelper helper) {
-		ServerPlayer source = helper.makeMockServerPlayerInLevel();
+		ServerPlayer source = unregisteredPlayer(helper);
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
 		var session = new UUID(0, 96);
@@ -248,4 +248,19 @@ public final class ChildSidePlayerGameTest {
 		}
 		return bytes.toByteArray();
 	}
+
+	/**
+	 * A player to read and write state on that never enters the level.
+	 *
+	 * <p>A mock registered with the level is ticked and saved by it, and it stays there for every case that runs
+	 * afterwards: the world bootstrap capture counts those players' files, and a case that expects the level to hold
+	 * the players it made is looking at everybody else's too. Only a case whose subject is the level's tick needs a
+	 * player the level ticks; everything else gets one that exists and is not registered.
+	 */
+	private static net.minecraft.server.level.ServerPlayer unregisteredPlayer(GameTestHelper helper) {
+		return new net.minecraft.server.level.ServerPlayer(helper.getLevel().getServer(), helper.getLevel(),
+			new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "coworld-gametest"),
+			net.minecraft.server.level.ClientInformation.createDefault());
+	}
+
 }
