@@ -9,7 +9,7 @@ import gladiatorsarius.coworld.server.entity.EntityGroupStateProducer;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
 import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
 import gladiatorsarius.coworld.server.entity.ServerEntityStates;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -30,8 +30,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * has the source send the leash relationship with the group. The roster reads the link; what this proves is that the
  * leash survives the round trip, because a member that comes back loose has been transferred as a different animal.
  *
- * <p>Every case runs inside the end-of-tick event, where the level is not handling a tick: the read side asks the
- * level for entities and the write side creates them.
+ * <p>Every step runs from the shared end-of-tick probe, where the level is not handling a tick: the read side asks the
+ * level for entities and the write side creates them. The probe is the one registration the whole run shares, so this
+ * test leaves no listener behind for the next one.
  */
 public final class EntityLeashHandoverGameTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
@@ -45,8 +46,8 @@ public final class EntityLeashHandoverGameTest {
 		var phase = new AtomicInteger();
 		var boatId = new AtomicReference<UUID>();
 		var cowId = new AtomicReference<UUID>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
+		var probe = TickProbe.open(200, server -> {
+			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();
 				switch (phase.getAndIncrement()) {
@@ -55,13 +56,13 @@ public final class EntityLeashHandoverGameTest {
 						var cow = EntityTypes.COW.create(level, EntitySpawnReason.STRUCTURE);
 						if (boat == null || cow == null) {
 							result.set("could not create the group");
-							return;
+							return true;
 						}
 						boat.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
 						cow.setPos(origin.getX() + 1.5, origin.getY(), origin.getZ() + 0.5);
 						if (!level.addFreshEntity(boat) || !level.addFreshEntity(cow)) {
 							result.set("the level refused the group");
-							return;
+							return true;
 						}
 						cow.setLeashedTo(boat, true);
 						var boatUuid = boat.getUUID();
@@ -77,15 +78,15 @@ public final class EntityLeashHandoverGameTest {
 						if (group == null) {
 							result.set("the leashed pair is not one group led by the boat: "
 								+ topology.groups().keySet());
-							return;
+							return true;
 						}
 						if (!group.members().equals(Set.of(boatUuid, cowUuid))) {
 							result.set("the group is not both members: " + group.members());
-							return;
+							return true;
 						}
 						if (!topology.leashes().contains(new Leash(cowUuid, boatUuid))) {
 							result.set("the leash link is not in the topology: " + topology.leashes());
-							return;
+							return true;
 						}
 
 						var produced = EntityGroupStateProducer.produce(group, topology.riding(), topology.leashes(),
@@ -95,7 +96,7 @@ public final class EntityLeashHandoverGameTest {
 						if (EntityRestoreCore_leash(cowData) == null) {
 							result.set("the cow's state does not carry its leash: fields="
 								+ EntityStateBytes.decode(cowData, LIMITS).keySet());
-							return;
+							return true;
 						}
 
 						// The group is the authority: the originals leave before the payload's members arrive.
@@ -105,14 +106,14 @@ public final class EntityLeashHandoverGameTest {
 						var outcome = EntityGroupInstall.install(slots, produced.members());
 						if (outcome != EntityGroupInstall.Outcome.INSTALLED) {
 							result.set("install refused: " + outcome);
-							return;
+							return true;
 						}
 						var backBoat = level.getEntity(boatUuid);
 						var backCow = level.getEntity(cowUuid);
 						if (backBoat == null || backCow == null) {
 							result.set("a member did not come back: " + (backBoat == null) + "/"
 								+ (backCow == null));
-							return;
+							return true;
 						}
 						var holder = backCow instanceof Leashable leashable && leashable.isLeashed()
 							? leashable.getLeashHolder() : null;
@@ -120,6 +121,7 @@ public final class EntityLeashHandoverGameTest {
 							result.set("the cow came back loose: leashed="
 								+ (backCow instanceof Leashable leashable && leashable.isLeashed())
 								+ " holder=" + holder);
+							return true;
 						}
 					}
 					case SETTLED_PHASE -> {
@@ -129,7 +131,7 @@ public final class EntityLeashHandoverGameTest {
 							? leashable.getLeashHolder() : null;
 						if (holder == null || !holder.getUUID().equals(boatId.get())) {
 							result.set("the cow came loose after the install: holder=" + holder);
-							return;
+							return true;
 						}
 						result.set("ok");
 					}
@@ -138,11 +140,16 @@ public final class EntityLeashHandoverGameTest {
 				}
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
+				return true;
 			}
+			return "ok".equals(result.get());
 		});
 
-		helper.succeedWhen(() -> helper.assertTrue("ok".equals(result.get()),
-			"a leashed member must travel with its group and stay leashed: " + result.get()));
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue("ok".equals(result.get()),
+				"a leashed member must travel with its group and stay leashed: " + result.get());
+		});
 	}
 
 	/** The leash the captured state names, or null when it names none. */
