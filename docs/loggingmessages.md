@@ -192,7 +192,6 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `snapshot part for another session refused` | A snapshot part named a session this client does not serve, so it was dropped instead of relayed. |
 | `CoWorldClient` | `[subserver]` | `snapshot part refused reason={}` | The snapshot reassembler refused a part and names why. |
 | `CoWorldCommon` | `[install]` | `verification deferred chunk={} reason={}` | The deferred verification could not take a light read at this tail (the worker holds the publication gate, or a queued section is not published yet); the chunk stays pending and a later tail reads it. |
-| `CoWorldCommon` | `[install]` | `recapture deferred chunk={} reason={}` | The install tail's recapture could not take a light read, so the entity and whole-chunk comparisons are left to the deferred verification rather than refusing a correct install. |
 
 ## Warnings and errors (always shown)
 

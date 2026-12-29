@@ -12,6 +12,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -147,7 +148,11 @@ public final class ResidentChunkGeneralInstall {
 			// verification takes them as proven here and compares everything else.
 			var live = level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
 				entity -> entity.chunkPosition().equals(position));
-			settled = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), live, partitions);
+			// Without the light section: the published-light read is the one part of a capture that can meet the
+			// engine's publication gate, and this comparison does not need it - matchesAsInstalled skips the light and
+			// the flag, and the deferred verification owns them.
+			settled = ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(level, target, level.getGameTime(),
+				live, partitions);
 			var expectedEntities = root.getList("entities").orElseThrow();
 			var capturedEntities = CanonicalReader.decodeRoot(settled, limits).getList("entities").orElseThrow();
 			if (!expectedEntities.equals(capturedEntities)) {
@@ -155,13 +160,6 @@ public final class ResidentChunkGeneralInstall {
 					differingEntity(expectedEntities, capturedEntities));
 				return Outcome.REFUSED_ENTITIES;
 			}
-		} catch (PublishedLightGate.Busy busy) {
-			// The recapture reads the published light, and a section this install queued may not be published yet, so
-			// the read is a wait and not an entity refusal. The chunk is already the snapshot's, so the caller takes
-			// the verification at a later tail instead of dropping a correct install.
-			CoWorldLog.debug("[install] recapture deferred chunk={} reason={}", position.x() + "," + position.z(),
-				busy.getMessage());
-			return Outcome.PENDING_VERIFICATION;
 		} catch (RuntimeException failure) {
 			CoWorldLog.info("[install] entities refused chunk={} reason={}", position.x() + "," + position.z(), failure);
 			return Outcome.REFUSED_ENTITIES;
@@ -175,7 +173,7 @@ public final class ResidentChunkGeneralInstall {
 				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
 					position.x() + "," + position.z(),
 					differingFields(settled, withEntities(withSubTickCount(wanted,
-						ExtraCapture.currentSubTickCount(level), limits), settled, limits), limits),
+						ExtraCapture.currentSubTickCount(level), limits), settled, limits), limits, false),
 					ExtraCapture.currentSubTickCount(level), subTickCountOf(settled, limits));
 				return Outcome.REFUSED_VERIFICATION;
 			}
@@ -325,7 +323,13 @@ public final class ResidentChunkGeneralInstall {
 		}
 		var expectedExtra = expected.getCompound("extra").orElseThrow();
 		var actualExtra = actual.getCompound("extra").orElseThrow();
-		if (!expectedExtra.keySet().equals(actualExtra.keySet())) return false;
+		// The install tail's capture carries no light section, so the light is compared as absent on both sides here
+		// and belongs to the deferred verification, which reads it once the engine has published it.
+		var expectedKeys = new HashSet<>(expectedExtra.keySet());
+		var actualKeys = new HashSet<>(actualExtra.keySet());
+		expectedKeys.remove("light");
+		actualKeys.remove("light");
+		if (!expectedKeys.equals(actualKeys)) return false;
 		for (String key : expectedExtra.keySet()) {
 			if (key.equals("light") || key.equals("light_correct") || key.equals("sub_tick_count")) continue;
 			if (!Objects.equals(expectedExtra.get(key), actualExtra.get(key))) return false;
@@ -485,6 +489,12 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	public static List<String> differingFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
+		return differingFields(after, wanted, limits, true);
+	}
+
+	/** The same answer, with the light section left out for a capture that was taken without it. */
+	private static List<String> differingFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits,
+			boolean light) {
 		try {
 			var recaptured = CanonicalReader.decodeRoot(after, limits);
 			var expected = CanonicalReader.decodeRoot(wanted, limits);
@@ -496,6 +506,7 @@ public final class ResidentChunkGeneralInstall {
 			var expectedExtra = expected.getCompound("extra").orElse(null);
 			if (recapturedExtra != null && expectedExtra != null) {
 				for (String key : EXTRA_FIELDS) {
+					if (!light && key.equals("light")) continue;
 					if (!Objects.equals(recapturedExtra.get(key), expectedExtra.get(key))) {
 						differing.add("extra." + key);
 					}

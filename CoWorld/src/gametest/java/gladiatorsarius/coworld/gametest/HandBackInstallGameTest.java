@@ -75,7 +75,10 @@ public final class HandBackInstallGameTest {
 						d -> server.getLevel(ResourceKey.create(Registries.DIMENSION, d)),
 						new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed()), LIMITS)
 						.capture(chunk, new ChunkSnapshotSender.Boundary(level.getGameTime(), 0L, 0L))
-						.orElseThrow(() -> new IllegalStateException("the chunk was not captured"));
+						.orElse(null);
+					// A column whose light the engine has not published declines the capture: this tick stages
+					// nothing and the next one asks again, rather than failing the fixture over a busy engine.
+					if (bytes == null) return;
 					before.set(level.getBlockState(target));
 					captured.set(new HandBackSnapshotAssembly.Assembled(1L, dimension, chunkPos, level.getGameTime(),
 						0L, 0L, bytes));

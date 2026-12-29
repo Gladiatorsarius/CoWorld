@@ -46,6 +46,19 @@ public final class ExtraCapture {
 	}
 
 	public static void capture(LevelChunk chunk, CanonicalWriter writer) {
+		capture(chunk, writer, true);
+	}
+
+	/**
+	 * The same capture without the light section. The published-light read is the one part of a capture that can meet
+	 * the engine's publication gate, and a caller that compares everything but the light - the install tail, which
+	 * owns the light through a later tail - does not need it and must not turn a queued section into a refusal.
+	 */
+	public static void captureWithoutPublishedLight(LevelChunk chunk, CanonicalWriter writer) {
+		capture(chunk, writer, false);
+	}
+
+	private static void capture(LevelChunk chunk, CanonicalWriter writer, boolean publishedLight) {
 		ensureVerified();
 		requireNoUpgradeData(chunk.getUpgradeData().isEmpty());
 		requireNoBlendingData(chunk.getBlendingData() != null);
@@ -54,7 +67,10 @@ public final class ExtraCapture {
 			chunk.isLightCorrect(), (long) subTickCount.get(chunk.getLevel()));
 		BlockEventCapture.capture(chunk.getLevel(), chunk.getPos(), writer);
 		captureBiomes(chunk, writer);
-		ResidentChunkLightBoundary.capturePublishedLayers(chunk.getLevel().getLightEngine(), chunk.getPos(), writer);
+		if (publishedLight) {
+			ResidentChunkLightBoundary.capturePublishedLayers(chunk.getLevel().getLightEngine(), chunk.getPos(),
+				writer);
+		}
 		captureHeightmaps(chunk, writer);
 		writer.end();
 	}

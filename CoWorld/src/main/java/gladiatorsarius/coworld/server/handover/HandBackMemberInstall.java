@@ -149,10 +149,14 @@ public final class HandBackMemberInstall {
 				List.of(envelope));
 			var outcome = ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, chunk, root, wanted, batch, limits,
 				entities, partitions);
-			return outcome == ResidentChunkGeneralInstall.Outcome.INSTALLED
-				? new Result(Outcome.INSTALLED,
-					new HandoverPackets.Frontier(state.completedTick(), state.version()), null)
-				: refuse(Outcome.REFUSED, outcome.name());
+			return switch (outcome) {
+				case INSTALLED -> new Result(Outcome.INSTALLED,
+					new HandoverPackets.Frontier(state.completedTick(), state.version()), null);
+				// A busy light engine, or light the engine has not published yet, is a tail to verify at later: the
+				// caller asks again while the result is pending, which is what this outcome is for.
+				case PENDING_VERIFICATION -> new Result(Outcome.PENDING_VERIFICATION, null, null);
+				default -> refuse(Outcome.REFUSED, outcome.name());
+			};
 		} catch (RuntimeException refused) {
 			return refuse(Outcome.MALFORMED, refused.getMessage());
 		}
