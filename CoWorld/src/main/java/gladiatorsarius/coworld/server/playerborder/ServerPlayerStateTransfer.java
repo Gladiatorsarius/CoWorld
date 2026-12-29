@@ -83,6 +83,14 @@ public final class ServerPlayerStateTransfer implements PlayerBorderFreezes.Tran
 		players.player(playerId).ifPresent(here -> ServerPlayNetworking.send(here, transfer));
 	}
 
+	@Override
+	public void release(UUID playerId, UUID sessionId) {
+		Objects.requireNonNull(playerId, "playerId");
+		Objects.requireNonNull(sessionId, "sessionId");
+		players.player(playerId).ifPresent(here -> ServerPlayNetworking.send(here,
+			new gladiatorsarius.coworld.common.protocol.PlayerRelease(sessionId, playerId)));
+	}
+
 	/**
 	 * Record that this transfer left for this player, without writing to a connection.
 	 *

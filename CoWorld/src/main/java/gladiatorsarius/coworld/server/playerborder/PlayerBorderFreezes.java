@@ -43,6 +43,17 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 
 		/** Send that state to the child through the player's own connection. */
 		void send(UUID playerId, PlayerStatePackets.Transfer transfer);
+
+		/**
+		 * Ask the child to hand this player back: it sends their state home and stops simulating them.
+		 *
+		 * <p>This is what a crossing home does, and it is deliberately not the freeze being lifted. If the lift came
+		 * first the returning state would arrive for a player nobody is frozen for any more and be refused, and the
+		 * child's copy - everything the player did there - would be dropped. The freeze ends when the state installs;
+		 * the crossing's deadline is the fallback when it never does.
+		 */
+		default void release(UUID playerId, UUID sessionId) {
+		}
 	}
 
 	/** What a crossing did to the freeze. */
@@ -51,6 +62,8 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 		FROZE,
 		/** The player came back onto this server and the freeze was lifted. */
 		LIFTED,
+		/** The player came back and the child was asked to hand their state home; the freeze ends when it installs. */
+		RELEASING,
 		/** The destination is the same authority as before, so nothing changed. */
 		UNCHANGED,
 		/** Freezing is switched off, so the crossing changed nothing. */
@@ -119,6 +132,15 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 				throw unsendable;
 			}
 			return Outcome.FROZE;
+		}
+		// Home. The state comes first: the child is asked to hand the player back, and the freeze ends when that state
+		// installs - never here. Lifting here would leave the returning transfer refused as a state nobody is frozen
+		// for, and the child would still remove its copy, so the player would come home as they were before the
+		// crossing and everything they did in the child would be gone.
+		Optional<UUID> held = freeze.sessionOf(moved.playerId());
+		if (held.isPresent() && transfers != null) {
+			transfers.release(moved.playerId(), held.get());
+			return Outcome.RELEASING;
 		}
 		boolean lifted = freeze.unfreeze(moved.playerId(), PlayerFreeze.Reason.CHILD_GONE);
 		return lifted ? Outcome.LIFTED : Outcome.UNCHANGED;

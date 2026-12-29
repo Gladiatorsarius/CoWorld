@@ -221,4 +221,35 @@ class PlayerBorderFreezesTest {
 		assertTrue(asked.isEmpty(), "a refused crossing still read the player's state");
 	}
 
+	@Test
+	void comingHomeAsksTheChildToHandBackAndKeepsTheFreezeUntilTheStateArrives() {
+		var released = new ArrayList<String>();
+		freeze.freeze(PLAYER, SESSION, 7L);
+		var freezes = new PlayerBorderFreezes(freeze,
+			playerId -> crossing(17L, new OwnershipLedger.SubServer(SESSION), OwnershipLedger.RealServer.INSTANCE),
+			new PlayerBorderFreezes.Transfers() {
+				@Override
+				public java.util.Optional<gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer> stateFor(
+						UUID playerId, UUID sessionId, long destinationGeneration) {
+					return java.util.Optional.empty();
+				}
+
+				@Override
+				public void send(UUID playerId,
+						gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer transfer) {
+					throw new IllegalStateException("nothing is sent down on the way home");
+				}
+
+				@Override
+				public void release(UUID playerId, UUID sessionId) {
+					released.add(playerId + "/" + sessionId);
+				}
+			});
+
+		assertEquals(PlayerBorderFreezes.Outcome.RELEASING, freezes.accept(moved()));
+		assertEquals(List.of(PLAYER + "/" + SESSION), released, "the child was not asked to hand the player back");
+		assertTrue(freeze.frozen(PLAYER),
+			"the freeze was lifted before the state came home, so the returning state would be refused");
+	}
+
 }
