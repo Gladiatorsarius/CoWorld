@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * cache identity is the server's own record on disk.
  */
 public final class RejoinGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	private static final Identifier OVERWORLD = Identifier.parse("minecraft:overworld");
 
 	/** The chunk the test structure stands in, captured at the end of a tick the way the server captures it. */

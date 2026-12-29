@@ -1,3 +1,10 @@
+## The release job left every version unpublished
+
+- **Bug:** Every release run that reached the publish job ended with `publish` failed, after the version bump had already landed on `main`. Six versions - `v0.190.1-alpha` through `v0.193.0-alpha` - have a tag and a complete draft release with its checked jar, and none of them is published. The run named one commit and stopped: `f0843d2d "build(gametest): move the game test build logic into buildSrc (#359)" carries no "Version description" section; the release body is only that section and is never filled in from the rest` (run 52480843017; run 52493123340 stops on `b3dcdd9c` the same way).
+- **Cause:** `release_notes` refused the whole release when any commit in the range had no `Version description` section, and the section rarely reaches the commit: GitHub's default merge message keeps only the pull request title, and its default squash message lists the branch's commits instead of the pull request body. Every range since `v0.184.0-alpha` contains such a commit, so publishing could never succeed. The refusal came after `land` and `draft`, so each failure stranded a tag and a draft that nothing retried, and the next push planned another version on top.
+- **Fix:** A commit with no section contributes its own summary line instead - its subject, or the pull request title a default merge message records on the first body line - and the job log names every commit that fell back; a commit that carries a section still contributes exactly that.
+- **Test:** The release-app unit tests cover a section, a comment-only section, no section, a default merge message and an empty merge body; the two new cases fail against the previous code. The notes were rebuilt offline for the unpublished ranges and produce the subject-line body the published `v0.184.0-alpha` to `v0.190.0-alpha` releases already carry. No release run has exercised the change yet, and the six stuck drafts are not published by it: each still needs the documented resume dispatch, oldest first.
+
 # Bugs
 
 ## A band capture crashed the server on a block entity with no collision box

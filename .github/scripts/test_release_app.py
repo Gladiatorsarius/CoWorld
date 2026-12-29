@@ -446,20 +446,28 @@ class ReleaseAppTests(unittest.TestCase):
         with self.assertRaises(release.ReleaseError):
             release.publish_action(plan, self.sha, {'tag_name': plan.tag, 'assets': [stored]}, 'different')
 
-    def test_release_notes_take_only_the_version_description_section(self):
+    def test_release_notes_take_the_section_and_a_commit_without_one_keeps_its_own_line(self):
         self.git('commit', '-qm', 'feat: one\n\n## Version description\n\nA first line.\n\n## Testing\n\nran it', '--allow-empty')
         self.git('commit', '-qm', 'Merge pull request #2 from x/y\n\nfix: two\n\n## Version description\n<!-- required -->\n\nSecond thing.\n\n## Changes\n- a', '--allow-empty')
         two = self.git('rev-parse', 'HEAD')
         self.assertEqual('A first line.\n\nSecond thing.', release.release_notes(self.root, self.sha, two))
         self.assertEqual('', release.release_notes(self.root, two, two))
+        # No section: the commit's own subject is its line, so a landed version still publishes.
         self.git('commit', '-qm', 'docs: no section at all', '--allow-empty')
         bare = self.git('rev-parse', 'HEAD')
-        with self.assertRaisesRegex(release.ReleaseError, 'Version description'):
-            release.release_notes(self.root, two, bare)
+        self.assertEqual('docs: no section at all', release.release_notes(self.root, two, bare))
+        # A section that is only a template comment is no section either.
         self.git('commit', '-qm', 'docs: only a comment\n\n## Version description\n<!-- nothing here -->\n\n## Type\n- [ ] fix', '--allow-empty')
         empty = self.git('rev-parse', 'HEAD')
-        with self.assertRaisesRegex(release.ReleaseError, 'Version description'):
-            release.release_notes(self.root, bare, empty)
+        self.assertEqual('docs: only a comment', release.release_notes(self.root, bare, empty))
+        # GitHub's default merge message keeps only the pull request title, which is the line then.
+        self.git('commit', '-qm', 'Merge pull request #3 from x/z\n\nfix: three (#3)\n\n* fix: a\n* fix: b', '--allow-empty')
+        merged = self.git('rev-parse', 'HEAD')
+        self.assertEqual('fix: three (#3)', release.release_notes(self.root, empty, merged))
+        # A merge whose body is empty falls back to its own subject instead of to a blank line.
+        self.git('commit', '-qm', 'Merge pull request #4 from x/w', '--allow-empty')
+        self.assertEqual('Merge pull request #4 from x/w',
+                         release.release_notes(self.root, merged, self.git('rev-parse', 'HEAD')))
 
     def test_publish_un_drafts_as_a_pre_release_with_the_released_description(self):
         plan = release.Plan(self.sha, self.version)
