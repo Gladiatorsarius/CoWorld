@@ -56,13 +56,38 @@ public final class SnapshotAdapter {
 	/** Decodes and checks a single envelope against the independently expected chunk. */
 	public static CompoundTag decodeRoot(byte[] canonical, CanonicalReader.Limits limits,
 			Identifier dimension, ChunkPos chunk) {
+		return decodeRoot(canonical, limits, dimension, chunk, true);
+	}
+
+	/**
+	 * The same decode for a capture taken without the published light, whose envelope carries no light rows. Every
+	 * other check is the one {@link #decodeRoot} makes: only the light section is excused, because the caller's capture
+	 * could not read it and its proof does not rest on it.
+	 */
+	public static CompoundTag decodeRootWithoutPublishedLight(byte[] canonical, CanonicalReader.Limits limits,
+			Identifier dimension, ChunkPos chunk) {
+		return decodeRoot(canonical, limits, dimension, chunk, false);
+	}
+
+	private static CompoundTag decodeRoot(byte[] canonical, CanonicalReader.Limits limits, Identifier dimension,
+			ChunkPos chunk, boolean publishedLight) {
 		CompoundTag root = CanonicalReader.decodeRoot(canonical, limits);
-		validateRootEnvelope(root, dimension, chunk);
+		validateRootEnvelope(root, dimension, chunk, publishedLight);
 		return root;
 	}
 
 	/** Checks the decoded format-1 envelope before interpreting or installing its sections. */
 	public static void validateRootEnvelope(CompoundTag root, Identifier dimension, ChunkPos chunk) {
+		validateRootEnvelope(root, dimension, chunk, true);
+	}
+
+	/** The same check for a capture taken without the published light, which carries no light section. */
+	public static void validateRootEnvelopeWithoutPublishedLight(CompoundTag root, Identifier dimension, ChunkPos chunk) {
+		validateRootEnvelope(root, dimension, chunk, false);
+	}
+
+	private static void validateRootEnvelope(CompoundTag root, Identifier dimension, ChunkPos chunk,
+			boolean publishedLight) {
 		if (root.size() != AdapterManifest.ROOTS.size() + 4
 			|| !IntTag.valueOf(2).equals(root.get("hash_format"))
 			|| !StringTag.valueOf(dimension.toString()).equals(root.get("dimension"))
@@ -79,16 +104,33 @@ public final class SnapshotAdapter {
 			|| !(root.get("random") instanceof CompoundTag random)) {
 			throw new IllegalArgumentException("invalid snapshot compounds");
 		}
-		ExtraCapture.validateMetadataEnvelope(extra);
+		if (publishedLight) {
+			ExtraCapture.validateMetadataEnvelope(extra);
+		} else {
+			ExtraCapture.validateMetadataEnvelopeWithoutPublishedLight(extra);
+		}
 		RngCapture.PartitionState.read(random);
 	}
 
 	/** Checks exact coordinator-supplied scope, every chunk envelope and their shared sub-tick counter. */
 	public static void validateUnitEnvelopes(Map<ChunkPos, CompoundTag> roots, TransferUnit expected) {
+		validateUnitEnvelopes(roots, expected, true);
+	}
+
+	/**
+	 * The same check for a unit of captures taken without the published light: the light rows are the only section
+	 * excused, and the shared sub-tick counter and the scope are checked as before.
+	 */
+	public static void validateUnitEnvelopesWithoutPublishedLight(Map<ChunkPos, CompoundTag> roots, TransferUnit expected) {
+		validateUnitEnvelopes(roots, expected, false);
+	}
+
+	private static void validateUnitEnvelopes(Map<ChunkPos, CompoundTag> roots, TransferUnit expected,
+			boolean publishedLight) {
 		if (!roots.keySet().equals(expected.chunks())) throw new IllegalArgumentException("snapshot transfer unit mismatch");
 		var extra = new ArrayList<CompoundTag>(roots.size());
 		for (var entry : roots.entrySet()) {
-			validateRootEnvelope(entry.getValue(), expected.dimension(), entry.getKey());
+			validateRootEnvelope(entry.getValue(), expected.dimension(), entry.getKey(), publishedLight);
 			extra.add(entry.getValue().getCompound("extra").orElseThrow());
 		}
 		ExtraCapture.restoredSubTickCount(0, extra);

@@ -54,8 +54,10 @@ public final class ExtraCapture {
 	 * the engine's publication gate, and a caller that compares everything but the light - the install tail, which
 	 * owns the light through a later tail - does not need it and must not turn a queued section into a refusal.
 	 *
-	 * <p>What this writes is not a snapshot: it has no light rows, so it cannot be hashed, sent or installed, and a
-	 * comparison against a snapshot has to leave the light out to match it.
+	 * <p>What this writes is not a snapshot: it has no light rows, so it cannot be installed as one. A caller that
+	 * compares two of these captures - the produce tail does, and so does the delta replay it feeds - compares them
+	 * with the light absent on both sides, and a caller that compares one against a snapshot has to leave the light
+	 * out for the same reason.
 	 */
 	public static void captureWithoutPublishedLight(LevelChunk chunk, CanonicalWriter writer) {
 		capture(chunk, writer, false);
@@ -87,12 +89,26 @@ public final class ExtraCapture {
 	}
 
 	static void validateMetadataEnvelope(CompoundTag extra) {
-		if (extra.size() != 8 || !StringTag.valueOf(FULL_STATUS).equals(extra.get("chunk_status"))
+		validateMetadataEnvelope(extra, true);
+	}
+
+	/**
+	 * The same check for a capture taken without the published light. That capture writes seven keys instead of eight:
+	 * every one of them is readable without the engine's publication gate, and the light rows are the one part that is
+	 * not. A root that does carry light is refused here, because a caller asking for this check is stating that its
+	 * capture could not take the gate and the light it might carry would not be the section it claims.
+	 */
+	static void validateMetadataEnvelopeWithoutPublishedLight(CompoundTag extra) {
+		validateMetadataEnvelope(extra, false);
+	}
+
+	private static void validateMetadataEnvelope(CompoundTag extra, boolean publishedLight) {
+		if (extra.size() != (publishedLight ? 8 : 7) || !StringTag.valueOf(FULL_STATUS).equals(extra.get("chunk_status"))
 			|| !(extra.get("inhabited_time") instanceof LongTag)
 			|| !(extra.get("light_correct") instanceof ByteTag flag) || (flag.value() != 0 && flag.value() != 1)
 			|| !(extra.get("block_events") instanceof ListTag)
 			|| !(extra.get("biomes") instanceof ListTag)
-			|| !(extra.get("light") instanceof ListTag)
+			|| publishedLight != (extra.get("light") instanceof ListTag)
 			|| !(extra.get("heightmaps") instanceof ListTag)) {
 			throw new IllegalArgumentException("invalid snapshot extra metadata");
 		}
