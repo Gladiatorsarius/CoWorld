@@ -267,38 +267,6 @@ public final class ClientNetworkBridge {
 	}
 
 	/**
-	 * Ask the child which of the chunks in this client's active area it can still produce. Nothing is declared on the
-	 * strength of what the client merely remembers holding.
-	 */
-	private void askChildForCachedChunks() {
-		Accept accept = accepted;
-		Minecraft client = Minecraft.getInstance();
-		if (accept == null || client.player == null || client.level == null || childLink == null) return;
-		int simulation = client.options.simulationDistance().get();
-		int view = client.options.renderDistance().get();
-		var area = ActiveCacheArea.around(client.level.dimension().identifier(), client.player.getX(),
-			client.player.getZ(), simulation, accept.requestedRadius(), view, view);
-		int sent = hashQuestions.ask(area, HashRelay.MAX_CHUNKS,
-			request -> toChild(HandoverRelay.frame(request)));
-		CoWorldLog.debug("[rejoin] asked child for cached chunks messages={} radius={}", sent, area.viewRadius());
-	}
-
-	/** One dimension's answer from the child: what it can still produce may be declared, once all of it is in. */
-	private void acceptChildAnswer(HashRelay.Reply reply) {
-		for (HashRelay.Held held : reply.chunks()) {
-			var position = new ChunkPos(held.x(), held.z());
-			digests.received(reply.dimension(), position, held.digest());
-			// The child is saying it holds this chunk, which is what makes the digest declarable at all.
-			digests.installed(reply.dimension(), position);
-		}
-		CoWorldLog.debug("[rejoin] child answered cached chunks dimension={} chunks={}", reply.dimension(),
-			reply.chunks().size());
-		if (hashQuestions.answered(reply).isEmpty()) return;
-		Accept accept = accepted;
-		if (accept != null) declareCachedChunks(accept);
-	}
-
-	/**
 	 * The world the child runs: this client's own integrated save, copied before the process starts, when this client
 	 * has one.
 	 *
