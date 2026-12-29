@@ -132,17 +132,19 @@ public final class ServerPlayerMoveFreezeMixin {
 		if (!frozen()) return;
 		if (packet.getAction() == net.minecraft.network.protocol.game.ServerboundClientCommandPacket.Action
 				.PERFORM_RESPAWN) {
-			// A frozen player still dies, and a death screen the player cannot leave is worse than the freeze: a
-			// respawn goes through, and the freeze ends with it, because the child is simulating a player who is no
-			// longer at the position it holds.
+			// Two things end a freeze from this command, and both leave the child with nothing to simulate: the player
+			// died, or they came back through the end portal. Neither is a player who is still standing in the chunk
+			// the child owns, and the command is the only thing that puts them back in a level - dropping it would
+			// leave a respawned player on the credits screen with no way off it. So the freeze ends and vanilla runs.
 			ServerPlayer player = ((ServerGamePacketListenerImpl) (Object) this).player;
 			if (player != null && player.getHealth() <= 0.0F) {
 				PlayerFreeze.server().unfreeze(player.getUUID(), PlayerFreeze.Reason.DIED);
 				return;
 			}
-			// Alive, so this is the same command coming back from the end portal. The freeze stands there, and
-			// letting vanilla through would move a player this server has stopped publishing - the child still owns
-			// the chunk they stand in. So it is dropped like every other client command.
+			if (player != null && player.wonGame) {
+				PlayerFreeze.server().unfreeze(player.getUUID(), PlayerFreeze.Reason.LEFT_DIMENSION);
+				return;
+			}
 		}
 		ci.cancel();
 	}

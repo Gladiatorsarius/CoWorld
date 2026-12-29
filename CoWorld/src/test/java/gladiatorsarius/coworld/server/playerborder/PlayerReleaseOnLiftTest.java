@@ -46,21 +46,25 @@ class PlayerReleaseOnLiftTest {
 	@Test
 	void aReplayedReturnStillAsksTheChildToStop() {
 		var sent = new ArrayList<UUID>();
-		var releases = new PlayerReleaseOnLift((playerId, sessionId) -> sent.add(sessionId), new Asked(false));
+		var asked = new Asked(false);
+		var releases = new PlayerReleaseOnLift((playerId, sessionId) -> sent.add(sessionId), asked);
 
 		assertTrue(releases.lifted(PLAYER, SESSION, PlayerFreeze.Reason.RETURNED),
 			"a returned state nobody asked for sent no release");
 		assertEquals(List.of(SESSION), sent);
+		assertEquals(List.of(PLAYER), asked.forgotten, "the ask outlived the freeze it belonged to");
 	}
 
 	@Test
 	void aHandBackAlreadyAskedForIsNotAskedAgain() {
 		var sent = new ArrayList<UUID>();
-		var releases = new PlayerReleaseOnLift((playerId, sessionId) -> sent.add(sessionId), new Asked(true));
+		var asked = new Asked(true);
+		var releases = new PlayerReleaseOnLift((playerId, sessionId) -> sent.add(sessionId), asked);
 
 		assertFalse(releases.lifted(PLAYER, SESSION, PlayerFreeze.Reason.RETURNED),
 			"a hand-back that was already asked for was asked again");
 		assertTrue(sent.isEmpty(), "a child that had already stopped was told to stop again");
+		assertEquals(List.of(PLAYER), asked.forgotten, "the ask outlived the freeze it belonged to");
 	}
 
 	@Test

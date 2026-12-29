@@ -60,29 +60,27 @@ public final class PlayerFreezeRespawnGameTest {
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
-	public void aPlayerReturningThroughTheEndStaysFrozen(GameTestHelper helper) {
-		// The same command comes back from the end portal with the player alive. That player is not dead, so their
-		// freeze stands: ending it here would hand a live player back to this server while the child still owns the
-		// chunk they stand in. wonGame is set to show it is not what the lift looks at - a dead player who has won is
-		// still dead, and freezing them for ever would be the bug.
+	public void aPlayerReturningThroughTheEndLiftsTheFreezeAndKeepsALevel(GameTestHelper helper) {
+		// The same command comes back from the end portal with the player alive and wonGame set. That player is
+		// leaving the level the child was simulating, and this command is the only thing that puts them back in a
+		// level - cancelling it leaves them on the credits screen for ever. So the freeze ends and vanilla respawns
+		// them; what the freeze must not do is keep a player this server has stopped publishing.
 		ServerPlayer player = GametestPlayers.unregistered(helper);
 		var freeze = PlayerFreeze.server();
 		freeze.setEnabled(true);
 		freeze.freeze(player.getUUID(), SESSION, 7L);
 		player.setHealth(20.0F);
 		player.wonGame = true;
-		double x = player.getX();
-		double z = player.getZ();
 
 		player.connection.handleClientCommand(new ServerboundClientCommandPacket(
 			ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
 
 		boolean frozen = freeze.frozen(player.getUUID());
-		boolean moved = player.getX() != x || player.getZ() != z;
+		boolean inALevel = player.level() != null;
 		player.wonGame = false;
 		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RECLAIMED);
-		helper.assertTrue(frozen, "a player who came back through the end portal was unfrozen while still alive");
-		helper.assertTrue(!moved, "the end-portal return moved a player this server has stopped publishing");
+		helper.assertTrue(!frozen, "a player who came back through the end portal stayed frozen");
+		helper.assertTrue(inALevel, "the end return left the player with no level, which is the credits screen");
 		helper.succeed();
 	}
 }
