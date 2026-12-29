@@ -230,8 +230,6 @@ public final class ClientNetworkBridge {
 			return;
 		}
 		Minecraft.getInstance().execute(this::askChildForCachedChunks);
-		// as there is somewhere to send them.
-		Minecraft.getInstance().execute(this::askChildForCachedChunks);
 	}
 
 	/**

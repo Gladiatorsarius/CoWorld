@@ -111,7 +111,11 @@ public final class PlayerFreeze {
 	public boolean unfreeze(UUID playerId, Reason reason) {
 		Objects.requireNonNull(playerId, "playerId");
 		Objects.requireNonNull(reason, "reason");
-		return frozen.remove(playerId) != null;
+		boolean was = frozen.remove(playerId) != null;
+		// The count belongs to the freeze that produced it: a player who comes home and crosses again is a new
+		// freeze, and a counter left behind would make the next freeze's measurement start from someone else's ticks.
+		if (was) cancelled.remove(playerId);
+		return was;
 	}
 
 	/**
