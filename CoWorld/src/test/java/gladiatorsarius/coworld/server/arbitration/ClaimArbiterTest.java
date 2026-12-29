@@ -216,6 +216,25 @@ class ClaimArbiterTest {
 		assertFalse(POLICY.allowsHandBack(WORLD, CENTER, mixed, HandBackReason.CLEAN_SHUTDOWN));
 	}
 
+	@Test
+	void theWinnerIsTheProposalTheFullRankingPutsFirst() {
+		var diagonal = claimant(FIRST, FIRST, 11, 11);
+		var axis = claimant(SECOND, SECOND, 12, 8);
+		var view = freeView();
+
+		var ranked = POLICY.rank(WORLD, CENTER, view, List.of(diagonal, axis));
+		var winner = POLICY.winner(WORLD, CENTER, view, List.of(diagonal, axis));
+
+		assertEquals(ranked.getFirst(), winner);
+	}
+
+	@Test
+	void aRoundWithNoEligibleCandidateHasNoWinner() {
+		var occupied = view(SINGLE, Map.of(CENTER, OCCUPIED), null);
+
+		assertEquals(null, POLICY.winner(WORLD, CENTER, occupied, List.of(claimant(FIRST, FIRST, 8, 8))));
+	}
+
 	private static Claimant claimant(UUID session, UUID player, double x, double z) {
 		return new Claimant(session, player, new Position(WORLD, x, z), 1, true, true);
 	}

@@ -74,12 +74,36 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 
 		var ranked = new ArrayList<Ranked>();
 		for (Claimant candidate : candidates) {
-			if (!candidate.accepted || !candidate.running || candidate.sessionId.equals(source.sessionId)
-				|| !requests(unit, candidate.position, candidate.radius) || !view.caughtUp(candidate.sessionId, unit)) continue;
+			if (!eligible(unit, source, view, candidate)) continue;
 			ranked.add(new Ranked(candidate, squaredDistance(unit, candidate.position)));
 		}
 		ranked.sort((first, second) -> compare(unit, first, second));
 		return ranked.stream().map(result -> new Proposal(unit, source, result.claimant.sessionId)).toList();
+	}
+
+	/**
+	 * The one proposal {@link #rank} would put first, or null when the unit is not claimable or no candidate is
+	 * eligible. A claim round adopts only the winner of each unit, so ranking the whole candidate list there paid
+	 * for a comparison sort and one proposal per candidate to read the first element.
+	 */
+	public Proposal winner(Identifier dimension, ChunkPos member, View view, List<Claimant> candidates) {
+		TransferUnit unit = resolveUnit(dimension, member, view);
+		if (unit == null || unit.chunks().size() > maxSetChunks) return null;
+		Owner source = transferableSource(unit, view, HandBackReason.ROUTINE, true);
+		if (source == null) return null;
+		Ranked best = null;
+		for (Claimant candidate : candidates) {
+			if (!eligible(unit, source, view, candidate)) continue;
+			var ranked = new Ranked(candidate, squaredDistance(unit, candidate.position));
+			if (best == null || compare(unit, ranked, best) < 0) best = ranked;
+		}
+		return best == null ? null : new Proposal(unit, source, best.claimant.sessionId);
+	}
+
+	/** Whether this candidate may take this unit from this source, as both entry points decide it. */
+	private boolean eligible(TransferUnit unit, Owner source, View view, Claimant candidate) {
+		return candidate.accepted && candidate.running && !candidate.sessionId.equals(source.sessionId)
+			&& requests(unit, candidate.position, candidate.radius) && view.caughtUp(candidate.sessionId, unit);
 	}
 
 	/**
