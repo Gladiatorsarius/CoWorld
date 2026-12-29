@@ -367,7 +367,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			localDestination = ownership == null ? null
 				: new LocalDestination(payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server));
 			var eligibility = claimEligibility;
-			handoverPeers = new HandoverPeers<ServerPlayer>(ownershipSessions,
+			// The peer table routes a handover to the role it is addressed to, and the only role it looks up is a
+			// sub-server session, so it is built with the spine that holds them. A server without one has no session
+			// to look up: the child runs in the sub-server role and owns nothing, and building the table there
+			// dereferenced a null session table inside the child's own starting hook, which killed it before its
+			// first tick. The shadow verification already treats a missing peer table as "no destination to ask".
+			handoverPeers = ownershipSessions == null ? null
+				: new HandoverPeers<ServerPlayer>(ownershipSessions,
 					id -> server.getPlayerList().getPlayer(id),
 					payload -> receiveLocal(payload, server),
 					ServerPlayNetworking::send);
