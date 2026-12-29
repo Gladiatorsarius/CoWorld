@@ -170,8 +170,12 @@ public final class ResidentChunkGeneralInstall {
 			// The entity set is the snapshot's now, and only now: entities mutate every tick (age, motion, counters),
 			// so this is the one tick at which the rows can be compared with the snapshot's byte for byte. The later
 			// verification takes them as proven here and compares everything else.
+			// An entity the restore discarded is no longer part of the chunk, even when the entity manager has not
+			// processed the removal yet: a chunk at this level need not tick entities, and the removal it would do
+			// there is exactly the step that has not run. Counting such an entity would refuse a correct install for
+			// the destination's own entity that the install has already taken out.
 			var live = level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
-				entity -> entity.chunkPosition().equals(position));
+				entity -> !entity.isRemoved() && entity.chunkPosition().equals(position));
 			// Without the light section: the published-light read is the one part of a capture that can meet the
 			// engine's publication gate, and this comparison does not need it - matchesAsInstalled skips the light and
 			// the flag, and the deferred verification owns them.
@@ -477,10 +481,6 @@ public final class ResidentChunkGeneralInstall {
 		"inhabited_time", "sub_tick_count", "light_correct");
 
 	/**
-	 * Queues the snapshot's light layers into the level's light engine, then runs the queued updates. The engine is the
-	 * only writer of stored light, so this goes through its own queue rather than into the storage.
-	 */
-	/**
 	 * The engine has published light for the snapshot's sections and it is not the snapshot's. A recompute the worker
 	 * was already running when the install queued its rows lands after them and wins, so what is published is the
 	 * destination's own light over the snapshot's. The install owns those sections, so publish the snapshot's rows
@@ -510,6 +510,10 @@ public final class ResidentChunkGeneralInstall {
 		return Outcome.PENDING_VERIFICATION;
 	}
 
+	/**
+	 * Queues the snapshot's light layers into the level's light engine, then runs the queued updates. The engine is the
+	 * only writer of stored light, so this goes through its own queue rather than into the storage.
+	 */
 	private static void restoreLight(ServerLevel level, LevelChunk target, CompoundTag root) {
 		ChunkPos position = target.getPos();
 		var engine = level.getChunkSource().getLightEngine();

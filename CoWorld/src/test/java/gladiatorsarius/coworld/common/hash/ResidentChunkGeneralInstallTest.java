@@ -27,7 +27,6 @@ class ResidentChunkGeneralInstallTest {
 			.getLongOr("sub_tick_count", Long.MIN_VALUE);
 	}
 
-	/** A canonical root whose light list carries one row per section given, all sky light of one value. */
 	@Test
 	void theExpectedBytesCarryTheLevelsSubTickCounter() {
 		// The counter is level state: the restore raises it to the larger of the destination's and the snapshot's, so

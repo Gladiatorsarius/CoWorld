@@ -502,20 +502,21 @@ public final class SubServerSnapshotInstall {
 			// alone and is refused where every install passes, so a late snapshot cannot undo a newer write.
 			var key = new Key(snapshot.dimension().toString(), new ChunkPos(snapshot.x(), snapshot.z()));
 			synchronized (this) {
+				// The queue decides first: a snapshot that replaces an older one for its own chunk fits without room,
+				// and one that does not is refused before anything this chunk holds is dropped for it.
+				boolean replacing = waiting.removeIf(queued -> sameChunk(queued, snapshot) && olderThan(queued, snapshot));
+				if (replacing) deferrals.remove(key);
+				if (waiting.size() >= capacity) {
+					CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+						snapshot.x() + "," + snapshot.z(), "the intake is full");
+					return false;
+				}
 				var held = pending.get(key);
 				var heldSnapshot = held == null ? null : snapshotOf(held.state());
 				if (heldSnapshot == null || newerThan(heldSnapshot, snapshot)) pending.remove(key);
-				if (waiting.removeIf(queued -> sameChunk(queued, snapshot) && olderThan(queued, snapshot))) {
-					deferrals.remove(key);
-				}
+				waiting.addLast(snapshot);
+				return true;
 			}
-			if (waiting.size() >= capacity) {
-				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-					snapshot.x() + "," + snapshot.z(), "the intake is full");
-				return false;
-			}
-			waiting.addLast(snapshot);
-			return true;
 		}
 
 		/** How many snapshots are waiting for the next tail. */
@@ -541,9 +542,30 @@ public final class SubServerSnapshotInstall {
 			return attempts;
 		}
 
+		/**
+		 * The seam's answer for one attempt, with a throw turned into a failed outcome instead of an exception that
+		 * ends the tail: the chunk is released to the real server with the rest of the cycle, and the snapshots
+		 * behind it still install.
+		 */
+		static Result installWith(Installer installer, SnapshotPackets.Snapshot snapshot, ChunkCatchUpSession catchUp) {
+			try {
+				return installer.install(snapshot, catchUp);
+			} catch (RuntimeException failure) {
+				CoWorldLog.debug("[subserver] snapshot install threw chunk={} reason={}",
+					snapshot.x() + "," + snapshot.z(), failure.getMessage());
+				return new Result(Outcome.FAILED, null);
+			}
+		}
+
 		private Attempt installOne(SnapshotPackets.Snapshot snapshot, Installer installer) {
 			var session = ownership.session();
 			if (session.isEmpty() || !session.get().equals(snapshot.sessionId())) {
+				// A snapshot from a session this child no longer serves takes its deferral count with it: the count is
+				// only ever meant for a snapshot that is still in play.
+				synchronized (this) {
+					deferrals.remove(new Key(snapshot.dimension().toString(),
+						new ChunkPos(snapshot.x(), snapshot.z())));
+				}
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 					snapshot.x() + "," + snapshot.z(), "another session");
 				return new Attempt(snapshot, null, Outcome.REFUSED_MALFORMED);
@@ -566,7 +588,7 @@ public final class SubServerSnapshotInstall {
 				return new Attempt(snapshot, null, Outcome.REFUSED_SUPERSEDED);
 			}
 			var catchUp = new ChunkCatchUpSession(UUID.randomUUID());
-			Result result = installer.install(snapshot, catchUp);
+			Result result = installWith(installer, snapshot, catchUp);
 			var key = new Key(snapshot.dimension().toString(), position);
 			if (result != null && result.deferredBeforeReading()) {
 				// The chunk could not be read at this tail, so nothing was written and nothing compared: the snapshot
