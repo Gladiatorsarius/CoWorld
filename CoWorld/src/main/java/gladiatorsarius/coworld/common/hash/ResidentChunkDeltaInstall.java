@@ -6,6 +6,7 @@ import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.sync.ChunkDeltaReceiver;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Blocks;
@@ -111,8 +112,11 @@ public final class ResidentChunkDeltaInstall {
 			var captured = ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(level, target, tick,
 				nativeEntities, partitions);
 			var desired = SnapshotAdapter.decodeRootWithoutPublishedLight(captured, limits, dimension, pos);
-			int index = (slot.getY() - target.getMinY()) * 256 + (slot.getZ() & 15) * 16 + (slot.getX() & 15);
-			desired.getList("blocks").orElseThrow().getCompound(index).orElseThrow().putString("state", change.to().id);
+			var blocks = desired.getList("blocks")
+				.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
+			BlockSectionFormat.setState(blocks, slot.getY() & ~(BlockSectionFormat.SECTION_HEIGHT - 1),
+				BlockSectionFormat.cellIndex(slot.getX() & 15, slot.getY() & 15, slot.getZ() & 15),
+				change.to().id(), new CompoundTag());
 			var writer = new CanonicalWriter().rootCompound();
 			CanonicalNbt.putAll(desired, writer);
 			var proposed = writer.end().toByteArray();

@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
@@ -83,7 +84,7 @@ public final class RejoinGameTest {
 				byte[] digest = CanonicalChunkHasher.hash(canonical);
 				String hex = CanonicalChunkHasher.hex(digest);
 				var root = SnapshotAdapter.decodeRoot(canonical, LIMITS, chunk.dimension(), chunk.position());
-				boolean envelope = Integer.valueOf(2).equals(root.getInt("hash_format").orElseThrow())
+				boolean envelope = Integer.valueOf(ChunkSnapshotCapture.HASH_FORMAT).equals(root.getInt("hash_format").orElseThrow())
 					&& chunk.dimension().toString().equals(root.getString("dimension").orElseThrow())
 					&& chunk.position().x() == root.getInt("chunk_x").orElseThrow()
 					&& chunk.position().z() == root.getInt("chunk_z").orElseThrow();

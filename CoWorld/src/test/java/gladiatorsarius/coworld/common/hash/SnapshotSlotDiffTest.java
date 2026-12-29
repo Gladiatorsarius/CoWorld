@@ -1,71 +1,30 @@
 package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SnapshotSlotDiffTest {
 	/** The overworld: lowest section at -64, so a negative Y is ordinary here. */
 	private static final LevelHeightAccessor LEVEL = LevelHeightAccessor.create(-64, 384);
 	private static final ChunkPos CHUNK = new ChunkPos(-2, 3);
-	/** The block list is ordered Y first: one Y level holds 256 slots, one 16-high section 4096. */
-	private static final int SLOTS_PER_LEVEL = 256;
-	private static final int SLOTS_PER_SECTION = 4096;
-	private static final int SECTIONS = 24;
-
-	@Test
-	void theCornersOfTheLowestLevelIndexWhereTheyShould() {
-		assertEquals(0, ResidentChunkSnapshotInstall.blockIndex(LEVEL, slot(0, 0, 0)));
-		assertEquals(255, ResidentChunkSnapshotInstall.blockIndex(LEVEL, slot(15, 0, 15)));
-		assertEquals(SLOTS_PER_LEVEL, ResidentChunkSnapshotInstall.blockIndex(LEVEL, slot(0, 1, 0)),
-			"one Y level up is 256 slots along");
-	}
-
-	@Test
-	void everySectionBoundaryRoundTripsAtBothCorners() {
-		for (int section = 0; section < SECTIONS; section++) {
-			int base = section * 16;
-			assertEquals(section * SLOTS_PER_SECTION, ResidentChunkSnapshotInstall.blockIndex(LEVEL, slot(0, base, 0)),
-				"section " + section + " starts at its own multiple of 4096");
-			for (int corner : new int[] {0, 15}) {
-				var slot = slot(corner, base + corner, corner);
-				assertEquals(slot, ResidentChunkSnapshotInstall.slotOf(LEVEL, CHUNK,
-					ResidentChunkSnapshotInstall.blockIndex(LEVEL, slot)), "section " + section + " corner " + corner);
-			}
-		}
-	}
-
-	@Test
-	void aNegativeLowestSectionStartsAtZeroAndRoundTrips() {
-		assertEquals(-64, slot(0, 0, 0).getY());
-		assertEquals(slot(0, 0, 0), ResidentChunkSnapshotInstall.slotOf(LEVEL, CHUNK, 0));
-	}
-
-	@Test
-	void bothChunkEdgesRoundTrip() {
-		var west = slot(0, 40, 0);
-		var east = slot(15, 40, 15);
-
-		assertEquals(west, ResidentChunkSnapshotInstall.slotOf(LEVEL, CHUNK,
-			ResidentChunkSnapshotInstall.blockIndex(LEVEL, west)));
-		assertEquals(east, ResidentChunkSnapshotInstall.slotOf(LEVEL, CHUNK,
-			ResidentChunkSnapshotInstall.blockIndex(LEVEL, east)));
-		assertEquals(CHUNK.getMinBlockX(), west.getX());
-		assertEquals(CHUNK.getMaxBlockX(), east.getX());
-		assertEquals(CHUNK.getMinBlockZ(), west.getZ());
-		assertEquals(CHUNK.getMaxBlockZ(), east.getZ());
-	}
+	private static final List<BlockSectionFormat.PaletteEntry> AIR_AND_STONE = List.of(
+		new BlockSectionFormat.PaletteEntry("minecraft:air", new CompoundTag()),
+		new BlockSectionFormat.PaletteEntry("minecraft:stone", new CompoundTag()));
 
 	@Test
 	void identicalListsDifferNowhere() {
-		var result = SnapshotSlotDiff.between(LEVEL, CHUNK, blocks(2), blocks(2));
+		var result = SnapshotSlotDiff.between(LEVEL, CHUNK, section(5, 0), section(5, 0));
 
 		assertTrue(result.none());
 		assertFalse(result.tooMany());
@@ -73,27 +32,17 @@ class SnapshotSlotDiffTest {
 	}
 
 	@Test
-	void oneDifferingSlotIsNamedAtItsOwnIndex() {
-		var before = blocks(2);
-		var wanted = blocks(2);
-		var differing = slot(15, 1, 15);
-		int index = ResidentChunkSnapshotInstall.blockIndex(LEVEL, differing);
-		wanted.set(index, IntTag.valueOf(7));
+	void oneDifferingSlotIsNamed() {
+		var only = SnapshotSlotDiff.between(LEVEL, CHUNK, section(5, 0), section(5, 0, cell(15, 1, 15)))
+			.only().orElseThrow();
 
-		var only = SnapshotSlotDiff.between(LEVEL, CHUNK, before, wanted).only().orElseThrow();
-
-		assertEquals(index, only.index());
-		assertEquals(differing, only.slot());
+		assertEquals(slot(15, 5 * 16 + 1, 15), only.slot());
 	}
 
 	@Test
 	void twoDifferingSlotsAreTooMany() {
-		var before = blocks(2);
-		var wanted = blocks(2);
-		wanted.set(0, IntTag.valueOf(7));
-		wanted.set(1, IntTag.valueOf(7));
-
-		var result = SnapshotSlotDiff.between(LEVEL, CHUNK, before, wanted);
+		var result = SnapshotSlotDiff.between(LEVEL, CHUNK, section(5, 0),
+			section(5, cell(0, 0, 1), cell(0, 0, 2)));
 
 		assertTrue(result.tooMany());
 		assertTrue(result.only().isEmpty());
@@ -101,35 +50,45 @@ class SnapshotSlotDiffTest {
 	}
 
 	@Test
-	void aSizeMismatchIsNeverOneSlot() {
-		var result = SnapshotSlotDiff.between(LEVEL, CHUNK, blocks(2), blocks(3));
+	void aDifferenceInALaterSectionIsStillFound() {
+		var only = SnapshotSlotDiff.between(LEVEL, CHUNK, section(6, 0), section(6, 0, cell(0, 1, 0)))
+			.only().orElseThrow();
 
-		assertTrue(result.tooMany());
-		assertTrue(result.only().isEmpty());
+		assertEquals(slot(0, 6 * 16 + 1, 0), only.slot());
+		assertEquals(-64 + 6 * 16 + 1, only.slot().getY());
 	}
 
 	@Test
-	void aDifferenceInALaterSectionIsStillFound() {
-		var before = blocks(SECTIONS);
-		var wanted = blocks(SECTIONS);
-		var differing = slot(0, 5 * 16, 0);
-		wanted.set(ResidentChunkSnapshotInstall.blockIndex(LEVEL, differing), IntTag.valueOf(7));
+	void aSectionOneSideDoesNotCarryIsADifference() {
+		var only = SnapshotSlotDiff.between(LEVEL, CHUNK, new ListTag(), section(0, cell(3, 2, 1)))
+			.only().orElseThrow();
 
-		var only = SnapshotSlotDiff.between(LEVEL, CHUNK, before, wanted).only().orElseThrow();
+		assertEquals(slot(3, 2, 1), only.slot());
+	}
 
-		assertEquals(differing, only.slot());
-		assertEquals(-64 + 5 * 16, only.slot().getY());
+	@Test
+	void anInvalidListIsRefusedRatherThanCompared() {
+		var invalid = section(0, cell(0, 0, 0));
+		((CompoundTag) invalid.get(0)).remove(BlockSectionFormat.DATA);
+
+		assertThrows(IllegalArgumentException.class,
+			() -> SnapshotSlotDiff.between(LEVEL, CHUNK, invalid, section(0, cell(0, 0, 0))));
 	}
 
 	private static BlockPos slot(int x, int yOffset, int z) {
 		return new BlockPos(CHUNK.getMinBlockX() + x, LEVEL.getMinY() + yOffset, CHUNK.getMinBlockZ() + z);
 	}
 
-	private static ListTag blocks(int sections) {
+	private static int cell(int x, int y, int z) {
+		return BlockSectionFormat.cellIndex(x, y, z);
+	}
+
+	/** A list carrying one section of air with a stone cell at each named cell. */
+	private static ListTag section(int sectionIndex, int... stoneCells) {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int stoneCell : stoneCells) cells[stoneCell] = 1;
 		var list = new ListTag();
-		for (int index = 0; index < sections * SLOTS_PER_SECTION; index++) {
-			list.add(IntTag.valueOf(0));
-		}
+		list.add(BlockSectionFormat.encode(LEVEL.getMinY() + sectionIndex * 16, AIR_AND_STONE, cells));
 		return list;
 	}
 }

@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.gametest;
 import gladiatorsarius.coworld.common.hash.AdapterManifest;
 import gladiatorsarius.coworld.common.hash.BlockCapture;
 import gladiatorsarius.coworld.common.hash.CanonicalWriter;
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -63,7 +64,7 @@ public final class SnapshotCaptureGameTest {
 
 	private static byte[] captureBlocks(LevelChunk chunk) {
 		CanonicalWriter writer = new CanonicalWriter().rootCompound()
-			.putInt("hash_format", 2)
+			.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT)
 			.putString("dimension", chunk.getLevel().dimension().identifier().toString())
 			.putInt("chunk_x", chunk.getPos().x())
 			.putInt("chunk_z", chunk.getPos().z());

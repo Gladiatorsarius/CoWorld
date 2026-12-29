@@ -19,7 +19,7 @@ class ResidentChunkGeneralInstallDifferingFieldsTest {
 		var writer = new CanonicalWriter().rootCompound();
 		writer.putInt("chunk_x", 4);
 		writer.putInt("chunk_z", 5);
-		writer.putInt("hash_format", 2);
+		writer.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT);
 		if (withModData) writer.putByteArray("mod_data", new byte[] {1, 2});
 		writer.beginCompound("extra");
 		writer.putByteArray("light", light);

@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class GoalCoverageTest {
 	private static AdapterManifest load(String entries) throws AdapterManifestException {
 		return AdapterManifestLoader.load(new StringReader("""
-			{"schema_id":"coworld-v1","schema_version":2,"entries":%s}
+			{"schema_id":"coworld-v1","schema_version":3,"entries":%s}
 			""".formatted(entries)));
 	}
 
