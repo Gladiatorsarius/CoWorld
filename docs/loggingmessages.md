@@ -61,6 +61,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[install]` | `light refused chunk={} reason={}` | The light the engine published is not the snapshot's, and waiting for a later tail cannot change that. |
 | `CoWorldCommon` | `[install]` | `recapture differs chunk={} fields={} sub_tick expected={} captured={}` | The recapture at the verification tail disagrees with the snapshot: which fields differ, and the expected and captured sub-tick counts. |
 | `CoWorldCommon` | `[install]` | `light requeue refused chunk={} reason={}` | The deferred verification found the published light different from the snapshot's and re-queuing the snapshot's rows threw, so the install reports `REFUSED_LIGHT` instead of waiting for another tail. |
+| `CoWorldCommon` | `[install]` | `light refused chunk={} reason={} requeues={}` | The published light still differs after the bounded re-queues, so the difference is the destination's own and the install reports `REFUSED_LIGHT`. |
 
 ## Debug
 

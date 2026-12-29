@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
+import gladiatorsarius.coworld.common.hash.ResidentChunkLightBoundary;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
@@ -117,10 +118,7 @@ public final class SnapshotGeneralInstallGameTest {
 					// This is the verdict tail, which owns the light: the snapshot's own rows, which the engine has
 					// published, and the light-correct flag the verdict set. The rest of the chunk is not compared here,
 					// because a tail after the install it is the level's, not the install's.
-					var recaptured = captureOrNull(level, level.getChunk(chunk.x(), chunk.z()), entitiesOf(level, chunk));
-					if (recaptured == null) return;
-					atVerdict.set(ResidentChunkGeneralInstall.differingVerdictFields(recaptured, snapshotBytes.get(),
-						LIMITS));
+					atVerdict.set(verdictTail(level, chunk, snapshotBytes.get()));
 				}
 			} catch (RuntimeException failure) {
 				// This runs inside the server's tick loop: a refusal the capture or the install raises is this test's
@@ -467,6 +465,27 @@ public final class SnapshotGeneralInstallGameTest {
 			entitiesOf(level, position));
 		if (recaptured == null) return List.of("<a publication was in progress>");
 		return ResidentChunkGeneralInstall.differingFieldsAsInstalled(level, recaptured, wanted, LIMITS);
+	}
+
+	/**
+	 * The verdict's own question, asked of the live level rather than of two captures: the engine has published the
+	 * snapshot's light for the sections the snapshot carries, and the chunk's light-correct flag is the snapshot's.
+	 * That is the rule the install's verdict applies, so the fixture does not need a second, looser parse of its own.
+	 */
+	private static List<String> verdictTail(ServerLevel level, ChunkPos position, byte[] snapshot) {
+		var extra = CanonicalReader.decodeRoot(snapshot, LIMITS).getCompound("extra").orElseThrow();
+		var differing = new java.util.ArrayList<String>();
+		var publication = ResidentChunkLightBoundary.publication(level, position,
+			extra.getList("light").orElseThrow());
+		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
+			differing.add("the engine's light is " + publication);
+		}
+		var flag = extra.get("light_correct");
+		boolean expected = flag instanceof net.minecraft.nbt.ByteTag correct && correct.value() != 0;
+		if (level.getChunk(position.x(), position.z()).isLightCorrect() != expected) {
+			differing.add("extra.light_correct");
+		}
+		return differing;
 	}
 
 	/**

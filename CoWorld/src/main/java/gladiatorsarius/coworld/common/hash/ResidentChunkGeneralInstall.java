@@ -2,7 +2,6 @@ package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.SectionPos;
-import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
@@ -11,9 +10,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -63,6 +61,14 @@ public final class ResidentChunkGeneralInstall {
 		/** A step threw; the same warning as a refusal after a write applies. */
 		FAILED
 	}
+
+	/**
+	 * How many times one column's deferred verification has re-queued the snapshot's light. Only the server thread
+	 * calls the verification, and an entry lives from the first differing publication to the verdict that ends it.
+	 */
+	private static final Map<String, Integer> lightRequeues = new HashMap<>();
+	/** A difference that survives this many re-queues is the destination's light, not a busy engine. */
+	private static final int MAX_LIGHT_REQUEUES = 3;
 
 	private ResidentChunkGeneralInstall() {
 	}
@@ -232,10 +238,20 @@ public final class ResidentChunkGeneralInstall {
 			// was already running when the install queued its rows lands after them and wins, and what is published
 			// is then the destination's own light over the snapshot's. The install owns these sections, so publish
 			// the snapshot's rows again and read a later tail: a busy engine is not a reason to drop a correct
-			// install, and the caller's own attempt bound is what ends the wait.
+			// install. A difference that survives a few re-queues is the destination's light and not a busy engine,
+			// so the re-queues are bounded here rather than by the caller's attempt count.
+			var column = level.dimension().identifier() + "@" + position.x() + "," + position.z();
+			int requeued = lightRequeues.merge(column, 1, Integer::sum);
+			if (requeued > MAX_LIGHT_REQUEUES) {
+				lightRequeues.remove(column);
+				CoWorldLog.info("[install] light refused chunk={} reason={} requeues={}",
+					position.x() + "," + position.z(), publication, requeued - 1);
+				return Outcome.REFUSED_LIGHT;
+			}
 			try {
 				restoreLight(level, target, root);
 			} catch (RuntimeException requeue) {
+				lightRequeues.remove(column);
 				CoWorldLog.info("[install] light requeue refused chunk={} reason={}",
 					position.x() + "," + position.z(), requeue);
 				return Outcome.REFUSED_LIGHT;
@@ -245,10 +261,13 @@ public final class ResidentChunkGeneralInstall {
 		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
 			// The engine neither queued nor published a layer the snapshot carries: it was dropped rather than
 			// published, and no later tail publishes it.
+			lightRequeues.remove(level.dimension().identifier() + "@" + position.x() + "," + position.z());
 			CoWorldLog.info("[install] light refused chunk={} reason={}", position.x() + "," + position.z(),
 				publication);
 			return Outcome.REFUSED_LIGHT;
 		}
+		// The snapshot's light is published: nothing is left to re-queue for this column.
+		lightRequeues.remove(level.dimension().identifier() + "@" + position.x() + "," + position.z());
 		try {
 			ResidentChunkLightBoundary.restoreFlagAtPausedTickTail(level, target, batch);
 		} catch (RuntimeException light) {
@@ -349,83 +368,6 @@ public final class ResidentChunkGeneralInstall {
 		var expected = withEntities(withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), after,
 			limits);
 		return differingFields(after, expected, limits);
-	}
-
-	/**
-	 * The fields that differ between a capture and the snapshot at the verdict tail: the light the snapshot carries,
-	 * and the light-correct flag the verdict sets.
-	 *
-	 * <p>Only the snapshot's own rows are compared, which is the rule the verdict itself applies to the engine's
-	 * publication: a layer the destination publishes for a section the snapshot has no row for is the destination's
-	 * own computation of light the source never published, and requiring its absence is a condition a live destination
-	 * can never meet. Comparing the whole light list instead would refuse a correct install for a row the snapshot
-	 * never had. Every other field belongs to the install tail, where the chunk is still the snapshot's.
-	 *
-	 * <p>It answers the question the verdict's publication check answers, from two captures instead of from the engine,
-	 * and adds the light-correct flag, which the verdict restores rather than compares. Its parse is looser than the
-	 * engine's staging: there is no light engine here to stage against, so a row of a shape the engine would refuse is
-	 * compared as it stands, and a snapshot with no rows at all is a difference rather than the vacuous pass an empty
-	 * comparison would give. A row is compared by its layer data alone, keyed by the section and layer it names, and a
-	 * row that appears twice in the capture is a difference rather than one row overwriting the other. Public for the
-	 * gametest in another package, and only for bytes a capture produced: the install has already staged the snapshot.
-	 */
-	public static List<String> differingVerdictFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
-		var recaptured = CanonicalReader.decodeRoot(after, limits);
-		var expected = CanonicalReader.decodeRoot(wanted, limits);
-		var recapturedExtra = recaptured.getCompound("extra").orElse(null);
-		var expectedExtra = expected.getCompound("extra").orElse(null);
-		if (recapturedExtra == null || expectedExtra == null) return List.of("extra");
-		var differing = new ArrayList<String>();
-		if (!Objects.equals(recapturedExtra.get("light_correct"), expectedExtra.get("light_correct"))) {
-			differing.add("extra.light_correct");
-		}
-		var expectedRows = lightRows(expectedExtra);
-		if (expectedRows.data().isEmpty()) {
-			// A snapshot with no light rows is not one whose light this can vouch for: an empty expectation would let
-			// every capture pass.
-			differing.add("extra.light");
-			return List.copyOf(differing);
-		}
-		var recapturedRows = lightRows(recapturedExtra);
-		// Only the capture's repeats are read: the snapshot's rows were staged by the install, which refuses a row set
-		// the engine would not accept.
-		for (var name : recapturedRows.repeated()) differing.add("extra.light[" + name + "]");
-		for (var row : expectedRows.data().entrySet()) {
-			var published = recapturedRows.data().get(row.getKey());
-			if (published == null || !Arrays.equals(published, row.getValue())) {
-				differing.add("extra.light[" + row.getKey().name() + "]");
-			}
-		}
-		return List.copyOf(differing);
-	}
-
-	/** One light row's identity: the section it covers and the layer it belongs to. */
-	private record LightRow(int y, String layer) {
-		String name() {
-			return y + "/" + layer;
-		}
-	}
-
-	/** One capture's light rows: the layer data by row identity, and the identities that appeared more than once. */
-	private record LightRows(Map<LightRow, byte[]> data, List<String> repeated) {
-	}
-
-	/** One capture's light rows, keyed by the section and the layer they name, holding the layer's data alone. */
-	private static LightRows lightRows(CompoundTag extra) {
-		var data = new LinkedHashMap<LightRow, byte[]>();
-		var repeated = new ArrayList<String>();
-		var list = extra.getList("light").orElse(null);
-		if (list == null) return new LightRows(data, repeated);
-		for (var row : list) {
-			if (!(row instanceof CompoundTag compound)) continue;
-			var key = new LightRow(compound.getIntOr("y", Integer.MIN_VALUE), compound.getStringOr("layer", "?"));
-			if (data.containsKey(key)) {
-				repeated.add(key.name());
-				continue;
-			}
-			data.put(key, compound.get("data") instanceof ByteArrayTag bytes ? bytes.getAsByteArray() : null);
-		}
-		return new LightRows(data, repeated);
 	}
 
 	/** The snapshot's bytes with the level's sub-tick counter set to what the destination now holds. */
