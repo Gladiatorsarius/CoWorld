@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
+import gladiatorsarius.coworld.server.redstone.BandFacts;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
@@ -37,7 +38,9 @@ public final class BandCaptureEmptyShapeGameTest {
 		int height = helper.getLevel().getHeight();
 
 		// The test's own structure origin, so two tests never share a column. Only the two sides of the boundary
-		// are tracked, which is all a capture of that boundary needs.
+		// are tracked, which is all a capture of that boundary needs. The fixture assumes the origin is not the last
+		// column of a chunk: if it landed at local x=15 the framework's own structure block would sit in the first
+		// chunk's band, and the assertion below would read the framework's cell instead of the sign.
 		var origin = helper.absolutePos(BlockPos.ZERO);
 		var first = new Chunk(Math.floorDiv(origin.getX(), 16), Math.floorDiv(origin.getZ(), 16));
 		var second = new Chunk(first.x() + 1, first.z());
@@ -52,8 +55,17 @@ public final class BandCaptureEmptyShapeGameTest {
 		helper.getLevel().setBlockAndUpdate(seam.below(), Blocks.STONE.defaultBlockState());
 		helper.getLevel().setBlockAndUpdate(seam, Blocks.OAK_SIGN.defaultBlockState());
 
-		for (int pass = 0; pass < 64 && driver.queued() > 0; pass++) {
-			driver.tick(server);
+		// A capture can be refused on a chunk the level has not finished preparing, and a refused boundary is dropped
+		// until something marks it again, so mark and capture a few times before judging.
+		for (int attempt = 0; attempt < 3; attempt++) {
+			for (int pass = 0; pass < 64 && driver.queued() > 0; pass++) {
+				driver.tick(server);
+			}
+			if (topology.summary(dimension, boundary, first) != null
+				&& topology.summary(dimension, boundary, second) != null) {
+				break;
+			}
+			driver.markDirty(dimension, boundary);
 		}
 
 		// The queue draining alone would also pass on a refusal, so the two summary reads below carry this test.
@@ -66,7 +78,7 @@ public final class BandCaptureEmptyShapeGameTest {
 		var cell = new Position(seam.getX(), seam.getY(), seam.getZ());
 		var shape = held.facts().blockEntities().get(cell);
 		helper.assertTrue(shape != null, "the sign's block entity must be part of the captured band at " + cell);
-		helper.assertTrue(shape.isEmpty(),
+		helper.assertTrue(BandFacts.BlockEntityShape.EMPTY_TOKEN.equals(shape.shape()),
 			"an empty collision shape must be the token empty, got " + shape.shape());
 
 		// Leave the column as it was found, so nothing this test built reaches a later test's band.

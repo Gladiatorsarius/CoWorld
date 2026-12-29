@@ -141,11 +141,6 @@ public record BandFacts(Map<Fact, Answer> answers, Map<Position, BlockEntityShap
                 throw new IllegalArgumentException("Incomplete block-entity shape");
             }
         }
-
-        /** Whether the cell's collision shape is empty, which is a fact of its own rather than an absent one. */
-        public boolean isEmpty() {
-            return EMPTY_TOKEN.equals(shape);
-        }
     }
 
     /**

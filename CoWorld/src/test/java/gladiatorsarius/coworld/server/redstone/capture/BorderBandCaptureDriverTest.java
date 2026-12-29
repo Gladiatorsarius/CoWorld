@@ -101,7 +101,7 @@ class BorderBandCaptureDriverTest {
     }
 
     @Test
-    void forgettingABoundaryLetsItsNextThrowReportAgain() {
+    void clearingOneSidesRecordLetsItsNextThrowReportAgain() {
         var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
         assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
         assertFalse(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
@@ -118,6 +118,20 @@ class BorderBandCaptureDriverTest {
         thrown.setStackTrace(new StackTraceElement[]{
             new StackTraceElement("gladiatorsarius.coworld.Capture", method, "Capture.java", line)});
         return thrown;
+    }
+
+    @Test
+    void retiringAChunkClearsTheRecordsOfItsBoundaries() {
+        var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+        assertTrue(driver.recordsFirstThrow(tracked, A, thrownAt("one", 10)));
+        assertEquals(1, driver.distinctThrows(tracked));
+
+        driver.retire(DIMENSION, A);
+
+        assertEquals(0, driver.distinctThrows(tracked),
+            "a retired boundary must not leave throw records behind");
     }
 
     @Test

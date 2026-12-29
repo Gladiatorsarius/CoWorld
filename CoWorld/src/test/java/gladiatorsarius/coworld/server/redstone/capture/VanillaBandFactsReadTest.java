@@ -146,8 +146,8 @@ class VanillaBandFactsReadTest {
 		var shape = VanillaBandFacts.blockEntity(getter, CELL, pos -> "minecraft:sign");
 
 		assertEquals("minecraft:sign", shape.type());
-		assertEquals(BandFacts.BlockEntityShape.EMPTY_TOKEN, shape.shape());
-		assertTrue(shape.isEmpty(), "an empty collision shape is the token empty");
+		assertTrue(BandFacts.BlockEntityShape.EMPTY_TOKEN.equals(shape.shape()),
+			"an empty collision shape is the token empty");
 	}
 
 	@Test

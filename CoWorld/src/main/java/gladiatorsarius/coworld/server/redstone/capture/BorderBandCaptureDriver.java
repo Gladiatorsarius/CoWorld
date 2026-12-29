@@ -81,8 +81,9 @@ public final class BorderBandCaptureDriver {
     }
 
     /**
-     * One boundary side, the exception class that refused it and the first mod frame of that throw with its line, so a
-     * repeat of the same failure stays quiet while a new failure of the same class still logs once.
+     * One boundary side, the exception class that refused it and where it threw: the throwing frame, plus the first
+     * frame inside this mod when that is a different one. A repeat of the same failure stays quiet; a new failure of
+     * the same class from anywhere else still logs once.
      */
     private record SideKey(Chunk chunk, Class<?> type, String frame) {
     }
