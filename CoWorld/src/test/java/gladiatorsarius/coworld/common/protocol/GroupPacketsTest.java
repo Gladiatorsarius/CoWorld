@@ -141,6 +141,31 @@ class GroupPacketsTest {
 		assertThrows(IllegalArgumentException.class, () -> new TransferUnit(OVERWORLD, Set.of(), Set.of()));
 	}
 
+	@Test
+	void anInstallConfirmationSurvivesTheWire() {
+		var sent = new GroupPackets.EntityGroupInstalled(7L, OVERWORLD, LEAD, 4L, 100L);
+		var buf = buffer();
+
+		GroupPackets.EntityGroupInstalled.CODEC.encode(buf, sent);
+		var received = GroupPackets.EntityGroupInstalled.CODEC.decode(buf);
+
+		assertEquals(7L, received.attemptId());
+		assertEquals(OVERWORLD, received.dimension());
+		assertEquals(LEAD, received.lead());
+		assertEquals(4L, received.generation());
+		assertEquals(100L, received.completedTick());
+		assertEquals(GroupPackets.EntityGroupInstalled.TYPE, received.type());
+	}
+
+	@Test
+	void anInstallConfirmationNeedsAPositiveAttemptAndNonNegativeBounds() {
+		Check.accepts(() -> new GroupPackets.EntityGroupInstalled(1L, OVERWORLD, LEAD, 0L, 0L));
+		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(0L, OVERWORLD, LEAD, 0L, 0L));
+		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(-1L, OVERWORLD, LEAD, 0L, 0L));
+		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(1L, OVERWORLD, LEAD, -1L, 0L));
+		Check.rejects(() -> new GroupPackets.EntityGroupInstalled(1L, OVERWORLD, LEAD, 0L, -1L));
+	}
+
 	private static List<GroupPackets.Member> members(int count) {
 		List<GroupPackets.Member> members = new ArrayList<>(count);
 		members.add(new GroupPackets.Member(LEAD, new byte[]{1}));

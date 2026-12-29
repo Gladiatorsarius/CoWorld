@@ -122,4 +122,50 @@ public final class GroupPackets {
 			return new EntityGroupState(attemptId, dimension, lead, generation, completedTick, members);
 		}
 	}
+
+	/**
+	 * The destination owner's confirmation that one group is installed.
+	 *
+	 * <p>[Entity handover](../../../../../docs/entity-handover.md) has the source keep its authoritative instances until
+	 * the destination holds the whole group, and only then remove them. This is that answer. It names the exact
+	 * attempt, lead, generation and completed tick the source sent, so a confirmation for an older transfer cannot
+	 * release the instances a newer one is still sending.
+	 */
+	public record EntityGroupInstalled(long attemptId, Identifier dimension, UUID lead, long generation,
+			long completedTick) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "entity_group_installed");
+		public static final Type<EntityGroupInstalled> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, EntityGroupInstalled> CODEC =
+			StreamCodec.of(EntityGroupInstalled::encode, EntityGroupInstalled::decode);
+
+		public EntityGroupInstalled {
+			Objects.requireNonNull(dimension, "dimension");
+			Objects.requireNonNull(lead, "lead");
+			if (attemptId <= 0 || generation < 0 || completedTick < 0) {
+				throw new IllegalArgumentException("invalid group install confirmation");
+			}
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, EntityGroupInstalled value) {
+			buf.writeVarLong(value.attemptId);
+			buf.writeUtf(value.dimension.toString(), MAX_DIMENSION_CHARS);
+			buf.writeUUID(value.lead);
+			buf.writeVarLong(value.generation);
+			buf.writeVarLong(value.completedTick);
+		}
+
+		private static EntityGroupInstalled decode(FriendlyByteBuf buf) {
+			long attemptId = buf.readVarLong();
+			Identifier dimension = Identifier.parse(buf.readUtf(MAX_DIMENSION_CHARS));
+			UUID lead = buf.readUUID();
+			long generation = buf.readVarLong();
+			long completedTick = buf.readVarLong();
+			return new EntityGroupInstalled(attemptId, dimension, lead, generation, completedTick);
+		}
+	}
 }

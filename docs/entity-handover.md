@@ -12,6 +12,8 @@ The source finishes tick N, including movement into the destination chunk. At th
 
 The destination installs that final state before starting logical tick N+1. The old owner removes its authoritative entity instance and cannot publish further results for it. There must be no duplicate authoritative tick and no skipped logical tick. State may take wall-clock time to arrive; the transfer is small but a one-tick wall-clock latency bound is not guaranteed. Chunk handovers and generation validation follow [ownership handover](handover.md).
 
+The destination confirms the install with `coworld:entity_group_installed`, naming the attempt, the lead, the generation and the completed tick it installed. The source keeps its authoritative instances until that confirmation arrives, so an unconfirmed transfer never leaves two owners or none; a transfer that is not confirmed within a bounded wait is abandoned, releasing the group and keeping the source's instances.
+
 No entity prediction or shadow simulation is required. Velocity and rotation continue from the source instead of restarting movement from a standstill.
 
 ## Related entities and block references
