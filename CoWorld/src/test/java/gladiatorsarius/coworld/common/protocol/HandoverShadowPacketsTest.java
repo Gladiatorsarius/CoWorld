@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class HandoverShadowPacketsTest {
@@ -84,7 +85,7 @@ class HandoverShadowPacketsTest {
 
 	@Test
 	void theBufferHelperHandsBackAWritableBuffer() {
-		var buf = HandoverShadowPackets.buffer();
+		var buf = buffer();
 
 		assertNotNull(buf);
 		buf.writeByte(3);
@@ -332,7 +333,7 @@ class HandoverShadowPacketsTest {
 
 		var refused = assertThrows(IllegalArgumentException.class,
 			() -> HandoverShadowPackets.ShadowHashRequest.CODEC.decode(buf));
-		assertEquals(true, refused.getMessage().contains("shadow unit"),
+		assertTrue(refused.getMessage().contains("shadow unit"),
 			"an empty member list is refused by the member bound, not left to a later check: "
 				+ refused.getMessage());
 	}

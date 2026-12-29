@@ -7,10 +7,8 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -168,10 +166,5 @@ public final class HandoverShadowVerification {
 			CoWorldLog.debug("[handover] shadow expired attempt={}", shadow.attemptId());
 		}
 		return dropped;
-	}
-
-	/** The live shadows, for a test and for a caller that reports state. */
-	public List<Shadow> live() {
-		return List.copyOf(new ArrayList<>(shadows.values()));
 	}
 }

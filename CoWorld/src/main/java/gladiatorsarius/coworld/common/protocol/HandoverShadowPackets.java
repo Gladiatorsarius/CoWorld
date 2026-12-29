@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.common.protocol;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
-import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -232,10 +231,5 @@ public final class HandoverShadowPackets {
 
 	private static void requireFullyRead(FriendlyByteBuf buf, String what) {
 		if (buf.isReadable()) throw new IllegalArgumentException(what + " carries trailing bytes");
-	}
-
-	/** A buffer for one encoded message, for callers that only need the bytes. */
-	public static FriendlyByteBuf buffer() {
-		return new FriendlyByteBuf(Unpooled.buffer());
 	}
 }

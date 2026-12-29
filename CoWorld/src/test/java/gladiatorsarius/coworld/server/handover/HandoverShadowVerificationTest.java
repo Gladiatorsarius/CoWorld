@@ -72,7 +72,6 @@ class HandoverShadowVerificationTest {
 
 		assertFalse(verification.enabled());
 		assertTrue(verification.committed(commit(UNIT), 0L).isEmpty());
-		assertTrue(verification.live().isEmpty());
 		assertEquals(HandoverShadowVerification.Verdict.STALE,
 			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 1L));
 	}
@@ -89,7 +88,6 @@ class HandoverShadowVerificationTest {
 		assertEquals(new HandoverPackets.Frontier(7, 2), shadow.boundary().get(MEMBER));
 		assertArrayEquals(AGREED, shadow.baseline().get(MEMBER), "the baseline is taken at the commit");
 		assertEquals(140L, shadow.expiresAt());
-		assertEquals(1, verification.live().size());
 	}
 
 	@Test
@@ -112,7 +110,8 @@ class HandoverShadowVerificationTest {
 		assertEquals(HandoverShadowVerification.Verdict.MATCH,
 			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 5L));
 		assertTrue(recoveredTo.isEmpty(), "an agreeing report must not start a recovery");
-		assertTrue(verification.live().isEmpty(), "a compared shadow is finished");
+		assertEquals(HandoverShadowVerification.Verdict.STALE,
+			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 6L), "a compared shadow is finished");
 	}
 
 	@Test
@@ -163,7 +162,6 @@ class HandoverShadowVerificationTest {
 
 		assertEquals(0, verification.expire(39L));
 		assertEquals(1, verification.expire(40L));
-		assertTrue(verification.live().isEmpty());
 		assertEquals(HandoverShadowVerification.Verdict.STALE,
 			verification.report(1L, CHILD, Map.of(MEMBER, AGREED), 41L));
 	}

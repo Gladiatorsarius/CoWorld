@@ -719,8 +719,11 @@ public final class SubServerAgent {
 			}
 			answerHashQuestions(current);
 			// The shadow answer runs before this tail produces: a unit this child has just been committed is still at
-			// the boundary the commit named, and a tick of its own would make that state unanswerable.
-			shadowAnswers.answerAtTail(current.getTickCount(), report -> send(HandoverRelay.frame(report)));
+			// the boundary the commit named, and a tick of its own would make that state unanswerable. Verification is
+			// off unless the real server asked, so the empty check is the whole cost of a tail without a request.
+			if (shadowAnswers.waiting() > 0) {
+				shadowAnswers.answerAtTail(current.getTickCount(), report -> send(HandoverRelay.frame(report)));
+			}
 			produceCycles(current);
 			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
 			// had a tick to publish the light it queued, so the verdict is the chunk's own state, and a chunk that
