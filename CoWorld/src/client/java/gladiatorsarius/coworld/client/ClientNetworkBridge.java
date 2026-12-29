@@ -12,6 +12,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
 import gladiatorsarius.coworld.client.config.ClientSettings;
 import gladiatorsarius.coworld.client.handshake.HelloSender;
 import gladiatorsarius.coworld.client.handshake.SimulationDistanceSender;
@@ -336,7 +337,12 @@ public final class ClientNetworkBridge {
 				lane = new ClientSubServerLane(host, this::childLink,
 					(accepted, cacheRoot, heap) -> {
 						try {
-							return runtime.prepare(cacheRoot, accepted, heap, () -> false, serverSettings);
+							// The revision is published inside this server and world's own cache, not in the root that
+							// holds every world. Handing the root to the launcher made it verify a path that cannot
+							// exist and refuse every launch with "execution revision is not published in the cache".
+							return runtime.prepare(
+								CacheDirectoryManager.directory(cacheRoot, accepted.serverUuid(), accepted.worldUuid()),
+								accepted, heap, () -> false, serverSettings);
 						} catch (SyncFailure failure) {
 							throw new IOException(failure.getMessage(), failure);
 						}
