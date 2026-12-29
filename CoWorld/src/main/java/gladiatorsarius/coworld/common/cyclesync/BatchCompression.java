@@ -14,9 +14,9 @@ import java.util.zip.Inflater;
  * cost that matters, and a record body is a few dozen bytes of structured state that even the fast level shrinks.
  *
  * <p>The stream is raw deflate with no header or trailer, because the frame already carries its own tag and the link
- * already frames it. Decompression is bounded: a batch that would grow past {@code maxBytes} is refused instead of
- * allocated, so a small frame cannot become an unbounded buffer, and a stream that ends early, carries trailing bytes
- * or is not a deflate stream at all is refused whole rather than partly decoded.
+ * already frames it. Decompression is bounded: the output never grows past {@code maxBytes}, so a small frame cannot
+ * become an unbounded buffer, and a batch that would exceed it is refused rather than truncated. A stream that ends
+ * early, carries trailing bytes or is not a deflate stream at all is refused whole rather than partly decoded.
  *
  * <p>Nothing here authenticates, orders or validates the batch; the caller decodes it afterwards.
  */
@@ -51,7 +51,7 @@ public final class BatchCompression {
 	/**
 	 * The batch these bytes carry.
 	 *
-	 * @param maxBytes the largest batch this caller will accept, refused before it is allocated
+	 * @param maxBytes the largest batch this caller will accept; the output never grows past it
 	 */
 	public static byte[] decompress(byte[] compressed, int maxBytes) {
 		Objects.requireNonNull(compressed);
