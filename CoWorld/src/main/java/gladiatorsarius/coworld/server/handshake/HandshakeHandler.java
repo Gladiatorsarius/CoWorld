@@ -35,6 +35,8 @@ public final class HandshakeHandler {
 	private final String player;
 	private State state = State.WAITING_FOR_HELLO;
 	private int helloSimulationDistance;
+	/** The wire version the peer announced in its hello, which is what a version-gated payload must be checked against. */
+	private int peerProtocolVersion = -1;
 	private int requestedRadius;
 	private final String releaseVersion;
 	private final String schemaId;
@@ -142,6 +144,7 @@ public final class HandshakeHandler {
 				return decline(Decline.INCOMPATIBLE_VERSIONS);
 			}
 		}
+		peerProtocolVersion = hello.protocolVersion();
 		acceptedDiskAllowance = hello.diskAllowance();
 		declaredCache = hello.cache();
 		helloSimulationDistance = hello.simulationDistance();
@@ -152,6 +155,16 @@ public final class HandshakeHandler {
 		state = State.PROBING;
 		pingDeadlineTick = currentServerTick + config.pingProbeTimeoutTicks();
 		return prober.sendNext();
+	}
+
+	/**
+	 * The wire version this peer announced, or -1 before a hello was accepted.
+	 *
+	 * <p>The accept carries the version this server announces, which is the same for every peer; a payload gated on a
+	 * version has to read this instead, or a peer that announced an older version would be offered it anyway.
+	 */
+	public int peerProtocolVersion() {
+		return peerProtocolVersion;
 	}
 
 	public Object pollKeepAlive() {

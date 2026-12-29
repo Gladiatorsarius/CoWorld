@@ -495,7 +495,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					modStateEvidence, carriedSettings));
 			Object result = handler.receiveHello(payload);
 		sendHandshakeResult(context.player(), context.responseSender(), result,
-			handler.declaredCache());
+			handler.declaredCache(), handler.peerProtocolVersion());
 		});
 		ServerChunkEvents.CHUNK_LOAD.register((level, chunk, status) -> {
 			var driver = borders;
@@ -1567,14 +1567,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	private static void sendHandshakeResult(ServerPlayer player, PacketSender sender, Object result) {
-		sendHandshakeResult(player, sender, result, null);
+		sendHandshakeResult(player, sender, result, null, -1);
 	}
 
 	private static void sendHandshakeResult(ServerPlayer player, PacketSender sender, Object result,
 											CoWorldPackets.CacheDeclaration declared) {
+		sendHandshakeResult(player, sender, result, declared, -1);
+	}
+
+	private static void sendHandshakeResult(ServerPlayer player, PacketSender sender, Object result,
+											CoWorldPackets.CacheDeclaration declared, int peerProtocolVersion) {
 		switch (result) {
 			case null -> { }
-			case CoWorldPackets.Accept accept -> sendAccepted(player, sender, accept, declared);
+			case CoWorldPackets.Accept accept -> sendAccepted(player, sender, accept, declared, peerProtocolVersion);
 			case CoWorldPackets.Decline decline -> sendDeclined(player, sender, decline);
 			case Rejection rejection -> rejectPlayer(player, rejection);
 			case ClientboundKeepAlivePacket keepAlive -> sendPacket(player, sender, keepAlive);
@@ -1583,7 +1588,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	private static void sendAccepted(ServerPlayer player, PacketSender sender, CoWorldPackets.Accept accept,
-									 CoWorldPackets.CacheDeclaration declared) {
+									 CoWorldPackets.CacheDeclaration declared, int peerProtocolVersion) {
 		CoWorldLog.info("[handshake] accepted player={} radius={}", player.getGameProfile().name(), accept.requestedRadius());
 		var owned = ownershipSessions;
 		if (owned != null) owned.bind(player.getUUID(), accept.sessionId());
@@ -1598,11 +1603,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		// The world this session will stage before its child ticks, sent right after the accept so the client has it
 		// while the execution files are still arriving. The world transfer is a V3 payload, so a peer that agreed an
 		// older version is offered no manifest at all rather than a manifest whose parts it could not read.
-		if (accept.protocolVersion() >= ProtocolVersion.V3) {
+		if (peerProtocolVersion >= ProtocolVersion.V3) {
 			sendWorldManifest(player, sender, accept.sessionId());
 		} else {
-			CoWorldLog.debug("[sync] no world manifest offered player={} protocol={}",
-				player.getGameProfile().name(), accept.protocolVersion());
+			CoWorldLog.debug("[sync] no world manifest offered player={} peer_protocol={}",
+				player.getGameProfile().name(), peerProtocolVersion);
 		}
 		if (player.level().getServer() != null) {
 			sync.start(player.level().getServer(), player, accept.sessionId(), accept.syncSpeedLimit(),

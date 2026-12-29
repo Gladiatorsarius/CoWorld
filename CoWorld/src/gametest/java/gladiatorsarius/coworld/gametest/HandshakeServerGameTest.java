@@ -169,6 +169,26 @@ public final class HandshakeServerGameTest {
 		return accept;
 	}
 
+	/**
+	 * The accept carries the version this server announces, which is the same for every peer, so a version-gated
+	 * payload has to read the peer's own announcement instead. This pins that the handler keeps it: a peer that
+	 * announced V2 is reported as V2 even though the accept says the server's version.
+	 */
+	@GameTest
+	public void theHandlerReportsTheVersionThePeerAnnounced(GameTestHelper helper) {
+		Negotiation negotiation = negotiation(helper);
+		Hello older = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.V2, true, ALLOWANCE,
+			SIMULATION_DISTANCE, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION, null);
+
+		Accept accept = accept(negotiation, older);
+
+		helper.assertTrue(negotiation.handler().peerProtocolVersion() == ProtocolVersion.V2,
+			"the handler must report the peer's own version, not the one the server announces");
+		helper.assertTrue(accept.protocolVersion() == ProtocolVersion.ANNOUNCED,
+			"the accept still carries the server's announced version");
+		helper.succeed();
+	}
+
 	@GameTest
 	public void aHelloForAnotherSchemaDeclinesWithIncompatibleVersions(GameTestHelper helper) {
 		Negotiation negotiation = negotiation(helper);
