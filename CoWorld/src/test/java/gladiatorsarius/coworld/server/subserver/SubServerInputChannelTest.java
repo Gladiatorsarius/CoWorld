@@ -37,6 +37,8 @@ class SubServerInputChannelTest {
 	private static final UUID OTHER_OWNER = new UUID(0L, 72L);
 	private static final long GENERATION = 5L;
 	private static final UUID CAUSE = new UUID(0L, 81L);
+	/** A second cause: one cause is one action, so reusing it is a conflict rather than the next delivery. */
+	private static final UUID NEXT_CAUSE = new UUID(0L, 82L);
 	private static final InputPackets.BlockUpdate UPDATE =
 		new InputPackets.BlockUpdate(1, 64, 1, "minecraft:stone");
 
@@ -125,14 +127,65 @@ class SubServerInputChannelTest {
 		var channel = new SubServerInputChannel(owned);
 		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
 
-		var taken = channel.takeSnapshotAndForget(CHUNK);
+		var taken = channel.takeSnapshot(CHUNK);
 
 		assertTrue(taken.isPresent(), "the lane's own window comes back, not an empty one");
 		assertEquals(1, taken.get().window().pendingInputs().size(), "with the action it was still holding");
 		assertEquals(OWNER, taken.get().ownerSession(), "and the scope it has to be rebuilt at");
 		assertEquals(GENERATION, taken.get().generation());
 		assertEquals(0, channel.laneCount(), "and the lane is gone, so nothing applies behind the reply");
-		assertTrue(channel.takeSnapshotAndForget(CHUNK).isEmpty(), "a second take finds nothing to take");
+		assertTrue(channel.takeSnapshot(CHUNK).isEmpty(), "a second take finds nothing to take");
+	}
+
+	@Test
+	void aFrozenChunkRefusesADeliveryInsteadOfStartingASecondHistory() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION)));
+		var taken = channel.takeSnapshot(CHUNK).orElseThrow();
+
+		// The lane is out of the map from the capture until the attempt is answered, so a delivery in that window has
+		// to be refused: a lane built now would start at sequence zero, behind the gap, and the frozen window would
+		// have nowhere to go back to.
+		assertEquals(Routed.FROZEN, channel.receive(frame(CHUNK, 2L, NEXT_CAUSE, OWNER, GENERATION)),
+			"a delivery for a frozen chunk waits for the reply");
+		assertEquals(0, channel.laneCount(), "and no lane was built for it");
+		assertTrue(channel.lane(CHUNK).isEmpty(), "so there is none to ask");
+
+		var restored = SubServerInputLane.restore(CHUNK, OWNER, GENERATION, (edited, update) -> { },
+			taken.window());
+		assertTrue(channel.restore(CHUNK, restored), "the frozen mark is what the restore replaces");
+		assertEquals(1, channel.laneCount(), "and the lane is back with the window it held");
+		assertEquals(Routed.ACCEPTED, channel.receive(frame(CHUNK, 2L, NEXT_CAUSE, OWNER, GENERATION)),
+			"so the next delivery goes on from where the window left off");
+	}
+
+	@Test
+	void aRestoreNeverReplacesALiveLane() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
+		var other = SubServerInputLane.restore(CHUNK, OWNER, GENERATION, (edited, update) -> { },
+			channel.lane(CHUNK).orElseThrow().snapshot());
+
+		assertFalse(channel.restore(CHUNK, other), "a live lane is never hidden by a restore");
+		assertEquals(1, channel.laneCount());
+	}
+
+	@Test
+	void forgettingAFrozenChunkLeavesNothingBehind() {
+		Owned owned = new Owned(false);
+		var channel = new SubServerInputChannel(owned);
+		channel.receive(frame(CHUNK, 1L, CAUSE, OWNER, GENERATION));
+		channel.takeSnapshot(CHUNK).orElseThrow();
+
+		// A sent reply hands the chunk over: the mark goes too, or the chunk would refuse deliveries for an attempt
+		// that is already over.
+		channel.forget(CHUNK);
+
+		assertEquals(0, channel.laneCount());
+		assertEquals(Routed.RETIRED, channel.receive(frame(CHUNK, 2L, CAUSE, OWNER, GENERATION)),
+			"the chunk is answered by the lane it had, which retired with the take");
 	}
 
 	@Test

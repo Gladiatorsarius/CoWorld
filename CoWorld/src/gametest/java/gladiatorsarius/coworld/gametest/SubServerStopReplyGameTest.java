@@ -65,16 +65,21 @@ public final class SubServerStopReplyGameTest {
 
 		var windows = new HashMap<ChunkPos, byte[]>();
 		try {
-			windows.put(chunk, InputSnapshotCodecs.BLOCK_UPDATES.encode(channel.takeSnapshotAndForget(key).orElseThrow().window()));
+			windows.put(chunk, InputSnapshotCodecs.BLOCK_UPDATES.encode(channel.takeSnapshot(key).orElseThrow().window()));
 		} catch (java.io.IOException notEncodable) {
 			helper.fail("the lane's window does not encode: " + notEncodable.getMessage());
 			return;
 		}
 		// The unit is stopping, so its lane goes: the window the reply carries is the one frozen here, and nothing
-		// this child applies afterwards can change it.
-		channel.forget(key);
+		// this child applies afterwards can change it. The chunk stays marked until the attempt is answered, so a
+		// delivery in the meantime is refused rather than starting a second history behind the gap.
 		helper.assertTrue(channel.lane(key).isEmpty(),
 			"a stopped unit's lane is gone, so it cannot apply an action the reply reported as pending");
+		helper.assertTrue(channel.receive(InputRelay.deliveryFrame(new InputPackets.Delivery(new InputPackets.Scope(
+			dimension, chunk.x(), chunk.z(), SESSION, GENERATION), 2L, new java.util.UUID(0L, 77L),
+			updateBytes(origin.getX(), origin.getY(), origin.getZ(), state))))
+			== SubServerInputChannel.Routed.FROZEN,
+			"and a delivery for it waits for the reply instead of being applied");
 
 		var reply = SubServerStopReply.stateFor(unit, stoppedAt, stoppedFrontier, windows, STATE_ID);
 		helper.assertTrue(reply instanceof SubServerStopReply.Reply.Sent, "the stop reply is built for a stopped member");

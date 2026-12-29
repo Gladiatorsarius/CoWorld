@@ -1,7 +1,5 @@
 package gladiatorsarius.coworld.server.subserver;
 
-import gladiatorsarius.coworld.common.inputsync.InputReplayWindow;
-import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.deltasync.InputSnapshotCodecs;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
@@ -43,16 +41,11 @@ public final class SubServerStops {
 		Optional<SubServerChunkVersions.Boundary> anchored(Identifier dimension, ChunkPos position);
 	}
 
-	/** One member's frozen lane: the scope it was at and the window it held. */
-	public record Frozen(java.util.UUID ownerSession, long generation,
-			InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate> window) {
-	}
-
 	/**
 	 * One member of a stopping unit that had a completed boundary when it was frozen: the tick it had reached, the lane
 	 * it held and that lane's encoded window.
 	 */
-	public record Member(long stoppedAt, Frozen lane, byte[] window) {
+	public record Member(long stoppedAt, SubServerInputChannel.Taken lane, byte[] window) {
 	}
 
 	/**
@@ -65,7 +58,7 @@ public final class SubServerStops {
 		private final TransferUnit unit;
 		private final Map<ChunkPos, Member> members = new HashMap<>();
 		/** Every lane the freeze took, including members with no boundary: a hand-back has to put all of them back. */
-		private final Map<ChunkPos, Frozen> lanes = new HashMap<>();
+		private final Map<ChunkPos, SubServerInputChannel.Taken> lanes = new HashMap<>();
 		private String refusal;
 		private long capturedTick = Long.MIN_VALUE;
 		/** The state id this attempt was answered with, so a retransmitted stop is not answered a second time. */
@@ -97,7 +90,7 @@ public final class SubServerStops {
 		}
 
 		/** Every lane the freeze took, which is what an abort or a refused reply puts back. */
-		public Map<ChunkPos, Frozen> frozen() { return Map.copyOf(lanes); }
+		public Map<ChunkPos, SubServerInputChannel.Taken> frozen() { return Map.copyOf(lanes); }
 
 		public String refusal() { return refusal; }
 
@@ -109,6 +102,15 @@ public final class SubServerStops {
 
 		/** The state id this attempt was answered with, or null when it has not been answered. */
 		public java.util.UUID stateId() { return stateId; }
+
+		/**
+		 * Drops the lanes and the encoded windows: the reply that carried them went out, so the destination owns that
+		 * bookkeeping now and there is nothing left for this child to put back.
+		 */
+		private void handedOver() {
+			lanes.clear();
+			members.replaceAll((chunk, member) -> new Member(member.stoppedAt(), member.lane(), null));
+		}
 	}
 
 	/**
@@ -179,14 +181,14 @@ public final class SubServerStops {
 				// built now would name a tick nothing produced.
 				pending.refusal = "no cycle has reported a completed tick for " + chunk;
 			}
-			var taken = inputs.takeSnapshotAndForget(new ChunkHashComparer.ChunkKey(pending.unit.dimension(), chunk));
+			var taken = inputs.takeSnapshot(new ChunkHashComparer.ChunkKey(pending.unit.dimension(), chunk));
 			byte[] window = null;
-			Frozen lane = null;
+			SubServerInputChannel.Taken lane = null;
 			if (taken.isPresent()) {
 				var held = taken.get();
 				// The lane is kept whether or not this member's window can be encoded: a refused reply hands the unit
 				// back, and every lane it froze has to come back with it, not only the ones that fitted the frame.
-				lane = new Frozen(held.ownerSession(), held.generation(), held.window());
+				lane = held;
 				if (pending.refusal == null) {
 					try {
 						byte[] bytes = InputSnapshotCodecs.BLOCK_UPDATES.encode(held.window());
@@ -210,9 +212,10 @@ public final class SubServerStops {
 			}
 			pending.members.put(chunk, new Member(boundary.get().completedTick(), lane, window));
 		}
-		if (pending.members.size() != pending.unit.chunks().size()) {
+		if (pending.members.size() != pending.unit.chunks().size() && pending.refusal == null) {
 			// A member with no boundary refuses the whole reply, and it says so here rather than leaving the report to
-			// discover it from a map that is one entry short.
+			// discover it from a map that is one entry short. A refusal already recorded above is the more specific
+			// one - the boundary was there and named an anchored tick - so it is not replaced by this.
 			var unbound = new ArrayList<ChunkPos>(pending.unit.chunks());
 			unbound.removeAll(pending.members.keySet());
 			pending.refusal = "no completed boundary for " + unbound;
@@ -266,10 +269,16 @@ public final class SubServerStops {
 		return answered;
 	}
 
-	/** Records the state id this attempt was answered with, which is what keeps a retransmission from answering again. */
+	/**
+	 * Records the state id this attempt was answered with, which is what keeps a retransmission from answering again,
+	 * and drops what the reply carried: up to the frame bound of windows per attempt, kept until commit or abort for a
+	 * hand-back that can no longer happen.
+	 */
 	public void reported(long attemptId, java.util.UUID stateId) {
 		var pending = stops.get(attemptId);
-		if (pending != null) pending.stateId = stateId;
+		if (pending == null) return;
+		pending.stateId = stateId;
+		pending.handedOver();
 	}
 
 	/** The attempt is the destination's now, so this child keeps nothing for it. */

@@ -196,6 +196,56 @@ class SubServerStopsTest {
 	}
 
 	@Test
+	void aSpecificRefusalIsNotReplacedByTheMissingBoundaryOne() {
+		var second = new ChunkPos(6, 3);
+		var secondKey = new ChunkHashComparer.ChunkKey(WORLD, second);
+		var unit = new TransferUnit(WORLD, Set.of(CHUNK, second));
+		var channel = new SubServerInputChannel((chunk, session, generation) ->
+			chunk.equals(KEY) || chunk.equals(secondKey)
+				? Optional.of(new SubServerInputLane(chunk, SESSION, GENERATION, (edited, update) -> { }))
+				: Optional.empty());
+		var versions = new SubServerChunkVersions();
+		// One member's boundary still names the tick its install anchored, so no cycle reported it; the other has no
+		// boundary at all. Both refuse the reply, and the specific reason is the one worth keeping.
+		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
+		var stops = new SubServerStops();
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(13L, unit));
+
+		stops.capture(versions::boundary, versions::boundary, channel, 40L);
+		var pending = stops.nextToReport(41L);
+
+		assertNotNull(pending);
+		assertTrue(pending.getValue().refusal().contains("no cycle has reported a completed tick"),
+			"the anchored member's reason is the one the reply keeps, got " + pending.getValue().refusal());
+	}
+
+	@Test
+	void anAnsweredAttemptDropsTheBookkeepingTheReplyCarried() {
+		var channel = channel();
+		channel.receive(frame(1L, CAUSE));
+		var versions = new SubServerChunkVersions();
+		assertTrue(versions.anchor(WORLD, CHUNK, 40L, 3L));
+		var stops = new SubServerStops();
+		assertEquals(SubServerStops.Admission.NEW, stops.stop(14L, UNIT));
+		stops.capture(oneTickPast(versions), versions::boundary, channel, 40L);
+		var answered = stops.nextToReport(41L);
+		assertNotNull(answered);
+		assertFalse(answered.getValue().windows().isEmpty(), "the capture encoded the window it carried");
+
+		stops.reported(14L, new UUID(0L, 0xBEEFL));
+
+		assertNull(stops.nextToReport(41L), "an answered attempt is not due again");
+		// The attempt stays in the book so a retransmission is answered with the same id, and an abort still finds it.
+		var stillHeld = stops.abort(14L);
+		assertNotNull(stillHeld);
+		assertEquals(new UUID(0L, 0xBEEFL), stillHeld.stateId(),
+			"the state id is what a retransmission is answered with");
+		assertTrue(stillHeld.windows().isEmpty(),
+			"and the windows the marker carried are gone, not held until a commit that may never come");
+		assertTrue(stillHeld.frozen().isEmpty(), "with the lanes that went with them");
+	}
+
+	@Test
 	void anAbortedAttemptHandsItsFrozenLaneBack() {
 		var channel = channel();
 		assertEquals(SubServerInputChannel.Routed.ACCEPTED, channel.receive(frame(1L, CAUSE)));
