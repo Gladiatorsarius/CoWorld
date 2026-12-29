@@ -299,6 +299,18 @@ class SubServerAgentTest {
 	}
 
 	@Test
+	void aRepeatInstallAsksPresenceAndCapturesNoState() {
+		// The group is all here: the repeated attempt whose answer was lost. Presence is asked, state is not read.
+		var slots = new FakeSlots(Set.of(LEAD, new UUID(0L, 0x22)));
+
+		assertEquals(EntityGroupInstall.Outcome.INSTALLED, SubServerAgent.installAt(slots,
+			List.of(new GroupPackets.Member(LEAD, new byte[] {1}),
+				new GroupPackets.Member(new UUID(0L, 0x22), new byte[] {2}))));
+
+		assertEquals(0, slots.captures, "the idempotent path costs a lookup per member and no capture");
+	}
+
+	@Test
 	void aFailedInstallPutsBackEveryMemberItTookOutInOneCall() {
 		// A vehicle and its passenger are both present at the destination, so a rollback that restored them one at a
 		// time in map order could put the passenger back before the vehicle it rides.
@@ -357,6 +369,7 @@ class SubServerAgentTest {
 
 		private final Set<UUID> restored = new HashSet<>();
 		private final List<Set<UUID>> restores = new ArrayList<>();
+		private int captures;
 
 		private FakeSlots(Set<UUID> held) {
 			this.held = new HashSet<>(held);
@@ -369,11 +382,12 @@ class SubServerAgentTest {
 
 		@Override
 		public boolean holds(UUID member) {
-			return resident(member).isPresent();
+			return held.contains(member);
 		}
 
 		@Override
 		public Optional<byte[]> resident(UUID member) {
+			captures++;
 			return held.contains(member) ? Optional.of(new byte[] {1}) : Optional.empty();
 		}
 

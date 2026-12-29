@@ -247,7 +247,6 @@ server/
 │   └── VerificationShadowManager.java  # optional post-commit shadow comparison
 ├── entity/                             # entity-handover.md
 │   ├── EntityOwnershipTracker.java     # entity/group to chunk-owner mapping
-│   ├── EntityGroupMath.java           # riding/leash components (common math)
 │   ├── EntityGroupOrder.java           # the order one group's members are written in
 │   ├── EntityGroupInstall.java         # installs one group's members into a chunk's entity slots
 │   ├── EntityGroupInstalls.java        # the groups mid-transfer, and which members are held
