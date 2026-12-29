@@ -90,6 +90,18 @@ class ClientSubServerHostTest {
 	}
 
 	@Test
+	void noChildStartsBeforeTheSessionIsKnown() {
+		FakeChild child = FakeChild.announcing(1);
+		ClientSubServerHost host = host(child, false);
+
+		assertThrows(IllegalStateException.class, () -> host.start(plan(() -> { })));
+
+		assertFalse(host.running(), "a child that cannot be told its session is never left running");
+		assertTrue(host.stage().isEmpty());
+
+	}
+
+	@Test
 	void closingTwiceIsHarmless() throws IOException {
 		FakeChild child = FakeChild.announcing(1);
 		ClientSubServerHost host = host(child);
@@ -102,6 +114,10 @@ class ClientSubServerHostTest {
 	}
 
 	private ClientSubServerHost host(FakeChild child) {
+		return host(child, true);
+	}
+
+	private ClientSubServerHost host(FakeChild child, boolean withSession) {
 		AtomicReference<FakeChild> process = new AtomicReference<>(child);
 		ClientSubServerHost host = new ClientSubServerHost(
 			plan -> new SubServerProcess(plan, (command, directory) -> process.get(), log::add,
@@ -117,7 +133,9 @@ class ClientSubServerHostTest {
 				}),
 			(port, token, timeout) -> SubServerTransport.over(openLink(), outbound, token),
 			log::add, 1_000);
-		host.session(new java.util.UUID(0L, 0xAA));
+		if (withSession) {
+			host.session(new java.util.UUID(0L, 0xAA));
+		}
 		return host;
 	}
 
@@ -138,8 +156,12 @@ class ClientSubServerHostTest {
 	}
 
 	private SubServerRuntime.Plan plan() {
+		return plan(() -> { });
+	}
+
+	private SubServerRuntime.Plan plan(AutoCloseable retention) {
 		return new SubServerRuntime.Plan(temp, List.of("java", "Main"), temp.resolve("token"), TOKEN, temp,
-			() -> { });
+			retention);
 	}
 
 	private static void awaitStage(ClientSubServerHost host, SubServerLifecycle.Stage expected) {
