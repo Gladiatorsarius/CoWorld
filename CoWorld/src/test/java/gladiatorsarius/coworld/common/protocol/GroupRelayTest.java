@@ -133,4 +133,11 @@ class GroupRelayTest {
 		assertFalse(GroupRelay.isInstalledFrame(new byte[] {GroupRelay.GROUP_INSTALLED}));
 		assertThrows(IllegalArgumentException.class, () -> GroupRelay.installedFrame(null));
 	}
+	@Test
+	void aFrameBodyOfExactlyOneLinkFrameIsRefusedAndOneByteLessIsNot() {
+		byte[] atBoundary = new byte[SubServerLink.MAX_FRAME_BYTES];
+		assertThrows(IllegalArgumentException.class, () -> GroupRelay.framed(GroupRelay.GROUP, atBoundary));
+		byte[] justUnder = new byte[SubServerLink.MAX_FRAME_BYTES - 1];
+		assertEquals(SubServerLink.MAX_FRAME_BYTES, GroupRelay.framed(GroupRelay.GROUP, justUnder).length);
+	}
 }

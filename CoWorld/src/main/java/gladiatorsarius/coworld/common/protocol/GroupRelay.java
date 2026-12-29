@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.protocol;
 import gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupState;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
+import java.util.Objects;
 
 /**
  * The loopback-link frame that carries one entity group from the client to its child.
@@ -30,14 +31,27 @@ public final class GroupRelay {
 		try {
 			GroupPackets.GroupInstalled.CODEC.encode(body, answer);
 			int length = body.readableBytes();
-			if (length >= SubServerLink.MAX_FRAME_BYTES) throw new IllegalArgumentException("answer too large");
-			byte[] frame = new byte[length + 1];
-			frame[0] = GROUP_INSTALLED;
-			body.getBytes(body.readerIndex(), frame, 1, length);
-			return frame;
+			byte[] payload = new byte[length];
+			body.getBytes(body.readerIndex(), payload, 0, length);
+			return framed(GROUP_INSTALLED, payload);
 		} finally {
 			body.release();
 		}
+	}
+
+	/**
+	 * One link frame: the tag, then the body. The body has to leave room for the tag, and a body at the link's
+	 * frame limit is refused rather than written, so a reader never sees a frame it cannot hold.
+	 */
+	static byte[] framed(byte tag, byte[] body) {
+		Objects.requireNonNull(body, "body");
+		if (body.length >= SubServerLink.MAX_FRAME_BYTES) {
+			throw new IllegalArgumentException("frame body does not fit one link frame");
+		}
+		byte[] frame = new byte[body.length + 1];
+		frame[0] = tag;
+		System.arraycopy(body, 0, frame, 1, body.length);
+		return frame;
 	}
 
 	/** Whether this frame is an install answer. */
@@ -67,14 +81,9 @@ public final class GroupRelay {
 		try {
 			EntityGroupState.CODEC.encode(body, group);
 			int length = body.readableBytes();
-			// The frame is the tag plus the body, so the body has to leave room for that one byte.
-			if (length >= SubServerLink.MAX_FRAME_BYTES) {
-				throw new IllegalArgumentException("entity group does not fit a link frame");
-			}
-			byte[] frame = new byte[length + 1];
-			frame[0] = GROUP;
-			body.getBytes(body.readerIndex(), frame, 1, length);
-			return frame;
+			byte[] payload = new byte[length];
+			body.getBytes(body.readerIndex(), payload, 0, length);
+			return framed(GROUP, payload);
 		} finally {
 			body.release();
 		}
