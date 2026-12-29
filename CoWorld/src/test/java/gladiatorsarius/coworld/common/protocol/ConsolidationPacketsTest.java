@@ -10,18 +10,20 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /** The preparation pair a cross-owner consolidation travels on: the source's observation and the receipt for it. */
 class ConsolidationPacketsTest {
     private static final Identifier WORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
+    private static final UUID HISTORY = new UUID(0, 7);
 
     @Test
     void aPreparedObservationRoundTrips() {
         var prepared = new ConsolidationPackets.Prepared(List.of(
-                new ConsolidationPackets.History(WORLD, 12, Map.of(new ChunkPos(3, -7), 4L, new ChunkPos(-2, 5), 9L)),
-                new ConsolidationPackets.History(WORLD, 40, Map.of(new ChunkPos(8, 8), 1L))));
+                new ConsolidationPackets.History(WORLD, HISTORY, 12, Map.of(new ChunkPos(3, -7), 4L, new ChunkPos(-2, 5), 9L)),
+                new ConsolidationPackets.History(WORLD, HISTORY, 40, Map.of(new ChunkPos(8, 8), 1L))));
 
         var decoded = roundTrip(ConsolidationPackets.Prepared.CODEC, prepared);
 
@@ -39,8 +41,8 @@ class ConsolidationPacketsTest {
 
     @Test
     void anObservationThatNamesAMemberTwiceIsRefused() {
-        var first = new ConsolidationPackets.History(WORLD, 1, Map.of(new ChunkPos(0, 0), 1L));
-        var second = new ConsolidationPackets.History(WORLD, 2, Map.of(new ChunkPos(0, 0), 2L));
+        var first = new ConsolidationPackets.History(WORLD, HISTORY, 1, Map.of(new ChunkPos(0, 0), 1L));
+        var second = new ConsolidationPackets.History(WORLD, HISTORY, 2, Map.of(new ChunkPos(0, 0), 2L));
 
         assertThrows(IllegalArgumentException.class,
                 () -> new ConsolidationPackets.Prepared(List.of(first, second)));
@@ -50,7 +52,7 @@ class ConsolidationPacketsTest {
     void anEmptyObservationIsRefused() {
         assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.Prepared(List.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> new ConsolidationPackets.History(WORLD, 0, Map.of()));
+                () -> new ConsolidationPackets.History(WORLD, HISTORY, 0, Map.of()));
         assertThrows(IllegalArgumentException.class,
                 () -> new ConsolidationPackets.Applied(WORLD, Set.of(), true));
     }
@@ -60,6 +62,7 @@ class ConsolidationPacketsTest {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         buf.writeVarInt(1);
         CoWorldPackets.writeIntLengthUtf(buf, WORLD.toString(), ConsolidationPackets.MAX_DIMENSION_BYTES);
+        buf.writeUUID(HISTORY);
         buf.writeLong(5);
         buf.writeVarInt(2);
         // The second member sorts before the first, which a sender never writes.
@@ -87,7 +90,7 @@ class ConsolidationPacketsTest {
     void aDimensionBeyondItsBoundIsRefused() {
         var longPath = "x".repeat(ConsolidationPackets.MAX_DIMENSION_BYTES);
         var history = new ConsolidationPackets.History(
-                Identifier.fromNamespaceAndPath("minecraft", longPath), 1, Map.of(new ChunkPos(0, 0), 1L));
+                Identifier.fromNamespaceAndPath("minecraft", longPath), HISTORY, 1, Map.of(new ChunkPos(0, 0), 1L));
         var prepared = new ConsolidationPackets.Prepared(List.of(history));
         var buf = new FriendlyByteBuf(Unpooled.buffer());
 
@@ -95,11 +98,17 @@ class ConsolidationPacketsTest {
     }
 
     @Test
+    void aHistoryWithoutAnIdIsRefused() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new ConsolidationPackets.History(WORLD, null, 1, Map.of(new ChunkPos(0, 0), 1L)));
+    }
+
+    @Test
     void aNegativeBoundaryOrVersionIsRefused() {
         assertThrows(IllegalArgumentException.class,
-                () -> new ConsolidationPackets.History(WORLD, -1, Map.of(new ChunkPos(0, 0), 1L)));
+                () -> new ConsolidationPackets.History(WORLD, HISTORY, -1, Map.of(new ChunkPos(0, 0), 1L)));
         assertThrows(IllegalArgumentException.class,
-                () -> new ConsolidationPackets.History(WORLD, 1, Map.of(new ChunkPos(0, 0), -1L)));
+                () -> new ConsolidationPackets.History(WORLD, HISTORY, 1, Map.of(new ChunkPos(0, 0), -1L)));
     }
 
     @Test
@@ -109,14 +118,14 @@ class ConsolidationPacketsTest {
             versions.put(new ChunkPos(index, 0), 1L);
         }
 
-        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.History(WORLD, 1, versions));
+        assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.History(WORLD, HISTORY, 1, versions));
     }
 
     @Test
     void anObservationBeyondItsHistoryBoundIsRefused() {
         var histories = new java.util.ArrayList<ConsolidationPackets.History>();
         for (int index = 0; index <= ConsolidationPackets.MAX_HISTORIES; index++) {
-            histories.add(new ConsolidationPackets.History(WORLD, 1, Map.of(new ChunkPos(index, 0), 1L)));
+            histories.add(new ConsolidationPackets.History(WORLD, HISTORY, 1, Map.of(new ChunkPos(index, 0), 1L)));
         }
 
         assertThrows(IllegalArgumentException.class, () -> new ConsolidationPackets.Prepared(histories));
@@ -149,6 +158,7 @@ class ConsolidationPacketsTest {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         buf.writeVarInt(1);
         CoWorldPackets.writeIntLengthUtf(buf, "not a valid identifier", ConsolidationPackets.MAX_DIMENSION_BYTES);
+        buf.writeUUID(HISTORY);
         buf.writeLong(1);
         buf.writeVarInt(1);
         buf.writeInt(0);
@@ -162,7 +172,7 @@ class ConsolidationPacketsTest {
     void theLowestLegalBoundaryAndVersionRoundTrip() {
         // Zero is legal for both, and only a payload that carries it tells a `>= 0` refusal apart from a `< 0` one.
         var prepared = new ConsolidationPackets.Prepared(List.of(
-                new ConsolidationPackets.History(WORLD, 0, Map.of(new ChunkPos(0, 0), 0L))));
+                new ConsolidationPackets.History(WORLD, HISTORY, 0, Map.of(new ChunkPos(0, 0), 0L))));
 
         assertEquals(prepared, roundTrip(ConsolidationPackets.Prepared.CODEC, prepared));
     }
@@ -174,7 +184,7 @@ class ConsolidationPacketsTest {
             versions.put(new ChunkPos(index, 0), 1L);
         }
 
-        var history = new ConsolidationPackets.History(WORLD, 1, versions);
+        var history = new ConsolidationPackets.History(WORLD, HISTORY, 1, versions);
 
         assertEquals(ConsolidationPackets.MAX_HISTORY_CHUNKS, history.versions().size());
     }
@@ -183,7 +193,7 @@ class ConsolidationPacketsTest {
     void anObservationAtExactlyItsHistoryBoundIsAccepted() {
         var histories = new java.util.ArrayList<ConsolidationPackets.History>();
         for (int index = 0; index < ConsolidationPackets.MAX_HISTORIES; index++) {
-            histories.add(new ConsolidationPackets.History(WORLD, 1, Map.of(new ChunkPos(index, 0), 1L)));
+            histories.add(new ConsolidationPackets.History(WORLD, HISTORY, 1, Map.of(new ChunkPos(index, 0), 1L)));
         }
 
         assertEquals(ConsolidationPackets.MAX_HISTORIES, new ConsolidationPackets.Prepared(histories).histories().size());
@@ -207,7 +217,7 @@ class ConsolidationPacketsTest {
             versions.put(new ChunkPos(index, 0), 1L);
         }
         var prepared = new ConsolidationPackets.Prepared(List.of(
-                new ConsolidationPackets.History(WORLD, 1, versions)));
+                new ConsolidationPackets.History(WORLD, HISTORY, 1, versions)));
 
         assertEquals(prepared, roundTrip(ConsolidationPackets.Prepared.CODEC, prepared));
     }
@@ -235,7 +245,7 @@ class ConsolidationPacketsTest {
     @Test
     void eachPayloadAnswersItsOwnType() {
         var prepared = new ConsolidationPackets.Prepared(List.of(
-                new ConsolidationPackets.History(WORLD, 1, Map.of(new ChunkPos(0, 0), 1L))));
+                new ConsolidationPackets.History(WORLD, HISTORY, 1, Map.of(new ChunkPos(0, 0), 1L))));
         var applied = new ConsolidationPackets.Applied(WORLD, Set.of(new ChunkPos(0, 0)), true);
 
         assertEquals(ConsolidationPackets.Prepared.TYPE, prepared.type());

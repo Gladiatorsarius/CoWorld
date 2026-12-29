@@ -88,6 +88,11 @@ public final class OwnershipLedger {
 		TransferUnit unit() {
 			return unit;
 		}
+
+		/** The members this hold covers, with the committed facts the reservation checked. Read-only. */
+		Map<ChunkPos, HeldMember> members() {
+			return members;
+		}
 	}
 
 	/** Actual committed facts captured by the all-members reservation check. A new chunk has no floor. */

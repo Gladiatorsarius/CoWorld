@@ -15,6 +15,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * The preparation half of a cross-owner consolidation: what a source prepared, and the real server's receipt.
@@ -42,13 +43,16 @@ public final class ConsolidationPackets {
     }
 
     /**
-     * One history the source holds, as it prepared it: the chunks of one unit history, the completed tick they share
-     * and each chunk's version at that tick. The generation is not here: the real server knows the generation it holds
+     * One history the source holds, as it prepared it: the history it belongs to, the completed tick its members share
+     * and each chunk's version at that tick. The history id is what the destination's own installed scope is keyed by,
+     * so the receipt compares like with like. The generation is not here: the real server knows the generation it holds
      * each member at, so it supplies that rather than trusting a peer's claim about it.
      */
-    public record History(Identifier dimension, long completedTick, Map<ChunkPos, Long> versions) {
+    public record History(Identifier dimension, UUID id, long completedTick, Map<ChunkPos, Long> versions) {
         public History {
-            if (dimension == null || completedTick < 0) throw new IllegalArgumentException("invalid history boundary");
+            if (dimension == null || id == null || completedTick < 0) {
+                throw new IllegalArgumentException("invalid history boundary");
+            }
             if (versions == null || versions.isEmpty() || versions.size() > MAX_HISTORY_CHUNKS) {
                 throw new IllegalArgumentException("invalid history member count");
             }
@@ -94,6 +98,7 @@ public final class ConsolidationPackets {
             writeCount(buf, value.histories.size());
             for (var history : value.histories) {
                 writeDimension(buf, history.dimension());
+                buf.writeUUID(history.id());
                 buf.writeLong(history.completedTick());
                 List<ChunkPos> chunks = ordered(history.versions().keySet());
                 writeCount(buf, chunks.size());
@@ -111,6 +116,7 @@ public final class ConsolidationPackets {
                 List<History> histories = new ArrayList<>(count);
                 for (int index = 0; index < count; index++) {
                     Identifier dimension = readDimension(buf);
+                    UUID id = buf.readUUID();
                     long completedTick = buf.readLong();
                     int members = readCount(buf, MAX_HISTORY_CHUNKS);
                     Map<ChunkPos, Long> versions = new LinkedHashMap<>();
@@ -126,7 +132,7 @@ public final class ConsolidationPackets {
                         previousX = x;
                         previousZ = z;
                     }
-                    histories.add(new History(dimension, completedTick, versions));
+                    histories.add(new History(dimension, id, completedTick, versions));
                 }
                 requireFullyRead(buf);
                 return new Prepared(histories);
