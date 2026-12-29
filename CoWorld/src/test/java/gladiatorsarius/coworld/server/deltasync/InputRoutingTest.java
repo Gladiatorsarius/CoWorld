@@ -47,6 +47,19 @@ class InputRoutingTest {
 	}
 
 	@Test
+	void aResumeForATargetRoutedElsewhereIsRefused() {
+		InputRouting routing = new InputRouting();
+		routing.forward(CHUNK, OWNER, GENERATION, CAUSE, UPDATE);
+		assertTrue(routing.pause(CHUNK, OWNER, GENERATION), "the target is held for an attempt");
+
+		assertFalse(routing.resume(CHUNK, OTHER_OWNER, GENERATION),
+			"another session's resume is not this target's");
+		assertTrue(routing.paused(CHUNK), "so the target stays held");
+		assertTrue(routing.resume(CHUNK, OWNER, GENERATION), "its own route releases it");
+		assertFalse(routing.paused(CHUNK));
+	}
+
+	@Test
 	void theFirstActionIsForwardedAsSequenceOne() {
 		InputRouting routing = new InputRouting();
 

@@ -96,6 +96,59 @@ class ServerInputLanesTest {
 	}
 
 	@Test
+	void aPauseHoldsTheTargetOnlyForTheRouteThatOwnsIt() {
+		var lanes = new ServerInputLanes();
+		var other = new UUID(0L, 0xBB);
+		lanes.joined(SESSION);
+		lanes.joined(other);
+		lanes.routing(SESSION).orElseThrow().forward(KEY, SESSION, 4, new UUID(0L, 1L), update());
+
+		assertFalse(lanes.paused(SESSION, KEY), "a target nothing paused is not held");
+		assertTrue(lanes.pause(KEY, SESSION, 4), "the owning route pauses its target");
+		assertTrue(lanes.paused(SESSION, KEY), "and the action waiting on it can see that");
+		assertFalse(lanes.paused(other, KEY), "another session's target is not held by this one");
+		assertFalse(lanes.pause(KEY, SESSION, 5), "a target routed at another generation is not this pause");
+		assertTrue(lanes.paused(SESSION, KEY), "and the target is still held at the generation it is routed to");
+	}
+
+	@Test
+	void aResumeReleasesTheTargetAndOnlyItsOwnRouteCanDoIt() {
+		var lanes = new ServerInputLanes();
+		var other = new UUID(0L, 0xBB);
+		lanes.joined(SESSION);
+		lanes.joined(other);
+		lanes.routing(SESSION).orElseThrow().forward(KEY, SESSION, 4, new UUID(0L, 1L), update());
+		assertTrue(lanes.pause(KEY, SESSION, 4), "the target is held for an attempt");
+
+		assertFalse(lanes.resume(KEY, SESSION, 5), "a release at another generation is not this target's");
+		assertTrue(lanes.paused(SESSION, KEY), "so it is still held");
+		assertTrue(lanes.resume(KEY, SESSION, 4), "the owning route releases it");
+		assertFalse(lanes.paused(SESSION, KEY), "and the action waiting on it is free to go");
+	}
+
+	@Test
+	void aHandoverAdoptsATargetForASessionThatHadNoRouteYet() {
+		var lanes = new ServerInputLanes();
+		var next = new UUID(0L, 0xBB);
+		lanes.joined(SESSION);
+		lanes.routing(SESSION).orElseThrow().forward(KEY, SESSION, 4, new UUID(0L, 1L), update());
+
+		assertTrue(lanes.handOver(KEY, SESSION, next, 5), "the target moves to a session that had no route");
+
+		var adopted = lanes.routing(next).orElseThrow().route(KEY).orElseThrow();
+		assertEquals(next, adopted.ownerSession());
+		assertEquals(5, adopted.generation());
+	}
+
+	@Test
+	void aHandoverFromASessionWithNoRouteAtAllMovesNothing() {
+		var lanes = new ServerInputLanes();
+
+		assertFalse(lanes.handOver(KEY, SESSION, new UUID(0L, 0xBB), 5),
+			"a session that never had a route has nothing to hand over");
+	}
+
+	@Test
 	void aHandoverForATargetTheSourceNeverHeldMovesNothing() {
 		var lanes = new ServerInputLanes();
 		lanes.joined(SESSION);
