@@ -14,7 +14,10 @@ from pathlib import Path
 
 PROPERTIES = 'CoWorld/gradle.properties'
 LEGACY = ('v0.4.0-alpha', '13ade707a6274d43f832a664e27484c090a5a99a')
-REQUIRED_JOBS = {'build', 'client-start', 'mutation', 'server-smoke'}
+REQUIRED_JOBS = {'build', 'client-start', 'gametest', 'mutation', 'server-smoke'}
+# The commit type decides the bump: a feature is a minor, a fix or a performance change a patch. A `!`
+# in the type, or a breaking footer, makes it a major whatever the type says.
+BUMPS = {'feat': 2, 'fix': 1, 'perf': 1}
 BOT_ID = 373504462
 BOT_LOGIN = 'coworld-release[bot]'
 REPO_ID = 1466975169
@@ -39,6 +42,9 @@ MAIN_PR = {'pull_request': {
 
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
+NOTES_LIMIT = 60000
+VERSION_SECTION = re.compile(r'^#{1,6}[ \t]*Version description[ \t]*$', re.IGNORECASE | re.MULTILINE)
+VERSION_HEADING = re.compile(r'^#{1,6}[ \t]+\S')
 VERSION = re.compile(rb'^version=((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-alpha)$', re.MULTILINE)
 
 
@@ -133,21 +139,53 @@ def release_anchor(repository, base, repo):
     return tag_commit
 
 
+BREAKING_FOOTER = re.compile(r'^BREAKING[ -]CHANGE:[ \t]+\S')
+TRAILER_LINE = re.compile(r'^[A-Za-z][A-Za-z0-9-]*(?:[ -][A-Za-z0-9-]+)*:[ \t]+\S')
+
+
+def breaking_trailer(body):
+    """Whether a trailer paragraph of a body carries a breaking footer, which is where git puts trailers.
+
+    Reading the whole body would take prose that mentions the footer, or a message that quotes one, as a
+    breaking change and plan a major for it. git writes trailers as a paragraph of trailer-shaped lines, so
+    the paragraphs are walked from the end while they hold nothing but those lines: the footer is found
+    where it sits, above the `Signed-off-by:` that `git commit -s` adds in a paragraph of its own.
+    """
+    for paragraph in reversed(re.split(r'\n[ \t]*\n', body.rstrip())):
+        lines = [line for line in paragraph.splitlines() if line.strip()]
+        if not lines or not all(TRAILER_LINE.match(line) for line in lines):
+            return False
+        if any(BREAKING_FOOTER.match(line) for line in lines):
+            return True
+    return False
+
+
+def commit_summary(subject, body):
+    """The one line a commit stands for when it carries no version description.
+
+    GitHub's default merge message keeps only the pull request title and records it on the first body
+    line, so a merge commit stands for that title rather than for the message's first line.
+    """
+    if subject.startswith('Merge pull request #'):
+        return next((line for line in body.splitlines() if line.strip()), subject)
+    return subject
+
+
 def next_version(repository, anchor, base):
     version = version_at(repository, base)
     major, minor, patch = map(int, version.removesuffix('-alpha').split('.'))
     bump = 0
     for commit in git(repository, 'rev-list', '--first-parent', f'{anchor}..{base}').splitlines():
         subject, _, body = git(repository, 'show', '-s', '--format=%s%n%b', commit).partition('\n')
-        if subject.startswith('Merge pull request #'):
-            # GitHub's default merge message records the PR title on its first body line.
-            subject = next((line for line in body.splitlines() if line.strip()), '')
-        elif re.search(r'^BREAKING[ -]CHANGE:', body, re.MULTILINE):
+        # A footer counts on any commit, a merge included, because a merge message that carries the PR
+        # description carries its trailers too; GitHub's default message carries only the title.
+        if breaking_trailer(body):
             bump = 3
+        subject = commit_summary(subject, body)
         header, sep, _ = subject.partition(':')
         if sep:
             kind = header.split('(', 1)[0].lower()
-            bump = max(bump, 3 if '!' in header else {'feat': 2, 'fix': 1}.get(kind, 0))
+            bump = max(bump, 3 if '!' in header else BUMPS.get(kind, 0))
     return (None, f'{major}.{minor}.{patch + 1}-alpha', f'{major}.{minor + 1}.0-alpha', f'{major + 1}.0.0-alpha')[bump]
 
 
@@ -235,7 +273,7 @@ def stage_build(repo, base, commit, *, pilot_branch=None):
         return None
     run_id, attempt = run.get('id'), run.get('run_attempt')
     if not (type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0 and run.get('conclusion') == 'success'):
-        raise ReleaseError('the exact staged build has not succeeded; re-run all four jobs before retrying')
+        raise ReleaseError('the exact staged build has not succeeded; re-run all five jobs before retrying')
     attempt_endpoint = f'{endpoint}/runs/{run_id}/attempts/{attempt}'
     attempt_run = api(attempt_endpoint)
     if (not matches(attempt_run) or attempt_run.get('id') != run_id or attempt_run.get('run_attempt') != attempt
@@ -251,7 +289,7 @@ def stage_build(repo, base, commit, *, pilot_branch=None):
                or type(job.get('id')) is not int or job['id'] <= 0
                or job.get('status') != 'completed' or job.get('conclusion') != 'success' for job in jobs)
         or len({job['id'] for job in jobs}) != len(REQUIRED_JOBS)):
-        raise ReleaseError('all four required jobs must succeed on the staged commit in the same attempt')
+        raise ReleaseError('all five required jobs must succeed on the staged commit in the same attempt')
     pages = api('--paginate', '--slurp', f'{endpoint}/runs/{run_id}/artifacts?per_page=100')
     expected_name = f'Release-candidate-{attempt}'
     artifacts = [artifact for page in pages for artifact in page['artifacts'] if artifact.get('name') == expected_name]
@@ -474,6 +512,73 @@ def publish(plan, repo, source, receipt):
         raise ReleaseError('release has no verified asset; retry the exact same checked commit')
 
 
+def version_description(message):
+    """Only the "Version description" section of a commit message, with template comments removed."""
+    match = VERSION_SECTION.search(message)
+    if not match:
+        return None
+    lines = []
+    for line in message[match.end():].splitlines():
+        if VERSION_HEADING.match(line):
+            break
+        lines.append(line)
+    return re.sub(r'<!--.*?-->', '', '\n'.join(lines), flags=re.DOTALL).strip()
+
+
+def release_notes(repository, previous, base):
+    """The release body: the "Version description" section of every commit main received for this version.
+
+    A commit that carries no section contributes its own summary line instead. Publishing must not depend
+    on every pull request having filled that section in: GitHub's default merge message keeps only the
+    title, and its default squash message lists the branch's commits instead of the pull request body, so
+    the section is often absent from main even when the pull request carried it. The version has already
+    landed by the time these notes are built, and a missing section would strand it as an unpublished
+    draft. Every commit that falls back is named in the job log.
+    """
+    blocks = []
+    for commit in git(repository, 'rev-list', '--first-parent', '--reverse', f'{previous}..{base}').splitlines():
+        message = git(repository, 'show', '-s', '--format=%B', commit)
+        description = version_description(message)
+        if not description:
+            subject, _, body = message.partition('\n')
+            description = commit_summary(subject, body)
+            print(f'{commit[:8]} carries no "Version description" section; the release body uses "{description}"')
+        blocks.append(description)
+    notes = '\n\n'.join(blocks)
+    if len(notes) > NOTES_LIMIT:
+        notes = notes[:NOTES_LIMIT].rstrip() + '\n\n[truncated]'
+    return notes
+
+
+def publish_release(plan, repo, source, base):
+    release = existing_release(repo, plan.tag)
+    if not release_identity(release, plan):
+        raise ReleaseError(f'{plan.tag} has no release to publish')
+    assets = release.get('assets', [])
+    if len(assets) != 1 or not uploaded_asset(plan, assets[0]):
+        raise ReleaseError(f'{plan.tag} has no complete matching release asset; publish nothing')
+    if release.get('draft') is False:
+        return
+    if release.get('draft') is not True:
+        raise ReleaseError('release draft state is unclear; publish nothing')
+    verified = assets[0]
+    notes = release_notes(source, release_anchor(source, base, repo), base)
+    if not notes:
+        raise ReleaseError('the released commits carry no message for the release body')
+    with tempfile.TemporaryDirectory(prefix='coworld-notes-') as temp:
+        file = Path(temp) / 'release-notes.md'
+        file.write_text(notes, encoding='utf-8')
+        command('gh', 'release', 'edit', plan.tag, '--repo', repo, '--draft=false', '--prerelease',
+                '--notes-file', str(file))
+    after = existing_release(repo, plan.tag)
+    published = after.get('assets', []) if release_identity(after, plan) else []
+    if (after is None or after.get('draft') is not False or after.get('prerelease') is not True
+        or len(published) != 1 or not uploaded_asset(plan, published[0])
+        or published[0].get('digest') != verified.get('digest')
+        or published[0].get('size') != verified.get('size')):
+        raise ReleaseError('publishing did not leave the verified asset in a published pre-release')
+
+
 def main(args):
     mode, repo, *values = args
     if repo != 'Gladiatorsarius/CoWorld':
@@ -508,7 +613,7 @@ def main(args):
         plan = validate_candidate(root, repo, base, sha, version)
         receipt = stage_build(repo, base, sha)
         if receipt is None:
-            raise ReleaseError('exact staged commit has not passed all four jobs')
+            raise ReleaseError('exact staged commit has not passed all five jobs')
         with tempfile.TemporaryDirectory(prefix='coworld-checked-') as temp:
             checked_jar(plan, repo, receipt, Path(temp))
         require_main_rules(repo, os.environ.get('REVIEWED_PR_RULESET_ID', ''))
@@ -520,6 +625,13 @@ def main(args):
         if main_tip(root) != plan.commit:
             raise ReleaseError('could not verify the exact landed commit')
         send_output(receipt=json.dumps({'commit': sha, **asdict(receipt)}, separators=(',', ':')))
+    elif mode == 'publish':
+        sha, = values
+        require_landed_first_parent(root, sha)
+        base = git(root, 'show', '-s', '--format=%P', sha)
+        version = version_at(root, sha)
+        plan = validate_candidate(root, repo, base, sha, version)
+        publish_release(plan, repo, root, base)
     elif mode in ('draft', 'resume-draft'):
         sha, = values
         require_landed_first_parent(root, sha)

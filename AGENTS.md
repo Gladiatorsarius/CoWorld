@@ -27,7 +27,7 @@ CoWorld ("Client-Offloaded World") is a single Fabric mod for Minecraft 26.3. It
 - Testing: follow docs/testing.md.
 
 ## Commits, branches, pull requests
-- Use Conventional Commits: `feat:`, `fix:`, `docs:`, etc. The PR title too.
+- Use Conventional Commits: `feat:`, `fix:`, `perf:`, `docs:`, etc. The type decides the release bump: `feat` minor, `fix` and `perf` patch, `!` in the type major. The PR title too.
 - Never add your own `Co-authored-by` to a commit.
 - Work in a local git clone, not the GitHub web editor.
 - Default flow: new branch, push when ready, open a draft PR. The PR text states which manual or in-game checks remain. Never merge without the developer's explicit instruction.
@@ -53,7 +53,3 @@ Before calling a change done:
 - Keep docs/loggingmessages.md up to date. Add every new log message in the same change.
 - Never log secrets or tokens.
 
-## Graphify code graph
-- graphify-out/ (graph.json, graph.html, GRAPH_REPORT.md) is generated and committed by CI on every push.
-- Query the graph before exploring code: graphify query "<question>" (also: explain, path, affected, god-nodes).
-- Never edit graphify-out/ by hand; CI is the only publisher.

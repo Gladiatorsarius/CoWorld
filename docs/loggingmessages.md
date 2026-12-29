@@ -22,6 +22,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[sync]` | `execution files admitted from cache player={}` | The client verified the existing revision without requesting transfers. |
 | `CoWorldServer` | `[sync]` | `admission declined player={} reason={}` | The client refused the revision; no bytes were published there. |
 | `CoWorldServer` | `[sync]` | `admission unavailable player={} reason={}` | No manifest could be offered: identity, root or artifact problem. |
+| `CoWorldServer` | `[sync]` | `selected roots the installation does not have {}` | The installation has no `config/`, `versions/` or `libraries/` folder; those roots are skipped, not fatal. |
+| `CoWorldServer` | `[ownership]` | `no client can be admitted reason=missing mods root {}; offloading stays off until it exists` | The installation has no `mods/` folder, so no mod set can be described and every session is declined. |
 | `CoWorldServer` | `[sync]` | `admission aborted player={} reason={}` | The transfer stopped fail-closed; nothing is admitted. |
 | `CoWorldServer` | `[sync]` | `manifest queue is full player={}` | The manifest worker could not take the new session. |
 | `CoWorldServer` | `[sync]` | `read queue saturated; declining the session` | The read worker could not queue another batch, so admission stops. |
@@ -44,9 +46,22 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `input delivery result={}` | One outside input arrived on the link and what the owning lane did with it: accepted, duplicate, conflict, wrong scope, malformed, retired, unowned or not a delivery. |
 | `CoWorldServer` | `[subserver]` | `link write failed reason={}` | A watermark frame could not be written to the real server; the reader reports the link ending. |
 | `CoWorldServer` | `[subserver]` | `stopping reason={}` | The child is exiting and why. |
+| `CoWorldServer` | `[entity]` | `group abandoned dimension={} lead={} reason={}` | A group was refused on its last allowed attempt and is left where it is; the reason names why it could not travel, and no more state is captured for it until the group or its destination changes. |
+| `CoWorldServer` | `[entity]` | `reconcile failed dimension={} reason={}` | One tick's entity reconcile threw for a level, so that level was not reconciled this tick; the next tick retries it. Said at normal level at most once every 30 seconds per level, because one entity that cannot be described stops the whole level and would otherwise be invisible. |
 | `CoWorldCommon` | `[adapter]` | `manifest invalid reason={}` | Manifest failed validation; the adapter declines every unit. |
 | `CoWorldCommon` | `[adapter]` | `accessor mismatch site={} target={} member={}` | A required accessor target or member is missing or incompatible. |
 | `CoWorldCommon` | `[adapter]` | `declined unit={} reason={}` | Terminal adapter decline for a unit, with the fail-closed reason. |
+
+| `CoWorldCommon` | `[install]` | `section refused chunk={} section=terrain reason={}` | A snapshot's terrain rows were refused at the paused install tail; the chunk keeps what it had and the install reports `REFUSED_TERRAIN`. |
+| `CoWorldCommon` | `[install]` | `section refused chunk={} section=metadata reason={}` | The metadata section was refused at the paused install tail, so the install stops before entities and reports `REFUSED_METADATA`. |
+| `CoWorldCommon` | `[install]` | `section refused chunk={} section=scheduled reason={}` | The scheduled-tick queues were refused at the paused install tail, so the install reports `REFUSED_SCHEDULED`. |
+| `CoWorldCommon` | `[install]` | `section refused chunk={} section=light reason={}` | Restoring the light threw at the paused install tail, so the install reports `REFUSED_LIGHT`. |
+| `CoWorldCommon` | `[install]` | `section refused chunk={} section=entities reason={}` | The entity restore threw at the paused install tail, so the install reports `REFUSED_ENTITIES`. |
+| `CoWorldCommon` | `[install]` | `entities refused chunk={} reason={} detail={}` | The entity restore reported a refusal outcome, with the outcome and the detail it carried. |
+| `CoWorldCommon` | `[install]` | `entities refused chunk={} detail={}` | The chunk's recaptured entity list is not the snapshot's, at the one tail where the two can be compared; the differing entities are named. |
+| `CoWorldCommon` | `[install]` | `entities refused chunk={} reason={}` | Comparing the recaptured entities with the snapshot threw, so the install reports `REFUSED_ENTITIES`. |
+| `CoWorldCommon` | `[install]` | `light refused chunk={} reason={}` | The light the engine published is not the snapshot's, and waiting for a later tail cannot change that. |
+| `CoWorldCommon` | `[install]` | `recapture differs chunk={} fields={} sub_tick expected={} captured={}` | The recapture at the verification tail disagrees with the snapshot: which fields differ, and the expected and captured sub-tick counts. |
 
 ## Debug
 
@@ -94,6 +109,21 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[playerborder]` | `standby cancelled player={} previous={}` | A standby was cancelled without changing authority, because the player turned away or a teleport ended the prediction. |
 | `CoWorldServer` | `[playerborder]` | `crossing player={} from={} to={} generation={} tick={} teleport={}` | A player's authoritative chunk changed hands: the source and destination simulator, the destination generation, the completed tick that produced the position, and whether a teleport rather than a walk crossed it. The transfer it names is owed until a player-state transfer installs it. |
 | `CoWorldServer` | `[playerborder]` | `authority follows ledger player={} from={} to={} reason={}` | The authority view took the ledger's committed owner again because the transfer it recorded cannot be installed yet; the reason names the crossing or the uninstalled ticket. |
+| `CoWorldServer` | `[playerborder]` | `state did not reach the child player={} session={} why={}` | A state that was read could not be sent down: the freeze is lifted, the player keeps publishing from here, and the reason is named. The crossing is not retried - the player is back where they were before it. |
+| `CoWorldServer` | `[playerborder]` | `crossing refused, player frozen for another child player={} held_by={} asked_for={}` | A player frozen for one child crossed into another child's unit. The child that holds them keeps them - it has the only copy of their state - so the crossing changes nothing and no state is read. |
+| `CoWorldServer` | `[playerborder]` | `crossing refused, child already holds a player player={} session={}` | A player crossed into a child that is already simulating someone else. A child holds one player, so the crossing changes nothing and the player keeps publishing from here. |
+| `CoWorldServer` | `[playerborder]` | `crossing moves nothing player={} crossing={}` | A crossing was handed on but named no unit to move the player between - the position is not covered by any unit on either side, or it did not leave the unit it was in. Nothing was frozen and no state went down. |
+| `CoWorldServer` | `[playerborder]` | `release for a lifted freeze failed player={} session={} reason={} why={}` | Telling a child to stop publishing a player threw on that player's connection. The lift still happened and the other players in the same session are still reported; the child in question is left to its own deadline. |
+| `CoWorldServer` | `[playerborder]` | `second freeze refused player={} held_by={} asked_for={}` | A player already frozen for one child was asked to freeze for another: the first child holds the only copy of their state, so the crossing is refused and the player stays with the child that holds them. |
+| `CoWorldServer` | `[playerborder]` | `freezes lifted for a session session={} lifted={} reason={}` | A child session ended or was reclaimed while it still held frozen players: the session, how many players were lifted, and why. This is the only record a reclaim or a disconnect lift leaves, because the per-player line is written by the single lift path and these do not go through it. |
+| `CoWorldServer` | `[playerborder]` | `freezes reclaimed lifted={} reason={}` | Every freeze was dropped at once - a shutdown, or a failure that left nobody to lift them one by one: how many were dropped and why. |
+| `CoWorldServer` | `[playerborder]` | `freeze lifted player={} session={} reason={}` | A freeze ended, with why: the player came home, or the session was reclaimed because the state it carried was lost. A reclaim unfreezes the player without their state coming back, so this line is the only record that it happened. |
+| `CoWorldServer` | `[playerborder]` | `returned state player={} result={} unfrozen={}` | A state arrived back from the child that was publishing the player: the install's result and whether that lifted the freeze. A refusal is logged with its own result, so a state this server never sent reads as a refusal rather than as a stale one. |
+| `CoWorldServer` | `[playerborder]` | `returned state could not be applied player={} why={}` | A returned state could not be read or installed: the freeze stays and the deadline is what recovers the player, because a throw here would come out of a packet handler. |
+| `CoWorldServer` | `[playerborder]` | `release did not reach the child player={} session={} why={}` | Telling a child to stop publishing a player threw on that player's connection - usual during a disconnect or a shutdown. The freeze was lifted anyway and the child is left to its own deadline. |
+| `CoWorldServer` | `[playerborder]` | `returned state for another player dropped player={} from={}` | A returned state named a different player than the connection it arrived on, so nothing was read and nothing installed. |
+| `CoWorldServer` | `[playerborder]` | `position dropped player={} reason={}` | A position frame from a child was refused before it moved anybody: the player it named and the reason the relay refused it. |
+| `CoWorldServer` | `[playerborder]` | `position for another player dropped player={} from={}` | A position frame named a different player than the connection it arrived on, so it was dropped. |
 | `CoWorldServer` | `[rejoin]` | `declared hashes session={} dimension={} declared={} kept={}` | A session declared the chunks it already holds: how many it named and how many the exchange kept for comparison. |
 | `CoWorldServer` | `[rejoin]` | `declared hashes refused session={} held={} declared={}` | A declaration was dropped whole because the session already holds as many declared chunks as it may. |
 | `CoWorldServer` | `[rejoin]` | `answered session={} chunk={},{} decision={} bytes={}` | One capture was settled against a declared hash and the client was told the outcome, so it knows whether its copy stands. |
@@ -101,6 +131,11 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[rejoin]` | `child hash refused chunk={},{} reason=held` | A child was asked about a chunk it cannot take on because it already holds as many as it may. |
 | `CoWorldServer` | `[rejoin]` | `child hash gave up chunk={},{} reason=unprobed` | A child never learned whether the chunk exists, so the chunk is left out of the answer rather than loaded on a guess. |
 | `CoWorldServer` | `[rejoin]` | `child hash released chunk={},{} reason=timeout` | A held chunk was not produced within the hold window and its hold ended, so the chunk is left out of the answer. |
+| `CoWorldServer` | `[rejoin]` | `child hash question dimension={} asked={} held={}` | A child took a client's rejoin question: what it was asked for and how much of it it can answer. |
+| `CoWorldServer` | `[rejoin]` | `child hash answered dimension={} chunks={}` | A child sent one dimension's answer: how many chunks it could still produce for the client. |
+| `CoWorldServer` | `[rejoin]` | `child hash unreadable chunk={},{} reason={}` | A child could not read its own region file for a chunk, so the chunk is left out rather than assumed present. |
+| `CoWorldServer` | `[rejoin]` | `child hash capture refused chunk={},{} reason={}` | A held chunk could not be captured at the tail, so the hold continues until its timeout and the chunk is left out. |
+| `CoWorldServer` | `[rejoin]` | `child hash capture refused chunk={},{} reason=size` | A held chunk's capture was larger than the canonical limits allow, so it is left out of the answer. |
 | `CoWorldClient` | `[rejoin]` | `asked child for cached chunks messages={} radius={}` | The client asked its own child which cached chunks it can still produce, and how wide the area was. |
 | `CoWorldClient` | `[rejoin]` | `child answered cached chunks dimension={} chunks={}` | The child answered for one dimension: how many chunks it can still produce for this client. |
 | `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
@@ -155,8 +190,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `link listening port={}` | The loopback link socket is bound and announced. |
 | `CoWorldServer` | `[subserver]` | `snapshot received chunk={} version={} bytes={}` | One chunk snapshot arrived for this child: its coordinates, the version the boundary carries and the canonical byte count. It waits for the next paused tail. |
 | `CoWorldServer` | `[subserver]` | `snapshot dropped reason={}` | A snapshot frame did not decode; it is dropped and the child keeps running. |
-| `CoWorldClient` | `[subserver]` | `no child to send a snapshot to` | A snapshot arrived from the real server while this client runs no child; it is dropped rather than queued. |
-| `CoWorldClient` | `[subserver]` | `snapshot to the child failed reason={}` | The loopback link refused a snapshot frame; the child will ask for it again with a fresh attempt. |
+| `CoWorldClient` | `[subserver]` | `no child to send a frame to` | A frame arrived from the real server while this client runs no child; it is dropped rather than queued. |
+| `CoWorldClient` | `[subserver]` | `frame to the child failed reason={}` | The loopback link refused a frame; the child asks for it again with a fresh attempt. |
 | `CoWorldServer` | `[subserver]` | `session accepted session={}` | The client told the child which session the real server accepted, so a commit can be attributed to this child rather than to the other sub-server of a sub-to-sub handover. |
 | `CoWorldServer` | `[subserver]` | `frame dropped bytes={} reason={}` | A frame the client relayed did not decode as a handover message; it is dropped and the link stays up. |
 | `CoWorldServer` | `[subserver]` | `stop attempt={} unit={}` | The real server asked this child to stop this unit for an attempt; the unit is remembered for its commit and nothing is loaded yet. |
@@ -169,6 +204,33 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `chunk tracking refused chunk={} reason={}` | An installed chunk is not produced: the level is not loaded, or the baseline the producer captured did not verify. |
 | `CoWorldServer` | `[subserver]` | `handover step ignored kind={}` | A handover message this child has no use for arrived; it changed nothing. |
 
+| `CoWorldServer` | `[ownership]` | `offer held back by a child failure offer={} session={} failures={} unit={}` | A won claim was not offered to a destination whose child recently failed; the cooldown count and the unit are named, so a failing chunk cannot loop. |
+| `CoWorldServer` | `[disconnect]` | `offers held back session={} failures={} until={}` | A session's child failed, so it takes no new offers until the named tick; the failure count it carries is named with it. |
+| `CoWorldServer` | `[disconnect]` | `session timed out session={} reclaimed={} kept={}` | A session's completed-cycle liveness timer expired: how many chunks went back to the real server and how many a live attempt still fenced. |
+| `CoWorldServer` | `[subserver]` | `snapshot pending verification chunk={} tick={}` | The install is correct so far but the engine has not published the light it queued yet, so the chunk waits at the given snapshot tick. |
+| `CoWorldServer` | `[subserver]` | `snapshot verified chunk={} tick={} version={}` | The install verified at the given tail, and the chunk's version anchor was published with the completed tick and version. |
+| `CoWorldClient` | `[rejoin]` | `declared cached chunks count={} radius={} view={}` | The client declared its cached chunks for this join: how many it sent, the radius it covered and its view radius. |
+| `CoWorldClient` | `[subserver]` | `snapshot part for another session refused` | A snapshot part named a session this client does not serve, so it was dropped instead of relayed. |
+| `CoWorldClient` | `[subserver]` | `snapshot part refused reason={}` | The snapshot reassembler refused a part and names why. |
+| `CoWorldServer` | `[entity]` | `group sent dimension={} lead={} members={} tick={} attempt={}` | A group's lead crossed to another owner: the whole group's complete state was handed to that owner's connection, and every member is held until the install is reported. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=incomplete` | The source no longer holds every member, so the group cannot travel whole; it is planned again at the next completed tick. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=no connection` | The destination owner has no live connection, or the send itself threw because the connection was closing, so nothing was sent and the group stays where it is. |
+| `CoWorldServer` | `[entity]` | `group released dimension={} lead={} reason=no install` | A group stayed held past the transfer timeout without the destination reporting the install, so the hold ended and the group stays with the owner it has; the next attempt waits the backoff. |
+| `CoWorldServer` | `[entity]` | `install report refused lead={} attempt={} installed={}` | A destination's answer named an attempt the server is not holding, or came from a player with no accepted session, so no hold ended and no authority moved. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=too large` | The group's encoded payload is larger than one loopback link frame carries, so it could never be installed; nothing was held and the next attempt waits the backoff. |
+| `CoWorldServer` | `[entity]` | `group not sent dimension={} lead={} reason=member held` | Another group already holds one of this group's members, so nothing was sent and nothing was held; the next attempt waits the backoff. |
+| `CoWorldServer` | `[entity]` | `group released dimension={} lead={} reason=members changed` | The group's membership changed while its payload was in flight, so the payload can no longer describe the group; the hold ended and the group is planned again after the backoff. |
+| `CoWorldServer` | `[entity]` | `group released dimension={} lead={} reason=destination moved` | The lead chunk's committed ownership moved while the group's payload was in flight, so the destination it was sent to no longer owns that chunk; the hold ended here instead of waiting out the transfer window, and the group is planned again at the next boundary. |
+| `CoWorldServer` | `[entity]` | `group released dimension={} lead={} reason=no longer offloaded` | The level stopped being offloaded, so the reconcile no longer runs for it and the hold it carried ended here; the group stays with the owner it has and nothing is retried. |
+| `CoWorldServer` | `[entity]` | `group kept dimension={} lead={} reason=real server` | The group's destination is the real server, which already holds it: its authority moved and no payload was built and nobody was held. |
+| `CoWorldServer` | `[subserver]` | `entity group dropped reason={}` | A relayed entity group frame did not decode; it is dropped and the child keeps running. |
+| `CoWorldServer` | `[subserver]` | `entity group refused lead={} reason=intake full` | The group intake has no room for another group waiting for a tail, so this one is refused and answered failed at once: the real server ends its hold now and counts the attempt, instead of waiting out the transfer window for an answer that was never sent. |
+| `CoWorldServer` | `[subserver]` | `entity group received dimension={} lead={} members={} generation={}` | One entity group arrived on the link and waits for this child's next paused tail: its dimension, lead, member count and the generation its lead chunk must be owned at. |
+| `CoWorldServer` | `[subserver]` | `entity group install failed lead={} reason={}` | The install threw at the tail; the child answers the group failed before the failure is recorded, so the real server ends its hold at once instead of timing it out, and the group behind it still installs. |
+| `CoWorldServer` | `[subserver]` | `entity group not installed outcome={}` | A relayed group was not installed and the outcome names why: this child does not own the lead chunk at that generation, there was no paused tail, or the install itself failed. |
+| `CoWorldServer` | `[subserver]` | `install answer not sent lead={} reason={}` | The child's answer to a group install could not be written to the link; the real server times the hold out instead. |
+| `CoWorldClient` | `[entity]` | `child install answer dropped reason={}` | The child's answer to a group install did not decode, so it is not relayed to the real server. |
+
 ## Warnings and errors (always shown)
 
 | Logger | Tag | Message | Purpose |
@@ -177,6 +239,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[config]` | `could not write CoWorld server config {}` | Server default config could not be written. |
 | `CoWorldServer` | `[redstone]` | `band facts canary drift target={} member={} reason={}` | The certified band-fact set no longer matches the running artifact; every band fact is refused. |
 | `CoWorldServer` | `[redstone]` | `rule registry unavailable reason={}` | No dependency-rule registry could be built from this server's mod set, so every boundary stays unresolved. |
+| `CoWorldServer` | `[redstone]` | `band capture threw dimension={} boundary={} chunk={} error={}` | A band capture threw instead of refusing, with the stack; the boundary is refused and the line is written once per boundary, side, exception class and mod frame with its line; a successful capture of that side re-arms its record. A throw counts in both the captured and refused counters of the tick line. |
+| `CoWorldClient` | `[handshake]` | `accept refused version={} announced={}` | An Accept named a protocol version this client did not announce, so no session is established; the client keeps its normal play connection. |
 | `CoWorldClient` | `[cache]` | `eviction unavailable detail={}` | The cache could not be ranked or evicted; admission continues with the allowance it can compute. |
 | `CoWorldClient` | `[cache]` | `metadata write failed detail={}` | The compatibility record could not be written; the next join syncs in full. |
 | `CoWorldClient` | `[cache]` | `declared cache unavailable detail={}` | The cache record could not be read, so nothing is declared. |
@@ -205,3 +269,21 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[ownership]` | `occupied release distance={} threshold={} members={}` | A won claim's unit was pinned by an unmodded player, but every occupied member is farther than the configured release distance from the old owner's player, so the distance exception released it: the farthest occupied member's chunk distance, the threshold, and how many members were occupied. |
 | `CoWorldServer` | `[handshake]` | `mod-state evidence entries={} mods={} verdict={}` | Startup: how many curated entries the table holds, how many mod files were hashed, and the launch verdict they produce. |
 | `CoWorldServer` | `[handshake]` | `mod-state evidence unavailable reason={}` | The table or the mods root could not be read, so no evidence exists and every child launch is refused. |
+
+| `CoWorldClient` | `[subserver]` | `hand-back failed reason={}` | A queued hand-back threw on the hand-back thread; the failure is logged and the thread keeps draining. |
+| `CoWorldServer` | `[subserver]` | `chunk abandoned after an unverified install chunk={}` | A snapshot whose install never verified is dropped rather than kept as if it had. |
+| `CoWorldServer` | `[subserver]` | `input delivery dropped reason={}` | One input frame on the child's link threw and was dropped; the link stays open. |
+| `CoWorldServer` | `[subserver]` | `player state arrived player={} tick={}` | A player state reached this child from the real server: who it is for and the tick it was completed at. It becomes a player at the next tick tail. |
+| `CoWorldServer` | `[subserver]` | `player state for an unloaded dimension player={} dimension={}` | A player state arrived for a dimension this child does not have loaded, so no player was made for it. The real server's freeze is what recovers that player. |
+| `CoWorldServer` | `[subserver]` | `player state did not read player={}` | A player state arrived and could not be read, so no player was made. Nothing half-built is ever spawned from a state that does not read. |
+| `CoWorldServer` | `[subserver]` | `release arrived player={}` | A release reached this child from the real server and was queued for the tick tail, where the player is taken out of the level. |
+| `CoWorldServer` | `[subserver]` | `released player={} session={}` | The child stopped simulating a player because the real server said they are home: the player and the session the release named. |
+| `CoWorldServer` | `[subserver]` | `release names another player ignored player={} simulating={}` | A release named a player this child is not simulating, so it was ignored: the player it named and the one this child actually simulates. |
+| `CoWorldServer` | `[subserver]` | `release names another session ignored session={} simulating={}` | A release named a session this child is not simulating, so it was ignored: a message for an earlier session cannot stop the current one. |
+| `CoWorldServer` | `[subserver]` | `release ignored because nobody is simulated player={}` | A release arrived while this child simulates nobody, so there was nothing to stop. |
+| `CoWorldServer` | `[subserver]` | `state for a released player did not read player={} reason={}` | A child took a simulated player out of its level on release and could not read or frame their state to send home: nothing is sent, the real server keeps its freeze and its deadline recovers the player. |
+| `CoWorldServer` | `[subserver]` | `snapshot install failed chunk={} reason={}` | The snapshot install threw; the chunk is not installed and the reason is kept. |
+| `CoWorldServer` | `[subserver]` | `chunk abandoned after {} tails without a published light chunk={}` | The engine never published the light the install queued within the tail budget, so the chunk is dropped instead of waiting forever. |
+| `CoWorldServer` | `[sync]` | `snapshot refused: the session limit cannot pay for one part` | The session's sync bucket cannot fund a single snapshot part, so no snapshot is queued for it. |
+| `CoWorldServer` | `[handshake]` | `server properties unreadable path={} reason={}` | The server's own `server.properties` could not be read, so the gameplay settings it carries stay at their defaults; the path and the reason are named. |
+| `CoWorldServer` | `[ownership]` | `state-domains.json failed closed: {}` | The mod state-domain declaration could not be read or was malformed, so every modded chunk is pinned to the real server for this run: the parse or read failure. |

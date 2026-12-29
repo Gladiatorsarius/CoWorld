@@ -1,15 +1,28 @@
-# Build and smoke-test the mod on every pull request and push to main.
+# Build and smoke-test the mod on every ready pull request and every push to main.
 
 name: build
 on:
   pull_request:
     branches: [main]
+    # A draft pull request runs nothing. The suite starts when the pull request is marked ready
+    # for review, and every later push to a ready pull request runs it again.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main, 'release-stage/**']
   workflow_dispatch:
 
+# A new push to a pull request cancels the run it supersedes. Every other event gets a group of its
+# own, so a push to main or to a release stage branch is never cancelled by another one.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
+    # Nothing runs for a draft pull request, so a draft cannot burn runners or post a result that a
+    # merge could read as green. A ready pull request runs every job below, so no required check is
+    # ever satisfied by a skipped job once the pull request is ready for review.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -33,7 +46,11 @@ jobs:
         if: startsWith(github.ref, 'refs/heads/release-stage/')
         run: ./gradlew clientClasses
       - name: build
-        run: ./gradlew build
+        # The game tests run in their own job; build runs them too, so exclude them here instead of
+        # running the same suite twice. A game test failure reds the gametest job only. buildSrc:build
+        # rides in the same invocation: Gradle builds only the buildSrc jar the main build needs, so its
+        # own tests need that task, and a second invocation would pay for a second configuration.
+        run: ./gradlew build buildSrc:build -x runGameTest
       - name: capture build artifacts
         if: ${{ !startsWith(github.ref, 'refs/heads/release-stage/') }}
         uses: actions/upload-artifact@v7
@@ -51,6 +68,7 @@ jobs:
           retention-days: 14
 
   gametest:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -69,8 +87,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
-      - name: run server game tests
-        run: ./gradlew runGameTest
+      - name: run server game tests through the selector
+        # Every run goes through -PgameTestFilter, so the selector path and its count check are exercised
+        # here instead of only on the machine of whoever uses it.
+        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*'
       - name: capture game test server log
         if: failure()
         uses: actions/upload-artifact@v7
@@ -81,8 +101,9 @@ jobs:
           if-no-files-found: ignore
 
   client-gametest:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: CoWorld
@@ -105,12 +126,33 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
+      - name: cache the headless display packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/coworld-apt
+          key: coworld-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/build.yml') }}
       - name: install headless display libraries
+        env:
+          PACKAGES: xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libgles2 mesa-vulkan-drivers libopenal1
         run: |
+          set -euo pipefail
+          missing=''
+          for package in $PACKAGES; do
+            dpkg -s "$package" > /dev/null 2>&1 || missing="$missing $package"
+          done
+          if [ -z "$missing" ]; then
+            echo 'the headless display libraries are already installed'
+            exit 0
+          fi
+          # The runner image ships a current package index and the first run leaves its .debs in the
+          # cache, so this usually needs neither an update nor a download. If it fails, the plain
+          # path below runs instead.
+          mkdir -p "$HOME/.cache/coworld-apt/partial"
+          if sudo apt-get -o Dir::Cache::archives="$HOME/.cache/coworld-apt" install -y --no-install-recommends $missing; then
+            exit 0
+          fi
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libgles2 \
-            mesa-vulkan-drivers libopenal1
+          sudo apt-get install -y --no-install-recommends $missing
       - name: prepare the dedicated server run directory
         run: |
           mkdir -p run
@@ -137,6 +179,57 @@ jobs:
           exit 1
       - name: run client game tests against it
         run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+      - name: stop the dedicated server after the accepting run
+        run: |
+          if [ -f server.pid ]; then kill "$(cat server.pid)" 2>/dev/null || true; fi
+          pkill -f '[n]et.minecraft.server.MinecraftServer' || true
+          for i in $(seq 1 120); do
+            if ! pgrep -f '[n]et.minecraft.server.MinecraftServer' > /dev/null; then
+              echo 'the dedicated server stopped'
+              exit 0
+            fi
+            sleep 1
+          done
+          echo 'the dedicated server did not stop, so the next run cannot bind its port'
+          exit 1
+      - name: prepare a dedicated server that turns offloading off
+        run: |
+          mkdir -p run/config
+          # offload_enabled=false makes the server decline every Hello, and require_coworld is on in the same
+          # file, so the rejection rule is live too. A CoWorld client still sends its Hello, so it gets the
+          # Decline and plays normally, which is exactly what the second client run asserts.
+          printf 'offload_enabled=false\nrequire_coworld=true\n' > run/config/coworld-server.properties
+      - name: start the declining dedicated server with CoWorld
+        run: |
+          timeout --kill-after=5s 900 ./gradlew runServer > server-declining.log 2>&1 &
+          echo $! > server.pid
+          for i in $(seq 1 240); do
+            if grep -Fq '(CoWorldServer) Server loading' server-declining.log && grep -Fq 'Done (' server-declining.log; then
+              echo 'the declining dedicated server is up with CoWorld loaded'
+              exit 0
+            fi
+            if ! kill -0 "$(cat server.pid)" 2>/dev/null; then
+              echo 'the declining dedicated server exited before startup completed'
+              cat server-declining.log
+              exit 1
+            fi
+            sleep 1
+          done
+          echo 'timed out waiting for the declining dedicated server'
+          cat server-declining.log
+          exit 1
+      - name: run the client game test against the declining server
+        env:
+          COWORLD_GAMETEST_EXPECT: decline
+          COWORLD_GAMETEST_DECLINE_REASON: offloading disabled
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+      - name: check the client recorded the decline
+        run: |
+          if ! grep -rFq 'declined reason=offloading disabled' build/run/clientGameTest/logs/; then
+            echo 'the second client run recorded no decline, so it proved nothing'
+            tail -200 build/run/clientGameTest/logs/latest.log 2>/dev/null || true
+            exit 1
+          fi
       - name: stop the dedicated server
         if: always()
         run: |
@@ -147,7 +240,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: client-gametest-server-log
-          path: CoWorld/server.log
+          path: |
+            CoWorld/server.log
+            CoWorld/server-declining.log
           retention-days: 14
           if-no-files-found: ignore
       - name: capture client game test logs
@@ -160,6 +255,7 @@ jobs:
           if-no-files-found: ignore
 
   server-smoke:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -221,6 +317,7 @@ jobs:
           if-no-files-found: ignore
 
   client-start:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -239,8 +336,31 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
+      - name: cache the headless display packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/coworld-apt
+          key: coworld-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/build.yml') }}
       - name: install headless display libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libgl1 libgl1-mesa-dri libopenal1
+        env:
+          PACKAGES: xvfb libgl1 libgl1-mesa-dri libopenal1
+        run: |
+          set -euo pipefail
+          missing=''
+          for package in $PACKAGES; do
+            dpkg -s "$package" > /dev/null 2>&1 || missing="$missing $package"
+          done
+          if [ -z "$missing" ]; then
+            echo 'the headless display libraries are already installed'
+            exit 0
+          fi
+          # Same cached path as the client game test job; see the comment there.
+          mkdir -p "$HOME/.cache/coworld-apt/partial"
+          if sudo apt-get -o Dir::Cache::archives="$HOME/.cache/coworld-apt" install -y --no-install-recommends $missing; then
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $missing
       - name: start dev client and check it stays alive
         run: |
           timeout --kill-after=5s 180 xvfb-run -a ./gradlew runClient > client.log 2>&1 &
@@ -287,6 +407,7 @@ jobs:
           if-no-files-found: ignore
 
   mutation:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     defaults:
       run:

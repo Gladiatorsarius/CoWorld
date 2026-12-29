@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.redstone;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,6 +31,10 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
 public final class BorderTopology {
     private final DependencyRuleRegistry registry;
     private final Map<String, DimensionStore> dimensions = new HashMap<>();
+    /** The dimensions snapshot {@link #dimensions()} answers, rebuilt when a dimension starts being tracked. */
+    private Set<String> dimensionSnapshot = Set.of();
+    private long dimensionSnapshotVersion = -1;
+    private long dimensionVersion;
 
     public BorderTopology(DependencyRuleRegistry registry) {
         this.registry = Objects.requireNonNull(registry);
@@ -57,6 +62,9 @@ public final class BorderTopology {
         private final Map<Band, Summary> accepted = new HashMap<>();
         private final Map<Boundary, Status> statuses = new HashMap<>();
         private long version;
+        /** The tracked boundaries of this dimension, rebuilt only when the tracked set changes. */
+        private List<Boundary> trackedBoundaries = List.of();
+        private long trackedVersion = -1;
 
         private DimensionStore(String dimension, int minY, int height, DependencyRuleRegistry registry) {
             this.index = new BorderBandIndex(dimension, minY, minY + height, registry);
@@ -82,12 +90,37 @@ public final class BorderTopology {
         return revision;
     }
 
+    /**
+     * The tracked boundaries of one dimension, in chunk order, rebuilt only when a chunk starts or stops being
+     * tracked. The claim round asks for this list every round, and walking every tracked chunk to rebuild a list
+     * that cannot have changed is the one cost of the round that grows with the whole tracked world.
+     */
+    private List<Boundary> trackedBoundaries(DimensionStore store) {
+        if (store.trackedVersion == store.version) {
+            return store.trackedBoundaries;
+        }
+        var seen = new HashSet<Boundary>();
+        var boundaries = new ArrayList<Boundary>(store.revisions.size() * 2);
+        for (var chunk : store.revisions.keySet()) {
+            for (var boundary : Boundary.around(chunk)) {
+                if (store.revisions.containsKey(boundary.first()) && store.revisions.containsKey(boundary.second())
+                        && seen.add(boundary)) {
+                    boundaries.add(boundary);
+                }
+            }
+        }
+        store.trackedBoundaries = List.copyOf(boundaries);
+        store.trackedVersion = store.version;
+        return store.trackedBoundaries;
+    }
+
     /** Stops tracking a chunk and drops its summaries, so a boundary it was part of refuses again. */
     public void retire(String dimension, Chunk chunk) {
         var store = dimensions.get(dimension);
         if (store == null || store.revisions.remove(chunk) == null) {
             return;
         }
+        store.version++;
         store.graph.retire(chunk);
         for (var boundary : Boundary.around(chunk)) {
             store.accepted.remove(new Band(boundary, chunk));
@@ -95,9 +128,13 @@ public final class BorderTopology {
         }
     }
 
-    /** The dimensions this server tracks at least one chunk in. */
+    /** The dimensions this server tracks at least one chunk in, as a snapshot the caller may iterate. */
     public Set<String> dimensions() {
-        return Set.copyOf(dimensions.keySet());
+        if (dimensionSnapshotVersion != dimensionVersion) {
+            dimensionSnapshot = Set.copyOf(dimensions.keySet());
+            dimensionSnapshotVersion = dimensionVersion;
+        }
+        return dimensionSnapshot;
     }
 
     /** The revision a tracked chunk is at, or null when this server does not track it. */
@@ -154,22 +191,13 @@ public final class BorderTopology {
         return status == null ? Status.MISSING : status;
     }
 
-    /** The boundaries of one dimension whose two chunks are both tracked, in chunk order. */
+    /**
+     * The boundaries of one dimension whose two chunks are both tracked, in chunk order. The list is rebuilt only
+     * when the tracked set changes, so a claim round over an unchanged world reads one cached list.
+     */
     public List<Boundary> tracked(String dimension) {
         var store = dimensions.get(dimension);
-        if (store == null) {
-            return List.of();
-        }
-        var boundaries = new ArrayList<Boundary>();
-        for (var chunk : store.revisions.keySet()) {
-            for (var boundary : Boundary.around(chunk)) {
-                if (store.revisions.containsKey(boundary.first()) && store.revisions.containsKey(boundary.second())
-                        && !boundaries.contains(boundary)) {
-                    boundaries.add(boundary);
-                }
-            }
-        }
-        return List.copyOf(boundaries);
+        return store == null ? List.of() : trackedBoundaries(store);
     }
 
     private Status evaluate(DimensionStore store, Boundary boundary) {
@@ -188,6 +216,7 @@ public final class BorderTopology {
         if (store == null) {
             store = new DimensionStore(dimension, minY, height, registry);
             dimensions.put(dimension, store);
+            dimensionVersion++;
             return store;
         }
         if (store.minY != minY || store.height != height) {

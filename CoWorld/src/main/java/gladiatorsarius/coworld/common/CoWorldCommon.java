@@ -30,11 +30,32 @@ public class CoWorldCommon implements ModInitializer {
 			SyncPackets.SyncManifest.CODEC, SyncPackets.SYNC_MANIFEST_LIMIT);
 		PayloadTypeRegistry.clientboundPlay().register(SyncPackets.SyncFilePart.TYPE,
 			SyncPackets.SyncFilePart.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(SyncPackets.SyncWorldPart.TYPE,
+			SyncPackets.SyncWorldPart.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncWorldHave.TYPE,
+			SyncPackets.SyncWorldHave.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncCacheStatus.TYPE,
 			SyncPackets.SyncCacheStatus.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncAdmissionResult.TYPE,
 			SyncPackets.SyncAdmissionResult.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(InputPackets.Delivery.TYPE, InputPackets.Delivery.CODEC);
+		// Where a frozen player is, from the child that simulates them, relayed up by that player's own client.
+		PayloadTypeRegistry.serverboundPlay().register(gladiatorsarius.coworld.common.protocol.PlayerPosition.TYPE,
+			gladiatorsarius.coworld.common.protocol.PlayerPosition.CODEC);
+		// A player's state coming home from the child that was publishing it, relayed up by that player's own client.
+		PayloadTypeRegistry.serverboundPlay().registerLarge(
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE,
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC,
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.TRANSFER_PAYLOAD_LIMIT);
+		// And down to the child that has to become authoritative for that player.
+		PayloadTypeRegistry.clientboundPlay().registerLarge(
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE,
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.CODEC,
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.TRANSFER_PAYLOAD_LIMIT);
+		// And the word that a child no longer simulates that player.
+		PayloadTypeRegistry.clientboundPlay().register(
+			gladiatorsarius.coworld.common.protocol.PlayerRelease.TYPE,
+			gladiatorsarius.coworld.common.protocol.PlayerRelease.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(InputPackets.Watermark.TYPE, InputPackets.Watermark.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(RejoinPackets.ChunkHashes.TYPE,
 			RejoinPackets.ChunkHashes.CODEC);
@@ -62,6 +83,8 @@ public class CoWorldCommon implements ModInitializer {
 			RedstonePackets.Band.CODEC, RedstonePackets.BAND_SUMMARY_LIMIT);
 		PayloadTypeRegistry.clientboundPlay().registerLarge(GroupPackets.EntityGroupState.TYPE,
 			GroupPackets.EntityGroupState.CODEC, GroupPackets.GROUP_PAYLOAD_LIMIT);
+		PayloadTypeRegistry.serverboundPlay().register(GroupPackets.GroupInstalled.TYPE,
+			GroupPackets.GroupInstalled.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Offer.TYPE, HandoverPackets.Offer.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Stop.TYPE, HandoverPackets.Stop.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.FinalMarker.TYPE,

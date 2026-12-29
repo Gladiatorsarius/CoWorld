@@ -410,6 +410,19 @@ class RedstoneSetGraphTest {
         })));
     }
 
+    @Test
+    void anUpdateThatBreaksOneBorderMovesTheComponentWithoutAnotherObserve() {
+        var graph = square(Coverage.COMPLETE);
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, SQUARE), graph.component(A));
+
+        // One border of the square stops carrying the link, reported through update() alone: no observe, no retire.
+        publish(graph, BC, FIRST, FIRST, Set.of(AB, CD, DA));
+
+        var after = graph.component(A);
+        assertTrue(after.status() != Status.RESOLVED || !after.chunks().containsAll(SQUARE),
+            "the component is recomputed from the border that changed, not answered from the cached one: " + after);
+    }
+
     private static RedstoneSetGraph square(Coverage coverage) {
         return square(coverage, null);
     }

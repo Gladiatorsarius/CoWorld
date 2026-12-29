@@ -1,3 +1,9 @@
+import gladiatorsarius.coworld.build.GameTestEntrypoints
+import gladiatorsarius.coworld.build.GameTestFiles
+import gladiatorsarius.coworld.build.GameTestFilesTask
+import gladiatorsarius.coworld.build.GameTestSelector
+import gladiatorsarius.coworld.build.GameTestServerLog
+
 plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 	id 'maven-publish'
@@ -23,23 +29,165 @@ loom {
 	}
 }
 
+// The game test mod's id: the source set fabricApi creates, and the namespace of every test id.
+def gameTestModId = 'coworld-gametest'
+
 fabricApi {
 	configureTests {
 		createSourceSet = true
-		modId = "coworld-gametest"
+		modId = gameTestModId
 		enableGameTests = true
 		enableClientGameTests = true
 		eula = true
 	}
 }
 
+// A game test that captures and installs a whole chunk root decodes more state than the default heap
+// holds, so the run carries 2G unless -PgameTestHeap asks for another size. A box with 2G of memory
+// runs one small test with a smaller heap instead of failing to start.
+def gameTestHeap = providers.gradleProperty('gameTestHeap').map { it.trim() }.filter { !it.isEmpty() }.getOrElse('2G')
+def gameTestFilter = providers.gradleProperty('gameTestFilter')
+
 loom {
 	runs {
-		// A game test that captures and installs a whole chunk root decodes more state than the default heap holds.
 		named("gameTest") {
-			vmArg "-Xmx2G"
+			vmArg "-Xmx${gameTestHeap}"
 		}
 	}
+}
+
+// The game test ids and the gametest mod's entrypoint lists are generated from the sources, so a new
+// test needs no hand-edited list, two branches never conflict on one, and the selector tools, the
+// resource filter and the registration guard all read the same scan. The scan, the selector model and
+// the entrypoint filter live in buildSrc as typed classes: a closure held in task configuration is not
+// serializable, and a typed task keeps the configuration cache on for every command in this file.
+def gameTestSourceRoot = file('src/gametest/java')
+def gameTestSources = fileTree('src/gametest/java').matching { include '**/*.java' }
+def generatedGameTestFiles = layout.buildDirectory.dir('generated/gametest')
+def gameTestModJson = file('src/gametest/resources/fabric.mod.json')
+def serverEntrypointMarker = '"__coworld_gametest_entrypoints__"'
+def clientEntrypointMarker = '"__coworld_client_gametest_entrypoints__"'
+
+// The selection belongs to checkGameTestFilter, not to the generated lists: writing it into that
+// directory would make the generator and every consumer of it out of date after a filtered run.
+def gameTestSelected = layout.buildDirectory.file('gametest/selected.txt')
+// The server log the run leaves behind, captured here because a task action cannot reach layout.
+def gameTestLogFile = layout.buildDirectory.file('run/gameTest/logs/latest.log')
+
+tasks.register('generateGameTestFiles', GameTestFilesTask) {
+	group = 'verification'
+	description = 'Write the game test ids and the gametest entrypoint lists from the sources.'
+	sourceRoot = gameTestSourceRoot
+	sources.from(gameTestSources)
+	modId = gameTestModId
+	outputDirectory = generatedGameTestFiles
+}
+
+def gametestSourceSet = sourceSets.findByName('gametest')
+if (gametestSourceSet == null) {
+	throw new GradleException('the gametest source set is missing, so fabricApi.configureTests did not create it')
+}
+
+def gameTestEntrypoints = new GameTestEntrypoints(generatedGameTestFiles.get().asFile, serverEntrypointMarker, clientEntrypointMarker)
+
+tasks.named(gametestSourceSet.processResourcesTaskName, ProcessResources) {
+	dependsOn 'generateGameTestFiles'
+	inputs.dir(generatedGameTestFiles).withPropertyName('gameTestFiles')
+	filesMatching('fabric.mod.json') {
+		filter(gameTestEntrypoints)
+	}
+}
+
+tasks.register('gameTestIds') {
+	group = 'verification'
+	description = 'Print every server game test id, so one can be picked for -PgameTestFilter.'
+	dependsOn 'generateGameTestFiles'
+	doLast {
+		println GameTestFiles.read(generatedGameTestFiles.get().asFile, GameTestFiles.IDS).join('\n')
+	}
+}
+
+tasks.register('checkGameTestFilter') {
+	group = 'verification'
+	description = 'Fail before the server boots when -PgameTestFilter selects no game test, and record what it selects.'
+	dependsOn 'generateGameTestFiles'
+	// The selection is an output, so a different selector or a different id list has to re-run this
+	// instead of reusing the file it wrote last time.
+	inputs.property('gameTestFilter', gameTestFilter.orElse(''))
+	inputs.dir(generatedGameTestFiles).withPropertyName('gameTestFiles')
+	outputs.file(gameTestSelected)
+	doLast {
+		def selector = gameTestFilter.getOrNull()
+		def selected = gameTestSelected.get().asFile
+		selected.parentFile.mkdirs()
+		if (selector == null) {
+			selected.setText('', 'UTF-8')
+			return
+		}
+		def ids = GameTestFiles.read(generatedGameTestFiles.get().asFile, GameTestFiles.IDS)
+		def pattern = GameTestSelector.pattern(selector)
+		if (!pattern.equals(selector)) {
+			logger.warn("-PgameTestFilter=${selector} reaches the server as ${pattern}: it stops at the first character "
+				+ "outside lowercase identifiers, ':', '/', '.', '-', '*' and '?'")
+		}
+		def chosen = GameTestSelector.matching(ids, pattern)
+		if (chosen.isEmpty()) {
+			throw new GradleException("-PgameTestFilter=${selector} selects no game test: the server reads the "
+				+ "selector as ${pattern} (a selector without a namespace is read as minecraft:<selector>), and ids "
+				+ "are ${gameTestModId}:<entrypoint class and method in snake case>. Run ./gradlew gameTestIds for the list.")
+		}
+		selected.setText(chosen.join('\n') + '\n', 'UTF-8')
+		println "-PgameTestFilter=${selector} selects ${chosen.size()} of ${ids.size()} game tests"
+	}
+}
+
+// The server logs the selector it matched and how many tests that is, so this compares both with what
+// the selector model produced here: a filter that selected nothing, or reached the server as something
+// else, fails instead of passing a run that tested nothing.
+tasks.register('verifyGameTestFilter') {
+	group = 'verification'
+	description = 'Fail when the game test server did not run exactly the tests the filter selected.'
+	dependsOn 'checkGameTestFilter'
+	doLast {
+		def selector = gameTestFilter.getOrNull()
+		if (selector == null) return
+		def selected = GameTestFiles.read(gameTestSelected.get().asFile)
+		def report = GameTestServerLog.reported(gameTestLogFile.get().asFile, selector)
+		if (!report.selector().equals(selector)) {
+			throw new GradleException("-PgameTestFilter=${selector} reached the server as ${report.selector()}: " + report.line())
+		}
+		if (report.count() != selected.size()) {
+			throw new GradleException("-PgameTestFilter=${selector} selects ${selected.size()} ids here but the server "
+				+ "ran ${report.count()} tests, so the selector model and the server disagree: " + report.line())
+		}
+		println "the game test server ran ${selected.size()} tests for -PgameTestFilter=${selector}"
+	}
+}
+
+tasks.named('runGameTest') {
+	dependsOn 'checkGameTestFilter'
+	finalizedBy 'verifyGameTestFilter'
+	doFirst {
+		// verifyGameTestFilter reads the server's log, and a log left by an earlier run would pass its
+		// check without this run having written one.
+		def stale = gameTestLogFile.get().asFile
+		if (stale.exists() && !stale.delete()) {
+			throw new GradleException("cannot delete the game test log at ${stale}, so the check below could read a stale one")
+		}
+	}
+	if (gameTestFilter.isPresent()) {
+		systemProperty 'fabric-api.gametest.filter', gameTestFilter.get()
+	}
+}
+
+tasks.named('test') {
+	dependsOn 'generateGameTestFiles'
+	// The registration guard reads the sources and the generated lists, so a change in either has to
+	// re-run it. Without these inputs an up-to-date build skips the guard exactly when a class was added.
+	inputs.files(gameTestSources).withPropertyName('gameTestSources')
+	inputs.dir(generatedGameTestFiles).withPropertyName('gameTestFiles')
+	inputs.file(gameTestModJson).withPropertyName('gameTestModJson')
+	systemProperty 'coworld.gametest.files', generatedGameTestFiles.get().asFile.absolutePath
 }
 
 dependencies {
@@ -110,6 +258,9 @@ publishing {
 pitest {
 	pitestVersion = '1.30.2'
 	junit5PluginVersion = '1.2.3'
+	// PIT mutates on a single thread by default, and the mutation job is the longest CI job. The CI
+	// runner has four cores, so four forks cut its wall clock without changing which mutants exist.
+	threads = 4
 	targetClasses = ['gladiatorsarius.coworld.common.protocol.*']
 	targetTests = ['gladiatorsarius.coworld.common.protocol.*']
 	outputFormats = ['HTML', 'XML']

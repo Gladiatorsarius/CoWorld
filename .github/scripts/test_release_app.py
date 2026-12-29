@@ -59,6 +59,118 @@ class ReleaseAppTests(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseError, 'exact version-only change'):
             release.validate_candidate(self.root, REPO, self.base, self.git('rev-parse', 'HEAD'), self.version)
 
+    def test_the_commit_type_decides_the_bump(self):
+        for index, (subject, expected) in enumerate([
+                ('feat: a feature', '0.5.0-alpha'),
+                ('feat(adapter): a feature', '0.5.0-alpha'),
+                ('fix: a fix', '0.4.1-alpha'),
+                ('perf: a speedup', '0.4.1-alpha'),
+                ('perf(adapter): a speedup', '0.4.1-alpha'),
+                ('perf!: an incompatible speedup', '1.0.0-alpha'),
+                ('docs: a document', None),
+                ('chore: housekeeping', None),
+                ('ci: a workflow', None),
+                ('test(protocol): a test', None),
+                ('refactor: a refactor', None)]):
+            with self.subTest(subject=subject):
+                self.git('switch', '-qc', f'kind-{index}', self.anchor)
+                self.git('commit', '-qm', subject, '--allow-empty')
+                self.assertEqual(expected, release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_perf_change_plans_a_patch_release(self):
+        self.git('switch', '-qc', 'perf-only', self.anchor)
+        self.git('commit', '-qm', 'perf(adapter): a speedup', '--allow-empty')
+        perf = self.git('rev-parse', 'HEAD')
+        self.assertEqual(release.Plan(perf, '0.4.1-alpha'), release.candidate_plan(self.root, REPO, perf))
+
+    def test_a_merge_commit_is_read_by_its_pull_request_title(self):
+        self.git('switch', '-qc', 'merge-perf', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'Merge pull request #7 from Gladiatorsarius/perf-adapter',
+                 '-m', 'perf(adapter): a speedup')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_breaking_line_in_a_commit_body_bumps_the_major(self):
+        for index, footer in enumerate(['BREAKING CHANGE: the wire format changed',
+                                        'BREAKING-CHANGE: the wire format changed',
+                                        'BREAKING CHANGE:  the wire format changed',
+                                        'BREAKING CHANGE:\tthe wire format changed']):
+            with self.subTest(footer=footer):
+                self.git('switch', '-qc', f'breaking-body-{index}', self.anchor)
+                self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix', '-m', footer)
+                self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_footer_above_a_sign_off_still_bumps_the_major(self):
+        self.git('switch', '-qc', 'signed-off-footer', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-s', '-m', 'fix: a fix', '-m', 'BREAKING CHANGE: the wire format changed')
+        self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+        self.git('switch', '-qc', 'signed-off-fix', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-s', '-m', 'fix: a fix')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_lowercase_footer_is_ignored(self):
+        self.git('switch', '-qc', 'lowercase-footer', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix', '-m', 'breaking change: the wire format changed')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_footer_whose_value_is_on_the_next_line_is_ignored(self):
+        self.git('switch', '-qc', 'next-line-footer', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix',
+                 '-m', 'BREAKING CHANGE:\nthe wire format changed')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_breaking_line_in_a_merge_commit_body_bumps_the_major(self):
+        for index, footer in enumerate(['BREAKING CHANGE: the wire format changed',
+                                        'BREAKING-CHANGE: the wire format changed']):
+            with self.subTest(footer=footer):
+                self.git('switch', '-qc', f'merge-breaking-{index}', self.anchor)
+                self.git('commit', '-q', '--allow-empty',
+                         '-m', f'Merge pull request #{8 + index} from Gladiatorsarius/fix-wire-format',
+                         '-m', 'fix(wire): keep the frame size', '-m', footer)
+                self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_merge_commit_title_decides_the_bump_for_other_types(self):
+        for index, (title, expected) in enumerate([
+                ('feat(wire): a feature', '0.5.0-alpha'),
+                ('docs: a document', None),
+                ('chore: housekeeping', None)]):
+            with self.subTest(title=title):
+                self.git('switch', '-qc', f'merge-title-{index}', self.anchor)
+                self.git('commit', '-q', '--allow-empty',
+                         '-m', f'Merge pull request #{index + 10} from Gladiatorsarius/branch-{index}', '-m', title)
+                self.assertEqual(expected, release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_bang_in_a_merge_title_is_major(self):
+        self.git('switch', '-qc', 'merge-breaking-type', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'Merge pull request #12 from Gladiatorsarius/perf-incompatible',
+                 '-m', 'perf!: an incompatible speedup')
+        self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_the_type_is_read_in_any_case(self):
+        for index, (subject, expected) in enumerate([
+                ('PERF: a speedup', '0.4.1-alpha'),
+                ('Perf(adapter): a speedup', '0.4.1-alpha'),
+                ('FIX: a fix', '0.4.1-alpha'),
+                ('Feat: a feature', '0.5.0-alpha'),
+                ('PERF!: an incompatible speedup', '1.0.0-alpha')]):
+            with self.subTest(subject=subject):
+                self.git('switch', '-qc', f'case-{index}', self.anchor)
+                self.git('commit', '-qm', subject, '--allow-empty')
+                self.assertEqual(expected, release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_the_strongest_bump_in_the_range_wins(self):
+        self.git('switch', '-qc', 'mixed-range', self.anchor)
+        self.git('commit', '-qm', 'perf(adapter): a speedup', '--allow-empty')
+        self.git('commit', '-qm', 'fix(wire): a fix', '--allow-empty')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+        self.git('commit', '-qm', 'feat(wire): a feature', '--allow-empty')
+        self.assertEqual('0.5.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_footer_outside_the_last_paragraph_does_not_bump_the_major(self):
+        self.git('switch', '-qc', 'prose', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix',
+                 '-m', 'The old message said:\n\nBREAKING CHANGE: the wire format changed\n\nand that note no longer applies.')
+        self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
     def test_requires_same_stage_run_attempt_exact_sha_and_app_actor(self):
         run = {'id': 19, 'run_attempt': 2, 'conclusion': 'success', 'status': 'completed', 'head_sha': self.sha,
                'head_branch': release.stage_ref(self.base), 'head_repository': {'full_name': REPO, 'id': release.REPO_ID}, 'event': 'push',
@@ -333,6 +445,97 @@ class ReleaseAppTests(unittest.TestCase):
         self.assertEqual((), release.publish_action(plan, self.sha, {'tag_name': plan.tag, 'assets': [stored]}, digest))
         with self.assertRaises(release.ReleaseError):
             release.publish_action(plan, self.sha, {'tag_name': plan.tag, 'assets': [stored]}, 'different')
+
+    def test_release_notes_take_the_section_and_a_commit_without_one_keeps_its_own_line(self):
+        self.git('commit', '-qm', 'feat: one\n\n## Version description\n\nA first line.\n\n## Testing\n\nran it', '--allow-empty')
+        self.git('commit', '-qm', 'Merge pull request #2 from x/y\n\nfix: two\n\n## Version description\n<!-- required -->\n\nSecond thing.\n\n## Changes\n- a', '--allow-empty')
+        two = self.git('rev-parse', 'HEAD')
+        self.assertEqual('A first line.\n\nSecond thing.', release.release_notes(self.root, self.sha, two))
+        self.assertEqual('', release.release_notes(self.root, two, two))
+        # No section: the commit's own subject is its line, so a landed version still publishes.
+        self.git('commit', '-qm', 'docs: no section at all', '--allow-empty')
+        bare = self.git('rev-parse', 'HEAD')
+        self.assertEqual('docs: no section at all', release.release_notes(self.root, two, bare))
+        # A section that is only a template comment is no section either.
+        self.git('commit', '-qm', 'docs: only a comment\n\n## Version description\n<!-- nothing here -->\n\n## Type\n- [ ] fix', '--allow-empty')
+        empty = self.git('rev-parse', 'HEAD')
+        self.assertEqual('docs: only a comment', release.release_notes(self.root, bare, empty))
+        # GitHub's default merge message keeps only the pull request title, which is the line then.
+        self.git('commit', '-qm', 'Merge pull request #3 from x/z\n\nfix: three (#3)\n\n* fix: a\n* fix: b', '--allow-empty')
+        merged = self.git('rev-parse', 'HEAD')
+        self.assertEqual('fix: three (#3)', release.release_notes(self.root, empty, merged))
+        # A merge whose body is empty falls back to its own subject instead of to a blank line.
+        self.git('commit', '-qm', 'Merge pull request #4 from x/w', '--allow-empty')
+        self.assertEqual('Merge pull request #4 from x/w',
+                         release.release_notes(self.root, merged, self.git('rev-parse', 'HEAD')))
+
+    def test_publish_un_drafts_as_a_pre_release_with_the_released_description(self):
+        plan = release.Plan(self.sha, self.version)
+        asset = {'name': plan.asset, 'state': 'uploaded', 'size': 42, 'digest': 'sha256:' + 'a'*64}
+        draft = {'tag_name': plan.tag, 'draft': True, 'prerelease': False, 'assets': [asset]}
+        published = {'tag_name': plan.tag, 'draft': False, 'prerelease': True, 'assets': [asset]}
+        notes = 'Merge pull request #2 from x/y\n\nfix: two'
+        # Already published with the same verified asset: nothing to do.
+        with patch.object(release, 'existing_release', return_value=published), \
+             patch.object(release, 'command') as call, patch.object(release, 'release_notes') as body:
+            release.publish_release(plan, REPO, self.root, self.base)
+            call.assert_not_called()
+            body.assert_not_called()
+        # No release, a missing asset, a starter or a second asset: refuse before any write.
+        for wrong in (None, {'tag_name': plan.tag, 'draft': True, 'assets': []},
+                      {'tag_name': plan.tag, 'draft': True, 'assets': [dict(asset, state='starter', size=0, digest=None)]},
+                      {'tag_name': plan.tag, 'draft': True, 'assets': [asset, dict(asset, name='extra.jar')]},
+                      {'tag_name': 'v9.9.9-alpha', 'draft': True, 'assets': [asset]}):
+            with self.subTest(wrong=wrong):
+                with patch.object(release, 'existing_release', return_value=wrong), patch.object(release, 'command') as call:
+                    with self.assertRaises(release.ReleaseError):
+                        release.publish_release(plan, REPO, self.root, self.base)
+                    call.assert_not_called()
+        # A draft is published as a pre-release carrying the released commits' own messages, then re-read.
+        written = {}
+
+        def edit(*args, **kwargs):
+            written['args'] = args
+            written['notes'] = Path(args[-1]).read_text()
+
+        with patch.object(release, 'existing_release', side_effect=[draft, published]), \
+             patch.object(release, 'release_anchor', return_value=self.base), \
+             patch.object(release, 'release_notes', return_value=notes) as body, \
+             patch.object(release, 'command', side_effect=edit):
+            release.publish_release(plan, REPO, self.root, self.base)
+            body.assert_called_once_with(self.root, self.base, self.base)
+            self.assertEqual(('gh', 'release', 'edit', plan.tag, '--repo', REPO, '--draft=false', '--prerelease',
+                              '--notes-file'), written['args'][:-1])
+            self.assertEqual(notes, written['notes'])
+        # An empty description writes nothing.
+        with patch.object(release, 'existing_release', return_value=draft), \
+             patch.object(release, 'release_anchor', return_value=self.base), \
+             patch.object(release, 'release_notes', return_value=''), patch.object(release, 'command') as call:
+            with self.assertRaises(release.ReleaseError):
+                release.publish_release(plan, REPO, self.root, self.base)
+            call.assert_not_called()
+        # The post-write read must show a published pre-release with the same asset.
+        for wrong in (draft, dict(published, prerelease=False), dict(published, assets=[]),
+                      dict(published, assets=[dict(asset, digest='sha256:' + 'c'*64)]),
+                      dict(published, assets=[dict(asset, size=7)]), None):
+            with self.subTest(after=wrong):
+                with patch.object(release, 'existing_release', side_effect=[draft, wrong]), \
+                     patch.object(release, 'release_anchor', return_value=self.base), \
+                     patch.object(release, 'release_notes', return_value=notes), \
+                     patch.object(release, 'command'):
+                    with self.assertRaises(release.ReleaseError):
+                        release.publish_release(plan, REPO, self.root, self.base)
+
+    def test_publish_mode_uses_the_landed_sha_and_never_moves_main(self):
+        self.local_origin(self.sha)
+        self.git('checkout', '-q', '--detach', self.base)
+        self.git('update-ref', 'refs/remotes/origin/main', self.base)
+        with patch.object(release.Path, 'cwd', return_value=self.root), \
+             patch.object(release, 'publish_release') as publish:
+            release.main(['publish', REPO, self.sha])
+            publish.assert_called_once_with(release.Plan(self.sha, self.version), REPO, self.root, self.base)
+            self.assertEqual(self.base, self.git('rev-parse', 'HEAD'))
+            self.assertEqual(self.base, self.git('rev-parse', 'refs/remotes/origin/main'))
 
 
 if __name__ == '__main__':

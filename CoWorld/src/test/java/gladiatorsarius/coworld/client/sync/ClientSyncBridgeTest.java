@@ -148,6 +148,35 @@ final class ClientSyncBridgeTest {
 	}
 
 	@Test
+	void aRevisionAlreadyRecordedForThisAddressIsNotWrittenAgain() throws Exception {
+		SyncManifest manifest = manifest();
+		bridge.record(manifest, "example.org:25565", 1 << 20);
+		Path record = record(manifest);
+		Files.setLastModifiedTime(record, java.nio.file.attribute.FileTime.fromMillis(1_000_000L));
+
+		bridge.record(manifest, "example.org:25565", 1 << 20);
+
+		assertEquals(1_000_000L, Files.getLastModifiedTime(record).toMillis());
+	}
+
+	@Test
+	void aRevisionRecordedForAnotherAddressIsRecordedAgain() throws Exception {
+		SyncManifest manifest = manifest();
+		bridge.record(manifest, "example.org:25565", 1 << 20);
+		Path record = record(manifest);
+		Files.setLastModifiedTime(record, java.nio.file.attribute.FileTime.fromMillis(1_000_000L));
+
+		bridge.record(manifest, "other.example.org:25565", 1 << 20);
+
+		assertNotEquals(1_000_000L, Files.getLastModifiedTime(record).toMillis());
+	}
+
+	private Path record(SyncManifest manifest) {
+		return cache.resolve(manifest.serverUuid().toString()).resolve(manifest.worldUuid().toString())
+			.resolve(CachePublisher.RECORD);
+	}
+
+	@Test
 	void storedBytesCountsTheArtifactAndEveryEntry() throws Exception {
 		SyncManifest manifest = new SyncManifest(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
 			"1.0.0", "26.3", 1, 1, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,

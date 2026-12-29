@@ -174,6 +174,175 @@ public final class SyncPackets {
 		}
 	}
 
+	/**
+	 * The client's answer to a {@link WorldManifest}: the entry indexes whose bytes it already holds, each one
+	 * verified against the hash the manifest names for it. Only the rest of the world is sent, so a relaunch re-sends
+	 * nothing that is unchanged.
+	 *
+	 * <p>{@code entryIndexes} is strictly ascending and inside the manifest's entry range, so the server can walk the
+	 * manifest and this answer together without building a set. An empty answer means the client holds nothing.
+	 *
+	 * <p>Part of the world transfer, which travels at
+	 * {@code ProtocolVersion.V3}. Nothing checks a peer's announced version, so acceptance is not a gate here.
+	 */
+	public record SyncWorldHave(UUID sessionId, byte[] revisionId, int[] entryIndexes)
+		implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "sync_world_have");
+		public static final Type<SyncWorldHave> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, SyncWorldHave> CODEC =
+			StreamCodec.of(SyncWorldHave::encode, SyncWorldHave::decode);
+
+		public SyncWorldHave {
+			if (sessionId == null || revisionId == null || revisionId.length != HASH_BYTES) {
+				throw new IllegalArgumentException("invalid world have session or revision");
+			}
+			if (entryIndexes == null || entryIndexes.length > CoWorldPackets.MAX_MANIFEST_ENTRIES) {
+				throw new IllegalArgumentException("invalid world have count");
+			}
+			int previous = -1;
+			for (int index : entryIndexes) {
+				if (index < 0 || index >= CoWorldPackets.MAX_MANIFEST_ENTRIES || index <= previous) {
+					throw new IllegalArgumentException("invalid world have entry index");
+				}
+				previous = index;
+			}
+			revisionId = revisionId.clone();
+			entryIndexes = entryIndexes.clone();
+		}
+
+		@Override
+		public byte[] revisionId() {
+			return revisionId.clone();
+		}
+
+		@Override
+		public int[] entryIndexes() {
+			return entryIndexes.clone();
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, SyncWorldHave have) {
+			buf.writeUUID(have.sessionId);
+			buf.writeBytes(have.revisionId);
+			buf.writeVarInt(have.entryIndexes.length);
+			for (int index : have.entryIndexes) {
+				buf.writeVarInt(index);
+			}
+		}
+
+		private static SyncWorldHave decode(FriendlyByteBuf buf) {
+			UUID sessionId = buf.readUUID();
+			byte[] revisionId = new byte[HASH_BYTES];
+			buf.readBytes(revisionId);
+			int count = buf.readVarInt();
+			if (count < 0 || count > CoWorldPackets.MAX_MANIFEST_ENTRIES || count > buf.readableBytes()) {
+				throw new IllegalArgumentException("invalid world have count");
+			}
+			int[] entryIndexes = new int[count];
+			for (int i = 0; i < count; i++) {
+				entryIndexes[i] = buf.readVarInt();
+			}
+			if (buf.isReadable()) {
+				throw new IllegalArgumentException("trailing world have bytes");
+			}
+			return new SyncWorldHave(sessionId, revisionId, entryIndexes);
+		}
+	}
+
+	/**
+	 * One part of one world manifest entry's bytes.
+	 *
+	 * <p>This is the world's own transfer, not the execution one: its {@code revisionId} is the
+	 * {@link WorldManifest} revision, and it is a separate payload from {@link SyncFilePart} so a part of a world file
+	 * can never be taken for a part of an execution-environment file, whose revision is the compatibility identity. A
+	 * part names the world revision it belongs to, and a client that has moved to another manifest revision refuses it
+	 * rather than writing it into the wrong staging directory.
+	 *
+	 * <p>Part of the world transfer, which travels at
+	 * {@code ProtocolVersion.V3}. Nothing checks a peer's announced version, so acceptance is not a gate here.
+	 */
+	public record SyncWorldPart(UUID sessionId, byte[] revisionId, int entryIndex,
+								long offset, long totalLength, byte[] data)
+		implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "sync_world_part");
+		public static final Type<SyncWorldPart> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, SyncWorldPart> CODEC =
+			StreamCodec.of(SyncWorldPart::encode, SyncWorldPart::decode);
+
+		public SyncWorldPart {
+			if (sessionId == null || revisionId == null || revisionId.length != HASH_BYTES) {
+				throw new IllegalArgumentException("invalid world part session or revision");
+			}
+			if (entryIndex < 0 || entryIndex >= CoWorldPackets.MAX_MANIFEST_ENTRIES) {
+				throw new IllegalArgumentException("invalid world part entry index");
+			}
+			if (offset < 0) {
+				throw new IllegalArgumentException("negative world part offset");
+			}
+			if (data == null || data.length == 0 || data.length > MAX_PART_BYTES) {
+				throw new IllegalArgumentException("invalid world part size");
+			}
+			if (offset + data.length > totalLength) {
+				throw new IllegalArgumentException("world part exceeds declared length");
+			}
+			revisionId = revisionId.clone();
+			data = data.clone();
+		}
+
+		@Override
+		public byte[] revisionId() {
+			return revisionId.clone();
+		}
+
+		@Override
+		public byte[] data() {
+			return data.clone();
+		}
+
+		/** Declared payload size without copying the payload. */
+		public int length() {
+			return data.length;
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, SyncWorldPart value) {
+			buf.writeUUID(value.sessionId);
+			buf.writeBytes(value.revisionId);
+			buf.writeInt(value.entryIndex);
+			buf.writeLong(value.offset);
+			buf.writeLong(value.totalLength);
+			buf.writeInt(value.data.length);
+			buf.writeBytes(value.data);
+		}
+
+		private static SyncWorldPart decode(FriendlyByteBuf buf) {
+			UUID sessionId = buf.readUUID();
+			byte[] revisionId = new byte[HASH_BYTES];
+			buf.readBytes(revisionId);
+			int entryIndex = buf.readInt();
+			long offset = buf.readLong();
+			long totalLength = buf.readLong();
+			int length = buf.readInt();
+			if (length <= 0 || length > MAX_PART_BYTES || length > buf.readableBytes()) {
+				throw new IllegalArgumentException("invalid world part length");
+			}
+			byte[] data = new byte[length];
+			buf.readBytes(data);
+			if (buf.isReadable()) {
+				throw new IllegalArgumentException("trailing world part bytes");
+			}
+			return new SyncWorldPart(sessionId, revisionId, entryIndex, offset, totalLength, data);
+		}
+	}
+
 	public record SyncFilePart(UUID sessionId, byte[] revisionId, int entryIndex,
 							   long offset, long totalLength, byte[] data)
 		implements CustomPacketPayload {

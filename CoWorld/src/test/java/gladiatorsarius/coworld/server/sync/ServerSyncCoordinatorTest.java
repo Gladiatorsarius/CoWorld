@@ -1,6 +1,9 @@
 package gladiatorsarius.coworld.server.sync;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -13,6 +16,7 @@ import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
+import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
 import gladiatorsarius.coworld.server.rejoin.CacheCompatibilityValidator;
 import java.security.MessageDigest;
@@ -55,6 +59,40 @@ class ServerSyncCoordinatorTest {
 	}
 
 	@Test
+	void findsASessionByIdWithoutWalkingEveryLiveSession() {
+		var index = new ServerSyncCoordinator.SessionIndex<String>();
+		UUID sessionId = UUID.fromString("00000000-0000-4000-8000-0000000000a1");
+		index.bind(sessionId, "live");
+
+		assertEquals("live", index.get(sessionId));
+		assertNull(index.get(UUID.fromString("00000000-0000-4000-8000-0000000000a2")));
+		assertNull(index.get(null));
+	}
+
+	@Test
+	void aClosingSessionDoesNotDropTheSessionThatTookItsId() {
+		var index = new ServerSyncCoordinator.SessionIndex<String>();
+		UUID sessionId = UUID.fromString("00000000-0000-4000-8000-0000000000b1");
+		index.bind(sessionId, "replaced");
+		index.bind(sessionId, "current");
+
+		index.unbind(sessionId, "replaced");
+
+		assertEquals("current", index.get(sessionId));
+	}
+
+	@Test
+	void forgetsASessionWhenItIsTheOneBound() {
+		var index = new ServerSyncCoordinator.SessionIndex<String>();
+		UUID sessionId = UUID.fromString("00000000-0000-4000-8000-0000000000c1");
+		index.bind(sessionId, "only");
+
+		index.unbind(sessionId, "only");
+
+		assertNull(index.get(sessionId));
+	}
+
+	@Test
 	void selectsAbsoluteRootsWhenTheDedicatedInstallPathIsRelative(@TempDir Path install) throws Exception {
 		Path mods = Files.createDirectory(install.resolve("mods"));
 		Path config = Files.createDirectory(install.resolve("config"));
@@ -69,6 +107,37 @@ class ServerSyncCoordinatorTest {
 			ServerSyncCoordinator.executionRoots(relative));
 	}
 
+	@Test
+	void selectsTheRootsADedicatedInstallHasAndSkipsTheLauncherOne(@TempDir Path install) throws Exception {
+		Path mods = Files.createDirectory(install.resolve("mods"));
+		Path config = Files.createDirectory(install.resolve("config"));
+		Path libraries = Files.createDirectory(install.resolve("libraries"));
+
+		assertEquals(List.of(new ExecutionRoot(ExecutionRoot.MODS, mods),
+			new ExecutionRoot(ExecutionRoot.CONFIG, config),
+			new ExecutionRoot(ExecutionRoot.LIBRARIES, libraries)),
+			ServerSyncCoordinator.executionRoots(install));
+	}
+
+	@Test
+	void selectsTheModsRootAloneWhenTheInstallationHasNothingElse(@TempDir Path install) throws Exception {
+		Path mods = Files.createDirectory(install.resolve("mods"));
+
+		assertEquals(List.of(new ExecutionRoot(ExecutionRoot.MODS, mods)),
+			ServerSyncCoordinator.executionRoots(install));
+	}
+
+	@Test
+	void refusesAnInstallationWithoutAModsRoot(@TempDir Path install) throws Exception {
+		Files.createDirectory(install.resolve("config"));
+		Files.createDirectory(install.resolve("libraries"));
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> ServerSyncCoordinator.executionRoots(install));
+
+		assertTrue(failure.getMessage().contains("mods root"), failure.getMessage());
+	}
+
 	private static SyncManifest manifest(int bytes) throws Exception {
 		byte[] artifact = MessageDigest.getInstance("SHA-256").digest(new byte[] {1, 2, 3});
 		return new SyncManifest(UUID.randomUUID(), IDENTITY.serverId(), IDENTITY.worldId(), "0.106.0-alpha",
@@ -81,5 +150,41 @@ class ServerSyncCoordinatorTest {
 		return new CacheDeclaration(IDENTITY.serverId(), IDENTITY.worldId(), "0.106.0-alpha", "26.3",
 			1, 1, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 			List.of(new ManifestEntry(1, "a.jar", bytes, HASH)));
+	}
+
+	@Test
+	void aSessionIsFoundByItsIdUntilItCloses() {
+		var coordinator = new ServerSyncCoordinator();
+		UUID sessionId = new UUID(0, 501);
+		try {
+			var session = ServerSyncCoordinator.detachedSession(sessionId, 1024L, 32);
+
+			coordinator.bindSession(session);
+			assertSame(session, coordinator.sessionById(sessionId), "a started session is found by its id");
+
+			coordinator.close(session);
+
+			assertNull(coordinator.sessionById(sessionId), "a closed session is not found, so the index cannot grow");
+		} finally {
+			coordinator.stop();
+		}
+	}
+
+	@Test
+	void theCoordinatorKeepsTheSessionThatTookTheId() {
+		var coordinator = new ServerSyncCoordinator();
+		UUID sessionId = new UUID(0, 502);
+		try {
+			var first = ServerSyncCoordinator.detachedSession(sessionId, 1024L, 32);
+			var second = ServerSyncCoordinator.detachedSession(sessionId, 1024L, 32);
+			coordinator.bindSession(first);
+			coordinator.bindSession(second);
+
+			coordinator.unbindSession(first);
+
+			assertSame(second, coordinator.sessionById(sessionId), "the session that took the id stays bound");
+		} finally {
+			coordinator.stop();
+		}
 	}
 }

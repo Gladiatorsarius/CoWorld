@@ -9,7 +9,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -134,16 +133,18 @@ public final class ResidentChunkGeneralInstall {
 				position.x() + "," + position.z(), refusal);
 			return Outcome.REFUSED_ENTITIES;
 		}
+		// One recapture serves both checks below: nothing between them changes the chunk, and a capture is the most
+		// expensive thing this install does, so a second one would only re-read the state the first one read.
+		byte[] settled;
 		try {
 			// The entity set is the snapshot's now, and only now: entities mutate every tick (age, motion, counters),
 			// so this is the one tick at which the rows can be compared with the snapshot's byte for byte. The later
 			// verification takes them as proven here and compares everything else.
 			var live = level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
 				entity -> entity.chunkPosition().equals(position));
-			var installed = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), live,
-				partitions);
+			settled = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(), live, partitions);
 			var expectedEntities = root.getList("entities").orElseThrow();
-			var capturedEntities = CanonicalReader.decodeRoot(installed, limits).getList("entities").orElseThrow();
+			var capturedEntities = CanonicalReader.decodeRoot(settled, limits).getList("entities").orElseThrow();
 			if (!expectedEntities.equals(capturedEntities)) {
 				CoWorldLog.info("[install] entities refused chunk={} detail={}", position.x() + "," + position.z(),
 					differingEntity(expectedEntities, capturedEntities));
@@ -158,15 +159,12 @@ public final class ResidentChunkGeneralInstall {
 			// the snapshot's. A later tail cannot: the chunk ticks in between, a restored scheduled tick or a random
 			// tick may legitimately change a block and its heightmap, and the verdict would then blame the install
 			// for the chunk's own next tick. Light is the exception, because the engine publishes it later.
-			byte[] settled = ChunkSnapshotCapture.captureAtTickTail(level, target, level.getGameTime(),
-				level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
-					entity -> entity.chunkPosition().equals(position)), partitions);
-			byte[] expectedSettled = withEntities(
-				withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), settled, limits);
-			if (!Arrays.equals(withoutDeferredLight(settled, limits), withoutDeferredLight(expectedSettled, limits))) {
+			if (!matchesAsInstalled(wanted, settled, ExtraCapture.currentSubTickCount(level), limits)) {
 				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
-					position.x() + "," + position.z(), differingFields(settled, expectedSettled, limits),
-					subTickCountOf(expectedSettled, limits), subTickCountOf(settled, limits));
+					position.x() + "," + position.z(),
+					differingFields(settled, withEntities(withSubTickCount(wanted,
+						ExtraCapture.currentSubTickCount(level), limits), settled, limits), limits),
+					ExtraCapture.currentSubTickCount(level), subTickCountOf(settled, limits));
 				return Outcome.REFUSED_VERIFICATION;
 			}
 		} catch (RuntimeException failure) {
@@ -243,18 +241,32 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	/**
-	 * The same canonical chunk without the light it defers: the light rows and the light-correct flag. Both belong to
-	 * the later tail, because the engine publishes the light then and the flag is restored with it - so comparing them
-	 * at the install tail would refuse an install for a field the install has not set yet.
+	 * Whether a recapture is the snapshot as this install leaves it: the fields the install owns, compared the way the
+	 * byte comparison compares them, but between decoded roots instead of between re-encoded copies.
+	 *
+	 * <p>The canonical writer and reader are inverses of each other, so two roots encode to the same bytes exactly when
+	 * the roots are equal; comparing the roots therefore decides what comparing the bytes decides, without spending a
+	 * decode and an encode of the whole chunk on building the two byte arrays. Only the fields the install defers are
+	 * left out: the light rows and the light-correct flag belong to the later verify tail, the entity rows are the ones
+	 * the install tick compared above, and the sub-tick counter belongs to the destination and is compared against what
+	 * the destination itself states rather than against the snapshot's.
 	 */
-	static byte[] withoutDeferredLight(byte[] canonical, CanonicalReader.Limits limits) {
-		var root = CanonicalReader.decodeRoot(canonical, limits);
-		var extra = root.getCompound("extra").orElseThrow();
-		extra.remove("light");
-		extra.remove("light_correct");
-		var writer = new CanonicalWriter().rootCompound();
-		CanonicalNbt.putAll(root, writer);
-		return writer.end().toByteArray();
+	static boolean matchesAsInstalled(byte[] wanted, byte[] recaptured, long subTickCount, CanonicalReader.Limits limits) {
+		var expected = CanonicalReader.decodeRoot(wanted, limits);
+		var actual = CanonicalReader.decodeRoot(recaptured, limits);
+		if (!expected.keySet().equals(actual.keySet())) return false;
+		for (String key : expected.keySet()) {
+			if (key.equals("entities") || key.equals("extra")) continue;
+			if (!Objects.equals(expected.get(key), actual.get(key))) return false;
+		}
+		var expectedExtra = expected.getCompound("extra").orElseThrow();
+		var actualExtra = actual.getCompound("extra").orElseThrow();
+		if (!expectedExtra.keySet().equals(actualExtra.keySet())) return false;
+		for (String key : expectedExtra.keySet()) {
+			if (key.equals("light") || key.equals("light_correct") || key.equals("sub_tick_count")) continue;
+			if (!Objects.equals(expectedExtra.get(key), actualExtra.get(key))) return false;
+		}
+		return actualExtra.getLongOr("sub_tick_count", Long.MIN_VALUE) == subTickCount;
 	}
 
 	/**
@@ -370,6 +382,15 @@ public final class ResidentChunkGeneralInstall {
 		var layers = ChunkLightRestore.stage(root.getCompound("extra").orElseThrow()
 			.getList("light").orElseThrow(), engine);
 		if (layers.isEmpty()) throw new IllegalArgumentException("snapshot carries no light layers");
+		// The destination's own queued work for these sections is dropped first. A recompute of them that landed after
+		// the snapshot's rows would publish the destination's light over the snapshot's, which is the BYTES_DIFFER
+		// refusal a busy engine produces; the install owns the sections it writes, so its rows are the only ones the
+		// engine can publish for them.
+		int dropped = ResidentChunkLightBoundary.discardQueued(engine, position, layers);
+		if (dropped > 0) {
+			CoWorldLog.debug("[install] destination light work dropped chunk={} rows={}",
+				position.x() + "," + position.z(), dropped);
+		}
 		for (var layer : layers) {
 			if (layer.data() == null) throw new IllegalArgumentException("snapshot light layer has no data");
 			engine.queueSectionData(layer.light(), SectionPos.of(position, layer.sectionY()), layer.data());

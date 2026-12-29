@@ -1,6 +1,10 @@
 ## Summary
 <!-- One or two sentences: why this change exists. PR title must be a Conventional Commit. -->
 
+## Version description
+<!-- Preferred: this section, and only this section, becomes the GitHub release notes for the version this PR releases. A PR merged without one contributes its title line instead. -->
+
+
 ## Linked issue
 <!-- Closes #123. Write "none" if there is no issue. -->
 
@@ -19,7 +23,8 @@
 <!-- Hint for the bump; the PR title type is what CI reads. -->
 - [ ] feat (minor)
 - [ ] fix (patch)
-- [ ] breaking (major)
+- [ ] perf (patch)
+- [ ] breaking: `!` in the title (major)
 - [ ] other (no bump)
 
 ## Checklist

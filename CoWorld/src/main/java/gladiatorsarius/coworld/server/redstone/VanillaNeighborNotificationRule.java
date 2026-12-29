@@ -5,7 +5,6 @@ import net.minecraft.world.level.block.AbstractSkullBlock;
 import net.minecraft.world.level.block.BaseRailBlock;
 import net.minecraft.world.level.block.BellBlock;
 import net.minecraft.world.level.block.BigDripleafBlock;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CommandBlock;
 import net.minecraft.world.level.block.CopperBulbBlock;
@@ -73,8 +72,6 @@ public final class VanillaNeighborNotificationRule implements Rule {
         return Family.UPDATES_OBSERVERS;
     }
 
-    private static final Direction[] FACES = Direction.values();
-
     private final VanillaObserverRule.StateResolver resolver;
 
     public VanillaNeighborNotificationRule(VanillaObserverRule.StateResolver resolver) {
@@ -93,14 +90,13 @@ public final class VanillaNeighborNotificationRule implements Rule {
     /** Only a seam column can hold a receiver whose notification crosses the boundary. */
     private void collect(Bands bands, States states, Map<Position, String> cells, int column,
                          List<Dependency> edges) {
-        boolean alongX = bands.boundary().first().x() != bands.boundary().second().x();
         for (var cell : cells.keySet()) {
-            if (((alongX ? cell.x() : cell.z()) & 15) != column) continue;
+            if (!BandSteps.onSeam(bands, cell, column)) continue;
             var receiver = states.at(cell);
             if (receiver.isAir()) continue; // Air reacts to nothing.
             boolean reacts = reacts(receiver);
-            if (!reacts && inert(receiver)) continue;
-            for (var face : FACES) {
+            if (!reacts && BandSteps.inert(receiver)) continue;
+            for (var face : BandSteps.FACES) {
                 var sender = BandSteps.inside(bands, cell, face);
                 if (sender == null || !sender.crossesChunk(cell)) continue;
                 if (reacts) {
@@ -128,12 +124,6 @@ public final class VanillaNeighborNotificationRule implements Rule {
                 || block instanceof AbstractSkullBlock || block instanceof BellBlock
                 || block instanceof BigDripleafBlock || block instanceof TestBlock
                 || block instanceof StructureBlock;
-    }
-
-    /** A plain block is the same test the certified fact set uses for a block with no behaviour of its own. */
-    private static boolean inert(BlockState state) {
-        return state.getBlock().getClass() == Block.class
-                && !state.hasBlockEntity() && !state.isSignalSource() && !state.hasAnalogOutputSignal();
     }
 
     /** Whether a change at the sending cell can matter to a component that reacts to notifications. */

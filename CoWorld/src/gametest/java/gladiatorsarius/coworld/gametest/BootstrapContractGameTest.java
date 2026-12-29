@@ -309,6 +309,7 @@ public final class BootstrapContractGameTest {
 				link.close();
 			}
 			child.join(5000);
+			helper.assertTrue(!child.isAlive(), "the child side of the link ended when the client closed it");
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			helper.assertTrue(SubServerLink.parseAnnouncement(SubServerLink.announcement(listener.getLocalPort()))
 					== listener.getLocalPort(),
@@ -336,6 +337,7 @@ public final class BootstrapContractGameTest {
 				reason = refused.reason();
 			}
 			child.join(5000);
+			helper.assertTrue(!child.isAlive(), "the child side of the link ended after refusing the hello");
 			helper.assertTrue(reason == SubServerLink.REFUSE_TOKEN,
 				"a link with another token is refused for its token, not accepted: " + reason);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
@@ -402,8 +404,13 @@ public final class BootstrapContractGameTest {
 	private static void serveOne(ServerSocket listener, byte[] token, AtomicReference<String> problem) {
 		try (Socket accepted = listener.accept()) {
 			SubServerLink.serveHandshake(accepted.getInputStream(), accepted.getOutputStream(), token);
-			while (accepted.getInputStream().read() >= 0) {
-				// The link carries frames the client writes; holding it open is what a running child does.
+			try {
+				while (accepted.getInputStream().read() >= 0) {
+					// The link carries frames the client writes; holding it open is what a running child does.
+				}
+			} catch (java.io.IOException closed) {
+				// A client that closes right after the handshake can end the link as a reset rather than an EOF, and
+				// both are this client closing the link, which is the normal end of a child's link.
 			}
 		} catch (SubServerLink.LinkException refused) {
 			// The child side refused this hello, which is the answer the client reads on its own side.

@@ -20,7 +20,13 @@ import java.security.MessageDigest;
  * authentication of a player, a world, or an execution revision.
  */
 public final class SubServerLink {
-	public static final int VERSION = ProtocolVersion.CURRENT;
+	/**
+	 * The loopback link's own wire version, which is not the play-wire protocol version. A child launches from the
+	 * synced revision's build, not from the client's jar, so this number is the guard that a link speaks the format
+	 * the launcher wrote. A later bump of {@link ProtocolVersion#CURRENT} must not move it: the play wire and the
+	 * link format change for different reasons.
+	 */
+	public static final int VERSION = 2;
 	public static final int MAX_FRAME_BYTES = 1 << 20;
 	public static final int TOKEN_BYTES = 32;
 	/** First line the child writes to its stdout once it listens. The port is not a secret. */
