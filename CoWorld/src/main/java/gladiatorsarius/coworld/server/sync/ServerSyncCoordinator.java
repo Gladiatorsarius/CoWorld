@@ -297,6 +297,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		}
 		session.closed = true;
 		sessions.remove(player, session);
+		sessionsById.unbind(session.sessionId, session);
 		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
 		return true;
 	}
