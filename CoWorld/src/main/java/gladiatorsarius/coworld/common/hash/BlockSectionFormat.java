@@ -35,9 +35,10 @@ import java.util.TreeMap;
  *
  * <p>Every rule is checked on decode, so a section has exactly one accepted encoding: entries strictly ordered by
  * key, every entry used by a cell, every index inside the palette, data of the one length the palette size implies,
- * no bit past the last cell set, a row inside the destination's height, rows strictly ascending, and a present row
- * holding at least one non-air cell. A refusal is an {@link IllegalArgumentException}; nothing here coerces,
- * defaults or repairs.
+ * every bit past the last cell of every long zero - not only of the last long, since a width that does not divide 64
+ * leaves unused high bits in each of them - a row inside the destination's height, rows strictly ascending, and a
+ * present row holding at least one non-air cell, where air means {@link #isAir}. A refusal is an
+ * {@link IllegalArgumentException}; nothing here coerces, defaults or repairs.
  */
 public final class BlockSectionFormat {
 	/** Blocks along one section edge. */
@@ -46,6 +47,9 @@ public final class BlockSectionFormat {
 	public static final int CELLS = 4096;
 	/** The block state an absent section holds, and the state a palette names for an air cell. */
 	public static final String AIR = "minecraft:air";
+	/** The other two states a section counts as air, alongside {@link #AIR}. */
+	private static final String CAVE_AIR = "minecraft:cave_air";
+	private static final String VOID_AIR = "minecraft:void_air";
 	/** Row member names. Both writers and the decoder read them here, so the row shape lives in one place. */
 	static final String Y = "y";
 	static final String PALETTE = "palette";
@@ -81,6 +85,14 @@ public final class BlockSectionFormat {
 		public PaletteEntry entry(int cell) {
 			return palette.get(cells[cell]);
 		}
+	}
+
+	/**
+	 * True for the three vanilla states a section counts as empty, the ones {@code LevelChunkSection.hasOnlyAir()}
+	 * reads through {@code BlockState.isAir()}. A palette that names only these holds no block, so no row carries it.
+	 */
+	public static boolean isAir(String state) {
+		return AIR.equals(state) || CAVE_AIR.equals(state) || VOID_AIR.equals(state);
 	}
 
 	/** A cell's position in its section's canonical (y, z, x) order. */
@@ -222,9 +234,7 @@ public final class BlockSectionFormat {
 		for (boolean one : used) {
 			if (!one) throw new IllegalArgumentException("unused snapshot block palette entry");
 		}
-		if (palette.size() == 1 && palette.getFirst().state().equals(AIR)) {
-			throw new IllegalArgumentException("snapshot carries an all-air block section");
-		}
+		if (holdsNoBlock(palette)) throw new IllegalArgumentException("snapshot carries an all-air block section");
 		return new Section(y.value(), palette, cells);
 	}
 
@@ -258,7 +268,7 @@ public final class BlockSectionFormat {
 		}
 		cells[cell] = index;
 		prune(palette, cells);
-		if (palette.size() == 1 && palette.getFirst().state().equals(AIR)) {
+		if (holdsNoBlock(palette)) {
 			if (present) blocks.remove(at);
 			return;
 		}
@@ -291,12 +301,27 @@ public final class BlockSectionFormat {
 		return key(entry.state, entry.properties);
 	}
 
-	/** True when the bits past the last cell of the last long are zero, as the one accepted encoding requires. */
+	/**
+	 * True when every bit past the last cell of every long is zero, as the one accepted encoding requires. A width that
+	 * does not divide 64 leaves unused high bits in each long, and the last long may carry fewer cells than the others.
+	 */
 	private static boolean paddingIsZero(long[] data, int paletteSize) {
-		int perLong = Long.SIZE / bits(paletteSize);
-		int inLast = CELLS % perLong;
-		if (inLast == 0) return true;
-		return (data[data.length - 1] & ~((1L << (inLast * bits(paletteSize))) - 1)) == 0;
+		int bits = bits(paletteSize);
+		int perLong = Long.SIZE / bits;
+		for (int word = 0; word < data.length; word++) {
+			int usedBits = Math.min(perLong, CELLS - word * perLong) * bits;
+			long mask = usedBits == Long.SIZE ? -1L : (1L << usedBits) - 1;
+			if ((data[word] & ~mask) != 0) return false;
+		}
+		return true;
+	}
+
+	/** True when every palette entry is an air state, so the section holds no block and carries no row. */
+	private static boolean holdsNoBlock(List<PaletteEntry> palette) {
+		for (PaletteEntry entry : palette) {
+			if (!isAir(entry.state())) return false;
+		}
+		return true;
 	}
 
 	/** The row index of one section, which is also where a missing section's row belongs. */

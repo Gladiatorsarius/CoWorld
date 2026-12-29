@@ -254,6 +254,16 @@ class AdapterManifestTest {
 	}
 
 	@Test
+	void rejectsSnapshotWithAnotherHashFormat() {
+		CompoundTag root = snapshotEnvelope();
+		root.putInt("hash_format", 2);
+
+		assertThrows(IllegalArgumentException.class, () ->
+			SnapshotAdapter.validateRootEnvelope(root, Identifier.withDefaultNamespace("overworld"), new ChunkPos(-1, 2)),
+			"the previous format's blocks field does not decode as this one");
+	}
+
+	@Test
 	void rejectsSnapshotWithMissingRootList() {
 		CompoundTag root = snapshotEnvelope();
 		root.remove("fluid_ticks");

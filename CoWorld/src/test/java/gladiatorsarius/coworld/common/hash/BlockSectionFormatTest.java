@@ -193,6 +193,34 @@ class BlockSectionFormatTest {
 	}
 
 	@Test
+	void decodesACanonicalRowAtAWidthThatDoesNotDivideSixtyFour() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) cells[cell] = cell % 6;
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:andesite", "minecraft:dirt",
+			"minecraft:granite", "minecraft:sand", "minecraft:stone"), cells);
+
+		var section = BlockSectionFormat.decodeSection(row);
+
+		assertTrue(java.util.Arrays.equals(cells, section.cells()),
+			"the writer leaves every long's unused high bits zero, so the decoder accepts what it wrote");
+	}
+
+	@Test
+	void rejectsANonZeroPaddingBitInAnInteriorLong() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < 6; cell++) cells[cell] = cell;
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:andesite", "minecraft:dirt",
+			"minecraft:granite", "minecraft:sand", "minecraft:stone"), cells);
+		long[] data = ((net.minecraft.nbt.LongArrayTag) row.get(BlockSectionFormat.DATA)).getAsLongArray().clone();
+		assertEquals(196, data.length, "six entries need three bits, twenty-one to a long");
+		data[1] |= 1L << 63;
+		row.put(BlockSectionFormat.DATA, new net.minecraft.nbt.LongArrayTag(data));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row),
+			"three bits leave bit 63 unused in every long, not only in the last one");
+	}
+
+	@Test
 	void rejectsAnIndexOutsideThePalette() {
 		int[] cells = new int[BlockSectionFormat.CELLS];
 		cells[0] = 1;
@@ -226,6 +254,27 @@ class BlockSectionFormatTest {
 		var row = BlockSectionFormat.encode(0, palette("minecraft:air"), new int[BlockSectionFormat.CELLS]);
 
 		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row));
+	}
+
+	@Test
+	void rejectsASectionWhosePaletteNamesOnlyAirVariants() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < 3; cell++) cells[cell] = cell;
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:cave_air", "minecraft:void_air"),
+			cells);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row),
+			"cave air and void air are air, so the section holds no block");
+	}
+
+	@Test
+	void setStateRemovesASectionItLeavesOnlyCaveAir() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), stoneAt(0)));
+
+		BlockSectionFormat.setState(blocks, 0, 0, "minecraft:cave_air", new CompoundTag());
+
+		assertTrue(blocks.isEmpty(), "a section of cave air holds no block and is absent from the list");
 	}
 
 	@Test
