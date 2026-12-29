@@ -10,7 +10,7 @@ reach, and let the game test prove it end to end.
 - Run them from `CoWorld/` with `./gradlew test`.
 - The build logic in `CoWorld/buildSrc/` has its own tests: run `./gradlew buildSrc:build`, which CI runs in the same invocation as `build`. Gradle builds only the jar the main build needs, so nothing else runs them.
 - CI runs them on every pull request that is ready for review; a draft pull request runs nothing until it is marked ready (see `.github/workflows/build.yml`).
-- Mutation check: run `./gradlew pitest` from `CoWorld/`; CI fails unless the shared-protocol mutation score reaches 100% and uploads the report from `build/reports/pitest`.
+- Mutation check: run `./gradlew pitest` from `CoWorld/`; CI fails unless the mutation score of every package the check targets reaches 100% and uploads the report from `build/reports/pitest`.
 - Behavior that needs a running game is covered by game tests where the Fabric Game Test API can reach it, and checked manually otherwise, following the matching design doc.
 
 ## In-game tests
