@@ -33,8 +33,9 @@ import java.util.Optional;
  * not know about.
  *
  * <p>A stop takes a chunk's lane and leaves the chunk marked instead of leaving it empty: the lane is out of the map
- * from the capture until the attempt is answered, and a delivery in that window is refused rather than given a lane at
- * sequence zero, which would sit behind a gap and lose the frozen window the reply has to put back.
+ * from the capture until the attempt commits or is aborted, and a delivery in that window is refused rather than given
+ * a lane at sequence zero, which would sit behind a gap and lose the frozen window the reply has to put back. The mark
+ * answers the applied floor the lane had, so the chunk goes on producing while its reply is built.
  *
  * <p>Its methods are synchronized because the link reader offers deliveries while the server thread applies a tick. The
  * child's own channel is constructed by {@code SubServerAgent}; the ownership it asks belongs to that child.
@@ -257,9 +258,9 @@ public final class SubServerInputChannel {
 	}
 
 	/**
-	 * Stop keeping anything for this chunk; the caller has already decided it no longer owns the chunk, or that a reply
-	 * it sent carries the lane's bookkeeping. A frozen mark goes with the lane, so the chunk is not left refusing
-	 * deliveries for an attempt that is over.
+	 * Stop keeping anything for this chunk. The caller has already decided it no longer owns the chunk - a commit that
+	 * moved it away, which is what releases a mark a stop left behind. A frozen mark goes with the lane, so the chunk is
+	 * not left refusing deliveries for an attempt that is over.
 	 */
 	public synchronized void forget(ChunkHashComparer.ChunkKey chunk) {
 		Slot slot = open.remove(Objects.requireNonNull(chunk, "chunk"));

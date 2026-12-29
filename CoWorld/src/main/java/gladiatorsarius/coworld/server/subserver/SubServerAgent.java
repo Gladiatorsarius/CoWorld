@@ -108,6 +108,9 @@ public final class SubServerAgent {
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	/** The stops waiting for the tail that reports them: captured at one tail, answered at the next. */
 	private final SubServerStops stops = new SubServerStops();
+	/** Answers one frozen stop: builds the state, sends the marker and puts the lanes back on every refusal. */
+	private final SubServerStopReport stopReport =
+		new SubServerStopReport(stops, this::completedBoundary, inputs, lanes, worldEdit, this::send);
 	/**
 	 * Aborted attempts whose lanes a stop froze, waiting for the tail that puts them back: the abort arrives on the
 	 * link reader and a lane is built on the server thread. A reply this child refuses needs no queue - the refusal
@@ -669,7 +672,7 @@ public final class SubServerAgent {
 		// nothing left to report is exactly the tail that has to put its lanes back.
 		SubServerStops.Pending back;
 		while ((back = restoring.poll()) != null) {
-			restoreFrozen(back);
+			stopReport.restore(back);
 		}
 		if (stops.isEmpty()) return;
 		int captured = stops.capture(this::completedBoundary, versions::boundary, inputs, tick);
@@ -693,95 +696,9 @@ public final class SubServerAgent {
 		return driver == null ? java.util.Optional.empty() : driver.completed(dimension, position);
 	}
 
-	/** Puts a frozen unit's lanes back: the unit stayed this child's, so it goes on applying its outside inputs. */
-	private void restoreFrozen(SubServerStops.Pending pending) {
-		int restored = 0;
-		var lanesHeld = pending.frozen();
-		for (var entry : lanesHeld.entrySet()) {
-			var frozen = entry.getValue();
-			var key = new ChunkHashComparer.ChunkKey(pending.unit().dimension(), entry.getKey());
-			// The ownership check comes first: a commit that moved the unit away in the meantime means this child must
-			// not resume applying its inputs.
-			if (!lanes.owns(key, frozen.ownerSession(), frozen.generation())) continue;
-			var lane = SubServerInputLane.restore(key, frozen.ownerSession(), frozen.generation(), worldEdit,
-				frozen.window());
-			if (inputs.restore(key, lane)) restored++;
-		}
-		if (restored == 0) {
-			CoWorldLog.debug("[subserver] stop lanes restored unit={} members=0", pending.unit());
-			return;
-		}
-		CoWorldLog.info("[subserver] stop lanes restored unit={} members={}", pending.unit(), restored);
-	}
-
-	/**
-	 * Builds and sends the reply for one frozen unit, or says loudly why this child cannot.
-	 *
-	 * <p>Every way out that is not a sent marker puts the lanes back, because the unit is still this child's: a
-	 * refusal, a member whose boundary is missing, and a reply that cannot be built are the same answer here. The
-	 * bookkeeping is only marked reported after the marker actually reached the link, since a reply recorded as sent
-	 * that never left is a stop this child will never answer again.
-	 *
-	 * @return true when the reply went out, false when it was refused and the unit stayed this child's
-	 */
+	/** The reply path for one frozen stop: the rules live there, so a test can drive them. */
 	private boolean reportStop(long attemptId, SubServerStops.Pending pending) {
-		if (pending.refusal() != null) {
-			refuse(attemptId, pending, pending.refusal());
-			return false;
-		}
-		try {
-			var frontier = new HashMap<ChunkPos, SubServerChunkVersions.Boundary>();
-			// Read once: the book hands out copies, so asking it inside the loop would copy the members for every member.
-			var stoppedAt = pending.stoppedAt();
-			for (var chunk : pending.unit().chunks()) {
-				var atStop = stoppedAt.get(chunk);
-				if (atStop == null) continue;
-				// The tick this tail completed for the member, with the version that tick produced. There is no
-				// substitute for it: a version the child did not produce would claim a tick nothing reported, and the
-				// ledger would accept it only because it takes anything at or after the ready boundary.
-				var completed = completedBoundary(pending.unit().dimension(), chunk)
-					.filter(member -> member.completedTick() == atStop + 1);
-				if (completed.isEmpty()) {
-					refuse(attemptId, pending, "no completed tick after the stop for " + chunk);
-					return false;
-				}
-				frontier.put(chunk, new SubServerChunkVersions.Boundary(atStop + 1, completed.get().version()));
-			}
-			var stateId = UUID.randomUUID();
-			var reply = SubServerStopReply.stateFor(pending.unit(), stoppedAt, frontier, pending.windows(), stateId);
-			switch (reply) {
-				case SubServerStopReply.Reply.Sent sent -> {
-					if (!send(HandoverRelay.frame(new HandoverPackets.FinalMarker(attemptId, sent.state())))) {
-						// The book must not record a reply the link never carried: the attempt would never be answered
-						// again, and the lanes would stay frozen behind a state nothing received.
-						refuse(attemptId, pending, "the reply could not be written to the link");
-						return false;
-					}
-					stops.reported(attemptId, stateId);
-					// The frozen marks stay: the attempt is answered, not finished. The chunk goes on answering the floor
-					// it had, so it keeps producing while the handover completes; a delivery for a stopping unit is
-					// refused rather than given a fresh lane; and an abort after this marker still has the lanes to put
-					// back. The commit releases the chunk, and that is what forgets the mark.
-					CoWorldLog.debug("[subserver] stop reported attempt={} unit={}", attemptId, pending.unit());
-					return true;
-				}
-				case SubServerStopReply.Reply.Refused refused -> {
-					refuse(attemptId, pending, refused.reason());
-					return false;
-				}
-			}
-		} catch (RuntimeException refused) {
-			// A reply that cannot be built or framed is a refusal, never a reason to stop reading the link.
-			refuse(attemptId, pending, refused.getMessage());
-			return false;
-		}
-	}
-
-	/** Refuses one reply: the unit stays this child's, so every lane the freeze took goes back before this returns. */
-	private void refuse(long attemptId, SubServerStops.Pending pending, String reason) {
-		CoWorldLog.warn("[subserver] stop reply refused attempt={} unit={} reason={}", attemptId, pending.unit(),
-			reason);
-		restoreFrozen(pending);
+		return stopReport.answer(attemptId, pending);
 	}
 
 	/** The child's level for a dimension, or null when the server does not have it loaded. */

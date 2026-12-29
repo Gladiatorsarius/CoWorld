@@ -51,10 +51,11 @@ public final class SubServerStops {
 	}
 
 	/**
-	 * One stop in flight: the unit, and one entry per member that had a completed boundary when it was frozen.
+	 * One stop in flight: the unit, and one entry per member the freeze touched.
 	 *
-	 * <p>A member with no boundary has no entry, which is how "this unit cannot be reported" is stored rather than a
-	 * list kept in step with the others: the report refuses when the map does not name every chunk of the unit.
+	 * <p>An entry names the tick the member had reached, the lane the freeze took and the window that lane held, and any
+	 * of those can be absent - a member with no completed boundary has no tick, one with no lane has neither lane nor
+	 * window. The reply refuses when a member has no tick, and the hand-back puts back every lane the freeze took.
 	 */
 	public static final class Pending {
 		private final TransferUnit unit;

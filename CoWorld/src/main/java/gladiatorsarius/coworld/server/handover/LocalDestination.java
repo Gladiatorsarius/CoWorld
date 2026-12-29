@@ -183,9 +183,9 @@ public final class LocalDestination {
 	private boolean finalMarker(HandoverPackets.FinalMarker marker) {
 		var attempt = held.get(marker.attemptId());
 		if (attempt == null) return false;
-		// The marker's per-member bookkeeping is dropped, not kept: the inputs it describes reach the world through the
-		// lane restore, which reads them once, and this destination never reads them again - holding them would keep up
-		// to the frame bound of bytes alive per attempt against a bounded hold table.
+		// The marker's per-member bookkeeping is dropped, not kept: this destination installs from the snapshot the
+		// attempt carried and reads the marker for the tick and the frontier only, so holding up to the frame bound of
+		// bytes per attempt against a bounded hold table would buy nothing.
 		var state = marker.state();
 		held.put(marker.attemptId(), new Held(attempt.unit(), attempt.sourceGenerations(),
 			new HandoverPackets.FinalState(state.lastCompletedTicksAtStop(), state.boundary(), state.stateId()),
