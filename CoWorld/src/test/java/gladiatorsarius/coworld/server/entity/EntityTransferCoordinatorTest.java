@@ -308,6 +308,22 @@ class EntityTransferCoordinatorTest {
 
 		assertEquals(2, delivery.sent.size(), "the released group is planned again at this same boundary");
 		assertEquals(9, delivery.sent.getLast().generation(), "and it goes to the owner the chunk has now");
+
+		// The release itself is not a failed attempt, so the group still has all five: four refusals here and the
+		// fifth is the one that abandons it, which is only true if the boundary that released it counted nothing.
+		var destination = new SubServer(OTHER_SESSION);
+		assertTrue(coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 9, 42, 42, destination));
+		long tick = 42;
+		for (int attempt = 2; attempt <= 5; attempt++) {
+			tick += EntityTransferCoordinator.RETRY_TICKS;
+			assertEquals(1, coordinator.tick(OVERWORLD, tick, horseAndRider(), committed, states(true)));
+			assertTrue(coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 9, tick, tick,
+				destination));
+		}
+		assertEquals(6, delivery.sent.size());
+		assertEquals(0, coordinator.tick(OVERWORLD, tick + EntityTransferCoordinator.RETRY_TICKS, horseAndRider(),
+			committed, states(true)), "the fifth attempt was its last");
+		assertEquals(6, delivery.sent.size());
 	}
 
 	@Test

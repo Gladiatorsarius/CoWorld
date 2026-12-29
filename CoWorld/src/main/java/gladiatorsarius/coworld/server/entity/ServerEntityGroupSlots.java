@@ -37,7 +37,7 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	}
 
 	@Override
-	public EntityGroupInstall.Undo install(List<Member> members) {
+	public void install(List<Member> members) {
 		Objects.requireNonNull(members, "members");
 		var created = new ArrayList<Entity>();
 		var vehicles = new java.util.LinkedHashMap<UUID, UUID>();
@@ -77,7 +77,6 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 			discard(created);
 			throw failure;
 		}
-		return () -> discard(created);
 	}
 
 	/** Takes the created entities out again, passengers first, because a vehicle with a passenger does not leave. */
@@ -143,7 +142,9 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 			var vehicle = level.getEntity(entry.getValue());
 			// A link whose other end is not here is dropped, the same rule the roster uses for a group.
 			if (passenger == null || vehicle == null || passenger.isRemoved() || vehicle.isRemoved()) continue;
-			passenger.startRiding(vehicle);
+			if (!passenger.startRiding(vehicle)) {
+				throw new IllegalStateException("passenger refused its vehicle after a restore: " + entry.getKey());
+			}
 		}
 	}
 

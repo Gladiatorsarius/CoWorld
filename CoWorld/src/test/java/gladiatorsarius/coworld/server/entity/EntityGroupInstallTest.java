@@ -31,7 +31,7 @@ class EntityGroupInstallTest {
 		private boolean failCreate;
 
 		@Override
-		public EntityGroupInstall.Undo install(List<Member> members) {
+		public void install(List<Member> members) {
 			if (failCreate) throw new IllegalStateException("create refused");
 			var created = new ArrayList<UUID>();
 			for (Member member : members) {
@@ -39,7 +39,6 @@ class EntityGroupInstallTest {
 				created.add(member.uuid());
 			}
 			creates.add(created);
-			return () -> created.forEach(held::remove);
 		}
 
 		@Override

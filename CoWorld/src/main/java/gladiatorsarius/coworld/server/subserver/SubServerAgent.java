@@ -460,8 +460,17 @@ public final class SubServerAgent {
 	 */
 	static EntityGroupInstall.Outcome installAt(EntityGroupInstall.Slots slots,
 			List<GroupPackets.Member> members) {
+		// Presence is asked before any state is read: a group that is all here - the repeated attempt whose answer was
+		// lost - costs one lookup per member and no capture at all.
+		boolean allPresent = true;
+		for (GroupPackets.Member member : members) {
+			if (!slots.holds(member.uuid())) {
+				allPresent = false;
+				break;
+			}
+		}
+		if (allPresent) return EntityGroupInstall.Outcome.INSTALLED;
 		var present = presentMembers(slots, members);
-		if (present.size() == members.size()) return EntityGroupInstall.Outcome.INSTALLED;
 		for (UUID member : present.keySet()) slots.remove(member);
 		var outcome = EntityGroupInstall.install(slots, members);
 		if (outcome == EntityGroupInstall.Outcome.INSTALLED) return outcome;
@@ -569,18 +578,18 @@ public final class SubServerAgent {
 			for (var attempt : snapshots.verifyAtTickTail(this::verifySnapshot)) {
 				settle(attempt);
 			}
-			// A relayed entity group installs at the same paused tail, after the chunks it may sit in.
+			if (snapshots.waiting() != 0) {
+				for (var attempt : snapshots.drainAtTickTail(this::installSnapshot)) {
+					settle(attempt);
+				}
+			}
+			// A relayed entity group installs at the same paused tail, and after the chunks it may sit in: a snapshot
+			// installed above must not land on top of a group this tail already answered installed for.
 			for (var outcome : groups.drainAtTickTail(
 				group -> installAndAnswer(group, this::installGroup, this::answer))) {
 				if (outcome != SubServerGroupInstall.Outcome.INSTALLED) {
 					CoWorldLog.debug("[subserver] entity group not installed outcome={}", outcome);
 				}
-			}
-			if (snapshots.waiting() == 0) {
-				return;
-			}
-			for (var attempt : snapshots.drainAtTickTail(this::installSnapshot)) {
-				settle(attempt);
 			}
 		});
 	}

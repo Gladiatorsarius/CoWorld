@@ -320,17 +320,13 @@ class SubServerAgentTest {
 		assertEquals(Set.of(), SubServerAgent.presentMembers(slots, group(7, 3, 41).members()).keySet());
 	}
 
-	/** The one thing a repeated install asks the destination: does it already hold this member. */
 	/** Slots that keep what they install, so two installs into one chunk can be observed side by side. */
 	private static final class InstallingSlots implements EntityGroupInstall.Slots {
 		private final Set<UUID> held = new HashSet<>();
 
 		@Override
-		public EntityGroupInstall.Undo install(List<GroupPackets.Member> members) {
+		public void install(List<GroupPackets.Member> members) {
 			for (GroupPackets.Member member : members) held.add(member.uuid());
-			return () -> {
-				for (GroupPackets.Member member : members) held.remove(member.uuid());
-			};
 		}
 
 		@Override
@@ -366,7 +362,7 @@ class SubServerAgentTest {
 		}
 
 		@Override
-		public EntityGroupInstall.Undo install(List<GroupPackets.Member> members) {
+		public void install(List<GroupPackets.Member> members) {
 			throw new IllegalStateException("nothing is installed here");
 		}
 

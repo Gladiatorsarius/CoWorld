@@ -28,19 +28,13 @@ import java.util.UUID;
  * <p>Server thread only.
  */
 public final class EntityGroupInstall {
-	/** What one created group can be taken back with. */
-	public interface Undo {
-		/** Put back everything the create replaced, and remove everything it created. */
-		void undo();
-	}
-
 	/** Where one group's members land, and what they replace. */
 	public interface Slots {
 		/**
-		 * Create every member, attaching vehicles before passengers, and return the handle that undoes exactly this.
-		 * A failure leaves the destination as it was: this call is all or nothing on its own.
+		 * Create every member, attaching vehicles before passengers. A failure leaves the destination as it was: this
+		 * call is all or nothing on its own, and it undoes what it created before it throws.
 		 */
-		Undo install(List<Member> members);
+		void install(List<Member> members);
 
 		/** Whether the destination holds this member at all, which is cheaper than reading its state. */
 		boolean holds(UUID member);
