@@ -19,6 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorldTransferHandoffTest {
 	private static final UUID SESSION = new UUID(0L, 21L);
+	/** One second of allowance at the session's limit, which is what a bucket starts with. */
+	private static final long LIMIT = 1_000_000L;
 
 	private static byte[] revision(byte fill) {
 		byte[] bytes = new byte[32];
@@ -33,11 +35,49 @@ class WorldTransferHandoffTest {
 	}
 
 	@Test
+	void anAnswerIsPaidFromTheSessionsLimitAndWhatItLeavesStaysAvailable() throws Exception {
+		WorldTransferHandoff handoff = new WorldTransferHandoff();
+		handoff.remember(SESSION, manifest(), revision((byte) 1), LIMIT);
+
+		int paid = handoff.takeAnswerAllowance(SESSION, 4_096);
+		assertEquals(4_096, paid, "an answer carries what the ceiling allows while the limit pays for it");
+		handoff.returnUnspent(SESSION, paid - 1_000);
+
+		int again = handoff.takeAnswerAllowance(SESSION, 4_096);
+		assertTrue(again >= 1_000 && again <= 4_096, "what the answer did not carry is available again: " + again);
+	}
+
+	@Test
+	void anAnswerIsLimitedToTheSessionsSecondOfAllowance() throws Exception {
+		WorldTransferHandoff handoff = new WorldTransferHandoff();
+		handoff.remember(SESSION, manifest(), revision((byte) 1), 64L);
+
+		assertEquals(64, handoff.takeAnswerAllowance(SESSION, Integer.MAX_VALUE),
+			"a limit below the ceiling is what an answer is paid, not the ceiling");
+		assertTrue(handoff.takeAnswerAllowance(SESSION, Integer.MAX_VALUE) <= 16,
+			"an answer that spends the second leaves nothing to spend until the bucket refills");
+	}
+
+	@Test
+	void anAnswerIsCappedByTheCeilingAndNotByTheLimit() throws Exception {
+		WorldTransferHandoff handoff = new WorldTransferHandoff();
+		handoff.remember(SESSION, manifest(), revision((byte) 1), LIMIT);
+
+		assertEquals(4_096, handoff.takeAnswerAllowance(SESSION, 4_096),
+			"one answer may not read the whole save on the server thread");
+	}
+
+	@Test
+	void aSessionWithNoManifestIsPaidNothing() {
+		assertEquals(0, new WorldTransferHandoff().takeAnswerAllowance(SESSION, 4_096));
+	}
+
+	@Test
 	void aSessionRemembersWhatItWasSent() throws Exception {
 		WorldTransferHandoff handoff = new WorldTransferHandoff();
 		WorldManifest manifest = manifest();
 
-		handoff.remember(SESSION, manifest, revision((byte) 1));
+		handoff.remember(SESSION, manifest, revision((byte) 1), LIMIT);
 
 		var held = handoff.answer(SESSION, revision((byte) 1));
 		assertTrue(held.isPresent());
@@ -48,7 +88,7 @@ class WorldTransferHandoffTest {
 	@Test
 	void anAnswerNamingAnotherRevisionIsNotAnswered() throws Exception {
 		WorldTransferHandoff handoff = new WorldTransferHandoff();
-		handoff.remember(SESSION, manifest(), revision((byte) 1));
+		handoff.remember(SESSION, manifest(), revision((byte) 1), LIMIT);
 
 		assertTrue(handoff.answer(SESSION, revision((byte) 2)).isEmpty(),
 			"a client that moved revisions is answered with nothing, not with a world it no longer has");
@@ -64,7 +104,7 @@ class WorldTransferHandoffTest {
 	@Test
 	void forgettingASessionStopsAnsweringIt() throws Exception {
 		WorldTransferHandoff handoff = new WorldTransferHandoff();
-		handoff.remember(SESSION, manifest(), revision((byte) 1));
+		handoff.remember(SESSION, manifest(), revision((byte) 1), LIMIT);
 
 		handoff.forget(SESSION);
 
@@ -77,9 +117,9 @@ class WorldTransferHandoffTest {
 		WorldTransferHandoff handoff = new WorldTransferHandoff();
 		WorldManifest first = manifest();
 		WorldManifest second = manifest();
-		handoff.remember(SESSION, first, revision((byte) 1));
+		handoff.remember(SESSION, first, revision((byte) 1), LIMIT);
 
-		handoff.remember(SESSION, second, revision((byte) 2));
+		handoff.remember(SESSION, second, revision((byte) 2), LIMIT);
 
 		assertSame(second, handoff.answer(SESSION, revision((byte) 2)).orElseThrow().manifest());
 		assertTrue(handoff.answer(SESSION, revision((byte) 1)).isEmpty());
@@ -122,7 +162,7 @@ class WorldTransferHandoffTest {
 	void theRevisionIsHandedBackByValue() throws Exception {
 		WorldTransferHandoff handoff = new WorldTransferHandoff();
 		byte[] given = revision((byte) 3);
-		handoff.remember(SESSION, manifest(), given);
+		handoff.remember(SESSION, manifest(), given, LIMIT);
 
 		given[0] = 0;
 

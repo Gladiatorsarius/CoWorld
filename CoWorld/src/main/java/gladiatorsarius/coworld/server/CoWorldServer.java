@@ -1602,7 +1602,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		// while the execution files are still arriving. The world transfer is a V3 payload, so a peer that agreed an
 		// older version is offered no manifest at all rather than a manifest whose parts it could not read.
 		if (peerFacts.offersWorldManifest()) {
-			sendWorldManifest(player, sender, accept.sessionId());
+			sendWorldManifest(player, sender, accept.sessionId(), accept.syncSpeedLimit());
 		} else {
 			CoWorldLog.debug("[sync] no world manifest offered player={} peer_protocol={}",
 				player.getGameProfile().name(), peerFacts.peerProtocolVersion());
@@ -1628,11 +1628,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		});
 
 	/**
-	 * How much of one have-list's plan a single answer carries. A whole world read into packets in one packet handler
-	 * holds the server thread for as long as the world is large, so an answer is bounded and the client asks for the
-	 * rest; the bytes per answer and the client's retry cadence together cap the transfer at the sync speed limit.
+	 * The most one answer may carry, whatever the session's limit pays. A whole world read into packets in one packet
+	 * handler holds the server thread for as long as the world is large, so an answer is bounded and the client asks
+	 * again for the rest.
+	 *
+	 * <p>What the answer may actually carry is what the session's {@code sync_speed_limit} has paid for, taken from the
+	 * session's bucket before anything is read ({@link WorldTransferHandoff#takeAnswerAllowance}); this ceiling only
+	 * caps that. The limit is what paces the transfer, so a client cannot be sent its world faster than the number its
+	 * accept named.
 	 */
-	private static final long WORLD_TRANSFER_ANSWER_BYTES = 8L * 1024 * 1024;
+	private static final int WORLD_TRANSFER_ANSWER_CEILING = 8 * 1024 * 1024;
 
 	/**
 	 * One session's world manifest. A server that cannot build it sends nothing: the client then stages nothing, its
@@ -1641,7 +1646,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * <p>The captured manifest is kept for the session, because the transfer that follows is planned from it rather
 	 * than from a second build, and a have-list naming another revision is answered with nothing.
 	 */
-	private static void sendWorldManifest(ServerPlayer player, PacketSender sender, java.util.UUID sessionId) {
+	private static void sendWorldManifest(ServerPlayer player, PacketSender sender, java.util.UUID sessionId,
+										  long syncSpeedLimit) {
 		MinecraftServer server = player.level().getServer();
 		if (server == null) return;
 		String name = player.getGameProfile().name();
@@ -1657,7 +1663,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 							// The capture runs on its own thread, so the player may be gone by the time it lands:
 							// a session that has disconnected is remembered for nobody and sent nothing.
 							if (player.hasDisconnected()) return;
-							worldTransfers.remember(sessionId, captured.manifest(), captured.wire().revisionId());
+							worldTransfers.remember(sessionId, captured.manifest(), captured.wire().revisionId(),
+								syncSpeedLimit);
 							sendPayload(player, sender, captured.wire());
 						});
 					} catch (java.util.concurrent.RejectedExecutionException stopping) {
@@ -1695,6 +1702,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CoWorldLog.debug("[sync] world have-list ignored session={} reason=answered too recently", session);
 			return;
 		}
+		// The session's limit pays for this answer before a byte of the save is read, so the transfer is paced by the
+		// number its accept named rather than by what the save happens to hold.
+		int allowance = worldTransfers.takeAnswerAllowance(session, WORLD_TRANSFER_ANSWER_CEILING);
+		if (allowance <= 0) {
+			CoWorldLog.debug("[sync] world have-list deferred session={} reason=no sync allowance", session);
+			return;
+		}
 		MinecraftServer server = player.level().getServer();
 		if (server == null) return;
 		try {
@@ -1703,10 +1717,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var roots = WorldRoots.forSave(server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize());
 			var sent = WorldPartSender.send(held.get().manifest(), held.get().revisionId(), session,
 				have.have(), WorldPartSource.of(roots),
-				part -> sendPayload(player, sender, part), SyncPackets.MAX_PART_BYTES,
-				WORLD_TRANSFER_ANSWER_BYTES);
-			CoWorldLog.debug("[sync] world parts sent session={} held={} parts={} bytes={} remaining={}", session,
-				have.have().count(), sent.parts(), sent.bytes(), sent.remaining());
+				part -> sendPayload(player, sender, part), SyncPackets.MAX_PART_BYTES, allowance);
+			CoWorldLog.debug("[sync] world parts sent session={} held={} parts={} bytes={} allowance={} remaining={}",
+				session, have.have().count(), sent.parts(), sent.bytes(), allowance, sent.remaining());
+			// Whatever the answer did not carry stays available: the bytes an answer left are not spent by asking.
+			worldTransfers.returnUnspent(session, (int) (allowance - sent.bytes()));
 		} catch (IOException | SyncFailure | RuntimeException stopped) {
 			// The client keeps what arrived and asks again for the rest; nothing is declared from a partial staging.
 			// A runtime failure is caught too: this runs on the server thread, and a have-list is a client's claim.

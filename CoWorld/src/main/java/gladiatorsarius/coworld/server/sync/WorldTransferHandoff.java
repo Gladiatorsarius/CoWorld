@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
+import gladiatorsarius.coworld.common.sync.TokenBucket;
 import gladiatorsarius.coworld.common.sync.WorldManifest;
 
 /**
@@ -49,11 +50,41 @@ public final class WorldTransferHandoff {
 
 	private final Map<UUID, Held> bySession = new HashMap<>();
 	private final Map<UUID, Long> lastAnswerAt = new HashMap<>();
+	/** What each session's world transfer may still put on the wire, at the limit its accept named. */
+	private final Map<UUID, TokenBucket> budgets = new HashMap<>();
 
-	/** Remember what one session was sent. */
-	public void remember(UUID sessionId, WorldManifest manifest, byte[] revisionId) {
+	/**
+	 * Remember what one session was sent, and open the bucket its transfer pays.
+	 *
+	 * <p>The bucket is the session's {@code sync_speed_limit}, the same number the accept carried: an answer may
+	 * carry no more than the session's limit has paid for, so the transfer is paced by that limit rather than by a
+	 * fixed number of megabytes. A limit of zero disables throttling, as it does everywhere else.
+	 */
+	public void remember(UUID sessionId, WorldManifest manifest, byte[] revisionId, long syncSpeedLimit) {
 		Objects.requireNonNull(sessionId, "session id");
 		bySession.put(sessionId, new Held(manifest, revisionId));
+		budgets.put(sessionId, new TokenBucket(syncSpeedLimit, System::nanoTime));
+	}
+
+	/**
+	 * What this session's limit pays for one answer now, debited before anything is sent.
+	 *
+	 * @param ceiling the most one answer may carry whatever the limit is, so one answer cannot read the whole save
+	 * 	on the server thread
+	 * @return the bytes this answer may carry, or zero when the limit pays for none of it yet
+	 */
+	public int takeAnswerAllowance(UUID sessionId, int ceiling) {
+		Objects.requireNonNull(sessionId, "session id");
+		TokenBucket bucket = budgets.get(sessionId);
+		return bucket == null ? 0 : bucket.take(ceiling);
+	}
+
+	/** Give back the allowance an answer did not use, so the bytes it left do not wait for the next second. */
+	public void returnUnspent(UUID sessionId, int bytes) {
+		Objects.requireNonNull(sessionId, "session id");
+		if (bytes <= 0) return;
+		TokenBucket bucket = budgets.get(sessionId);
+		if (bucket != null) bucket.refund(bytes);
 	}
 
 	/**
@@ -90,6 +121,7 @@ public final class WorldTransferHandoff {
 	public void forget(UUID sessionId) {
 		bySession.remove(sessionId);
 		lastAnswerAt.remove(sessionId);
+		budgets.remove(sessionId);
 	}
 
 	/** How many sessions are held; a server that forgets on disconnect does not grow without bound. */
