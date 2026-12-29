@@ -61,9 +61,14 @@ public final class ChunkSnapshotCapture {
 
 	private static byte[] captureAtTickTail(ServerLevel level, LevelChunk chunk, long completedTick,
 			List<? extends Entity> entities, RngCapture.Partitions partitions, boolean publishedLight) {
-		if (!level.getServer().isSameThread() || level.isHandlingTick()
-			|| completedTick < 0 || level.getGameTime() != completedTick) {
-			throw new IllegalStateException("not the supplied completed level tick");
+		boolean serverThread = level.getServer().isSameThread();
+		boolean handlingTick = level.isHandlingTick();
+		long levelTick = level.getGameTime();
+		if (!serverThread || handlingTick || completedTick < 0 || levelTick != completedTick) {
+			// Name every input the refusal rests on: a caller that is refused here has to be able to see which of the
+			// four it broke, and the two tick numbers are the pair that differs most often.
+			throw new IllegalStateException("not the supplied completed level tick: completed=" + completedTick
+				+ " level=" + levelTick + " serverThread=" + serverThread + " handlingTick=" + handlingTick);
 		}
 		ChunkPos position = chunk.getPos();
 		if (chunk.getLevel() != level || level.getChunkSource().getChunkNow(position.x(), position.z()) != chunk) {
