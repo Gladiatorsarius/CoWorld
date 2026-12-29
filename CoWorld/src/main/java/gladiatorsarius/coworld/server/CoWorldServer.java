@@ -28,6 +28,8 @@ import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.server.subserver.SubServerFailureCooldown;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
+import gladiatorsarius.coworld.server.config.ModStateDomains;
+import gladiatorsarius.coworld.server.ownership.ChunkStateMods;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
 import gladiatorsarius.coworld.server.handshake.ServerSettings;
 import java.io.IOException;
@@ -117,6 +119,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	private static ClaimRounds claimRounds;
+	/** The mod state-domain declarations of docs/handover.md; a chunk whose mods are unknown pins. */
+	private static ModStateDomains stateDomains = ModStateDomains.empty();
 	/** The movement trigger: which chunks a player entered since the previous tick. */
 	private static final MovementClaims movementClaims = new MovementClaims();
 	/** The authority view of every standing player: which simulator the ledger commits and which one is warming. */
@@ -164,6 +168,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	public void onInitializeServer() {
 		CoWorldLog.info("Server loading");
 		CoWorldConfig config = CoWorldConfig.load();
+		stateDomains = ModStateDomains.load(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir()
+			.resolve("coworld/state-domains.json"));
+		stateDomains.report();
 		forwardPlayerInput = config.forwardPlayerInput();
 		CoWorldLog.configure(config.logLevel());
 		SnapshotAdapter.load();
@@ -615,6 +622,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var dimensionSeeds = MovementClaims.priority(
 				ClaimRounds.seeds(topology, dimension), moved.stream()
 					.filter(seed -> seed.dimension().equals(dimension)).toList());
+			// A member whose mods nobody declared pins to the real server, so it is never ranked for a move. The
+			// answer is one palette probe per section plus one per declared mod, never a walk of the chunk.
+			var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
+			if (level != null) {
+				dimensionSeeds = dimensionSeeds.stream()
+					.filter(seed -> ChunkStateMods.answer(level, seed.member(), stateDomains).transferable())
+					.toList();
+			}
 			if (dimensionSeeds.isEmpty()) {
 				continue;
 			}
