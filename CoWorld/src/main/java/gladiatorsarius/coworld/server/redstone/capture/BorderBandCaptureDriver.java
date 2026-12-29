@@ -453,8 +453,16 @@ public final class BorderBandCaptureDriver {
             captured++;
             if (summary.isEmpty()) {
                 refused++;
+                var reason = ResidentBorderBandCapture.lastRefusal();
                 CoWorldLog.info("[redstone] band capture refused dimension={} boundary={} chunk={} reason={}",
-                        dimension, boundary, chunk, ResidentBorderBandCapture.lastRefusal());
+                        dimension, boundary, chunk, reason);
+                if (reason != null && reason.startsWith("resident:")) {
+                    // This server cannot read the chunk's bands because the chunk is not loaded, and a chunk it
+                    // cannot read must not stay tracked: every seam around it would keep no verdict and hold its
+                    // whole component out of arbitration. Retiring it turns those seams into region edges, and
+                    // the chunk is tracked again by its own load event.
+                    retire(dimension, chunk);
+                }
                 if (missingSide(server, tracked) != null) {
                     waiting.add(tracked);
                 }

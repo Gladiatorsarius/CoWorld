@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BorderBandCaptureDriverTest {
@@ -75,6 +76,25 @@ class BorderBandCaptureDriverTest {
 
         assertTrue(counts.size() > afterRefusal, "the boundary is re-marked once the missing side is resident");
         assertEquals(Status.RESOLVED, topology.status(DIMENSION, EAST));
+    }
+
+    @Test
+    void aChunkWhoseBandsCannotBeReadBecauseItIsNotLoadedStopsBeingTracked() {
+        driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
+            (server, request, tokens) -> {
+                requests.add(request);
+                ResidentBorderBandCapture.noteRefusal("resident: the chunk is not loaded on this server");
+                return Optional.empty();
+            },
+            (server, dimension, chunk) -> true);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+
+        driver.tick(null);
+
+        assertNull(topology.revision(DIMENSION, A),
+            "a chunk whose bands this server cannot read must not stay tracked, or every seam around it keeps "
+                + "no verdict and holds its whole component out of arbitration");
     }
 
     @Test
