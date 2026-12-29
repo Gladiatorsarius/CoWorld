@@ -182,8 +182,28 @@ public final class ResidentChunkLightBoundary {
 	private static void requirePublishedLayers(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers,
 			List<View> views) {
 		Publication state = compare(engine, pos, layers, views);
-		if (state != Publication.PUBLISHED) {
-			throw new IllegalStateException("published native light is not the snapshot's: " + state);
+		if (state != Publication.PUBLISHED) throw notPublished(state);
+	}
+
+	/**
+	 * The refusal for a publication that is not the snapshot's. A layer that is still queued is not a verdict: the
+	 * engine has not published it yet, and a later tail can read it again. It answers with its own type so a caller
+	 * that can wait tells it apart from the states no later tail changes.
+	 */
+	static RuntimeException notPublished(Publication state) {
+		if (state == Publication.QUEUED) {
+			return new PublicationMoved("published native light is not the snapshot's yet: " + state);
+		}
+		return new IllegalStateException("published native light is not the snapshot's: " + state);
+	}
+
+	/**
+	 * A layer the snapshot carries is queued rather than published: the engine published, or queued, between the
+	 * caller's own read and this one. A caller that can wait answers it as a tail to try again.
+	 */
+	public static final class PublicationMoved extends IllegalStateException {
+		public PublicationMoved(String message) {
+			super(message);
 		}
 	}
 

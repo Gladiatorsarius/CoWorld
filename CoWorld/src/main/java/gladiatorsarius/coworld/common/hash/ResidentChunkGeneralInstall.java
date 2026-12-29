@@ -301,6 +301,12 @@ public final class ResidentChunkGeneralInstall {
 		}
 		try {
 			ResidentChunkLightBoundary.restoreFlagAtPausedTickTail(level, target, batch);
+		} catch (ResidentChunkLightBoundary.PublicationMoved moved) {
+			// The engine published between this tail's own read and the restore's, so a layer the snapshot carries is
+			// queued again. That is a tail to read again, not light that is not the snapshot's.
+			CoWorldLog.debug("[install] flag restore deferred chunk={} reason={}", position.x() + "," + position.z(),
+				moved.getMessage());
+			return Outcome.PENDING_VERIFICATION;
 		} catch (RuntimeException light) {
 			CoWorldLog.info("[install] section refused chunk={} section=light reason={}",
 				position.x() + "," + position.z(), light);
