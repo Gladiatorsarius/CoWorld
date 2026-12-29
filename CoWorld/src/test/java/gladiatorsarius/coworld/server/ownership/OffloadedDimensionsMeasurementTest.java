@@ -13,6 +13,7 @@ import java.util.UUID;
 
 import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -63,6 +64,31 @@ class OffloadedDimensionsMeasurementTest {
 				+ "(%d walks)%n",
 			SESSIONS, DIMENSIONS.length, CHUNKS_PER_UNIT, COMMIT_EVERY, ROUNDS, oldNanos / 1_000_000,
 			ROUNDS * SESSIONS, newNanos / 1_000_000, walks[0]);
+	}
+
+	@Test
+	void aReclaimOpensTheGateWithoutAnyOtherCommit() {
+		// The disconnect path hands a session's chunks back with no publish and no install behind it, so a reclaim that
+		// moved ownership without moving the counter would leave the gate stale exactly there.
+		var ledger = seeded();
+		var session = new SubServer(new UUID(0L, 0));
+		long before = ledger.commits();
+		long version = before;
+		int[] walks = {0};
+		if (ledger.commits() != version) {
+			version = ledger.commits();
+			walks[0]++;
+			ledger.offloadedDimensions();
+		}
+
+		assertFalse(ledger.reclaim(session).reclaimed().isEmpty());
+		if (ledger.commits() != version) {
+			walks[0]++;
+			ledger.offloadedDimensions();
+		}
+
+		assertEquals(1, walks[0], "the reclaim moved committed ownership, so the next tick has to look again");
+		assertTrue(ledger.commits() > before);
 	}
 
 	/** What the reconcile does now: one counter read per tick, and the walk only when the counter moved. */

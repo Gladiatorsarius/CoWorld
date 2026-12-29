@@ -451,6 +451,20 @@ class OwnershipLedgerTest {
 	}
 
 	@Test
+	void aReclaimMovesTheCommitCounterTheReconcileGatesOn() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		long before = ledger.commits();
+
+		var reclaim = ledger.reclaim(ALICE);
+
+		assertFalse(reclaim.reclaimed().isEmpty());
+		assertEquals(before + 1, ledger.commits(),
+			"a reclaim moves committed ownership, and the gate that asks for levels reads this counter");
+		assertTrue(ledger.reclaim(ALICE).reclaimed().isEmpty());
+		assertEquals(before + 1, ledger.commits(), "a reclaim that moved nothing moves no counter");
+	}
+
+	@Test
 	void ownedChunksListsTheSessionsCommittedChunksPerDimensionInUnitOrder() {
 		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
 

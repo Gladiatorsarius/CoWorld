@@ -799,6 +799,9 @@ public final class OwnershipLedger {
 			entry.setValue(new Committed(new Ownership(RealServer.INSTANCE, next), current.frontier()));
 			reclaimed.add(new ReclaimedMember(chunk.dimension(), chunk.position(), next));
 		}
+		// A reclaim moves committed ownership, so the counter a caller gates on has to move with it: the disconnect
+		// path is the one that hands a session's whole level back without any other commit behind it.
+		if (!reclaimed.isEmpty()) commits++;
 		return new Reclaimed(gone, reclaimed, kept);
 	}
 
