@@ -35,13 +35,17 @@ import org.apache.logging.log4j.core.appender.AbstractAppender;
  *
  * <p>The workflow runs this test twice. Against a server that offloads, the session is bound and the answer arrives.
  * Against one with offloading turned off there is no session, so nothing answers the marker and the bounded wait has to
- * close the connection on its own: a leave never hangs.
+ * close the connection on its own: a leave never hangs. Which of the two a run is against comes from
+ * {@code COWORLD_GAMETEST_EXPECT=decline}, the same way {@link HandshakeClientGameTest} reads it, so the test waits for
+ * the answer the server is supposed to send instead of guessing from whichever line had arrived.
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class CleanShutdownClientGameTest implements FabricClientGameTest {
 	private static final String ACCEPTED = "[handshake] accepted";
 	/** The server refused the session, which is what the run with offloading turned off does on purpose. */
 	private static final String DECLINED = "[handshake] declined";
+	/** {@code accept} for a server that admits this client, {@code decline} for one that turns offloading off. */
+	private static final String EXPECT = "COWORLD_GAMETEST_EXPECT";
 	private static final String LEFT = "[disconnect] left received";
 	private static final int TIMEOUT_TICKS = 600;
 	/** The wait the client's own leave uses, so the timeout this test proves is the one a player gets. */
@@ -61,10 +65,19 @@ public final class CleanShutdownClientGameTest implements FabricClientGameTest {
 		capture.start();
 		root.addAppender(capture);
 		try {
+			String expect = System.getenv().getOrDefault(EXPECT, "accept");
+			boolean declined = "decline".equals(expect);
 			context.runOnClient(client -> connect(client, address));
-			context.waitFor(client -> client.player != null || seen(lines, DECLINED), TIMEOUT_TICKS);
-			boolean declined = seen(lines, DECLINED);
-			if (!declined) context.waitFor(client -> seen(lines, ACCEPTED), TIMEOUT_TICKS);
+			context.waitFor(client -> client.player != null, TIMEOUT_TICKS);
+			// The handshake answer arrives a tick or more after the player does, so the run's expectation decides
+			// which answer this test waits for. Reading the log once the player exists sampled the decline a tick
+			// early and took the accepting path against a server that had already declined.
+			context.waitFor(client -> seen(lines, declined ? DECLINED : ACCEPTED), TIMEOUT_TICKS);
+			for (String line : lines) {
+				if (line.startsWith(declined ? ACCEPTED : DECLINED)) {
+					throw new AssertionError("the server answered the handshake the other way: " + line);
+				}
+			}
 			Connection[] connection = new Connection[1];
 			context.runOnClient(client -> {
 				ClientPacketListener listener = client.getConnection();
