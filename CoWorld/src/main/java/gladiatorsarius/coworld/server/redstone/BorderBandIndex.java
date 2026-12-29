@@ -221,11 +221,6 @@ public final class BorderBandIndex {
             return cell.answers().getOrDefault(fact, BandFacts.Answer.unknown());
         }
 
-        public boolean proposedFlag(BandFacts.Fact fact) {
-            if (proposedFact(fact) instanceof BandFacts.Answer.Flag answer) return answer.value();
-            throw unsupported();
-        }
-
         /** The post-change state token of a proposed cell, or a refusal when the cell is not proposed. */
         public String proposedStateAt(Position position) {
             var cell = sideAt(position).facts().proposed().get(position);
