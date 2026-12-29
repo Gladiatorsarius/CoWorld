@@ -13,8 +13,10 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
@@ -32,7 +34,6 @@ import gladiatorsarius.coworld.client.deltasync.ResendHistory;
 import gladiatorsarius.coworld.common.cyclesync.CycleEnvelopeCodec;
 import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
-import gladiatorsarius.coworld.server.deltasync.InputSnapshotCodecs;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -110,7 +111,7 @@ public final class SubServerAgent {
 	 * Units whose lanes a stop froze that stay this child's after all - an aborted attempt, or a reply this child could
 	 * not send - waiting for the tail that puts them back, because a lane is built on the server thread.
 	 */
-	private final java.util.Queue<SubServerStops.Pending> restoring = new java.util.concurrent.ConcurrentLinkedQueue<>();
+	private final Queue<SubServerStops.Pending> restoring = new ConcurrentLinkedQueue<>();
 
 	/** The random partitions those baselines carry, one per installed chunk. */
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
@@ -476,11 +477,11 @@ public final class SubServerAgent {
 	 * final marker whose stop tick is behind the ready boundary the same child advertised.
 	 */
 	static void recordCompletedTick(SubServerChunkVersions versions, SubServerCycleDriver.Produced cycle) {
-		for (var frontier : cycle.frontiers().values()) {
+		for (var entry : cycle.frontiers().entrySet()) {
+			// One history is one dimension, so it is parsed once for the whole frontier rather than once per member.
+			var dimension = Identifier.parse(entry.getKey().dimension());
+			var frontier = entry.getValue();
 			for (var member : frontier.chunks().keySet()) {
-				// The member names its own dimension: a child can own the same x/z in two of them, and a boundary
-				// recorded against the wrong one would report a tick that dimension never completed.
-				var dimension = Identifier.parse(member.dimension());
 				var position = new ChunkPos(member.x(), member.z());
 				if (cycle.records().containsKey(member)) {
 					versions.advance(dimension, position, frontier.tick());
@@ -660,7 +661,7 @@ public final class SubServerAgent {
 			var key = new ChunkHashComparer.ChunkKey(pending.unit().dimension(), entry.getKey());
 			// The ownership check comes first: a commit that moved the unit away in the meantime means this child must
 			// not resume applying its inputs.
-			if (lanes.laneFor(key, frozen.ownerSession(), frozen.generation()).isEmpty()) continue;
+			if (!lanes.owns(key, frozen.ownerSession(), frozen.generation())) continue;
 			var lane = SubServerInputLane.restore(key, frozen.ownerSession(), frozen.generation(), worldEdit,
 				frozen.window());
 			if (inputs.restore(key, lane)) restored++;

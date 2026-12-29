@@ -23,7 +23,9 @@ import java.util.Set;
  *
  * <p>Two threads touch this: the server thread advances a boundary every completed tick and captures one at a stop, and
  * the link reader drops a chunk when a commit moves ownership away from it. The map is concurrent for that reason, and
- * every method here works on one key, so a drop can never corrupt an advance. The compound decisions - an anchor that
+ * every method here works on one key, so neither call can corrupt the other's entry. Ordering is still the caller's: an
+ * advance that lands after a drop puts the boundary back for a chunk this child no longer owns, which is why a drop
+ * follows ownership moving away and no cycle advances a chunk it has retired. The compound decisions - an anchor that
  * moves a boundary forward, an advance that has to be the next tick - are the server thread's alone, because only it
  * decides what a completed tick was.
  */

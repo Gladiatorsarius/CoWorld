@@ -44,9 +44,15 @@ public final class InputSnapshotCodecs {
 
 			@Override
 			public ChunkHashComparer.ChunkKey read(DataInput in) throws IOException {
-				var dimension = Identifier.parse(in.readUTF());
-				return new ChunkHashComparer.ChunkKey(dimension,
-					new net.minecraft.world.level.ChunkPos(in.readInt(), in.readInt()));
+				// A malformed identifier or an impossible position is a refusal of these bytes, not a crash in the caller:
+				// the decode contract is IOException, and a stop reply reads this on the server thread.
+				try {
+					var dimension = Identifier.parse(in.readUTF());
+					return new ChunkHashComparer.ChunkKey(dimension,
+						new net.minecraft.world.level.ChunkPos(in.readInt(), in.readInt()));
+				} catch (RuntimeException malformed) {
+					throw new IOException("malformed chunk key", malformed);
+				}
 			}
 		};
 
@@ -63,7 +69,11 @@ public final class InputSnapshotCodecs {
 
 			@Override
 			public InputPackets.BlockUpdate read(DataInput in) throws IOException {
-				return new InputPackets.BlockUpdate(in.readInt(), in.readInt(), in.readInt(), in.readUTF());
+				try {
+					return new InputPackets.BlockUpdate(in.readInt(), in.readInt(), in.readInt(), in.readUTF());
+				} catch (RuntimeException malformed) {
+					throw new IOException("malformed block update", malformed);
+				}
 			}
 		};
 

@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.subserver;
 
+import gladiatorsarius.coworld.common.inputsync.InputReplayWindow;
+import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.deltasync.InputSnapshotCodecs;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
@@ -31,8 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class SubServerStops {
 	/** One member's frozen lane: the scope it was at and the window it held. */
 	public record Frozen(java.util.UUID ownerSession, long generation,
-			gladiatorsarius.coworld.common.inputsync.InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey,
-				gladiatorsarius.coworld.common.protocol.InputPackets.BlockUpdate> window) {
+			InputReplayWindow.Snapshot<ChunkHashComparer.ChunkKey, InputPackets.BlockUpdate> window) {
 	}
 
 	/** One stop in flight: the unit, the boundary each member had, and the bookkeeping its lane held. */

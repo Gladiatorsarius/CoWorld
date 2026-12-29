@@ -106,9 +106,9 @@ public final class LocalDestination {
 		var attempt = held.get(attemptId);
 		if (attempt == null || !attempt.ready() || attempt.finalState() == null) return false;
 		held.remove(attemptId);
-		// The attestation echoes the numbers the coordinator commits on and nothing else: the bookkeeping is the
-		// source's to send, the destination applied it when it installed the state, and nothing on the way back reads
-		// it, so echoing it would put up to the whole frame bound on the wire for no one.
+		// The attestation echoes the numbers the coordinator commits on and nothing else. The bookkeeping is the source's
+		// to send and this class does not read it, so echoing it would put up to the whole frame bound on the wire for
+		// no one.
 		var installed = attempt.finalState();
 		attest.accept(new HandoverPackets.Installed(attemptId, new HandoverPackets.FinalState(
 			installed.lastCompletedTicksAtStop(), installed.boundary(), installed.stateId())));

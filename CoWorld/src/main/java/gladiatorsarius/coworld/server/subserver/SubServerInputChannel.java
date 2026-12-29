@@ -32,7 +32,8 @@ import java.util.Optional;
  * retired: a later delivery for the same chunk reports that rather than starting a fresh history the real server does
  * not know about.
  *
- * <p>Server thread only. No production caller constructs one yet.
+ * <p>Its methods are synchronized because the link reader offers deliveries while the server thread applies a tick. The
+ * child's own channel is constructed by {@code SubServerAgent}; the ownership it asks belongs to that child.
  */
 public final class SubServerInputChannel {
 	/** How the child answers one delivery frame. */

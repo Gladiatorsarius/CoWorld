@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.world.level.ChunkPos;
 
@@ -30,7 +31,7 @@ public final class SubServerStopReply {
 	 * per member rather than as a flat slack: a unit of thirty members costs a thousand bytes before any bookkeeping,
 	 * so a fixed reserve would let a reply pass here and be refused by the link.
 	 */
-	public static final int MAX_ENCODED_BYTES = gladiatorsarius.coworld.common.protocol.SubServerLink.MAX_FRAME_BYTES;
+	public static final int MAX_ENCODED_BYTES = SubServerLink.MAX_FRAME_BYTES;
 
 	/** What the rest of a stop state costs per member: its stop tick, its frontier and their length prefixes. */
 	public static final int PER_MEMBER_BYTES = 35;

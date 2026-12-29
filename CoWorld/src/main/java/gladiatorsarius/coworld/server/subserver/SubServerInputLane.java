@@ -181,13 +181,13 @@ public final class SubServerInputLane {
 		}
 	}
 
-	/** The chunk this lane is for, so a caller can route a delivery without holding it separately. */
 	/** The session this lane's owner was accepted under, which a restored lane has to be rebuilt at. */
 	public UUID ownerSession() { return ownerSession; }
 
 	/** The generation this lane's owner holds, which a restored lane has to be rebuilt at. */
 	public long generation() { return generation; }
 
+	/** The chunk this lane is for, so a caller can route a delivery without holding it separately. */
 	public ChunkHashComparer.ChunkKey chunk() {
 		return chunk;
 	}
