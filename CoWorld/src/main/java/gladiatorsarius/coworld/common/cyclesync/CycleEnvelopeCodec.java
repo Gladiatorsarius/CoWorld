@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.common.cyclesync;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -16,7 +15,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Boundary;
@@ -78,6 +76,13 @@ public final class CycleEnvelopeCodec {
 
 	public static final Limits DEFAULT_LIMITS = new Limits(8_000_000, 64, 1_024, 256, 1_024, 256, 1_000_000);
 
+	// A strict UTF-8 decoder per thread: every dimension name in every envelope used to allocate one, and
+	// decoding a name was the largest single cost of decoding an envelope.
+	private static final ThreadLocal<java.nio.charset.CharsetDecoder> STRICT_UTF8 = ThreadLocal.withInitial(
+		() -> StandardCharsets.UTF_8.newDecoder()
+			.onMalformedInput(CodingErrorAction.REPORT)
+			.onUnmappableCharacter(CodingErrorAction.REPORT));
+
 	/** One decoded envelope. {@link #header()} already carries the measured header-frame bytes. */
 	public record Envelope(Header header, Map<Target, Change> records) {
 		public Envelope {
@@ -117,24 +122,25 @@ public final class CycleEnvelopeCodec {
 		for (Target target : header.inventory()) {
 			if (!owners.containsKey(target)) throw new IllegalArgumentException("cycle inventory target is not owned");
 		}
-		var envelope = new ByteArrayOutputStream(size);
-		writeInt(envelope, MAGIC);
-		envelope.write(FORMAT_VERSION);
-		envelope.write(FRAME_HEADER);
-		writeInt(envelope, headerPayload);
-		writeHeader(envelope, header);
+		// The exact size is known, so the envelope is written straight into its final array: no growing
+		// buffer, no per-byte synchronized append and no copy out of one.
+		var envelope = new Writer(new byte[size]);
+		var dimensions = new Dimensions();
+		envelope.writeInt(MAGIC);
+		envelope.writeByte(FORMAT_VERSION);
+		envelope.writeByte(FRAME_HEADER);
+		envelope.writeInt(headerPayload);
+		writeHeader(envelope, header, dimensions);
 		for (Target target : sortedTargets(records.keySet())) {
 			Change change = records.get(target);
-			envelope.write(FRAME_RECORD);
-			writeInt(envelope, recordPayloadBytes(change));
-			writeRecord(envelope, change);
+			envelope.writeByte(FRAME_RECORD);
+			envelope.writeInt(recordPayloadBytes(change));
+			writeRecord(envelope, change, dimensions);
 		}
-		envelope.write(FRAME_MARKER);
-		writeInt(envelope, Long.BYTES);
-		writeLong(envelope, header.sequence());
-		byte[] encoded = envelope.toByteArray();
-		if (encoded.length != size) throw new IllegalStateException("cycle envelope size mismatch");
-		return encoded;
+		envelope.writeByte(FRAME_MARKER);
+		envelope.writeInt(Long.BYTES);
+		envelope.writeLong(header.sequence());
+		return envelope.finish();
 	}
 
 	/**
@@ -259,42 +265,44 @@ public final class CycleEnvelopeCodec {
 		return (int) total;
 	}
 
-	private void writeHeader(ByteArrayOutputStream out, Header header) {
-		writeLong(out, header.sequence());
-		writeInt(out, header.frontiers().size());
+	private void writeHeader(Writer out, Header header, Dimensions dimensions) {
+		out.writeLong(header.sequence());
+		out.writeInt(header.frontiers().size());
 		for (var entry : sortedHistories(header.frontiers())) {
 			History history = entry.getKey();
 			Frontier frontier = entry.getValue();
-			writeDimension(out, history.dimension());
-			writeUuid(out, history.id());
-			writeLong(out, frontier.generation());
-			writeLong(out, frontier.tick());
-			writeInt(out, frontier.chunks().size());
+			writeDimension(out, history.dimension(), dimensions);
+			out.writeUuid(history.id());
+			out.writeLong(frontier.generation());
+			out.writeLong(frontier.tick());
+			out.writeInt(frontier.chunks().size());
 			for (var chunk : sortedChunks(frontier.chunks())) {
-				writeInt(out, chunk.getKey().x());
-				writeInt(out, chunk.getKey().z());
-				writeLong(out, chunk.getValue().version());
-				writeLong(out, chunk.getValue().lastAppliedInput());
+				out.writeInt(chunk.getKey().x());
+				out.writeInt(chunk.getKey().z());
+				out.writeLong(chunk.getValue().version());
+				out.writeLong(chunk.getValue().lastAppliedInput());
 			}
-			writeInt(out, frontier.entityGroups().size());
-			for (UUID group : new TreeSet<>(frontier.entityGroups())) writeUuid(out, group);
+			out.writeInt(frontier.entityGroups().size());
+			for (UUID group : sortedGroups(frontier.entityGroups())) out.writeUuid(group);
 		}
-		writeInt(out, header.inventory().size());
-		for (Target target : sortedTargets(header.inventory())) writeTarget(out, target);
+		out.writeInt(header.inventory().size());
+		for (Target target : sortedTargets(header.inventory())) writeTarget(out, target, dimensions);
 	}
 
-	private void writeRecord(ByteArrayOutputStream out, Change change) {
-		writeTarget(out, change.target());
-		writeLong(out, change.generation());
-		writeLong(out, change.tick());
+	private void writeRecord(Writer out, Change change, Dimensions dimensions) {
+		writeTarget(out, change.target(), dimensions);
+		out.writeLong(change.generation());
+		out.writeLong(change.tick());
 		if (change.baseVersion().isPresent()) {
-			out.write(1);
-			writeLong(out, change.baseVersion().getAsLong());
+			out.writeByte(1);
+			out.writeLong(change.baseVersion().getAsLong());
 		} else {
-			out.write(0);
+			out.writeByte(0);
 		}
-		byte[] opaque = change.encoded();
-		writeInt(out, opaque.length);
+		// The payload is only read here, and the record already owns its copy: copying it again would double
+		// the largest allocation in one envelope.
+		byte[] opaque = change.encodedPayload();
+		out.writeInt(opaque.length);
 		out.writeBytes(opaque);
 	}
 
@@ -379,26 +387,26 @@ public final class CycleEnvelopeCodec {
 		return new Change(target, generation, tick, baseVersion, opaque);
 	}
 
-	private void writeTarget(ByteArrayOutputStream out, Target target) {
+	private void writeTarget(Writer out, Target target, Dimensions dimensions) {
 		switch (target) {
 			case Chunk chunk -> {
-				out.write(CHUNK_TARGET);
-				writeDimension(out, chunk.dimension());
-				writeInt(out, chunk.x());
-				writeInt(out, chunk.z());
+				out.writeByte(CHUNK_TARGET);
+				writeDimension(out, chunk.dimension(), dimensions);
+				out.writeInt(chunk.x());
+				out.writeInt(chunk.z());
 			}
 			case Group group -> {
-				out.write(GROUP_TARGET);
-				writeDimension(out, group.dimension());
-				writeUuid(out, group.id());
+				out.writeByte(GROUP_TARGET);
+				writeDimension(out, group.dimension(), dimensions);
+				out.writeUuid(group.id());
 			}
 			default -> throw new IllegalArgumentException("unsupported cycle target");
 		}
 	}
 
-	private void writeDimension(ByteArrayOutputStream out, String dimension) {
-		byte[] bytes = dimensionBytes(dimension);
-		writeInt(out, bytes.length);
+	private void writeDimension(Writer out, String dimension, Dimensions dimensions) {
+		byte[] bytes = dimensions.bytes(dimension);
+		out.writeInt(bytes.length);
 		out.writeBytes(bytes);
 	}
 
@@ -430,21 +438,16 @@ public final class CycleEnvelopeCodec {
 		return (int) bytes;
 	}
 
-	/** Strict UTF-8 bytes of a name whose length preflight already passed; the only dimension allocation. */
+	/**
+	 * Strict UTF-8 bytes of a name whose length preflight already passed; the only dimension allocation. The
+	 * preflight already refused a malformed name, so the string's own UTF-8 encoder is the strict encoding and
+	 * a fresh {@link java.nio.charset.CharsetEncoder} per name is not needed.
+	 */
 	private byte[] dimensionBytes(String dimension) {
 		int expected = dimensionLength(dimension);
-		try {
-			ByteBuffer encoded = StandardCharsets.UTF_8.newEncoder()
-				.onMalformedInput(CodingErrorAction.REPORT)
-				.onUnmappableCharacter(CodingErrorAction.REPORT)
-				.encode(CharBuffer.wrap(dimension));
-			if (encoded.remaining() != expected) throw new IllegalStateException("dimension length mismatch");
-			byte[] bytes = new byte[expected];
-			encoded.get(bytes);
-			return bytes;
-		} catch (CharacterCodingException exception) {
-			throw new IllegalArgumentException("invalid dimension encoding", exception);
-		}
+		byte[] bytes = dimension.getBytes(StandardCharsets.UTF_8);
+		if (bytes.length != expected) throw new IllegalStateException("dimension length mismatch");
+		return bytes;
 	}
 
 	private static String dimensionOf(Target target) {
@@ -484,6 +487,13 @@ public final class CycleEnvelopeCodec {
 		return entries;
 	}
 
+	/** The same order a {@code TreeSet} of the groups produced, without building one per history. */
+	private static UUID[] sortedGroups(Set<UUID> groups) {
+		UUID[] sorted = groups.toArray(new UUID[0]);
+		Arrays.sort(sorted);
+		return sorted;
+	}
+
 	private static List<Map.Entry<Chunk, Boundary>> sortedChunks(Map<Chunk, Boundary> chunks) {
 		var entries = new ArrayList<>(chunks.entrySet());
 		entries.sort((left, right) -> {
@@ -493,21 +503,63 @@ public final class CycleEnvelopeCodec {
 		return entries;
 	}
 
-	private static void writeInt(ByteArrayOutputStream out, int value) {
-		out.write(value >>> 24);
-		out.write(value >>> 16);
-		out.write(value >>> 8);
-		out.write(value);
+	/**
+	 * Writes into the envelope's own array at a running position. The envelope size is measured before this
+	 * exists, so every write fits and none needs a capacity check, a lock or a copy afterwards.
+	 */
+	private static final class Writer {
+		private final byte[] data;
+		private int position;
+
+		private Writer(byte[] data) {
+			this.data = data;
+		}
+
+		private void writeByte(int value) {
+			data[position++] = (byte) value;
+		}
+
+		private void writeInt(int value) {
+			data[position] = (byte) (value >>> 24);
+			data[position + 1] = (byte) (value >>> 16);
+			data[position + 2] = (byte) (value >>> 8);
+			data[position + 3] = (byte) value;
+			position += Integer.BYTES;
+		}
+
+		private void writeLong(long value) {
+			writeInt((int) (value >>> 32));
+			writeInt((int) value);
+		}
+
+		private void writeUuid(UUID id) {
+			writeLong(id.getMostSignificantBits());
+			writeLong(id.getLeastSignificantBits());
+		}
+
+		private void writeBytes(byte[] value) {
+			System.arraycopy(value, 0, data, position, value.length);
+			position += value.length;
+		}
+
+		private byte[] finish() {
+			if (position != data.length) throw new IllegalStateException("cycle envelope size mismatch");
+			return data;
+		}
 	}
 
-	private static void writeLong(ByteArrayOutputStream out, long value) {
-		writeInt(out, (int) (value >>> 32));
-		writeInt(out, (int) value);
-	}
+	/** One name's UTF-8 bytes, remembered across the targets that repeat it: a cycle names few dimensions. */
+	private final class Dimensions {
+		private String lastName;
+		private byte[] lastBytes;
 
-	private static void writeUuid(ByteArrayOutputStream out, UUID id) {
-		writeLong(out, id.getMostSignificantBits());
-		writeLong(out, id.getLeastSignificantBits());
+		private byte[] bytes(String dimension) {
+			if (dimension.equals(lastName)) return lastBytes;
+			byte[] bytes = dimensionBytes(dimension);
+			lastName = dimension;
+			lastBytes = bytes;
+			return bytes;
+		}
 	}
 
 	/** Bounded view over one envelope; slices share the received bytes instead of duplicating frames. */
@@ -515,6 +567,11 @@ public final class CycleEnvelopeCodec {
 		private final byte[] data;
 		private final int limit;
 		private int position;
+		// The last dimension name this reader decoded, with the bytes it came from. Every chunk of one
+		// dimension repeats the same name, so decoding and allocating it once per envelope instead of once
+		// per target removes most of the decode cost of a large frontier.
+		private byte[] lastDimensionBytes;
+		private String lastDimension;
 
 		Reader(byte[] data) {
 			this(data, 0, data.length);
@@ -573,16 +630,21 @@ public final class CycleEnvelopeCodec {
 		String readDimension(int maxBytes) {
 			int length = readInt();
 			if (length < 1 || length > maxBytes || length > remaining()) throw new IllegalArgumentException("invalid dimension length");
+			if (lastDimensionBytes != null && lastDimensionBytes.length == length
+					&& Arrays.equals(data, position, position + length, lastDimensionBytes, 0, length)) {
+				position += length;
+				return lastDimension;
+			}
 			byte[] bytes = readBytes(length);
+			String decoded;
 			try {
-				return StandardCharsets.UTF_8.newDecoder()
-					.onMalformedInput(CodingErrorAction.REPORT)
-					.onUnmappableCharacter(CodingErrorAction.REPORT)
-					.decode(ByteBuffer.wrap(bytes))
-					.toString();
+				decoded = STRICT_UTF8.get().decode(ByteBuffer.wrap(bytes)).toString();
 			} catch (CharacterCodingException exception) {
 				throw new IllegalArgumentException("invalid dimension encoding", exception);
 			}
+			lastDimensionBytes = bytes;
+			lastDimension = decoded;
+			return decoded;
 		}
 
 		Target readTarget(int maxDimensionBytes) {

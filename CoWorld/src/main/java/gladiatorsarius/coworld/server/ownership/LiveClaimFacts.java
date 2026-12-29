@@ -8,8 +8,12 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -67,6 +71,12 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
     private final OwnershipSessions sessions;
     private final SessionReadiness readiness;
     private final ClaimRadius radius;
+    /**
+     * The chunk each unmodded player stands in, per dimension, built on the first member the round asks about.
+     * A round asks this for every member of every unit, so scanning the standing players per member was the round
+     * paying once per chunk for an answer that only the players decide.
+     */
+    private Map<Identifier, Set<Long>> unmoddedChunks;
 
     public LiveClaimFacts(List<Standing> standing, OwnershipSessions sessions, SessionReadiness readiness,
                           ClaimRadius radius) {
@@ -100,16 +110,25 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
 
     @Override
     public boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member) {
+        var chunks = unmoddedChunks().get(unit.dimension());
+        return chunks != null && chunks.contains(member.pack());
+    }
+
+    private Map<Identifier, Set<Long>> unmoddedChunks() {
+        var built = unmoddedChunks;
+        if (built != null) {
+            return built;
+        }
+        var byDimension = new HashMap<Identifier, Set<Long>>();
         for (var player : standing) {
-            if (player.modded() || !player.dimension().equals(unit.dimension())) {
+            if (player.modded()) {
                 continue;
             }
-            if (((int) Math.floor(player.x())) >> 4 == member.x()
-                    && ((int) Math.floor(player.z())) >> 4 == member.z()) {
-                return true;
-            }
+            byDimension.computeIfAbsent(player.dimension(), ignored -> new HashSet<>())
+                .add(ChunkPos.pack(((int) Math.floor(player.x())) >> 4, ((int) Math.floor(player.z())) >> 4));
         }
-        return false;
+        unmoddedChunks = byDimension;
+        return byDimension;
     }
 
     @Override

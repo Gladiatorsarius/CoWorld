@@ -1,0 +1,271 @@
+package gladiatorsarius.coworld.server.subserver;
+
+import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.RngCapture;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+import net.minecraft.nbt.StreamTagVisitor;
+import net.minecraft.nbt.TagType;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The child's own world, answering the two questions a rejoin answer needs: does this chunk exist here, and what is
+ * its canonical digest.
+ *
+ * <p>Nothing here loads a chunk to find out whether it exists. The region file is read through the level's own chunk
+ * scanner, which opens the file without creating it and never touches a chunk that is not in it, and that read happens
+ * on the scanner's thread - which is why the answer is {@link ChildChunkHashes.Presence#UNKNOWN} until it comes back.
+ *
+ * <p>A chunk that does exist is held with a loading-only ticket: it is loaded and stays resident, and it is not
+ * simulated, so nothing about it changes while it waits to be hashed. The digest is the same canonical capture the
+ * real server makes, over the partition this child adopted when it installed that chunk, so a chunk whose content the
+ * child kept produces the digest the server expects.
+ *
+ * <p>The capture refuses anything that is not a loaded chunk at a completed tick tail; a refusal is an empty answer,
+ * and the hold then runs into its timeout in {@link ChildChunkHashes} rather than being retried forever.
+ *
+ * <p>Server thread only, except the scanner's completion, which only records an answer.
+ */
+public final class ChildChunkSource implements ChildChunkHashes.Source {
+	/** The child's own levels, by dimension. */
+	public interface Levels {
+		ServerLevel level(Identifier dimension);
+	}
+
+	/** The entities that belong to one chunk at the captured boundary. */
+	public interface Entities {
+		List<? extends Entity> entities(ServerLevel level, ChunkPos position);
+	}
+
+	/**
+	 * A chunk held for hashing: the chunk loads and stays resident, and it does not simulate, so its content cannot
+	 * change under the capture that is about to read it.
+	 */
+	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
+
+	/** The most region-file answers kept; past this the map is dropped, and every chunk is simply asked about again. */
+	public static final int MAX_ANSWERS = 4096;
+
+	private record Key(Identifier dimension, long position) {
+		private static Key of(Identifier dimension, ChunkPos position) {
+			return new Key(dimension, position.pack());
+		}
+	}
+
+	private final Levels levels;
+	private final Entities entities;
+	private final SubServerChunkRandoms randoms;
+	private final CanonicalReader.Limits limits;
+	private final Map<Key, ChildChunkHashes.Presence> answers = new ConcurrentHashMap<>();
+	private final Set<Key> asking = ConcurrentHashMap.newKeySet();
+	private final Set<Key> holding = ConcurrentHashMap.newKeySet();
+
+	public ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms,
+			CanonicalReader.Limits limits) {
+		this.levels = Objects.requireNonNull(levels, "levels");
+		this.entities = Objects.requireNonNull(entities, "entities");
+		this.randoms = Objects.requireNonNull(randoms, "randoms");
+		this.limits = Objects.requireNonNull(limits, "limits");
+	}
+
+	@Override
+	public ChildChunkHashes.Presence exists(Identifier dimension, ChunkPos position) {
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(position, "position");
+		ServerLevel level = levels.level(dimension);
+		if (level == null) return ChildChunkHashes.Presence.ABSENT;
+		Key key = Key.of(dimension, position);
+		ChildChunkHashes.Presence answered = answers.get(key);
+		if (answered != null) return answered;
+		if (answers.size() >= MAX_ANSWERS) answers.clear();
+		if (!asking.add(key)) return ChildChunkHashes.Presence.UNKNOWN;
+		try {
+			level.getChunkSource().chunkScanner().scanChunk(position, new PresenceProbe(key));
+		} catch (RuntimeException refused) {
+			asking.remove(key);
+			CoWorldLog.debug("[rejoin] child hash unreadable chunk={},{} reason={}", position.getMinBlockX() >> 4,
+				position.getMinBlockZ() >> 4, refused.getMessage());
+			answers.put(key, ChildChunkHashes.Presence.ABSENT);
+			return ChildChunkHashes.Presence.ABSENT;
+		}
+		return ChildChunkHashes.Presence.UNKNOWN;
+	}
+
+	@Override
+	public Optional<byte[]> digest(Identifier dimension, ChunkPos position) {
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(position, "position");
+		ServerLevel level = levels.level(dimension);
+		if (level == null) return Optional.empty();
+		Key key = Key.of(dimension, position);
+		if (holding.add(key)) {
+			// First sight of this chunk: take the hold, and let a later tick capture it once it is resident.
+			level.getChunkSource().addTicketWithRadius(HOLD, position, 0);
+			return Optional.empty();
+		}
+		LevelChunk chunk = level.getChunkSource().getChunkNow(position.getMinBlockX() >> 4,
+			position.getMinBlockZ() >> 4);
+		if (chunk == null) return Optional.empty();
+		if (!level.getServer().isSameThread() || level.isHandlingTick()) return Optional.empty();
+		try {
+			byte[] canonical = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(),
+				entities.entities(level, position), randoms.partitions());
+			if (canonical.length > limits.bytes()) {
+				CoWorldLog.debug("[rejoin] child hash capture refused chunk={},{} reason=size", position.getMinBlockX()
+					>> 4, position.getMinBlockZ() >> 4);
+				return Optional.empty();
+			}
+			return Optional.of(CanonicalChunkHasher.hash(canonical));
+		} catch (RuntimeException refused) {
+			CoWorldLog.debug("[rejoin] child hash capture refused chunk={},{} reason={}", position.getMinBlockX() >> 4,
+				position.getMinBlockZ() >> 4, refused.getMessage());
+			return Optional.empty();
+		}
+	}
+
+	@Override
+	public void release(Identifier dimension, ChunkPos position) {
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(position, "position");
+		Key key = Key.of(dimension, position);
+		if (!holding.remove(key)) return;
+		ServerLevel level = levels.level(dimension);
+		if (level != null) level.getChunkSource().removeTicketWithRadius(HOLD, position, 0);
+	}
+
+	/** How many chunks this source is holding loaded for an answer. */
+	public int holding() {
+		return holding.size();
+	}
+
+	/** The session ended: every hold is given back and every answer is dropped. */
+	public void clear() {
+		for (Key key : Set.copyOf(holding)) {
+			holding.remove(key);
+			ServerLevel level = levels.level(key.dimension());
+			if (level != null) level.getChunkSource().removeTicketWithRadius(HOLD,
+				new ChunkPos(ChunkPos.getX(key.position()), ChunkPos.getZ(key.position())), 0);
+		}
+		answers.clear();
+		asking.clear();
+	}
+
+	/**
+	 * Whether the region file holds anything for this position. The scanner only calls a visitor once it has opened a
+	 * chunk's own data, so the root entry being announced is the whole answer, and halting there reads nothing more.
+	 */
+	private final class PresenceProbe implements StreamTagVisitor {
+		private final Key key;
+		private boolean seen;
+
+		private PresenceProbe(Key key) {
+			this.key = key;
+		}
+
+		@Override
+		public ValueResult visitRootEntry(TagType<?> type) {
+			seen = true;
+			// The answer is recorded as soon as the chunk's own data was opened: halting here reads nothing further.
+			answers.put(key, ChildChunkHashes.Presence.PRESENT);
+			asking.remove(key);
+			return ValueResult.HALT;
+		}
+
+		@Override
+		public ValueResult visitEnd() {
+			if (!seen) {
+				answers.put(key, ChildChunkHashes.Presence.ABSENT);
+				asking.remove(key);
+			}
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public ValueResult visit(String name) {
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public ValueResult visit(byte value) {
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public ValueResult visit(short value) {
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public ValueResult visit(int value) {
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public ValueResult visit(long value) {
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public ValueResult visit(float value) {
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public ValueResult visit(double value) {
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public ValueResult visit(byte[] value) {
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public ValueResult visit(int[] value) {
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public ValueResult visit(long[] value) {
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public ValueResult visitList(TagType<?> type, int size) {
+			return ValueResult.CONTINUE;
+		}
+
+		@Override
+		public EntryResult visitEntry(TagType<?> type) {
+			return EntryResult.ENTER;
+		}
+
+		@Override
+		public EntryResult visitEntry(TagType<?> type, String name) {
+			return EntryResult.ENTER;
+		}
+
+		@Override
+		public EntryResult visitElement(TagType<?> type, int index) {
+			return EntryResult.ENTER;
+		}
+
+		@Override
+		public ValueResult visitContainerEnd() {
+			return ValueResult.CONTINUE;
+		}
+	}
+}

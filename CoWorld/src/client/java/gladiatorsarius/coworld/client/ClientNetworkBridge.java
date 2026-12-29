@@ -455,6 +455,14 @@ public final class ClientNetworkBridge {
 			}
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Accept.TYPE, (payload, context) -> {
+			// The accepted range is wider than one version, so the answer can name a version this client did not
+			// announce. A payload keyed off the agreed version would then be keyed off a version we never sent, so a
+			// mismatch is a failed negotiation rather than a session.
+			if (!HelloSender.answersOurHello(payload.protocolVersion())) {
+				CoWorldLog.error("[handshake] accept refused version={} announced={}", payload.protocolVersion(),
+					ProtocolVersion.ANNOUNCED);
+				return;
+			}
 			CoWorldLog.info("[handshake] accepted");
 			modState = payload.modState();
 			serverSettings = payload.settings();
@@ -512,6 +520,15 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Commit.TYPE,
 			(payload, context) -> handovers.toChild(payload));
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE,
+			(payload, context) -> handovers.toChild(payload));
+		// A player's state going down to the child that has to simulate them crosses this client like any other
+		// handover message: the real server reaches the connection, the child is only reachable over its link.
+		ClientPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer.TYPE,
+			(payload, context) -> handovers.toChild(payload));
+		// The word that the child no longer simulates that player crosses the same way.
+		ClientPlayNetworking.registerGlobalReceiver(
+			gladiatorsarius.coworld.common.protocol.PlayerRelease.TYPE,
 			(payload, context) -> handovers.toChild(payload));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> distanceUpdates
 			.poll(client.options.simulationDistance().get())

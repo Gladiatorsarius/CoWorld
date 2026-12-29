@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BorderTopologyTest {
     private static final Boundary EAST = new Boundary(A, B);
@@ -96,6 +97,23 @@ class BorderTopologyTest {
         observe(A);
 
         assertThrows(IllegalArgumentException.class, () -> topology.observe(DIMENSION, MIN_Y, HEIGHT - 16, A));
+    }
+
+    @Test
+    void trackingANeighbourAddsItsBoundariesAndRetiringItTakesThemBack() {
+        observe(A);
+        observe(B);
+        var before = topology.tracked(DIMENSION);
+        assertEquals(List.of(EAST), before);
+
+        observe(C);
+        var withNeighbour = topology.tracked(DIMENSION);
+        assertTrue(withNeighbour.contains(new Boundary(B, C)), "the neighbour's own border is tracked too");
+        assertTrue(withNeighbour.size() > before.size());
+
+        topology.retire(DIMENSION, C);
+
+        assertEquals(before, topology.tracked(DIMENSION), "the cached list is rebuilt when the tracked set changes");
     }
 
     private Revision observe(Chunk chunk) {

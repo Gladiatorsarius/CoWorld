@@ -538,4 +538,32 @@ class CyclePacketsTest {
 	private static Cycle decode(FriendlyByteBuf buf) {
 		return Cycle.CODEC.decode(buf);
 	}
+
+	/**
+	 * The comparators the encoder sorts with, called directly: dimension first, then the id or the position. The
+	 * ordering is what makes two sides encode the same cycle into the same bytes, so a comparator that answered zero
+	 * for two different dimensions would still round-trip a map and only show up as a byte difference between two
+	 * peers.
+	 */
+	@Test
+	void theComparatorsOrderByDimensionFirst() {
+		var overworldHistory = new History(OVERWORLD, HISTORY);
+		var netherHistory = new History(NETHER, HISTORY);
+		assertTrue(CyclePackets.HISTORY_ORDER.compare(overworldHistory, netherHistory) < 0);
+		assertTrue(CyclePackets.HISTORY_ORDER.compare(netherHistory, overworldHistory) > 0);
+		assertEquals(0, CyclePackets.HISTORY_ORDER.compare(overworldHistory, overworldHistory));
+
+		var overworldChunk = new Chunk(OVERWORLD, 0, 0);
+		var netherChunk = new Chunk(NETHER, 0, 0);
+		assertTrue(CyclePackets.CHUNK_ORDER.compare(overworldChunk, netherChunk) < 0);
+		assertTrue(CyclePackets.CHUNK_ORDER.compare(netherChunk, overworldChunk) > 0);
+		assertEquals(0, CyclePackets.CHUNK_ORDER.compare(overworldChunk, overworldChunk));
+
+		var overworldGroup = new Group(OVERWORLD, GROUP);
+		var netherGroup = new Group(NETHER, GROUP);
+		assertTrue(CyclePackets.GROUP_ORDER.compare(overworldGroup, netherGroup) < 0);
+		assertTrue(CyclePackets.GROUP_ORDER.compare(netherGroup, overworldGroup) > 0);
+		assertTrue(CyclePackets.TARGET_ORDER.compare(overworldChunk, netherChunk) < 0);
+		assertTrue(CyclePackets.TARGET_ORDER.compare(overworldGroup, netherGroup) < 0);
+	}
 }

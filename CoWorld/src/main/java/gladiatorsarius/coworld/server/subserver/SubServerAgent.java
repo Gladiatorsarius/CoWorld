@@ -18,9 +18,12 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.Queue;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
+import gladiatorsarius.coworld.common.handover.HashRelay;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
@@ -58,6 +61,12 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.entity.EntityTypeTest;
+import gladiatorsarius.coworld.common.protocol.PlayerRelease;
+import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
+import gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals;
+import gladiatorsarius.coworld.server.playerborder.ChildPlayerRelease;
+import gladiatorsarius.coworld.server.playerborder.ChildPositionSender;
+import gladiatorsarius.coworld.server.playerborder.ChildSidePlayer;
 
 /**
  * The sub-server role inside the child process ({@code docs/client-server-bootstrap.md}). The same
@@ -116,6 +125,13 @@ public final class SubServerAgent {
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
 	/** Entity groups the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerGroupInstall groups = new SubServerGroupInstall(GROUP_INTAKE_CAPACITY);
+	/** This child's own world, answering whether a chunk exists and what the digest of its content is. */
+	private final ChildChunkSource chunkSource = new ChildChunkSource(this::levelFor, this::entitiesOf, randoms,
+		SNAPSHOT_LIMITS);
+	/** What the client asked about its cached chunks, bounded and answered at a tail. */
+	private final ChildChunkHashes hashes = new ChildChunkHashes(chunkSource);
+	/** Questions taken on the link thread, settled on the server thread at the next tail. */
+	private final Queue<HashRelay.Request> hashQuestions = new ConcurrentLinkedQueue<>();
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
@@ -142,6 +158,16 @@ public final class SubServerAgent {
 		agent.install();
 		return agent;
 	}
+
+	/** The player this child simulates, and the position frames it publishes for them. */
+	private final ChildPositionSender positionSender =
+		new ChildPositionSender();
+	/** Releases that arrived for this child, applied at the next tick tail on the server thread. */
+	private final java.util.concurrent.ConcurrentLinkedQueue<PlayerRelease>
+		releaseQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+	/** Player states that arrived for this child and become players at the next tick tail. */
+	private final ChildPlayerArrivals playerArrivals =
+		new ChildPlayerArrivals();
 
 	/** The running sub-server role, or null outside a launched child. */
 	public static SubServerAgent agent() {
@@ -210,6 +236,7 @@ public final class SubServerAgent {
 		applyOwnedChunks();
 		applySnapshots();
 		applyInputs();
+		publishPlayerPosition();
 		lifeline(System.in, () -> halt("parent closed stdin"));
 	}
 
@@ -381,6 +408,22 @@ public final class SubServerAgent {
 				offers.retire(commit.attemptId());
 				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
 					commit.attemptId(), commit.generation(), ownership.units().size());
+			}
+			case PlayerStatePackets.Transfer transfer -> {
+				// A player state arrived: it becomes this child's player at the next tail, never on this thread.
+				playerArrivals.arrived(transfer);
+				CoWorldLog.debug("[subserver] player state arrived player={} tick={}", transfer.playerId(),
+					transfer.completedTick());
+			}
+			case PlayerRelease release -> {
+				// Queued, not acted on here: this runs on the link's reader thread, and taking a player out of a level
+				// is not something that thread may do. The tick tail applies it.
+				releaseQueue.add(release);
+				CoWorldLog.debug("[subserver] release arrived player={}", release.playerId());
+			}
+			case HashRelay.Request request -> {
+				// The level is only touched at a tail, so a question waits for the next one rather than reading here.
+				hashQuestions.add(request);
 			}
 			case HandoverPackets.Abort abort -> {
 				ownership.aborted(abort.attemptId());
@@ -571,6 +614,7 @@ public final class SubServerAgent {
 	private void applySnapshots() {
 		ServerTickEvents.END_SERVER_TICK.register(current -> {
 			server = current;
+			answerHashQuestions(current);
 			produceCycles(current);
 			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
 			// had a tick to publish the light it queued, so the verdict is the chunk's own state, and a chunk that
@@ -592,6 +636,26 @@ public final class SubServerAgent {
 				}
 			}
 		});
+	}
+
+	/**
+	 * Answers what the client asked about the chunks it still holds. The question was taken on the link thread and is
+	 * settled here, at the tail: nothing reads a level off the server thread, and a capture lands at the completed tick
+	 * it requires. One reply goes out per dimension, once every chunk asked for is answered or given up.
+	 */
+	private void answerHashQuestions(MinecraftServer current) {
+		long tick = current.getTickCount();
+		HashRelay.Request question;
+		while ((question = hashQuestions.poll()) != null) {
+			int held = hashes.accept(question, tick);
+			CoWorldLog.debug("[rejoin] child hash question dimension={} asked={} held={}", question.dimension(),
+				question.chunks().size(), held);
+		}
+		hashes.tick(tick, reply -> {
+			send(HandoverRelay.frame(reply));
+			CoWorldLog.debug("[rejoin] child hash answered dimension={} chunks={}", reply.dimension(),
+				reply.chunks().size());
+		}, ChildChunkHashes.CAPTURE_BUDGET_NANOS, System::nanoTime);
 	}
 
 	/** One cycle per completed tick per level, carrying that tick's changed records or the heartbeat alone. */
@@ -751,6 +815,65 @@ public final class SubServerAgent {
 		});
 	}
 
+	/**
+	 * Where the player this child simulates is, once per tick, on its way to the real server.
+	 *
+	 * <p>One frame per tick and no more: the sender refuses a tick it has already published, and with nobody simulated -
+	 * which is every child that has not been handed a player - a tick costs one null check and writes nothing.
+	 */
+	private void publishPlayerPosition() {
+		ServerTickEvents.END_SERVER_TICK.register(current -> {
+			server = current;
+			// A state that arrived becomes this child's player here, on the server thread, and that player is who the
+			// position frames are about from the next tick on.
+			playerArrivals.take(state -> {
+				ServerLevel level = levelFor(state.dimension());
+				if (level == null) {
+					CoWorldLog.debug("[subserver] player state for an unloaded dimension player={} dimension={}",
+						state.playerId(), state.dimension());
+					return java.util.Optional.empty();
+				}
+				// A new state for the player this child already simulates replaces that player: the old one is taken
+				// out of the level first, because two registered players cannot share a UUID.
+				positionSender.stop(this::send);
+				var made = ChildSidePlayer.spawn(level, state);
+				made.ifPresent(player -> positionSender.simulate(player, state.sessionId(), state.destinationGeneration()));
+				if (made.isEmpty()) {
+					CoWorldLog.debug("[subserver] player state did not read player={}", state.playerId());
+				}
+				return made;
+			});
+			// A release says the real server has this player back: the child stops simulating them, on this thread.
+			for (var release = releaseQueue.poll(); release != null; release = releaseQueue.poll()) {
+				var verdict = ChildPlayerRelease.decide(
+					positionSender.sessionId(),
+					positionSender.simulated().map(net.minecraft.server.level.ServerPlayer::getUUID), release);
+				switch (verdict) {
+					case RELEASE -> {
+						positionSender.stop(this::send);
+						CoWorldLog.debug("[subserver] released player={} session={}", release.playerId(),
+							release.sessionId());
+					}
+					case IGNORE_OTHER_PLAYER -> CoWorldLog.debug(
+						"[subserver] release names another player ignored player={} simulating={}", release.playerId(),
+						positionSender.simulated().map(net.minecraft.server.level.ServerPlayer::getUUID).orElse(null));
+					case IGNORE_OTHER_SESSION -> CoWorldLog.debug(
+						"[subserver] release names another session ignored session={} simulating={}",
+						release.sessionId(), positionSender.sessionId().orElse(null));
+					case NOTHING_SIMULATED -> CoWorldLog.debug(
+						"[subserver] release ignored because nobody is simulated player={}", release.playerId());
+				}
+			}
+			// The level ticks the player's entity, and that is not the whole tick: vanilla drives a server player's
+			// own simulation - its movement, its interaction with the world - from its connection, which calls
+			// ServerPlayer.doTick. A simulated player's connection goes nowhere and nothing ticks it, so without this
+			// call the player is level-ticked, motionless, and the same position is published every tick. Calling
+			// tick() here as well would be the double tick; calling the simulation is the missing half.
+			positionSender.simulated().ifPresent(ChildSidePlayer::simulate);
+			positionSender.tick(current.getTickCount(), this::send);
+		});
+	}
+
 	/** The child's level for a dimension, or null when the server does not have it loaded. */
 	private ServerLevel levelFor(Identifier dimension) {
 		MinecraftServer current = server;
@@ -823,6 +946,12 @@ public final class SubServerAgent {
 	private void halt(String reason) {
 		CoWorldLog.info("[subserver] stopping reason={}", reason);
 		MinecraftServer current = server;
+		// A chunk held for a rejoin answer is given back here: the tickets are this child's, and a stopped child must
+		// not leave them forcing chunks in a world another process is about to take over.
+		if (current != null && current.isSameThread()) {
+			hashes.clear();
+			chunkSource.clear();
+		}
 		if (current == null) {
 			Runtime.getRuntime().halt(0);
 			return;

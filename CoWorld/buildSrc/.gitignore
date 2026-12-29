@@ -1,0 +1,5 @@
+# gradle
+
+# Anchored: an unanchored build/ would also ignore the build logic's own package directory.
+/.gradle/
+/build/

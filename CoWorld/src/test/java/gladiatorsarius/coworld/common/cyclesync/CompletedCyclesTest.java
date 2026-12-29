@@ -438,4 +438,17 @@ class CompletedCyclesTest {
 	private static Change record(Chunk target, long tick, long base, int payload) {
 		return new Change(target, 7, tick, base, new byte[]{(byte) payload});
 	}
+
+	@Test
+	void thePayloadAccessorHandsOutTheRecordsOwnBytesAndEncodedCopies() {
+		var group = new Group("minecraft:overworld", new UUID(0, 7));
+		byte[] payload = {1, 2, 3};
+		var change = Change.group(group, 1L, 2L, payload);
+
+		assertNotSame(payload, change.encodedPayload(), "the record copies what it is handed");
+		assertSame(change.encodedPayload(), change.encodedPayload(), "the accessor does not copy per call");
+		assertNotSame(change.encoded(), change.encoded(), "encoded() copies on every call");
+		assertArrayEquals(change.encodedPayload(), change.encoded(), "and the copy is the same payload");
+		assertEquals(3, change.length(), "the size comes from the same array without copying it");
+	}
 }

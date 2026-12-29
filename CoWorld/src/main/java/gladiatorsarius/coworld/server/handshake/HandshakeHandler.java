@@ -14,6 +14,7 @@ import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 
 import java.util.UUID;
@@ -189,7 +190,7 @@ public final class HandshakeHandler {
 			currentServerTick + PingMonitor.SAMPLE_INTERVAL_TICKS);
 		// A launch is permitted only on positive evidence, never by the absence of a veto, so a server that has
 		// established no mod-state evidence sends UNVERIFIED and the client launches no child.
-		return new Accept(ProtocolVersion.V1, requestedRadius, config.syncSpeedLimit(), sessionId,
+		return new Accept(ProtocolVersion.ANNOUNCED, requestedRadius, config.syncSpeedLimit(), sessionId,
 			modState.verdict(sessionId), settings);
 	}
 
@@ -222,7 +223,12 @@ public final class HandshakeHandler {
 
 	public void disconnect() {
 		CoWorldLog.debug("[handshake] discarded player={} reason=disconnect", player);
-		if (sessionAccepted) sessions.endSession(activeSession);
+		if (sessionAccepted) {
+			// A child that ends its session returns nothing: whoever was frozen for it is unfrozen here, from the real
+			// server's own last state, rather than waiting for a return that will never come.
+			PlayerFreeze.server().unfreezeSession(activeSession, PlayerFreeze.Reason.CHILD_GONE);
+			sessions.endSession(activeSession);
+		}
 		if (pingMonitor != null) {
 			pingMonitor.close();
 			pingMonitor = null;

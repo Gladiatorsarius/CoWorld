@@ -73,7 +73,8 @@ public final class HandshakeServerGameTest {
 			defaults.resendHistoryTicks(), defaults.resendHistoryBytes(), defaults.disconnectTimeoutTicks(),
 			defaults.minSubserverTps(), defaults.subserverTpsWindowTicks(), defaults.playerHandoverPredictionTicks(),
 			defaults.handoverVerificationTicks(), defaults.redstoneClaimRadiusChunks(), defaults.forwardPlayerInput(),
-			defaults.subserverPropertyCarry());
+			defaults.subserverPropertyCarry(), defaults.playerFreezeEnabled(),
+			defaults.playerPositionCorrectionThreshold());
 	}
 
 	private static CoWorldConfig config() {
@@ -110,7 +111,7 @@ public final class HandshakeServerGameTest {
 	}
 
 	private static Hello hello(boolean offloading, long diskAllowance, int simulationDistance) {
-		return new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.V1, offloading, diskAllowance,
+		return new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.ANNOUNCED, offloading, diskAllowance,
 			simulationDistance, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION, null);
 	}
 
@@ -147,7 +148,10 @@ public final class HandshakeServerGameTest {
 	 * serverbound keepalive that ends it. Returns what the handler answers the echo with.
 	 */
 	private static Object answer(Negotiation negotiation, Object probe) {
-		ClientboundKeepAlivePacket keepAlive = (ClientboundKeepAlivePacket) probe;
+		if (!(probe instanceof ClientboundKeepAlivePacket keepAlive)) {
+			// Returning null lets the caller's own assertion report what it expected instead of a cast failing here.
+			return null;
+		}
 		PingProber.onPacketSent(keepAlive);
 		PingProber.onServerboundKeepAlive(negotiation.listener(), keepAlive.getId());
 		return negotiation.handler().pollKeepAlive();
@@ -158,13 +162,17 @@ public final class HandshakeServerGameTest {
 		Object first = negotiation.handler().receiveHello(hello);
 		Object second = answer(negotiation, first);
 		Object third = answer(negotiation, second);
-		return (Accept) answer(negotiation, third);
+		Object fourth = answer(negotiation, third);
+		if (!(fourth instanceof Accept accept)) {
+			throw new IllegalStateException("expected an Accept, got " + fourth);
+		}
+		return accept;
 	}
 
 	@GameTest
 	public void aHelloForAnotherSchemaDeclinesWithIncompatibleVersions(GameTestHelper helper) {
 		Negotiation negotiation = negotiation(helper);
-		Hello hello = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.V1, true, ALLOWANCE,
+		Hello hello = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.ANNOUNCED, true, ALLOWANCE,
 			SIMULATION_DISTANCE, "coworld-v2", ProtocolVersion.V1_SCHEMA_VERSION, null);
 
 		Object result = negotiation.handler().receiveHello(hello);
@@ -178,7 +186,7 @@ public final class HandshakeServerGameTest {
 	@GameTest
 	public void aHelloForAnotherSchemaVersionDeclinesWithIncompatibleVersions(GameTestHelper helper) {
 		Negotiation negotiation = negotiation(helper);
-		Hello hello = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.V1, true, ALLOWANCE,
+		Hello hello = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.ANNOUNCED, true, ALLOWANCE,
 			SIMULATION_DISTANCE, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION + 1, null);
 
 		Object result = negotiation.handler().receiveHello(hello);
@@ -191,7 +199,7 @@ public final class HandshakeServerGameTest {
 	@GameTest
 	public void aHelloFromAnotherReleaseDeclinesWithIncompatibleVersions(GameTestHelper helper) {
 		Negotiation negotiation = negotiation(helper);
-		Hello hello = new Hello("0.0.1-other", ProtocolVersion.V1, true, ALLOWANCE, SIMULATION_DISTANCE,
+		Hello hello = new Hello("0.0.1-other", ProtocolVersion.ANNOUNCED, true, ALLOWANCE, SIMULATION_DISTANCE,
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION, null);
 
 		Object result = negotiation.handler().receiveHello(hello);
@@ -214,6 +222,28 @@ public final class HandshakeServerGameTest {
 			&& decline.reason() == Decline.FAILED_NEGOTIATION, "expected a failed-negotiation decline");
 		helper.assertTrue(negotiation.handler().state() == HandshakeHandler.State.NORMAL_PLAY,
 			"a refused Hello ends the handshake as normal play");
+		helper.succeed();
+	}
+
+	@GameTest
+	public void aHelloAtTheCurrentProtocolReachesTheProbesAndAccepts(GameTestHelper helper) {
+		// The accepted set is a range, so the newest accepted version has to walk the same path the oldest does: a
+		// valid Hello at CURRENT must reach the probes and end in an Accept that carries the version the server writes.
+		Negotiation negotiation = negotiation(helper);
+		Hello hello = decoded(ProtocolVersion.CURRENT, true, ALLOWANCE, SIMULATION_DISTANCE,
+			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION);
+
+		Object first = negotiation.handler().receiveHello(hello);
+		Object second = answer(negotiation, first);
+		Object third = answer(negotiation, second);
+		Object fourth = answer(negotiation, third);
+
+		helper.assertTrue(hello.valid(), "the codec accepts a Hello at the current protocol version");
+		helper.assertTrue(first instanceof ClientboundKeepAlivePacket, "a current-version Hello starts the probes");
+		helper.assertTrue(second instanceof ClientboundKeepAlivePacket, "a second probe follows the first echo");
+		helper.assertTrue(fourth instanceof Accept, "the third echo accepts a current-version Hello");
+		helper.assertTrue(((Accept) fourth).protocolVersion() == ProtocolVersion.ANNOUNCED,
+			"the server answers with the version it writes, ANNOUNCED");
 		helper.succeed();
 	}
 
@@ -344,7 +374,8 @@ public final class HandshakeServerGameTest {
 
 		Accept accept = accept(negotiation, hello(true, ALLOWANCE, SIMULATION_DISTANCE));
 
-		helper.assertTrue(accept.protocolVersion() == ProtocolVersion.V1, "the accepted protocol is V1");
+		helper.assertTrue(accept.protocolVersion() == ProtocolVersion.ANNOUNCED,
+			"the accepted protocol is the one the server writes");
 		helper.assertTrue(accept.requestedRadius() == 3, "the radius is the client's distance capped by the server");
 		helper.assertTrue(accept.syncSpeedLimit() == CoWorldConfig.defaults().syncSpeedLimit(),
 			"the accept carries the server's sync speed limit");

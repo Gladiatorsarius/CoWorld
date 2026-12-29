@@ -15,6 +15,9 @@ from pathlib import Path
 PROPERTIES = 'CoWorld/gradle.properties'
 LEGACY = ('v0.4.0-alpha', '13ade707a6274d43f832a664e27484c090a5a99a')
 REQUIRED_JOBS = {'build', 'client-start', 'gametest', 'mutation', 'server-smoke'}
+# The commit type decides the bump: a feature is a minor, a fix or a performance change a patch. A `!`
+# in the type, or a breaking footer, makes it a major whatever the type says.
+BUMPS = {'feat': 2, 'fix': 1, 'perf': 1}
 BOT_ID = 373504462
 BOT_LOGIN = 'coworld-release[bot]'
 REPO_ID = 1466975169
@@ -136,21 +139,44 @@ def release_anchor(repository, base, repo):
     return tag_commit
 
 
+BREAKING_FOOTER = re.compile(r'^BREAKING[ -]CHANGE:[ \t]+\S')
+TRAILER_LINE = re.compile(r'^[A-Za-z][A-Za-z0-9-]*(?:[ -][A-Za-z0-9-]+)*:[ \t]+\S')
+
+
+def breaking_trailer(body):
+    """Whether a trailer paragraph of a body carries a breaking footer, which is where git puts trailers.
+
+    Reading the whole body would take prose that mentions the footer, or a message that quotes one, as a
+    breaking change and plan a major for it. git writes trailers as a paragraph of trailer-shaped lines, so
+    the paragraphs are walked from the end while they hold nothing but those lines: the footer is found
+    where it sits, above the `Signed-off-by:` that `git commit -s` adds in a paragraph of its own.
+    """
+    for paragraph in reversed(re.split(r'\n[ \t]*\n', body.rstrip())):
+        lines = [line for line in paragraph.splitlines() if line.strip()]
+        if not lines or not all(TRAILER_LINE.match(line) for line in lines):
+            return False
+        if any(BREAKING_FOOTER.match(line) for line in lines):
+            return True
+    return False
+
+
 def next_version(repository, anchor, base):
     version = version_at(repository, base)
     major, minor, patch = map(int, version.removesuffix('-alpha').split('.'))
     bump = 0
     for commit in git(repository, 'rev-list', '--first-parent', f'{anchor}..{base}').splitlines():
         subject, _, body = git(repository, 'show', '-s', '--format=%s%n%b', commit).partition('\n')
+        # A footer counts on any commit, a merge included, because a merge message that carries the PR
+        # description carries its trailers too; GitHub's default message carries only the title.
+        if breaking_trailer(body):
+            bump = 3
         if subject.startswith('Merge pull request #'):
             # GitHub's default merge message records the PR title on its first body line.
             subject = next((line for line in body.splitlines() if line.strip()), '')
-        elif re.search(r'^BREAKING[ -]CHANGE:', body, re.MULTILINE):
-            bump = 3
         header, sep, _ = subject.partition(':')
         if sep:
             kind = header.split('(', 1)[0].lower()
-            bump = max(bump, 3 if '!' in header else {'feat': 2, 'fix': 1}.get(kind, 0))
+            bump = max(bump, 3 if '!' in header else BUMPS.get(kind, 0))
     return (None, f'{major}.{minor}.{patch + 1}-alpha', f'{major}.{minor + 1}.0-alpha', f'{major + 1}.0.0-alpha')[bump]
 
 
