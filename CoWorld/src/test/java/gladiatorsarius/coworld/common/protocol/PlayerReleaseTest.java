@@ -55,4 +55,11 @@ class PlayerReleaseTest {
 		assertFalse(release.forPlayer(SESSION, new UUID(0, 33)), "another player was accepted");
 		assertFalse(release.forPlayer(new UUID(0, 34), PLAYER), "another session was accepted");
 	}
+
+	@Test
+	void aReleaseNamesItsOwnPayloadType() {
+		assertEquals(PlayerRelease.TYPE, new PlayerRelease(SESSION, PLAYER).type(),
+			"a release reports another payload type, so it would be routed as something else");
+		assertEquals(PlayerRelease.ID, PlayerRelease.TYPE.id());
+	}
 }

@@ -15,6 +15,7 @@
 		"ServerPlayerInputMixin",
 		"ConnectionChannelAccessor",
 		"ServerPlayerFreezeMixin",
+		"ServerLevelFrozenPlayerMixin",
 		"ServerPlayerMoveFreezeMixin"
 	],
 	"injectors": {

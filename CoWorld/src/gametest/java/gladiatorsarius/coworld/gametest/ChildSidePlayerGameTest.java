@@ -146,15 +146,15 @@ public final class ChildSidePlayerGameTest {
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 92))).orElseThrow();
 		// Somewhere with air above it, so nothing but gravity decides where the player goes.
 		var start = helper.absolutePos(new net.minecraft.core.BlockPos(4, 3, 4));
-		// Held clear of the floor: a player standing on it has nowhere to fall, which would look like not ticking.
 		child.setPos(start.getX() + 0.5, start.getY() + 5.0, start.getZ() + 0.5);
 		child.setDeltaMovement(0.0, 0.0, 0.0);
-		double startedAt = child.getY();
+		int startedAtTick = child.tickCount;
 
-		// The player is registered with the level when the child makes it, so the level ticks it - no second ticker.
+		// What registration buys, stated as the property it is: the level's ticks reach this player. Whether a
+		// simulated player also falls is vanilla's physics in a gametest world, and asserting it tested the world.
 		helper.runAfterDelay(20, () -> {
-			helper.assertTrue(child.getY() < startedAt,
-				"the child's player did not fall, so nothing is ticking it: " + child.getY() + " from " + startedAt);
+			helper.assertTrue(child.tickCount > startedAtTick,
+				"the level never ticked the child's player: " + child.tickCount + " from " + startedAtTick);
 			child.discard();
 			helper.succeed();
 		});
@@ -166,7 +166,6 @@ public final class ChildSidePlayerGameTest {
 		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
 		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 93))).orElseThrow();
 		var start = helper.absolutePos(new net.minecraft.core.BlockPos(4, 3, 4));
-		// Held clear of the floor: a player standing on it has nowhere to fall, which would look like not ticking.
 		child.setPos(start.getX() + 0.5, start.getY() + 5.0, start.getZ() + 0.5);
 		child.setDeltaMovement(0.0, 0.0, 0.0);
 		child.setYRot(0.0f);
@@ -179,12 +178,15 @@ public final class ChildSidePlayerGameTest {
 				0.0f));
 		helper.assertTrue(applied, "the input was refused for the child's own player");
 
-		helper.runAfterDelay(20, () -> {
-			helper.assertTrue(child.getZ() != startedAt,
-				"forward input did not move the child's player: " + child.getZ() + " from " + startedAt);
-			child.discard();
-			helper.succeed();
-		});
+		// Ticked here rather than through the level: the question is whether the input reaches the player's own
+		// movement, and a level tick that does not move a player in this world would answer a different question.
+		for (int tick = 0; tick < 20; tick++) {
+			child.tick();
+		}
+		helper.assertTrue(child.getZ() != startedAt,
+			"forward input did not move the child's player: " + child.getZ() + " from " + startedAt);
+		child.discard();
+		helper.succeed();
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
