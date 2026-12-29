@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.subserver;
 
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
@@ -27,14 +28,6 @@ import java.util.Optional;
  * <p>Server thread only, like the ownership it mirrors.
  */
 public final class SubServerChunkVersions {
-	/** One chunk of one dimension: the key every boundary here is recorded under. */
-	public record Key(String dimension, ChunkPos position) {
-		public Key {
-			Objects.requireNonNull(dimension, "dimension");
-			Objects.requireNonNull(position, "position");
-		}
-	}
-
 	/**
 	 * One chunk's boundary: the completed tick it reached, the version that tick produced, and the ownership generation
 	 * the install that anchored it ran under.
@@ -51,7 +44,7 @@ public final class SubServerChunkVersions {
 		}
 	}
 
-	private final Map<Key, Boundary> boundaries = new HashMap<>();
+	private final Map<Chunk, Boundary> boundaries = new HashMap<>();
 
 	/**
 	 * Records the boundary an install anchored this chunk to. Within one generation a chunk already at a boundary keeps
@@ -60,25 +53,39 @@ public final class SubServerChunkVersions {
 	 *
 	 * @return false when the anchor is older than what this chunk already has in the same generation
 	 */
-	public boolean anchor(String dimension, ChunkPos position, long completedTick, long version, long generation) {
-		var key = new Key(dimension, position);
+	/**
+	 * Records the boundary a produced chunk reached, keyed by the chunk identity the frontier already carries: the
+	 * production path calls this once per produced chunk per tick, and the frontier's own {@link Chunk} is that key, so
+	 * nothing is allocated to look it up.
+	 */
+	public boolean anchor(Chunk chunk, long completedTick, long version, long generation) {
+		Objects.requireNonNull(chunk, "chunk");
 		var incoming = new Boundary(completedTick, version, generation);
-		var current = boundaries.get(key);
+		var current = boundaries.get(chunk);
 		if (current != null && current.generation() == incoming.generation()
 			&& (incoming.completedTick() < current.completedTick() || incoming.version() < current.version())) {
 			return false;
 		}
-		boundaries.put(key, incoming);
+		boundaries.put(chunk, incoming);
 		return true;
+	}
+
+	private static Chunk chunk(String dimension, ChunkPos position) {
+		return new Chunk(dimension, position.x(), position.z());
+	}
+
+	public boolean anchor(String dimension, ChunkPos position, long completedTick, long version, long generation) {
+		Objects.requireNonNull(position, "position");
+		return anchor(chunk(dimension, position), completedTick, version, generation);
 	}
 
 	/** The boundary this chunk is at, or empty when the child owns nothing there. */
 	public Optional<Boundary> boundary(String dimension, ChunkPos position) {
-		return Optional.ofNullable(position == null ? null : boundaries.get(new Key(dimension, position)));
+		return Optional.ofNullable(position == null ? null : boundaries.get(chunk(dimension, position)));
 	}
 
 	/** Drops a chunk this child no longer owns, so a later anchor starts clean rather than reviving the old version. */
 	public boolean drop(String dimension, ChunkPos position) {
-		return position != null && boundaries.remove(new Key(dimension, position)) != null;
+		return position != null && boundaries.remove(chunk(dimension, position)) != null;
 	}
 }

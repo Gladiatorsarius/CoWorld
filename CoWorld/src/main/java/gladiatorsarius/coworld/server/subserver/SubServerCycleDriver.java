@@ -205,8 +205,7 @@ public final class SubServerCycleDriver {
 		for (var frontier : cycle.frontiers().values()) {
 			for (var entry : frontier.chunks().entrySet()) {
 				var target = entry.getKey();
-				versions.anchor(target.dimension(), new ChunkPos(target.x(), target.z()), frontier.tick(),
-					entry.getValue().version(), frontier.generation());
+				versions.anchor(target, frontier.tick(), entry.getValue().version(), frontier.generation());
 			}
 		}
 	}
