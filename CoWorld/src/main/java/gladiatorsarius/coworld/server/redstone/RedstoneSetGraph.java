@@ -21,6 +21,12 @@ public final class RedstoneSetGraph {
      */
     private final Status registryStatus;
     private final Map<Chunk, Revision> versions = new HashMap<>();
+    /**
+     * Each stamped chunk's four sides, built with its stamp: a revision bump invalidates and forgets around the
+     * chunk on every changed block, and rebuilding the four boundary records per call was most of what a bump
+     * allocated.
+     */
+    private final Map<Chunk, Boundary[]> sides = new HashMap<>();
     private final Map<Boundary, Edge> edges = new HashMap<>();
     /**
      * The component each chunk belongs to, as last walked. A claim round asks for the component of every seed and
@@ -87,18 +93,23 @@ public final class RedstoneSetGraph {
         var old = versions.get(chunk);
         if (old == null || old.compareTo(revision) < 0) {
             versions.put(chunk, revision);
+            var around = sides.computeIfAbsent(chunk, key -> Boundary.around(key).toArray(new Boundary[0]));
             if (old != null) {
-                invalidate(chunk, false);
+                invalidate(chunk, around, false);
             }
-            forgetAround(chunk);
+            forgetAround(chunk, around);
         }
     }
 
     /** Call after authoritative unload. Remove its stamp and edges, keeping only live-neighbor evidence. */
     public void retire(Chunk chunk) {
         if (versions.remove(Objects.requireNonNull(chunk)) != null) {
-            invalidate(chunk, true);
-            forgetAround(chunk);
+            var around = sides.remove(chunk);
+            if (around == null) {
+                around = Boundary.around(chunk).toArray(new Boundary[0]);
+            }
+            invalidate(chunk, around, true);
+            forgetAround(chunk, around);
         }
     }
 
@@ -106,9 +117,9 @@ public final class RedstoneSetGraph {
      * Drops the cached component of this chunk and of every component that touches one of its sides. A change at
      * a boundary can merge, split or re-status exactly the components its two endpoints belong to, and no other.
      */
-    private void forgetAround(Chunk chunk) {
+    private void forgetAround(Chunk chunk, Boundary[] around) {
         forgetComponent(chunk);
-        for (var boundary : Boundary.around(chunk)) {
+        for (var boundary : around) {
             forgetComponent(boundary.first());
             forgetComponent(boundary.second());
         }
@@ -124,12 +135,18 @@ public final class RedstoneSetGraph {
         }
     }
 
-    private void invalidate(Chunk chunk, boolean retire) {
-        for (var boundary : Boundary.around(chunk)) {
-            edges.computeIfPresent(boundary, (key, edge) -> {
-                var next = edge.invalidate(key.first().equals(chunk), retire);
-                return retire && next.first() == null && next.second() == null ? null : next;
-            });
+    private void invalidate(Chunk chunk, Boundary[] around, boolean retire) {
+        for (var boundary : around) {
+            var edge = edges.get(boundary);
+            if (edge == null) {
+                continue;
+            }
+            var next = edge.invalidate(boundary.first().equals(chunk), retire);
+            if (retire && next.first() == null && next.second() == null) {
+                edges.remove(boundary);
+            } else {
+                edges.put(boundary, next);
+            }
         }
     }
 
