@@ -40,6 +40,11 @@ public final class ChildPlayerInput {
 		var keys = input.keys();
 		// The same mapping a server applies to a move packet: forward/back on one axis, left/right on the other, and
 		// the three state keys as they are.
+		// Both forms of the same thing: the recorded input, which is what a server keeps from a move packet, and the
+		// two axes the movement code reads while it ticks. Setting only the axes leaves the recorded input empty, so
+		// anything that reads it back - a correction, a replay, a state transfer - sees a player who pressed nothing.
+		player.setLastClientInput(new net.minecraft.world.entity.player.Input(keys.forward(), keys.backward(),
+			keys.left(), keys.right(), keys.jump(), keys.shift(), keys.sprint()));
 		player.zza = (keys.forward() ? 1.0f : 0.0f) - (keys.backward() ? 1.0f : 0.0f);
 		player.xxa = (keys.left() ? 1.0f : 0.0f) - (keys.right() ? 1.0f : 0.0f);
 		player.setYRot(input.yaw());

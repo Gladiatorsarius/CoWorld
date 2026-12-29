@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
+import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
 import gladiatorsarius.coworld.server.playerborder.ChildPositionPublisher;
 import gladiatorsarius.coworld.server.playerborder.ChildSidePlayer;
@@ -180,11 +181,21 @@ public final class ChildSidePlayerGameTest {
 
 		// Ticked here rather than through the level: the question is whether the input reaches the player's own
 		// movement, and a level tick that does not move a player in this world would answer a different question.
+		int ticksBefore = child.tickCount;
 		for (int tick = 0; tick < 20; tick++) {
 			child.tick();
 		}
+		// Everything that decides whether a ticked player moves, so a failure names the step that stopped rather than
+		// only the distance that did not happen.
+		CoWorldLog.info("[gametest] after 20 ticks: z={} from {} tickCount={} from {} zza={} xxa={} delta={} "
+				+ "onGround={} ai={} input={} speed={}", child.getZ(), startedAt, child.tickCount, ticksBefore,
+			child.zza, child.xxa, child.getDeltaMovement(), child.onGround(), child.isEffectiveAi(),
+			child.getLastClientInput(), child.getSpeed());
+		helper.assertTrue(child.tickCount > ticksBefore, "the child's player was not ticked at all");
 		helper.assertTrue(child.getZ() != startedAt,
-			"forward input did not move the child's player: " + child.getZ() + " from " + startedAt);
+			"forward input did not move the child's player: " + child.getZ() + " from " + startedAt
+				+ " (zza=" + child.zza + ", delta=" + child.getDeltaMovement() + ", ai=" + child.isEffectiveAi()
+				+ ", onGround=" + child.onGround() + ")");
 		child.discard();
 		helper.succeed();
 	}
