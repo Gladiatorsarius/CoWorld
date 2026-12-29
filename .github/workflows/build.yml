@@ -241,6 +241,16 @@ jobs:
           grep -hE '\[sync\]' server.log 2>/dev/null | tail -9 \
             | sed -e 's/%/%25/g' -e 's/\r//g' \
             | while IFS= read -r line; do echo "::notice::${line}"; done
+      - name: show where the server stopped
+        # A tick that never returns is the one failure that leaves the server log silent: no sync line, no abort, no
+        # crash. The watchdog writes the stack of the thread that is still inside the tick, innermost frame first, so
+        # the head of its last report is the useful part. Its own step, because annotations are capped per step.
+        if: always()
+        run: |
+          awk '/\[tick\] (server tick has not returned|no server tick has started)/{buffer = ""} /\[tick\]/{buffer = buffer $0 "\n"} END{printf "%s", buffer}' \
+            server.log 2>/dev/null | head -10 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
       - name: show the client game test output
         # Without this a red client game test says only "exit code 1": the harness reports each test on the client's
         # stdout, which is this file, and the assertion text names the chain link that broke.

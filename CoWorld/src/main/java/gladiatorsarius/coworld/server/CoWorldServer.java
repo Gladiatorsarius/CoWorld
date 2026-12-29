@@ -262,7 +262,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 						config.handoverOfferTimeoutTicks());
 			}
 		});
+		ServerLifecycleEvents.SERVER_STARTED.register(server -> ServerTickWatchdog.arm());
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			ServerTickWatchdog.disarm();
 			BandChangeTrigger.clear();
 			ServerChunkMarks.clear();
 			var snapshots = chunkSnapshots;
@@ -337,6 +339,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			sync.disconnect(listener.player);
 		});
+		// The watchdog brackets every tick, so a tick that never returns is reported with its own stack instead of
+		// looking like a quiet server.
+		ServerTickEvents.START_SERVER_TICK.register(server -> ServerTickWatchdog.tickStarted());
+		ServerTickEvents.END_SERVER_TICK.register(server -> ServerTickWatchdog.tickEnded());
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			long tick = server.getTickCount();
 			sync.tick();
