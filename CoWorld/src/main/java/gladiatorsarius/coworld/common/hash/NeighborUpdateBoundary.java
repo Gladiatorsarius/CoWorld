@@ -16,8 +16,8 @@ import java.util.List;
  * the doc describes could never fire.
  *
  * <p>This is a diagnostic read, never on the capture path, so it costs nothing per tick or per chunk. Every member is
- * declared and verified at startup like any other site, and a member that is missing or of another type fails closed
- * rather than reporting an empty queue.
+ * declared exactly and verified on first use, and a member that is missing or of another type fails closed rather than
+ * reporting an empty queue.
  *
  * <p>Server thread only.
  */
