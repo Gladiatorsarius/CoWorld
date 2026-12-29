@@ -191,8 +191,9 @@ public final class PlayerBorderHandoverGameTest {
 		var player = standing(dimension, chunk.x() * 16 - 8.0, chunk.z() * 16 + 8.0);
 		// The approach: walking toward the border warms the destination's standby, which the jump then cancels.
 		var approaching = step(player, 0.25);
-		// The same player, landed inside the chunk: a teleport is one player jumping, not two players standing.
-		var landed = new Standing(player.playerId(), dimension, chunk.x() * 16 + 2.0, chunk.z() * 16 + 8.0);
+		// The same player, landed inside the chunk: a teleport is one player jumping, not two players standing. The jump
+		// has to be longer than the coordinator's own teleport step (16 blocks) or it reads as a walk.
+		var landed = new Standing(player.playerId(), dimension, chunk.x() * 16 + 15.0, chunk.z() * 16 + 8.0);
 
 		coordinator.tick(30, List.of(player));
 		coordinator.tick(31, List.of(approaching));
