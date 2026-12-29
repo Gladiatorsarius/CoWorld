@@ -48,9 +48,7 @@ jobs:
       - name: build
         # The game tests run in their own job; build runs them too, so exclude them here instead of
         # running the same suite twice. A game test failure reds the gametest job only.
-        # The gametest scan keeps a closure in its task configuration, which the configuration cache cannot
-        # serialize yet, so this job opts out until that is rewritten.
-        run: ./gradlew build -x runGameTest --no-configuration-cache
+        run: ./gradlew build -x runGameTest
       - name: capture build artifacts
         if: ${{ !startsWith(github.ref, 'refs/heads/release-stage/') }}
         uses: actions/upload-artifact@v7
@@ -90,9 +88,7 @@ jobs:
       - name: run server game tests through the selector
         # Every run goes through -PgameTestFilter, so the selector path and its count check are exercised
         # here instead of only on the machine of whoever uses it.
-        # The selector scan keeps a closure in the task configuration, which the configuration cache cannot
-        # serialize yet; this job runs the suite, not the cache, so it opts out explicitly.
-        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' --no-configuration-cache
+        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*'
       - name: capture game test server log
         if: failure()
         uses: actions/upload-artifact@v7
@@ -180,7 +176,7 @@ jobs:
           cat server.log
           exit 1
       - name: run client game tests against it
-        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --no-configuration-cache
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
       - name: stop the dedicated server after the accepting run
         run: |
           if [ -f server.pid ]; then kill "$(cat server.pid)" 2>/dev/null || true; fi
@@ -224,7 +220,7 @@ jobs:
         env:
           COWORLD_GAMETEST_EXPECT: decline
           COWORLD_GAMETEST_DECLINE_REASON: offloading disabled
-        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --no-configuration-cache
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
       - name: check the client recorded the decline
         run: |
           if ! grep -rFq 'declined reason=offloading disabled' build/run/clientGameTest/logs/; then
