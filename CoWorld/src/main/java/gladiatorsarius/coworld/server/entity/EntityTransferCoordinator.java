@@ -443,9 +443,17 @@ public final class EntityTransferCoordinator {
 		for (var held : transfers.pending()) {
 			if (offloaded.contains(held.group().dimension())) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
-			refused.remove(held.group().dimension());
 			CoWorldLog.debug("[entity] group released dimension={} lead={} reason=no longer offloaded",
 				held.group().dimension(), held.group().lead());
+		}
+		// A level that stopped being offloaded keeps nothing here: its authority, its sightings and its refusal
+		// budgets are about a reconcile that no longer runs for it, and they would otherwise live as long as the server.
+		for (var dimension = authority.keySet().iterator(); dimension.hasNext();) {
+			var id = dimension.next();
+			if (offloaded.contains(id)) continue;
+			dimension.remove();
+			lastSeen.remove(id);
+			refused.remove(id);
 		}
 	}
 
