@@ -89,15 +89,16 @@ public final class HandoverPackets {
 			for (Long tick : lastCompletedTicksAtStop.values()) {
 				if (tick < 0) throw new IllegalArgumentException("negative stop tick");
 			}
-			inputs = inputs == null ? Map.of() : Map.copyOf(inputs);
-			for (var member : inputs.entrySet()) {
-				if (!boundary.chunks().containsKey(member.getKey())) {
+			var carried = inputs == null ? Map.<ChunkPos, byte[]>of() : inputs;
+			for (var member : carried.entrySet()) {
+				if (member.getKey() == null || !boundary.chunks().containsKey(member.getKey())) {
 					throw new IllegalArgumentException("input bookkeeping for a member this state does not name");
 				}
 				if (member.getValue() == null || member.getValue().length > MAX_INPUT_SNAPSHOT_BYTES) {
 					throw new IllegalArgumentException("input bookkeeping is not a bounded payload");
 				}
 			}
+			inputs = Map.copyOf(carried);
 		}
 
 		/** A state whose members carry no input bookkeeping, which is every source that has none to carry. */

@@ -57,6 +57,86 @@ class HandoverPacketsTest {
 	}
 
 	@Test
+	void finalStateTreatsMissingBookkeepingAsNone() {
+		Check.accepts(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, null));
+		assertEquals(Map.of(), new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, null).inputs(),
+			"a state that carries nothing says so with an empty map, not a null one");
+	}
+
+	@Test
+	void finalStateRejectsBookkeepingForAMemberItDoesNotName() {
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
+			Map.of(OTHER, new byte[] {1})));
+		Check.accepts(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
+			Map.of(CHUNK, new byte[] {1})));
+	}
+
+	@Test
+	void finalStateRefusesAPayloadPastTheBound() {
+		var nullValue = new LinkedHashMap<ChunkPos, byte[]>();
+		nullValue.put(CHUNK, null);
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, nullValue));
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
+			Map.of(CHUNK, new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES + 1])));
+		Check.accepts(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
+			Map.of(CHUNK, new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES])));
+	}
+
+	@Test
+	void aFinalMarkerCarriesItsBookkeepingThroughTheCodec() {
+		var carried = new byte[] {7, 8, 9};
+		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY,
+			STATE, Map.of(CHUNK, carried)));
+
+		var decoded = roundTrip(marker);
+
+		assertEquals(1, decoded.state().inputs().size(), "the member's bookkeeping travels with the marker");
+		assertEquals(java.util.Arrays.toString(carried),
+			java.util.Arrays.toString(decoded.state().inputs().get(CHUNK)), "and arrives byte for byte");
+	}
+
+	@Test
+	void aFinalMarkerAtTheBookkeepingBoundSurvivesTheCodec() {
+		var carried = new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES];
+		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY,
+			STATE, Map.of(CHUNK, carried)));
+
+		var decoded = roundTrip(marker);
+
+		assertEquals(HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES, decoded.state().inputs().get(CHUNK).length,
+			"a payload exactly at the bound is inside it, not outside");
+	}
+
+	@Test
+	void aTruncatedMarkerIsRefusedRatherThanRead() {
+		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY,
+			STATE, Map.of(CHUNK, new byte[] {1, 2, 3})));
+		var whole = encoded(marker);
+		var truncated = java.util.Arrays.copyOf(whole, whole.length - 2);
+
+		org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
+			() -> HandoverPackets.FinalMarker.CODEC.decode(buffer(truncated)),
+			"a frame that ends inside its bookkeeping is refused");
+	}
+
+	private static HandoverPackets.FinalMarker roundTrip(HandoverPackets.FinalMarker marker) {
+		return HandoverPackets.FinalMarker.CODEC.decode(buffer(encoded(marker)));
+	}
+
+	private static byte[] encoded(HandoverPackets.FinalMarker marker) {
+		var buf = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+		HandoverPackets.FinalMarker.CODEC.encode(buf, marker);
+		byte[] bytes = new byte[buf.readableBytes()];
+		buf.readBytes(bytes);
+		buf.release();
+		return bytes;
+	}
+
+	private static net.minecraft.network.FriendlyByteBuf buffer(byte[] bytes) {
+		return new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.wrappedBuffer(bytes));
+	}
+
+	@Test
 	void offerRejectsMissingParts() {
 		Check.rejects(() -> new HandoverPackets.Offer(1L, null, HandoverPackets.OwnerRef.REAL_SERVER, CLIENT,
 			Map.of(CHUNK, 0L)));
