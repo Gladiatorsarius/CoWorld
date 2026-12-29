@@ -143,6 +143,9 @@ public final class SubServerAgent {
 	/** The player this child simulates, and the position frames it publishes for them. */
 	private final gladiatorsarius.coworld.server.playerborder.ChildPositionSender positionSender =
 		new gladiatorsarius.coworld.server.playerborder.ChildPositionSender();
+	/** Releases that arrived for this child, applied at the next tick tail on the server thread. */
+	private final java.util.concurrent.ConcurrentLinkedQueue<gladiatorsarius.coworld.common.protocol.PlayerRelease>
+		releaseQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
 	/** Player states that arrived for this child and become players at the next tick tail. */
 	private final gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals playerArrivals =
 		new gladiatorsarius.coworld.server.playerborder.ChildPlayerArrivals();
@@ -385,14 +388,10 @@ public final class SubServerAgent {
 					transfer.completedTick());
 			}
 			case gladiatorsarius.coworld.common.protocol.PlayerRelease release -> {
-				// The real server has this player's state back and publishes them again, so this child stops.
-				positionSender.simulated()
-					.filter(player -> release.forPlayer(ownership.session().orElse(null), player.getUUID()))
-					.ifPresentOrElse(player -> {
-						positionSender.stop();
-						CoWorldLog.debug("[subserver] released player={}", release.playerId());
-					}, () -> CoWorldLog.debug("[subserver] release for another player ignored player={}",
-						release.playerId()));
+				// Queued, not acted on here: this runs on the link's reader thread, and taking a player out of a level
+				// is not something that thread may do. The tick tail applies it.
+				releaseQueue.add(release);
+				CoWorldLog.debug("[subserver] release arrived player={}", release.playerId());
 			}
 			case HashRelay.Request request -> {
 				// The level is only touched at a tail, so a question waits for the next one rather than reading here.
@@ -656,6 +655,16 @@ public final class SubServerAgent {
 				}
 				return made;
 			});
+			// A release says the real server has this player back: the child stops simulating them, on this thread.
+			for (var release = releaseQueue.poll(); release != null; release = releaseQueue.poll()) {
+				var player = positionSender.simulated().orElse(null);
+				if (player != null && release.forPlayer(ownership.session().orElse(null), player.getUUID())) {
+					positionSender.stop();
+					CoWorldLog.debug("[subserver] released player={}", release.playerId());
+				} else {
+					CoWorldLog.debug("[subserver] release for another player ignored player={}", release.playerId());
+				}
+			}
 			// No manual tick: the player is registered with this child's level when it is made, and the level ticks
 			// it. Ticking it here as well would run its physics twice per tick.
 			positionSender.tick(current.getTickCount(), this::send);
