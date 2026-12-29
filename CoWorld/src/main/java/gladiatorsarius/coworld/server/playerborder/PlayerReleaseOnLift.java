@@ -26,9 +26,17 @@ public final class PlayerReleaseOnLift {
 		void release(UUID playerId, UUID sessionId);
 	}
 
-	/** Whether this server already asked this player's child to stop for this session. */
+	/** What this server has asked, and how to forget it when the freeze it belonged to ends. */
 	public interface Asked {
 		boolean released(UUID playerId, UUID sessionId);
+
+		/**
+		 * Forget the ask for this player.
+		 *
+		 * <p>The record belongs to one freeze. Left behind by a lift that was not a return, it would make a later
+		 * replayed return for the same session skip the release - the two authorities this class exists to prevent.
+		 */
+		void forget(UUID playerId);
 	}
 
 	private final Sink sink;
@@ -48,17 +56,23 @@ public final class PlayerReleaseOnLift {
 		Objects.requireNonNull(playerId, "playerId");
 		Objects.requireNonNull(sessionId, "sessionId");
 		Objects.requireNonNull(reason, "reason");
-		if (reason == PlayerFreeze.Reason.RETURNED && asked.released(playerId, sessionId)) return false;
+		boolean sent = false;
 		try {
-			sink.release(playerId, sessionId);
-			return true;
+			if (reason != PlayerFreeze.Reason.RETURNED || !asked.released(playerId, sessionId)) {
+				sink.release(playerId, sessionId);
+				sent = true;
+			}
 		} catch (RuntimeException unsendable) {
 			// A write during a disconnect or a shutdown can throw, and this runs inside the freeze table's own lift:
 			// letting it out would take the caller down with it, on the one path that has no second chance to tell
 			// the other children anything.
 			CoWorldLog.debug("[playerborder] release did not reach the child player={} session={} why={}", playerId,
 				sessionId, unsendable.getMessage());
-			return false;
+			sent = false;
 		}
+		// The ask belongs to this freeze and dies with it, whether or not it was sent: a record left behind would let
+		// a later replay of the same session skip the release.
+		asked.forget(playerId);
+		return sent;
 	}
 }

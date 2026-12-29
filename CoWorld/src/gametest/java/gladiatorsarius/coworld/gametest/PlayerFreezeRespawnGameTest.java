@@ -71,14 +71,18 @@ public final class PlayerFreezeRespawnGameTest {
 		freeze.freeze(player.getUUID(), SESSION, 7L);
 		player.setHealth(20.0F);
 		player.wonGame = true;
+		double x = player.getX();
+		double z = player.getZ();
 
 		player.connection.handleClientCommand(new ServerboundClientCommandPacket(
 			ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
 
 		boolean frozen = freeze.frozen(player.getUUID());
+		boolean moved = player.getX() != x || player.getZ() != z;
 		player.wonGame = false;
 		freeze.unfreeze(player.getUUID(), PlayerFreeze.Reason.RECLAIMED);
 		helper.assertTrue(frozen, "a player who came back through the end portal was unfrozen while still alive");
+		helper.assertTrue(!moved, "the end-portal return moved a player this server has stopped publishing");
 		helper.succeed();
 	}
 }
