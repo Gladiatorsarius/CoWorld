@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class HandoverPacketsTest {
 	private static final Identifier OVERWORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
@@ -54,6 +55,166 @@ class HandoverPacketsTest {
 	void finalStateRejectsNegativeStopTicks() {
 		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, -1L), BOUNDARY, STATE));
 		Check.accepts(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 0L), BOUNDARY, STATE));
+	}
+
+	@Test
+	void finalStateSaysItCarriesNothingWithAnEmptyMapNotANull() {
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, null));
+		assertEquals(Map.of(), new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE).inputs(),
+			"the form without a map is how a state says it carries nothing");
+	}
+
+	@Test
+	void aCarriedPayloadIsCopiedSoTheSenderCannotChangeItAfterwards() {
+		byte[] bytes = {1, 2, 3};
+		var bookkeeping = new HandoverPackets.InputBookkeeping(bytes);
+		bytes[0] = 9;
+
+		assertEquals(1, bookkeeping.bytes()[0], "the value kept the bytes it was given, not the array");
+
+		byte[] handedOut = bookkeeping.bytes();
+		handedOut[1] = 9;
+
+		assertEquals(2, bookkeeping.bytes()[1], "and a reader cannot change the value either");
+	}
+
+	@Test
+	void twoPayloadsWithTheSameBytesAreTheSameValue() {
+		var one = new HandoverPackets.InputBookkeeping(new byte[] {1, 2});
+		var other = new HandoverPackets.InputBookkeeping(new byte[] {1, 2});
+
+		assertEquals(one, other, "equal bytes are equal bookkeeping");
+		assertEquals(one.hashCode(), other.hashCode(), "and hash the same");
+		assertEquals(new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, Map.of(CHUNK, one)),
+			new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, Map.of(CHUNK, other)),
+			"two states carrying the same bookkeeping are the same state");
+	}
+
+	@Test
+	void aPayloadPrintsItsLengthRatherThanAnArrayIdentity() {
+		var bookkeeping = new HandoverPackets.InputBookkeeping(new byte[] {1, 2, 3});
+
+		assertEquals("InputBookkeeping[3 bytes]", bookkeeping.toString(),
+			"a log line says how much bookkeeping travels, not where the array lives");
+	}
+
+	@Test
+	void payloadsWithDifferentBytesAreNotTheSameValue() {
+		var one = new HandoverPackets.InputBookkeeping(new byte[] {1, 2});
+		var other = new HandoverPackets.InputBookkeeping(new byte[] {1, 3});
+
+		assertNotEquals(one, other, "different bytes are different bookkeeping");
+		assertNotEquals(one, new HandoverPackets.InputBookkeeping(new byte[] {1, 2, 0}),
+			"a longer payload is not the shorter one either");
+		assertNotEquals(new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, Map.of(CHUNK, one)),
+			new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, Map.of(CHUNK, other)),
+			"so two states carrying different bookkeeping are different states");
+	}
+
+	@Test
+	void aPayloadHashesItsBytes() {
+		byte[] bytes = {4, 5, 6};
+
+		assertEquals(java.util.Arrays.hashCode(bytes), new HandoverPackets.InputBookkeeping(bytes).hashCode(),
+			"the hash is the bytes' own hash, not a constant");
+	}
+
+	@Test
+	void finalStateRejectsBookkeepingForAMemberItDoesNotName() {
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
+			Map.of(OTHER, new HandoverPackets.InputBookkeeping(new byte[] {1}))));
+		Check.accepts(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
+			Map.of(CHUNK, new HandoverPackets.InputBookkeeping(new byte[] {1}))));
+	}
+
+	@Test
+	void finalStateRefusesAPayloadPastTheBound() {
+		var nullValue = new LinkedHashMap<ChunkPos, HandoverPackets.InputBookkeeping>();
+		nullValue.put(CHUNK, null);
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE, nullValue));
+		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
+			Map.of(CHUNK, new HandoverPackets.InputBookkeeping(new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES + 1]))));
+		Check.accepts(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE,
+			Map.of(CHUNK, new HandoverPackets.InputBookkeeping(new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES]))));
+	}
+
+	@Test
+	void aFinalMarkerCarriesItsBookkeepingThroughTheCodec() {
+		var carried = new byte[] {7, 8, 9};
+		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY,
+			STATE, Map.of(CHUNK, new HandoverPackets.InputBookkeeping(carried))));
+
+		var decoded = roundTrip(marker);
+
+		assertEquals(1, decoded.state().inputs().size(), "the member's bookkeeping travels with the marker");
+		assertEquals(java.util.Arrays.toString(carried),
+			java.util.Arrays.toString(decoded.state().inputs().get(CHUNK).bytes()), "and arrives byte for byte");
+	}
+
+	@Test
+	void aTwoMemberMarkerKeepsEachMemberWithItsOwnFrontierAndBookkeeping() {
+		// The wire form is three sections in one order - the stop ticks, the boundary, then the bookkeeping - and a
+		// one-member state cannot tell them apart. Two members with bookkeeping on only one pins the order: a codec that
+		// wrote or read the sections in another order, or paired a member with the wrong frontier, fails here.
+		var boundary = new HandoverPackets.Boundary(Map.of(
+			CHUNK, new HandoverPackets.Frontier(5, 3),
+			OTHER, new HandoverPackets.Frontier(6, 4)));
+		var carried = new HandoverPackets.InputBookkeeping(new byte[] {7, 8, 9});
+		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(
+			Map.of(CHUNK, 4L, OTHER, 5L), boundary, STATE, Map.of(OTHER, carried)));
+
+		var decoded = roundTrip(marker);
+
+		assertEquals(Map.of(CHUNK, 4L, OTHER, 5L), decoded.state().lastCompletedTicksAtStop(),
+			"each member keeps its own stop tick");
+		assertEquals(new HandoverPackets.Frontier(5, 3), decoded.state().boundary().chunks().get(CHUNK));
+		assertEquals(new HandoverPackets.Frontier(6, 4), decoded.state().boundary().chunks().get(OTHER),
+			"and its own frontier, not the other member's");
+		assertEquals(java.util.Set.of(OTHER), decoded.state().inputs().keySet(),
+			"the bookkeeping stays with the member that carried it");
+		assertEquals(java.util.Arrays.toString(new byte[] {7, 8, 9}),
+			java.util.Arrays.toString(decoded.state().inputs().get(OTHER).bytes()));
+	}
+
+	@Test
+	void aFinalMarkerAtTheBookkeepingBoundSurvivesTheCodec() {
+		var carried = new byte[HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES];
+		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY,
+			STATE, Map.of(CHUNK, new HandoverPackets.InputBookkeeping(carried))));
+
+		var decoded = roundTrip(marker);
+
+		assertEquals(HandoverPackets.MAX_INPUT_SNAPSHOT_BYTES, decoded.state().inputs().get(CHUNK).bytes().length,
+			"a payload exactly at the bound is inside it, not outside");
+	}
+
+	@Test
+	void aTruncatedMarkerIsRefusedRatherThanRead() {
+		var marker = new HandoverPackets.FinalMarker(4L, new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY,
+			STATE, Map.of(CHUNK, new HandoverPackets.InputBookkeeping(new byte[] {1, 2, 3}))));
+		var whole = encoded(marker);
+		var truncated = java.util.Arrays.copyOf(whole, whole.length - 2);
+
+		org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
+			() -> HandoverPackets.FinalMarker.CODEC.decode(buffer(truncated)),
+			"a frame that ends inside its bookkeeping is refused");
+	}
+
+	private static HandoverPackets.FinalMarker roundTrip(HandoverPackets.FinalMarker marker) {
+		return HandoverPackets.FinalMarker.CODEC.decode(buffer(encoded(marker)));
+	}
+
+	private static byte[] encoded(HandoverPackets.FinalMarker marker) {
+		var buf = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+		HandoverPackets.FinalMarker.CODEC.encode(buf, marker);
+		byte[] bytes = new byte[buf.readableBytes()];
+		buf.readBytes(bytes);
+		buf.release();
+		return bytes;
+	}
+
+	private static net.minecraft.network.FriendlyByteBuf buffer(byte[] bytes) {
+		return new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.wrappedBuffer(bytes));
 	}
 
 	@Test
