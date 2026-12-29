@@ -205,6 +205,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static PredictionReverts predictionReverts;
 	/** The server's tick as of its last completed tick, which is the clock the input path ages by. */
 	private static long serverTick;
+	/** The sessions whose client asked to leave, and the connection that asked, until that connection ends. */
+	private static final Map<UUID, ServerPlayer> leaving = new ConcurrentHashMap<>();
 	/** The facts of the last ranked round, so an eligibility check can ask what is true now. */
 	private static volatile ClaimRounds.Facts lastClaimFacts;
 	/** Whether a won claim may be handed over, from the server config. */
@@ -397,6 +399,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			ownershipSessions = null;
 			handovers = null;
 			if (handBacks != null) handBacks.clear();
+			leaving.clear();
 			handBacks = null;
 			if (tpsWindows != null) tpsWindows.clear();
 			tpsWindows = null;
@@ -476,7 +479,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				// Its chunks are not the real server's again yet: the grace runs first, and the return happens on a
 				// later tick, after the child has had its second to finish what it was simulating.
 				var backs = handBacks;
-				if (session != null && backs != null) backs.begin(session, server.getTickCount());
+				// A session whose client asked to leave already ran its grace and was returned, so its entry is
+				// cleared here and the disconnect starts no second, empty one.
+				if (session != null && leaving.remove(session.sessionId()) == null && backs != null) {
+					backs.begin(session, server.getTickCount());
+				}
 			}
 			sync.disconnect(listener.player);
 		});
@@ -546,7 +553,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			revertGivenUpPredictions();
 			var drops = pendingDrops;
 			if (drops != null) drops.expire(server.getTickCount());
-			returnDisconnected(server.getTickCount());
+			returnDisconnected(server, server.getTickCount());
 			guardSubServerTps(server.getTickCount());
 			rankClaims(server, server.getTickCount());
 			tickPlayerBorders(server, server.getTickCount());
@@ -564,6 +571,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveChildFailure(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerState.TYPE,
 			(payload, context) -> receiveSubServerState(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.Leaving.TYPE,
+			(payload, context) -> receiveLeaving(context.player()));
 		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE,
 			(payload, context) -> receiveHandBackSnapshot(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE,
@@ -671,7 +680,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * those attempts hold, and the reclaim returns the chunks to the real server at a generation newer than the
 	 * session's own, on the frontier the real server already installed.
 	 */
-	private static void returnDisconnected(long tick) {
+	private static void returnDisconnected(MinecraftServer server, long tick) {
 		var backs = handBacks;
 		var spine = ownership;
 		if (backs == null || spine == null) return;
@@ -686,7 +695,42 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CoWorldLog.debug("[disconnect] hand-back session={} owned={} retired_attempts={} reclaimed={} kept={} tick={}",
 				session.sessionId(), returned.units().size(), retired.size(), reclaimed.reclaimed().size(),
 				reclaimed.kept().size(), tick);
+			// A client that asked to leave before its connection ended may close now: this session's return is done.
+			// The entry stays until that connection ends, so the disconnect that follows runs no second, empty grace.
+			var leavingPlayer = leaving.get(session.sessionId());
+			if (leavingPlayer != null) replyLeft(server, session, leavingPlayer);
 		}
+	}
+
+	/**
+	 * A client is logging out and asks for its chunks back before it closes anything. Only that player's own accepted
+	 * session can start this: the session comes from the binding behind the connection that sent the message, never from
+	 * the message, and a player without one is dropped. The grace runs as it does for a disconnect, started here while
+	 * the connection is still there, and the answer {@code left} follows once this session's return is done.
+	 */
+	private static void receiveLeaving(ServerPlayer player) {
+		var owned = ownershipSessions;
+		var backs = handBacks;
+		if (owned == null || backs == null) return;
+		var sessionId = owned.session(player.getUUID());
+		if (sessionId == null) return;
+		leaving.put(sessionId, player);
+		backs.begin(new OwnershipLedger.SubServer(sessionId), serverTick);
+		CoWorldLog.debug("[disconnect] leaving session={} player={}", sessionId, player.getUUID());
+	}
+
+	/**
+	 * Tell a client that this session's return is done, so the bounded wait on its side can end. The answer goes to
+	 * the connection that asked and no other: a player who left and came back is a different connection with a
+	 * different session, and that child is not this answer's to tear down.
+	 */
+	private static void replyLeft(MinecraftServer server, OwnershipLedger.SubServer session, ServerPlayer asking) {
+		var player = server.getPlayerList().getPlayer(asking.getUUID());
+		if (player != asking) return;
+		var owned = ownershipSessions;
+		if (owned == null || !session.sessionId().equals(owned.session(asking.getUUID()))) return;
+		ServerPlayNetworking.send(player, new CoWorldPackets.Left());
+		CoWorldLog.debug("[disconnect] left sent player={} session={}", player.getUUID(), session.sessionId());
 	}
 
 	/**

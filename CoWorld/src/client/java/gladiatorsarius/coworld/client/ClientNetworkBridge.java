@@ -47,6 +47,8 @@ import gladiatorsarius.coworld.client.subserver.SubServerRuntime;
 import gladiatorsarius.coworld.client.subserver.SubServerProcess;
 import gladiatorsarius.coworld.client.subserver.SubServerLauncher;
 import gladiatorsarius.coworld.client.subserver.ClientHandBacks;
+import gladiatorsarius.coworld.client.subserver.CleanShutdown;
+import gladiatorsarius.coworld.client.subserver.CleanShutdownGate;
 import gladiatorsarius.coworld.client.subserver.ClientSubServerLane;
 import gladiatorsarius.coworld.client.subserver.ClientSubServerHost;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
@@ -125,9 +127,13 @@ public final class ClientNetworkBridge {
 			}
 			ClientPlayNetworking.send(payload);
 		}));
+	/** How long a leave waits for the real server to say this session owns nothing, before closing anyway. */
+	private static final int CLEAN_SHUTDOWN_TIMEOUT_TICKS = 100;
 	private final SimulationDistanceSender distanceUpdates = new SimulationDistanceSender();
 	/** The child lane, built once this client first accepts a revision and the cache root is known. */
 	private volatile ClientSubServerLane subServers;
+	/** The play listener of the connection this bridge serves, so an event for an older one is not taken for it. */
+	private volatile ClientPacketListener playListener;
 	/**
 	 * Hands this client's child back when the connection to the real server ends. The stop is dispatched to its own
 	 * thread: the disconnect event runs on the client thread, and stopping a process there would freeze the client.
@@ -179,6 +185,14 @@ public final class ClientNetworkBridge {
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
+	}
+
+	/**
+	 * Whether a close has anything to coordinate: a child is up to hand back, the session is known, and the channel can
+	 * still carry the request. Anything else keeps today's path.
+	 */
+	private boolean canHandBack() {
+		return subServers != null && sessionId != null && ClientPlayNetworking.canSend(CoWorldPackets.Leaving.TYPE);
 	}
 
 	/** The address this join used. Singleplayer has none, so there is no cache to declare. */
@@ -687,6 +701,10 @@ public final class ClientNetworkBridge {
 			pendingChildLaunch = manifest;
 		}));
 		ClientPlayConnectionEvents.JOIN.register((listener, sender, client) -> {
+			// A close the connection before this one still held ends here, before this session is bound: that wait was
+			// never this connection's, and the child it belongs to stops with the connection it was launched for.
+			if (CleanShutdownGate.abandon()) handBacks.onDisconnect();
+			playListener = listener;
 			handBacks.onJoin();
 			String address = serverAddress(client);
 			try {
@@ -787,11 +805,28 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(
 			gladiatorsarius.coworld.common.protocol.PlayerRelease.TYPE,
 			(payload, context) -> handovers.toChild(payload));
+		// The real server's return for this session is done: the connection close the leave held runs now.
+		ClientPlayNetworking.registerGlobalReceiver(CoWorldPackets.Left.TYPE, (payload, context) ->
+			context.client().execute(() -> {
+				// Info: the client gametest that proves a held leave resumes reads this line.
+				CoWorldLog.info("[disconnect] left received");
+				CleanShutdownGate.replied();
+			}));
+		CleanShutdownGate.install(new CleanShutdownGate(new CleanShutdown(CLEAN_SHUTDOWN_TIMEOUT_TICKS),
+			this::canHandBack, () -> ClientPlayNetworking.send(new CoWorldPackets.Leaving())));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
-			distanceUpdates.poll(client.options.simulationDistance().get()).ifPresent(ClientPlayNetworking::send);
+			// A held close runs on its own once the wait is over, so a leave can never hang.
+			CleanShutdownGate.tick();
+			distanceUpdates.poll(client.options.simulationDistance().get())
+				.ifPresent(ClientPlayNetworking::send);
 			tickPendingLaunch();
 		});
 		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> {
+			// An event for a connection this bridge no longer serves is not this session's. A leave that held its close
+			// through a rejoin ends after the new connection is bound, and clearing here would take the new session's
+			// state and hand back its child.
+			if (listener != playListener) return;
+			playListener = null;
 			distanceUpdates.disconnect();
 			snapshotAssemblies.clear();
 			// Clean shutdown (docs/disconnect.md): the child stops with the connection, not with the game process.
