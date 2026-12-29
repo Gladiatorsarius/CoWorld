@@ -197,6 +197,72 @@ public final class EntityGroupStateGameTest {
 			"a payload naming a player took the level's own member with it: " + result.get()));
 	}
 
+	/**
+	 * The rule installAt asks of the destination, run against the real slots in a live level rather than a fake: a
+	 * member the level holds answers present and is not a player, a player the level holds is not a member, and a group
+	 * that would remove that player is refused with the player still in the level.
+	 */
+	@GameTest(maxTicks = 200)
+	public void aPlayerTheLevelHoldsIsNotAMemberAndIsNeverRemoved(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
+		// A player the level holds is the only way to reach the two answers a player gets, so this case registers one
+		// instead of standing in for it.
+		var player = helper.makeMockServerPlayerInLevel();
+		var playerId = player.getUUID();
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var slots = new ServerEntityGroupSlots(level, LIMITS);
+				var stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
+				if (stand == null) {
+					result.set("could not create the member");
+					return;
+				}
+				stand.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(stand)) {
+					result.set("level refused the member");
+					return;
+				}
+				var member = stand.getUUID();
+				if (!slots.holds(member)) {
+					result.set("a member the level holds was not reported present");
+					return;
+				}
+				if (slots.holdsPlayer(member)) {
+					result.set("a member the level holds was reported as a player");
+					return;
+				}
+				if (slots.holds(playerId)) {
+					result.set("a player the level holds was reported as a member");
+					return;
+				}
+				if (!slots.holdsPlayer(playerId)) {
+					result.set("a player the level holds was not reported as one");
+					return;
+				}
+				var state = EntityStateBytes.capture(stand);
+				var outcome = SubServerAgent.installAt(slots,
+					List.of(new GroupPackets.Member(member, state), new GroupPackets.Member(playerId, state)));
+				if (outcome != EntityGroupInstall.Outcome.FAILED) {
+					result.set("a group that would remove a player was not refused: " + outcome);
+					return;
+				}
+				if (level.getEntity(playerId) == null) {
+					result.set("the player was removed");
+					return;
+				}
+				result.set("ok");
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("ok".equals(result.get()),
+			"the destination's player rule: " + result.get()));
+	}
+
 	@GameTest(maxTicks = 200)
 	public void aBoatAndItsRiderTravelAsOneGroup(GameTestHelper helper) {
 		var origin = helper.absolutePos(new BlockPos(2, 1, 2));
