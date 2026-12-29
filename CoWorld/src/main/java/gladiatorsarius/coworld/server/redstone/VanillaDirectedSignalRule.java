@@ -84,7 +84,35 @@ public final class VanillaDirectedSignalRule implements Rule {
                 if (dustLinksModelled) continue;
                 throw bands.unsupported();
             }
-            if (!isVanillaDiode(receiver)) throw bands.unsupported();
+            // The receiver is neither air nor a diode, so this rule cannot characterise its read: a mechanism reads a
+            // source's signal on its own face, a conductor carries it, and a block that reads nothing is inert. Two
+            // sound answers exist and only one of them keeps the border usable.
+            //
+            // A wire's power into a non-diode is the dust family's receiver-side over-approximation when that family
+            // is present (docs/redstone.md), so that edge is the dust rule's and this one leaves it alone. For every
+            // other modelled source, and for a wire when the dust rule is absent, this rule publishes the potential
+            // edge itself: refusing here leaves the boundary unresolved for as long as the contraption stands, which
+            // is every border a lamp, piston or conductor sits across from a torch, a diode or a redstone block. A
+            // published edge only ever widens the dependency set, which is the direction every over-approximation in
+            // docs/redstone.md takes; a refusal narrows what the server may offload to nothing.
+            // The receiver is neither air nor a diode, so this rule cannot characterise its read. Two of the sources
+            // it models are constant and face-independent, so their edge is provable in one direction: a torch gives
+            // its signal to every face of the cell beside it and a redstone block gives fifteen to every face, which
+            // means a mechanism across the seam reads one of them whatever the contraption is doing. Publishing that
+            // potential edge is what the over-approximations in docs/redstone.md always do, widen the dependency set.
+            // Refusing instead leaves the border unresolved for as long as the block stands, which is every border a
+            // lamp, piston, door or conductor sits across from a torch or a redstone block.
+            if (!isVanillaDiode(receiver)) {
+                // A wire's power into a non-diode is the dust family's receiver-side over-approximation when that
+                // family is present, so that edge is the dust rule's and this one leaves it alone.
+                if (dustLinksModelled && source.is(Blocks.REDSTONE_WIRE)) continue;
+                if (source.is(Blocks.REDSTONE_TORCH) || source.is(Blocks.REDSTONE_WALL_TORCH)
+                        || source.is(Blocks.REDSTONE_BLOCK)) {
+                    edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(from), Node.block(to))));
+                    continue;
+                }
+                throw bands.unsupported();
+            }
 
             var rear = BandSteps.facing(bands, receiver, DiodeBlock.FACING);
             if (rear == across) continue; // A diode does not read input from its output face.

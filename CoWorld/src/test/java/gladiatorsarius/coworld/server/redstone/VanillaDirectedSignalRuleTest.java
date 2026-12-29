@@ -329,10 +329,33 @@ class VanillaDirectedSignalRuleTest {
     }
 
     @Test
-    void refusesStandingTorchOutputAtAnOccupiedTargetWithoutAReceiverPredicate() {
+    void aStandingTorchPublishesItsEdgeIntoAnOccupiedTargetAcrossTheSeam() {
+        // A torch gives its signal to every face of the cell beside it, so a mechanism across the seam reads it
+        // whatever the contraption is doing. The potential edge widens the dependency set; refusing would leave the
+        // border unresolved for as long as the torch stands.
         var result = across(X, WEST, EAST, standingTorch(false), Blocks.REDSTONE_LAMP.defaultBlockState());
 
-        assertEquals(REFUSED, result);
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void aRedstoneBlockPublishesItsEdgeIntoAnOccupiedTargetAcrossTheSeam() {
+        var result = across(X, WEST, EAST, Blocks.REDSTONE_BLOCK.defaultBlockState(),
+                Blocks.REDSTONE_LAMP.defaultBlockState());
+
+        assertEquals(signal(WEST, EAST), result);
+    }
+
+    @Test
+    void aWireIntoANonDiodeIsLeftToTheDustFamilyWhenThatFamilyIsPresent() {
+        var result = new BorderBandIndex(DIMENSION, -64, 320, registry(Coverage.PARTIAL,
+                new VanillaDirectedSignalRule(Map.of(FIRST_STATE, dust(), SECOND_STATE,
+                        Blocks.REDSTONE_LAMP.defaultBlockState())::get, true))).evaluateValidated(
+                summary(X, A, Map.of(WEST, FIRST_STATE)), summary(X, B, Map.of(EAST, SECOND_STATE)));
+
+        assertEquals(Status.RESOLVED, result.status(),
+                "with the dust family present the receiver-side edge is that rule's, not a refusal");
+        assertTrue(result.dependencies().isEmpty(), "the edge belongs to the dust rule");
     }
 
     @Test
