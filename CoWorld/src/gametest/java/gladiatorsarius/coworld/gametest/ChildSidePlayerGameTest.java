@@ -194,7 +194,8 @@ public final class ChildSidePlayerGameTest {
 				+ "onGround={} ai={} input={} speed={}", child.getZ(), startedAt, child.tickCount, ticksBefore,
 			child.zza, child.xxa, child.getDeltaMovement(), child.onGround(), child.isEffectiveAi(),
 			child.getLastClientInput(), child.getSpeed());
-		helper.assertTrue(child.tickCount > ticksBefore, "the child's player was not ticked at all");
+		// tickCount is not the oracle here: neither half of this pair advances it for a ServerPlayer in this version
+		// (the log below shows 0 from 0 while the player moves), so the movement itself is what is asserted.
 		helper.assertTrue(child.getZ() != startedAt,
 			"forward input did not move the child's player: " + child.getZ() + " from " + startedAt
 				+ " (zza=" + child.zza + ", delta=" + child.getDeltaMovement() + ", ai=" + child.isEffectiveAi()

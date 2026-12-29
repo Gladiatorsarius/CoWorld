@@ -59,7 +59,9 @@ public final class WorldBootstrapGameTest {
 				Path installedPlayers = level.resolve("playerdata");
 				helper.assertTrue(Files.isDirectory(installedPlayers), "player data went where a server reads it");
 				try (var installed = Files.list(installedPlayers)) {
-					helper.assertTrue(installed.count() == playerEntries, "every player file was installed");
+					long written = installed.count();
+					helper.assertTrue(written == playerEntries,
+						"every player file was installed: " + written + " written for " + playerEntries + " staged");
 				}
 			}
 			helper.succeed();

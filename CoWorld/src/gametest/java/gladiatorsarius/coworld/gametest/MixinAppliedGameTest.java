@@ -61,12 +61,9 @@ public final class MixinAppliedGameTest {
 	}
 
 	private static boolean classIsPresent(String name) {
-		try {
-			Class.forName(name, false, MixinAppliedGameTest.class.getClassLoader());
-			return true;
-		} catch (ClassNotFoundException absent) {
-			return false;
-		}
+		// The class file, not the class: loading a mixin class through Class.forName runs its transformation outside
+		// the context that applies it, and the transform fails. Whether the jar carries it is a resource question.
+		return MixinAppliedGameTest.class.getClassLoader().getResource(name.replace('.', '/') + ".class") != null;
 	}
 
 	@GameTest
