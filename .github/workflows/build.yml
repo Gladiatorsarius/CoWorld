@@ -143,8 +143,12 @@ jobs:
           # revision, so the child's own install lines exist only when the real server's log level is debug.
           printf 'log_level=debug\n' > server/config/coworld-server.properties
           # The launch verdict is per mod file: a jar the table does not know vetoes the launch, so mods/ holds only
-          # these two.
+          # these two. The digests are printed beside the pin the shipped table carries, because a pin that no longer
+          # matches its jar vetoes the launch for every client, and that is invisible from the verdict alone.
           ls -l server/mods
+          sha256sum server/mods/*.jar
+          grep -o '"sha256": "[0-9a-f]*"' src/main/resources/coworld-modstate.json
+          grep -o '"file_prefix": "[^"]*"' src/main/resources/coworld-modstate.json
       - name: start the dedicated server with CoWorld
         # The server's own directory is its game directory, so the install is the root of every execution root the
         # sync reads. Its first start is also what populates libraries/ and versions/ from the loader.
@@ -156,10 +160,12 @@ jobs:
             echo "::error::server start failed: $1"
             tail -9 server.log | sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done
           }
+          # The readiness marker is a message-only tag on purpose: a real install prints "[thread/LEVEL]: <message>" with
+          # no logger name, so a marker that names the logger - as a dev run prints it - can never match here.
           (cd server && exec timeout --kill-after=5s 900 java -Xmx2G -jar fabric-server-launch.jar nogui) > server.log 2>&1 &
           echo $! > server.pid
           for i in $(seq 1 240); do
-            if grep -Fq '(CoWorldServer) Server loading' server.log && grep -Fq 'Done (' server.log; then
+            if grep -Fq '[ownership] spine ready' server.log && grep -Fq 'Done (' server.log; then
               echo 'dedicated server is up with CoWorld loaded'
               exit 0
             fi
@@ -171,7 +177,7 @@ jobs:
             fi
             # A server that came up without the mod, or refused to start, is a failure now rather than after the full
             # wait: the four minutes of silence are what made an earlier red run unreadable.
-            if grep -Fq 'Done (' server.log && ! grep -Fq '(CoWorldServer) Server loading' server.log; then
+            if grep -Fq 'Done (' server.log && ! grep -Fq '[ownership] spine ready' server.log; then
               echo 'the dedicated server came up without CoWorld: the mod in server/mods did not load'
               annotate_server_log 'the server came up without CoWorld'
               cat server.log
