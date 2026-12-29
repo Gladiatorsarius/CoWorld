@@ -491,10 +491,16 @@ public final class SubServerSnapshotInstall {
 				if (sameBoundary(queued, snapshot)) return false;
 			}
 			if (installed(snapshot)) return false;
-			// A snapshot for a chunk this child is still verifying supersedes that attempt: the chunk is written
-			// again from the newer snapshot, and the older one's verification would judge state it no longer holds.
+			// A snapshot for a chunk this child is still verifying, or still holding deferred, supersedes that
+			// attempt: the chunk is written again from the newer snapshot, the older one's verification would judge
+			// state it no longer holds, and a deferred older one sits at the front of the queue where it would be
+			// installed over the newer terrain.
+			var key = new Key(snapshot.dimension().toString(), new ChunkPos(snapshot.x(), snapshot.z()));
 			synchronized (this) {
-				pending.remove(new Key(snapshot.dimension().toString(), new ChunkPos(snapshot.x(), snapshot.z())));
+				pending.remove(key);
+				if (waiting.removeIf(queued -> sameChunk(queued, snapshot) && olderThan(queued, snapshot))) {
+					deferrals.remove(key);
+				}
 			}
 			if (waiting.size() >= capacity) {
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
@@ -576,6 +582,9 @@ public final class SubServerSnapshotInstall {
 			}
 			if (result == null || !result.installed()) {
 				var outcome = result == null ? Outcome.REFUSED_MALFORMED : result.outcome();
+				synchronized (this) {
+					deferrals.remove(key);
+				}
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 					snapshot.x() + "," + snapshot.z(), result == null ? "no answer" : outcome);
 				return new Attempt(snapshot, null, outcome);
@@ -661,6 +670,7 @@ public final class SubServerSnapshotInstall {
 		/** Drop one chunk's deferred install: this child released it, or the session it belonged to ended. */
 		public synchronized boolean dropPending(String dimension, ChunkPos position) {
 			ResidentChunkGeneralInstall.forgetLightRequeues(dimension, position);
+			deferrals.remove(new Key(dimension, position));
 			return pending.remove(new Key(dimension, position)) != null;
 		}
 
@@ -686,6 +696,18 @@ public final class SubServerSnapshotInstall {
 				&& boundary.get().version() == snapshot.version()
 				&& ownership.generationOf(snapshot.dimension(), position).orElse(Long.MIN_VALUE)
 					== snapshot.generation();
+		}
+
+		/** Whether two snapshots are for the same chunk, whatever their boundary. */
+		private static boolean sameChunk(SnapshotPackets.Snapshot first, SnapshotPackets.Snapshot second) {
+			return first.x() == second.x() && first.z() == second.z()
+				&& first.dimension().equals(second.dimension());
+		}
+
+		/** Whether the first snapshot is older than the second for the same chunk. */
+		private static boolean olderThan(SnapshotPackets.Snapshot first, SnapshotPackets.Snapshot second) {
+			if (first.completedTick() != second.completedTick()) return first.completedTick() < second.completedTick();
+			return first.version() < second.version();
 		}
 
 		private static boolean sameBoundary(SnapshotPackets.Snapshot first, SnapshotPackets.Snapshot second) {
