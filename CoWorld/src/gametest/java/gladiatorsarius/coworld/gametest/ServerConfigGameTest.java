@@ -12,6 +12,7 @@ import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.handshake.PingMonitor;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.handshake.SustainedPingCounter;
+import gladiatorsarius.coworld.server.ownership.LiveClaimFacts;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
 import gladiatorsarius.coworld.server.playerborder.CrossingPredictor;
@@ -95,6 +96,35 @@ public final class ServerConfigGameTest {
 			"a member exactly " + radius + " chunks away was not requested");
 		helper.assertFalse(ClaimArbiter.requests(unit, oneFurther, radius),
 			"a member " + (radius + 1) + " chunks away was requested");
+		helper.succeed();
+	}
+
+	/**
+	 * The reach a claim round gives a session is {@code redstone_claim_radius_chunks} capped by the radius that session
+	 * was accepted for, which is the rule {@code CoWorldServer} builds its claim facts from. Both sides are asserted on
+	 * a session each: one accepted for more than the configured reach, which the setting has to cap, and one accepted
+	 * for less, which the session has to cap. A factory that ignored the setting would answer the first with the
+	 * session's own radius, and one that ignored the session would answer the second with the configured reach.
+	 *
+	 * <p>The round's own boundary at the configured reach is {@link #aMemberExactlyAtTheClaimRadiusIsRequested}.
+	 */
+	@GameTest
+	public void theClaimReachIsTheConfiguredRadiusCappedByTheSession(GameTestHelper helper) {
+		CoWorldConfig config = CoWorldConfig.load();
+		int configured = config.redstoneClaimRadiusChunks();
+		SessionManager sessions = new SessionManager(2);
+		UUID wider = sessions.acceptSession(32, 32);
+		UUID narrower = sessions.acceptSession(3, 3);
+		LiveClaimFacts.ClaimRadius reach = LiveClaimFacts.effective(sessions, configured);
+
+		helper.assertTrue(reach.radiusOf(wider) == configured,
+			"a session accepted for 32 chunks reaches " + reach.radiusOf(wider)
+				+ " with redstone_claim_radius_chunks=" + configured + ", so the setting did not cap it");
+		helper.assertTrue(reach.radiusOf(narrower) == Math.min(3, configured),
+			"a session accepted for 3 chunks reaches " + reach.radiusOf(narrower)
+				+ " with redstone_claim_radius_chunks=" + configured + ", so the session did not cap the setting");
+		helper.assertTrue(reach.radiusOf(new UUID(0L, 99L)) == configured,
+			"a session the manager does not know does not reach redstone_claim_radius_chunks=" + configured);
 		helper.succeed();
 	}
 
