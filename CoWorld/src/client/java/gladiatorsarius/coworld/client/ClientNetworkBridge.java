@@ -355,6 +355,14 @@ public final class ClientNetworkBridge {
 	/** The loopback link to this client's child, installed by the lane that launches it. */
 	public void childLink(SubServerHandoverRelay.Link link) {
 		this.childLink = link;
+		// The link coming up is the child running, and it is the first moment the client can say so: the state sent
+		// at launch goes out before the child's process has started, so it says STOPPED and nothing ever says
+		// otherwise. The real server counts a session as a destination only when the client has attested a running
+		// child, so without this a child that came up was never attested and no round could offer it a unit.
+		sendChildState(link != null);
+		if (link == null) {
+			return;
+		}
 		// The child is the only place the cached chunks still exist after a restart, so the questions go out as soon
 		// as there is somewhere to send them - but only when it runs a copy of this world. A child on a world it
 		// generated holds terrain the real server never had, and a digest of that must never be declared.
