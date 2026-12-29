@@ -3,6 +3,9 @@ package gladiatorsarius.coworld.server.ownership;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,9 +26,13 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Frontier;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Offer;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Coverage;
+import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Dependency;
+import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Kind;
+import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Node;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
 import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import net.minecraft.resources.Identifier;
@@ -39,6 +46,11 @@ class ClaimEligibilityTest {
     private static final TransferUnit UNIT = new TransferUnit(WORLD, Set.of(A, B));
     private static final UUID SESSION = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
     private static final Identity ID = new Identity("test-game", "test-mods", 1);
+    private static final UUID PLAYER = UUID.fromString("00000000-0000-0000-0000-0000000000bb");
+    private static final Position NEAR = new Position(WORLD, 8, 8);
+    private static final BorderBandIndex.Chunk WEST = new BorderBandIndex.Chunk(A.x(), A.z());
+    private static final BorderBandIndex.Chunk EAST = new BorderBandIndex.Chunk(B.x(), B.z());
+    private static final BorderBandIndex.Boundary LINK = new BorderBandIndex.Boundary(WEST, EAST);
 
     private final BorderTopology emptyTopology = new BorderTopology(
             TestRuleSets.complete(ID, bands -> List.of()));
@@ -91,6 +103,12 @@ class ClaimEligibilityTest {
     void anOwnerInAnotherDimensionDoesNotRelease() {
         assertFalse(ClaimEligibility.releasedByDistance(UNIT, List.of(A), SESSION,
             new Position(Identifier.withDefaultNamespace("the_nether"), 13 * 16 + 8, 8), 12));
+    }
+
+    @Test
+    void aZeroReleaseDistanceDoesNotRelease() {
+        // A threshold of zero would release an owner standing in the member's own chunk, so zero is no exception.
+        assertFalse(ClaimEligibility.releasedByDistance(UNIT, List.of(B), SESSION, new Position(WORLD, 8, 8), 0));
     }
 
     @Test
@@ -172,6 +190,83 @@ class ClaimEligibilityTest {
         eligibility.forget(1);
 
         assertFalse(eligibility.stillEligible(offer(1)));
+    }
+
+    @Test
+    void aWonUnitWhoseRecheckPassesStaysEligible() {
+        var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
+        resolveBothSides(topology);
+        var ledger = new OwnershipLedger(10);
+        var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), topology);
+        var won = rounds.round(100, true, List.of(new ClaimRounds.Seed(WORLD, A)), claiming()).orElseThrow()
+            .getFirst();
+        var eligibility = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12), ClaimEligibilityTest::claiming);
+
+        eligibility.remember(List.of(won));
+
+        assertTrue(eligibility.stillEligible(won.offer()), "a live exact win over a free, resolved component stays eligible");
+    }
+
+    private static Facts claiming() {
+        return new Facts() {
+            @Override
+            public List<Claimant> candidates() {
+                return List.of(new Claimant(SESSION, PLAYER, NEAR, 8, true, true));
+            }
+
+            @Override
+            public boolean caughtUp(UUID sessionId, TransferUnit unit) {
+                return true;
+            }
+
+            @Override
+            public boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member) {
+                return false;
+            }
+
+            @Override
+            public Position ownerPosition(UUID sessionId) {
+                return NEAR;
+            }
+        };
+    }
+
+    private static List<Dependency> cross(BorderBandIndex.Boundary side) {
+        if (!side.equals(LINK)) {
+            return List.of();
+        }
+        var a = side.first();
+        boolean xAxis = a.x() != side.second().x();
+        var from = new BorderBandIndex.Position(a.x() * 16 + (xAxis ? 15 : 8), 3, a.z() * 16 + (xAxis ? 8 : 15));
+        var to = new BorderBandIndex.Position(from.x() + (xAxis ? 1 : 0), 3, from.z() + (xAxis ? 0 : 1));
+        return List.of(new Dependency(Kind.UPDATE, List.of(Node.block(to), Node.block(from))));
+    }
+
+    /** Tracks A, B and their neighbours and evaluates every boundary inside that set, so the component that holds A closes. */
+    private static void resolveBothSides(BorderTopology topology) {
+        var chunks = new ArrayList<BorderBandIndex.Chunk>();
+        for (int x = A.x() - 1; x <= B.x() + 1; x++) {
+            for (int z = A.z() - 1; z <= A.z() + 1; z++) {
+                chunks.add(new BorderBandIndex.Chunk(x, z));
+            }
+        }
+        var revisions = new HashMap<BorderBandIndex.Chunk, Revision>();
+        for (var chunk : chunks) {
+            revisions.put(chunk, topology.observe(WORLD.toString(), -64, 384, chunk));
+        }
+        var seen = new HashSet<BorderBandIndex.Boundary>();
+        for (var chunk : chunks) {
+            for (var boundary : BorderBandIndex.Boundary.around(chunk)) {
+                if (!seen.add(boundary)) continue;
+                var first = revisions.get(boundary.first());
+                var second = revisions.get(boundary.second());
+                if (first == null || second == null) continue;
+                topology.accept(new BorderBandIndex.Summary(WORLD.toString(), boundary, boundary.first(), first, ID,
+                    -64, 320, Map.of()));
+                topology.accept(new BorderBandIndex.Summary(WORLD.toString(), boundary, boundary.second(), second, ID,
+                    -64, 320, Map.of()));
+            }
+        }
     }
 
     private static Facts occupied(Position ownerPosition) {

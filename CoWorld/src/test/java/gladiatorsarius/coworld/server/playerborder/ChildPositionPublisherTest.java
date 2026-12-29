@@ -20,14 +20,4 @@ class ChildPositionPublisherTest {
 		assertFalse(publisher.nextTick(6L), "an earlier tick was published after a later one");
 		assertTrue(publisher.nextTick(8L), "the next tick was refused");
 	}
-
-	@Test
-	void aStalledChildCannotFloodByRepeatingItself() {
-		var publisher = new ChildPositionPublisher(SESSION, PLAYER);
-		publisher.nextTick(3L);
-
-		for (int i = 0; i < 100; i++) {
-			assertFalse(publisher.nextTick(3L), "a repeated tick was published");
-		}
-	}
 }

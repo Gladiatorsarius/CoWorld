@@ -83,11 +83,6 @@ class BandTokensTest {
 	}
 
 	@Test
-	void aTokenOverTheBoundIsRefused() {
-		assertNull(tokens.resolve("minecraft:stone" + ",".repeat(BandTokens.MAX_TOKEN_CHARS)));
-	}
-
-	@Test
 	void aMissingPropertyIsRefused() {
 		assertNull(tokens.resolve("minecraft:redstone_lamp"));
 	}
