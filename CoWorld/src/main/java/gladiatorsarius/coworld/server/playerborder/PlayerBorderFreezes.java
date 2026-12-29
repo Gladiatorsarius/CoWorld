@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.playerborder;
 
+import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 
@@ -112,7 +113,13 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 			// for the same session would take a second player out of publication with nowhere for their state to
 			// live - and the arrivals drain keeps only the newest, so the first would be destroyed while still frozen.
 			// Asking first also means a refused crossing costs no state read at all.
-			if (freeze.ownsFrozenPlayer(session)) return Outcome.UNCHANGED;
+			if (freeze.ownsFrozenPlayer(session)) {
+				// Refused, and said so: a crossing that changes nothing for a reason nobody can see is how a player
+				// ends up published by neither side while every log line says the crossing was handled.
+				CoWorldLog.debug("[playerborder] crossing refused, child already holds a player player={} session={}",
+					moved.playerId(), session);
+				return Outcome.UNCHANGED;
+			}
 			PlayerStatePackets.Transfer state = null;
 			if (transfers != null) {
 				state = transfers.stateFor(moved.playerId(), session, decided.destinationGeneration()).orElse(null);
