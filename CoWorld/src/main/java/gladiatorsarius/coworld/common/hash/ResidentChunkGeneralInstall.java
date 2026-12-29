@@ -74,7 +74,7 @@ public final class ResidentChunkGeneralInstall {
 	}
 	/** The key one column's re-queue count lives under. */
 	private static Column columnKey(ServerLevel level, ChunkPos position) {
-		return new Column(level.dimension().identifier(), position.x(), position.z());
+		return new Column(level.dimension().identifier().toString(), position.x(), position.z());
 	}
 
 	/**
