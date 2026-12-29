@@ -77,13 +77,21 @@ class ReleaseAppTests(unittest.TestCase):
                 self.git('commit', '-qm', subject, '--allow-empty')
                 self.assertEqual(expected, release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
 
-    def test_a_merge_commit_is_read_by_its_pull_request_title_and_a_breaking_line_on_its_own(self):
+    def test_a_merge_commit_is_read_by_its_pull_request_title(self):
         self.git('switch', '-qc', 'merge-perf', self.anchor)
         self.git('commit', '-q', '--allow-empty', '-m', 'Merge pull request #7 from Gladiatorsarius/perf-adapter',
                  '-m', 'perf(adapter): a speedup')
         self.assertEqual('0.4.1-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_breaking_line_in_a_commit_body_bumps_the_major(self):
         self.git('switch', '-qc', 'breaking-body', self.anchor)
         self.git('commit', '-q', '--allow-empty', '-m', 'fix: a fix', '-m', 'BREAKING CHANGE: the wire format changed')
+        self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
+
+    def test_a_breaking_line_in_a_merge_commit_body_bumps_the_major(self):
+        self.git('switch', '-qc', 'merge-breaking', self.anchor)
+        self.git('commit', '-q', '--allow-empty', '-m', 'Merge pull request #8 from Gladiatorsarius/fix-wire-format',
+                 '-m', 'fix(wire): keep the frame size', '-m', 'BREAKING CHANGE: the wire format changed')
         self.assertEqual('1.0.0-alpha', release.next_version(self.root, self.anchor, self.git('rev-parse', 'HEAD')))
 
     def test_requires_same_stage_run_attempt_exact_sha_and_app_actor(self):

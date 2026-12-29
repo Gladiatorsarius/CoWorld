@@ -142,11 +142,14 @@ def next_version(repository, anchor, base):
     bump = 0
     for commit in git(repository, 'rev-list', '--first-parent', f'{anchor}..{base}').splitlines():
         subject, _, body = git(repository, 'show', '-s', '--format=%s%n%b', commit).partition('\n')
+        # A footer in the body counts whatever the commit is, a merge included: a merge commit's body is
+        # the only place its pull request's breaking note survives, and reading it only when the subject
+        # was not a merge skipped exactly those.
+        if re.search(r'^BREAKING[ -]CHANGE:', body, re.MULTILINE):
+            bump = 3
         if subject.startswith('Merge pull request #'):
             # GitHub's default merge message records the PR title on its first body line.
             subject = next((line for line in body.splitlines() if line.strip()), '')
-        elif re.search(r'^BREAKING[ -]CHANGE:', body, re.MULTILINE):
-            bump = 3
         header, sep, _ = subject.partition(':')
         if sep:
             kind = header.split('(', 1)[0].lower()
