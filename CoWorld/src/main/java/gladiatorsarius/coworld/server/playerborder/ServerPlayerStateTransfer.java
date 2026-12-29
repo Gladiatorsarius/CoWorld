@@ -60,16 +60,19 @@ public final class ServerPlayerStateTransfer implements PlayerBorderFreezes.Tran
 		Optional<ServerPlayer> player = players.player(playerId);
 		if (player.isEmpty()) return Optional.empty();
 		ServerPlayer here = player.get();
-		PlayerStateRead.State state;
 		try {
-			state = new ServerPlayerTarget(here).state();
+			PlayerStateRead.State state = new ServerPlayerTarget(here).state();
+			// The construction is inside the same guard as the read: a state that reads but does not fit the payload -
+			// a save over the size the format allows - throws here, and that throw would otherwise leave the caller's
+			// tick. A state that cannot be sent is a crossing that changes nothing, not a crash.
+			return Optional.of(new PlayerStatePackets.Transfer(playerId, sessionId, tick.getAsLong(),
+				here.level().dimension().identifier(), state.velocityX(), state.velocityY(), state.velocityZ(),
+				destinationGeneration, false, write(state.savedData()), write(state.cursorStack())));
 		} catch (RuntimeException unreadable) {
-			// A state this server cannot read is not one to freeze a player for: nobody could publish them.
+			// A state this server cannot read, or cannot frame, is not one to freeze a player for: nobody could
+			// publish them.
 			return Optional.empty();
 		}
-		return Optional.of(new PlayerStatePackets.Transfer(playerId, sessionId, tick.getAsLong(),
-			here.level().dimension().identifier(), state.velocityX(), state.velocityY(), state.velocityZ(),
-			destinationGeneration, false, write(state.savedData()), write(state.cursorStack())));
 	}
 
 	@Override

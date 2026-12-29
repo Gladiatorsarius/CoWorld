@@ -94,17 +94,16 @@ public final class PlayerBorderFreezes implements PlayerBorderCrossingFeed.Sends
 			// stopped, the child has nothing to simulate, and no deadline ends it. A crossing whose state cannot be
 			// read therefore changes nothing and the player keeps publishing from here, which is the state they were
 			// in before the crossing.
+			// One player per child, asked before the state is read: a child simulates one player, so a second freeze
+			// for the same session would take a second player out of publication with nowhere for their state to
+			// live - and the arrivals drain keeps only the newest, so the first would be destroyed while still frozen.
+			// Asking first also means a refused crossing costs no state read at all.
+			if (freeze.ownsFrozenPlayer(session)) return Outcome.UNCHANGED;
 			gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer state = null;
 			if (transfers != null) {
 				state = transfers.stateFor(moved.playerId(), session, decided.destinationGeneration()).orElse(null);
 				if (state == null) return Outcome.UNCHANGED;
 			}
-			// One player per child. A child simulates one player, so a second freeze for the same session would take
-			// a second player out of publication with nowhere for their state to live - and the arrivals drain keeps
-			// only the newest, so the first would be destroyed while still frozen. The crossing is refused instead:
-			// this server keeps publishing the player it already has here, and the limit is stated rather than
-			// silently mis-simulated.
-			if (freeze.ownsFrozenPlayer(session)) return Outcome.UNCHANGED;
 			boolean froze = freeze.freeze(moved.playerId(), session, decided.id());
 			if (!froze) return Outcome.UNCHANGED;
 			if (state == null) return Outcome.FROZE;

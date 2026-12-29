@@ -194,4 +194,31 @@ class PlayerBorderFreezesTest {
 		assertTrue(freeze.frozen(other), "the player the child already had stopped being frozen");
 	}
 
+	@Test
+	void aCrossingForAChildThatAlreadyHasAPlayerReadsNoState() {
+		UUID other = new UUID(0, 904);
+		freeze.freeze(other, SESSION, 6L);
+		var asked = new ArrayList<Long>();
+		var freezes = new PlayerBorderFreezes(freeze,
+			playerId -> crossing(16L, OwnershipLedger.RealServer.INSTANCE,
+				new OwnershipLedger.SubServer(SESSION)),
+			new PlayerBorderFreezes.Transfers() {
+				@Override
+				public java.util.Optional<gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer> stateFor(
+						UUID playerId, UUID sessionId, long destinationGeneration) {
+					asked.add(destinationGeneration);
+					return java.util.Optional.empty();
+				}
+
+				@Override
+				public void send(UUID playerId,
+						gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer transfer) {
+					throw new IllegalStateException("nothing should be sent for a refused crossing");
+				}
+			});
+
+		assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()));
+		assertTrue(asked.isEmpty(), "a refused crossing still read the player's state");
+	}
+
 }
