@@ -194,15 +194,17 @@ public final class EntityTransferCoordinator {
 			var current = topology.groups().get(lead);
 			boolean gone = current == null;
 			boolean regrouped = !gone && !current.members().equals(held.members());
-			boolean expired = !gone && !regrouped && completedTick - held.tick() >= TRANSFER_TIMEOUT_TICKS;
-			if (!gone && !regrouped && !expired) continue;
+			Ownership settled = destinations.get(lead);
+			boolean moved = !gone && settled != null && settled.generation() != held.generation();
+			boolean expired = !gone && !regrouped && !moved
+				&& completedTick - held.tick() >= TRANSFER_TIMEOUT_TICKS;
+			if (!gone && !regrouped && !moved && !expired) continue;
 			transfers.release(held.group(), held.generation(), held.tick());
 			if (gone) continue;
-			Ownership settled = destinations.get(lead);
-			if (settled != null && settled.generation() != held.generation()) {
+			if (moved) {
 				// The lead chunk's committed ownership moved while the payload was in flight, so the destination it was
 				// sent to no longer owns it: the answer can only be a generation refusal. The group is planned again
-				// from the topology at the next boundary instead of costing a capture and the transfer window.
+				// from the topology at this same boundary instead of costing a capture and the transfer window.
 				CoWorldLog.debug("[entity] group released dimension={} lead={} reason=destination moved", dimension,
 					lead);
 				continue;

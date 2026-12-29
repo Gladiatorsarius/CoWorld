@@ -23,8 +23,8 @@ import java.util.UUID;
  * {@link EntityOwnershipTracker#plan} made, so the transfer that is still in flight can be reported, retried, or
  * released by the attempt that owns it.
  *
- * <p>A newer attempt for the same group replaces the older one, including the destination and the previous owners,
- * because a lead can cross again before the first install lands. Server thread only.
+ * <p>A newer attempt for the same group replaces the older one, including the destination, because a lead can cross
+ * again before the first install lands. Server thread only.
  */
 public final class EntityGroupTransfers {
 	/** One group on its way to a new owner, at the attempt that decided it. */

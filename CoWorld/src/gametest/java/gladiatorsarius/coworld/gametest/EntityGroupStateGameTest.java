@@ -32,22 +32,6 @@ import java.util.concurrent.atomic.AtomicReference;
  * handling a tick.
  */
 public final class EntityGroupStateGameTest {
-	/**
-	 * The non-player entities the level itself holds in this chunk. The install no longer asks for this - a group
-	 * replaces only the members it carries - so the test asks the level directly, which is the view an install must
-	 * leave alone.
-	 */
-	private static Set<java.util.UUID> chunkResidents(net.minecraft.server.level.ServerLevel level, ChunkPos chunk) {
-		var residents = new java.util.HashSet<java.util.UUID>();
-		var box = new net.minecraft.world.phys.AABB(chunk.getMinBlockX(), level.getMinY(), chunk.getMinBlockZ(),
-			chunk.getMaxBlockX() + 1.0, level.getMaxY() + 1.0, chunk.getMaxBlockZ() + 1.0);
-		for (var entity : level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class), box,
-				entity -> entity.chunkPosition().equals(chunk))) {
-			if (entity instanceof net.minecraft.server.level.ServerPlayer) continue;
-			residents.add(entity.getUUID());
-		}
-		return residents;
-	}
 
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 
@@ -226,39 +210,4 @@ public final class EntityGroupStateGameTest {
 			"the relayed group did not install: " + result.get()));
 	}
 
-	@GameTest(maxTicks = 200)
-	public void theLevelsOwnViewOfALeadChunkHoldsAnEntityUntilItIsDiscarded(GameTestHelper helper) {
-		var origin = helper.absolutePos(new BlockPos(14, 1, 14));
-		var result = new AtomicReference<String>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (result.get() != null) return;
-			try {
-				var level = helper.getLevel();
-				var stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.STRUCTURE);
-				if (stand == null) {
-					result.set("could not create the resident");
-					return;
-				}
-				stand.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
-				if (!level.addFreshEntity(stand)) {
-					result.set("level refused the resident");
-					return;
-				}
-				var resident = stand.getUUID();
-				var chunk = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
-				if (!chunkResidents(level, chunk).contains(resident)) {
-					result.set("the resident of the chunk is not in it");
-					return;
-				}
-				stand.discard();
-				result.set(chunkResidents(level, chunk).contains(resident)
-					? "a removed entity is still a resident" : "residents");
-			} catch (RuntimeException failed) {
-				result.set("failed: " + failed);
-			}
-		});
-
-		helper.succeedWhen(() -> helper.assertTrue("residents".equals(result.get()),
-			"the resident set is not the chunk's entities: " + result.get()));
-	}
 }

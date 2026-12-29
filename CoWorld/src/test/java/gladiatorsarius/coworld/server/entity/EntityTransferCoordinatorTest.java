@@ -292,6 +292,25 @@ class EntityTransferCoordinatorTest {
 	}
 
 	@Test
+	void aHoldWhoseLeadChunkMovedUnderItIsReleasedAtThatBoundary() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		assertFalse(coordinator.mayTick(LEAD));
+
+		// The lead chunk's committed ownership moves to another session while the payload is in flight: the destination
+		// the payload was sent to no longer owns it, so the hold ends here instead of at the timeout.
+		assertEquals(1, coordinator.tick(OVERWORLD, 42, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), ELSEWHERE), states(true)));
+
+		assertEquals(2, delivery.sent.size(), "the released group is planned again at this same boundary");
+		assertEquals(9, delivery.sent.getLast().generation(), "and it goes to the owner the chunk has now");
+	}
+
+	@Test
 	void aGroupAlreadyOnItsWayIsNotSentAgain() {
 		var delivery = new Delivery();
 		var committed = new Committed();

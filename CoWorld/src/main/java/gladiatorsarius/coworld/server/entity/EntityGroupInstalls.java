@@ -49,7 +49,6 @@ public final class EntityGroupInstalls {
 	 * Record that this group is being installed at this attempt, and hold every member of it until it is released.
 	 * A newer attempt for the same group replaces the older one, releasing members it no longer carries. A member
 	 * that another group already holds is refused: two groups cannot both claim one entity.
-	 *
 	 */
 	public synchronized void expect(GroupKey group, long generation, long tick, Set<UUID> members) {
 		Objects.requireNonNull(group, "group");
