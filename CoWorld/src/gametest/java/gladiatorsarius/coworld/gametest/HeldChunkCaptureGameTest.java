@@ -57,31 +57,23 @@ public final class HeldChunkCaptureGameTest {
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChunkHeldWithoutTickingCapturesTheSameBytesTwice(GameTestHelper helper) {
-		var held = HeldChunk.of(helper).position();
+		var held = HeldChunk.inert(helper);
 		var result = new AtomicReference<String>();
-		var ticks = new int[1];
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (result.get() != null) return;
 			try {
 				var level = helper.getLevel();
-				var source = level.getChunkSource();
-				if (ticks[0]++ == 0) {
-					source.addTicketWithRadius(HeldChunk.INERT, held, 0);
+				var ready = held.at(level);
+				if (ready.problem() != null) {
+					result.set(ready.problem());
 					return;
 				}
-				var chunk = source.getChunk(held.getMinBlockX() >> 4, held.getMinBlockZ() >> 4, ChunkStatus.FULL,
-					false);
-				if (chunk == null) {
-					if (ticks[0] > VERDICT_TICKS - 40) result.set("the held chunk never loaded");
+				if (ready.chunk() == null) return;
+				if (ready.chunk().getFullStatus().isOrAfter(net.minecraft.server.level.FullChunkStatus.BLOCK_TICKING)) {
+					result.set("the held chunk is ticking, so the hold is wrong");
 					return;
 				}
-				if (!(chunk instanceof net.minecraft.world.level.chunk.LevelChunk full)) {
-					result.set("the held chunk is not a full chunk");
-					return;
-				}
-				result.set(full.getFullStatus().isOrAfter(net.minecraft.server.level.FullChunkStatus.BLOCK_TICKING)
-					? "the held chunk is ticking, so the hold is wrong"
-					: captures(level, held));
+				result.set(captures(level, ready.chunk().getPos()));
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}

@@ -97,6 +97,7 @@ public final class HeldChunk {
 	}
 
 	private final ChunkPos plot;
+	private final boolean inert;
 	private final Map<Long, Integer> grounds = new HashMap<>();
 	private int candidate;
 	private boolean holding;
@@ -106,20 +107,37 @@ public final class HeldChunk {
 	private boolean exhausted;
 	private String lastProblem = "no candidate was tried";
 
-	private HeldChunk(ChunkPos plot) {
+	private HeldChunk(ChunkPos plot, boolean inert) {
 		this.plot = plot;
+		this.inert = inert;
 	}
 
-	/** The hold for the plot this test runs in. */
+	/** The hold for the plot this test runs in: loaded and simulated, which is what an install needs. */
 	public static HeldChunk of(GameTestHelper helper) {
+		return new HeldChunk(plotOf(helper), false);
+	}
+
+	/**
+	 * The hold for a fixture that only captures: loaded and never simulated, so its content cannot change between two
+	 * captures. It takes the same candidates and the same guards as an install fixture, minus the one that asks for the
+	 * simulation graph.
+	 */
+	public static HeldChunk inert(GameTestHelper helper) {
+		return new HeldChunk(plotOf(helper), true);
+	}
+
+	private static ChunkPos plotOf(GameTestHelper helper) {
 		var origin = helper.absolutePos(BlockPos.ZERO);
-		return new HeldChunk(new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4));
+		return new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
 	}
 
 	/** The chunk the hold is on now: the one a fixture captures and installs once {@link #at} has handed it over. */
 	public ChunkPos position() {
-		return new ChunkPos(plot.x() + OFFSET + candidate * CANDIDATE_STEP,
-			plot.z() + OFFSET + candidate * CANDIDATE_STEP);
+		// Out of the grid along each axis, on the side the plot is already on. A fixed offset in the positive direction
+		// would put two neighbouring plots' held chunks one chunk apart, which is the same as sharing one: two tests
+		// would then hold the same chunk and the run's order would decide whether that is noticed.
+		int step = OFFSET + candidate * CANDIDATE_STEP;
+		return new ChunkPos(plot.x() + (plot.x() < 0 ? -step : step), plot.z() + (plot.z() < 0 ? -step : step));
 	}
 
 	/**
@@ -139,7 +157,7 @@ public final class HeldChunk {
 				// candidate is what it should take instead.
 				return next("the held chunk was loaded before the hold took it: " + position());
 			}
-			level.getChunkSource().addTicketWithRadius(HOLD, position(), HOLD_RADIUS);
+			level.getChunkSource().addTicketWithRadius(inert ? INERT : HOLD, position(), HOLD_RADIUS);
 			holding = true;
 			return new Ready(null, null);
 		}
@@ -152,9 +170,9 @@ public final class HeldChunk {
 			}
 			return new Ready(null, null);
 		}
-		if (!chunk.getFullStatus().isOrAfter(FullChunkStatus.BLOCK_TICKING)) {
+		if (!inert && !chunk.getFullStatus().isOrAfter(FullChunkStatus.BLOCK_TICKING)) {
 			// Without the simulation graph the light engine runs nothing for this chunk, and the light an install queues
-			// there is never published.
+			// there is never published. A capture-only fixture wants the opposite, so it does not ask for it.
 			return next("the held chunk is not block ticking, so the hold is wrong: " + position());
 		}
 		var column = columnProblem(level);
