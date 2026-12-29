@@ -414,6 +414,11 @@ class SubServerAgentTest {
 		}
 
 		@Override
+		public boolean forbidden(byte[] state) {
+			return state.length > 0 && state[0] == FORBIDDEN;
+		}
+
+		@Override
 		public Optional<byte[]> resident(UUID member) {
 			captures++;
 			return held.contains(member) ? Optional.of(new byte[] {1}) : Optional.empty();
