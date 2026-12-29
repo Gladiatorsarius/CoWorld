@@ -88,7 +88,9 @@ jobs:
       - name: run server game tests through the selector
         # Every run goes through -PgameTestFilter, so the selector path and its count check are exercised
         # here instead of only on the machine of whoever uses it.
-        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*'
+        # The selector scan keeps a closure in the task configuration, which the configuration cache cannot
+        # serialize yet; this job runs the suite, not the cache, so it opts out explicitly.
+        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' --no-configuration-cache
       - name: capture game test server log
         if: failure()
         uses: actions/upload-artifact@v7
