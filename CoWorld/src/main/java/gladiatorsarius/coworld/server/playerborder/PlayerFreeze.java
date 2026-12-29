@@ -155,7 +155,7 @@ public final class PlayerFreeze {
 		CoWorldLog.debug("[playerborder] freeze lifted player={} session={} reason={}", playerId, lifted.sessionId(),
 			reason.name().toLowerCase(java.util.Locale.ROOT));
 		LiftListener listener = liftListener;
-		if (listener != null) listener.lifted(playerId, lifted.sessionId(), reason);
+		if (listener != null) report(listener, playerId, lifted.sessionId(), reason);
 		return true;
 	}
 
@@ -185,7 +185,10 @@ public final class PlayerFreeze {
 		}
 		LiftListener listener = liftListener;
 		if (listener != null) {
-			for (UUID playerId : ended) listener.lifted(playerId, sessionId, reason);
+			// Each player is reported on its own: one child whose connection throws must not leave the rest of the
+			// session's players unreleased, and this runs on paths - a disconnect, a shutdown - where there is no
+			// second chance to report them.
+			for (UUID playerId : ended) report(listener, playerId, sessionId, reason);
 		}
 		return lifted;
 	}
@@ -199,7 +202,7 @@ public final class PlayerFreeze {
 		cancelled.clear();
 		LiftListener listener = liftListener;
 		if (listener != null) {
-			for (var entry : ended) listener.lifted(entry.getKey(), entry.getValue().sessionId(), reason);
+			for (var entry : ended) report(listener, entry.getKey(), entry.getValue().sessionId(), reason);
 		}
 		return lifted;
 	}
@@ -226,6 +229,16 @@ public final class PlayerFreeze {
 	 * the child holds one, and the other's state has nowhere to go - so the freeze path asks this before it freezes
 	 * anyone.
 	 */
+	/** Tell the listener, and do not let one failing report stop the rest of them. */
+	private static void report(LiftListener listener, UUID playerId, UUID sessionId, Reason reason) {
+		try {
+			listener.lifted(playerId, sessionId, reason);
+		} catch (RuntimeException failed) {
+			CoWorldLog.debug("[playerborder] release for a lifted freeze failed player={} session={} reason={} why={}",
+				playerId, sessionId, reason.name().toLowerCase(java.util.Locale.ROOT), failed.getMessage());
+		}
+	}
+
 	public boolean ownsFrozenPlayer(UUID sessionId) {
 		Objects.requireNonNull(sessionId, "sessionId");
 		for (Frozen current : frozen.values()) {

@@ -254,8 +254,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			PlayerFreeze.server().onLifted((playerId, sessionId, reason) -> {
 				var released = server.getPlayerList().getPlayer(playerId);
 				if (released != null) {
-					ServerPlayNetworking.send(released,
-						new PlayerRelease(sessionId, playerId));
+					// A write to a connection during a disconnect or a shutdown can throw, and this runs inside the
+					// freeze table's own lift: letting it out would take the caller down with it, on the one path that
+					// has no second chance to tell the other children anything.
+					try {
+						ServerPlayNetworking.send(released, new PlayerRelease(sessionId, playerId));
+					} catch (RuntimeException unsendable) {
+						CoWorldLog.debug("[playerborder] release did not reach the child player={} session={} why={}",
+							playerId, sessionId, unsendable.getMessage());
+					}
 				}
 			});
 			playerStateReturns = new PlayerStateReturn(PlayerFreeze.server(),
@@ -499,11 +506,20 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 							transfer.playerId(), sender.getUUID());
 						return;
 					}
-					var outcome = returns.returned(transfer, playerId -> {
-						var player = context.server().getPlayerList().getPlayer(playerId);
-						return player == null ? java.util.Optional.empty()
-							: java.util.Optional.of(new ServerPlayerTarget(player));
-					});
+					java.util.Optional<gladiatorsarius.coworld.server.playerborder.PlayerStateReturn.Outcome> outcome;
+					try {
+						outcome = returns.returned(transfer, playerId -> {
+							var player = context.server().getPlayerList().getPlayer(playerId);
+							return player == null ? java.util.Optional.empty()
+								: java.util.Optional.of(new ServerPlayerTarget(player));
+						});
+					} catch (RuntimeException unreadable) {
+						// Reading the target's own state to roll back to, or the install itself, can throw. The freeze
+						// stays and the deadline recovers the player; a throw here would come out of a packet handler.
+						CoWorldLog.debug("[playerborder] returned state could not be applied player={} why={}",
+							transfer.playerId(), unreadable.getMessage());
+						return;
+					}
 					outcome.ifPresent(result -> {
 						CoWorldLog.debug("[playerborder] returned state player={} result={} unfrozen={}",
 							transfer.playerId(), result.result().name().toLowerCase(java.util.Locale.ROOT),
