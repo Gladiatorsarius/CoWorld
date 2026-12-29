@@ -150,13 +150,11 @@ jobs:
         # sync reads. Its first start is also what populates libraries/ and versions/ from the loader.
         run: |
           # The server log is the only record of why it did not come up, and the job log needs auth, so the lines that
-          # answer it are re-emitted as annotations, which are public on the commit.
+          # answer it are re-emitted as annotations, which are public on the commit. GitHub keeps only ten annotations
+          # per step, so one line names the failure and the other nine are the end of the log, where a crash is.
           annotate_server_log() {
-            { ls -l server/mods || true
-              grep -nE 'Loading [0-9]+ mods|Fabric Loader|Loading Minecraft|coworld|CoWorld|ERROR|Exception|Caused by|EULA|Incompatible' server.log | head -40 || true
-              echo '--- server log tail ---'
-              tail -25 server.log || true
-            } | sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done
+            echo "::error::server start failed: $1"
+            tail -9 server.log | sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done
           }
           (cd server && exec timeout --kill-after=5s 900 java -Xmx2G -jar fabric-server-launch.jar nogui) > server.log 2>&1 &
           echo $! > server.pid
@@ -167,33 +165,28 @@ jobs:
             fi
             if ! kill -0 "$(cat server.pid)" 2>/dev/null; then
               echo 'dedicated server exited before startup completed'
-              annotate_server_log
+              annotate_server_log 'the process exited before startup completed'
               cat server.log
               exit 1
             fi
             # A server that came up without the mod, or refused to start, is a failure now rather than after the full
-            # wait: the four minutes of silence are what made the last red run unreadable.
+            # wait: the four minutes of silence are what made an earlier red run unreadable.
             if grep -Fq 'Done (' server.log && ! grep -Fq '(CoWorldServer) Server loading' server.log; then
               echo 'the dedicated server came up without CoWorld: the mod in server/mods did not load'
-              annotate_server_log
+              annotate_server_log 'the server came up without CoWorld'
               cat server.log
               exit 1
             fi
             if grep -Eq 'You need to agree to the EULA|Failed to load mods|Incompatible mod set|A fatal error' server.log; then
               echo 'the dedicated server refused to start'
-              annotate_server_log
+              annotate_server_log 'the server refused to start'
               cat server.log
               exit 1
             fi
             sleep 1
           done
           echo 'timed out waiting for the dedicated server'
-          if grep -Fq '(CoWorldServer) Server loading' server.log; then
-            echo 'the mod loaded, so only the Done marker was missing'
-          else
-            echo 'THE MOD NEVER LOADED: no (CoWorldServer) Server loading line in the server log'
-          fi
-          annotate_server_log
+          annotate_server_log 'the startup markers never appeared within the wait'
           cat server.log
           exit 1
       - name: run client game tests against it
