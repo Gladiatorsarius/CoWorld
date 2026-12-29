@@ -48,7 +48,7 @@ public final class TickProbe {
 	}
 
 	/** Registers a step for the running test. It is removed the moment it has nothing left to do. */
-	static TickProbe open(Step step) {
+	public static TickProbe open(Step step) {
 		synchronized (TickProbe.class) {
 			if (!installed) {
 				ServerTickEvents.END_SERVER_TICK.register(TickProbe::dispatch);
@@ -86,7 +86,7 @@ public final class TickProbe {
 	 * Fails the check that waits on this step when the step itself threw. A step never retries after a throw, so this
 	 * is the only place its failure is reported.
 	 */
-	void assertNoFailure(GameTestHelper helper) {
+	public void assertNoFailure(GameTestHelper helper) {
 		var failed = thrown.get();
 		helper.assertTrue(failed == null, "the tick step threw " + failed);
 	}

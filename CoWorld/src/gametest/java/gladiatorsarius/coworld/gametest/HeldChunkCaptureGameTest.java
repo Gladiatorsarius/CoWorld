@@ -148,7 +148,8 @@ public final class HeldChunkCaptureGameTest {
 				}
 				var loaded = source.getChunk(absent.getMinBlockX() >> 4, absent.getMinBlockZ() >> 4,
 					ChunkStatus.FULL, false) != null;
-				var created = new TreeSet<>(regionFiles(server));
+				var created = new TreeSet<String>();
+				created.addAll(regionFiles(server));
 				created.removeAll(regionFilesBefore);
 				if (probe.seen) result.set("a chunk that is not on disk was reported present");
 				else if (loaded) result.set("a chunk that is not on disk was loaded");
