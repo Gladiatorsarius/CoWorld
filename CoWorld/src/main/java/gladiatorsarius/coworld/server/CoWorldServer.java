@@ -106,6 +106,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ServerChunkSnapshotChain chunkSnapshots;
 	private static SnapshotSessions snapshotSessions;
 	private static BorderBandCaptureDriver borders;
+
+	/**
+	 * The band capture driver of this server, for a game test that has to prove the production wiring: the chunks it
+	 * loads are observed and ticked by the server's own handlers, not by a driver the test made for itself.
+	 */
+	public static BorderBandCaptureDriver bandCapture() {
+		return borders;
+	}
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
 	private static HandoverCoordinator handovers;
