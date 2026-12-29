@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.playerborder;
 
+import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
 import gladiatorsarius.coworld.common.protocol.PlayerPosition;
 import net.minecraft.server.level.ServerPlayer;
@@ -59,13 +60,25 @@ public final class ChildPositionSender {
 		// the child's copy exists, so it is the only moment its inventory, experience and position can still be read.
 		// docs/player-border-handover.md line 17: the state moves whole or the transfer is refused, and only then does
 		// authority come home - so a state that cannot be read here sends nothing and the player stays frozen.
-		var state = new ServerPlayerTarget(going).state();
-		var transfer = new gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer(going.getUUID(),
-			current.sessionId(), going.level().getGameTime(), going.level().dimension().identifier(),
-			state.velocityX(), state.velocityY(), state.velocityZ(), generation + 1, false,
-			ServerPlayerStateTransfer.write(state.savedData()), ServerPlayerStateTransfer.write(state.cursorStack()));
-		sends.frame(HandoverRelay.frame(transfer));
-		going.level().removePlayerImmediately(going, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+		try {
+			var state = new ServerPlayerTarget(going).state();
+			var transfer = new gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer(going.getUUID(),
+				current.sessionId(), going.level().getGameTime(), going.level().dimension().identifier(),
+				state.velocityX(), state.velocityY(), state.velocityZ(), generation + 1, false,
+				ServerPlayerStateTransfer.write(state.savedData()),
+				ServerPlayerStateTransfer.write(state.cursorStack()));
+			sends.frame(HandoverRelay.frame(transfer));
+		} catch (RuntimeException unreadable) {
+			// The state could not be read or could not be framed. Nothing is sent, which is the whole-or-refuse rule:
+			// the real server keeps its freeze and its deadline is what recovers the player. This must not leave the
+			// child's tick - a throw here takes the tick down and leaves the player registered in this level for good.
+			CoWorldLog.debug("[subserver] state for a released player did not read player={} reason={}",
+				going.getUUID(), unreadable.getMessage());
+		} finally {
+			// Either way this child is done with the player: the state went home, or it never will and the real
+			// server's deadline decides what happens next.
+			going.level().removePlayerImmediately(going, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+		}
 	}
 
 	/** Whether this child is simulating a player at all. */

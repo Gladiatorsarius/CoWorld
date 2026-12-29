@@ -242,6 +242,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `hand-back failed reason={}` | A queued hand-back threw on the hand-back thread; the failure is logged and the thread keeps draining. |
 | `CoWorldServer` | `[subserver]` | `chunk abandoned after an unverified install chunk={}` | A snapshot whose install never verified is dropped rather than kept as if it had. |
 | `CoWorldServer` | `[subserver]` | `input delivery dropped reason={}` | One input frame on the child's link threw and was dropped; the link stays open. |
+| `CoWorldServer` | `[subserver]` | `state for a released player did not read player={} reason={}` | A child took a simulated player out of its level on release and could not read or frame their state to send home: nothing is sent, the real server keeps its freeze and its deadline recovers the player. |
 | `CoWorldServer` | `[subserver]` | `snapshot install failed chunk={} reason={}` | The snapshot install threw; the chunk is not installed and the reason is kept. |
 | `CoWorldServer` | `[subserver]` | `chunk abandoned after {} tails without a published light chunk={}` | The engine never published the light the install queued within the tail budget, so the chunk is dropped instead of waiting forever. |
 | `CoWorldServer` | `[sync]` | `snapshot refused: the session limit cannot pay for one part` | The session's sync bucket cannot fund a single snapshot part, so no snapshot is queued for it. |
