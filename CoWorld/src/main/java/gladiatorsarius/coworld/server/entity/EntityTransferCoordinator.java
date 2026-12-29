@@ -69,12 +69,13 @@ public final class EntityTransferCoordinator {
 	 */
 	@FunctionalInterface
 	public interface Release {
-		/** The destination installed this group, so these members are no longer the source's to keep. */
-		void released(Identifier dimension, Set<UUID> members);
-
-		/** A caller that has no level to drop from, such as a test that only reads the bookkeeping. */
-		Release NONE = (dimension, members) -> {
-		};
+		/**
+		 * The destination installed this group, so these members are no longer the source's to keep.
+		 *
+		 * @return the members that actually left the source, which is what the authority may move for: a member the
+		 *     level did not hold, or one kept because its group carries a player passenger, is still the source's
+		 */
+		Set<UUID> released(Identifier dimension, Set<UUID> members);
 	}
 
 	/** Where one group's payload goes: the destination owner's connection. */
@@ -164,8 +165,12 @@ public final class EntityTransferCoordinator {
 	/** The attempt id of the payloads this server has sent, which the destination echoes back. */
 	private long attempts;
 
+	/**
+	 * A coordinator whose caller has no level to drop members from, such as a test that only reads the bookkeeping:
+	 * every member is reported as gone, so the answer settles them all.
+	 */
 	public EntityTransferCoordinator(EntityGroupInstalls installs, Delivery delivery) {
-		this(installs, delivery, Release.NONE);
+		this(installs, delivery, (dimension, members) -> members);
 	}
 
 	public EntityTransferCoordinator(EntityGroupInstalls installs, Delivery delivery, Release release) {
@@ -416,12 +421,22 @@ public final class EntityTransferCoordinator {
 		if (held == null || !held.answers(attemptId, generation, tick, destination)) return false;
 		transfers.release(key, generation, tick);
 		// The destination holds the group now, so the source's copies of its members are not authoritative and go.
-		release.released(dimension, held.members());
+		var removed = release.released(dimension, held.members());
 		var owners = authority.computeIfAbsent(dimension, unused -> new HashMap<>());
 		var seen = lastSeen.computeIfAbsent(dimension, unused -> new HashMap<>());
 		for (UUID member : held.members()) {
+			// Only a member that actually left moves: one still in the level is still the source's, and settling it on
+			// the destination would make the next boundary plan it again as a crossing it has already made.
+			if (!removed.contains(member)) continue;
 			owners.put(member, destination);
 			seen.put(member, tick);
+		}
+		if (!removed.containsAll(held.members())) {
+			// The source still holds part of the group, so the group is backed off instead of being sent again at every
+			// boundary: the reason names why the copies stayed.
+			countFailure(dimension, tick, lead, held.destination(), held.members(), "source kept members");
+			CoWorldLog.debug("[entity] group partly kept dimension={} lead={} removed={} members={}", dimension, lead,
+				removed.size(), held.members().size());
 		}
 		var failures = refused.get(dimension);
 		if (failures != null) failures.remove(lead);

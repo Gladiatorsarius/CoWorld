@@ -89,6 +89,7 @@ import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
 import gladiatorsarius.coworld.server.entity.EntityTransferCoordinator;
+import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupDelivery;
 import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
 import gladiatorsarius.coworld.server.entity.ServerEntityStates;
@@ -725,24 +726,26 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * The destination installed a group, so the source's copies of its members are no longer authoritative and leave the
+	 * level. This is the other half of the no-duplicate rule: the hold stopped them ticking, and this takes them away
+	 * once the answer says the destination has them.
+	 *
+	 * @return the members that actually left, which is what the authority may move for
+	 */
+	private static Set<UUID> dropSourceCopies(MinecraftServer server, Identifier dimension, Set<UUID> members) {
+		var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
+		if (level == null) return Set.of();
+		var removed = ServerEntityGroupSlots.discard(level, members);
+		CoWorldLog.debug("[entity] source copies dropped dimension={} removed={} requested={}", dimension,
+			removed.size(), members.size());
+		return removed;
+	}
+
+	/**
 	 * One declaration of the chunks a session already holds. The session comes from the connection, so a message cannot
 	 * name somebody else's, and what it declares is only ever compared: it is bounded by the message and by the
 	 * exchange, and it can change nothing but whether one capture is sent.
 	 */
-	/**
-	 * The destination installed a group, so the source's copies of its members are no longer authoritative and leave the
-	 * level. This is the other half of the no-duplicate rule: the hold stopped them ticking, and this takes them away
-	 * once the answer says the destination has them.
-	 */
-	private static void dropSourceCopies(MinecraftServer server, Identifier dimension, Set<UUID> members) {
-		var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
-		if (level == null) return;
-		var slots = new gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots(level,
-			new CanonicalReader.Limits(GroupPackets.MAX_MEMBER_BYTES, 32, 4_000_000));
-		for (var member : members) slots.remove(member);
-		CoWorldLog.debug("[entity] source copies dropped dimension={} members={}", dimension, members.size());
-	}
-
 	private static void receiveDeclaredHashes(ServerPlayer player, RejoinPackets.ChunkHashes hashes) {
 		var exchange = rejoinHashes;
 		var owned = ownershipSessions;
