@@ -208,8 +208,13 @@ public final class ChunkSnapshotSender {
 	 * requested areas change, which is exactly these fields: the chunk the sample falls in, the sign of the movement on
 	 * each horizontal axis, and the two chunk sets. The vector itself is not the trigger - it changes on almost every
 	 * tick a player walks, and a re-sort of a full view square measures about 0.5 ms, so a per-tick re-sort would cost
-	 * more than the ordering it buys. The sets are compared by identity and length because the chain hands the same
-	 * instances until its own inputs change; a caller that builds a fresh collection every tick replans every tick.
+	 * more than the ordering it buys.
+	 *
+	 * <p>The two chunk sets are compared by what they contain, not by which collection holds it. A replan replaces the
+	 * pending order and leaves the in-flight chunk alone, so a caller whose equal set is a new collection every tick
+	 * would replan every tick and send the head of the plan again and again instead of ever reaching the rest of it. The
+	 * chain caches its sets, so production takes the identity fast path and pays nothing; a caller that rebuilds an
+	 * equal set pays one linear scan, which is still far below the re-sort it avoids.
 	 */
 	private static final class Planned {
 		private final Identifier dimension;
@@ -219,8 +224,6 @@ public final class ChunkSnapshotSender {
 		private final int facingZ;
 		private final Collection<ChunkPos> ownership;
 		private final Collection<ChunkPos> view;
-		private final int ownershipSize;
-		private final int viewSize;
 
 		private Planned(BackgroundSyncQueue.PlayerSample previous, BackgroundSyncQueue.PlayerSample current,
 				Collection<ChunkPos> ownership, Collection<ChunkPos> view) {
@@ -234,8 +237,6 @@ public final class ChunkSnapshotSender {
 			this.facingZ = moving ? (int) Math.signum(current.z() - previous.z()) : 0;
 			this.ownership = ownership;
 			this.view = view;
-			this.ownershipSize = ownership.size();
-			this.viewSize = view.size();
 		}
 
 		private boolean matches(Planned other) {
@@ -243,8 +244,15 @@ public final class ChunkSnapshotSender {
 				&& facingX == other.facingX && facingZ == other.facingZ
 				&& centerX == other.centerX && centerZ == other.centerZ
 				&& dimension.equals(other.dimension)
-				&& ownership == other.ownership && ownershipSize == other.ownershipSize
-				&& view == other.view && viewSize == other.viewSize;
+				&& sameChunks(ownership, other.ownership)
+				&& sameChunks(view, other.view);
+		}
+
+		/** The same chunks in the same order, whether or not the caller handed the same collection back. */
+		private static boolean sameChunks(Collection<ChunkPos> one, Collection<ChunkPos> other) {
+			if (one == other) return true;
+			if (one.size() != other.size()) return false;
+			return one.equals(other);
 		}
 	}
 
