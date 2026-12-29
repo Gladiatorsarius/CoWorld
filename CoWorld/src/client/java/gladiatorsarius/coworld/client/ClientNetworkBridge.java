@@ -636,7 +636,12 @@ public final class ClientNetworkBridge {
 						// still starting, which is a timeout dressed up as a broken link.
 						new SubServerProcess.Limits(180_000, 5_000), ClientNetworkBridge::await),
 					SubServerTransport::connect,
-					line -> CoWorldLog.debug("[subserver] {}", line), 5_000);
+					// The host's log only ever carries lines that already start with SubServerProcess.TAG, so the tag
+					// is not added again here: doing that wrote "[subserver] [subserver] link established port=..." in
+					// game while the docs and the unit tests name these lines once, and a game test that waits for one
+					// of them by prefix never matched. The child's own output pump above still adds the tag, because
+					// the child's lines are raw server output and carry none.
+					line -> CoWorldLog.debug("{}", line), 5_000);
 				lane = new ClientSubServerLane(host, this::childLink,
 					(accepted, cacheRoot, heap) -> {
 						try {
