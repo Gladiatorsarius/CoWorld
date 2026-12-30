@@ -152,7 +152,14 @@ public final class ClientNetworkBridge {
 				// The readiness is the destination's answer that earns the source's stop, and the chain that follows it
 				// is silent until the real server acts: one line here separates a readiness that never left this
 				// client from one the coordinator refused.
-				CoWorldLog.info("[subserver] readiness forwarded attempt={}", ready.attemptId());
+				try {
+					ClientPlayNetworking.send(payload);
+					CoWorldLog.info("[subserver] readiness forwarded attempt={}", ready.attemptId());
+				} catch (RuntimeException refused) {
+					CoWorldLog.info("[subserver] readiness not sent attempt={} reason={}", ready.attemptId(),
+						refused.getMessage());
+				}
+				return;
 			}
 			ClientPlayNetworking.send(payload);
 		}));
