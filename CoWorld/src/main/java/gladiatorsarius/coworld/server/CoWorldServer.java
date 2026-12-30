@@ -1191,9 +1191,21 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static void receiveHandover(ServerPlayer player, CustomPacketPayload payload) {
 		var owned = ownershipSessions;
 		var server = player.level().getServer();
-		if (owned == null || server == null) return;
+		if (owned == null || server == null) {
+			// A handover message from a connection this server keeps no ownership book for is dropped, and until this
+			// line existed the drop was silent: the destination's chain waits for the answer the message would have
+			// earned, with nothing in either log saying the message arrived.
+			CoWorldLog.info("[handover] dropped payload={} reason={}", payload.getClass().getSimpleName(),
+				"this server keeps no ownership book");
+			return;
+		}
 		var session = owned.session(player.getUUID());
-		if (session == null) return;
+		if (session == null) {
+			CoWorldLog.info("[handover] dropped payload={} reason={}", payload.getClass().getSimpleName(),
+				"the player has no accepted session");
+			return;
+		}
+		CoWorldLog.info("[handover] received payload={} session={}", payload.getClass().getSimpleName(), session);
 		receiveHandover(new OwnershipLedger.SubServer(session), payload, server);
 	}
 

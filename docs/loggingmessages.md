@@ -195,6 +195,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[handover]` | `readiness refused attempt={} reporter={}` | The ledger refused the readiness - the reporter is not the attempt's destination, the installed boundary is not the attempt's, or the attempt is no longer live. |
 | `CoWorldServer` | `[handover]` | `stop not requested yet attempt={} awaiting the eligibility recheck` | Readiness was accepted but the stop rule refused the stop for now; the coordinator retries it, so this is a delay and not a failure. |
 | `CoWorldServer` | `[handover]` | `stop sent attempt={} source={} tick={}` | Readiness was accepted, the stop rule allowed it and the stop went to the source; the destination's next link is the source's final marker. |
+| `CoWorldServer` | `[handover]` | `received payload={} session={}` | A handover message from a client's child reached the server's receiver and was handed to the coordinator with the session it is attributed to. |
+| `CoWorldServer` | `[handover]` | `dropped payload={} reason={}` | A handover message reached the server and was dropped before the coordinator: this server keeps no ownership book, or the player has no accepted session. |
 | `CoWorldServer` | `[handover]` | `final marker attempt={} tick={}` | The source's exact stop was accepted and relayed to the destination. |
 | `CoWorldServer` | `[handover]` | `commit attempt={} owner={} generation={} tick={}` | The destination installed the final state and the new owner generation is published. |
 | `CoWorldServer` | `[handover]` | `abort attempt={} cancel_stop={} tick={}` | The attempt was retired without a new owner; the old owner keeps authority. |
