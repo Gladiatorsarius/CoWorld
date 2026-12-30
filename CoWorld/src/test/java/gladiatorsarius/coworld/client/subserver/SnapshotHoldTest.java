@@ -15,6 +15,18 @@ class SnapshotHoldTest {
 	private static final java.util.UUID SESSION = java.util.UUID.fromString("00000000-0000-0000-0000-0000000000cc");
 
 	@Test
+	void clearingDropsWhatAnotherSessionHeld() {
+		var hold = new SnapshotHold(4);
+		hold.hold(snapshot(1, 1, 10));
+		hold.hold(snapshot(2, 2, 11));
+
+		hold.clear();
+
+		assertEquals(0, hold.size(), "a new session starts with nothing held for the previous one");
+		assertTrue(hold.take(4).isEmpty());
+	}
+
+	@Test
 	void aNewerSnapshotForTheSameChunkReplacesTheOlderOne() {
 		var hold = new SnapshotHold(4);
 

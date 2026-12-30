@@ -313,6 +313,13 @@ public final class ClientNetworkBridge {
 		int allowance = room - sentSinceRoomReport;
 		if (allowance <= 0) return;
 		for (var held : snapshotHold.take(allowance)) {
+			// The check above ran when the snapshot arrived; a snapshot that waited in the hold can outlive the session
+			// it arrived for, and the child refuses it as another session after the accept.
+			if (sessionId != null && !sessionId.equals(held.sessionId())) {
+				CoWorldLog.debug("[subserver] held snapshot dropped chunk={},{} reason={}",
+					held.x(), held.z(), "another session");
+				continue;
+			}
 			relaySnapshot(held);
 			sentSinceRoomReport++;
 		}
@@ -875,6 +882,9 @@ public final class ClientNetworkBridge {
 				// a launch still pending from it must not start on the old world.
 				pendingChildLaunch = null;
 				worldStallTicks.set(0);
+				// A snapshot held for the previous session is not this child's, and relaying it after the accept is
+				// refused as another session, so the hold starts empty for the new one.
+				snapshotHold.clear();
 				var previousTransfer = worldTransfer;
 				if (previousTransfer != null) previousTransfer.clear();
 				worldTransfer = null;

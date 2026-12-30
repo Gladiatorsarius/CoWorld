@@ -95,6 +95,16 @@ public final class SnapshotHold {
 		return taken;
 	}
 
+	/**
+	 * Drops everything held. A new session starts a world transfer of its own, and a snapshot held for the previous
+	 * session is not the new child's: relaying it reaches a child that has already replaced the session and is refused
+	 * as another session, which costs the room the unit's own snapshot needs.
+	 */
+	public synchronized void clear() {
+		held.clear();
+		preferred.clear();
+	}
+
 	public synchronized int size() {
 		return held.size();
 	}
