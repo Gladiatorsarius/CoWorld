@@ -28,9 +28,11 @@ class WorldBootstrapGenerationTest {
 	@Test
 	void theSameSaveReportsTheSameGeneration() throws Exception {
 		Path save = save();
-		var generation = new WorldBootstrapGeneration(WorldRoots.forSave(save));
 
-		assertEquals(generation.completed(), generation.completed());
+		long first = new WorldBootstrapGeneration(WorldRoots.forSave(save)).completed();
+		long second = new WorldBootstrapGeneration(WorldRoots.forSave(save)).completed();
+
+		assertEquals(first, second);
 	}
 
 	/**
