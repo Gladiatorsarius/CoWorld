@@ -620,6 +620,15 @@ public final class SubServerSnapshotInstall {
 				// fault from a chunk no offer ever covered, and the log has to tell them apart.
 				var held = authority.held(snapshot.dimension(), position);
 				var offered = offers.offeredGeneration(ownership.session().orElse(null), position);
+				if (held == Long.MIN_VALUE && offered.isEmpty()) {
+					// The plan carries the client's view square as well as the unit, and a chunk this child neither owns
+					// nor was offered is not a refusal: nothing was expected of it. Logged apart from a refusal so a
+					// reader, and the chain that stops on a refused snapshot of the unit, is not stopped by a chunk that
+					// was never this child's.
+					CoWorldLog.debug("[subserver] snapshot ignored chunk={} reason={}",
+						snapshot.x() + "," + snapshot.z(), "not offered to this child");
+					return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
+				}
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={} snapshot_generation={}"
 						+ " owned_generation={} offered_generation={}",
 					snapshot.x() + "," + snapshot.z(), "not authorized at this generation", snapshot.generation(),
