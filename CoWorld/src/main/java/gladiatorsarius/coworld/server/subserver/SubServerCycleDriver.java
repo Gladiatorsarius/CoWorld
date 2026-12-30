@@ -161,6 +161,7 @@ public final class SubServerCycleDriver {
 		var rows = new ArrayList<ResidentOutputCycleFacts.Facts>();
 		var records = new ArrayList<Change>();
 		var lost = new ArrayList<ChunkPos>();
+		var captured = new ArrayList<Captured>();
 		for (var entry : tracked.entrySet()) {
 			var track = entry.getValue();
 			long logical = nextTick.getOrDefault(entry.getKey(), frontiers.get(track.history()).tick() + 1);
@@ -197,10 +198,7 @@ public final class SubServerCycleDriver {
 				records.add(ResidentChangeRecord.record(changed.change()));
 			}
 			rows.add(facts.get());
-			// The history's frontier moves with the capture, not with the cycle: a tail that ends up emitting nothing
-			// has still taken this chunk's row, and a frontier left behind is what refused the chunk on the next tail.
-			// The chunk map is merged rather than replaced, so a history that names several chunks keeps them all.
-			advanceFrontier(track.history(), facts.get(), logical);
+			captured.add(new Captured(track.history(), facts.get(), logical));
 		}
 		if (!lost.isEmpty()) {
 			// A chunk that cannot produce its row cannot be advertised as having completed this tick, and a frontier
@@ -211,13 +209,24 @@ public final class SubServerCycleDriver {
 				// frontier that still names a chunk nothing tracks is a seed the next tail cannot project a cycle from.
 				retire(chunk);
 			}
+			// The chunks this tail did capture are a tick ahead of the frontier the cycle never moved. A frontier left
+			// behind refuses them on the next tail - 'missed the exact next completed tick' - retires them, abandons
+			// again, and cascades until the unit publishes nothing, so the captures that happened are recorded here
+			// even though nothing was emitted for them.
+			keepCaptured(captured);
 			return Optional.empty();
 		}
 		var collected = FixedChunkCycleFacts.collect(FixedChunkCycleFacts.ScopeState.FIXED_ACTIVE, frontiers, rows);
-		if (collected.isEmpty()) return Optional.empty();
+		if (collected.isEmpty()) {
+			keepCaptured(captured);
+			return Optional.empty();
+		}
 		var emitted = emitter.emit(FixedChunkCycleFacts.ScopeState.FIXED_ACTIVE, frontiers, rows, records, 0L,
 			realTick);
-		if (emitted.isEmpty()) return Optional.empty();
+		if (emitted.isEmpty()) {
+			keepCaptured(captured);
+			return Optional.empty();
+		}
 		frontiers.clear();
 		frontiers.putAll(collected.get().frontiers());
 		var produced = new Produced(emitted.get().sequence(), collected.get().frontiers(), byTarget(records));
@@ -263,6 +272,20 @@ public final class SubServerCycleDriver {
 			}
 		}
 		if (!stillUsed) frontiers.remove(track.history());
+	}
+
+	/** One chunk's row this tail took, and the logical tick it was taken at. */
+	private record Captured(History history, ResidentOutputCycleFacts.Facts facts, long logical) { }
+
+	/**
+	 * Record the rows this tail captured but could not emit. The frontier is what the next tail's projection is checked
+	 * against, and a capture has already moved that chunk's track: leaving the frontier at the last emitted tick makes
+	 * every chunk of the abandoned tail a tick ahead of it, which the next tail refuses and retires.
+	 */
+	private void keepCaptured(List<Captured> captured) {
+		for (var row : captured) {
+			advanceFrontier(row.history(), row.facts(), row.logical());
+		}
 	}
 
 	/** Move one history's frontier to the boundary this tail captured for one of its chunks. */

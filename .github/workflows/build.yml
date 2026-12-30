@@ -91,7 +91,10 @@ jobs:
       - name: run server game tests through the selector
         # Every run goes through -PgameTestFilter, so the selector path and its count check are exercised
         # here instead of only on the machine of whoever uses it.
-        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*'
+        # 4G, not the 2G default: the redstone band capture retains enough graph state that the whole suite can fill
+        # 2G on a runner and die with OutOfMemoryError in BorderBandIndex, which makes this job a coin flip. This is a
+        # heap raise for CI, not a fix for the retention; that stays with #488.
+        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' -PgameTestHeap=4G
       - name: capture game test server log
         if: failure()
         uses: actions/upload-artifact@v7
