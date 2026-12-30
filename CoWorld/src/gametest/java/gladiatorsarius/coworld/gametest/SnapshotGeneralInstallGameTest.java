@@ -427,6 +427,12 @@ public final class SnapshotGeneralInstallGameTest {
 					return;
 				}
 				outcome.set("both slots were put back");
+			} catch (PublishedLightGate.Busy busy) {
+				// The engine's worker held the publication while this tail read it. That is the gate's expected
+				// one-shot refusal and every other caller retries it at a later tail, so this one does too instead of
+				// calling a busy engine a failure: writing the two cells above queues light for this column, and the
+				// capture right after it races that publication.
+				return;
 			} catch (RuntimeException failed) {
 				problem.set(failed.getClass().getName() + ": " + failed.getMessage());
 			}
