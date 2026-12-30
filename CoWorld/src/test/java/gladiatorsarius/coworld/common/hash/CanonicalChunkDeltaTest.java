@@ -7,6 +7,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,19 +17,23 @@ class CanonicalChunkDeltaTest {
 	/** The overworld: lowest section at -64, so a negative Y is ordinary here. */
 	private static final LevelHeightAccessor LEVEL = LevelHeightAccessor.create(-64, 384);
 	private static final ChunkPos CHUNK = new ChunkPos(-2, 3);
-	private static final List<BlockSectionFormat.PaletteEntry> AIR_STONE_ANDESITE = List.of(
+	/** In canonical key order, which the format validates: air, andesite, stone. */
+	private static final int AIR = 0;
+	private static final int ANDESITE = 1;
+	private static final int STONE = 2;
+	private static final List<BlockSectionFormat.PaletteEntry> AIR_ANDESITE_STONE = List.of(
 		new BlockSectionFormat.PaletteEntry("minecraft:air", new CompoundTag()),
-		new BlockSectionFormat.PaletteEntry("minecraft:stone", new CompoundTag()),
-		new BlockSectionFormat.PaletteEntry("minecraft:andesite", new CompoundTag()));
+		new BlockSectionFormat.PaletteEntry("minecraft:andesite", new CompoundTag()),
+		new BlockSectionFormat.PaletteEntry("minecraft:stone", new CompoundTag()));
 
 	@Test
 	void identicalRootsDifferNowhere() {
-		assertEquals(List.of(), CanonicalChunkDelta.between(LEVEL, CHUNK, root(section(5, 1)), root(section(5, 1))));
+		assertEquals(List.of(), CanonicalChunkDelta.between(LEVEL, CHUNK, root(section(5, STONE)), root(section(5, STONE))));
 	}
 
 	@Test
 	void everyDifferingSlotIsNamedWithBothStates() {
-		var slots = CanonicalChunkDelta.between(LEVEL, CHUNK, root(section(5, 1, 1)), root(section(5, 1, 2)));
+		var slots = CanonicalChunkDelta.between(LEVEL, CHUNK, root(section(5, STONE, STONE)), root(section(5, STONE, ANDESITE)));
 
 		// No cap: the install's own diff stops at two, this one describes the whole chunk.
 		assertEquals(1, slots.size());
@@ -42,7 +47,7 @@ class CanonicalChunkDeltaTest {
 	void theWalkIsSectionBySectionThenCanonicalCellOrder() {
 		// The first root is air everywhere; the second carries two sections, so the answer can only be in the format's
 		// own order: sections ascending by Y, then cells in (y, z, x) order.
-		var slots = CanonicalChunkDelta.between(LEVEL, CHUNK, root(), root(section(6, 1), section(7, 1, 2)));
+		var slots = CanonicalChunkDelta.between(LEVEL, CHUNK, root(), root(section(6, STONE), section(7, STONE, ANDESITE)));
 
 		assertEquals(List.of(slot(0, 6 * 16, 0), slot(0, 7 * 16, 0), slot(1, 7 * 16, 0)),
 			slots.stream().map(CanonicalChunkDelta.Slot::position).toList());
@@ -50,7 +55,7 @@ class CanonicalChunkDeltaTest {
 
 	@Test
 	void aSectionOnlyOneSideCarriesIsAirOnTheOther() {
-		var slots = CanonicalChunkDelta.between(LEVEL, CHUNK, root(), root(section(0, 1)));
+		var slots = CanonicalChunkDelta.between(LEVEL, CHUNK, root(), root(section(0, STONE)));
 
 		assertEquals(1, slots.size());
 		assertEquals("minecraft:air", slots.getFirst().before().id());
@@ -99,13 +104,29 @@ class CanonicalChunkDeltaTest {
 		return root;
 	}
 
-	/** One section whose cells hold the palette entry their index names, and air elsewhere. */
-	private static CompoundTag section(int sectionIndex, int... paletteIndexes) {
+	/**
+	 * One section whose cells hold the state each code names, and air elsewhere. The palette is built from the states
+	 * the section actually uses, in canonical key order: the format refuses an entry no cell holds, and it refuses a
+	 * palette that is not in key order.
+	 */
+	private static CompoundTag section(int sectionIndex, int... stateCodes) {
 		int[] cells = new int[BlockSectionFormat.CELLS];
-		for (int cell = 0; cell < paletteIndexes.length; cell++) {
-			cells[cell] = paletteIndexes[cell];
+		var used = new java.util.TreeSet<Integer>();
+		used.add(AIR);
+		for (int cell = 0; cell < stateCodes.length; cell++) {
+			cells[cell] = stateCodes[cell];
+			used.add(stateCodes[cell]);
 		}
-		return sectionAt(sectionIndex, AIR_STONE_ANDESITE, cells);
+		var palette = new ArrayList<BlockSectionFormat.PaletteEntry>();
+		int[] remap = new int[AIR_ANDESITE_STONE.size()];
+		for (int code : used) {
+			remap[code] = palette.size();
+			palette.add(AIR_ANDESITE_STONE.get(code));
+		}
+		for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) {
+			cells[cell] = remap[cells[cell]];
+		}
+		return sectionAt(sectionIndex, palette, cells);
 	}
 
 	private static CompoundTag sectionAt(int sectionIndex, List<BlockSectionFormat.PaletteEntry> palette, int[] cells) {
