@@ -637,7 +637,11 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	 * waiting for could drain, which is what grew the heap until the server died.
 	 */
 	public boolean admissionPending(ServerPlayer player) {
-		Session session = sessions.get(player);
+		return admissionPending(sessions.get(player));
+	}
+
+	/** Whether this session's execution files are still being admitted, which is what a capture waits for. */
+	boolean admissionPending(Session session) {
 		if (session == null || session.cacheAdmitted) return false;
 		var admission = session.admission;
 		return admission == null || admission.phase() != SyncAdmission.Phase.ADMITTED;
@@ -647,9 +651,20 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	public String phaseOf(UUID sessionId) {
 		Session session = sessionById(sessionId);
 		if (session == null) return "none";
-		if (session.cacheAdmitted) return "cache";
+		// Both ways an admission finishes read as ended: the server verified a cache and sent nothing, or a transfer
+		// it sent reached ADMITTED. A session with no admission yet is still preparing one.
+		if (session.cacheAdmitted) return "ended";
 		var admission = session.admission;
-		return admission == null ? "preparing" : admission.phase().name().toLowerCase(java.util.Locale.ROOT);
+		if (admission == null) return "preparing";
+		return admission.phase() == SyncAdmission.Phase.ADMITTED ? "ended"
+			: admission.phase().name().toLowerCase(java.util.Locale.ROOT);
+	}
+
+	/** The admission a test drives to its end: nothing left to send, and the producer finished with it. */
+	void admit(Session session) {
+		session.cacheAdmitted = true;
+		session.producerDone = true;
+		session.lastProgress = System.nanoTime();
 	}
 
 	Session sessionById(UUID sessionId) {
