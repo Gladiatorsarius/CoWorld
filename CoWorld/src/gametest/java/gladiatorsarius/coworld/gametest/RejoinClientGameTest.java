@@ -35,6 +35,18 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
 				"rejoin: the client never brought a child up, so there is no child that could hold a cached chunk");
 			requireDecision(context, capture, "the first connection");
+			// The session this test ends has to leave something behind, and the only thing a rejoin can reuse is the child's
+			// own world: a child whose link came up but whose server never started holds no chunk of this world, saves
+			// none, and leaves the next session a level directory with nothing in it. So the first connection waits for
+			// the child to run and to take a chunk before it disconnects.
+			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_FINISHED_STARTING),
+				ClientChain.CHILD_TIMEOUT_TICKS,
+				"rejoin: the first connection's child never finished starting, so it never held a chunk of this world and a"
+					+ " rejoin after it has nothing to reuse");
+			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_SNAPSHOT_RECEIVED),
+				ClientChain.SNAPSHOT_TIMEOUT_TICKS,
+				"rejoin: the first connection's child never received a chunk of this world, so the session it ends leaves"
+					+ " nothing on disk for a rejoin to reuse");
 			int published = capture.count(ClientChain.REVISION_PUBLISHED);
 			ClientChain.leave(context);
 
