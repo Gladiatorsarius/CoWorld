@@ -102,6 +102,15 @@ public final class SubServerCycleDriver {
 	 * the child published no cycle at all. This is that number, kept per chunk beside the track that owns it.
 	 */
 	private final Map<ChunkPos, Long> nextTick = new LinkedHashMap<>();
+	/**
+	 * Chunks whose own track refused their content this tail - the anchored slot no longer holds the plain state the
+	 * track was started on. docs/delta-sync.md's recovery is a complete fresh baseline at a known tick, which only the
+	 * caller can take: the driver has no level and no way to ask the real server for a snapshot.
+	 */
+	private final List<Refused> refusedContent = new ArrayList<>();
+
+	/** A chunk whose track refused its content, with the generation that track ran under. */
+	public record Refused(ChunkPos chunk, long generation) { }
 
 	/** A driver producing from one child level. */
 	public static SubServerCycleDriver forLevel(ServerLevel level, CanonicalReader.Limits limits,
@@ -193,6 +202,7 @@ public final class SubServerCycleDriver {
 				// line names the reason the track gave.
 				CoWorldLog.info("[subserver] cycle capture refused chunk={} reason={}",
 					entry.getKey().x() + "," + entry.getKey().z(), refused.getMessage());
+				refusedContent.add(new Refused(entry.getKey(), track.scope().generation()));
 				output = Optional.empty();
 			}
 			if (output.isEmpty()) {
@@ -313,6 +323,13 @@ public final class SubServerCycleDriver {
 		chunks.put(facts.chunk(), facts.boundary());
 		frontiers.put(history, new Frontier(facts.generation(), logical, chunks,
 			existing == null ? Set.of() : existing.entityGroups()));
+	}
+
+	/** The chunks whose content their own track refused since the last call, each of which needs a fresh baseline. */
+	public List<Refused> takeContentRefusals() {
+		var taken = List.copyOf(refusedContent);
+		refusedContent.clear();
+		return taken;
 	}
 
 	/** Whether this driver is already producing one chunk. */

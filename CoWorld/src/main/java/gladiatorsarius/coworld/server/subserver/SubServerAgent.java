@@ -822,8 +822,7 @@ public final class SubServerAgent {
 			if (released > 0) {
 				CoWorldLog.debug("[subserver] units released count={}", released);
 			}
-			// A unit this child was just committed is produced from the next tail on, whichever attempts prepared it.
-			retrackCommitted();
+
 			answerHashQuestions(current);
 			// The shadow answer runs before this tail produces: a unit this child has just been committed is still at
 			// the boundary the commit named, and a tick of its own would make that state unanswerable. Verification is
@@ -832,6 +831,11 @@ public final class SubServerAgent {
 				shadowAnswers.answerAtTail(current.getTickCount(), report -> send(HandoverRelay.frame(report)));
 			}
 			produceCycles(current);
+			// Both of these start a track whose baseline is this tail's own tick, so they run after it has produced:
+			// a track started here has nothing to say for this tick, and asking it in the same tail is the capture
+			// that refuses a tick the level has not completed. From the next tail on they produce like any other.
+			retrackCommitted();
+			rebaselineRefused();
 			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
 			// had a tick to publish the light it queued, so the verdict is the chunk's own state, and a chunk that
 			// fails is dropped rather than advertised as caught up.
@@ -1113,6 +1117,30 @@ public final class SubServerAgent {
 				long version = advertised == null ? anchor.version() : advertised.version();
 				trackAt(level, next.unit().dimension(), member, completedTick, version, next.generation(),
 					BlockPos.ZERO);
+			}
+		}
+	}
+
+	/**
+	 * Give a chunk whose own track refused its content a fresh baseline at this tail. The track proves every capture
+	 * against the plain state it was started on, and a chunk that changed elsewhere cannot be stated as a record from
+	 * that state; docs/delta-sync.md's recovery is a complete fresh capture at a known tick, and the child holds the
+	 * chunk, so it takes that capture itself and carries on from the boundary it names.
+	 */
+	private void rebaselineRefused() {
+		for (var entry : drivers.entrySet()) {
+			var refused = entry.getValue().takeContentRefusals();
+			if (refused.isEmpty()) continue;
+			Identifier dimension = Identifier.tryParse(entry.getKey());
+			ServerLevel level = dimension == null ? null : levelFor(dimension);
+			if (level == null) continue;
+			for (var chunk : refused) {
+				var boundary = versions.boundary(dimension, chunk.chunk()).orElse(null);
+				long version = boundary == null ? 0L : boundary.version() + 1;
+				trackAt(level, dimension, chunk.chunk(), level.getGameTime(), version, chunk.generation(),
+					BlockPos.ZERO);
+				CoWorldLog.info("[subserver] cycle re-baselined chunk={} tick={} version={}",
+					chunk.chunk().x() + "," + chunk.chunk().z(), level.getGameTime(), version);
 			}
 		}
 	}
