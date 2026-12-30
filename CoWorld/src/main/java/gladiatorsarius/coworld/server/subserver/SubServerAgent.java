@@ -898,8 +898,10 @@ public final class SubServerAgent {
 		HashRelay.Request question;
 		while ((question = hashQuestions.poll()) != null) {
 			int held = hashes.accept(question, tick);
-			CoWorldLog.debug("[rejoin] child hash question dimension={} asked={} held={}", question.dimension(),
-				question.chunks().size(), held);
+			var presence = hashes.lastPresence();
+			CoWorldLog.debug("[rejoin] child hash question dimension={} asked={} held={} present={} absent={}"
+				+ " unknown={}", question.dimension(), question.chunks().size(), held, presence.present(),
+				presence.absent(), presence.unknown());
 		}
 		hashes.tick(tick, reply -> {
 			send(HandoverRelay.frame(reply));
