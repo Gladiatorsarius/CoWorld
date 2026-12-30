@@ -14,9 +14,11 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HandoverRelayTest {
 	private static final Identifier OVERWORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
@@ -115,6 +117,16 @@ class HandoverRelayTest {
 	@Test
 	void refusesNoMessageAtAll() {
 		assertThrows(IllegalArgumentException.class, () -> HandoverRelay.frame(null));
+	}
+
+	@Test
+	void aHandoverFrameIsOneTheRelayCarries() {
+		assertTrue(HandoverRelay.isHandoverFrame(HandoverRelay.frame(offer())), "an offer is a handover frame");
+		assertFalse(HandoverRelay.isHandoverFrame(new byte[]{(byte) 99, 0, 0, 0}),
+			"a tag the relay does not carry is not one, which is how the client tells an input or position frame apart");
+		assertFalse(HandoverRelay.isHandoverFrame(new byte[]{HandoverRelay.STOP}),
+			"a frame too short to hold a message is not one");
+		assertFalse(HandoverRelay.isHandoverFrame(null), "no frame is not one");
 	}
 
 	@Test
