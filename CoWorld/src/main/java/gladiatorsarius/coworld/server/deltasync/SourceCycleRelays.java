@@ -81,8 +81,8 @@ public final class SourceCycleRelays {
 		var level = heights.of(dimension);
 		if (level == null) return;
 		var relay = SourceCycleRelay.opened(offer.unit(), current.generation(), level, limits, completedTick,
-			current.bytes(), (capturedDimension, x, z) -> baselines.at(Identifier.tryParse(capturedDimension),
-				new ChunkPos(x, z), completedTick), cycle -> { });
+			current.bytes(), (capturedDimension, x, z, tick) -> baselines.at(Identifier.tryParse(capturedDimension),
+				new ChunkPos(x, z), tick), cycle -> { });
 		seeding.remove(session);
 		open.put(session, relay);
 		CoWorldLog.info("[deltasync] source relay opened session={} unit={} chunks={} tick={}", session,

@@ -53,8 +53,12 @@ public final class SourceCycleRelay {
 		/**
 		 * The canonical bytes of one chunk at the tick the relay is being asked for, or {@code null} when this server
 		 * does not hold the chunk loaded: a chunk the source cannot read is not a chunk it can describe.
+		 *
+		 * <p>The tick is the one this tick of the relay names, not the one its baseline was taken at: a capture is only
+		 * valid for the completed tick it is asked for, and a capture pinned to the baseline tick is refused on every
+		 * later one.
 		 */
-		byte[] capture(String dimension, int x, int z);
+		byte[] capture(String dimension, int x, int z, long completedTick);
 	}
 
 	/** Where one cycle goes: the destination session's connection. */
@@ -142,7 +146,7 @@ public final class SourceCycleRelay {
 		for (var entry : tracked.entrySet()) {
 			var target = entry.getKey();
 			var held = entry.getValue();
-			var after = captures.capture(dimension, target.x(), target.z());
+			var after = captures.capture(dimension, target.x(), target.z(), completedTick);
 			if (after == null) {
 				// A chunk the source no longer holds is not a chunk it can describe, and a frontier that skipped it
 				// would claim progress it cannot prove.
