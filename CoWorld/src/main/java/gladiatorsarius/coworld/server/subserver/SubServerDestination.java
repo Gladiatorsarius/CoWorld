@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -159,8 +160,18 @@ public final class SubServerDestination {
 		for (var member : attempt.unit().chunks()) {
 			var target = state.boundary().chunks().get(member);
 			var held = reached.reached(attempt.unit().dimension(), member);
-			if (target == null || held == null) return Optional.empty();
+			if (target == null || held == null) {
+				// A silent refusal here is the chain's last stall: the child holds the unit, the marker names it, and
+				// nothing says which of the two is missing. The line names the member and which side is absent.
+				CoWorldLog.info("[subserver] installation refused attempt={} member={} reason={}",
+					attemptId, member.x() + "," + member.z(),
+					target == null ? "the marker names no frontier for this member" : "no copy of it was followed");
+				return Optional.empty();
+			}
 			if (held.completedTick() < target.completedTick() || held.version() < target.version()) {
+				CoWorldLog.info("[subserver] installation refused attempt={} member={} reason={} target={}/{} reached={}/{}",
+					attemptId, member.x() + "," + member.z(), "the copy is behind the frontier the marker names",
+					target.completedTick(), target.version(), held.completedTick(), held.version());
 				return Optional.empty();
 			}
 		}
