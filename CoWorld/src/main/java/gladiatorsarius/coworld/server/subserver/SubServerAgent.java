@@ -1074,9 +1074,20 @@ public final class SubServerAgent {
 		var scope = new ChunkCatchUp.Scope(UUID.randomUUID(), snapshot.dimension(), anchor.position(),
 			anchor.generation());
 		var boundary = new ChunkCatchUp.Boundary(anchor.completedTick(), anchor.version());
+		// The native source track reads one slot's state and supports exactly two plain states, so the slot it anchors
+		// at has to hold one of them. The install's slot is only that when the install had something to write; a chunk
+		// that already matched anchored at the middle of the chunk, where the block is air or stone by chance. A unit
+		// with no interior stone or andesite at all is refused here, by name, instead of being tracked at a slot the
+		// source track cannot read.
+		BlockPos trackSlot = plainSlot(level, anchor);
+		if (trackSlot == null) {
+			CoWorldLog.info("[subserver] chunk tracking refused chunk={} reason={}",
+				anchor.position().x() + "," + anchor.position().z(), "no interior stone or andesite slot");
+			return;
+		}
 		boolean tracked;
 		try {
-			tracked = driverFor(level).track(chunk, scope, anchor.selected(), boundary, history,
+			tracked = driverFor(level).track(chunk, scope, trackSlot, boundary, history,
 				entitiesOf(level, anchor.position()));
 		} catch (IllegalArgumentException refused) {
 			// The source track proves its own preconditions and throws when one of them fails - the selected slot is
@@ -1091,6 +1102,52 @@ public final class SubServerAgent {
 			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
 				anchor.position().x() + "," + anchor.position().z(), "the baseline was not verified");
 		}
+	}
+
+	/**
+	 * The slot the source track anchors this chunk at: the install's own slot when it holds a supported plain state,
+	 * and otherwise the first interior slot of the chunk that does. The middle column is searched first, because a
+	 * chunk that already matched the source anchored there.
+	 *
+	 * @return the slot, or null when the chunk holds no interior stone or andesite at all
+	 */
+	private static BlockPos plainSlot(ServerLevel level, SubServerSnapshotInstall.Anchor anchor) {
+		BlockPos selected = anchor.selected();
+		if (supportedPlainSlot(level, selected)) return selected;
+		ChunkPos position = anchor.position();
+		int minY = level.getMinY();
+		int maxY = level.getMaxY();
+		for (int x = 1; x <= 14; x++) {
+			for (int z = 1; z <= 14; z++) {
+				if (x != 8 || z != 8) continue;
+				for (int y = minY; y < maxY; y++) {
+					var candidate = new BlockPos(position.getMinBlockX() + x, y, position.getMinBlockZ() + z);
+					if (supportedPlainSlot(level, candidate)) return candidate;
+				}
+			}
+		}
+		for (int x = 1; x <= 14; x++) {
+			for (int z = 1; z <= 14; z++) {
+				if (x == 8 && z == 8) continue;
+				for (int y = minY; y < maxY; y++) {
+					var candidate = new BlockPos(position.getMinBlockX() + x, y, position.getMinBlockZ() + z);
+					if (supportedPlainSlot(level, candidate)) return candidate;
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Whether this slot is interior to its chunk and holds a state the native source track can read. */
+	private static boolean supportedPlainSlot(ServerLevel level, BlockPos slot) {
+		if (slot == null) return false;
+		int x = slot.getX() & 15;
+		int z = slot.getZ() & 15;
+		if (x == 0 || x == 15 || z == 0 || z == 15) return false;
+		if (level.isOutsideBuildHeight(slot)) return false;
+		var state = level.getBlockState(slot);
+		return state.is(net.minecraft.world.level.block.Blocks.STONE)
+			|| state.is(net.minecraft.world.level.block.Blocks.ANDESITE);
 	}
 
 	/** This level's producing driver, built on first use so a level with nothing installed costs nothing. */
