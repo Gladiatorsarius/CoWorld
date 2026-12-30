@@ -93,6 +93,10 @@ final class BandSteps {
      * <p>A block that only changes shape on a neighbour - sand falling, water flowing, a plant popping off, a fence
      * connecting - is not a reactor: its reaction is a block change, which the notification family owns, and the hook
      * the test walks is the read path, not the shape update.
+     *
+     * <p>The list carries a component that only emits a signal too, because the hook walk cannot tell a signal getter
+     * that reads from one that answers: a component that emits names the getter in its own class. Treating it as a
+     * reader over-approximates, which widens the edge set and never narrows it.
      */
     private static final Set<Class<?>> REACTORS = new HashSet<>(List.of(
         Blocks.REDSTONE_WIRE.getClass(), Blocks.REDSTONE_TORCH.getClass(), Blocks.REDSTONE_WALL_TORCH.getClass(),
@@ -104,7 +108,16 @@ final class BandSteps {
         Blocks.COPPER_BULB.getClass(), Blocks.CRAFTER.getClass(),
         Blocks.RAIL.getClass(), Blocks.POWERED_RAIL.getClass(), Blocks.DETECTOR_RAIL.getClass(),
         ShelfBlock.class, AbstractSkullBlock.class, BellBlock.class, BigDripleafBlock.class,
-        StructureBlock.class, TestBlock.class));
+        StructureBlock.class, TestBlock.class,
+        // The rest of the wiki's redstone components: a component that emits a signal names a signal getter in its
+        // own class, so the walk names it whether or not it also reads one. A source is not a reader of another
+        // cell's power, so listing it widens the edge set and never narrows it, and the calibrated sculk sensor is
+        // the one component here whose read is real: the strength it reads sets the vibration it filters for.
+        Blocks.LEVER.getClass(), Blocks.STONE_BUTTON.getClass(), Blocks.STONE_PRESSURE_PLATE.getClass(),
+        Blocks.HEAVY_WEIGHTED_PRESSURE_PLATE.getClass(), Blocks.DAYLIGHT_DETECTOR.getClass(),
+        Blocks.LIGHTNING_ROD.getClass(), Blocks.TARGET.getClass(), Blocks.SCULK_SENSOR.getClass(),
+        Blocks.CALIBRATED_SCULK_SENSOR.getClass(), Blocks.TRIPWIRE_HOOK.getClass(), Blocks.TRIPWIRE.getClass(),
+        Blocks.TRAPPED_CHEST.getClass()));
 
     /**
      * Whether this block reads a redstone signal.

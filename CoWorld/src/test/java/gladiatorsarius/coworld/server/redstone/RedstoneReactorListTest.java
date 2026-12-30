@@ -37,7 +37,11 @@ import org.junit.jupiter.api.Test;
  * which the notification family owns, and not a read of power.
  */
 class RedstoneReactorListTest {
-    /** The read paths a block can override to take a signal. Emitting a signal is not one of them. */
+    /**
+     * The read paths a block can override. The signal getters are here because a mechanism that reads the face it
+     * touches answers through one, and the walk cannot tell that apart from a component that only emits; a component
+     * that emits therefore lands on the list too, which widens the edge set and never narrows it.
+     */
     private static final Set<String> READ_HOOKS = Set.of(
         "handleNeighborChanged", "neighborChanged", "getSignal", "getDirectSignal", "getDirectSignalTo");
 
