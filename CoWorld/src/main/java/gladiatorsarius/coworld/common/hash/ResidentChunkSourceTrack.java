@@ -209,7 +209,10 @@ public final class ResidentChunkSourceTrack {
 			CanonicalWriter writer = new CanonicalWriter().rootCompound();
 			CanonicalNbt.putAll(oldRoot, writer);
 			if (!Arrays.equals(writer.end().toByteArray(), bytes)) {
-				throw new IllegalArgumentException("native source changed outside the supported slot");
+				// The slot itself did change, so this is not a change elsewhere in the chunk: one write of the slot's
+				// new state did not reproduce the capture, which means the capture carries more than that one write.
+				throw new IllegalArgumentException(
+					"native source cannot express the slot's new state in one write");
 			}
 			ChunkCatchUp.Boundary result = new ChunkCatchUp.Boundary(logical, Math.incrementExact(boundary.version()));
 			ChunkCatchUp.Delta metadata = new ChunkCatchUp.Delta(scope, boundary.version(), result);
