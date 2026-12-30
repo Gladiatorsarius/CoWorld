@@ -1,11 +1,16 @@
 package gladiatorsarius.coworld.client;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.UUID;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
+import gladiatorsarius.coworld.common.sync.IdentityStore;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.WorldHave;
 import gladiatorsarius.coworld.common.sync.WorldManifest;
@@ -161,7 +166,9 @@ public final class ClientWorldTransfer {
 		Objects.requireNonNull(levelDirectory, "level directory");
 		if (transfer == null) return false;
 		try {
-			transfer.install(levelDirectory);
+			// The world this transfer carries is the only world whose chunk state may be kept: a directory that names
+			// another world (or none) is replaced whole, because its region files are not this world's chunks.
+			transfer.install(levelDirectory, carriesThisWorld(levelDirectory));
 			status = Status.INSTALLED;
 			return true;
 		} catch (IOException | SyncFailure failed) {
@@ -189,6 +196,24 @@ public final class ClientWorldTransfer {
 		transfer = null;
 		status = Status.NONE;
 		reason = null;
+	}
+
+	/**
+	 * Whether the level directory at this path already holds this transfer's world, by the identity record the child's
+	 * own server writes into its save. A directory without one was never run as this world here, so nothing in it is
+	 * kept.
+	 */
+	private boolean carriesThisWorld(Path levelDirectory) {
+		SyncPackets.WorldManifest offered = wire;
+		if (offered == null) return false;
+		Path record = levelDirectory.resolve(IdentityStore.WORLD_FILE);
+		try {
+			if (!Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS)) return false;
+			return UUID.fromString(Files.readString(record, StandardCharsets.UTF_8).trim()).equals(offered.worldUuid());
+		} catch (IOException | IllegalArgumentException unreadable) {
+			// An unreadable or malformed record names no world, and an unidentified directory is never kept.
+			return false;
+		}
 	}
 
 	private static String revisionName(byte[] revision) {

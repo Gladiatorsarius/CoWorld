@@ -140,6 +140,49 @@ class WorldBootstrapInstallTest {
 				new byte[32])));
 	}
 
+	/** The directory the capture staged its verified copy in. */
+	private Path staged() throws IOException {
+		try (Stream<Path> store = Files.list(temp.resolve("store"))) {
+			return store.filter(Files::isDirectory).findFirst().orElseThrow();
+		}
+	}
+
+	@Test
+	void aReplaceKeepsTheChunkStateOfTheSameWorldWhenAsked() throws Exception {
+		Path level = temp.resolve("child").resolve("world-test");
+		Path region = Files.createDirectories(level.resolve("region"));
+		Files.writeString(region.resolve("r.0.0.mca"), "chunks", StandardCharsets.UTF_8);
+		Path entities = Files.createDirectories(level.resolve("entities"));
+		Files.writeString(entities.resolve("r.0.0.mca"), "entities", StandardCharsets.UTF_8);
+		Files.writeString(level.resolve("session.lock"), "lock", StandardCharsets.UTF_8);
+
+		try (WorldBootstrapStaging staging = capture(save())) {
+			WorldBootstrapInstall.replace(staging.manifest(), staged(), level, true);
+
+			assertEquals("chunks", Files.readString(level.resolve("region/r.0.0.mca")),
+				"the region files are the chunks a rejoin reuses, and a replace that drops them leaves nothing to reuse");
+			assertEquals("entities", Files.readString(level.resolve("entities/r.0.0.mca")));
+			assertFalse(Files.exists(level.resolve("session.lock")),
+				"a session lock names a process that is over, and the child writes its own");
+			assertEquals("level", Files.readString(level.resolve("level.dat")),
+				"the entries this revision does select are the new copy's, not the old one's");
+		}
+	}
+
+	@Test
+	void aReplaceWithoutTheFlagDropsWhatTheDirectoryHeld() throws Exception {
+		Path level = temp.resolve("child").resolve("world-test");
+		Path region = Files.createDirectories(level.resolve("region"));
+		Files.writeString(region.resolve("r.0.0.mca"), "chunks", StandardCharsets.UTF_8);
+
+		try (WorldBootstrapStaging staging = capture(save())) {
+			WorldBootstrapInstall.replace(staging.manifest(), staged(), level);
+
+			assertFalse(Files.exists(level.resolve("region/r.0.0.mca")),
+				"a directory nothing vouches for as this world is replaced whole");
+		}
+	}
+
 	@Test
 	void refusesToWorkWithoutItsInputs() throws Exception {
 		assertThrows(NullPointerException.class, () -> WorldBootstrapInstall.write(null, temp.resolve("x")));
