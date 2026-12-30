@@ -1304,7 +1304,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (installs != null) installs.forget(attemptId);
 		var intake = handBackIntake;
 		if (intake != null) intake.assembly().forget(attemptId);
-=======
 	}
 
 	/**
