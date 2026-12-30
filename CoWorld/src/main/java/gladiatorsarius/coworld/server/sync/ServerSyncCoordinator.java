@@ -620,6 +620,38 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/** The session bound under this id, or null once it has closed. */
+	/**
+	 * Whether this player still has snapshot parts in flight. A second snapshot would replace the unfinished set, and
+	 * the receiver holds one assembly per session, so the plan keeps this session's place instead.
+	 */
+	public boolean snapshotBusy(ServerPlayer player) {
+		SnapshotSession session = snapshotSessions.get(player);
+		return session != null && session.parts.pending(session.sessionId);
+	}
+
+	/**
+	 * Whether this player's execution files are still being admitted.
+	 *
+	 * <p>The child is started from the revision the client published, so until admission ends there is nothing on the
+	 * client to install a chunk into: a capture taken now would sit in a queue that only the admission nobody is
+	 * waiting for could drain, which is what grew the heap until the server died.
+	 */
+	public boolean admissionPending(ServerPlayer player) {
+		Session session = sessions.get(player);
+		if (session == null || session.cacheAdmitted) return false;
+		var admission = session.admission;
+		return admission == null || admission.phase() != SyncAdmission.Phase.ADMITTED;
+	}
+
+	/** The admission phase this session is in, for the claim round's own line. */
+	public String phaseOf(UUID sessionId) {
+		Session session = sessionById(sessionId);
+		if (session == null) return "none";
+		if (session.cacheAdmitted) return "cache";
+		var admission = session.admission;
+		return admission == null ? "preparing" : admission.phase().name().toLowerCase(java.util.Locale.ROOT);
+	}
+
 	Session sessionById(UUID sessionId) {
 		return sessionsById.get(sessionId);
 	}
