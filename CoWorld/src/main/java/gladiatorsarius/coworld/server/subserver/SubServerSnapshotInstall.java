@@ -530,11 +530,15 @@ public final class SubServerSnapshotInstall {
 		public synchronized boolean accept(SnapshotPackets.Snapshot snapshot) {
 			if (snapshot == null) return false;
 			var session = ownership.session();
-			if (session.isEmpty() || !session.get().equals(snapshot.sessionId())) {
+			if (session.isPresent() && !session.get().equals(snapshot.sessionId())) {
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 					snapshot.x() + "," + snapshot.z(), "another session");
 				return false;
 			}
+			// A snapshot that arrives before this child has been told its session is still this child's: the link is
+			// ordered, so the frame that names the session is behind it, and the drain refuses anything that does not
+			// match by then. Refusing here instead cost the unit its snapshot whenever the child was handed one in the
+			// first frames after the link came up, which is exactly when a preparing unit's snapshot arrives.
 			for (var queued : waiting) {
 				if (sameBoundary(queued, snapshot)) return false;
 			}
