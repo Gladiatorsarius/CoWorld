@@ -159,6 +159,11 @@ public final class ClientChain {
 	public static final int CLAIM_TIMEOUT_TICKS = 3_600;
 	/** A hand-back is bounded by the server's own grace and transfer budget. */
 	public static final int HAND_BACK_TIMEOUT_TICKS = 1_200;
+	/**
+	 * How long a test's teardown waits for the child it launched to exit. A disconnect stops the child, and the next
+	 * test's join must not overlap that shutdown; a session that launched no child waits this long once and moves on.
+	 */
+	public static final int CHILD_EXIT_GRACE_TICKS = 200;
 
 	private ClientChain() {
 	}
@@ -263,10 +268,26 @@ public final class ClientChain {
 		context.waitForScreen(TitleScreen.class);
 	}
 
-	/** Ends the connection and puts the client back on the title screen. */
+	/**
+	 * Ends the connection and puts the client back on the title screen, once the child this session launched is gone.
+	 *
+	 * <p>The next test joins as soon as this returns, and a join that starts while the previous child is still shutting
+	 * down shares this client's own bridge and its world staging with it. The claim test failed that way: its join got
+	 * the world transfer complete and then never published a revision, while the previous child's exit and hand-back
+	 * lines landed inside the new session. The wait is bounded and never fails, because a session that launched no child
+	 * has nothing to wait for and the test that follows reports its own links.
+	 */
 	public static void leave(ClientGameTestContext context) {
 		disconnect(context);
 		backToTitle(context);
+		try (Capture tail = Capture.install()) {
+			for (int waited = 0; waited <= CHILD_EXIT_GRACE_TICKS; waited += POLL_TICKS) {
+				if (tail.firstContaining(CHILD_EXITED) != null) {
+					return;
+				}
+				context.waitTicks(POLL_TICKS);
+			}
+		}
 	}
 
 	/**
