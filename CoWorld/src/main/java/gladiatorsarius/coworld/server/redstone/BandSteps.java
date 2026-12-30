@@ -87,8 +87,8 @@ final class BandSteps {
      *
      * <p>This is a list of reactors rather than a list of the blocks that do not read. A vanilla block that is not on
      * it provably reads nothing, and {@code RedstoneReactorListTest} walks every registered vanilla block and fails if
-     * one overrides a redstone read hook without being on it, so the list cannot silently fall behind the bundle. A
-     * block outside the vanilla namespace is not ours to prove and reads.
+     * one declares a redstone read hook, or names a signal reader in its class bytes, without being on it, so the list
+     * cannot silently fall behind the bundle. A block outside the vanilla namespace is not ours to prove and reads.
      *
      * <p>A block that only changes shape on a neighbour - sand falling, water flowing, a plant popping off, a fence
      * connecting - is not a reactor: its reaction is a block change, which the notification family owns, and the hook
@@ -117,7 +117,7 @@ final class BandSteps {
         var block = state.getBlock();
         var key = BuiltInRegistries.BLOCK.getResourceKey(block).orElse(null);
         if (key == null || !"minecraft".equals(key.identifier().getNamespace())) return true;
-        for (var type = block.getClass(); type != null && type != Block.class; type = type.getSuperclass()) {
+        for (Class<?> type = block.getClass(); type != null && type != Block.class; type = type.getSuperclass()) {
             if (REACTORS.contains(type)) return true;
         }
         return false;
