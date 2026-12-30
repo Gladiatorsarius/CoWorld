@@ -330,26 +330,43 @@ public final class ClientChain {
 	public static String await(ClientGameTestContext context, Capture capture, List<String> wanted,
 							   List<String> broken, List<String> brokenAnywhere, int ticks, String failure) {
 		for (int waited = 0; ; waited += POLL_TICKS) {
+			// The earliest of these lines decides, not the list it is in: a stop line the client logged after the line
+			// this wait is for is a later event, and letting it answer a wait it came after turns a chain that got
+			// there into a failure at the step before it.
+			int earliest = Integer.MAX_VALUE;
+			String earliestLine = null;
+			boolean earliestBroken = false;
 			for (String needle : brokenAnywhere) {
-				String line = capture.firstContaining(needle);
-				if (line != null) {
-					trace("stopped", failure + " :: " + line);
-					throw new AssertionError(failure + ". The client reported: " + line);
+				int index = capture.indexContaining(needle);
+				if (index >= 0 && index < earliest) {
+					earliest = index;
+					earliestLine = capture.lineAt(index);
+					earliestBroken = true;
 				}
 			}
 			for (String prefix : broken) {
-				String line = capture.first(prefix);
-				if (line != null) {
-					trace("stopped", failure + " :: " + line);
-					throw new AssertionError(failure + ". The client reported: " + line);
+				int index = capture.indexStartingWith(prefix);
+				if (index >= 0 && index < earliest) {
+					earliest = index;
+					earliestLine = capture.lineAt(index);
+					earliestBroken = true;
 				}
 			}
 			for (String prefix : wanted) {
-				String line = capture.first(prefix);
-				if (line != null) {
-					trace("ok", line);
-					return line;
+				int index = capture.indexStartingWith(prefix);
+				if (index >= 0 && index < earliest) {
+					earliest = index;
+					earliestLine = capture.lineAt(index);
+					earliestBroken = false;
 				}
+			}
+			if (earliestBroken) {
+				trace("stopped", failure + " :: " + earliestLine);
+				throw new AssertionError(failure + ". The client reported: " + earliestLine);
+			}
+			if (earliestLine != null) {
+				trace("ok", earliestLine);
+				return earliestLine;
 			}
 			if (waited >= ticks) {
 				trace("timeout", failure);
@@ -382,26 +399,45 @@ public final class ClientChain {
 									  List<String> broken, List<String> brokenAnywhere, int ticks,
 									  String failure) {
 		for (int waited = 0; ; waited += POLL_TICKS) {
+			// Whichever of these lines the client logged first decides, not which list it is in: a refusal that came
+			// after the line this wait is for is a later event, and reading it as the answer turned a chain that had
+			// installed the unit, answered readiness and taken the commit into "no unit was ever offered".
+			int earliest = Integer.MAX_VALUE;
+			String earliestLine = null;
+			boolean earliestBroken = false;
 			for (String needle : brokenAnywhere) {
-				String line = capture.firstContaining(needle);
-				if (line != null) {
-					trace("stopped", failure + " :: " + line);
-					throw new AssertionError(failure + ". The client reported: " + line);
+				int index = capture.indexContaining(needle);
+				if (index >= 0 && index < earliest) {
+					earliest = index;
+					earliestLine = capture.lineAt(index);
+					earliestBroken = true;
 				}
 			}
 			for (String prefix : broken) {
-				String line = capture.first(prefix);
-				if (line != null) {
-					trace("stopped", failure + " :: " + line);
-					throw new AssertionError(failure + ". The client reported: " + line);
+				int index = capture.indexStartingWith(prefix);
+				if (index >= 0 && index < earliest) {
+					earliest = index;
+					earliestLine = capture.lineAt(index);
+					earliestBroken = true;
 				}
 			}
 			for (String needle : wanted) {
-				String line = capture.firstContaining(needle);
-				if (line != null) {
-					trace("ok", line);
-					return line;
+				int index = capture.indexContaining(needle);
+				if (index >= 0 && index < earliest) {
+					earliest = index;
+					earliestLine = capture.lineAt(index);
+					earliestBroken = false;
 				}
+			}
+			if (earliestBroken) {
+				trace("stopped", failure + " :: " + earliestLine);
+				throw new AssertionError(failure + ". The client reported: " + earliestLine);
+			}
+			if (earliestLine != null) {
+				trace("ok", earliestLine);
+				return earliestLine;
+			}
+			for (String needle : wanted) {
 				if (childLogContains(needle)) {
 					trace("ok", needle + " (child log)");
 					return needle;
@@ -663,6 +699,31 @@ public final class ClientChain {
 		/** The index of the captured line that is exactly {@code line}, or -1. */
 		public int indexOf(String line) {
 			return lines.indexOf(line);
+		}
+
+		/** The index of the first captured line that contains {@code needle}, or -1. */
+		public int indexContaining(String needle) {
+			for (int index = 0; index < lines.size(); index++) {
+				if (lines.get(index).contains(needle)) {
+					return index;
+				}
+			}
+			return -1;
+		}
+
+		/** The index of the first captured line that starts with {@code prefix}, or -1. */
+		public int indexStartingWith(String prefix) {
+			for (int index = 0; index < lines.size(); index++) {
+				if (lines.get(index).startsWith(prefix)) {
+					return index;
+				}
+			}
+			return -1;
+		}
+
+		/** The captured line at {@code index}, or null when the buffer does not hold one. */
+		public String lineAt(int index) {
+			return index < 0 || index >= lines.size() ? null : lines.get(index);
 		}
 
 		/** The first captured line at or after {@code from} that contains {@code needle}, or null. */
