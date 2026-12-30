@@ -9,8 +9,9 @@ import gladiatorsarius.coworld.common.log.CoWorldLog;
  * no claim stays on vanilla's level-global source, which is what the line counts as unscoped. Both counters are guarded:
  * with debug off neither is touched, so a dispatch pays one volatile read and nothing else, and no tick allocates.
  *
- * <p>The counters are per server thread and are flushed once per level tick, which is the tick the line names. A tick
- * that routed nothing writes no line, so an idle server says nothing.
+ * <p>The counters are shared by the process and flushed once per level tick, on the server thread that runs that tick.
+ * A server holding several levels therefore writes one line per level per tick, each naming that level's game time, and
+ * a tick that routed nothing writes no line at all.
  */
 public final class AdapterRngRouting {
 	private static int routed;
