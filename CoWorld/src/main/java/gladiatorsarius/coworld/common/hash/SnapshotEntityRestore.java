@@ -1,8 +1,10 @@
 package gladiatorsarius.coworld.common.hash;
 
+import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -17,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -34,6 +37,10 @@ import java.util.UUID;
  *
  * <p>Fail closed: an unknown entity type, a member whose saved data cannot be loaded, a group that is incomplete, and
  * an entity that already exists elsewhere in the level all refuse the whole replacement before anything is removed.
+ * The one identity that does not refuse is the player this destination is connected to: the engine keeps players
+ * outside the chunk's own entity set, so that identity is always held elsewhere, and it is the same player rather than
+ * a duplicate. It stays where it is, the snapshot's copy of it is not created, and the line says which identity that
+ * was.
  *
  * <p>Server thread only, at a paused tail.
  */
@@ -73,6 +80,40 @@ public final class SnapshotEntityRestore {
 		}
 	}
 
+	/**
+	 * What the destination's held identities mean for one replacement: the members that stay where they are because
+	 * they are the player this destination is connected to, or the first identity that still refuses.
+	 */
+	record IdentityDecision(Set<UUID> kept, UUID refused) {
+		boolean refused() {
+			return refused != null;
+		}
+	}
+
+	/**
+	 * Which members are the destination's own player, and which identity refuses the replacement.
+	 *
+	 * <p>An identity the level holds somewhere other than this chunk is a duplicate and refuses, with one exception:
+	 * a player. The engine keeps players outside the chunk's own entity set, so a snapshot that carries the player
+	 * connected to this destination always finds that identity held elsewhere, and refusing it would refuse every
+	 * install of every chunk that player stands in. That player is the same player, not a duplicate, so it stays and
+	 * the snapshot's copy of it is not created. Nothing else is exempt.
+	 */
+	static IdentityDecision decideIdentities(Set<UUID> memberIds, Set<UUID> heldElsewhere, Set<UUID> playersElsewhere,
+			Set<UUID> currentIds) {
+		Objects.requireNonNull(memberIds, "memberIds");
+		Objects.requireNonNull(heldElsewhere, "heldElsewhere");
+		Objects.requireNonNull(playersElsewhere, "playersElsewhere");
+		Objects.requireNonNull(currentIds, "currentIds");
+		var kept = new HashSet<UUID>();
+		for (var id : memberIds) {
+			if (!heldElsewhere.contains(id) || currentIds.contains(id)) continue;
+			if (!playersElsewhere.contains(id)) return new IdentityDecision(Set.of(), id);
+			kept.add(id);
+		}
+		return new IdentityDecision(Set.copyOf(kept), null);
+	}
+
 	private SnapshotEntityRestore() {
 	}
 
@@ -92,6 +133,31 @@ public final class SnapshotEntityRestore {
 		}
 		var graph = SnapshotEntityGraph.stage(batch);
 		var members = graph.members(position);
+		var memberIds = new HashSet<UUID>();
+		var heldElsewhere = new HashSet<UUID>();
+		var playersElsewhere = new HashSet<UUID>();
+		for (var member : members) {
+			memberIds.add(member.uuid());
+			var elsewhere = level.getEntity(member.uuid());
+			if (elsewhere == null) continue;
+			heldElsewhere.add(member.uuid());
+			if (elsewhere instanceof ServerPlayer) playersElsewhere.add(member.uuid());
+		}
+		var currentIds = new HashSet<UUID>();
+		for (var entity : current) currentIds.add(entity.getUUID());
+		var identities = decideIdentities(memberIds, heldElsewhere, playersElsewhere, currentIds);
+		if (identities.refused()) {
+			return new Result(Outcome.REFUSED_IDENTITY_IN_USE, identities.refused().toString());
+		}
+		if (!identities.kept().isEmpty()) {
+			var kept = identities.kept();
+			for (var member : members) {
+				if (!kept.contains(member.uuid())) continue;
+				CoWorldLog.info("[install] entity kept as the destination's own player uuid={} type={}",
+					member.uuid(), member.type());
+			}
+			members = members.stream().filter(member -> !kept.contains(member.uuid())).toList();
+		}
 		var byId = new LinkedHashMap<UUID, SnapshotEntityGraph.Member>();
 		for (var member : members) {
 			byId.put(member.uuid(), member);
@@ -118,12 +184,6 @@ public final class SnapshotEntityRestore {
 			}
 			loaded.put(member.uuid(), new EntityRestoreCore.Loaded(entity, member.vehicle().orElse(null),
 				member.passengers()));
-		}
-		for (var member : members) {
-			var elsewhere = level.getEntity(member.uuid());
-			if (elsewhere != null && !current.contains(elsewhere)) {
-				return new Result(Outcome.REFUSED_IDENTITY_IN_USE, member.uuid().toString());
-			}
 		}
 		try {
 			EntityRestoreCore.removeDeepestFirst(current);
