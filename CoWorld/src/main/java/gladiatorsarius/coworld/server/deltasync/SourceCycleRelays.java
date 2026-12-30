@@ -113,8 +113,9 @@ public final class SourceCycleRelays {
 		if (relay != null) return;
 		var level = heights.of(dimension);
 		if (level == null) return;
-		var opened = SourceCycleRelay.opened(offer.unit(), current.generation(), level, current.installedTick(),
-			current.bytes(), (capturedDimension, x, z, tick) -> baselines.at(Identifier.tryParse(capturedDimension),
+		var opened = SourceCycleRelay.opened(offer.unit(), current.generation(), level, limits,
+			current.installedTick(), current.bytes(),
+			(capturedDimension, x, z, tick) -> baselines.at(Identifier.tryParse(capturedDimension),
 				new ChunkPos(x, z), tick), cycle -> { },
 			(resendDimension, x, z, tick) -> resends.resend(session, Identifier.tryParse(resendDimension),
 				new ChunkPos(x, z), tick));
