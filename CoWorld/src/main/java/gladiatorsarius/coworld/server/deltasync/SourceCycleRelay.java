@@ -219,6 +219,21 @@ public final class SourceCycleRelay {
 					return false;
 				}
 				if (!differing.isEmpty()) {
+					for (var slot : differing) {
+						var position = slot.position();
+						int cellX = position.getX() & 15, cellZ = position.getZ() & 15;
+						if (cellX == 0 || cellX == 15 || cellZ == 0 || cellZ == 15
+							|| level.isOutsideBuildHeight(position)) {
+							// An edge cell belongs to the border band another owner decides, and a record that carried
+							// one is one the destination's own restore refuses. The tick is refused whole rather than
+							// split, and the chunk takes the documented recovery: a fresh snapshot.
+							CoWorldLog.info("[deltasync] source relay stopped chunk={} reason={} differing={}",
+								target.x() + "," + target.z(),
+								"the tick changed a cell another owner's border decides", differing.size());
+							resends.resend(dimension, target.x(), target.z(), completedTick);
+							return false;
+						}
+					}
 					var slots = new ArrayList<ResidentChangeRecord.Slot>(differing.size());
 					for (var slot : differing) {
 						slots.add(new ResidentChangeRecord.Slot(slot.position(), slot.before(), slot.after()));

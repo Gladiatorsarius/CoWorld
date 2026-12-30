@@ -97,6 +97,20 @@ class SourceCycleRelayTest {
 	}
 
 	@Test
+	void aTickThatChangedAnEdgeCellAsksForAFreshSnapshot() {
+		var sent = new ArrayList<CyclePackets.Cycle>();
+		var resends = new ArrayList<String>();
+		// Cell x=0 is the chunk's edge, which the border band's owner decides: a record carrying it is one the
+		// destination's restore refuses, so the tick cannot travel at all.
+		var relay = relay((level, chunk, before, after, dimension, limits) -> List.of(
+			slot(1, STONE, ANDESITE), slot(0, STONE, ANDESITE)), captured(), sent, resends);
+
+		assertFalse(relay.tick(11L));
+		assertTrue(sent.isEmpty());
+		assertEquals(List.of("3,-7@11"), resends);
+	}
+
+	@Test
 	void aRelaySeededFromAFreshSnapshotCarriesThatSnapshotVersionAsItsBase() {
 		var sent = new ArrayList<CyclePackets.Cycle>();
 		var resends = new ArrayList<String>();
