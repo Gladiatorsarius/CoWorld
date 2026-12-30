@@ -8,6 +8,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -196,27 +197,26 @@ public final class ResidentChunkSourceTrack {
 				boundary = new ChunkCatchUp.Boundary(logical, boundary.version());
 				return Optional.empty();
 			}
-			BlockSectionFormat.PaletteEntry oldEntry = entry(oldRoot, selected);
-			ResidentChunkDeltaInstall.SlotState from = slotState(oldEntry);
-			BlockSectionFormat.PaletteEntry newEntry = entry(newRoot, selected);
-			ResidentChunkDeltaInstall.SlotState to = slotState(newEntry);
-			if (from == to) throw new IllegalArgumentException("native source changed outside the supported slot");
-			BlockSectionFormat.setState(oldRoot.getList("blocks")
-					.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list")),
-				sectionY(selected.getY()),
-				BlockSectionFormat.cellIndex(selected.getX() & 15, selected.getY() & 15, selected.getZ() & 15),
-				newEntry.state(), newEntry.properties());
+			List<ResidentChunkDeltaInstall.Slot> changes = changedSlots(oldRoot, newRoot);
+			var blockList = oldRoot.getList("blocks")
+				.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
+			for (var slot : changes) {
+				var position = slot.position();
+				BlockSectionFormat.setState(blockList, sectionY(position.getY()),
+					BlockSectionFormat.cellIndex(position.getX() & 15, position.getY() & 15, position.getZ() & 15),
+					slot.to().id(), new CompoundTag());
+			}
 			CanonicalWriter writer = new CanonicalWriter().rootCompound();
 			CanonicalNbt.putAll(oldRoot, writer);
 			if (!Arrays.equals(writer.end().toByteArray(), bytes)) {
-				// The slot itself did change, so this is not a change elsewhere in the chunk: one write of the slot's
-				// new state did not reproduce the capture, which means the capture carries more than that one write.
+				// The cells themselves did change, so this is not a change elsewhere in the chunk: writing every one of
+				// them did not reproduce the capture, which means the tick carries more than those writes.
 				throw new IllegalArgumentException(
-					"native source cannot express the slot's new state in one write");
+					"native source cannot express the tick's slot changes in one record");
 			}
 			ChunkCatchUp.Boundary result = new ChunkCatchUp.Boundary(logical, Math.incrementExact(boundary.version()));
 			ChunkCatchUp.Delta metadata = new ChunkCatchUp.Delta(scope, boundary.version(), result);
-			ResidentChunkDeltaInstall.Change change = new ResidentChunkDeltaInstall.Change(metadata, selected, from, to,
+			ResidentChunkDeltaInstall.Change change = new ResidentChunkDeltaInstall.Change(metadata, changes,
 				CanonicalChunkHasher.hex(CanonicalChunkHasher.hash(bytes)));
 			this.previous = bytes;
 			this.childTick = captureTick;
@@ -245,6 +245,50 @@ public final class ResidentChunkSourceTrack {
 			List.copyOf(entities), partitions);
 		if (!current.getAsBoolean()) throw new IllegalStateException("native source authority or eligibility expired");
 		return bytes;
+	}
+
+	/**
+	 * Every cell these two captures disagree about, in canonical order, bounded by what one record carries. The caller
+	 * proves the tick by substituting all of them; a cell the source may not carry - an edge cell another owner's border
+	 * decides, an unsupported state, a block entity's slot - refuses the whole tick instead of being skipped, because a
+	 * partial change set would install a state the producer never produced.
+	 */
+	private List<ResidentChunkDeltaInstall.Slot> changedSlots(CompoundTag before, CompoundTag after) {
+		var beforeRows = before.getList("blocks")
+			.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
+		var afterRows = after.getList("blocks")
+			.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
+		if (beforeRows.size() != afterRows.size()) {
+			throw new IllegalArgumentException("native source changed the chunk's section rows");
+		}
+		var changes = new ArrayList<ResidentChunkDeltaInstall.Slot>();
+		for (int row = 0; row < beforeRows.size(); row++) {
+			var beforeSection = BlockSectionFormat.decodeSection((CompoundTag) beforeRows.get(row));
+			var afterSection = BlockSectionFormat.decodeSection((CompoundTag) afterRows.get(row));
+			if (beforeSection.y() != afterSection.y()) {
+				throw new IllegalArgumentException("native source changed the chunk's section order");
+			}
+			for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) {
+				var oldEntry = beforeSection.entry(cell);
+				var newEntry = afterSection.entry(cell);
+				if (BlockSectionFormat.key(oldEntry.state(), oldEntry.properties())
+					.equals(BlockSectionFormat.key(newEntry.state(), newEntry.properties()))) {
+					continue;
+				}
+				var position = new BlockPos((target.getPos().x() << 4) + (cell & 15),
+					(beforeSection.y() << 4) + (cell >> 8), (target.getPos().z() << 4) + ((cell >> 4) & 15));
+				if (onChunkEdge(position) || target.isOutsideBuildHeight(position)) {
+					throw new IllegalArgumentException("native source changed a cell it may not carry");
+				}
+				changes.add(new ResidentChunkDeltaInstall.Slot(position, slotState(oldEntry), slotState(newEntry)));
+				if (changes.size() > ResidentChangeRecord.MAX_SLOTS) {
+					throw new IllegalArgumentException(
+						"native source changed more slots in one tick than one record carries");
+				}
+			}
+		}
+		if (changes.isEmpty()) throw new IllegalArgumentException("native source changed outside the supported slots");
+		return changes;
 	}
 
 	private static BlockSectionFormat.PaletteEntry entry(CompoundTag root, BlockPos slot) {

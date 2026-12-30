@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.hash;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -121,11 +122,20 @@ public final class SnapshotEnvelopeBatch {
 
 	/** Checks just the selected block-entity position; the caller validates the complete block_entities field. */
 	List<PalettedContainer<BlockState>> stageBlockPalettes(ChunkPos position, BlockPos selected, LevelHeightAccessor target) {
+		return stageBlockPalettes(position, List.of(selected), target);
+	}
+
+	/** Stages the block palettes, refusing a snapshot block entity at any slot the caller is about to replace. */
+	List<PalettedContainer<BlockState>> stageBlockPalettes(ChunkPos position, Collection<BlockPos> selected,
+			LevelHeightAccessor target) {
 		var root = envelopes.get(position).root();
 		for (var node : root.getList("block_entities").orElseThrow()) {
-			if (node instanceof CompoundTag row && IntTag.valueOf(selected.getX()).equals(row.get("x"))
-				&& IntTag.valueOf(selected.getY()).equals(row.get("y")) && IntTag.valueOf(selected.getZ()).equals(row.get("z"))) {
-				throw new IllegalArgumentException("native block restore source slot has a snapshot block entity");
+			if (!(node instanceof CompoundTag row)) continue;
+			for (var slot : selected) {
+				if (IntTag.valueOf(slot.getX()).equals(row.get("x")) && IntTag.valueOf(slot.getY()).equals(row.get("y"))
+					&& IntTag.valueOf(slot.getZ()).equals(row.get("z"))) {
+					throw new IllegalArgumentException("native block restore source slot has a snapshot block entity");
+				}
 			}
 		}
 		return BlockSnapshotRestore.stage(root.getList("blocks").orElseThrow(), target);

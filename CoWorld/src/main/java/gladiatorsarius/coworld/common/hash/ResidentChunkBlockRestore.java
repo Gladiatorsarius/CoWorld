@@ -5,6 +5,11 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
@@ -44,47 +49,111 @@ public final class ResidentChunkBlockRestore {
 	// The full-root install can add a read-only verifier inside the same rollback scope, before dirty marking.
 	static void replaceAtPausedTickTail(ServerLevel level, LevelChunk target, BlockPos selected,
 			BlockState expectedOld, SnapshotEnvelopeBatch batch, Runnable verifyBeforeDirty) {
-		var pos = selected.immutable();
+		replaceAtPausedTickTail(level, target, Map.of(Objects.requireNonNull(selected, "selected").immutable(),
+			Objects.requireNonNull(expectedOld, "expectedOld")), batch, verifyBeforeDirty);
+	}
+
+	/**
+	 * Replaces every slot of one tick's change set in one paused-tail step: each cell must still hold the state the
+	 * caller says it replaced, every other cell of the chunk must already equal the staged capture, and a failure
+	 * anywhere puts every replaced cell back before it is reported. A redstone tick moves many slots of one chunk at
+	 * once, and a chunk that installed only part of that set would hold a state no producer ever produced, so the set
+	 * is all-or-nothing rather than a loop of independent single-slot restores.
+	 */
+	public static void replaceAtPausedTickTail(ServerLevel level, LevelChunk target,
+			Map<BlockPos, BlockState> expectedOld, SnapshotEnvelopeBatch batch) {
+		replaceAtPausedTickTail(level, target, expectedOld, batch, () -> {});
+	}
+
+	// The full-root install can add a read-only verifier inside the same rollback scope, before dirty marking.
+	static void replaceAtPausedTickTail(ServerLevel level, LevelChunk target, Map<BlockPos, BlockState> expectedOld,
+			SnapshotEnvelopeBatch batch, Runnable verifyBeforeDirty) {
+		Objects.requireNonNull(expectedOld, "expectedOld");
+		Objects.requireNonNull(batch, "batch");
+		Objects.requireNonNull(verifyBeforeDirty, "verifyBeforeDirty");
+		if (expectedOld.isEmpty() || expectedOld.size() > ResidentChangeRecord.MAX_SLOTS) {
+			throw new IllegalArgumentException("native block restore requires 1.." + ResidentChangeRecord.MAX_SLOTS
+				+ " slots");
+		}
+		var positions = new ArrayList<BlockPos>(expectedOld.size());
+		for (var entry : expectedOld.entrySet()) {
+			positions.add(Objects.requireNonNull(entry.getKey(), "position").immutable());
+			Objects.requireNonNull(entry.getValue(), "expected old state");
+		}
 		var chunk = target.getPos();
 		if (!level.getServer().isSameThread() || level.isHandlingTick() || target.getLevel() != level
 			|| target.getClass() != LevelChunk.class || level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) != target) {
 			throw new IllegalStateException("not the resident destination chunk at its paused block boundary");
 		}
-		int x = pos.getX() & 15, y = pos.getY() & 15, z = pos.getZ() & 15;
-		if (!batch.unit().dimension().equals(level.dimension().identifier()) || !batch.unit().chunks().equals(Set.of(chunk))
-			|| !BlockEventCapture.inChunk(pos, chunk.x(), chunk.z()) || target.isOutsideBuildHeight(pos)
-			|| x == 0 || x == 15 || z == 0 || z == 15) {
-			throw new IllegalArgumentException("native block restore requires an interior position in the exact singleton unit");
+		if (!batch.unit().dimension().equals(level.dimension().identifier()) || !batch.unit().chunks().equals(Set.of(chunk))) {
+			throw new IllegalArgumentException("native block restore requires the exact singleton unit");
 		}
 		if (batch.blockRowsTick(chunk) != level.getGameTime()) throw new IllegalArgumentException("native block restore tick mismatch");
 		if (SnapshotAdapter.load().isEmpty()) throw new IllegalStateException("snapshot adapter unavailable");
-		if (target.getBlockState(pos) != expectedOld) throw new IllegalArgumentException("native block restore old state mismatch");
-		if (target.getBlockEntities().containsKey(pos) || target.getBlockEntityNbt(pos) != null) {
-			throw new IllegalArgumentException("native block restore selected slot has a live or packed block entity");
+		var seen = new HashSet<Long>();
+		for (var pos : positions) {
+			int x = pos.getX() & 15, y = pos.getY() & 15, z = pos.getZ() & 15;
+			if (!BlockEventCapture.inChunk(pos, chunk.x(), chunk.z()) || target.isOutsideBuildHeight(pos)
+				|| x == 0 || x == 15 || z == 0 || z == 15) {
+				throw new IllegalArgumentException("native block restore requires interior positions in the exact singleton unit");
+			}
+			if (!seen.add((long) target.getSectionIndex(pos.getY()) << 20 | (long) BlockSectionFormat.cellIndex(x, y, z))) {
+				throw new IllegalArgumentException("native block restore names one cell twice");
+			}
+			if (target.getBlockState(pos) != expectedOld.get(pos)) {
+				throw new IllegalArgumentException("native block restore old state mismatch");
+			}
+			if (target.getBlockEntities().containsKey(pos) || target.getBlockEntityNbt(pos) != null) {
+				throw new IllegalArgumentException("native block restore selected slot has a live or packed block entity");
+			}
 		}
-		var staged = batch.stageBlockPalettes(chunk, pos, target);
+		var staged = batch.stageBlockPalettes(chunk, positions, target);
 		var live = target.getSections().clone();
-		int si = target.getSectionIndex(pos.getY());
-		var section = live[si];
-		var expectedNew = staged.get(si).get(x, y, z);
-		if (section.getClass() != LevelChunkSection.class || !supported(level, pos, expectedOld, expectedNew)) {
-			throw new UnsupportedBlockPairException("native block restore unsupported block pair");
+		var expectedNew = new HashMap<BlockPos, BlockState>();
+		var sectionIndex = new HashMap<BlockPos, Integer>();
+		for (var pos : positions) {
+			int si = target.getSectionIndex(pos.getY());
+			var expected = staged.get(si).get(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
+			if (live[si].getClass() != LevelChunkSection.class
+				|| !supported(level, pos, expectedOld.get(pos), expected)) {
+				throw new UnsupportedBlockPairException("native block restore unsupported block pair");
+			}
+			expectedNew.put(pos, expected);
+			sectionIndex.put(pos, si);
 		}
-		if (!matches(target, live, staged, si, x, y, z, expectedOld)) {
+		if (!matches(target, live, staged, expectedOld)) {
 			throw new IllegalArgumentException("native block restore found other block differences");
 		}
 		try {
-			if (section.setBlockState(x, y, z, expectedNew) != expectedOld
-				|| target.getBlockState(pos) != expectedNew || !matches(target, live, staged, si, x, y, z, expectedNew)) {
+			for (var pos : positions) {
+				int x = pos.getX() & 15, y = pos.getY() & 15, z = pos.getZ() & 15;
+				var section = live[sectionIndex.get(pos)];
+				if (section.setBlockState(x, y, z, expectedNew.get(pos)) != expectedOld.get(pos)
+					|| target.getBlockState(pos) != expectedNew.get(pos)) {
+					throw new IllegalStateException("native installed block state differs");
+				}
+			}
+			if (!matches(target, live, staged, expectedNew)) {
 				throw new IllegalStateException("native installed block state differs");
 			}
 			verifyBeforeDirty.run();
 			target.markUnsaved();
 		} catch (RuntimeException failure) {
 			try {
-				if (target.getSection(si) != section) throw new IllegalStateException("native block section changed during rollback");
-				if (section.getBlockState(x, y, z) != expectedOld) section.setBlockState(x, y, z, expectedOld);
-				if (target.getBlockState(pos) != expectedOld || !matches(target, live, staged, si, x, y, z, expectedOld)) {
+				for (var pos : positions) {
+					int si = sectionIndex.get(pos);
+					int x = pos.getX() & 15, y = pos.getY() & 15, z = pos.getZ() & 15;
+					if (target.getSection(si) != live[si]) {
+						throw new IllegalStateException("native block section changed during rollback");
+					}
+					if (live[si].getBlockState(x, y, z) != expectedOld.get(pos)) {
+						live[si].setBlockState(x, y, z, expectedOld.get(pos));
+					}
+					if (target.getBlockState(pos) != expectedOld.get(pos)) {
+						throw new IllegalStateException("native block restore rollback state differs");
+					}
+				}
+				if (!matches(target, live, staged, expectedOld)) {
 					throw new IllegalStateException("native block restore rollback state differs");
 				}
 			} catch (RuntimeException rollback) {
@@ -118,15 +187,24 @@ public final class ResidentChunkBlockRestore {
 		return true;
 	}
 
-	private static boolean matches(LevelChunk target, LevelChunkSection[] live, List<PalettedContainer<BlockState>> staged,
-			int selectedIndex, int sx, int sy, int sz, BlockState selectedState) {
+	private static boolean matches(LevelChunk target, LevelChunkSection[] live,
+			List<PalettedContainer<BlockState>> staged, Map<BlockPos, BlockState> replaced) {
 		if (target.getSections().length != live.length || live.length != staged.size()) return false;
+		// One lookup per cell rather than a scan of the replaced set, so a full tick's change set stays a cheap check.
+		var byCell = new HashMap<Long, BlockState>(replaced.size() * 2);
+		for (var entry : replaced.entrySet()) {
+			var pos = entry.getKey();
+			byCell.put((long) target.getSectionIndex(pos.getY()) << 20
+				| BlockSectionFormat.cellIndex(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15), entry.getValue());
+		}
 		for (int i = 0; i < live.length; i++) {
 			var section = target.getSection(i);
 			if (section != live[i]) return false;
 			var palette = staged.get(i);
 			for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
-				var expected = i == selectedIndex && x == sx && y == sy && z == sz ? selectedState : palette.get(x, y, z);
+				var expected = palette.get(x, y, z);
+				var replacedState = byCell.get((long) i << 20 | BlockSectionFormat.cellIndex(x, y, z));
+				if (replacedState != null) expected = replacedState;
 				if (section.getBlockState(x, y, z) != expected) return false;
 			}
 		}

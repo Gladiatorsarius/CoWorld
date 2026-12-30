@@ -48,9 +48,11 @@ class ResidentChangeRecordTest {
 	@Test
 	void anotherVersionIsRefused() {
 		byte[] bytes = ResidentChangeRecord.encode(payload());
-		bytes[3] = 2;
+		bytes[3] = 3;
 
-		assertTrue(ResidentChangeRecord.decode(bytes).isEmpty());
+		assertTrue(ResidentChangeRecord.decode(bytes).isEmpty(), "an unknown version is refused");
+		bytes[3] = 1;
+		assertTrue(ResidentChangeRecord.decode(bytes).isEmpty(), "the one-slot version this format replaced is refused");
 	}
 
 	@Test
@@ -67,6 +69,7 @@ class ResidentChangeRecordTest {
 		var bytes = new java.io.ByteArrayOutputStream();
 		try (var out = new java.io.DataOutputStream(bytes)) {
 			out.writeInt(ResidentChangeRecord.VERSION);
+			out.writeInt(1);
 			out.writeInt(SELECTED.getX());
 			out.writeInt(SELECTED.getY());
 			out.writeInt(SELECTED.getZ());
@@ -120,6 +123,57 @@ class ResidentChangeRecordTest {
 
 		assertEquals(payload, ResidentChangeRecord.decode(ResidentChangeRecord.encode(payload)).orElseThrow(),
 			"the payload carries a state, not the resident path's pair of ids");
+	}
+
+	@Test
+	void oneRecordCarriesEverySlotChangeOfATick() {
+		var slots = new java.util.ArrayList<ResidentChangeRecord.Slot>();
+		for (int index = 0; index < 22; index++) {
+			slots.add(new ResidentChangeRecord.Slot(SELECTED.offset(index, 0, 0), STONE, ANDESITE));
+		}
+		var payload = new ResidentChangeRecord.Payload(slots, DIGEST);
+
+		var decoded = ResidentChangeRecord.decode(ResidentChangeRecord.encode(payload)).orElseThrow();
+
+		assertEquals(payload, decoded);
+		assertEquals(22, decoded.slots().size(), "a redstone tick that moved 22 slots travels as one record");
+	}
+
+	@Test
+	void aSlotCountAboveTheBoundIsRefusedOnDecodeAndOnConstruction() throws java.io.IOException {
+		var bytes = new java.io.ByteArrayOutputStream();
+		try (var out = new java.io.DataOutputStream(bytes)) {
+			out.writeInt(ResidentChangeRecord.VERSION);
+			out.writeInt(ResidentChangeRecord.MAX_SLOTS + 1);
+		}
+
+		assertTrue(ResidentChangeRecord.decode(bytes.toByteArray()).isEmpty(),
+			"a count the format does not allow is refused before any slot body is read");
+
+		var slots = new java.util.ArrayList<ResidentChangeRecord.Slot>();
+		for (int index = 0; index <= ResidentChangeRecord.MAX_SLOTS; index++) {
+			slots.add(new ResidentChangeRecord.Slot(SELECTED.offset(index, 0, 0), STONE, ANDESITE));
+		}
+		assertThrows(IllegalArgumentException.class, () -> new ResidentChangeRecord.Payload(slots, DIGEST));
+	}
+
+	@Test
+	void aPayloadThatNamesOnePositionTwiceOrNoSlotAtAllIsRefused() {
+		var twice = java.util.List.of(new ResidentChangeRecord.Slot(SELECTED, STONE, ANDESITE),
+			new ResidentChangeRecord.Slot(SELECTED, ANDESITE, STONE));
+
+		assertThrows(IllegalArgumentException.class, () -> new ResidentChangeRecord.Payload(twice, DIGEST));
+		assertThrows(IllegalArgumentException.class,
+			() -> new ResidentChangeRecord.Payload(java.util.List.of(), DIGEST));
+	}
+
+	@Test
+	void theSingleSlotAccessorsRefuseAPayloadThatCarriesMore() {
+		var payload = new ResidentChangeRecord.Payload(java.util.List.of(
+			new ResidentChangeRecord.Slot(SELECTED, STONE, ANDESITE),
+			new ResidentChangeRecord.Slot(SELECTED.offset(1, 0, 0), ANDESITE, STONE)), DIGEST);
+
+		assertThrows(IllegalStateException.class, payload::selected);
 	}
 
 	@Test

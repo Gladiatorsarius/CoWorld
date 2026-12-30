@@ -1509,8 +1509,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var payload = ResidentChangeRecord.decode(change.encoded()).orElse(null);
 			if (payload == null) continue;
 			if (!(change.target() instanceof CompletedCycles.Chunk chunk)) continue;
-			if (path.predicted(producer, net.minecraft.resources.Identifier.parse(chunk.dimension()),
-				payload.selected())) return true;
+			for (var slot : payload.slots()) {
+				if (path.predicted(producer, net.minecraft.resources.Identifier.parse(chunk.dimension()),
+					slot.position())) return true;
+			}
 		}
 		return false;
 	}
@@ -1524,11 +1526,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CyclePackets.Cycle cycle, net.minecraft.server.MinecraftServer server) {
 		for (var change : cycle.records().values()) {
 			var payload = ResidentChangeRecord.decode(change.encoded()).orElse(null);
-			if (payload == null || !payload.to().id().equals("minecraft:air")) continue;
+			if (payload == null) continue;
+			var removed = new java.util.HashSet<net.minecraft.core.BlockPos>();
+			for (var slot : payload.slots()) {
+				if (slot.to().id().equals("minecraft:air")) removed.add(slot.position());
+			}
+			if (removed.isEmpty()) continue;
 			if (!(change.target() instanceof CompletedCycles.Chunk chunk)) continue;
 			var dimension = net.minecraft.resources.Identifier.parse(chunk.dimension());
 			var confirmed = drops.confirmed(dimension, new net.minecraft.world.level.ChunkPos(chunk.x(), chunk.z()),
-				java.util.Set.of(payload.selected()));
+				java.util.Set.copyOf(removed));
 			for (var broken : confirmed) {
 				drop(broken, server);
 			}

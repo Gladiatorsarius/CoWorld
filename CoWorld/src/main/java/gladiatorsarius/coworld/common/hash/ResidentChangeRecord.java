@@ -8,12 +8,16 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * The canonical payload of one resident single-slot change, and the completed-cycle record that carries it.
+ * The canonical payload of one resident chunk's plain-slot changes for one tick, and the completed-cycle record that
+ * carries it.
  *
  * <p>A cycle's record has to travel to the real server and let it apply the same change, so the payload carries what
  * the replay needs and nothing else: the selected slot, the state it held and the state it now holds, and the digest
@@ -30,21 +34,81 @@ import java.util.regex.Pattern;
  */
 public final class ResidentChangeRecord {
 	/** This payload's format version. A receiver refuses a version it does not know. */
-	public static final int VERSION = 1;
+	public static final int VERSION = 2;
 	/** The longest canonical state string a payload may name. */
 	public static final int MAX_STATE_CHARS = 512;
+	/**
+	 * The most plain-slot changes one record may carry. A redstone tick moves many slots of a chunk at once (22 was
+	 * seen in a single tick), so a record carries a set rather than one slot; the bound is what keeps a record inside
+	 * the envelope limits and stops a decode from allocating on a count a sender invented. A tick that changed more
+	 * than this cannot be expressed as one record and the producer refuses the chunk instead of splitting it, because
+	 * one record per chunk per tick is what gives the chunk one version for that tick.
+	 */
+	public static final int MAX_SLOTS = 64;
 	private static final Pattern CANONICAL_SHA256 = Pattern.compile("[0-9a-f]{64}");
 
-	/** What the payload carries: the slot, the state before and after, and the producer's complete-result digest. */
-	public record Payload(BlockPos selected, PlainSlotState from, PlainSlotState to, String fullResultSha256) {
-		public Payload {
-			selected = Objects.requireNonNull(selected, "selected").immutable();
+	/**
+	 * One plain-slot change: the position, the state it held and the state it now holds. The envelope already carries
+	 * the chunk, so a position names the cell inside it.
+	 */
+	public record Slot(BlockPos position, PlainSlotState from, PlainSlotState to) {
+		public Slot {
+			position = Objects.requireNonNull(position, "position").immutable();
 			Objects.requireNonNull(from, "from");
 			Objects.requireNonNull(to, "to");
-			if (from.equals(to) || !CANONICAL_SHA256.matcher(Objects.requireNonNull(fullResultSha256,
+			if (from.equals(to)) throw new IllegalArgumentException("a slot change names two different states");
+		}
+	}
+
+	/**
+	 * What the payload carries: the slots this tick changed and the producer's complete-result digest. A single-slot
+	 * change is the same payload with one entry, so there is one format and one decoder rather than two.
+	 */
+	public record Payload(List<Slot> slots, String fullResultSha256) {
+		public Payload {
+			Objects.requireNonNull(slots, "slots");
+			slots = List.copyOf(slots);
+			if (slots.isEmpty() || slots.size() > MAX_SLOTS) {
+				throw new IllegalArgumentException("a resident change payload carries 1.." + MAX_SLOTS + " slots");
+			}
+			var positions = new HashSet<BlockPos>();
+			for (Slot slot : slots) {
+				Objects.requireNonNull(slot, "slot");
+				if (!positions.add(slot.position())) {
+					throw new IllegalArgumentException("a resident change payload names one position twice");
+				}
+			}
+			if (!CANONICAL_SHA256.matcher(Objects.requireNonNull(fullResultSha256,
 				"fullResultSha256")).matches()) {
 				throw new IllegalArgumentException("invalid resident change payload");
 			}
+		}
+
+		/** The one slot a single-slot payload carries. */
+		public Payload(BlockPos selected, PlainSlotState from, PlainSlotState to, String fullResultSha256) {
+			this(List.of(new Slot(selected, from, to)), fullResultSha256);
+		}
+
+		/** The position of a payload that carries exactly one slot. */
+		public BlockPos selected() {
+			return onlySlot().position();
+		}
+
+		/** The state the slot of a single-slot payload held. */
+		public PlainSlotState from() {
+			return onlySlot().from();
+		}
+
+		/** The state the slot of a single-slot payload now holds. */
+		public PlainSlotState to() {
+			return onlySlot().to();
+		}
+
+		private Slot onlySlot() {
+			if (slots.size() != 1) {
+				throw new IllegalStateException("payload carries " + slots.size() + " slots, not one");
+			}
+			return slots.get(0);
 		}
 	}
 
@@ -57,11 +121,14 @@ public final class ResidentChangeRecord {
 		var bytes = new ByteArrayOutputStream();
 		try (var out = new DataOutputStream(bytes)) {
 			out.writeInt(VERSION);
-			out.writeInt(payload.selected().getX());
-			out.writeInt(payload.selected().getY());
-			out.writeInt(payload.selected().getZ());
-			out.writeUTF(payload.from().id());
-			out.writeUTF(payload.to().id());
+			out.writeInt(payload.slots().size());
+			for (Slot slot : payload.slots()) {
+				out.writeInt(slot.position().getX());
+				out.writeInt(slot.position().getY());
+				out.writeInt(slot.position().getZ());
+				out.writeUTF(slot.from().id());
+				out.writeUTF(slot.to().id());
+			}
 			out.writeUTF(payload.fullResultSha256());
 			out.flush();
 		} catch (IOException impossible) {
@@ -75,12 +142,23 @@ public final class ResidentChangeRecord {
 		if (bytes == null || bytes.length == 0) return Optional.empty();
 		try (var in = new DataInputStream(new ByteArrayInputStream(bytes))) {
 			if (in.readInt() != VERSION) return Optional.empty();
-			var selected = new BlockPos(in.readInt(), in.readInt(), in.readInt());
-			var from = readState(in);
-			var to = readState(in);
+			int count = in.readInt();
+			if (count < 1 || count > MAX_SLOTS) return Optional.empty();
+			var slots = new ArrayList<Slot>(count);
+			for (int index = 0; index < count; index++) {
+				var position = new BlockPos(in.readInt(), in.readInt(), in.readInt());
+				var from = readState(in);
+				var to = readState(in);
+				if (from.isEmpty() || to.isEmpty()) return Optional.empty();
+				slots.add(new Slot(position, from.get(), to.get()));
+			}
 			String digest = in.readUTF();
-			if (from.isEmpty() || to.isEmpty() || in.available() != 0) return Optional.empty();
-			return Optional.of(new Payload(selected, from.get(), to.get(), digest));
+			if (in.available() != 0) return Optional.empty();
+			try {
+				return Optional.of(new Payload(slots, digest));
+			} catch (IllegalArgumentException malformed) {
+				return Optional.empty();
+			}
 		} catch (IOException | RuntimeException malformed) {
 			return Optional.empty();
 		}
@@ -97,8 +175,12 @@ public final class ResidentChangeRecord {
 		var scope = metadata.scope();
 		var target = new CompletedCycles.Chunk(scope.dimension().toString(), scope.position().x(),
 			scope.position().z());
-		var payload = new Payload(change.selected(), new PlainSlotState(change.from().id()),
-			new PlainSlotState(change.to().id()), change.fullResultSha256());
+		var slots = new ArrayList<Slot>(change.slots().size());
+		for (var slot : change.slots()) {
+			slots.add(new Slot(slot.position(), new PlainSlotState(slot.from().id()),
+				new PlainSlotState(slot.to().id())));
+		}
+		var payload = new Payload(slots, change.fullResultSha256());
 		return new CompletedCycles.Change(target, scope.generation(), metadata.result().completedTick(),
 			metadata.baseVersion(), encode(payload));
 	}
