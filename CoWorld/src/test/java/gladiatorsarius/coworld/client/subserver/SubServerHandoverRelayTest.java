@@ -35,6 +35,39 @@ class SubServerHandoverRelayTest {
     }
 
     @Test
+    void keepsTheChildsIntakeRoomAndDoesNotRelayItToTheServer() {
+        var relay = new SubServerHandoverRelay(sent::add, relayed::add);
+
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 64)));
+
+        assertEquals(0, relay.intakeRoom(), "a full intake leaves no room, which is what holds the relay");
+        assertEquals(0, relayed.size(), "the intake room is this client's business, not the real server's");
+
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 10)));
+
+        assertEquals(54, relay.intakeRoom(), "the room the child reports is what the relay waits on");
+        assertEquals(0, relayed.size());
+    }
+
+    @Test
+    void forgetsTheRoomWhenTheChildThatReportedItIsGone() {
+        var relay = new SubServerHandoverRelay(sent::add, relayed::add);
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 10)));
+        assertEquals(54, relay.intakeRoom());
+
+        relay.forgetIntakeRoom();
+
+        assertEquals(-1, relay.intakeRoom(), "a room a handed-back child reported must not drain the hold into nothing");
+    }
+
+    @Test
+    void reportsNoRoomBeforeTheChildSaysAnything() {
+        var relay = new SubServerHandoverRelay(null, relayed::add);
+
+        assertEquals(-1, relay.intakeRoom(), "an unreported room is not a full one: the relay must not hold on a guess");
+    }
+
+    @Test
     void dropsAMessageWhenNoChildRuns() {
         var relay = new SubServerHandoverRelay(null, relayed::add);
 

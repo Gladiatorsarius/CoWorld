@@ -149,11 +149,13 @@ public final class ServerChunkInstall {
 			var change = entry.getValue();
 			var payload = ResidentChangeRecord.decode(change.encoded())
 				.orElseThrow(() -> new Refused(Refusal.UNDECODABLE_RECORD, "record payload"));
-			var position = payload.selected();
-			if (position.getX() >> 4 != chunk.x() || position.getZ() >> 4 != chunk.z()) {
-				throw new Refused(Refusal.OUTSIDE_CHUNK, "position " + position + " in " + chunk);
+			for (var slot : payload.slots()) {
+				var position = slot.position();
+				if (position.getX() >> 4 != chunk.x() || position.getZ() >> 4 != chunk.z()) {
+					throw new Refused(Refusal.OUTSIDE_CHUNK, "position " + position + " in " + chunk);
+				}
+				writes.add(new Write(chunk, position, slot.from(), slot.to()));
 			}
-			writes.add(new Write(chunk, position, payload.from(), payload.to()));
 		}
 		var anchors = new ArrayList<Anchor>();
 		for (Frontier frontier : header.frontiers().values()) {

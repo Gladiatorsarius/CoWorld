@@ -15,6 +15,7 @@ import gladiatorsarius.coworld.common.hash.ResidentChunkSourceOutputStaging;
 import gladiatorsarius.coworld.common.hash.ResidentOutputCycleFacts;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
@@ -153,7 +154,21 @@ public final class SubServerCycleDriver {
 		for (var entry : tracked.entrySet()) {
 			var track = entry.getValue();
 			long logical = frontiers.get(track.history()).tick() + 1;
-			var output = source.onTail(track.attempt(), logical, entities.apply(entry.getKey()));
+			var chunkEntities = entities.apply(entry.getKey());
+			Optional<ResidentChunkSourceDriver.Output> output;
+			try {
+				output = source.onTail(track.attempt(), logical, chunkEntities);
+			} catch (IllegalArgumentException refused) {
+				// The source track proves its own preconditions at every capture and throws when one fails - the chunk
+				// changed outside the slot the install selected, or its sub-tick counter regressed. That is a refusal
+				// of this chunk's row, not a reason to end the child's tick loop: a throw from here ends the child,
+				// and every link after it fails with "no child link", which is how a one-chunk refusal became the
+				// longest stall of the night. It takes the same path as a row the source could not produce, and the
+				// line names the reason the track gave.
+				CoWorldLog.info("[subserver] cycle capture refused chunk={} reason={}",
+					entry.getKey().x() + "," + entry.getKey().z(), refused.getMessage());
+				output = Optional.empty();
+			}
 			if (output.isEmpty()) {
 				lost.add(entry.getKey());
 				continue;

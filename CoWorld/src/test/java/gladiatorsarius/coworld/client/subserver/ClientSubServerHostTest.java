@@ -42,6 +42,32 @@ class ClientSubServerHostTest {
 	}
 
 	@Test
+	void tellsARunningChildTheSessionOfANewConnection() throws IOException {
+		FakeChild child = FakeChild.announcing(1);
+		ClientSubServerHost host = host(child);
+		host.start(plan());
+		awaitStage(host, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+
+		java.util.UUID accepted = new java.util.UUID(0L, 0xBB);
+		assertTrue(host.retellSession(accepted), "a child that is running is told the new session");
+
+		// A child launched for an earlier session refuses every snapshot of the new one as another session until the
+		// new session reaches it, so the frame is what the link has to carry.
+		byte[] expected = SubServerLink.sessionFrame(accepted);
+		byte[] written = outbound.toByteArray();
+		assertArrayEquals(expected,
+			java.util.Arrays.copyOfRange(written, written.length - expected.length, written.length));
+		host.close();
+	}
+
+	@Test
+	void tellsNoChildWhenNoneRuns() {
+		ClientSubServerHost host = host(FakeChild.announcing(1));
+		assertFalse(host.retellSession(new java.util.UUID(0L, 0xCC)),
+			"a session nothing is running for is stored and goes out with the launch");
+	}
+
+	@Test
 	void refusesASecondChildWhileOneRuns() throws IOException {
 		FakeChild child = FakeChild.announcing(1);
 		ClientSubServerHost host = host(child);

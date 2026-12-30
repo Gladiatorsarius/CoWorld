@@ -307,6 +307,8 @@ public final class SyncAttempt {
 				if (!closed.get() && guard.stillCurrent(generation)) {
 					if (cacheStatus != NO_CACHE_STATUS) {
 						cacheStatus.accept(new SyncCacheStatus(sessionId, manifest.revisionId(), cached));
+						gladiatorsarius.coworld.server.log.CoWorldLog.info(
+							"[sync] cache status sent session={} cached={}", sessionId, cached);
 					}
 					if (hit != null && !detached) verified = hit;
 				}

@@ -48,9 +48,11 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * <p>The rule is receiver-gated: it emits an edge from a cross-border neighbour to a modelled receiver,
  * because the sender of a notification needs no rule of its own. Known air reacts to nothing, but a break
  * or a placement across the border does notify, so a known-air neighbour still sends the edge. A cell that
- * is neither a modelled receiver nor provably inert refuses when a cross-border neighbour is a potential
- * signal source, since an unmodelled reaction there could be the dependency the boundary needs. A cell
- * with no cross-border neighbour can never produce a chunk edge.
+ * is neither a modelled receiver nor provably inert publishes the edge too when a cross-border neighbour is
+ * a potential signal source, because an unmodelled reaction there could be the dependency the boundary
+ * needs: publishing keeps the two chunks in one set, while refusing left the boundary unresolved and an
+ * unresolved component cannot be claimed either. A cell with no cross-border neighbour can never produce a
+ * chunk edge.
  *
  * <p>{@link #reacts} is the set this rule models: the redstone readers and mechanisms the bundle gives a
  * {@code neighborChanged} override, plus the shelf, skull, bell, dripleaf, structure and test block, which
@@ -102,8 +104,11 @@ public final class VanillaNeighborNotificationRule implements Rule {
                 if (reacts) {
                     edges.add(new Dependency(Kind.UPDATE, List.of(Node.block(sender), Node.block(cell))));
                 } else if (potentialSource(states.at(sender))) {
-                    // An unmodelled block next to a signal source may react to its notification.
-                    throw bands.unsupported();
+                    // An unmodelled block next to a signal source may react to its notification, and this rule cannot
+                    // prove it does not. Publishing the edge keeps the two chunks in one set, which is the safe
+                    // direction; refusing left the boundary unresolved, and an unresolved component is one no claim
+                    // round can offer either, so a generated world refused every seam it had.
+                    edges.add(new Dependency(Kind.UPDATE, List.of(Node.block(sender), Node.block(cell))));
                 }
             }
         }
@@ -148,7 +153,9 @@ public final class VanillaNeighborNotificationRule implements Rule {
             var token = bands.stateAt(position);
             // Omitted cells are known air.
             var state = "minecraft:air".equals(token) ? Blocks.AIR.defaultBlockState() : resolver.resolve(token);
-            if (state == null) throw bands.unsupported();
+            if (state == null) {
+                throw bands.unsupported("unresolved state token at " + position + ": " + token);
+            }
             resolved.put(position, state);
             return state;
         }

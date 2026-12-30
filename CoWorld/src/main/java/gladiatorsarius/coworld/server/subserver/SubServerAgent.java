@@ -49,6 +49,9 @@ import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
+import gladiatorsarius.coworld.common.hash.PlainSlotState;
+import gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.common.protocol.SubServerLink.LinkException;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
@@ -56,7 +59,9 @@ import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -90,6 +95,8 @@ public final class SubServerAgent {
 	private static final long HALT_WATCHDOG_MILLIS = 30_000;
 	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
 	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
+	/** How long a partly received snapshot may wait for its remaining parts before it is dropped. */
+	private static final long SNAPSHOT_PARTS_IDLE_NANOS = 60_000_000_000L;
 	/** Entity groups that may wait for one tail, on the same rule as a snapshot: refused rather than unbounded. */
 	private static final int GROUP_INTAKE_CAPACITY = 64;
 	/** The bounds one member's complete state is decoded under when a relayed group is installed. */
@@ -125,6 +132,19 @@ public final class SubServerAgent {
 	private final SubServerInputChannel inputs = new SubServerInputChannel(lanes);
 	/** The offers this child is preparing a unit under, which authorize an install before the commit. */
 	private final SubServerOffers offers = new SubServerOffers();
+	/**
+	 * The destination half of those offers: the boundary each member of a unit was installed at, and the readiness
+	 * that goes out once every member has one. The offer is held twice on purpose - this answers "is the state here",
+	 * which {@link SubServerOffers} cannot, and it outlives the offer, because a stop retires the authorization while
+	 * the installation the attempt still has to attest is the one the final marker asks for.
+	 */
+	private final SubServerDestination destination = new SubServerDestination();
+	/** The source's results this child applies to the unit it is preparing, so its copy carries them. */
+	private final SubServerCatchUp catchUp = new SubServerCatchUp();
+	/** Cycles the client relayed, applied at the next paused tail: a level is written on the server thread. */
+	private final Queue<CyclePackets.Cycle> catchUpQueue = new ConcurrentLinkedQueue<>();
+	/** Final markers the client relayed, compared with what this child holds at the next tail. */
+	private final Queue<HandoverPackets.FinalMarker> finalMarkers = new ConcurrentLinkedQueue<>();
 	/** The boundary every chunk this child installed continues from. */
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 	/** The stops waiting for the tail that reports them: captured at one tail, answered at the next. */
@@ -160,9 +180,18 @@ public final class SubServerAgent {
 	private final ChildChunkHashes hashes = new ChildChunkHashes(chunkSource);
 	/** Questions taken on the link thread, settled on the server thread at the next tail. */
 	private final Queue<HashRelay.Request> hashQuestions = new ConcurrentLinkedQueue<>();
+	/** The intake waiting count this child last told its client, so one frame goes out per change. */
+	private int reportedIntakeWaiting = -1;
+	/** The tail the intake room was last reported at, so a lost first report is repeated instead of never sent. */
+	private long reportedIntakeTick = Long.MIN_VALUE;
+	/** How many tails a repeated intake-room report waits for, when the number has not changed. */
+	static final int INTAKE_ROOM_REPEAT_TICKS = 20;
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
+	/** A snapshot the client relayed in link-sized parts, reassembled before the intake sees it as one snapshot. */
+	private final SnapshotRelay.Assembler snapshotParts =
+		new SnapshotRelay.Assembler(SNAPSHOT_PARTS_IDLE_NANOS, System::nanoTime);
 	private final SubServerSnapshotInstall.Authority installAuthority =
 		SubServerSnapshotInstall.ownedOrOffered(ownership, offers);
 	/** One producing driver per level, built the first time a chunk of that level is installed. */
@@ -413,12 +442,22 @@ public final class SubServerAgent {
 			receiveInput(frame);
 			return;
 		}
+		if (SnapshotRelay.isPartFrame(frame)) {
+			receiveSnapshotPart(frame);
+			return;
+		}
 		if (SnapshotRelay.isSnapshotFrame(frame)) {
 			receiveSnapshot(frame);
 			return;
 		}
 		if (GroupRelay.isGroupFrame(frame)) {
 			receiveGroup(frame);
+			return;
+		}
+		if (CycleRelay.isCycleFrame(frame)) {
+			// The source's completed cycle, relayed by the client: the records land on this child's copy at the next
+			// paused tail, never here on the link's reader thread.
+			receiveCatchUp(frame);
 			return;
 		}
 		var accepted = SubServerLink.sessionOf(frame);
@@ -437,11 +476,18 @@ public final class SubServerAgent {
 		switch (payload) {
 			case HandoverPackets.Offer offer -> {
 				boolean held = offers.offer(offer, ownership.session().orElse(null));
+<<<<<<< HEAD
 				// An offer whose destination is the real server means this child has to send its state back, at the
 				// next tail: the link reader may not touch a level.
 				boolean preparing = handBackStates.offered(offer);
 				CoWorldLog.debug("[subserver] offer attempt={} held={} preparing_state={}", offer.attemptId(), held,
 					preparing);
+=======
+				// The destination half holds the same offer: one decides whether a member may be installed, the other
+				// whether the unit is here and can be attested.
+				destination.offer(offer, ownership.session().orElse(null));
+				CoWorldLog.debug("[subserver] offer attempt={} held={}", offer.attemptId(), held);
+>>>>>>> backup-lane-fcaed996
 			}
 			case HandoverPackets.Stop stop -> {
 				// Admit first: a stop the book refuses for room must leave ownership and the offers exactly as they
@@ -480,9 +526,19 @@ public final class SubServerAgent {
 				}
 				CoWorldLog.debug("[subserver] stop attempt={} unit={}", stop.attemptId(), stop.unit());
 			}
+			case HandoverPackets.FinalMarker marker -> {
+				// Queued, not acted on here: the comparison reads what this child has applied, which only the tail
+				// writes, and the answer is built from that same state.
+				finalMarkers.add(marker);
+				CoWorldLog.debug("[subserver] final marker attempt={}", marker.attemptId());
+			}
 			case HandoverPackets.Commit commit -> {
-				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
+				// The unit comes from the offer when this child prepared the unit under one: the stop names it only
+				// for the source, and a destination child never sees a stop.
+				ownership.committed(commit.attemptId(), offers.offered(commit.attemptId()).orElse(null),
+					commit.owner(), commit.generation());
 				offers.retire(commit.attemptId());
+				destination.forget(commit.attemptId());
 				stops.commit(commit.attemptId());
 				handBackStates.forget(commit.attemptId());
 				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
@@ -511,7 +567,13 @@ public final class SubServerAgent {
 			case HandoverPackets.Abort abort -> {
 				ownership.aborted(abort.attemptId());
 				offers.retire(abort.attemptId());
+<<<<<<< HEAD
 				handBackStates.forget(abort.attemptId());
+=======
+				// An aborted attempt is what an offer timeout produces, so this is the release: nothing it prepared can
+				// be attested afterwards, and a member that arrives late cannot revive it.
+				destination.forget(abort.attemptId());
+>>>>>>> backup-lane-fcaed996
 				// An aborted attempt has no reply to give: its lanes went with the capture, and a marker after the
 				// abort would report a handover the source already took back.
 				var dropped = stops.abort(abort.attemptId());
@@ -538,6 +600,33 @@ public final class SubServerAgent {
 			CoWorldLog.debug("[subserver] snapshot dropped reason={}", undecodable.getMessage());
 			return;
 		}
+		acceptSnapshot(snapshot);
+	}
+
+	/**
+	 * One part of a snapshot too large for one link frame. The set is complete only when every index arrived, and
+	 * only a complete set reaches the intake: a part that duplicates another, disagrees with the set's own boundary
+	 * or exceeds the snapshot bound is refused with the reason it was refused for.
+	 */
+	private void receiveSnapshotPart(byte[] frame) {
+		SnapshotRelay.Part part;
+		try {
+			part = SnapshotRelay.partPayload(frame);
+		} catch (RuntimeException undecodable) {
+			CoWorldLog.debug("[subserver] snapshot part dropped reason={}", undecodable.getMessage());
+			return;
+		}
+		SnapshotRelay.Result result = snapshotParts.accept(part);
+		switch (result.outcome()) {
+			case COMPLETE -> acceptSnapshot(result.snapshot());
+			case REFUSED -> CoWorldLog.debug("[subserver] snapshot part refused reason={}", result.reason());
+			case PART -> {
+			}
+		}
+	}
+
+	/** One complete snapshot, however it reached this child, waits for the intake's next paused tail. */
+	private void acceptSnapshot(SnapshotPackets.Snapshot snapshot) {
 		CoWorldLog.debug("[subserver] snapshot received chunk={} version={} bytes={}",
 			snapshot.x() + "," + snapshot.z(), snapshot.version(), snapshot.canonical().length);
 		snapshots.accept(snapshot);
@@ -748,6 +837,23 @@ public final class SubServerAgent {
 					settle(attempt);
 				}
 			}
+			// The source's relayed results land after this tail's installs and before the next tail produces, so a chunk
+			// installed here takes its first catch-up record on the tick after its install.
+			applyCatchUps();
+			// A marker is answered from what this tail has just applied, so it runs after the catch-up and not before.
+			applyFinalMarkers();
+			// The client holds its relays while this child's intake has no room, so the room it reports is what keeps
+			// a burst at a join from being refused for arriving before this tail. The client acts on the number, not
+			// on how often it hears it, so a change is reported at once and the same number is repeated on a slow
+			// beat: a first report that is lost on the way up would otherwise leave the client holding every snapshot
+			// for a number that never changes, which is a child that runs and is handed nothing.
+			long roomTick = current.getTickCount();
+			if (intakeRoomDue(snapshots.waiting(), reportedIntakeWaiting, roomTick, reportedIntakeTick)) {
+				reportedIntakeWaiting = snapshots.waiting();
+				reportedIntakeTick = roomTick;
+				send(HandoverRelay.frame(
+					new HandoverPackets.IntakeRoom(SNAPSHOT_INTAKE_CAPACITY, reportedIntakeWaiting)));
+			}
 			// A relayed entity group installs at the same paused tail, and after the chunks it may sit in: a snapshot
 			// installed above must not land on top of a group this tail already answered installed for.
 			for (var outcome : groups.drainAtTickTail(
@@ -757,6 +863,17 @@ public final class SubServerAgent {
 				}
 			}
 		});
+	}
+
+	/**
+	 * Whether this tail reports the intake room: a change is reported at once, and an unchanged number is repeated
+	 * every {@link #INTAKE_ROOM_REPEAT_TICKS}. The first report is the one that matters most - the client holds every
+	 * snapshot until it hears a room - so losing it may not leave the client waiting forever for a number that never
+	 * changes.
+	 */
+	static boolean intakeRoomDue(int waiting, int reported, long tick, long reportedTick) {
+		if (waiting != reported) return true;
+		return reportedTick == Long.MIN_VALUE || tick - reportedTick >= INTAKE_ROOM_REPEAT_TICKS;
 	}
 
 	/**
@@ -816,9 +933,116 @@ public final class SubServerAgent {
 	private void settle(SubServerSnapshotInstall.Intake.Attempt attempt) {
 		if (attempt.installed() != null) {
 			trackInstalled(attempt.installed());
+			attestReady(attempt.installed());
 		} else if (attempt.untrustworthy()) {
 			abandon(attempt.snapshot());
 		}
+	}
+
+	/**
+	 * One member of an offered unit is installed, so the destination role records the boundary it landed at: readiness
+	 * goes out once every member of that attempt has one. A chunk no active offer authorizes is a catch-up snapshot
+	 * rather than a unit being prepared and attests nothing, and two offers for the same chunk at the same generation
+	 * make the attempt a guess, which attests nothing either.
+	 */
+	private void attestReady(SubServerSnapshotInstall.Intake.Installed installed) {
+		var snapshot = installed.snapshot();
+		var anchor = installed.anchor();
+		var session = ownership.session();
+		if (session.isEmpty()) {
+			return;
+		}
+		var attempt = offers.authorizedAttempt(session.get(), anchor.position(), snapshot.generation());
+		if (attempt.isEmpty()) {
+			return;
+		}
+		destination.memberInstalled(attempt.getAsLong(), snapshot.dimension(), anchor.position(),
+			snapshot.generation(), anchor.completedTick(), anchor.version()).ifPresent(ready -> {
+				if (send(HandoverRelay.frame(ready))) {
+					CoWorldLog.debug("[subserver] ready attempt={} members={}", ready.attemptId(),
+						ready.installed().chunks().size());
+				}
+			});
+	}
+
+	/**
+	 * One completed cycle the client relayed, taken here and applied at the next paused tail: a level write is not
+	 * something the link's reader thread may do.
+	 */
+	private void receiveCatchUp(byte[] frame) {
+		try {
+			catchUpQueue.add(CycleRelay.payload(frame));
+		} catch (RuntimeException undecodable) {
+			CoWorldLog.debug("[subserver] cycle dropped reason={}", undecodable.getMessage());
+		}
+	}
+
+	/**
+	 * Every relayed cycle this child has taken, applied in arrival order to the copy it holds. A chunk this child does
+	 * not hold loaded is not one it can write, so its record is dropped rather than generating terrain here, and a
+	 * cycle that dropped any record advances no frontier.
+	 */
+	private void applyCatchUps() {
+		CyclePackets.Cycle cycle;
+		while ((cycle = catchUpQueue.poll()) != null) {
+			var applied = catchUp.apply(cycle, this::writeRelayedSlot);
+			CoWorldLog.debug("[subserver] catch-up sequence={} applied={} dropped={} advanced={} followed={}",
+				cycle.sequence(), applied.records(), applied.dropped(), applied.advanced(), catchUp.followedChunks());
+		}
+	}
+
+	/**
+	 * Every final marker this child has taken, and the installation answer for each attempt that holds one. The answer
+	 * goes out once this child holds every member of the unit at or after the frontier that marker names, at the tail
+	 * that first does - the state can arrive after the marker, so the answer is asked for again on every tail until it
+	 * is here. A marker for an attempt this child never prepared attests nothing.
+	 */
+	private void applyFinalMarkers() {
+		HandoverPackets.FinalMarker marker;
+		while ((marker = finalMarkers.poll()) != null) {
+			if (!destination.finalState(marker.attemptId(), marker.state())) {
+				CoWorldLog.debug("[subserver] final marker for an attempt this child does not hold attempt={}",
+					marker.attemptId());
+			}
+		}
+		// The marker names the state the source stopped at, and that state is made of results that travel their own
+		// way: the source's cycle for the boundary it reports leaves on the source's own tail while the marker goes
+		// through the coordinator, so the marker can arrive first. Every tail therefore asks which installations are
+		// owed, so an attempt whose state lands a tail later is answered then rather than timing out.
+		for (var installed : destination.attest(this::reachedFrontier)) {
+			if (send(HandoverRelay.frame(installed))) {
+				CoWorldLog.debug("[subserver] installed attempt={} members={}", installed.attemptId(),
+					installed.state().boundary().chunks().size());
+			}
+		}
+	}
+
+	/** Where this child's copy of one member stands, or null when it holds none: only what it has applied counts. */
+	private HandoverPackets.Frontier reachedFrontier(Identifier dimension, ChunkPos member) {
+		return catchUp.reached(dimension, member)
+			.map(reached -> new HandoverPackets.Frontier(reached.completedTick(), reached.version()))
+			.orElse(null);
+	}
+
+	/**
+	 * One relayed record's slot, written into this child's own copy. A chunk this child does not hold loaded, a slot
+	 * that no longer holds the state the record names and a record it cannot place are each refused rather than
+	 * forced, which is the same decision the client makes for its own world copy.
+	 */
+	private boolean writeRelayedSlot(Chunk chunk, BlockPos position, PlainSlotState from, PlainSlotState to) {
+		var dimension = Identifier.tryParse(chunk.dimension());
+		if (dimension == null) return false;
+		ServerLevel level = levelFor(dimension);
+		if (level == null || level.isHandlingTick()) return false;
+		if (level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4) == null) return false;
+		var blocks = level.registryAccess().lookupOrThrow(Registries.BLOCK);
+		var expected = from.parse(blocks);
+		var next = to.parse(blocks);
+		var decision = RelayedSlotReconciliation.decide(level.getBlockState(position), expected, next);
+		if (decision == RelayedSlotReconciliation.Decision.ALREADY_APPLIED) return true;
+		if (decision == RelayedSlotReconciliation.Decision.REFUSED) return false;
+		level.setBlock(position, next, Block.UPDATE_ALL);
+		return level.getBlockState(position) == next;
 	}
 
 	/** Finishes one deferred install at this tail, in the level the snapshot names. */
@@ -842,6 +1066,15 @@ public final class SubServerAgent {
 		CoWorldLog.warn("[subserver] chunk abandoned after an unverified install chunk={}",
 			snapshot.x() + "," + snapshot.z());
 		releaseChunk(snapshot.dimension().toString(), snapshot.x(), snapshot.z());
+		if (!ownership.owns(snapshot.dimension(), new net.minecraft.world.level.ChunkPos(snapshot.x(),
+				snapshot.z()))) {
+			// The chunk belonged to an attempt this child was only preparing. Nothing was handed over, so nothing has
+			// to be reclaimed beyond that attempt, and stopping here would take down every other attempt on this child
+			// - including a committed unit one tick away from publishing its first cycle.
+			CoWorldLog.warn("[subserver] attempt ended by an unverified install chunk={} reason={}",
+				snapshot.x() + "," + snapshot.z(), "the chunk was never committed to this child");
+			return;
+		}
 		reportFailure(SubServerLink.FAILURE_UNVERIFIED_INSTALL);
 	}
 
@@ -869,11 +1102,80 @@ public final class SubServerAgent {
 		var scope = new ChunkCatchUp.Scope(UUID.randomUUID(), snapshot.dimension(), anchor.position(),
 			anchor.generation());
 		var boundary = new ChunkCatchUp.Boundary(anchor.completedTick(), anchor.version());
-		if (!driverFor(level).track(chunk, scope, anchor.selected(), boundary, history,
-				entitiesOf(level, anchor.position()))) {
+		// The native source track reads one slot's state and supports exactly two plain states, so the slot it anchors
+		// at has to hold one of them. The install's slot is only that when the install had something to write; a chunk
+		// that already matched anchored at the middle of the chunk, where the block is air or stone by chance. A unit
+		// with no interior stone or andesite at all is refused here, by name, instead of being tracked at a slot the
+		// source track cannot read.
+		BlockPos trackSlot = plainSlot(level, anchor);
+		if (trackSlot == null) {
+			CoWorldLog.info("[subserver] chunk tracking refused chunk={} reason={}",
+				anchor.position().x() + "," + anchor.position().z(), "no interior stone or andesite slot");
+			return;
+		}
+		boolean tracked;
+		try {
+			tracked = driverFor(level).track(chunk, scope, trackSlot, boundary, history,
+				entitiesOf(level, anchor.position()));
+		} catch (IllegalArgumentException refused) {
+			// The source track proves its own preconditions and throws when one of them fails - the selected slot is
+			// not interior to this chunk, is outside the build height, or the chunk is not the resident singleton the
+			// scope names. That is a refusal of this unit, not a reason to end the server's tick loop: a child that
+			// throws here takes every later link down with it, which is what a crash in this path costs.
+			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
+				anchor.position().x() + "," + anchor.position().z(), refused.getMessage());
+			return;
+		}
+		if (!tracked) {
 			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
 				anchor.position().x() + "," + anchor.position().z(), "the baseline was not verified");
 		}
+	}
+
+	/**
+	 * The slot the source track anchors this chunk at: the install's own slot when it holds a supported plain state,
+	 * and otherwise the first interior slot of the chunk that does. The middle column is searched first, because a
+	 * chunk that already matched the source anchored there.
+	 *
+	 * @return the slot, or null when the chunk holds no interior stone or andesite at all
+	 */
+	private static BlockPos plainSlot(ServerLevel level, SubServerSnapshotInstall.Anchor anchor) {
+		BlockPos selected = anchor.selected();
+		if (supportedPlainSlot(level, selected)) return selected;
+		ChunkPos position = anchor.position();
+		int minY = level.getMinY();
+		int maxY = level.getMaxY();
+		for (int x = 1; x <= 14; x++) {
+			for (int z = 1; z <= 14; z++) {
+				if (x != 8 || z != 8) continue;
+				for (int y = minY; y < maxY; y++) {
+					var candidate = new BlockPos(position.getMinBlockX() + x, y, position.getMinBlockZ() + z);
+					if (supportedPlainSlot(level, candidate)) return candidate;
+				}
+			}
+		}
+		for (int x = 1; x <= 14; x++) {
+			for (int z = 1; z <= 14; z++) {
+				if (x == 8 && z == 8) continue;
+				for (int y = minY; y < maxY; y++) {
+					var candidate = new BlockPos(position.getMinBlockX() + x, y, position.getMinBlockZ() + z);
+					if (supportedPlainSlot(level, candidate)) return candidate;
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Whether this slot is interior to its chunk and holds a state the native source track can read. */
+	private static boolean supportedPlainSlot(ServerLevel level, BlockPos slot) {
+		if (slot == null) return false;
+		int x = slot.getX() & 15;
+		int z = slot.getZ() & 15;
+		if (x == 0 || x == 15 || z == 0 || z == 15) return false;
+		if (level.isOutsideBuildHeight(slot)) return false;
+		var state = level.getBlockState(slot);
+		return state.is(net.minecraft.world.level.block.Blocks.STONE)
+			|| state.is(net.minecraft.world.level.block.Blocks.ANDESITE);
 	}
 
 	/** This level's producing driver, built on first use so a level with nothing installed costs nothing. */

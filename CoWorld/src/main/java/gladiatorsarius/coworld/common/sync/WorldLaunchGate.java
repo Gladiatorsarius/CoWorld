@@ -29,16 +29,23 @@ public final class WorldLaunchGate {
 
 	/**
 	 * @param status what the transfer has done
+	 * @param worldExpected whether this session is one the server offers its world to, which the client knows from
+	 *     the protocol version the session was accepted at
 	 * @param complete whether every entry's bytes are here
 	 * @param waitedTicks how many ticks the transfer has gone without progress; a part that arrives resets it
 	 * @param deadlineTicks how many ticks it may go without progress before the launch is refused
 	 */
-	public static Decision decide(ClientTransferStatus status, boolean complete, int waitedTicks,
-								int deadlineTicks) {
+	public static Decision decide(ClientTransferStatus status, boolean worldExpected, boolean complete,
+								int waitedTicks, int deadlineTicks) {
 		if (status == null) throw new IllegalArgumentException("transfer status is required");
 		if (waitedTicks < 0 || deadlineTicks < 0) throw new IllegalArgumentException("negative wait");
 		return switch (status) {
-			case NONE, INSTALLED -> Decision.LAUNCH;
+			// A session the server offers its world to has no transfer status until the manifest arrives, so a launch
+			// that runs now would start a child on a world the server is about to replace. It waits for that manifest
+			// instead, and past the deadline it launches anyway rather than refusing: a server that never offers its
+			// world, because it could not build one, must not cost this client its child.
+			case NONE -> worldExpected && waitedTicks < deadlineTicks ? Decision.WAIT : Decision.LAUNCH;
+			case INSTALLED -> Decision.LAUNCH;
 			case REFUSED -> Decision.REFUSE;
 			case RECEIVING -> {
 				if (complete) yield Decision.LAUNCH;

@@ -86,6 +86,8 @@ import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
+import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
+import gladiatorsarius.coworld.server.sync.SessionSnapshots;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkEntities;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
@@ -157,8 +159,18 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ServerSyncCoordinator sync;
 	/** The chunk snapshot chain, and the players behind the sessions it sends them to. */
 	private static ServerChunkSnapshotChain chunkSnapshots;
+	/** The relays carrying a source unit's own completed ticks to the destination child while it prepares. */
+	private static gladiatorsarius.coworld.server.deltasync.SourceCycleRelays sourceRelays;
 	private static SnapshotSessions snapshotSessions;
 	private static BorderBandCaptureDriver borders;
+
+	/**
+	 * The band capture driver of this server, for a game test that has to prove the production wiring: the chunks it
+	 * loads are observed and ticked by the server's own handlers, not by a driver the test made for itself.
+	 */
+	public static BorderBandCaptureDriver bandCapture() {
+		return borders;
+	}
 	private static ConsolidationDriver consolidation;
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
@@ -181,8 +193,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static HandBackSnapshotIntake handBackIntake;
 	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
 	private static LocalDestination localDestination;
+<<<<<<< HEAD
 	/** The seam that writes an accepted hand-back member into the real server's own copy at a paused tick tail. */
 	private static HandBackInstalls handBackInstalls;
+=======
+	/** The real server's own source role: it answers the stop it sent itself with the final marker. */
+	private static gladiatorsarius.coworld.server.handover.LocalSource localSource;
+>>>>>>> backup-lane-fcaed996
 	/** The entity groups on their way to another owner, reconciled once per completed tick per owned level. */
 	private static EntityTransferCoordinator entityTransfers;
 	/** The members a group in flight holds out of the tick, shared with {@link EntityTickHold}. */
@@ -352,7 +369,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					serverPropertiesFile(server.getServerDirectory()), config.subserverPropertyCarry())
 				: java.util.Map.of();
 			if (sessions != null) {
-				snapshotSessions = new SnapshotSessions(server, sessions);
+				snapshotSessions = new SnapshotSessions(server, sessions, (session, dimension) ->
+					handovers == null ? java.util.List.of()
+						: handovers.preparing(new OwnershipLedger.SubServer(session), dimension));
 				var snapshotMarks = new ServerChunkMarks();
 				ServerChunkMarks.install(snapshotMarks);
 				chunkCaptures = new ServerChunkCaptures(
@@ -371,7 +390,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 						dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)),
 						new ServerChunkEntities()::entities));
 			var eligibility = claimEligibility;
-			handoverPeers = new HandoverPeers<ServerPlayer>(ownershipSessions,
+			// The peer table routes a handover to the role it is addressed to, and the only role it looks up is a
+			// sub-server session, so it is built with the spine that holds them. A server without one has no session
+			// to look up: the child runs in the sub-server role and owns nothing, and building the table there
+			// dereferenced a null session table inside the child's own starting hook, which killed it before its
+			// first tick. The shadow verification already treats a missing peer table as "no destination to ask".
+			handoverPeers = ownershipSessions == null ? null
+				: new HandoverPeers<ServerPlayer>(ownershipSessions,
 					id -> server.getPlayerList().getPlayer(id),
 					payload -> receiveLocal(payload, server),
 					ServerPlayNetworking::send);
@@ -386,6 +411,34 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				handovers.handBackEligibility(new HandBackEligibility(ownership.ledger(), handBackFacts(server),
 					HandBackEligibility.Reason.ROUTINE, config.vanillaPlayerHandoverReleaseDistance()));
 				startShadowVerification(server, config, ownership.ledger());
+			}
+			localSource = handovers == null ? null
+				: new gladiatorsarius.coworld.server.handover.LocalSource(
+					payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server),
+					server::getTickCount);
+			if (handovers != null && chunkSnapshots != null && chunkCaptures != null) {
+				// The source's own deltas: a unit this server is handing to a child is carried to that child as cycles,
+				// from the bytes its snapshot sent, so the child's copy holds the state a stop asks it to attest.
+				var captures = chunkCaptures;
+				var chain = chunkSnapshots;
+				sourceRelays = new gladiatorsarius.coworld.server.deltasync.SourceCycleRelays(handovers,
+					(dimension, chunk, completedTick) -> {
+						// The capture names the tick the level has just completed, not the tick the caller asked for:
+						// a capture is only valid at the tail it is taken at, and the relay runs a moment after the
+						// chain computed its own completed tick, so a boundary built from the caller's number is one
+						// the capture refuses with "not the supplied completed level tick".
+						var level = server.getLevel(net.minecraft.resources.ResourceKey.create(
+							net.minecraft.core.registries.Registries.DIMENSION, dimension));
+						long tick = level == null ? completedTick : level.getGameTime();
+						var captured = captures.capture(new ChunkHashComparer.ChunkKey(dimension, chunk),
+							new ChunkSnapshotSender.Boundary(tick, 0L, 0L));
+						return captured.bytes().orElse(null);
+					},
+					dimension -> server.getLevel(net.minecraft.resources.ResourceKey.create(
+						net.minecraft.core.registries.Registries.DIMENSION, dimension)),
+					CanonicalReader.SNAPSHOT_LIMITS,
+					(session, dimension, chunk, completedTick) -> chain.resend(session, dimension, chunk));
+				chain.onSeeded(sourceRelays::seeded);
 			}
 			entityInstalls = ownership == null || ownershipSessions == null ? null : new EntityGroupInstalls();
 			entityTransfers = entityInstalls == null ? null
@@ -407,8 +460,20 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				cycleLanes = ServerCycleLanes.from(ownership.ledger(), handovers,
 					new ServerChunkInstall(new LevelChunkSlots(dimension -> server.getLevel(LevelChunkSlots.key(dimension))),
 						chain.versions()),
+<<<<<<< HEAD
 					config, server::getTickCount);
 				ownership.ledger().onCommit(cycleLanes::committed);
+=======
+					config.disconnectTimeoutTicks(), server::getTickCount);
+				ownership.ledger().onCommit(commit -> {
+					cycleLanes.committed(commit);
+					// The unit is the destination's now; the catch-up relay that carried it there has nothing left to say.
+					var relays = sourceRelays;
+					if (relays != null && commit.ownership().owner() instanceof OwnershipLedger.SubServer destination) {
+						relays.retire(destination.sessionId());
+					}
+				});
+>>>>>>> backup-lane-fcaed996
 				cycleLanes.relay(CoWorldServer::relayInstalled);
 				inputLanes = new ServerInputLanes();
 				inputPath = new ServerInputPath(
@@ -423,7 +488,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 						config.handoverOfferTimeoutTicks());
 			}
 		});
+		ServerLifecycleEvents.SERVER_STARTED.register(server -> ServerTickWatchdog.arm());
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			ServerTickWatchdog.disarm();
 			// Nothing outlives this server's freeze: a player frozen at shutdown is a player whose file was never
 			// written as the server last had them.
 			PlayerFreeze.server().reclaim(PlayerFreeze.Reason.RECLAIMED);
@@ -444,6 +511,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			handovers = null;
 			handoverPeers = null;
 			chunkCaptures = null;
+			sourceRelays = null;
 			shadows = null;
 			PingMonitor.setHandBackRequest(null);
 			if (handBackRequests != null) handBackRequests.clear();
@@ -459,6 +527,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			handBackInstalls = null;
 			if (localDestination != null) localDestination.clear();
 			localDestination = null;
+			localSource = null;
 			if (entityTransfers != null) entityTransfers.clear();
 			entityTransfers = null;
 			EntityTickHold.clear();
@@ -484,6 +553,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			carriedSettings = java.util.Map.of();
 			RedstoneRuleGate.stop();
 		});
+		// The watchdog brackets every tick, so a tick that never returns is reported with its own stack instead of
+		// looking like a quiet server.
+		ServerTickEvents.START_SERVER_TICK.register(server -> ServerTickWatchdog.tickStarted());
+		ServerTickEvents.END_SERVER_TICK.register(server -> ServerTickWatchdog.tickEnded());
 		if (SubServerAgent.isSubServerRole()) {
 			SubServerAgent.start(config);
 			return;
@@ -524,7 +597,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				var declared = rejoinHashes;
 				if (session != null && declared != null) declared.forget(session.sessionId());
 				var coordinator = handovers;
-				if (session != null && coordinator != null) coordinator.abandon(session);
+				if (session != null && coordinator != null) coordinator.abandon(session, listener.player.level().getGameTime());
 				var lanes = cycleLanes;
 				if (session != null && lanes != null) lanes.disconnect(session.sessionId());
 				if (session != null) worldTransfers.forget(session.sessionId());
@@ -553,6 +626,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (expired != null) sendHandshakeResult(player, null, expired);
 			});
 		});
+		CoWorldLog.info("[sync] cache status receiver registered id={}", SyncPackets.SyncCacheStatus.ID);
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncCacheStatus.TYPE,
 			(payload, context) -> sync.onCacheStatus(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SyncPackets.SyncWorldHave.TYPE,
@@ -751,7 +825,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		for (var returned : backs.tick(tick, ledger::ownedChunks)) {
 			var session = returned.session();
 			var coordinator = handovers;
-			if (coordinator != null) coordinator.abandon(session);
+			if (coordinator != null) coordinator.abandon(session, tick);
 			var retired = ledger.abandonSource(session);
 			var reclaimed = ledger.reclaim(session);
 			backs.end(session);
@@ -857,11 +931,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
-	 * Whether this tick ranks a round. On the cadence and with no band still queued: a queued boundary is a join
-	 * the round has not seen, and the sample could not be attested complete.
+	 * Whether this tick ranks a round. The cadence is the whole condition: completeness is decided per unit by the
+	 * round itself, which holds back only the components that touch a seam still queued for capture. Waiting for the
+	 * whole capture queue to drain instead stopped the round for good on a server a player was moving on, because a
+	 * tracked world has thousands of boundaries and the driver reads four a tick, so the queue never emptied and no
+	 * unit was ever offered.
 	 */
-	static boolean claimRoundDue(long tick, int queued) {
-		return queued == 0 && tick % CLAIM_ROUND_INTERVAL_TICKS == 0;
+	static boolean claimRoundDue(long tick) {
+		return tick % CLAIM_ROUND_INTERVAL_TICKS == 0;
 	}
 
 	/**
@@ -988,8 +1065,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/**
 	 * Ranks one claim round over everything this server captured this tick. It reserves only: no offer is sent,
 	 * no phase advances and no chunk changes hands, so a server that never adopts a won offer is unaffected by
-	 * this running. The round is attested complete only when the capture queue has drained, because a boundary
-	 * still queued is a join the round has not seen.
+	 * this running. Completeness is decided per unit inside the round: a component that touches a boundary still
+	 * queued for capture is held back, and every other component is ranked on the topology the capture has settled.
 	 */
 	private static void rankClaims(MinecraftServer server, long tick) {
 		var rounds = claimRounds;
@@ -1001,7 +1078,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		// The movement trigger of handover.md: a crossing is ranked on the tick it happens, not on the next cadence
 		// tick, and the direction of travel is ranked before the chunks behind the player. Sampling is one small
 		// record per standing player; everything below stays behind the gate.
-		boolean due = claimRoundDue(tick, driver.queued());
+		boolean due = claimRoundDue(tick);
 		var moved = movementClaims.entered(movementStanding(server));
 		if (!due && moved.isEmpty()) {
 			return;
@@ -1040,9 +1117,22 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks), CoWorldServer::childRunning,
 			offloadLevel, PingMonitor::atOrBelowCap);
 		lastClaimFacts = facts;
+		var candidates = facts.candidates();
+		if (candidates.isEmpty()) {
+			// A round with no candidate can offer nothing, and sampling the seeds is not free: every seed costs one
+			// palette probe per section of its chunk, and a tracked world seeds thousands. The line still says the
+			// round ran and had no destination, because a chain that never offers has to be able to tell that from a
+			// round that had one and lost it.
+			if (due) {
+				CoWorldLog.debug("[ownership] claim round tick={} candidates=0", tick);
+			}
+			return;
+		}
 		var eligibility = claimEligibility;
 		var coordinator = handovers;
-		boolean complete = driver.queued() == 0;
+		// The seeds are the whole sample this tick's capture settled, and the round holds back every component that
+		// touches a seam the capture has not visited yet, so the caller can attest the sample as complete.
+		boolean complete = true;
 		var topology = driver.topology();
 		int seeds = 0;
 		int offers = 0;
@@ -1070,13 +1160,21 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			eligibility.remember(wins);
 			if (!offloadEnabled) {
+<<<<<<< HEAD
 				// Nothing is adopted, so no attempt will ever end and report these wins: drop them here rather than
 				// keeping evidence for attempts that never start.
 				forgetUnadopted(eligibility, wins);
+=======
+				// With offloading off nothing adopts these wins, so nothing will ever end them either.
+				for (var win : wins) {
+					eligibility.forget(win.offer().id());
+				}
+>>>>>>> backup-lane-fcaed996
 				continue;
 			}
 			for (var win : wins) {
 				if (!eligibleAfterFailure(win.offer(), tick) || !eligibility.stillEligible(win.offer())) {
+<<<<<<< HEAD
 					eligibility.forget(win.offer().id());
 					continue;
 				}
@@ -1084,20 +1182,71 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					eligibility.forget(win.offer().id());
 					continue;
 				}
+=======
+					decline(win.offer(), tick);
+					continue;
+				}
+				// An offer this destination cannot be snapshotted for before its timeout is one it refuses, and its
+				// reservation holds a chunk nobody can claim until then: offer it once the destination has room.
+				if (coordinator.inFlight(win.offer().destination()) >= MAX_PREPARING_PER_DESTINATION) {
+					decline(win.offer(), tick);
+					continue;
+				}
+				coordinator.adopt(win.offer(), tick);
+>>>>>>> backup-lane-fcaed996
 				CoWorldLog.debug("[ownership] claim adopted offer={} unit={}", win.offer().id(),
 					win.offer().unit());
 			}
 		}
 		if (seeds > 0) {
-			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={}",
-				tick, seeds, offers, complete);
+			// A round that reserves nothing has to say where it lost it: how many units it sampled, how many it
+			// could not (an unresolved component, a member without a revision, a dimension with no graph), how many
+			// candidates its readiness answered for, and whether the reservation itself was refused.
+			var measured = rounds.measure();
+			var phase = sync == null ? "none" : sync.phaseOf(candidates.getFirst().sessionId());
+			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={} units={} no_graph={}"
+					+ " unresolved={} empty={} no_revision={} pending={} ready={} largest={} radius={} refused={}"
+					+ " phase={} components={} unresolved_owned={}",
+				tick, seeds, offers, complete, measured.units(), measured.noGraph(), measured.unresolved(),
+				measured.emptyComponent(), measured.noRevision(), measured.pending(), measured.readyCandidates(),
+				measured.largest(), candidates.getFirst().radius(), measured.refused(),
+				phase, measured.components(), measured.unresolvedOwned());
 		}
+	}
+
+	/** How many units one destination may be preparing at once, which bounds how far its snapshot plan can fall behind. */
+	private static final int MAX_PREPARING_PER_DESTINATION = 4;
+
+	/**
+	 * Hand a reservation this round will not start back to the ledger. An offer that is created and never started
+	 * holds its chunks out of every later round until it times out, so a round that declines one has to release it.
+	 */
+	private static void decline(OwnershipLedger.Offer offer, long tick) {
+		var spine = ownership;
+		if (offer == null || spine == null) return;
+		// A declined win never becomes an attempt, so nothing will ask this rule about it again: dropping it here is
+		// what keeps the rule's evidence bounded by the attempts that are still live.
+		var eligibility = claimEligibility;
+		if (eligibility != null) eligibility.forget(offer.id());
+		spine.ledger().abort(offer).ifPresent(released -> CoWorldLog.debug(
+			"[ownership] claim declined offer={} unit={} tick={}", offer.id(), offer.unit(), tick));
 	}
 
 	/**
 	 * The live facts a hand-back's stop-time rule reads: the old owner's player chunk, and whether an unmodded player
 	 * stands in a member. Both are sampled when the stop is decided, never cached across ticks.
 	 */
+	/** Whether a unit of this server simulates this chunk, which makes its seams unreadable on the real server. */
+	private static boolean ownedByAUnit(String dimension,
+			gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk chunk) {
+		var spine = ownership;
+		if (spine == null) return false;
+		var key = Identifier.tryParse(dimension);
+		if (key == null) return false;
+		return spine.ledger().ownership(key, new ChunkPos(chunk.x(), chunk.z())).owner()
+			instanceof OwnershipLedger.SubServer;
+	}
+
 	private static HandBackEligibility.Facts handBackFacts(MinecraftServer server) {
 		var owned = ownershipSessions;
 		return new HandBackEligibility.Facts() {
@@ -1127,6 +1276,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * coordinator's, exactly as a remote role's message is.
 	 */
 	private static void receiveLocal(CustomPacketPayload payload, MinecraftServer server) {
+<<<<<<< HEAD
 		routeLocal(payload, localDestination, CoWorldServer::forgetHandBack, CoWorldServer::stoppedHandBack,
 			handOver -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, handOver, server));
 	}
@@ -1171,6 +1321,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (installs != null) installs.forget(attemptId);
 		var intake = handBackIntake;
 		if (intake != null) intake.assembly().forget(attemptId);
+=======
+		var destination = localDestination;
+		if (destination != null && destination.accept(payload)) return;
+		// The stop the coordinator sent to this server as the source comes back here; the source answers it with the
+		// final marker the destination attests against.
+		var source = localSource;
+		if (source != null && source.accept(payload)) return;
+		receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server);
+>>>>>>> backup-lane-fcaed996
 	}
 
 	/**
@@ -1187,9 +1346,21 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static void receiveHandover(ServerPlayer player, CustomPacketPayload payload) {
 		var owned = ownershipSessions;
 		var server = player.level().getServer();
-		if (owned == null || server == null) return;
+		if (owned == null || server == null) {
+			// A handover message from a connection this server keeps no ownership book for is dropped, and until this
+			// line existed the drop was silent: the destination's chain waits for the answer the message would have
+			// earned, with nothing in either log saying the message arrived.
+			CoWorldLog.info("[handover] dropped payload={} reason={}", payload.getClass().getSimpleName(),
+				"this server keeps no ownership book");
+			return;
+		}
 		var session = owned.session(player.getUUID());
-		if (session == null) return;
+		if (session == null) {
+			CoWorldLog.info("[handover] dropped payload={} reason={}", payload.getClass().getSimpleName(),
+				"the player has no accepted session");
+			return;
+		}
+		CoWorldLog.info("[handover] received payload={} session={}", payload.getClass().getSimpleName(), session);
 		receiveHandover(new OwnershipLedger.SubServer(session), payload, server);
 	}
 
@@ -1448,8 +1619,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var payload = ResidentChangeRecord.decode(change.encoded()).orElse(null);
 			if (payload == null) continue;
 			if (!(change.target() instanceof CompletedCycles.Chunk chunk)) continue;
-			if (path.predicted(producer, net.minecraft.resources.Identifier.parse(chunk.dimension()),
-				payload.selected())) return true;
+			for (var slot : payload.slots()) {
+				if (path.predicted(producer, net.minecraft.resources.Identifier.parse(chunk.dimension()),
+					slot.position())) return true;
+			}
 		}
 		return false;
 	}
@@ -1463,11 +1636,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CyclePackets.Cycle cycle, net.minecraft.server.MinecraftServer server) {
 		for (var change : cycle.records().values()) {
 			var payload = ResidentChangeRecord.decode(change.encoded()).orElse(null);
-			if (payload == null || !payload.to().id().equals("minecraft:air")) continue;
+			if (payload == null) continue;
+			var removed = new java.util.HashSet<net.minecraft.core.BlockPos>();
+			for (var slot : payload.slots()) {
+				if (slot.to().id().equals("minecraft:air")) removed.add(slot.position());
+			}
+			if (removed.isEmpty()) continue;
 			if (!(change.target() instanceof CompletedCycles.Chunk chunk)) continue;
 			var dimension = net.minecraft.resources.Identifier.parse(chunk.dimension());
 			var confirmed = drops.confirmed(dimension, new net.minecraft.world.level.ChunkPos(chunk.x(), chunk.z()),
-				java.util.Set.of(payload.selected()));
+				java.util.Set.copyOf(removed));
 			for (var broken : confirmed) {
 				drop(broken, server);
 			}
@@ -1595,7 +1773,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (session == null) return;
 		var gone = new OwnershipLedger.SubServer(session);
 		var coordinator = handovers;
-		if (coordinator != null) coordinator.abandon(gone);
+		if (coordinator != null) coordinator.abandon(gone, server.getTickCount());
 		var reclaimed = ledger.ledger().reclaim(gone);
 		owned.unbind(player.getUUID());
 		long until = childFailures.recordFailure(session, server.getTickCount());
@@ -1718,7 +1896,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static BorderBandCaptureDriver borderCapture() {
 		var registry = RedstoneRuleGate.registry();
 		var rules = RedstoneRuleGate.rules();
-		return registry == null || rules == null ? null : new BorderBandCaptureDriver(new BorderTopology(registry), rules);
+		if (registry == null || rules == null) return null;
+		var topology = new BorderTopology(registry);
+		// A chunk a unit of this server simulates is a seam this server cannot read: its band is not captured
+		// here, so the graph must not read an untracked neighbour it owns as the edge of the tracked region.
+		topology.ownedElsewhere(CoWorldServer::ownedByAUnit);
+		return new BorderBandCaptureDriver(topology, rules);
 	}
 
 	/**
@@ -1811,24 +1994,46 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var players = snapshotSessions;
 		if (chain == null || players == null) return;
 		try {
-			chain.tick((session, snapshot) -> {
-				ServerPlayer player = players.player(session);
-				if (player == null) {
-					CoWorldLog.debug("[sync] chunk snapshot dropped session={} reason=no connection", session);
-					return;
+			chain.tick(new SessionSnapshots.Sends() {
+				@Override
+				public boolean ready(UUID session) {
+					ServerPlayer player = players.player(session);
+					var coordinator = sync;
+					// A session still sending the parts of its last snapshot keeps its place in the plan: a second
+					// snapshot would replace the unfinished set, and the receiver holds one assembly per session.
+					// A session whose execution files are not admitted yet keeps its place too: the client has no
+					// child to install a chunk into until then, so nothing is captured and no queue can grow.
+					return player == null || coordinator == null
+						|| (!coordinator.admissionPending(player) && !coordinator.snapshotBusy(player));
 				}
-				var coordinator = sync;
-				if (coordinator == null || !coordinator.sendSnapshot(player, snapshot)) {
-					CoWorldLog.debug("[sync] chunk snapshot not queued session={}", session);
-					return;
+
+				@Override
+				public void send(UUID session, SnapshotPackets.Snapshot snapshot) {
+					ServerPlayer player = players.player(session);
+					if (player == null) {
+						CoWorldLog.debug("[sync] chunk snapshot dropped session={} reason=no connection", session);
+						return;
+					}
+					var coordinator = sync;
+					if (coordinator == null || !coordinator.sendSnapshot(player, snapshot)) {
+						CoWorldLog.debug("[sync] chunk snapshot not queued session={}", session);
+						return;
+					}
+					CoWorldLog.debug("[sync] chunk snapshot queued session={} dimension={} chunk={},{} tick={} version={}",
+						session, snapshot.dimension(), snapshot.x(), snapshot.z(), snapshot.completedTick(),
+						snapshot.version());
 				}
-				CoWorldLog.debug("[sync] chunk snapshot queued session={} dimension={} chunk={},{} tick={} version={}",
-					session, snapshot.dimension(), snapshot.x(), snapshot.z(), snapshot.completedTick(),
-					snapshot.version());
 			});
 		} catch (RuntimeException failed) {
 			CoWorldLog.debug("[sync] chunk snapshots failed reason={}", failed.getMessage());
 		}
+		var relays = sourceRelays;
+		if (relays == null) return;
+		relays.tick(chain.completedTick(), (session, cycle) -> {
+			ServerPlayer player = players == null ? null : players.player(session);
+			if (player == null) return;
+			ServerPlayNetworking.send(player, cycle);
+		});
 	}
 
 	/** The session's connection ended: its sample, plan and tracked chunks go with it. */
@@ -1849,11 +2054,21 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static final class SnapshotSessions implements ServerChunkSnapshotChain.Sessions {
 		private final MinecraftServer server;
 		private final SessionManager sessions;
+		private final java.util.function.BiFunction<UUID, Identifier, java.util.List<net.minecraft.world.level.ChunkPos>>
+			preparing;
 		private final Map<UUID, ServerPlayer> players = new java.util.HashMap<>();
 
-		private SnapshotSessions(MinecraftServer server, SessionManager sessions) {
+		private SnapshotSessions(MinecraftServer server, SessionManager sessions,
+				java.util.function.BiFunction<UUID, Identifier, java.util.List<net.minecraft.world.level.ChunkPos>>
+					preparing) {
 			this.server = server;
 			this.sessions = sessions;
+			this.preparing = preparing;
+		}
+
+		@Override
+		public java.util.List<net.minecraft.world.level.ChunkPos> preparing(UUID session, Identifier dimension) {
+			return preparing.apply(session, dimension);
 		}
 
 		private java.util.Set<UUID> sessions() {

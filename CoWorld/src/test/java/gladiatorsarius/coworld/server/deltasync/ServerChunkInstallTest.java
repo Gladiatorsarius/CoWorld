@@ -57,6 +57,42 @@ class ServerChunkInstallTest {
 		assertEquals(new PlainSlotState("minecraft:andesite"), write.to());
 	}
 
+	private static Change change(Chunk chunk, java.util.List<BlockPos> positions) {
+		var slots = new java.util.ArrayList<ResidentChangeRecord.Slot>();
+		for (var position : positions) {
+			slots.add(new ResidentChangeRecord.Slot(position, new PlainSlotState("minecraft:stone"),
+				new PlainSlotState("minecraft:andesite")));
+		}
+		return new Change(chunk, 0, 11, 5, ResidentChangeRecord.encode(new ResidentChangeRecord.Payload(slots, DIGEST)));
+	}
+
+	@Test
+	void aRecordWithSeveralSlotsBecomesOneWritePerSlotInItsOwnChunk() {
+		var second = INSIDE.offset(1, 0, 0);
+		var third = INSIDE.offset(0, 1, 0);
+		var records = Map.<Target, Change>of(CHUNK, change(CHUNK, java.util.List.of(INSIDE, second, third)));
+
+		var plan = ServerChunkInstall.plan(header(Map.of(CHUNK, new Boundary(6, 0)), Set.of(), records.keySet()), records);
+
+		assertEquals(java.util.List.of(INSIDE, second, third),
+			plan.writes().stream().map(ServerChunkInstall.Write::position).toList(),
+			"a tick that moved three slots travels as one record and installs three writes");
+		assertEquals(Set.of(CHUNK), plan.writes().stream().map(ServerChunkInstall.Write::chunk)
+			.collect(java.util.stream.Collectors.toSet()));
+	}
+
+	@Test
+	void aRecordWhoseSecondSlotIsInAnotherChunkIsRefusedWhole() {
+		var records = Map.<Target, Change>of(CHUNK,
+			change(CHUNK, java.util.List.of(INSIDE, INSIDE.offset(16, 0, 0))));
+
+		var refused = assertThrows(ServerChunkInstall.Refused.class,
+			() -> ServerChunkInstall.plan(header(Map.of(CHUNK, new Boundary(6, 0)), Set.of(), records.keySet()), records));
+
+		assertEquals(ServerChunkInstall.Refusal.OUTSIDE_CHUNK, refused.refusal(),
+			"one slot outside the chunk refuses the whole record rather than installing the rest");
+	}
+
 	@Test
 	void everyFrontierChunkIsAnchoredAtItsOwnBoundary() {
 		var chunks = new LinkedHashMap<Chunk, Boundary>();

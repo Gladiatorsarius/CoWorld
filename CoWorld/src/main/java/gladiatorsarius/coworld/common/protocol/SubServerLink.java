@@ -113,13 +113,34 @@ public final class SubServerLink {
 		return ANNOUNCEMENT + port;
 	}
 
-	/** The announced port, or -1 for a line that is not an announcement. */
+	/**
+	 * The announced port, or -1 for a line that is not an announcement.
+	 *
+	 * <p>The marker is looked for anywhere in the line, because the child's own logging wraps everything the child
+	 * writes to {@code System.out}: a real install's log4j configuration re-emits every stdout line with a timestamp
+	 * and an {@code [STDOUT]} prefix, so the announcement arrives inside a decorated line rather than as the whole of
+	 * one. Requiring the line to start with the marker meant the parent never saw the port the child had announced,
+	 * never dialled, and reported the child as having exited before its link was ready.
+	 */
 	public static int parseAnnouncement(String line) {
-		if (line == null || !line.startsWith(ANNOUNCEMENT)) {
+		if (line == null) {
+			return -1;
+		}
+		int at = line.indexOf(ANNOUNCEMENT);
+		if (at < 0) {
+			return -1;
+		}
+		String rest = line.substring(at + ANNOUNCEMENT.length()).trim();
+		// Only the leading digits are the port: a decorated line can carry anything after it.
+		int end = 0;
+		while (end < rest.length() && Character.isDigit(rest.charAt(end))) {
+			end++;
+		}
+		if (end == 0) {
 			return -1;
 		}
 		try {
-			int port = Integer.parseInt(line.substring(ANNOUNCEMENT.length()).trim());
+			int port = Integer.parseInt(rest.substring(0, end));
 			return port > 0 && port <= 0xFFFF ? port : -1;
 		} catch (NumberFormatException exception) {
 			return -1;

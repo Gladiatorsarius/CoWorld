@@ -73,6 +73,8 @@ class ClaimRoundsTest {
     @Test
     void ranksNothingUntilBothSidesOfTheBoundaryAreAccepted() {
         topology.observe(DIMENSION, -64, 384, A);
+        // B is tracked, so the seam between them is unproven rather than the edge of the tracked region.
+        topology.observe(DIMENSION, -64, 384, B);
         topology.accept(new Summary(DIMENSION, EAST, A, new Revision(0, 1), ID, -64, 320, Map.of()));
 
         assertTrue(rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of())).isEmpty());
@@ -136,6 +138,162 @@ class ClaimRoundsTest {
             "an untracked dimension has no seeds");
     }
 
+    /** A dimension the topology holds no graph for cannot be sampled, and the counters have to say that. */
+    @Test
+    void aRoundInADimensionWithNoGraphSaysSo() {
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()));
+
+        assertTrue(offers.isEmpty(), "a dimension with no graph ranks nothing");
+        var measure = rounds.measure();
+        assertEquals(0, measure.units(), "no unit was sampled");
+        assertEquals(1, measure.noGraph(), "the seed whose dimension has no graph is counted, got " + measure);
+        assertFalse(measure.refused(), "the round was not refused, it had nothing to rank");
+    }
+
+    /**
+     * The chain stopped with rounds that reserved nothing and no way to say why. A component the topology has not
+     * resolved is a case the round cannot sample, and the counters have to name it.
+     */
+    @Test
+    void aRoundOverAnUnresolvedComponentSaysWhyItSampledNothing() {
+        observeBothSides();
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()));
+
+        assertTrue(offers.isEmpty(), "an unresolved component ranks nothing");
+        var measure = rounds.measure();
+        assertEquals(0, measure.units(), "no unit was sampled");
+        assertEquals(0, measure.noGraph(), "the dimension is tracked, so the graph exists");
+        assertTrue(measure.unresolved() > 0, "the counter must name the unresolved component, got " + measure);
+        assertEquals(0, measure.emptyComponent(),
+            "an unresolved component has members, so it must not be counted as an empty one: " + measure);
+        assertEquals(0, measure.unresolvedOwned(),
+            "both sides are tracked here, so the seam is a capture that has not happened yet, not one a unit owns: "
+                + measure);
+        assertFalse(measure.refused(), "the round was not refused, it had nothing to rank");
+    }
+
+    /**
+     * A seam this server can never read is a different fault from a capture that has not happened yet: the
+     * neighbour is untracked and a unit of this server owns it, so no capture here will ever settle it.
+     */
+    @Test
+    void aRoundRefusedByASeamAUnitOwnsSaysTheSeamIsOwned() {
+        topology.ownedElsewhere((dimension, chunk) -> chunk.equals(B));
+        topology.observe(DIMENSION, -64, 384, A);
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()));
+
+        assertTrue(offers.isEmpty(), "an unresolved component ranks nothing");
+        var measure = rounds.measure();
+        assertEquals(1, measure.unresolved(), "the component is unresolved, got " + measure);
+        assertEquals(1, measure.unresolvedOwned(),
+            "its seam is an owned, untracked neighbour, which this server cannot read, got " + measure);
+    }
+
+    /**
+     * The offer is what lets a destination install a unit's chunks, so a session whose execution files are admitted
+     * is rankable before its catch-up finishes. Readiness is still required before the stop and the commit, which is
+     * why this only decides who may be offered, never who may take authority.
+     */
+    @Test
+    void anAdmittedSessionIsOfferedAUnitBeforeItsCatchUpFinishes() {
+        resolveBothSides();
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)),
+            factsAdmitted(Set.of(), Set.of(SESSION)));
+
+        assertEquals(1, offers.orElseThrow().size(),
+            "an admitted destination is offered the unit, because the offer is what starts its catch-up");
+        assertEquals(1, rounds.measure().readyCandidates(),
+            "the counter names the sessions the round could offer to, which is one: admitted, not caught up");
+    }
+
+    /** A round that does reserve reports the unit, the ready candidate and the offer it made, in one place. */
+    @Test
+    void aReservedRoundReportsTheUnitAndTheCandidateItRanked() {
+        resolveBothSides();
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()))
+            .orElseThrow();
+
+        assertEquals(1, offers.size(), "the caught-up claimant wins the component");
+        var measure = rounds.measure();
+        assertEquals(1, measure.units(), "one unit was sampled");
+        assertEquals(1, measure.readyCandidates(), "the claimant the readiness answered for is counted");
+        assertEquals(1, measure.offers(), "the offer the round reserved is counted");
+        assertFalse(measure.refused(), "a reserved round was not refused");
+        assertEquals(0, measure.noGraph() + measure.unresolved() + measure.noRevision(),
+            "nothing was skipped, got " + measure);
+        assertEquals(offers.getFirst().offer().unit().chunks().size(), measure.largest(),
+            "the largest sampled unit is the one that was offered");
+    }
+
+    /**
+     * A seam still queued for capture is a join this round has not seen, so the unit beside it waits for that band
+     * instead of being ranked on a graph that is about to move. The counter has to name it, because a round that
+     * reserves nothing has to say where it lost the unit. A round whose every unit is held back carries no claimable
+     * unit, which is the same absent answer the round gives for a dimension it cannot sample.
+     */
+    @Test
+    void aRoundHoldsBackTheUnitWhoseSeamIsStillQueued() {
+        resolveBothSides();
+        topology.noteQueued(DIMENSION, EAST);
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()));
+
+        assertTrue(offers.isEmpty(), "a unit with a queued seam is not offered, got " + offers);
+        var measure = rounds.measure();
+        assertEquals(1, measure.pending(), "the held-back component is counted, got " + measure);
+        assertEquals(0, measure.units(), "no unit was sampled, got " + measure);
+        assertFalse(measure.refused(), "the round was not refused, it held the unit back: " + measure);
+        assertSame(INSTANCE, ledger.ownership(WORLD, A_POS).owner(), "nothing was reserved");
+    }
+
+    /**
+     * Once that seam is visited the same round offers the unit, so the hold is the queue and not a refusal: this is
+     * the pair of rounds the chain needs, on the one topology that had a band in flight.
+     */
+    @Test
+    void theSameRoundOffersTheUnitOnceTheQueuedSeamIsVisited() {
+        resolveBothSides();
+        topology.noteQueued(DIMENSION, EAST);
+        rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()));
+
+        topology.noteVisited(DIMENSION, EAST);
+        var offers = rounds.round(101, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()))
+            .orElseThrow();
+
+        assertEquals(1, offers.size(), "the unit is offered as soon as its seam has been visited");
+        assertEquals(0, rounds.measure().pending(), "nothing is held back any more");
+    }
+
+    /**
+     * A queued seam somewhere else does not stop this round: only the components that touch it wait. This is what a
+     * server whose capture queue never empties depends on, since every round then runs with thousands of boundaries
+     * queued and the units beside the player still have to be offered.
+     */
+    @Test
+    void aQueuedSeamBesideAnotherUnitDoesNotHoldThisOneBack() {
+        resolveBothSides();
+        var elsewhere = new Boundary(new Chunk(A.x() - 1, A.z() - 1), new Chunk(A.x() - 1, A.z()));
+        topology.noteQueued(DIMENSION, elsewhere);
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()))
+            .orElseThrow();
+
+        assertEquals(1, offers.size(), "a queued seam outside this unit holds nothing back");
+        assertEquals(0, rounds.measure().pending(), "no component of this round was held back");
+    }
+
+    private void observeBothSides() {
+        for (int x = A.x() - 1; x <= B.x() + 1; x++) {
+            for (int z = A.z() - 1; z <= A.z() + 1; z++) {
+                topology.observe(DIMENSION, -64, 384, new Chunk(x, z));
+            }
+        }
+    }
+
     private void resolveBothSides() {
         track(topology, A.x() - 1, B.x() + 1, A.z() - 1, A.z() + 1);
     }
@@ -166,17 +324,33 @@ class ClaimRoundsTest {
     }
 
     private static FakeFacts facts(Set<UUID> caughtUp, Map<ChunkPos, Boolean> occupied) {
-        return new FakeFacts(caughtUp, occupied);
+        return new FakeFacts(caughtUp, occupied, Set.of());
+    }
+
+    /** The same facts, with these sessions admitted even though their catch-up has not finished. */
+    private static FakeFacts factsAdmitted(Set<UUID> caughtUp, Set<UUID> admitted) {
+        return new FakeFacts(caughtUp, Map.of(), admitted);
     }
 
     private static final class FakeFacts implements Facts {
         private final Set<UUID> caughtUp;
         private final Map<ChunkPos, Boolean> occupied;
+        private final Set<UUID> admitted;
         private boolean asked;
 
         FakeFacts(Set<UUID> caughtUp, Map<ChunkPos, Boolean> occupied) {
+            this(caughtUp, occupied, Set.of());
+        }
+
+        FakeFacts(Set<UUID> caughtUp, Map<ChunkPos, Boolean> occupied, Set<UUID> admitted) {
             this.caughtUp = caughtUp;
             this.occupied = occupied;
+            this.admitted = admitted;
+        }
+
+        @Override
+        public boolean admitted(UUID sessionId) {
+            return admitted.contains(sessionId);
         }
 
         @Override

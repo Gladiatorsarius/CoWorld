@@ -43,6 +43,10 @@ public class CoWorldCommon implements ModInitializer {
 			SyncPackets.SyncCacheStatus.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SyncPackets.SyncAdmissionResult.TYPE,
 			SyncPackets.SyncAdmissionResult.CODEC);
+		// The same payload travels the other way so a server can state why an admission ended: a client that is only
+		// disconnected waits for a manifest it will never see.
+		PayloadTypeRegistry.clientboundPlay().register(SyncPackets.SyncAdmissionResult.TYPE,
+			SyncPackets.SyncAdmissionResult.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(InputPackets.Delivery.TYPE, InputPackets.Delivery.CODEC);
 		// Where a frozen player is, from the child that simulates them, relayed up by that player's own client.
 		PayloadTypeRegistry.serverboundPlay().register(gladiatorsarius.coworld.common.protocol.PlayerPosition.TYPE,
@@ -99,6 +103,12 @@ public class CoWorldCommon implements ModInitializer {
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Commit.TYPE, HandoverPackets.Commit.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.Abort.TYPE, HandoverPackets.Abort.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.Ready.TYPE, HandoverPackets.Ready.CODEC);
+		// The intake room travels the loopback link only, from the child to its client; registering it in both
+		// directions keeps one codec for the link frame rather than a second format for a status number.
+		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.IntakeRoom.TYPE,
+			HandoverPackets.IntakeRoom.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.IntakeRoom.TYPE,
+			HandoverPackets.IntakeRoom.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.FinalMarker.TYPE,
 			HandoverPackets.FinalMarker.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.Installed.TYPE, HandoverPackets.Installed.CODEC);

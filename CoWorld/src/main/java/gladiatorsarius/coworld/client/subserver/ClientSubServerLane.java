@@ -65,6 +65,7 @@ public final class ClientSubServerLane {
 			return false;
 		}
 		var plan = planner.plan(manifest, cacheRoot, heapMb);
+		CoWorldLog.info("[subserver] child plan prepared");
 		try {
 			worldBootstrap.stage(manifest, plan);
 		} catch (IOException | RuntimeException refused) {

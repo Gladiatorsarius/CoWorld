@@ -6,6 +6,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -35,6 +36,16 @@ public final class SessionSnapshots {
 	/** Where one snapshot goes. The caller owns the connection and the failure handling. */
 	public interface Sends {
 		void send(UUID session, SnapshotPackets.Snapshot snapshot);
+
+		/**
+		 * Whether a snapshot may start for this session this tick. The caller answers false while the parts of the
+		 * previous snapshot are still going out: a session keeps one set at a time, so a second snapshot would replace
+		 * the unfinished one and no part set would ever complete. Nothing is planned on a tick that answers false, so
+		 * the session keeps its place in the plan.
+		 */
+		default boolean ready(UUID session) {
+			return true;
+		}
 	}
 
 	/**
@@ -42,7 +53,7 @@ public final class SessionSnapshots {
 	 * the snapshot was taken at, so every later change advances it while the snapshot is in transit.
 	 */
 	public interface Tracking {
-		void track(UUID session, Identifier dimension, ChunkPos chunk, long completedTick);
+		void track(UUID session, Identifier dimension, ChunkPos chunk, long completedTick, long version);
 	}
 
 	/**
@@ -74,14 +85,25 @@ public final class SessionSnapshots {
 		Objects.requireNonNull(sends, "sends");
 		BackgroundSyncQueue.PlayerSample previous = last.get(session);
 		BackgroundSyncQueue.PlayerSample authoritative = withDiscontinuity(previous, current);
+		if (!sends.ready(session)) {
+			// The previous snapshot is still going out in parts. Planning now would hand a second set to a session that
+			// keeps one, and the set in flight would never complete; the sample still moves so velocity stays right.
+			last.put(session, authoritative);
+			return false;
+		}
 		var center = new ChunkPos((int) Math.floor(current.x()) >> 4, (int) Math.floor(current.z()) >> 4);
 		var sets = chunks.forSession(session, current.dimension(), center);
-		var snapshot = sender.next(session, previous, authoritative, sets.ownership(), sets.view(), Map.of());
+		// While a unit is being prepared the destination can use nothing else: every other snapshot it receives is one
+		// it refuses, and the refusal costs the room the unit's own snapshot needs. So the unit is the whole plan.
+		boolean preparing = !sets.preparing().isEmpty();
+		var snapshot = sender.next(session, previous, authoritative,
+			preparing ? List.of() : sets.ownership(), preparing ? List.of() : sets.view(), Map.of(), sets.preparing());
 		last.put(session, authoritative);
 		if (snapshot.isEmpty()) return false;
 		var sent = snapshot.get();
 		sends.send(session, sent);
-		tracking.track(session, sent.dimension(), new ChunkPos(sent.x(), sent.z()), sent.completedTick());
+		tracking.track(session, sent.dimension(), new ChunkPos(sent.x(), sent.z()), sent.completedTick(),
+			sent.version());
 		return true;
 	}
 

@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
@@ -86,6 +87,15 @@ public final class SubServerOffers {
 		return true;
 	}
 
+	/**
+	 * The unit this attempt offered, or empty when no active offer holds it. The commit names the attempt and the
+	 * generation, not the unit, so this is where a destination child learns which unit it now owns.
+	 */
+	public Optional<TransferUnit> offered(long attemptId) {
+		Active offer = active.get(attemptId);
+		return offer == null ? Optional.empty() : Optional.of(offer.unit());
+	}
+
 	/** Whether this attempt may prepare this chunk at this source generation. */
 	public Verdict authorize(UUID session, long attemptId, ChunkPos chunk, long generation) {
 		Active offer = active.get(attemptId);
@@ -95,6 +105,26 @@ public final class SubServerOffers {
 		Long offered = offer.sourceGenerations().get(chunk);
 		if (offered == null || offered != generation) return Verdict.GENERATION_MISMATCH;
 		return Verdict.AUTHORIZED;
+	}
+
+	/**
+	 * The source generation this child's active offers record for a chunk, or empty when no active offer covers it or
+	 * two of them disagree.
+	 *
+	 * <p>This exists for the refusal line. An install the authority says no to has to say what it holds instead, or a
+	 * generation the offer never named and a unit this child was never offered read the same in the log.
+	 */
+	public OptionalLong offeredGeneration(UUID session, ChunkPos chunk) {
+		if (session == null || chunk == null) return OptionalLong.empty();
+		OptionalLong found = OptionalLong.empty();
+		for (Active offer : active.values()) {
+			if (!offer.destinationSession().equals(session) || !offer.unit().chunks().contains(chunk)) continue;
+			Long generation = offer.sourceGenerations().get(chunk);
+			if (generation == null) continue;
+			if (found.isPresent() && found.getAsLong() != generation) return OptionalLong.empty();
+			found = OptionalLong.of(generation);
+		}
+		return found;
 	}
 
 	/**

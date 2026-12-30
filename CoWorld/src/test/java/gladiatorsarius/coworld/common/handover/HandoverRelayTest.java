@@ -42,6 +42,17 @@ class HandoverRelayTest {
 	}
 
 	@Test
+	void framesTheChildsIntakeRoomWithItsOwnTag() {
+		var frame = HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 40));
+
+		assertArrayEquals(new byte[]{HandoverRelay.INTAKE_ROOM}, Arrays.copyOf(frame, 1));
+		var decoded = assertInstanceOf(HandoverPackets.IntakeRoom.class, HandoverRelay.payload(frame));
+		assertEquals(64, decoded.capacity());
+		assertEquals(40, decoded.waiting());
+		assertEquals(24, decoded.room(), "the room is what the client holds its relays against");
+	}
+
+	@Test
 	void framesAStopWithItsOwnTag() {
 		assertRelays(HandoverRelay.STOP, stop());
 	}

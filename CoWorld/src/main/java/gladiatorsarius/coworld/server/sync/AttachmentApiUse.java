@@ -38,6 +38,13 @@ public final class AttachmentApiUse {
         "net/fabricmc/fabric/api/attachment/v1/AttachmentType",
     };
 
+    /**
+     * This check's own class file. It names the API in its constants, so the mod file that ships this check - the
+     * server's own jar does - read as an attachment user and was declined by itself, vetoing every launch of a server
+     * the table certifies. The check's own bytecode is not a mod's use of the API.
+     */
+    private static final String OWN_CLASS = "gladiatorsarius/coworld/server/sync/AttachmentApiUse.class";
+
     private AttachmentApiUse() {
     }
 
@@ -69,6 +76,9 @@ public final class AttachmentApiUse {
                 continue;
             }
             if (!entry.getName().endsWith(".class")) {
+                continue;
+            }
+            if (OWN_CLASS.equals(entry.getName())) {
                 continue;
             }
             try (InputStream stream = zip.getInputStream(entry)) {

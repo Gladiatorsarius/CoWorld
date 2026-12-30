@@ -62,7 +62,21 @@ public final class RelayedCycleApplier {
 				continue;
 			}
 			var payload = ResidentChangeRecord.decode(entry.getValue().encoded());
-			if (payload.isEmpty() || !slots.write(chunk, payload.get().selected(), payload.get().from(), payload.get().to())) {
+			if (payload.isEmpty()) {
+				dropped++;
+				continue;
+			}
+			// Every slot of the record has to go in: a record is one chunk's change set for one tick, and a copy
+			// that holds only part of it no longer agrees with the version the record names, so the version is not
+			// advanced and the next cycle or a fresh catch-up repairs the chunk.
+			boolean written = true;
+			for (var slot : payload.get().slots()) {
+				if (!slots.write(chunk, slot.position(), slot.from(), slot.to())) {
+					written = false;
+					break;
+				}
+			}
+			if (!written) {
 				dropped++;
 				continue;
 			}

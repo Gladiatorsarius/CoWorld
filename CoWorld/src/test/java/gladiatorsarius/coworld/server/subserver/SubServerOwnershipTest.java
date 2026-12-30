@@ -58,6 +58,22 @@ class SubServerOwnershipTest {
 	}
 
 	@Test
+	void aChunkIsThisChildsFailureOnlyAfterItsUnitWasCommitted() {
+		// An attempt that was only stopped owns nothing: an install abandoned for one of its chunks ends that attempt
+		// and not the child, because nothing was handed over for the real server to reclaim.
+		assertTrue(ownership.stopped(3, UNIT));
+		assertFalse(ownership.owns(WORLD, WEST), "a unit still being prepared is not this child's to answer for");
+
+		assertTrue(ownership.committed(3, CHILD, 7));
+
+		assertTrue(ownership.owns(WORLD, WEST));
+		assertTrue(ownership.owns(WORLD, EAST));
+		assertFalse(ownership.owns(WORLD, new ChunkPos(9, 9)), "a chunk in no owned unit is not this child's");
+		assertFalse(ownership.owns(Identifier.withDefaultNamespace("the_nether"), WEST),
+			"nor is the same chunk in another dimension");
+	}
+
+	@Test
 	void aCommitNamingTheOtherSubServerDropsTheUnitThisChildLost() {
 		// A sub-to-sub handover sends the same commit to both children: the source must not claim what it lost.
 		ownership.stopped(3, UNIT);
@@ -88,6 +104,17 @@ class SubServerOwnershipTest {
 		assertFalse(unknown.committed(3, CHILD, 7), "an unattributable commit grants nothing");
 		assertTrue(unknown.units().isEmpty());
 		assertTrue(retained.isEmpty());
+	}
+
+	@Test
+	void aDestinationChildTakesTheUnitItsOfferNamed() {
+		// The real server sends the stop to the source only, so a destination child has no stopped unit: the offer it
+		// prepared under is where the unit the commit names comes from.
+		assertTrue(ownership.committed(3, UNIT, CHILD, 7));
+
+		assertEquals(OptionalLong.of(7), ownership.generation(UNIT));
+		assertEquals(Set.of(UNIT), ownership.units());
+		assertEquals(List.of(UNIT), retained, "and it is loaded, which is what keeps it simulating");
 	}
 
 	@Test

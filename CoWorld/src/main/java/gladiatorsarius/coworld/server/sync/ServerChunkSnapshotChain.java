@@ -73,6 +73,14 @@ public final class ServerChunkSnapshotChain {
 
 		/** The authoritative sample of this session's player at this completed tick, or null when it has none. */
 		BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick);
+
+		/**
+		 * The chunks this session holds an active offer for in one dimension: the unit it is preparing. Those come
+		 * first in its plan, because nothing can be prepared before their snapshots arrive.
+		 */
+		default List<ChunkPos> preparing(UUID session, Identifier dimension) {
+			return List.of();
+		}
 	}
 
 	/** No chunk is a session's: every chunk is the real server's, at generation zero. */
@@ -107,6 +115,8 @@ public final class ServerChunkSnapshotChain {
 	private final ChunkSnapshotSender sender;
 	private final ServerChunkTracking tracking;
 	private final SessionSnapshots stepper;
+	/** Where a sent chunk's boundary is reported, so a handover's source can start from the bytes it sent. */
+	private Seeded seeded = (session, dimension, chunk, completedTick, version) -> { };
 	private final Sessions sessions;
 	private final Set<UUID> joined = new LinkedHashSet<>();
 	private final Map<UUID, Built> built = new HashMap<>();
@@ -145,10 +155,12 @@ public final class ServerChunkSnapshotChain {
 
 	/** The sets one session was last given, and the inputs they were built from. */
 	private record Built(Identifier dimension, ChunkPos center, int ownershipRadius, int viewDistance,
-			SessionChunkSets.Sets sets) {
-		private boolean matches(Identifier dimension, ChunkPos center, int ownershipRadius, int viewDistance) {
+			List<ChunkPos> preparing, SessionChunkSets.Sets sets) {
+		private boolean matches(Identifier dimension, ChunkPos center, int ownershipRadius, int viewDistance,
+				List<ChunkPos> preparing) {
 			return this.ownershipRadius == ownershipRadius && this.viewDistance == viewDistance
-				&& this.dimension.equals(dimension) && this.center.equals(center);
+				&& this.dimension.equals(dimension) && this.center.equals(center)
+				&& this.preparing.equals(preparing);
 		}
 	}
 
@@ -157,6 +169,11 @@ public final class ServerChunkSnapshotChain {
 	 * object per server, and the caller that installs a cycle has to use this one: a second instance would let a
 	 * snapshot name a boundary the installed state has already moved past.
 	 */
+	public long completedTick() {
+		return ticks.completedTick();
+	}
+
+	/** The version bookkeeping every snapshot boundary and every installed owner cycle goes through. */
 	public ServerChunkVersions versions() {
 		return versions;
 	}
@@ -205,8 +222,36 @@ public final class ServerChunkSnapshotChain {
 	 *
 	 * <p>The stepper reports it after a successful send, so a snapshot that never went out tracks nothing.
 	 */
-	private void trackSent(UUID session, Identifier dimension, ChunkPos chunk, long completedTick) {
+	private void trackSent(UUID session, Identifier dimension, ChunkPos chunk, long completedTick, long version) {
 		tracking.track(new ChunkHashComparer.ChunkKey(dimension, chunk), session, completedTick);
+		seeded.seeded(session, dimension, chunk, completedTick, version);
+	}
+
+	/**
+	 * One chunk's snapshot has to reach this session again on its next tick: the recovery delta-sync.md names when a
+	 * tick's change cannot be stated as a record. It goes through this chain rather than a second sender, so the child
+	 * installs it the way it installed the first one and the boundary and version it names are this server's own
+	 * bookkeeping.
+	 */
+	public void resend(UUID session, Identifier dimension, ChunkPos chunk) {
+		if (session == null || dimension == null || chunk == null) return;
+		sender.resend(session, dimension, chunk);
+	}
+
+	/** Told the moment one chunk's snapshot has gone out, with the tick it was captured at. */
+	@FunctionalInterface
+	public interface Seeded {
+		/**
+		 * @param completedTick the tick the snapshot was captured at, which is the boundary it named
+		 * @param version the version that boundary carries; a relay re-seeded from it starts its records from this
+		 * 	number, because the destination anchors the chunk here and refuses anything it reads as older
+		 */
+		void seeded(UUID session, Identifier dimension, ChunkPos chunk, long completedTick, long version);
+	}
+
+	/** Where that is reported; the default reports nothing. */
+	public void onSeeded(Seeded listener) {
+		seeded = listener == null ? (session, dimension, chunk, completedTick, version) -> { } : listener;
 	}
 
 	/**
@@ -233,12 +278,13 @@ public final class ServerChunkSnapshotChain {
 		if (ownershipRadius < 0) return NO_CHUNKS;
 		int viewDistance = sessions.viewDistance(session);
 		Built cached = built.get(session);
-		if (cached != null && cached.matches(dimension, center, ownershipRadius, viewDistance)) {
+		var preparing = sessions.preparing(session, dimension);
+		if (cached != null && cached.matches(dimension, center, ownershipRadius, viewDistance, preparing)) {
 			return cached.sets();
 		}
 		var sets = SessionChunkSets.around(dimension, center, ownershipRadius, viewDistance, session,
-			ownership::ownerSessionOf);
-		built.put(session, new Built(dimension, center, ownershipRadius, viewDistance, sets));
+			ownership::ownerSessionOf, (preparedDimension, prepared) -> preparing);
+		built.put(session, new Built(dimension, center, ownershipRadius, viewDistance, preparing, sets));
 		return sets;
 	}
 }

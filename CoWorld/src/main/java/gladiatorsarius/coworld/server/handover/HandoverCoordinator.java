@@ -72,6 +72,23 @@ public final class HandoverCoordinator {
 	@FunctionalInterface
 	public interface StopEligibility {
 		boolean stillEligible(OwnershipLedger.Offer offer);
+
+		/**
+		 * Why this rule refuses the stop, or {@code null} when it does not. The chain is silent from the moment
+		 * readiness is accepted until the stop leaves, so a refusal that names only the recheck leaves the reader
+		 * guessing which clause answered no. A rule with nothing more specific to say names the refusal itself.
+		 */
+		default String refusal(OwnershipLedger.Offer offer) {
+			return stillEligible(offer) ? null : "the rule refused it";
+		}
+
+		/**
+		 * Drop whatever this rule remembered for an attempt that has ended. A rule that keeps a round's evidence for
+		 * the stop is told here, because an attempt's evidence must live exactly as long as the attempt: kept longer
+		 * it is a leak, dropped sooner it makes a live stop unanswerable.
+		 */
+		default void forget(long attemptId) {
+		}
 	}
 
 	private record Outbound(OwnershipLedger.Owner target, long attemptId, CustomPacketPayload payload, long now) {}
@@ -112,6 +129,11 @@ public final class HandoverCoordinator {
 	private java.util.function.LongConsumer ends = attemptId -> { };
 	private StopEligibility handBackEligibility;
 	private final Set<Long> awaitingStop = new LinkedHashSet<>();
+	/**
+	 * The refusal reasons already said for each waiting stop, so a reason that changes while the stop waits is said
+	 * once and a reason that keeps answering no is never repeated on every tick.
+	 */
+	private final Map<Long, Set<String>> awaitingSaid = new LinkedHashMap<>();
 	private final Map<Long, Unconfirmed> unconfirmed = new LinkedHashMap<>();
 	private final ArrayDeque<Object> queue = new ArrayDeque<>();
 	private boolean draining;
@@ -182,6 +204,17 @@ public final class HandoverCoordinator {
 		this.handBackEligibility = eligibility;
 	}
 
+	/**
+	 * Drop what either rule remembered for an attempt that just ended. Both rules are told rather than the one that
+	 * would answer a stop now, because the attempt's end is what makes its evidence dead, and which rule held it is an
+	 * implementation detail of the rule that was in force a tick earlier.
+	 */
+	private void forgetRule(OwnershipLedger.Offer offer) {
+		eligibility.forget(offer.id());
+		var handBack = handBackEligibility;
+		if (handBack != null) handBack.forget(offer.id());
+	}
+
 	/** The rule that answers for this attempt's stop: its own hand-back rule, or the caller's claim rule. */
 	private StopEligibility stopRule(OwnershipLedger.Offer offer) {
 		var handBack = handBackEligibility;
@@ -195,6 +228,48 @@ public final class HandoverCoordinator {
 	 */
 	public Optional<OwnershipLedger.Offer> adopt(OwnershipLedger.Offer offer, long now) {
 		return start(offer, now);
+	}
+
+	/**
+	 * The chunks this destination holds an active offer for in one dimension: the unit it is preparing. The snapshot
+	 * plan starts with these, so an offer turns into a prepare instead of waiting behind the view square.
+	 */
+	public List<ChunkPos> preparing(OwnershipLedger.Owner destination, net.minecraft.resources.Identifier dimension) {
+		if (destination == null || dimension == null) return List.of();
+		var chunks = new ArrayList<ChunkPos>();
+		for (var offer : active.values()) {
+			if (!offer.destination().equals(destination) || !dimension.equals(offer.unit().dimension())) continue;
+			chunks.addAll(offer.unit().chunks());
+		}
+		return chunks;
+	}
+
+	/**
+	 * The attempt this destination is preparing in one dimension, which is the unit whose snapshot is on its way to it.
+	 * A destination prepares one unit at a time, so the first match is the answer.
+	 */
+	public Optional<OwnershipLedger.Offer> preparingOffer(OwnershipLedger.Owner destination,
+			net.minecraft.resources.Identifier dimension, net.minecraft.world.level.ChunkPos member) {
+		if (destination == null || dimension == null || member == null) return Optional.empty();
+		for (var offer : active.values()) {
+			if (!offer.destination().equals(destination) || !dimension.equals(offer.unit().dimension())) continue;
+			// The attempt this chunk belongs to, not merely the first one this destination prepares: a destination can
+			// be preparing two units at once, and a relay seeded with the wrong unit's chunk follows a chunk the
+			// destination never asks it to attest.
+			if (!offer.unit().chunks().contains(member)) continue;
+			return Optional.of(offer);
+		}
+		return Optional.empty();
+	}
+
+	/** How many units this destination is still preparing, which bounds what it can be offered at once. */
+	public int inFlight(OwnershipLedger.Owner destination) {
+		if (destination == null) return 0;
+		int count = 0;
+		for (var offer : active.values()) {
+			if (offer.destination().equals(destination)) count++;
+		}
+		return count;
 	}
 
 	/** Abort one live attempt on request, for example when eligibility or the connection is lost. */
@@ -216,6 +291,7 @@ public final class HandoverCoordinator {
 			var offer = abort.offer();
 			active.remove(offer.id());
 			awaitingStop.remove(offer.id());
+			awaitingSaid.remove(offer.id());
 			begun.remove(offer.id());
 			ended(offer.id());
 			var payload = abortPayload(abort);
@@ -234,10 +310,13 @@ public final class HandoverCoordinator {
 	}
 
 	/**
-	 * Stop re-sending aborts to a source session the caller has established is gone. The ledger keeps
-	 * the fence; reclaiming a vanished source's chunks is the disconnect-recovery path's job.
+	 * A session the caller has established is gone. As a source it stops owing abort confirmations, and the ledger
+	 * keeps that fence for the disconnect-recovery path. As a destination it can never install the state it prepared,
+	 * so every attempt it holds as the destination is aborted instead of being kept: the attempt's reservation fences
+	 * the unit, and a marker relayed to a session that no longer exists is a stop the chain waits for forever. The
+	 * abort goes to the source, which is still there to confirm it, and the unit is offered again.
 	 */
-	public void abandon(OwnershipLedger.Owner gone) {
+	public void abandon(OwnershipLedger.Owner gone, long now) {
 		if (gone == null) return;
 		var iterator = unconfirmed.values().iterator();
 		while (iterator.hasNext()) {
@@ -246,6 +325,13 @@ public final class HandoverCoordinator {
 			iterator.remove();
 			CoWorldLog.debug("[handover] abort abandoned attempt={} source={}", pending.offer.id(), gone);
 		}
+		for (var offer : List.copyOf(active.values())) {
+			if (!offer.destination().equals(gone)) continue;
+			CoWorldLog.info("[handover] attempt abandoned because its destination session is gone attempt={} destination={}",
+				offer.id(), gone);
+			abortAttempt(offer, now);
+		}
+		drain();
 	}
 
 	/** Entry point for one authenticated inbound message. */
@@ -297,7 +383,7 @@ public final class HandoverCoordinator {
 	private void deliver(Outbound outbound) {
 		var peer = peers.apply(outbound.target());
 		if (peer == null) {
-			refused(outbound.attemptId(), "no peer for the target role");
+			refused(outbound.attemptId(), "no peer for the target role target=" + outbound.target());
 			abortAttempt(outbound.attemptId(), outbound.now());
 			return;
 		}
@@ -321,16 +407,30 @@ public final class HandoverCoordinator {
 
 	private void ready(HandoverPackets.Ready ready, OwnershipLedger.Owner reporter, long now) {
 		var offer = active.get(ready.attemptId());
-		if (offer == null) return;
+		if (offer == null) {
+			// A readiness this coordinator has no attempt for is dropped, and until this line existed the drop was
+			// invisible: the destination's chain waits for the stop that readiness should have earned, with nothing in
+			// either log saying the readiness arrived at all.
+			CoWorldLog.info("[handover] ready for an attempt this coordinator does not hold attempt={}",
+				ready.attemptId());
+			return;
+		}
 		if (!ledger.ready(offer, reporter, ledgerBoundary(ready.installed()), now)) {
-			refused(offer.id(), "readiness refused");
+			CoWorldLog.info("[handover] readiness refused attempt={} reporter={}", offer.id(), reporter);
 			return;
 		}
-		if (!ledger.requestStop(offer, stopRule(offer).stillEligible(offer), now)) {
+		var refusal = stopRule(offer).refusal(offer);
+		if (!ledger.requestStop(offer, refusal == null, now)) {
 			awaitingStop.add(offer.id());
-			refused(offer.id(), "stop not requested");
+			var reason = refusal == null ? "the ledger did not take the stop yet" : refusal;
+			awaitingSaid.computeIfAbsent(offer.id(), id -> new LinkedHashSet<>()).add(reason);
+			// Not a failure yet: docs/handover.md lets the eligibility recheck refuse the stop and retry it, so the
+			// line says which of the two happened, and now which clause answered no.
+			CoWorldLog.info("[handover] stop not requested yet attempt={} awaiting the eligibility recheck reason={}",
+				offer.id(), reason);
 			return;
 		}
+		CoWorldLog.info("[handover] stop sent attempt={} source={} tick={}", offer.id(), offer.source(), now);
 		stop(offer, now);
 	}
 
@@ -339,8 +439,20 @@ public final class HandoverCoordinator {
 		var iterator = awaitingStop.iterator();
 		while (iterator.hasNext()) {
 			var offer = active.get(iterator.next());
-			if (offer == null || !ledger.requestStop(offer, stopRule(offer).stillEligible(offer), now)) continue;
+			if (offer == null) continue;
+			var refusal = stopRule(offer).refusal(offer);
+			if (refusal != null) {
+				// The clause that answers no can change while the stop waits: the destination's child can stop, a
+				// member can be occupied again, the topology can lose the dimension. One line per distinct reason
+				// keeps a long wait readable without repeating the same sentence on every tick.
+				if (awaitingSaid.computeIfAbsent(offer.id(), id -> new LinkedHashSet<>()).add(refusal)) {
+					CoWorldLog.info("[handover] stop still not requested attempt={} reason={}", offer.id(), refusal);
+				}
+				continue;
+			}
+			if (!ledger.requestStop(offer, true, now)) continue;
 			iterator.remove();
+			awaitingSaid.remove(offer.id());
 			stop(offer, now);
 		}
 	}
@@ -354,10 +466,11 @@ public final class HandoverCoordinator {
 		var offer = active.get(marker.attemptId());
 		if (offer == null) return;
 		if (!ledger.sourceStopped(offer, reporter, ledgerFinalState(marker.state()), now)) {
-			refused(offer.id(), "final marker refused");
+			refused(offer.id(), "final marker refused reporter=" + reporter + " destination=" + offer.destination());
 			return;
 		}
-		CoWorldLog.debug("[handover] final marker attempt={} tick={}", offer.id(), now);
+		CoWorldLog.debug("[handover] final marker attempt={} tick={} destination={}", offer.id(), now,
+			offer.destination());
 		send(offer.destination(), offer.id(), marker, now);
 	}
 
@@ -371,7 +484,9 @@ public final class HandoverCoordinator {
 		}
 		active.remove(offer.id());
 		awaitingStop.remove(offer.id());
+		awaitingSaid.remove(offer.id());
 		begun.remove(offer.id());
+		forgetRule(offer);
 		if (starting != null && starting == offer.id()) startingCommitted = true;
 		var ownership = commit.get().ownership();
 		CoWorldLog.debug("[handover] commit attempt={} owner={} generation={} tick={}",
@@ -417,6 +532,7 @@ public final class HandoverCoordinator {
 	private void abortAttempt(OwnershipLedger.Offer offer, long now) {
 		active.remove(offer.id());
 		awaitingStop.remove(offer.id());
+		awaitingSaid.remove(offer.id());
 		begun.remove(offer.id());
 		// The attempt is over from here, whether or not the ledger still has a reservation to retire.
 		ended(offer.id());

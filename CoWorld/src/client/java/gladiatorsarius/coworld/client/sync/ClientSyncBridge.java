@@ -69,6 +69,9 @@ public final class ClientSyncBridge {
 	private final Supplier<Path> caches;
 	private volatile Consumer<SyncManifest> acceptedRevision = manifest -> {
 	};
+	/** How often a transfer that is receiving parts writes how far it has got. */
+	private static final long PARTS_HEARTBEAT_NANOS = 5_000_000_000L;
+
 	private final LongSupplier clock;
 	// The monitor serializes listener retirement (which can run on Netty) and attempt installation.
 	private Object pendingListener;
@@ -78,6 +81,9 @@ public final class ClientSyncBridge {
 	private UUID acceptedSession;
 	private long generation;
 	private long lastProgress;
+	/** How many parts of the current offer have arrived, and when that count was last written. */
+	private int partsReceived;
+	private long lastPartsHeartbeat;
 	private CachePins.Pin sessionPin;
 
 	public ClientSyncBridge() {
@@ -107,6 +113,19 @@ public final class ClientSyncBridge {
 			PacketSender sender = context.responseSender();
 			context.client().execute(() -> onPart(sender, payload));
 		});
+		ClientPlayNetworking.registerGlobalReceiver(SyncAdmissionResult.TYPE, (payload, context) ->
+			context.client().execute(() -> onAdmissionRejected(payload)));
+	}
+
+	/**
+	 * A server that ended the admission says why. Without this the client only sees a connection that stopped
+	 * sending, which is indistinguishable from a slow manifest.
+	 */
+	void onAdmissionRejected(SyncAdmissionResult result) {
+		if (result.accepted()) {
+			return;
+		}
+		CoWorldLog.warn("[sync] admission rejected reason={}", result.reason());
 	}
 
 	/** Fabric INIT precedes JOIN on this exact listener; a pre-JOIN disconnect cancels it. */
@@ -196,12 +215,16 @@ public final class ClientSyncBridge {
 	}
 
 	void onManifest(Object sender, SyncManifest manifest) {
+		CoWorldLog.info("[sync] manifest received session={}", manifest.sessionId());
 		SyncAttempt created = null;
 		Play current;
 		long offeredGeneration;
 		synchronized (this) {
 			current = activeSender(sender);
-			if (current == null) return;
+			if (current == null) {
+				CoWorldLog.warn("[sync] manifest dropped reason=no live sender");
+				return;
+			}
 			offeredGeneration = generation;
 			if (acceptedSession == null || !acceptedSession.equals(manifest.sessionId())) {
 				CoWorldLog.warn("[sync] manifest for an unaccepted session; refusing it");
@@ -220,16 +243,32 @@ public final class ClientSyncBridge {
 					() -> newAllowance(allCaches, cacheRoot, current.allowance(), offer),
 					value -> isCurrent(current, value),
 					result -> accepted(current, offeredGeneration, result, manifest),
-					status -> sendCurrent(current, offeredGeneration, status),
+					status -> {
+						sendCurrent(current, offeredGeneration, status);
+						if (status.cached()) {
+							// A revision this client already holds ends here: the server admits on this answer, and
+							// neither a part nor a result follows it, because the attempt is terminal the moment it
+							// found the cache complete. Without the publish below the join sat on a revision it had
+							// already verified: no record, no accepted listener, and no child started from it.
+							published(current, offeredGeneration, manifest);
+						}
+					},
 					writes, current.clientExecutor());
 				lastProgress = clock.getAsLong();
+				partsReceived = 0;
+				lastPartsHeartbeat = clock.getAsLong();
 				attempt = created;
 				retention = new Retention();
 			}
 		}
-		if (created != null) created.open(manifest);
-		else sendCurrent(current, offeredGeneration, SyncAdmissionResult.reject(manifest.sessionId(),
-			manifest.revisionId(), SyncPackets.REJECT_PROTOCOL_VIOLATION));
+		if (created != null) {
+			created.open(manifest);
+			CoWorldLog.info("[sync] attempt opened session={} entries={}",
+				manifest.sessionId(), manifest.manifest().size());
+		} else {
+			sendCurrent(current, offeredGeneration, SyncAdmissionResult.reject(manifest.sessionId(),
+				manifest.revisionId(), SyncPackets.REJECT_PROTOCOL_VIOLATION));
+		}
 	}
 
 	void onPart(Object sender, SyncFilePart part) {
@@ -243,6 +282,12 @@ public final class ClientSyncBridge {
 			}
 			if (current.sessionId().equals(part.sessionId()) && !current.isTerminal()) {
 				lastProgress = clock.getAsLong();
+				partsReceived++;
+				long now = clock.getAsLong();
+				if (now - lastPartsHeartbeat >= PARTS_HEARTBEAT_NANOS) {
+					lastPartsHeartbeat = now;
+					CoWorldLog.info("[sync] attempt progress session={} parts={}", current.sessionId(), partsReceived);
+				}
 			}
 		}
 		current.part(part);
@@ -287,7 +332,31 @@ public final class ClientSyncBridge {
 	}
 
 	private void sendCurrent(Play expected, long value, CustomPacketPayload payload) {
-		if (isCurrent(expected, value)) expected.send().accept(payload);
+		if (!isCurrent(expected, value)) {
+			// The attempt this payload belongs to is no longer the live one: the packet is dropped, and until now it
+			// was dropped without a word, which looks exactly like a packet the server never answered.
+			CoWorldLog.warn("[sync] payload dropped reason=not current id={}", payload.type().id());
+			return;
+		}
+		// Sent through the API's own sender instead of the handler captured at join. A client that hands off from one
+		// connection to another leaves that captured handler on the earlier connection, and a payload written through
+		// it is lost with no error on either side - which is what a second join in one client process looks like.
+		// Both identities are still named, so a send that goes out while the client has already moved on is visible.
+		Object handler = expected.sender();
+		Minecraft client = Minecraft.getInstance();
+		Object live = client == null ? null : client.getConnection();
+		if (live == null) {
+			// No client at all is the unit-test shape: the API's sender dereferences the client it is meant to run
+			// inside, so the captured sender is what drives this path there. A real client always has a connection.
+			expected.send().accept(payload);
+		} else {
+			ClientPlayNetworking.send(payload);
+		}
+		CoWorldLog.info("[sync] payload sent id={} via=live-connection handler={}#{} live={}#{}",
+			payload.type().id(), handler == null ? "none" : handler.getClass().getSimpleName(),
+			handler == null ? 0 : System.identityHashCode(handler),
+			live == null ? "none" : live.getClass().getSimpleName(),
+			live == null ? 0 : System.identityHashCode(live));
 	}
 
 	/**
@@ -315,11 +384,27 @@ public final class ClientSyncBridge {
 
 	/** Sends the single result, then records the revision the client now holds for the next join. */
 	private void accepted(Play expected, long value, SyncAdmissionResult result, SyncManifest manifest) {
+		// The client's own verdict, beside the server's "execution files admitted": a client that sent an accepted
+		// result without firing its own listener is a different fault from one that never answered at all.
+		CoWorldLog.info("[sync] admission answered client-side accepted={} reason={}",
+			result.accepted(), result.accepted() ? "none" : result.reasonName());
 		sendCurrent(expected, value, result);
 		if (result.accepted()) {
-			acceptedRevision.accept(manifest);
+			published(expected, value, manifest);
 		}
-		if (result.accepted() && expected.address() != null) {
+	}
+
+	/**
+	 * Publishes a revision this client holds: the listener that starts the child from it, and the record the next join
+	 * declares. Both ways an admission can end land here - a transfer this client completed, and a cache it already
+	 * had - so a cached join starts its child exactly like a transferred one does.
+	 */
+	private void published(Play expected, long value, SyncManifest manifest) {
+		if (!isCurrent(expected, value)) {
+			return;
+		}
+		acceptedRevision.accept(manifest);
+		if (expected.address() != null) {
 			writes.submit(() -> record(manifest, expected.address(), expected.allowance()));
 		}
 	}

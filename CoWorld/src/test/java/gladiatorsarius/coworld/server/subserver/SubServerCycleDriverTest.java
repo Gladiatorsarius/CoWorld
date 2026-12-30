@@ -293,6 +293,20 @@ class SubServerCycleDriverTest {
 	}
 
 	@Test
+	void aCaptureTheSourceRefusesDropsTheChunkInsteadOfEndingTheTick() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+		source.refuseNext(CHUNK, "native source changed outside the supported slot");
+
+		assertTrue(driver.tail(noEntities(), TICK + 1).isEmpty(),
+			"a refused capture means no heartbeat for this tick, not a thrown tick");
+		assertEquals(0, driver.trackedCount(), "the chunk whose capture was refused is no longer tracked");
+		assertTrue(source.calls.contains("retire"), "the refused track is retired");
+		assertTrue(driver.tail(noEntities(), TICK + 2).isEmpty());
+	}
+
+	@Test
 	void aTrackedChunkIsNotTrackedWhenItsBaselineIsRefused() {
 		source.answer(CHUNK, unchanged(CHUNK, TICK, VERSION));
 
@@ -392,11 +406,17 @@ class SubServerCycleDriverTest {
 	/** A source the test answers by hand, so the driver's own decisions are what is measured. */
 	private static final class FakeSource implements SubServerCycleDriver.Source {
 		private final Map<ChunkPos, Deque<ResidentChunkSourceDriver.Output>> answers = new HashMap<>();
+		private final Map<ChunkPos, String> refusals = new HashMap<>();
 		private final List<String> calls = new ArrayList<>();
 		private final List<Long> asked = new ArrayList<>();
 
 		void answer(ChunkPos chunk, ResidentChunkSourceDriver.Output output) {
 			answers.computeIfAbsent(chunk, key -> new ArrayDeque<>()).addLast(output);
+		}
+
+		/** The next capture for this chunk refuses the way the real track does when its preconditions fail. */
+		void refuseNext(ChunkPos chunk, String reason) {
+			refusals.put(chunk, reason);
 		}
 
 		@Override
@@ -411,6 +431,8 @@ class SubServerCycleDriverTest {
 				List<? extends Entity> entities) {
 			calls.add("tail");
 			asked.add(logical);
+			var refusal = refusals.remove((ChunkPos) attempt);
+			if (refusal != null) throw new IllegalArgumentException(refusal);
 			var queue = answers.get((ChunkPos) attempt);
 			return queue == null || queue.isEmpty() ? Optional.empty() : Optional.of(queue.removeFirst());
 		}

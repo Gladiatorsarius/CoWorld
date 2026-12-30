@@ -397,6 +397,45 @@ public final class HandoverPackets {
 	}
 
 	/** Source to coordinator: this exact attempt's stop is fenced and, if stopped, resumed. */
+	/**
+	 * How much room the child's snapshot intake has left, from the child to its client.
+	 *
+	 * <p>The client relays the real server's chunk snapshots down the link and the child installs them at its own
+	 * tick tails, so a burst of snapshots at a join reaches the child before it has ticked once and fills the
+	 * intake, which then refuses them. The child reports the room here and the client holds its relays while the
+	 * room is zero, so nothing is refused for being early and nothing is dropped.
+	 */
+	public record IntakeRoom(int capacity, int waiting) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_intake_room");
+		public static final Type<IntakeRoom> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, IntakeRoom> CODEC =
+			StreamCodec.of(IntakeRoom::encode, IntakeRoom::decode);
+
+		public IntakeRoom {
+			if (capacity <= 0) throw new IllegalArgumentException("invalid intake capacity");
+			if (waiting < 0 || waiting > capacity) throw new IllegalArgumentException("invalid intake waiting count");
+		}
+
+		/** How many more snapshots the child can take before it refuses one. */
+		public int room() {
+			return capacity - waiting;
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, IntakeRoom value) {
+			buf.writeVarInt(value.capacity);
+			buf.writeVarInt(value.waiting);
+		}
+
+		private static IntakeRoom decode(FriendlyByteBuf buf) {
+			return new IntakeRoom(buf.readVarInt(), buf.readVarInt());
+		}
+	}
+
 	public record AbortApplied(long attemptId) implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_abort_applied");
 		public static final Type<AbortApplied> TYPE = new Type<>(ID);

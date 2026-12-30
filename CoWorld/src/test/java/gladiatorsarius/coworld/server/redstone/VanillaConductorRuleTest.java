@@ -408,17 +408,19 @@ class VanillaConductorRuleTest {
     }
 
     @Test
-    void refusesWhenTheConductorAnswerIsMissing() {
+    void aMissingConductorAnswerStillPublishesTheReceiverEdge() {
+        // The plan carries the conductor answer only for the certified classes, so ordinary terrain has none.
+        // Assuming the cell conducts publishes an edge the boundary may not need, and that only widens.
         var result = powerPath("torch", "lamp", null);
 
-        assertEquals(REFUSED, result);
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), result);
     }
 
     @Test
-    void refusesWhenTheConductorAnswerIsUnknown() {
+    void anUnknownConductorAnswerStillPublishesTheReceiverEdge() {
         var result = powerPath("torch", "lamp", Answer.unknown());
 
-        assertEquals(REFUSED, result);
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), result);
     }
 
     @Test
@@ -429,10 +431,16 @@ class VanillaConductorRuleTest {
     }
 
     @Test
-    void refusesAtAReceiverTheRuleCannotProveInert() {
-        var result = powerPath("torch", "glass", Answer.flag(true));
+    void theReactorListDecidesWhetherTheReceiverGetsTheEdge() {
+        // This used to assert the opposite: glass is no plain block, so the old rule could not prove it does not
+        // read and published the edge, which is what glued an ordinary world's seams into one unclaimable set. The
+        // reactor list answers the question instead of refusing it, and the two answers point opposite ways.
+        var plain = powerPath("torch", "glass", Answer.flag(true));
+        assertEquals(NO_MATCH, plain,
+            "glass reads nothing, so a conductor's weak power cannot reach it and the seam publishes no edge");
 
-        assertEquals(REFUSED, result);
+        var reader = powerPath("torch", "lamp", Answer.flag(true));
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), reader);
     }
 
     @Test
@@ -450,10 +458,13 @@ class VanillaConductorRuleTest {
     }
 
     @Test
-    void refusesAnUnmodelledSourceAtAConductor() {
+    void anUnmodelledSourceAtAConductorPublishesTheReceiverEdge() {
+        // A lever may give the conductor its direct signal, and the rule cannot prove which faces it reaches. The
+        // conductor counts as powered, so its own receiver edge is published: that widens the set the unit keeps
+        // together, while a refusal left the boundary unresolved and an unresolved component cannot be claimed either.
         var result = sidePath("lever", "lamp", Answer.flag(true));
 
-        assertEquals(REFUSED, result);
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), result);
     }
 
     @Test
@@ -464,20 +475,20 @@ class VanillaConductorRuleTest {
     }
 
     @Test
-    void refusesWhenTheSupportAnswerIsMissing() {
+    void aMissingSupportAnswerStillPublishesTheStructuralEdge() {
         var result = detect(X, Map.of(SEAM, "stone"), BandFacts.NONE,
                 Map.of(ACROSS, "wall-torch-east"), BandFacts.NONE);
 
-        assertEquals(REFUSED, result);
+        assertDetection(new Detection(Status.RESOLVED, List.of(supportEdge(SEAM, ACROSS)), true), result);
     }
 
     @Test
-    void refusesWhenTheSupportAnswerIsUnknown() {
+    void anUnknownSupportAnswerStillPublishesTheStructuralEdge() {
         var result = detect(X, Map.of(SEAM, "stone"),
                 facts(Map.of(support(SEAM, Direction.EAST), Answer.unknown())),
                 Map.of(ACROSS, "wall-torch-east"), BandFacts.NONE);
 
-        assertEquals(REFUSED, result);
+        assertDetection(new Detection(Status.RESOLVED, List.of(supportEdge(SEAM, ACROSS)), true), result);
     }
 
     @Test

@@ -1,6 +1,10 @@
 package gladiatorsarius.coworld.server.ownership;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -193,6 +197,86 @@ class ClaimEligibilityTest {
     }
 
     @Test
+    void aRefusedStopNamesTheClauseThatAnsweredNo() {
+        var ledger = new OwnershipLedger(10);
+        var arbiter = new ClaimArbiter(4, 12);
+        var held = new AtomicReference<Facts>(null);
+        var withoutFacts = new ClaimEligibility(emptyTopology, ledger, arbiter, held::get);
+        withoutFacts.remember(List.of(new Won(offer(1), sample())));
+        assertEquals("no live claim facts", withoutFacts.refusal(offer(1)));
+
+        var noWin = new ClaimEligibility(emptyTopology, ledger, arbiter, () -> facts(false));
+        assertEquals("no remembered win", noWin.refusal(offer(1)));
+
+        var destinationLeft = new ClaimEligibility(emptyTopology, ledger, arbiter, () -> facts(false));
+        destinationLeft.remember(List.of(new Won(offer(1), sample())));
+        assertEquals("the destination is no longer a candidate", destinationLeft.refusal(offer(1)),
+            "the child that won the round is not a candidate any more");
+
+        var tracked = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
+        resolveBothSides(tracked);
+        var pinned = new ClaimEligibility(tracked, ledger, arbiter, () -> factsWithSession(true));
+        pinned.remember(List.of(new Won(offer(1), sample())));
+        assertEquals("an occupied member is still pinned", pinned.refusal(offer(1)),
+            "a member held by an unmodded player still pins the unit");
+
+        var untracked = new ClaimEligibility(emptyTopology, ledger, arbiter, () -> factsWithSession(false));
+        untracked.remember(List.of(new Won(offer(1), sample())));
+        assertEquals("the topology no longer holds the dimension", untracked.refusal(offer(1)));
+
+        assertEquals("no offer", untracked.refusal(null));
+    }
+
+    @Test
+    void aWinSurvivesTheRoundsThatRunBeforeItsReadiness() {
+        var eligibility = new ClaimEligibility(emptyTopology, new OwnershipLedger(10), new ClaimArbiter(4, 12),
+            () -> factsWithSession(false));
+        eligibility.remember(List.of(new Won(offer(1), sample())));
+
+        // A round every few ticks remembers every win it ranked, and most of those are declined rather than offered.
+        // The win for the attempt whose readiness has not arrived yet has to survive all of them.
+        for (long id = 1000; id < 1100; id++) {
+            eligibility.remember(List.of(new Won(offer(id), sample())));
+            eligibility.forget(id);
+        }
+
+        assertNotEquals("no remembered win", eligibility.refusal(offer(1)),
+            "a live attempt's evidence is not evicted by later rounds");
+    }
+
+    @Test
+    void anAttemptThatEndsDropsItsWin() {
+        var eligibility = new ClaimEligibility(emptyTopology, new OwnershipLedger(10), new ClaimArbiter(4, 12),
+            () -> factsWithSession(false));
+        eligibility.remember(List.of(new Won(offer(1), sample())));
+
+        eligibility.forget(1);
+
+        assertEquals("no remembered win", eligibility.refusal(offer(1)),
+            "an attempt that ended leaves no evidence behind");
+    }
+
+    @Test
+    void theClauseIsNullExactlyWhenTheOfferStaysEligible() {
+        var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
+        resolveBothSides(topology);
+        var ledger = new OwnershipLedger(10);
+        var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), topology);
+        var won = rounds.round(100, true, List.of(new ClaimRounds.Seed(WORLD, A)), claiming()).orElseThrow()
+            .getFirst();
+        var eligibility = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12), ClaimEligibilityTest::claiming);
+        eligibility.remember(List.of(won));
+
+        assertNull(eligibility.refusal(won.offer()), "an eligible offer has no clause to name");
+        assertTrue(eligibility.stillEligible(won.offer()));
+
+        eligibility.forget(won.offer().id());
+
+        assertNotNull(eligibility.refusal(won.offer()));
+        assertFalse(eligibility.stillEligible(won.offer()), "a forgotten win refuses through the same clauses");
+    }
+
+    @Test
     void aWonUnitWhoseRecheckPassesStaysEligible() {
         var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
         resolveBothSides(topology);
@@ -377,6 +461,31 @@ class ClaimEligibilityTest {
             Map.of(SESSION, new Position(WORLD, 8, 8)),
             List.of(new Claimant(SESSION, UUID.randomUUID(), new Position(WORLD, 8, 8), 8, true, true)),
             Set.of(SESSION));
+    }
+
+    /** The same facts, but with the destination session still a candidate, so the later clauses are reached. */
+    private static Facts factsWithSession(boolean occupied) {
+        return new Facts() {
+            @Override
+            public List<Claimant> candidates() {
+                return List.of(new Claimant(SESSION, PLAYER, NEAR, 8, true, true));
+            }
+
+            @Override
+            public boolean caughtUp(UUID sessionId, TransferUnit unit) {
+                return true;
+            }
+
+            @Override
+            public boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member) {
+                return occupied;
+            }
+
+            @Override
+            public Position ownerPosition(UUID sessionId) {
+                return NEAR;
+            }
+        };
     }
 
     private static Facts facts(boolean occupied) {

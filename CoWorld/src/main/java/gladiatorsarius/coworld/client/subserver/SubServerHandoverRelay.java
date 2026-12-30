@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.client.subserver;
 
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 import java.io.IOException;
@@ -29,6 +30,10 @@ public final class SubServerHandoverRelay {
         void send(byte[] frame) throws IOException;
     }
 
+    /** The child's own report of its snapshot intake room, or -1 while it has not reported one. */
+    private volatile int intakeRoom = -1;
+    private volatile long intakeRoomReports;
+
     private final Link link;
     private final Consumer<CustomPacketPayload> toServer;
 
@@ -40,20 +45,76 @@ public final class SubServerHandoverRelay {
     /** A message from the real server goes to the child, or nowhere when this client runs no child. */
     public void toChild(CustomPacketPayload payload) {
         if (link == null) {
-            CoWorldLog.debug("[handover] no child to relay to");
+            // The kind is what says which link of the chain this child never got: a marker and an installation
+            // attestation are both "no child link" without it, and the two wait on different owners.
+            CoWorldLog.debug("[handover] no child to relay to payload={}", payload.type());
             return;
         }
         try {
             link.send(HandoverRelay.frame(payload));
         } catch (IOException | RuntimeException exception) {
+            CoWorldLog.debug("[handover] relay to the child failed payload={} reason={}", payload.type(),
+                exception.getMessage());
+        }
+    }
+
+    /**
+     * One frame that is already built, sent to the child as it stands. A completed cycle carries its own frame kind
+     * and is not a handover payload, so it cannot go through {@link #toChild}; with no child running it is dropped the
+     * same way.
+     */
+    public void toChildFrame(byte[] frame) {
+        if (link == null) {
+            CoWorldLog.debug("[handover] no child to relay to");
+            return;
+        }
+        try {
+            link.send(frame);
+        } catch (IOException | RuntimeException exception) {
             CoWorldLog.debug("[handover] relay to the child failed reason={}", exception.getMessage());
         }
+    }
+
+    /**
+     * The child's snapshot intake room: how many more snapshots it can take before it refuses one, or -1 when it
+     * has not said. The client's relay holds while this is zero, so a burst at a join is held rather than refused.
+     */
+    public int intakeRoom() {
+        return intakeRoom;
+    }
+
+    /**
+     * Forgets the intake room, because the child that reported it is gone.
+     *
+     * <p>The room is the only thing that lets the relay drain its hold, and a number a dead child reported would keep
+     * draining it into a link that no longer exists: every held snapshot would be framed, find no child and be
+     * dropped, once per snapshot for as long as the real server keeps sending them. A child that starts again reports
+     * its own room, so nothing here has to guess one.
+     */
+    public void forgetIntakeRoom() {
+        intakeRoom = -1;
+    }
+
+    /**
+     * How many room reports this child has sent. A report is the child saying how much it can take right now, so a
+     * client that sends more than that between two reports fills an intake the child has not had a tail to drain.
+     */
+    public long intakeRoomReports() {
+        return intakeRoomReports;
     }
 
     /** A frame from the child goes to the real server; an undecodable one is dropped, never thrown. */
     public void fromChild(byte[] frame) {
         try {
-            toServer.accept(HandoverRelay.payload(frame));
+            var payload = HandoverRelay.payload(frame);
+            // The intake room is the child's report to this client, not a message for the real server: it is read
+            // here and never relayed, because the server neither asked for it nor could act on it.
+            if (payload instanceof HandoverPackets.IntakeRoom room) {
+                intakeRoom = room.room();
+                intakeRoomReports++;
+                return;
+            }
+            toServer.accept(payload);
         } catch (RuntimeException exception) {
             CoWorldLog.debug("[handover] relay from the child failed reason={}", exception.getMessage());
         }
