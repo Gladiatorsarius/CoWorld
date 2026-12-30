@@ -109,11 +109,27 @@ class RedstoneReactorListTest {
      */
     @TestFactory
     Stream<DynamicTest> theScanSeesEveryKnownReader() {
-        return KNOWN_READERS.entrySet().stream().map(entry -> DynamicTest.dynamicTest(
-            "scan sees " + entry.getKey(),
-            () -> assertTrue(namesASignalReader(entry.getValue().getClass()),
-                entry.getKey() + " reads a signal, so its class bytes have to name one of " + READ_CALLS
-                    + " or a hook that does: " + declaredNames(entry.getValue().getClass()))));
+        return KNOWN_READERS.entrySet().stream().map(entry -> {
+            var type = entry.getValue().getClass();
+            // The case name carries the names that look like a read, so a reader this scan misses names the method
+            // the bundle gives it instead of failing anonymously.
+            var suspects = signalNames(type);
+            return DynamicTest.dynamicTest("scan sees " + entry.getKey() + " suspects=" + suspects,
+                () -> assertTrue(namesASignalReader(type),
+                    entry.getKey() + " reads a signal, so its class bytes have to name one of " + READ_CALLS
+                        + " or a getter it declares: " + suspects));
+        });
+    }
+
+    /** The names in this class's pool that look like a redstone read or write, for a failure to name. */
+    private static List<String> signalNames(Class<?> type) {
+        var found = new ArrayList<String>();
+        for (var name : constantPoolStrings(type)) {
+            var lower = name.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("ignal") || lower.contains("eighbor")) found.add(name);
+        }
+        found.sort(String::compareTo);
+        return found;
     }
 
     /** The control for the byte scan: it has to find a read the walk cannot see, and find none in plain stone. */
