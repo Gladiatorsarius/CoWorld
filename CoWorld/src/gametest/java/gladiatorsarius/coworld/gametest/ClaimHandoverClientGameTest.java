@@ -8,8 +8,9 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 
 /**
  * The post-offer chain: a claim round adopts a unit for this session, the offer reaches this client's child, and the
- * child prepares it, answers readiness, is stopped, follows the source's results, attests the installation, takes the
- * commit and then simulates the unit. The proof is the child's own line for each link, which the client forwards into
+ * child prepares it, answers readiness, follows the source's results, attests the installation, takes the commit and
+ * then simulates the unit. This child is the destination, so it is never stopped: docs/handover.md sends the stop to
+ * the source and gives the destination the final marker and the unit its own offer named. The proof is the child's own line for each link, which the client forwards into
  * its log and which also sits in the child's own log file.
  *
  * <p>One wait per link, in the order the transfer walks them, so a red run names the link that broke instead of only
@@ -46,20 +47,19 @@ public final class ClaimHandoverClientGameTest implements FabricClientGameTest {
 			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_READY), ClientChain.CLAIM_TIMEOUT_TICKS,
 				"ready: the child installed a snapshot of the offered unit but never answered readiness for it, so the"
 					+ " real server never had a destination that said it was prepared");
-			// The stop is what selects the tick M the whole transfer turns on: the source freezes the unit there and
-			// reports it. A child that was ready and never saw a stop was never chosen as the destination.
-			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_STOPS_CAPTURED),
-				ClientChain.CLAIM_TIMEOUT_TICKS,
-				"stop: the child answered readiness but the stop never reached it, so no tick was ever selected to stop"
-					+ " the source at");
+			// This child prepared the unit, so it is the destination, and docs/handover.md sends the stop to the source:
+			// "A destination child never receives one - the real server sends the stop to the source" (the same words
+			// are on SubServerOwnership.committed). The unit this child commits is the one its own offer named, which is
+			// why waiting for a stop here would wait for a message the design never sends. What the destination does
+			// receive after the source stops is the final marker naming the tick M and the state it left.
 			// Readiness only says a snapshot is here. What the installation is attested against is the source's state
 			// through M, which travels as relayed cycles: a child that applied none of them cannot attest it.
 			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_CATCH_UP),
 				ClientChain.CLAIM_TIMEOUT_TICKS,
 				"catch-up: the child never applied a cycle of the source's results, so its copy of the unit cannot carry"
 					+ " the state the stop asks it to attest");
-			// The final marker names the stop tick and the state it left. A child that was stopped and never heard it
-			// has nothing to compare its copy against.
+			// The final marker names the stop tick and the state it left. A destination child that never heard it has
+			// nothing to compare its copy against, however much of the source's state it applied.
 			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_FINAL_MARKER),
 				ClientChain.CLAIM_TIMEOUT_TICKS,
 				"final marker: the source's stop tick never reached the child, so it never compared the unit it holds"
