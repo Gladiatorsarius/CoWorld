@@ -102,7 +102,9 @@ public final class SnapshotHold {
 	 */
 	public synchronized void clear() {
 		held.clear();
-		preferred.clear();
+		// The preference outlives the held entries: it names the unit this child is preparing, and an offer that
+		// arrived before the session was accepted is the only thing that ever names it. Dropping it here put the unit
+		// behind the view square again, with no second offer coming to name it.
 	}
 
 	public synchronized int size() {

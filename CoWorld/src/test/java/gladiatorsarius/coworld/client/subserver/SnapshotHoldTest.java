@@ -27,6 +27,22 @@ class SnapshotHoldTest {
 	}
 
 	@Test
+	void clearingKeepsTheUnitBeingPreparedFirst() {
+		var hold = new SnapshotHold(8);
+		hold.hold(snapshot(0, 0, 1));
+		hold.prefer(WORLD, List.of(new net.minecraft.world.level.ChunkPos(9, -9)));
+		// The offer that named the unit arrived before the session was accepted, and nothing names it again after.
+		hold.clear();
+		hold.hold(snapshot(0, 0, 1));
+		hold.hold(snapshot(9, -9, 1));
+
+		var taken = hold.take(1);
+		assertEquals(1, taken.size());
+		assertEquals(9, taken.getFirst().x(),
+			"a cleared hold keeps the unit it was told to prepare first, or the unit queues behind the view square");
+	}
+
+	@Test
 	void aNewerSnapshotForTheSameChunkReplacesTheOlderOne() {
 		var hold = new SnapshotHold(4);
 
