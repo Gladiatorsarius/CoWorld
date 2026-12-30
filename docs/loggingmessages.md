@@ -44,6 +44,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[sync]` | `manifest queue is full player={}` | The manifest worker could not take the new session. |
 | `CoWorldServer` | `[sync]` | `read queue saturated; declining the session` | The read worker could not queue another batch, so admission stops. |
 | `CoWorldServer` | `[sync]` | `declared cache not reusable player={} reason={}` | The client's declared revision is not the one this server would send; the ordinary manifest follows. |
+| `CoWorldServer` | `[sync]` | `declared cache reusable player={}` | The client's declared revision is the one this server would send, so no execution file has to travel. The manifest is sent anyway: the client's cache-status answer is what ends the admission on both sides. |
 | `CoWorldServer` | `[sync]` | `client accepted before the last part went out player={}` | The result is premature and cannot be accepted. |
 | `CoWorldServer` | `[sync]` | `result before the session prepared player={}` | No prepared admission can apply the result. |
 | `CoWorldClient` | `[sync]` | `repeated Accept for the same session; keeping the current attempt` | An Accept repeat does not replace or restart the attempt. |

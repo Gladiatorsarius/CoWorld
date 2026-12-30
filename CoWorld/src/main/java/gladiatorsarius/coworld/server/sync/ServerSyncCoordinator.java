@@ -326,9 +326,11 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 				return;
 			}
-			if (reused(session, player, identity, release, minecraft, manifest)) {
-				return;
-			}
+			// A revision the client declared and this server would send needs no file to travel, and the manifest is
+			// still sent for it: the client's cache-status answer is what ends the admission on both sides. Admitting
+			// here instead left the client waiting for a manifest that never came, so its revision was never
+			// published and no child was ever started from it on a join after the first.
+			reusable(session, player, identity, release, minecraft, manifest);
 			FrozenExecutionSource frozen = FrozenExecutionSource.capture(roots, manifest);
 			session.admission = new SyncAdmission(sessionId, frozen, session.maxPart);
 			if (session.closed) {
@@ -347,13 +349,14 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/**
-	 * Accepts a declared revision this server would otherwise send, and ends the admission without a manifest. The
-	 * session stays bound: it is the player's session, and a claim asks it whether it is caught up. The client wrote
-	 * that record only after verifying its files, re-checks each declared file at the join, and the launch path hashes
-	 * the revision again before any byte runs.
+	 * Whether the revision this server just built is the one the client declared in Hello, which is the case where no
+	 * file has to travel. The decision is named in the log and nothing else depends on it: the manifest goes out
+	 * either way, and the admission ends on the client's own cache-status answer. The client wrote that record only
+	 * after verifying its files, re-checks each declared file at the join, and the launch path hashes the revision
+	 * again before any byte runs.
 	 */
-	private boolean reused(Session session, ServerPlayer player, SyncIdentity identity, String release,
-						   String minecraft, SyncManifest manifest) {
+	private boolean reusable(Session session, ServerPlayer player, SyncIdentity identity, String release,
+							 String minecraft, SyncManifest manifest) {
 		if (session.declared == null) return false;
 		CacheCompatibilityValidator.Decision decision = reuseDecision(session.declared, identity, release,
 			minecraft, manifest);
@@ -362,8 +365,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				player.getGameProfile().name(), decision.reason());
 			return false;
 		}
-		admit(session);
-		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
+		CoWorldLog.debug("[sync] declared cache reusable player={}", player.getGameProfile().name());
 		return true;
 	}
 
