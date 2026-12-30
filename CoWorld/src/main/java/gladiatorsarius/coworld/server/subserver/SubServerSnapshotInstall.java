@@ -370,8 +370,7 @@ public final class SubServerSnapshotInstall {
 			.orElseThrow(() -> new IllegalArgumentException("the snapshot carries no random root")));
 		partitions.install(position, partition);
 		var pending = new Pending(snapshot, wanted, wantedRoot, entities, batch, limits, scope, boundary, partitions,
-			partition, session, randoms,
-			new BlockPos(position.getMinBlockX(), level.getMinY(), position.getMinBlockZ()));
+			partition, session, randoms, interiorSlot(position, level.getMinY()));
 		var outcome = ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, wantedRoot, wanted, batch,
 			limits, entities, partitions);
 		if (outcome == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
