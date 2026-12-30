@@ -427,8 +427,8 @@ public final class BorderBandIndex {
             edges += entry.getValue();
         }
         if (!reportedConnections.add(first.boundary() + "|" + attribution)) return;
-        CoWorldLog.debug("[redstone] band connected dimension={} boundary={} edges={} rules={}",
-            first.dimension(), first.boundary(), edges, attribution);
+        CoWorldLog.debug("[redstone] band connected dimension={} boundary={} edges={} rules={} sample={}/{}",
+            first.dimension(), first.boundary(), edges, attribution, sample(first.states()), sample(second.states()));
     }
 
     /** Adds one dependency and reports whether its path crosses the boundary. */
