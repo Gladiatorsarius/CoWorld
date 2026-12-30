@@ -42,11 +42,17 @@ public final class SessionChunkSets {
 		List<ChunkPos> chunks(Identifier dimension, UUID session);
 	}
 
-	/** The two ordered classes this session's snapshots start from. */
-	public record Sets(List<ChunkPos> ownership, List<ChunkPos> view) {
+	/** The two ordered classes this session's snapshots start from, and the unit it is preparing ahead of both. */
+	public record Sets(List<ChunkPos> preparing, List<ChunkPos> ownership, List<ChunkPos> view) {
 		public Sets {
+			preparing = List.copyOf(preparing);
 			ownership = List.copyOf(ownership);
 			view = List.copyOf(view);
+		}
+
+		/** The sets of a session that is preparing nothing. */
+		public Sets(List<ChunkPos> ownership, List<ChunkPos> view) {
+			this(List.of(), ownership, view);
 		}
 	}
 
@@ -77,12 +83,13 @@ public final class SessionChunkSets {
 		Objects.requireNonNull(owners, "owners");
 		Objects.requireNonNull(preparing, "preparing");
 		if (ownershipRadius < 0 || viewRadius < 0) throw new IllegalArgumentException("negative radius");
+		var offeredUnits = new ArrayList<ChunkPos>();
 		var ownership = new ArrayList<ChunkPos>();
 		var view = new ArrayList<ChunkPos>();
 		var offered = new java.util.HashSet<ChunkPos>();
 		for (var position : preparing.chunks(dimension, session)) {
 			if (position == null || !offered.add(position)) continue;
-			ownership.add(position);
+			offeredUnits.add(position);
 		}
 		int reach = Math.max(ownershipRadius, viewRadius);
 		for (int dx = -reach; dx <= reach; dx++) {
@@ -97,6 +104,6 @@ public final class SessionChunkSets {
 				}
 			}
 		}
-		return new Sets(ownership, view);
+		return new Sets(offeredUnits, ownership, view);
 	}
 }

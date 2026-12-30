@@ -8,6 +8,7 @@ import net.minecraft.world.level.ChunkPos;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -126,12 +127,27 @@ public final class ChunkSnapshotSender {
 	public Optional<SnapshotPackets.Snapshot> next(UUID sessionId, BackgroundSyncQueue.PlayerSample previous,
 			BackgroundSyncQueue.PlayerSample current, Collection<ChunkPos> ownership, Collection<ChunkPos> view,
 			Map<Identifier, ? extends Collection<ChunkPos>> background) {
+		return next(sessionId, previous, current, ownership, view, background, List.of());
+	}
+
+	/**
+	 * The same plan, with the chunks a unit being prepared needs first.
+	 *
+	 * @param preparing the chunks of this session's active offers, which go to the front of the plan
+	 */
+	public Optional<SnapshotPackets.Snapshot> next(UUID sessionId, BackgroundSyncQueue.PlayerSample previous,
+			BackgroundSyncQueue.PlayerSample current, Collection<ChunkPos> ownership, Collection<ChunkPos> view,
+			Map<Identifier, ? extends Collection<ChunkPos>> background, Collection<ChunkPos> preparing) {
 		Objects.requireNonNull(sessionId, "session");
 		Objects.requireNonNull(current, "current sample");
 		Objects.requireNonNull(ownership, "ownership chunks");
 		Objects.requireNonNull(view, "view chunks");
 		Objects.requireNonNull(background, "background chunks");
+		Objects.requireNonNull(preparing, "preparing chunks");
 		BackgroundSyncQueue queue = queues.computeIfAbsent(sessionId, key -> new BackgroundSyncQueue());
+		// A unit being prepared does not wait for the rest of the plan: the destination can prepare nothing else, and
+		// the plan already holds hundreds of chunks the destination will refuse because it was offered none of them.
+		queue.prepend(current.dimension(), preparing);
 		// Plan only when nothing is pending: a replan replaces the pending order, so replanning on every call would
 		// send the first chunk again and never reach the rest of the plan.
 		Optional<BackgroundSyncQueue.Chunk> next = queue.beginNext();

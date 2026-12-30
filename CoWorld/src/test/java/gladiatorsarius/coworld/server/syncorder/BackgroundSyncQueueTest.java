@@ -33,6 +33,44 @@ class BackgroundSyncQueueTest {
 	}
 
 	@Test
+	void prependsAUnitBeingPreparedAheadOfTheWholePlan() {
+		var queue = new BackgroundSyncQueue();
+		var view = pos(1, 0);
+		var background = pos(0, 0);
+		queue.replan(null, sample(7, HERE, 0, 0, false), List.of(), List.of(view),
+			Map.of(HERE, List.of(background)));
+		var offered = pos(9, -9);
+
+		assertEquals(1, queue.prepend(HERE, List.of(offered)));
+		assertEquals(chunk(HERE, offered), queue.beginNext().orElseThrow(),
+			"the unit being prepared is the next snapshot, not the nearest view chunk");
+	}
+
+	@Test
+	void aPrependedChunkAlreadyPendingMovesRatherThanDuplicating() {
+		var queue = new BackgroundSyncQueue();
+		var view = pos(1, 0);
+		var background = pos(0, 0);
+		queue.replan(null, sample(7, HERE, 0, 0, false), List.of(), List.of(view),
+			Map.of(HERE, List.of(background)));
+
+		assertEquals(1, queue.prepend(HERE, List.of(background, background)));
+		assertEquals(List.of(chunk(HERE, background), chunk(HERE, view)), drain(queue),
+			"the background chunk moves to the front and appears once");
+	}
+
+	@Test
+	void aPrependedChunkInFlightIsLeftAlone() {
+		var queue = new BackgroundSyncQueue();
+		var view = pos(1, 0);
+		queue.replan(null, sample(7, HERE, 0, 0, false), List.of(), List.of(view), Map.of());
+		var inFlight = queue.beginNext().orElseThrow();
+
+		assertEquals(0, queue.prepend(HERE, List.of(inFlight.position())),
+			"a snapshot already going out is not reordered");
+	}
+
+	@Test
 	void ordersNearestRingThenUnnormalizedDiagonalMotionThenSignedCoordinates() {
 		var queue = new BackgroundSyncQueue();
 		var center = pos(-1, -1);

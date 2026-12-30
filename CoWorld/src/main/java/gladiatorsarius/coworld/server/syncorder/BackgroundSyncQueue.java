@@ -72,6 +72,35 @@ public final class BackgroundSyncQueue {
 		pending = ordered;
 	}
 
+	/**
+	 * Puts these chunks at the front of the plan, ahead of everything already pending and in the order given.
+	 *
+	 * <p>A destination cannot prepare a unit until that unit's snapshot arrives, so its chunks do not wait behind the
+	 * view square; the offer's own timeout is what a late snapshot costs. A chunk already pending moves rather than
+	 * duplicating, and one in flight stays where it is, because a send already going out is not reordered.
+	 *
+	 * @return how many chunks the plan gained at its front
+	 */
+	public int prepend(Identifier dimension, Collection<ChunkPos> positions) {
+		if (dimension == null || positions == null || positions.isEmpty()) return 0;
+		var ordered = new ArrayDeque<Chunk>();
+		var placed = new HashSet<Chunk>();
+		int added = 0;
+		for (var position : positions) {
+			if (position == null) continue;
+			var chunk = new Chunk(dimension, position);
+			if (chunk.equals(inFlight) || !placed.add(chunk)) continue;
+			ordered.addLast(chunk);
+			added++;
+		}
+		if (added == 0) return 0;
+		for (var chunk : pending) {
+			if (!placed.contains(chunk)) ordered.addLast(chunk);
+		}
+		pending = ordered;
+		return added;
+	}
+
 	/** Takes the next snapshot only if no previous send is active. Use the returned instance to finish. */
 	public Optional<Chunk> beginNext() {
 		if (inFlight != null) return Optional.empty();

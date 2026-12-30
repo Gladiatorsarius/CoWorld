@@ -51,25 +51,33 @@ class SessionChunkSetsTest {
 	}
 
 	@Test
-	void aUnitBeingPreparedComesFirstEvenOutsideBothSquares() {
+	void aUnitBeingPreparedIsItsOwnClassAheadOfBothSquares() {
 		var offered = new ChunkPos(9, -9);
 		var sets = SessionChunkSets.around(DIMENSION, new ChunkPos(0, 0), 1, 1, SESSION, owning(),
 			(dimension, session) -> java.util.List.of(offered));
 
-		assertEquals(offered, sets.ownership().getFirst(),
-			"the destination can prepare nothing until this snapshot arrives, so it is offered first");
-		assertFalse(sets.view().contains(offered), "a unit being prepared is offered once, in the first class");
+		assertEquals(java.util.List.of(offered), sets.preparing(),
+			"the destination can prepare nothing until this snapshot arrives, so it comes first");
+		assertFalse(sets.ownership().contains(offered), "and it is not repeated as an owned chunk");
+		assertFalse(sets.view().contains(offered), "nor as a view chunk");
 	}
 
 	@Test
-	void aUnitBeingPreparedIsOfferedOnceAndAheadOfTheOwnedChunks() {
+	void aUnitBeingPreparedIsListedOnceAndDoesNotDisplaceTheOwnedChunks() {
 		var owned = new ChunkPos(1, 0);
 		var offered = new ChunkPos(0, 1);
 		var sets = SessionChunkSets.around(DIMENSION, new ChunkPos(0, 0), 1, 1, SESSION, owning(owned),
 			(dimension, session) -> java.util.List.of(offered, offered));
 
-		assertEquals(java.util.List.of(offered, owned), sets.ownership(),
-			"the offered unit first, then the owned chunks, and the unit once");
+		assertEquals(java.util.List.of(offered), sets.preparing(), "the unit once");
+		assertEquals(java.util.List.of(owned), sets.ownership(), "the owned chunk keeps its class");
+	}
+
+	@Test
+	void aSessionPreparingNothingHasNoFirstClass() {
+		var sets = SessionChunkSets.around(DIMENSION, new ChunkPos(0, 0), 1, 1, SESSION, owning());
+
+		assertTrue(sets.preparing().isEmpty());
 	}
 
 	@Test
