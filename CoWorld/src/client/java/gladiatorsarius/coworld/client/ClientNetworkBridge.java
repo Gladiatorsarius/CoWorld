@@ -350,6 +350,9 @@ public final class ClientNetworkBridge {
 		var lane = subServers;
 		subServers = null;
 		childLink = null;
+		// The room the handed-back child reported would otherwise keep draining this client's snapshot hold into the
+		// link that just went away, one framed and dropped snapshot at a time.
+		handovers.forgetIntakeRoom();
 		if (lane == null) return;
 		sendChildState(false);
 		lane.handBack();

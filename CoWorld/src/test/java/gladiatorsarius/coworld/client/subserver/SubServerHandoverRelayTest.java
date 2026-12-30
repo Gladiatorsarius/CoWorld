@@ -50,6 +50,17 @@ class SubServerHandoverRelayTest {
     }
 
     @Test
+    void forgetsTheRoomWhenTheChildThatReportedItIsGone() {
+        var relay = new SubServerHandoverRelay(sent::add, relayed::add);
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 10)));
+        assertEquals(54, relay.intakeRoom());
+
+        relay.forgetIntakeRoom();
+
+        assertEquals(-1, relay.intakeRoom(), "a room a handed-back child reported must not drain the hold into nothing");
+    }
+
+    @Test
     void reportsNoRoomBeforeTheChildSaysAnything() {
         var relay = new SubServerHandoverRelay(null, relayed::add);
 
