@@ -1100,7 +1100,13 @@ public final class SubServerAgent {
 		while ((next = committedUnits.poll()) != null) {
 			for (var member : next.unit().chunks()) {
 				ServerLevel level = levelFor(next.unit().dimension());
-				if (level == null || !level.hasChunk(member.x(), member.z())) continue;
+				if (level == null || !level.hasChunk(member.x(), member.z())) {
+					// Named, because nothing comes back for this member later: a unit skipped here is one the child
+					// owns and never produces, and the only trace of it was silence.
+					CoWorldLog.info("[subserver] chunk tracking skipped chunk={} reason={}",
+						member.x() + "," + member.z(), "the committed chunk is not loaded in this child");
+					continue;
+				}
 				var driver = driverFor(level);
 				if (driver.trackedGeneration(member).orElse(Long.MIN_VALUE) == next.generation()) continue;
 				var anchor = versions.installedAnchor(next.unit().dimension(), member).orElse(null);
