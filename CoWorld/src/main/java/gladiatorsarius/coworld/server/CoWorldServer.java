@@ -344,6 +344,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					borders.topology(), dimension, boundary, first, second, server.getTickCount()));
 			}
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
+			if (borders != null) {
+				// The driver tracks the square the claim round ranks, from the same config, so a chunk outside it costs
+				// no band summaries.
+				borders.claimRadius(claimRadiusChunks);
+			}
 			offloadEnabled = config.offloadEnabled();
 			modStateEvidence = tableEvidence(server);
 			// Only a dedicated server has properties to carry; an integrated one carries nothing.
@@ -573,9 +578,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		});
 		ServerChunkEvents.CHUNK_LOAD.register((level, chunk, status) -> {
 			var driver = borders;
-			if (driver != null) {
-				driver.observe(level.dimension().identifier().toString(), level.getMinY(), level.getHeight(),
-					new Chunk(chunk.getPos().x(), chunk.getPos().z()));
+			var observed = chunk == null ? null : new Chunk(chunk.getPos().x(), chunk.getPos().z());
+			// A band summary is a full-height state map for two columns, and a chunk no player's claim square reaches
+			// is tracked by nobody: observing every loaded chunk made the tracked set - and the memory it holds - grow
+			// with the world instead of with the players. The driver picks up a square a player walks into itself.
+			if (driver != null && observed != null && driver.nearPlayer(level, observed)) {
+				driver.observe(level.dimension().identifier().toString(), level.getMinY(), level.getHeight(), observed);
 			}
 		});
 		ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {

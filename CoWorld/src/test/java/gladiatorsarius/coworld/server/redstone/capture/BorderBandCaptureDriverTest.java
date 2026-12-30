@@ -39,6 +39,19 @@ class BorderBandCaptureDriverTest {
     private BorderBandCaptureDriver driver;
     private boolean refuse;
 
+    @Test
+    void theTrackedSquareIsTheClaimSquarePlusOneRing() {
+        var centre = new net.minecraft.world.level.ChunkPos(4, -7);
+        // A claim is the square around a player measured per axis, and tracking adds one ring so a boundary has both of
+        // its sides tracked: the diagonal corner of the ring is still inside.
+        assertTrue(BorderBandCaptureDriver.withinSquare(centre, new Chunk(4, -7), 9));
+        assertTrue(BorderBandCaptureDriver.withinSquare(centre, new Chunk(13, -16), 9));
+        assertFalse(BorderBandCaptureDriver.withinSquare(centre, new Chunk(14, -7), 9));
+        assertFalse(BorderBandCaptureDriver.withinSquare(centre, new Chunk(4, -17), 9));
+        // Nothing is tracked for a radius that reaches nothing.
+        assertFalse(BorderBandCaptureDriver.withinSquare(centre, new Chunk(5, -7), 0));
+    }
+
     @BeforeEach
     void start() {
         topology = new BorderTopology(TestRuleSets.complete(ID, bands -> List.of()));

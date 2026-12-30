@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.redstone.capture;
 
+import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.redstone.BandTokens;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
@@ -182,6 +183,64 @@ public final class BorderBandCaptureDriver {
         return topology;
     }
 
+    /**
+     * The claim square this driver tracks for, in chunks, from the server config. A band is only ever captured so a
+     * claim round can rank the unit it belongs to, and a round samples the square around a standing player, so a chunk
+     * outside that square is tracked by nobody and its two full-height band summaries are memory spent for nothing.
+     */
+    private int claimRadius = CoWorldDefaults.REDSTONE_CLAIM_RADIUS_CHUNKS;
+
+    /** How many ticks apart the loaded chunks near a player are picked up, so a square entered late is still tracked. */
+    static final int OBSERVE_INTERVAL_TICKS = 20;
+
+    /** Sets the claim square this driver tracks for, from the same config the claim round ranks with. */
+    public void claimRadius(int chunks) {
+        this.claimRadius = Math.max(0, chunks);
+    }
+
+    /**
+     * Whether this chunk is close enough to a standing player to be worth tracking: the claim square plus one ring,
+     * which is the margin a boundary needs both of its sides tracked to be captured at all.
+     */
+    public boolean nearPlayer(ServerLevel level, Chunk chunk) {
+        if (level == null || chunk == null) return false;
+        int radius = claimRadius + 1;
+        for (var player : level.players()) {
+            if (withinSquare(player.chunkPosition(), chunk, radius)) return true;
+        }
+        return false;
+    }
+
+    /** Whether a chunk lies in the square of that radius around a player's chunk, measured per axis like a claim. */
+    static boolean withinSquare(ChunkPos centre, Chunk chunk, int radius) {
+        if (centre == null || chunk == null || radius < 0) return false;
+        return Math.abs(centre.x() - chunk.x()) <= radius && Math.abs(centre.z() - chunk.z()) <= radius;
+    }
+
+    /**
+     * Picks up the loaded chunks inside a standing player's square that nothing observed, on a cadence. A chunk is
+     * observed by its own load event, but a chunk loaded before its player arrived, or a square a player walked into,
+     * was loaded when this driver was tracking somewhere else: without this the square would stay untracked and its
+     * units would never be ranked.
+     */
+    private void observeNearPlayers(MinecraftServer server) {
+        if (server == null || claimRadius < 0) return;
+        int radius = claimRadius + 1;
+        for (var level : server.getAllLevels()) {
+            String dimension = level.dimension().identifier().toString();
+            for (var player : level.players()) {
+                var centre = player.chunkPosition();
+                for (int x = centre.x() - radius; x <= centre.x() + radius; x++) {
+                    for (int z = centre.z() - radius; z <= centre.z() + radius; z++) {
+                        if (topology.revision(dimension, new Chunk(x, z)) != null) continue;
+                        if (level.getChunkSource().getChunkNow(x, z) == null) continue;
+                        observe(dimension, level.getMinY(), level.getHeight(), new Chunk(x, z));
+                    }
+                }
+            }
+        }
+    }
+
     /** Starts tracking a chunk at a fresh revision and queues the boundaries that chunk takes part in. */
     public Revision observe(String dimension, int minY, int height, Chunk chunk) {
         observedTotal++;
@@ -275,6 +334,9 @@ public final class BorderBandCaptureDriver {
      */
     public void tick(MinecraftServer server) {
         ticks++;
+        if (ticks % OBSERVE_INTERVAL_TICKS == 0) {
+            observeNearPlayers(server);
+        }
         retryWaiting(server);
         int budget = CAPTURES_PER_TICK;
         int captured = 0;
