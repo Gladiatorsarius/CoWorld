@@ -50,6 +50,22 @@ class ChunkSnapshotSenderTest {
 	}
 
 	@Test
+	void anOfferedChunkIsSentOnceEvenThoughItIsPrependedEveryTick() {
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
+		var offered = new ChunkPos(9, -9);
+
+		var first = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(offered));
+		var sent = first.orElseThrow();
+		assertEquals(offered, new ChunkPos(sent.x(), sent.z()), "the unit being prepared is the next snapshot");
+
+		var second = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(offered));
+		var next = second.orElseThrow();
+		assertEquals(VIEWED, new ChunkPos(next.x(), next.z()),
+			"the unit is prepended every tick but sent once, so the view plan continues behind it");
+	}
+
+	@Test
 	void aConfirmedCaptureIsNotSentAndTheChunkIsStillDone() {
 		var captured = new java.util.ArrayList<ChunkHashComparer.ChunkKey>();
 		var asked = new java.util.ArrayList<ChunkHashComparer.ChunkKey>();

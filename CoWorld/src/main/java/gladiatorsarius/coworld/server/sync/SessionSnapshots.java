@@ -6,6 +6,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -92,7 +93,11 @@ public final class SessionSnapshots {
 		}
 		var center = new ChunkPos((int) Math.floor(current.x()) >> 4, (int) Math.floor(current.z()) >> 4);
 		var sets = chunks.forSession(session, current.dimension(), center);
-		var snapshot = sender.next(session, previous, authoritative, sets.ownership(), sets.view(), Map.of());
+		// While a unit is being prepared the destination can use nothing else: every other snapshot it receives is one
+		// it refuses, and the refusal costs the room the unit's own snapshot needs. So the unit is the whole plan.
+		boolean preparing = !sets.preparing().isEmpty();
+		var snapshot = sender.next(session, previous, authoritative,
+			preparing ? List.of() : sets.ownership(), preparing ? List.of() : sets.view(), Map.of(), sets.preparing());
 		last.put(session, authoritative);
 		if (snapshot.isEmpty()) return false;
 		var sent = snapshot.get();
