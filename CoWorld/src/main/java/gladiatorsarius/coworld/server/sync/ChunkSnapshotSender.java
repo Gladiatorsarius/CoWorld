@@ -105,11 +105,15 @@ public final class ChunkSnapshotSender {
 	private final Hashes hashes;
 	private final Map<UUID, BackgroundSyncQueue> queues = new HashMap<>();
 	/**
-	 * The offered chunks already sent to a session. A unit is prepended every tick while it is being prepared, so
+	 * When each offered chunk was last sent to a session. A unit is prepended every tick while it is being prepared, so
 	 * without this it would be sent again and again, and a destination whose intake is busy would spend its room on
-	 * the same column. Cleared once the session is preparing nothing.
+	 * the same column. It is not sent only once either: a snapshot the destination refuses is one it never installs, so
+	 * a unit's chunk is offered again after {@link #RESEND_TICKS}. Cleared once the session is preparing nothing.
 	 */
-	private final Map<UUID, Set<ChunkHashComparer.ChunkKey>> delivered = new HashMap<>();
+	private final Map<UUID, Map<ChunkHashComparer.ChunkKey, Long>> delivered = new HashMap<>();
+
+	/** How long a unit's chunk waits before it is offered again, in case the destination refused the first one. */
+	static final int RESEND_TICKS = 20;
 
 	public ChunkSnapshotSender(Boundaries boundaries, Captures captures, ServerCaptureBudget budget,
 			ServerChunkBoundaries.Ticks ticks) {
@@ -154,15 +158,19 @@ public final class ChunkSnapshotSender {
 		BackgroundSyncQueue queue = queues.computeIfAbsent(sessionId, key -> new BackgroundSyncQueue());
 		// A unit being prepared does not wait for the rest of the plan: the destination can prepare nothing else, and
 		// the plan already holds hundreds of chunks the destination will refuse because it was offered none of them.
-		var sent = delivered.computeIfAbsent(sessionId, key -> new java.util.HashSet<>());
+		var sent = delivered.computeIfAbsent(sessionId, key -> new java.util.HashMap<>());
 		if (preparing.isEmpty()) {
 			sent.clear();
 		} else {
+			long now = ticks.completedTick();
 			var fresh = new java.util.ArrayList<ChunkPos>();
 			for (var position : preparing) {
-				if (position != null && sent.add(new ChunkHashComparer.ChunkKey(current.dimension(), position))) {
-					fresh.add(position);
-				}
+				if (position == null) continue;
+				var key = new ChunkHashComparer.ChunkKey(current.dimension(), position);
+				var last = sent.get(key);
+				if (last != null && now - last < RESEND_TICKS) continue;
+				sent.put(key, now);
+				fresh.add(position);
 			}
 			queue.prepend(current.dimension(), fresh);
 		}

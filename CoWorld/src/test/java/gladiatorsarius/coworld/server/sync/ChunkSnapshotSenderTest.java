@@ -50,7 +50,7 @@ class ChunkSnapshotSenderTest {
 	}
 
 	@Test
-	void anOfferedChunkIsSentOnceEvenThoughItIsPrependedEveryTick() {
+	void anOfferedChunkIsSentOnceThenLeftAloneUntilTheRetryInterval() {
 		var sender = sender(chunk -> Optional.of(boundary(0L)),
 			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
 		var offered = new ChunkPos(9, -9);
@@ -62,7 +62,25 @@ class ChunkSnapshotSenderTest {
 		var second = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(offered));
 		var next = second.orElseThrow();
 		assertEquals(VIEWED, new ChunkPos(next.x(), next.z()),
-			"the unit is prepended every tick but sent once, so the view plan continues behind it");
+			"the unit is prepended every tick but not re-sent inside the retry interval, so the view plan"
+				+ " continues behind it");
+	}
+
+	@Test
+	void anOfferedChunkIsOfferedAgainAfterTheRetryInterval() {
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
+		var offered = new ChunkPos(9, -9);
+		int sends = 0;
+		for (int attempt = 0; attempt < 40; attempt++) {
+			var snapshot = sender.next(SESSION, null, SAMPLE, List.of(), List.of(), Map.of(), List.of(offered));
+			if (snapshot.isPresent() && snapshot.get().x() == offered.x() && snapshot.get().z() == offered.z()) {
+				sends++;
+			}
+		}
+
+		assertTrue(sends > 1, "a snapshot the destination refused has to be offered again, and the tick clock"
+			+ " advances one per read in this test, so forty reads pass the retry interval");
 	}
 
 	@Test
