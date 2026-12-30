@@ -87,6 +87,26 @@ class PlayerAuthorityLedgerTest {
         assertEquals(DESTINATION, tracker.tryBeginTick(11).simulator());
     }
 
+    @Test
+    void committedOwnerChangeBetweenTicksIsReadAgainAtTheChunkThePlayerNeverLeft() {
+        // The tracker keeps the assignment it read while the ledger says nothing moved, so a commit between two ticks
+        // has to reach the next grant even though the player is still in the chunk it read.
+        assertEquals(SERVER, tracker.tryBeginTick(10).simulator());
+        assertNull(tracker.completeTick(SERVER, 10, LANDING, false).transfer());
+        assertEquals(SERVER, tracker.owner());
+
+        commit(SERVER, DESTINATION, 20);
+
+        var start = tracker.tryBeginTick(11);
+        assertNull(start.simulator());
+        assertEquals(DESTINATION, start.transfer().destination());
+        assertEquals(1, start.transfer().destinationGeneration());
+        assertEquals(LANDING, start.transfer().position());
+        assertTrue(tracker.confirmFinalInstall(DESTINATION, start.transfer()));
+        assertEquals(DESTINATION, tracker.tryBeginTick(11).simulator());
+        assertEquals(DESTINATION, tracker.owner());
+    }
+
     private void commit(Owner source, Owner destination, long tick) {
         var offer = ledger.offer(UNIT, source, destination, tick).orElseThrow();
         var stopped = stop(offer, tick);
