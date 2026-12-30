@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkDelta;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.PlainSlotState;
+import gladiatorsarius.coworld.common.hash.ResidentChangeRecord;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.core.BlockPos;
@@ -53,13 +54,31 @@ class SourceCycleRelayTest {
 	}
 
 	@Test
-	void aTickThatChangesMoreThanOneSlotAsksForAFreshSnapshotInsteadOfSendingHalfOfIt() {
+	void aTickThatChangesSeveralSlotsTravelsAsOneRecordCarryingAllOfThem() {
 		var sent = new ArrayList<CyclePackets.Cycle>();
 		var resends = new ArrayList<String>();
 		var relay = relay((level, chunk, before, after, dimension, limits) -> List.of(
 			slot(1, STONE, ANDESITE), slot(2, ANDESITE, STONE)), captured(), sent, resends);
 
-		assertFalse(relay.tick(11L), "a tick that cannot be stated as records sends no cycle");
+		assertTrue(relay.tick(11L));
+		assertEquals(1, sent.size(), "one cycle, because one record per chunk per tick is what gives it one version");
+		assertTrue(resends.isEmpty(), "a tick the record can express needs no snapshot");
+		var payload = ResidentChangeRecord.decode(sent.getFirst().records().values().iterator().next().encoded())
+			.orElseThrow();
+		assertEquals(2, payload.slots().size(), "both slots of the tick travel in the one record");
+	}
+
+	@Test
+	void aTickBeyondTheRecordBoundAsksForAFreshSnapshot() {
+		var sent = new ArrayList<CyclePackets.Cycle>();
+		var resends = new ArrayList<String>();
+		var tooMany = new ArrayList<CanonicalChunkDelta.Slot>();
+		for (int index = 0; index <= ResidentChangeRecord.MAX_SLOTS; index++) {
+			tooMany.add(slot(index, STONE, ANDESITE));
+		}
+		var relay = relay((level, chunk, before, after, dimension, limits) -> tooMany, captured(), sent, resends);
+
+		assertFalse(relay.tick(11L), "a set the record cannot carry sends no cycle");
 		assertTrue(sent.isEmpty(), "half of the tick is worse than none of it");
 		assertEquals(List.of("3,-7@11"), resends,
 			"the recovery delta-sync.md names is a fresh snapshot of that chunk at the tick it could not state");

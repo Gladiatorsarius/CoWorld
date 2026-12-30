@@ -36,14 +36,14 @@ import java.util.Set;
  * produced those deltas: the destination child was left holding the snapshot it installed and could never attest a
  * later tick, which is the catch-up stall this class exists to end.
  *
- * <p>One cycle per completed tick, carrying every unit chunk that changed in it. A record is one slot, because that is
- * what a cycle record carries; a chunk that changed in more than one slot in one tick cannot be described that way, so
- * the relay asks for that chunk's fresh snapshot instead of sending half of it, exactly as the destination would refuse
- * it. That is the recovery [delta-sync](../../../../../docs/delta-sync.md) names: when the deltas cannot be stated, send
- * a complete fresh chunk snapshot at a known tick and version and track later deltas from that boundary. A redstone
- * unit changes several slots in most ticks, so this is the ordinary path for the units a handover is worth having, not
- * an emergency one. A tick where nothing changed is still a cycle: its frontier is what moves the destination's
- * boundary forward.
+ * <p>One cycle per completed tick, carrying every unit chunk that changed in it. A record carries the whole set of slots
+ * that chunk changed in that tick, because one record per chunk per tick is what gives the chunk one version for that
+ * tick; a redstone unit moves many slots at once, so a one-slot record could never state its ticks at all. The set is
+ * bounded by what a record carries, and a tick beyond that bound, or one the record cannot express, sends nothing for
+ * that chunk and asks for its fresh snapshot instead of sending half of it. That is the recovery
+ * [delta-sync](../../../../../docs/delta-sync.md) names: when the deltas cannot be stated, send a complete fresh chunk
+ * snapshot at a known tick and version and track later deltas from that boundary. A tick where nothing changed is still
+ * a cycle: its frontier is what moves the destination's boundary forward.
  *
  * <p>The baseline is the boundary the destination installed, not the relay's first capture: the first cycle's records
  * must describe the difference between what the child holds and what the source holds now, or the child would apply a
@@ -207,18 +207,23 @@ public final class SourceCycleRelay {
 			if (held.before() != null) {
 				var differing = diffs.between(level, new ChunkPos(target.x(), target.z()), held.before(), after,
 					unit.dimension(), limits);
-				if (differing.size() > 1) {
-					// One record is one slot. A tick that changed more cannot be stated as a record, and the recovery
-					// docs/delta-sync.md names is a complete fresh snapshot at a known tick and version with the later
-					// deltas tracked from that boundary - which is this relay, re-seeded at the snapshot's boundary.
+				if (differing.size() > ResidentChangeRecord.MAX_SLOTS) {
+					// One record is this chunk's whole change set for the tick, and the set is bounded. A tick beyond the
+					// bound cannot be stated as a record, and the recovery docs/delta-sync.md names is a complete fresh
+					// snapshot at a known tick and version with the later deltas tracked from that boundary - which is
+					// this relay, re-seeded at the snapshot's boundary.
 					CoWorldLog.info("[deltasync] source relay stopped chunk={} reason={} differing={}",
-						target.x() + "," + target.z(), "the tick changed more than one slot", differing.size());
+						target.x() + "," + target.z(), "the tick changed more slots than one record carries",
+						differing.size());
 					resends.resend(dimension, target.x(), target.z(), completedTick);
 					return false;
 				}
-				if (differing.size() == 1) {
-					var slot = differing.getFirst();
-					var payload = new ResidentChangeRecord.Payload(slot.position(), slot.before(), slot.after(),
+				if (!differing.isEmpty()) {
+					var slots = new ArrayList<ResidentChangeRecord.Slot>(differing.size());
+					for (var slot : differing) {
+						slots.add(new ResidentChangeRecord.Slot(slot.position(), slot.before(), slot.after()));
+					}
+					var payload = new ResidentChangeRecord.Payload(slots,
 						CanonicalChunkHasher.hex(CanonicalChunkHasher.hash(after)));
 					records.put(target, new Change(target, generation, completedTick, OptionalLong.of(version),
 						ResidentChangeRecord.encode(payload)));
