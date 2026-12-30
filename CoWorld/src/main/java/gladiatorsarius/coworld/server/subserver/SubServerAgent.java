@@ -196,6 +196,8 @@ public final class SubServerAgent {
 	private long reportedIntakeTick = Long.MIN_VALUE;
 	/** The tail this child last wrote its world at, so the write happens once per {@link #SAVE_INTERVAL_TICKS}. */
 	private long lastSaveTick = Long.MIN_VALUE;
+	/** Whether a chunk has been installed since the last write, so the world is worth writing before its interval. */
+	private boolean worldDirty;
 	/** How many tails a repeated intake-room report waits for, when the number has not changed. */
 	static final int INTAKE_ROOM_REPEAT_TICKS = 20;
 	/**
@@ -206,6 +208,12 @@ public final class SubServerAgent {
 	 * chunks a child holds and puts them on disk within seconds of being installed, whatever ends the session.
 	 */
 	static final int SAVE_INTERVAL_TICKS = 200;
+	/**
+	 * How long an installed chunk waits to be written. A session can end seconds after its first install, so waiting
+	 * for {@link #SAVE_INTERVAL_TICKS} leaves the world on disk only if the session happens to last that long; this
+	 * writes it as soon as the installs have settled.
+	 */
+	static final int DIRTY_SAVE_TICKS = 20;
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
@@ -858,6 +866,7 @@ public final class SubServerAgent {
 			}
 			if (snapshots.waiting() != 0) {
 				for (var attempt : snapshots.drainAtTickTail(this::installSnapshot)) {
+					worldDirty = true;
 					settle(attempt);
 				}
 			}
@@ -912,8 +921,12 @@ public final class SubServerAgent {
 	 */
 	private void savePeriodically(MinecraftServer current) {
 		long tick = current.getTickCount();
-		if (lastSaveTick != Long.MIN_VALUE && tick - lastSaveTick < SAVE_INTERVAL_TICKS) return;
+		boolean due = lastSaveTick == Long.MIN_VALUE || tick - lastSaveTick >= SAVE_INTERVAL_TICKS;
+		boolean installed = worldDirty && (lastSaveTick == Long.MIN_VALUE
+			|| tick - lastSaveTick >= DIRTY_SAVE_TICKS);
+		if (!due && !installed) return;
 		lastSaveTick = tick;
+		worldDirty = false;
 		try {
 			current.saveEverything(true, true, true);
 			CoWorldLog.debug("[subserver] world saved while running tick={}", tick);
