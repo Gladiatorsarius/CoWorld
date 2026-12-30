@@ -880,6 +880,12 @@ public final class ClientNetworkBridge {
 				worldTransfer = null;
 				sessionId = payload.sessionId();
 				accepted = payload;
+				// A child already running serves the session it was launched for, and a child that is never told the
+				// new one refuses every snapshot of it as another session until the unit's prepare wait expires.
+				var childLane = subServers;
+				if (childLane != null && childLane.host().retellSession(payload.sessionId())) {
+					CoWorldLog.debug("[subserver] running child told the new session");
+				}
 				distanceUpdates.accept(payload.sessionId());
 				syncBridge.accept(sender, payload.sessionId());
 				// Nothing is declared here: at this point the child has not said what it still holds, and a hash this

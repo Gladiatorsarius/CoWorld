@@ -128,6 +128,32 @@ public final class ClientSubServerHost implements AutoCloseable {
 		this.session = Objects.requireNonNull(accepted, "session");
 	}
 
+	/**
+	 * Tells a child that is already running the session the real server accepted for the new connection.
+	 *
+	 * <p>A child launched for an earlier session keeps that one and refuses every snapshot of the new session as
+	 * "another session", so the unit being prepared never installs and the prepare wait expires. The frame is the same
+	 * one the launch sends, so nothing new goes on the link: a child that is told accepts the replacement, which is
+	 * what {@link SubServerOwnership} already allows.
+	 *
+	 * @return whether a running child was told
+	 */
+	public boolean retellSession(UUID accepted) {
+		this.session = Objects.requireNonNull(accepted, "session");
+		SubServerLifecycle lifecycle = current.get();
+		if (lifecycle == null || lifecycle.stage() == SubServerLifecycle.Stage.FAILED
+			|| lifecycle.stage() == SubServerLifecycle.Stage.CLOSED) {
+			return false;
+		}
+		try {
+			lifecycle.send(SubServerLink.sessionFrame(accepted));
+			return true;
+		} catch (IOException | RuntimeException exception) {
+			log.line(SubServerProcess.TAG + " session not told to the running child: " + exception.getMessage());
+			return false;
+		}
+	}
+
 	/** Receives the running child's group install answers, for a lane that relays them to the real server. */
 	public void onGroupInstalled(Consumer<byte[]> handler) {
 		this.groupHandler = Objects.requireNonNull(handler, "group handler");
