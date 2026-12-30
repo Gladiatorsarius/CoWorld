@@ -23,7 +23,11 @@ class LocalSourceTest {
 	private static final long STOPPED_AT = 42L;
 
 	private final List<CustomPacketPayload> reported = new ArrayList<>();
-	private final LocalSource source = new LocalSource(reported::add, () -> STOPPED_AT);
+	/** The source's own boundary version for each member: the state the destination anchored its snapshot at. */
+	private static final long SOURCE_VERSION = 5L;
+
+	private final LocalSource source = new LocalSource(reported::add, () -> STOPPED_AT,
+		(dimension, chunk) -> OVERWORLD.equals(dimension) && UNIT.chunks().contains(chunk) ? SOURCE_VERSION : 0L);
 
 	@Test
 	void theStopIsAnsweredWithAFinalMarkerNamingTheTickItStoppedAt() {
@@ -41,6 +45,21 @@ class LocalSourceTest {
 		}
 		assertEquals(UNIT.chunks(), state.boundary().chunks().keySet(), "every member of the unit is named");
 		assertTrue(source.holding(7L));
+	}
+
+	/**
+	 * The frontier names the version the source's own boundary carries. A zero is a frontier behind the readiness the
+	 * ledger holds - the destination anchored the member at the version its snapshot named - and the ledger refuses the
+	 * marker without saying which number was wrong: the chain then waits out its budget for a stop that already happened.
+	 */
+	@Test
+	void theFinalFrontierCarriesTheSourcesOwnVersionAndNotZero() {
+		assertTrue(source.accept(new HandoverPackets.Stop(8L, UNIT)));
+
+		var state = ((HandoverPackets.FinalMarker) reported.getFirst()).state();
+		for (var frontier : state.boundary().chunks().values()) {
+			assertEquals(SOURCE_VERSION, frontier.version(), "the frontier carries the source's own boundary version");
+		}
 	}
 
 	@Test

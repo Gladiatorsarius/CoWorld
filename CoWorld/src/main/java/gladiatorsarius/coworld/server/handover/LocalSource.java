@@ -23,8 +23,13 @@ import java.util.function.LongSupplier;
  *
  * <p>This is that in-process source. It takes the stop, selects the tick the source's own simulation reached when the
  * stop arrived, and answers with the final marker the coordinator relays to the destination: the tick each member
- * stopped at, the frontier exactly one tick past it, and the correlation id the destination echoes back with its
- * installation. It answers no offer, readiness or commit, which are the other roles'.
+ * stopped at, the frontier exactly one tick past it, the version that frontier carries, and the correlation id the
+ * destination echoes back with its installation. It answers no offer, readiness or commit, which are the other roles'.
+ *
+ * <p>The version is the source's own boundary for that chunk, not zero: the destination anchored the member at the
+ * version the snapshot named, and the ledger refuses a marker whose frontier is behind the readiness it recorded. A
+ * marker that reported version zero against a destination ready at version five was refused with nothing but
+ * "final marker refused", and the chain waited out its budget for a stop that had already happened.
  *
  * <p>It decides nothing about eligibility or ownership and installs nothing: the ledger decides every phase, and the
  * coordinator relays what this reports exactly as it relays a sub-server source's marker. Server thread only.
@@ -34,12 +39,21 @@ public final class LocalSource {
 	private final Consumer<CustomPacketPayload> report;
 	/** The tick this server's simulation has completed, which is the first tick a stop can name. */
 	private final LongSupplier completedTick;
+	/** The version this server's own boundary carries for one member, which is the state the destination holds. */
+	private final VersionAt versions;
+
+	/** The source's own boundary version for one member, or zero when it holds none. */
+	@FunctionalInterface
+	public interface VersionAt {
+		long versionAt(net.minecraft.resources.Identifier dimension, ChunkPos chunk);
+	}
 	/** The attempts whose stop this source holds, so a commit or an abort can end them. */
 	private final Map<Long, HandoverPackets.Stop> held = new LinkedHashMap<>();
 
-	public LocalSource(Consumer<CustomPacketPayload> report, LongSupplier completedTick) {
+	public LocalSource(Consumer<CustomPacketPayload> report, LongSupplier completedTick, VersionAt versions) {
 		this.report = Objects.requireNonNull(report, "report");
 		this.completedTick = Objects.requireNonNull(completedTick, "completedTick");
+		this.versions = Objects.requireNonNull(versions, "versions");
 	}
 
 	/**
@@ -70,7 +84,11 @@ public final class LocalSource {
 		var boundary = new LinkedHashMap<ChunkPos, HandoverPackets.Frontier>();
 		for (var chunk : stop.unit().chunks()) {
 			ticks.put(chunk, stoppedAt);
-			boundary.put(chunk, new HandoverPackets.Frontier(stoppedAt + 1, 0L));
+			// The version the source's own boundary carries: the destination anchored this member at the version its
+			// snapshot named and follows the relay's records from there, so a zero here is a frontier behind the
+			// readiness the ledger holds and the marker is refused.
+			boundary.put(chunk, new HandoverPackets.Frontier(stoppedAt + 1,
+				versions.versionAt(stop.unit().dimension(), chunk)));
 		}
 		held.put(stop.attemptId(), stop);
 		// The correlation id ties this marker to the installation the destination answers with, and the destination

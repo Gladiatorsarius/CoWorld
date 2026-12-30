@@ -412,7 +412,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			localSource = handovers == null ? null
 				: new gladiatorsarius.coworld.server.handover.LocalSource(
 					payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server),
-					server::getTickCount);
+					server::getTickCount,
+					// The version the snapshot chain holds for this chunk is the version the destination anchored the
+					// member at, so the marker names a frontier the destination can be at rather than a zero it is
+					// ahead of. A chain that is not up yet names zero, which is the best a source without one can say.
+					(dimension, chunk) -> chunkSnapshots == null ? 0L
+						: chunkSnapshots.versions()
+							.boundary(new ChunkHashComparer.ChunkKey(dimension, chunk))
+							.map(gladiatorsarius.coworld.server.sync.ServerChunkVersions.Boundary::version)
+							.orElse(0L));
 			if (handovers != null && chunkSnapshots != null && chunkCaptures != null) {
 				// The source's own deltas: a unit this server is handing to a child is carried to that child as cycles,
 				// from the bytes its snapshot sent, so the child's copy holds the state a stop asks it to attest.
