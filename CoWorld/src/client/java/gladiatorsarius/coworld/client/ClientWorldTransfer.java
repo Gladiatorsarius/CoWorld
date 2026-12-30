@@ -170,6 +170,7 @@ public final class ClientWorldTransfer {
 			// another world (or none) is replaced whole, because its region files are not this world's chunks.
 			transfer.install(levelDirectory, carriesThisWorld(levelDirectory));
 			status = Status.INSTALLED;
+			recordWorld(levelDirectory);
 			return true;
 		} catch (IOException | SyncFailure failed) {
 			status = Status.REFUSED;
@@ -199,9 +200,27 @@ public final class ClientWorldTransfer {
 	}
 
 	/**
-	 * Whether the level directory at this path already holds this transfer's world, by the identity record the child's
-	 * own server writes into its save. A directory without one was never run as this world here, so nothing in it is
-	 * kept.
+	 * Record which world this install put in the level directory, so the next session can tell that the chunk state it
+	 * finds there is this world's. The child's own server never builds a world manifest, so it writes no identity of
+	 * its own: without this record a rejoin would find an unidentifiable directory and keep nothing, which is the one
+	 * case the carry exists for.
+	 */
+	private void recordWorld(Path levelDirectory) {
+		SyncPackets.WorldManifest offered = wire;
+		if (offered == null) return;
+		Path record = levelDirectory.resolve(IdentityStore.WORLD_FILE);
+		try {
+			if (Files.exists(record, LinkOption.NOFOLLOW_LINKS)) return;
+			Files.writeString(record, offered.worldUuid().toString(), StandardCharsets.UTF_8);
+		} catch (IOException unwritable) {
+			// A world without its record keeps nothing on a later replace, which is the safe direction: no chunk of
+			// another world is ever carried into this one.
+		}
+	}
+
+	/**
+	 * Whether the level directory at this path already holds this transfer's world, by the identity record the install
+	 * writes into it. A directory without one was never installed as this world here, so nothing in it is kept.
 	 */
 	private boolean carriesThisWorld(Path levelDirectory) {
 		SyncPackets.WorldManifest offered = wire;
