@@ -50,6 +50,12 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			int published = capture.count(ClientChain.REVISION_PUBLISHED);
 			ClientChain.leave(context);
 
+			// A link the connection before this one also wrote stays in the capture, so each of them is read from the count
+			// it had before the rejoin: the first matching line may be the previous child's, and it says nothing about this
+			// session's child.
+			int answeredBefore = capture.count(ClientChain.REJOIN_ANSWERED);
+			int declaredBefore = capture.count(ClientChain.REJOIN_DECLARED);
+			int settledBefore = capture.count(ClientChain.REJOIN_ANSWERS);
 			ClientChain.join(context, capture);
 			// The child this join runs is the only thing that still holds the chunks of the session before it, and it is
 			// launched from the cache the rejoin declared. A rejoin that launches no child has nothing to ask, so a
@@ -69,7 +75,7 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 				ClientChain.CHILD_TIMEOUT_TICKS,
 				"rejoin: the rejoin never asked its child which cached chunks it can still produce, so nothing it holds"
 					+ " could be declared and every chunk is sent again");
-			ClientChain.await(context, capture, List.of(ClientChain.REJOIN_ANSWERED), List.of(),
+			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_ANSWERED, answeredBefore + 1,
 				ClientChain.CHILD_TIMEOUT_TICKS,
 				"rejoin: the child never answered which cached chunks it can still produce");
 			String answered = capture.lastContaining(ClientChain.REJOIN_ANSWERED);
@@ -79,7 +85,7 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 					+ answered + "), so a rejoin after it can reuse nothing and the real server sends every chunk again."
 					+ " The child's own log is " + ClientChain.childLog());
 			}
-			ClientChain.await(context, capture, List.of(ClientChain.REJOIN_DECLARED), List.of(),
+			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_DECLARED, declaredBefore + 1,
 				ClientChain.CHILD_TIMEOUT_TICKS,
 				"rejoin: the client was told which cached chunks its child still holds and declared none of them");
 			String declared = capture.lastContaining(ClientChain.REJOIN_DECLARED);
@@ -88,7 +94,7 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 				throw new AssertionError("rejoin: the client declared no cached chunk (" + declared + "), so the rejoin"
 					+ " asked the server to skip nothing");
 			}
-			ClientChain.await(context, capture, List.of(ClientChain.REJOIN_ANSWERS), List.of(),
+			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_ANSWERS, settledBefore + 1,
 				ClientChain.CLAIM_TIMEOUT_TICKS,
 				"rejoin: the real server never settled what this client declared, so the client cannot tell a chunk it"
 					+ " kept from one that is being replaced");
