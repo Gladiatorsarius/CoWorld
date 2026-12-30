@@ -149,7 +149,7 @@ class RedstoneReactorListTest {
     Stream<DynamicTest> everyListedClassIsAClassTheRegistryUses() {
         var used = new HashSet<Class<?>>();
         for (var block : BuiltInRegistries.BLOCK) {
-            for (var type = block.getClass(); type != null && type != BlockBehaviour.class;
+            for (Class<?> type = block.getClass(); type != null && type != BlockBehaviour.class;
                  type = type.getSuperclass()) {
                 used.add(type);
             }
