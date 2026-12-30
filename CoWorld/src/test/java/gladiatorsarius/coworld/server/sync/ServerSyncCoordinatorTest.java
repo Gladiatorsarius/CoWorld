@@ -50,6 +50,17 @@ class ServerSyncCoordinatorTest {
 	}
 
 	@Test
+	void onlyAReusedCacheThatWasAnsweredIsFinishedForTheTick() {
+		// The tick guard is where a reused cache and a transfer part ways: a transfer that has sent its manifest still
+		// has its parts to hand over, so a guard that stopped every answered session stopped every transfer with it.
+		assertTrue(ServerSyncCoordinator.finishedForThisTick(true, true), "an answered reused cache has nothing left");
+		assertFalse(ServerSyncCoordinator.finishedForThisTick(true, false), "a reused cache is owed its manifest first");
+		assertFalse(ServerSyncCoordinator.finishedForThisTick(false, true),
+			"a transfer that sent its manifest still has parts to send");
+		assertFalse(ServerSyncCoordinator.finishedForThisTick(false, false), "a transfer starts with its manifest");
+	}
+
+	@Test
 	void aSessionAdmittedFromCacheIsReadyForAClaim() {
 		assertTrue(ServerSyncCoordinator.readyForClaim(true, null, false, false, false),
 			"a verified hit has nothing to send and nothing to wait for, so a claim can see it caught up");

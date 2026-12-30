@@ -346,8 +346,13 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		return !manifestSent;
 	}
 
-	private static boolean owedManifest(Session session) {
-		return owedManifest(session.cacheAdmitted, session.manifestSent);
+	/**
+	 * Whether this session has nothing left for the tick. Only a reused cache that has already been answered is
+	 * finished here: every other session still has work after its manifest - a transfer its parts, a reused cache
+	 * that was just offered its manifest the admission the client completes on its own.
+	 */
+	static boolean finishedForThisTick(boolean cacheAdmitted, boolean manifestSent) {
+		return cacheAdmitted && !owedManifest(cacheAdmitted, manifestSent);
 	}
 
 	/** Whether a client's declared revision is exactly the one this server just built. */
@@ -363,7 +368,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 
 	public void tick() {
 		sessions.forEach((player, session) -> {
-			if (!owedManifest(session)) {
+			if (finishedForThisTick(session.cacheAdmitted, session.manifestSent)) {
 				return;
 			}
 			if (session.failureReason != 0) {
