@@ -489,6 +489,7 @@ public final class SubServerSnapshotInstall {
 		}
 
 		private final SubServerOwnership ownership;
+		private final SubServerOffers offers;
 		private final Authority authority;
 		private final SubServerChunkVersions versions;
 		private final int capacity;
@@ -514,6 +515,7 @@ public final class SubServerSnapshotInstall {
 		public Intake(SubServerOwnership ownership, SubServerOffers offers, SubServerChunkVersions versions,
 				int capacity) {
 			this.ownership = Objects.requireNonNull(ownership, "ownership");
+			this.offers = Objects.requireNonNull(offers, "offers");
 			this.authority = ownedOrOffered(ownership, offers);
 			this.versions = Objects.requireNonNull(versions, "versions");
 			if (capacity < 1) throw new IllegalArgumentException("an intake needs room for one snapshot");
@@ -613,8 +615,16 @@ public final class SubServerSnapshotInstall {
 			}
 			var position = new ChunkPos(snapshot.x(), snapshot.z());
 			if (!authority.authorizes(snapshot.dimension(), position, snapshot.generation())) {
-				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-					snapshot.x() + "," + snapshot.z(), "not authorized at this generation");
+				// What this child holds instead, in all three numbers: the generation it owns the chunk at, the one its
+				// active offer records, and the one the snapshot names. A mismatch between the last two is a different
+				// fault from a chunk no offer ever covered, and the log has to tell them apart.
+				var held = authority.held(snapshot.dimension(), position);
+				var offered = offers.offeredGeneration(ownership.session().orElse(null), position);
+				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={} snapshot_generation={}"
+						+ " owned_generation={} offered_generation={}",
+					snapshot.x() + "," + snapshot.z(), "not authorized at this generation", snapshot.generation(),
+					held == Long.MIN_VALUE ? "none" : Long.toString(held),
+					offered.isPresent() ? Long.toString(offered.getAsLong()) : "none");
 				return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
 			}
 			if (superseded(snapshot, position)) {
