@@ -373,6 +373,56 @@ class HandoverCoordinatorTest {
 	}
 
 	@Test
+	void anAttemptThatEndsDropsTheRulesEvidenceForIt() {
+		var forgotten = new ArrayList<Long>();
+		var recording = new HandoverCoordinator.StopEligibility() {
+			@Override
+			public boolean stillEligible(OwnershipLedger.Offer offer) {
+				return true;
+			}
+
+			@Override
+			public void forget(long attemptId) {
+				forgotten.add(attemptId);
+			}
+		};
+		var rule = new HandoverCoordinator(ledger, recording, peers::get);
+		connect(SERVER);
+		connect(CLIENT);
+
+		var committed = rule.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		rule.receive(CLIENT, new HandoverPackets.Ready(committed.id(), boundary(4, 2)), 1L);
+		rule.receive(SERVER, new HandoverPackets.FinalMarker(committed.id(), stoppedState(4, STATE)), 2L);
+		rule.receive(CLIENT, new HandoverPackets.Installed(committed.id(), stoppedState(4, STATE)), 3L);
+
+		assertEquals(List.of(committed.id()), forgotten, "a committed attempt drops the evidence it was judged on");
+	}
+
+	@Test
+	void anExpiredAttemptDropsTheRulesEvidenceForIt() {
+		var forgotten = new ArrayList<Long>();
+		var recording = new HandoverCoordinator.StopEligibility() {
+			@Override
+			public boolean stillEligible(OwnershipLedger.Offer offer) {
+				return true;
+			}
+
+			@Override
+			public void forget(long attemptId) {
+				forgotten.add(attemptId);
+			}
+		};
+		var rule = new HandoverCoordinator(ledger, recording, peers::get);
+		connect(SERVER);
+		connect(CLIENT);
+
+		var expired = rule.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		rule.expire(TIMEOUT);
+
+		assertEquals(List.of(expired.id()), forgotten, "an expired attempt drops the evidence it was judged on");
+	}
+
+	@Test
 	void adoptRefusesAnActiveOrMissingOffer() {
 		connect(SERVER);
 		connect(CLIENT);

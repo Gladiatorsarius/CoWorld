@@ -40,8 +40,12 @@ import java.util.function.Supplier;
  * <p>Server thread only, like the ledger and the topology it reads.
  */
 public final class ClaimEligibility implements HandoverCoordinator.StopEligibility {
-    /** How many recent wins are kept. A stop is requested within a handover attempt's lifetime, not indefinitely. */
-    private static final int RETAINED_WINS = 64;
+    /**
+     * A backstop on how many wins are held at once, not the retention rule. A win is dropped when its attempt ends -
+     * adopted and committed, aborted, expired, or declined before it was ever offered - so what is held is the
+     * attempts still live. The cap only bounds a leak, and it is far above any number of live attempts.
+     */
+    private static final int RETAINED_WINS = 4096;
 
     private final BorderTopology topology;
     private final OwnershipLedger ledger;
@@ -67,6 +71,7 @@ public final class ClaimEligibility implements HandoverCoordinator.StopEligibili
             var oldest = won.keySet().iterator();
             oldest.next();
             oldest.remove();
+            CoWorldLog.debug("[ownership] claim win dropped without an end reason held={}", won.size());
         }
     }
 

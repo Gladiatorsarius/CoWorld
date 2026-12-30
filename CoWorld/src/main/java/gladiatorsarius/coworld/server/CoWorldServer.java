@@ -1080,6 +1080,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			eligibility.remember(wins);
 			if (!offloadEnabled) {
+				// With offloading off nothing adopts these wins, so nothing will ever end them either.
+				for (var win : wins) {
+					eligibility.forget(win.offer().id());
+				}
 				continue;
 			}
 			for (var win : wins) {
@@ -1124,6 +1128,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static void decline(OwnershipLedger.Offer offer, long tick) {
 		var spine = ownership;
 		if (offer == null || spine == null) return;
+		// A declined win never becomes an attempt, so nothing will ask this rule about it again: dropping it here is
+		// what keeps the rule's evidence bounded by the attempts that are still live.
+		var eligibility = claimEligibility;
+		if (eligibility != null) eligibility.forget(offer.id());
 		spine.ledger().abort(offer).ifPresent(released -> CoWorldLog.debug(
 			"[ownership] claim declined offer={} unit={} tick={}", offer.id(), offer.unit(), tick));
 	}

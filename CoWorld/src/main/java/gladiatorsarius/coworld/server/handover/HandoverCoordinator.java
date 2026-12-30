@@ -81,6 +81,14 @@ public final class HandoverCoordinator {
 		default String refusal(OwnershipLedger.Offer offer) {
 			return stillEligible(offer) ? null : "the rule refused it";
 		}
+
+		/**
+		 * Drop whatever this rule remembered for an attempt that has ended. A rule that keeps a round's evidence for
+		 * the stop is told here, because an attempt's evidence must live exactly as long as the attempt: kept longer
+		 * it is a leak, dropped sooner it makes a live stop unanswerable.
+		 */
+		default void forget(long attemptId) {
+		}
 	}
 
 	private record Outbound(OwnershipLedger.Owner target, long attemptId, CustomPacketPayload payload, long now) {}
@@ -172,6 +180,17 @@ public final class HandoverCoordinator {
 		this.handBackEligibility = eligibility;
 	}
 
+	/**
+	 * Drop what either rule remembered for an attempt that just ended. Both rules are told rather than the one that
+	 * would answer a stop now, because the attempt's end is what makes its evidence dead, and which rule held it is an
+	 * implementation detail of the rule that was in force a tick earlier.
+	 */
+	private void forgetRule(OwnershipLedger.Offer offer) {
+		eligibility.forget(offer.id());
+		var handBack = handBackEligibility;
+		if (handBack != null) handBack.forget(offer.id());
+	}
+
 	/** The rule that answers for this attempt's stop: its own hand-back rule, or the caller's claim rule. */
 	private StopEligibility stopRule(OwnershipLedger.Offer offer) {
 		var handBack = handBackEligibility;
@@ -232,6 +251,7 @@ public final class HandoverCoordinator {
 			awaitingStop.remove(offer.id());
 			awaitingSaid.remove(offer.id());
 			begun.remove(offer.id());
+			forgetRule(offer);
 			var payload = abortPayload(abort);
 			if (abort.cancelStop()) unconfirmed.put(offer.id(), new Unconfirmed(offer, payload, now + ABORT_RETRY_TICKS));
 			dispatchAbort(offer, payload, now);
@@ -413,6 +433,7 @@ public final class HandoverCoordinator {
 		awaitingStop.remove(offer.id());
 		awaitingSaid.remove(offer.id());
 		begun.remove(offer.id());
+		forgetRule(offer);
 		if (starting != null && starting == offer.id()) startingCommitted = true;
 		var ownership = commit.get().ownership();
 		CoWorldLog.debug("[handover] commit attempt={} owner={} generation={} tick={}",
@@ -459,6 +480,7 @@ public final class HandoverCoordinator {
 		awaitingStop.remove(offer.id());
 		awaitingSaid.remove(offer.id());
 		begun.remove(offer.id());
+		forgetRule(offer);
 		var abort = ledger.abort(offer);
 		if (abort.isEmpty()) return;
 		var payload = abortPayload(abort.get());

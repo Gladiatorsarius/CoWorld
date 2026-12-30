@@ -110,6 +110,12 @@ An attempt may also be reserved by another real-server producer, such as an arbi
 reserves several units in one batch. It enters the same coordinator through the same offer payload and
 follows the same phases; the producer keeps its batch and its ID budget.
 
+The round's evidence for an attempt is kept for exactly as long as the attempt: it is dropped when the
+attempt commits, aborts or expires, and when a win is declined instead of offered. Readiness arrives
+some ticks after the offer, and the rounds in between rank and decline far more wins than any fixed
+window would hold, so a window that dropped a live attempt's evidence would make its stop
+unanswerable and stall the destination forever.
+
 Readiness does not always lead to a stop at once. When the eligibility recheck still refuses, the
 attempt stays ready and the recheck is repeated on later ticks until the offer timeout, because the
 prepared destination state is the expensive part and a transient occupant can pass. The recheck names

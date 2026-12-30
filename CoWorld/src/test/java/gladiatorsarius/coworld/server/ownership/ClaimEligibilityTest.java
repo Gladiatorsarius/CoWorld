@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.ownership;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -224,6 +225,35 @@ class ClaimEligibilityTest {
         assertEquals("the topology no longer holds the dimension", untracked.refusal(offer(1)));
 
         assertEquals("no offer", untracked.refusal(null));
+    }
+
+    @Test
+    void aWinSurvivesTheRoundsThatRunBeforeItsReadiness() {
+        var eligibility = new ClaimEligibility(emptyTopology, new OwnershipLedger(10), new ClaimArbiter(4, 12),
+            () -> factsWithSession(false));
+        eligibility.remember(List.of(new Won(offer(1), sample())));
+
+        // A round every few ticks remembers every win it ranked, and most of those are declined rather than offered.
+        // The win for the attempt whose readiness has not arrived yet has to survive all of them.
+        for (long id = 1000; id < 1100; id++) {
+            eligibility.remember(List.of(new Won(offer(id), sample())));
+            eligibility.forget(id);
+        }
+
+        assertNotEquals("no remembered win", eligibility.refusal(offer(1)),
+            "a live attempt's evidence is not evicted by later rounds");
+    }
+
+    @Test
+    void anAttemptThatEndsDropsItsWin() {
+        var eligibility = new ClaimEligibility(emptyTopology, new OwnershipLedger(10), new ClaimArbiter(4, 12),
+            () -> factsWithSession(false));
+        eligibility.remember(List.of(new Won(offer(1), sample())));
+
+        eligibility.forget(1);
+
+        assertEquals("no remembered win", eligibility.refusal(offer(1)),
+            "an attempt that ended leaves no evidence behind");
     }
 
     @Test
