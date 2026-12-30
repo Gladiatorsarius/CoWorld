@@ -141,8 +141,13 @@ public final class ClientSubServerHost implements AutoCloseable {
 	public boolean retellSession(UUID accepted) {
 		this.session = Objects.requireNonNull(accepted, "session");
 		SubServerLifecycle lifecycle = current.get();
-		if (lifecycle == null || lifecycle.stage() == SubServerLifecycle.Stage.FAILED
+		if (lifecycle == null) {
+			log.line(SubServerProcess.TAG + " session not told: no child is running");
+			return false;
+		}
+		if (lifecycle.stage() == SubServerLifecycle.Stage.FAILED
 			|| lifecycle.stage() == SubServerLifecycle.Stage.CLOSED) {
+			log.line(SubServerProcess.TAG + " session not told: the child is " + lifecycle.stage());
 			return false;
 		}
 		try {
