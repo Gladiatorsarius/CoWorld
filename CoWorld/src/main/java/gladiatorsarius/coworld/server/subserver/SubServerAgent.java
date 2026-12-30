@@ -140,6 +140,12 @@ public final class SubServerAgent {
 	private final Queue<SubServerStops.Pending> restoring = new ConcurrentLinkedQueue<>();
 	/** Units a commit took away, waiting for the tail that drops what this child held for them. */
 	private final SubServerReleases releases = new SubServerReleases();
+	/**
+	 * The states this child sends back when the real server is the destination: its preparation while this child keeps
+	 * ticking, and the state at the tick the stop named.
+	 */
+	private final SubServerHandBackStates handBackStates =
+		new SubServerHandBackStates(() -> ownership.session().orElse(null), this::captureHandBack, this::send);
 
 	/** The random partitions those baselines carry, one per installed chunk. */
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
@@ -431,7 +437,11 @@ public final class SubServerAgent {
 		switch (payload) {
 			case HandoverPackets.Offer offer -> {
 				boolean held = offers.offer(offer, ownership.session().orElse(null));
-				CoWorldLog.debug("[subserver] offer attempt={} held={}", offer.attemptId(), held);
+				// An offer whose destination is the real server means this child has to send its state back, at the
+				// next tail: the link reader may not touch a level.
+				boolean preparing = handBackStates.offered(offer);
+				CoWorldLog.debug("[subserver] offer attempt={} held={} preparing_state={}", offer.attemptId(), held,
+					preparing);
 			}
 			case HandoverPackets.Stop stop -> {
 				// Admit first: a stop the book refuses for room must leave ownership and the offers exactly as they
@@ -474,6 +484,7 @@ public final class SubServerAgent {
 				ownership.committed(commit.attemptId(), commit.owner(), commit.generation());
 				offers.retire(commit.attemptId());
 				stops.commit(commit.attemptId());
+				handBackStates.forget(commit.attemptId());
 				CoWorldLog.debug("[subserver] commit attempt={} generation={} owned={}",
 					commit.attemptId(), commit.generation(), ownership.units().size());
 			}
@@ -500,6 +511,7 @@ public final class SubServerAgent {
 			case HandoverPackets.Abort abort -> {
 				ownership.aborted(abort.attemptId());
 				offers.retire(abort.attemptId());
+				handBackStates.forget(abort.attemptId());
 				// An aborted attempt has no reply to give: its lanes went with the capture, and a marker after the
 				// abort would report a handover the source already took back.
 				var dropped = stops.abort(abort.attemptId());
@@ -977,10 +989,22 @@ public final class SubServerAgent {
 		while ((back = restoring.poll()) != null) {
 			stopReport.restore(back);
 		}
+		// A preparation state is captured while this child still ticks, at this tail, for every unit it was offered
+		// towards the real server.
+		int prepared = handBackStates.prepare(tick);
+		if (prepared > 0) {
+			CoWorldLog.debug("[subserver] hand-back states prepared count={}", prepared);
+		}
 		if (stops.isEmpty()) return;
 		int captured = stops.capture(this::completedBoundary, versions::installedAnchor, inputs, tick);
 		if (captured > 0) {
 			CoWorldLog.debug("[subserver] stops captured count={}", captured);
+			// The stop's own tick is the only boundary its installation state may describe, so the state is captured
+			// at this tail, the one the freeze named, and never a tail later.
+			int stopped = handBackStates.stopped(stops.frozenAt(tick));
+			if (stopped > 0) {
+				CoWorldLog.debug("[subserver] hand-back states stopped count={}", stopped);
+			}
 		}
 		int answered = stops.drain(tick, this::reportStop);
 		if (answered > 0) {
@@ -1002,6 +1026,29 @@ public final class SubServerAgent {
 			ChunkPos position) {
 		var driver = drivers.get(dimension);
 		return driver == null ? java.util.Optional.empty() : driver.completed(dimension, position);
+	}
+
+	/**
+	 * One member's complete state at a completed tick, for the real server's hand-back install. Null when this child
+	 * cannot capture it there: no level, a level in the middle of its own tick, a clock that has moved past the tick,
+	 * a boundary that did not complete it, a chunk that is not resident, or light the engine still holds.
+	 */
+	private SubServerHandBackStates.State captureHandBack(Identifier dimension, ChunkPos chunk, long completedTick) {
+		ServerLevel level = levelFor(dimension);
+		if (level == null || level.isHandlingTick() || level.getGameTime() != completedTick) return null;
+		var boundary = completedBoundary(dimension, chunk).filter(at -> at.completedTick() == completedTick);
+		if (boundary.isEmpty()) return null;
+		LevelChunk loaded = level.getChunkSource().getChunkNow(chunk.x(), chunk.z());
+		if (loaded == null) return null;
+		try {
+			byte[] canonical = ChunkSnapshotCapture.captureAtTickTail(level, loaded, completedTick,
+				entitiesOf(level, chunk), randoms.partitions(dimension));
+			return new SubServerHandBackStates.State(canonical, boundary.get().version());
+		} catch (PublishedLightGate.Busy busy) {
+			return null;
+		} catch (RuntimeException refused) {
+			return null;
+		}
 	}
 
 	/** The reply path for one frozen stop: the rules live there, so a test can drive them. */
@@ -1153,6 +1200,7 @@ public final class SubServerAgent {
 			hashes.clear();
 			chunkSource.clear();
 			shadowAnswers.clear();
+			handBackStates.clear();
 		}
 		if (current == null) {
 			Runtime.getRuntime().halt(0);
