@@ -21,7 +21,11 @@ public final class SyncClientGameTest implements FabricClientGameTest {
 		ClientChain.begin("SyncClientGameTest");
 		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
 			ClientChain.join(context, capture);
-			ClientChain.await(context, capture, List.of(ClientChain.REVISION_PUBLISHED),
+			// A join that verified its cache publishes the revision without writing a record when the record already
+			// names it, and a join that declared a cache the server accepted publishes nothing at all: both settle the
+			// sync link, and a wait that only knew the written record timed out on both.
+			ClientChain.await(context, capture, List.of(ClientChain.REVISION_PUBLISHED, ClientChain.CACHE_DECLARED,
+					ClientChain.RECORD_ALREADY_NAMES, ClientChain.CHILD_START_REQUESTED),
 				List.of(ClientChain.HANDSHAKE_DECLINED), ClientChain.SYNC_TIMEOUT_TICKS,
 				"sync: the client never published the execution revision the server offered, so nothing was verified"
 					+ " and no child could be started from it");
