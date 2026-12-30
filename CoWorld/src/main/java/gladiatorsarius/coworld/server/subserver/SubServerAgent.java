@@ -95,6 +95,12 @@ public final class SubServerAgent {
 	private static final long HALT_WATCHDOG_MILLIS = 30_000;
 	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
 	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
+
+	/** A unit this child was committed, queued for the next tail to start producing. */
+	private record Committed(TransferUnit unit, long generation) { }
+
+	/** Committed units whose members still have to be tracked, in the order the commits arrived. */
+	private final java.util.ArrayDeque<Committed> committedUnits = new java.util.ArrayDeque<>();
 	/** How long a partly received snapshot may wait for its remaining parts before it is dropped. */
 	private static final long SNAPSHOT_PARTS_IDLE_NANOS = 60_000_000_000L;
 	/** Entity groups that may wait for one tail, on the same rule as a snapshot: refused rather than unbounded. */
@@ -531,8 +537,13 @@ public final class SubServerAgent {
 			case HandoverPackets.Commit commit -> {
 				// The unit comes from the offer when this child prepared the unit under one: the stop names it only
 				// for the source, and a destination child never sees a stop.
-				ownership.committed(commit.attemptId(), offers.offered(commit.attemptId()).orElse(null),
-					commit.owner(), commit.generation());
+				var committed = offers.offered(commit.attemptId()).orElse(null);
+				ownership.committed(commit.attemptId(), committed, commit.owner(), commit.generation());
+				// A committed unit is a simulation this child runs. A member whose track was dropped while the unit
+				// was only being prepared - its authority expired with the attempt - has to start producing again at
+				// the anchor its install named, or the child owns the unit and never simulates it. The levels are only
+				// touched at a tail, so the work is queued for the next one.
+				if (committed != null) committedUnits.add(new Committed(committed, commit.generation()));
 				offers.retire(commit.attemptId());
 				destination.forget(commit.attemptId());
 				stops.commit(commit.attemptId());
@@ -811,6 +822,8 @@ public final class SubServerAgent {
 			if (released > 0) {
 				CoWorldLog.debug("[subserver] units released count={}", released);
 			}
+			// A unit this child was just committed is produced from the next tail on, whichever attempts prepared it.
+			retrackCommitted();
 			answerHashQuestions(current);
 			// The shadow answer runs before this tail produces: a unit this child has just been committed is still at
 			// the boundary the commit named, and a tick of its own would make that state unanswerable. Verification is
@@ -1071,30 +1084,63 @@ public final class SubServerAgent {
 		reportFailure(SubServerLink.FAILURE_UNVERIFIED_INSTALL);
 	}
 
+	/**
+	 * Start producing every member of a committed unit the driver is not already producing. A member that was tracked
+	 * while the unit was only being prepared keeps its track; one whose track was dropped when the attempt's authority
+	 * expired starts again at the anchor its install named, which is the boundary the unit's own history is built from.
+	 */
+	private void retrackCommitted() {
+		Committed next;
+		while ((next = committedUnits.poll()) != null) {
+			for (var member : next.unit().chunks()) {
+				ServerLevel level = levelFor(next.unit().dimension());
+				if (level == null || !level.hasChunk(member.x(), member.z())) continue;
+				if (driverFor(level).tracks(member)) continue;
+				var anchor = versions.installedAnchor(next.unit().dimension(), member).orElse(null);
+				if (anchor == null) {
+					CoWorldLog.info("[subserver] chunk tracking refused chunk={} reason={}",
+						member.x() + "," + member.z(), "the committed chunk was never installed here");
+					continue;
+				}
+				trackAt(level, next.unit().dimension(), member, anchor.completedTick(), anchor.version(),
+					next.generation(), BlockPos.ZERO);
+			}
+		}
+	}
+
 	/** Starts producing one installed chunk from the boundary its install anchored it to. */
 	private void trackInstalled(SubServerSnapshotInstall.Intake.Installed installed) {
 		var snapshot = installed.snapshot();
 		var anchor = installed.anchor();
-		ServerLevel level = levelFor(snapshot.dimension());
+		trackAt(levelFor(snapshot.dimension()), snapshot.dimension(), anchor.position(), anchor.completedTick(),
+			anchor.version(), anchor.generation(), anchor.selected());
+	}
+
+	/**
+	 * Starts producing one chunk from the boundary that anchored it, on the level it belongs to. Both an install and a
+	 * commit come through here, so a unit this child owns is tracked exactly the way the unit it prepared was.
+	 */
+	private void trackAt(ServerLevel level, Identifier dimension, net.minecraft.world.level.ChunkPos position,
+			long completedTick, long version, long generation, BlockPos selected) {
+		var anchor = new SubServerSnapshotInstall.Anchor(position, completedTick, version, generation, selected);
 		if (level == null) {
 			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
-				anchor.position().x() + "," + anchor.position().z(), "the level is not loaded");
+				position.x() + "," + position.z(), "the level is not loaded");
 			return;
 		}
 		// Only a chunk this level already holds can be tracked. Asking for one it does not hold would generate it
 		// from this child's own seed, and its first capture would then be terrain the real server never had.
-		if (!level.hasChunk(anchor.position().x(), anchor.position().z())) {
+		if (!level.hasChunk(position.x(), position.z())) {
 			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
-				anchor.position().x() + "," + anchor.position().z(), "the installed chunk is not loaded");
+				position.x() + "," + position.z(), "the installed chunk is not loaded");
 			return;
 		}
-		LevelChunk chunk = level.getChunk(anchor.position().x(), anchor.position().z());
+		LevelChunk chunk = level.getChunk(position.x(), position.z());
 		// The unit's history is derived from the unit, so the real server names the same one when it admits these
 		// cycles; a random id here would be one the server cannot reproduce, and its cycles would be refused.
-		var history = UnitHistory.of(new TransferUnit(snapshot.dimension(), Set.of(anchor.position())));
-		var scope = new ChunkCatchUp.Scope(UUID.randomUUID(), snapshot.dimension(), anchor.position(),
-			anchor.generation());
-		var boundary = new ChunkCatchUp.Boundary(anchor.completedTick(), anchor.version());
+		var history = UnitHistory.of(new TransferUnit(dimension, Set.of(position)));
+		var scope = new ChunkCatchUp.Scope(UUID.randomUUID(), dimension, position, generation);
+		var boundary = new ChunkCatchUp.Boundary(completedTick, version);
 		// The native source track reads one slot's state and supports exactly two plain states, so the slot it anchors
 		// at has to hold one of them. The install's slot is only that when the install had something to write; a chunk
 		// that already matched anchored at the middle of the chunk, where the block is air or stone by chance. A unit
@@ -1103,25 +1149,25 @@ public final class SubServerAgent {
 		BlockPos trackSlot = plainSlot(level, anchor);
 		if (trackSlot == null) {
 			CoWorldLog.info("[subserver] chunk tracking refused chunk={} reason={}",
-				anchor.position().x() + "," + anchor.position().z(), "no interior stone or andesite slot");
+				position.x() + "," + position.z(), "no interior stone or andesite slot");
 			return;
 		}
 		boolean tracked;
 		try {
 			tracked = driverFor(level).track(chunk, scope, trackSlot, boundary, history,
-				entitiesOf(level, anchor.position()));
+				entitiesOf(level, position));
 		} catch (IllegalArgumentException refused) {
 			// The source track proves its own preconditions and throws when one of them fails - the selected slot is
 			// not interior to this chunk, is outside the build height, or the chunk is not the resident singleton the
 			// scope names. That is a refusal of this unit, not a reason to end the server's tick loop: a child that
 			// throws here takes every later link down with it, which is what a crash in this path costs.
 			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
-				anchor.position().x() + "," + anchor.position().z(), refused.getMessage());
+				position.x() + "," + position.z(), refused.getMessage());
 			return;
 		}
 		if (!tracked) {
 			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
-				anchor.position().x() + "," + anchor.position().z(), "the baseline was not verified");
+				position.x() + "," + position.z(), "the baseline was not verified");
 		}
 	}
 

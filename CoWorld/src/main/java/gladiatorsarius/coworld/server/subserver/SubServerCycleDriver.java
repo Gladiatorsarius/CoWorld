@@ -298,6 +298,11 @@ public final class SubServerCycleDriver {
 			existing == null ? Set.of() : existing.entityGroups()));
 	}
 
+	/** Whether this driver is already producing one chunk. */
+	public boolean tracks(ChunkPos chunk) {
+		return tracked.containsKey(chunk);
+	}
+
 	/** How many chunks this driver is producing. */
 	public int trackedCount() {
 		return tracked.size();
