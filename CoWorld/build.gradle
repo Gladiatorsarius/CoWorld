@@ -83,7 +83,7 @@ tasks.register('generateGameTestFiles', GameTestFilesTask) {
 	sourceRoot = gameTestSourceRoot
 	sources.from(gameTestSources)
 	modId = gameTestModId
-	clientOnly = clientGameTestOnly
+	clientOnly = clientGameTestOnly.orElse('')
 	outputDirectory = generatedGameTestFiles
 }
 
