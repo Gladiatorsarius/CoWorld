@@ -65,8 +65,8 @@ public final class SourceCycleRelays {
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(chunk, "chunk");
 		if (open.containsKey(session)) return;
-		var offer = handovers.preparingOffer(new OwnershipLedger.SubServer(session), dimension).orElse(null);
-		if (offer == null || !offer.unit().chunks().contains(chunk)) return;
+		var offer = handovers.preparingOffer(new OwnershipLedger.SubServer(session), dimension, chunk).orElse(null);
+		if (offer == null) return;
 		var bytes = baselines.at(dimension, chunk, completedTick);
 		if (bytes == null) return;
 		var current = seeding.get(session);

@@ -225,10 +225,14 @@ public final class HandoverCoordinator {
 	 * A destination prepares one unit at a time, so the first match is the answer.
 	 */
 	public Optional<OwnershipLedger.Offer> preparingOffer(OwnershipLedger.Owner destination,
-			net.minecraft.resources.Identifier dimension) {
-		if (destination == null || dimension == null) return Optional.empty();
+			net.minecraft.resources.Identifier dimension, net.minecraft.world.level.ChunkPos member) {
+		if (destination == null || dimension == null || member == null) return Optional.empty();
 		for (var offer : active.values()) {
 			if (!offer.destination().equals(destination) || !dimension.equals(offer.unit().dimension())) continue;
+			// The attempt this chunk belongs to, not merely the first one this destination prepares: a destination can
+			// be preparing two units at once, and a relay seeded with the wrong unit's chunk follows a chunk the
+			// destination never asks it to attest.
+			if (!offer.unit().chunks().contains(member)) continue;
 			return Optional.of(offer);
 		}
 		return Optional.empty();
