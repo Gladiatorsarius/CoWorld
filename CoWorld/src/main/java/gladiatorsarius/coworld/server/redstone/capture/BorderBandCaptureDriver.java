@@ -295,6 +295,9 @@ public final class BorderBandCaptureDriver {
             // tail, so the next tick reads the side this one could not afford.
             if (!outcome.complete()) {
                 queue.add(next);
+                // The visit cleared this boundary's pending mark, and it is queued again: a round must not rank a
+                // component whose seam this capture has only half read.
+                topology.noteQueued(next.dimension(), next.boundary());
             }
         }
         capturedTotal += captured;

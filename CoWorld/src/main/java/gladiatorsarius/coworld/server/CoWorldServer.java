@@ -855,11 +855,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
-	 * Whether this tick ranks a round. On the cadence and with no band still queued: a queued boundary is a join
-	 * the round has not seen, and the sample could not be attested complete.
+	 * Whether this tick ranks a round. The cadence is the whole condition: completeness is decided per unit by the
+	 * round itself, which holds back only the components that touch a seam still queued for capture. Waiting for the
+	 * whole capture queue to drain instead stopped the round for good on a server a player was moving on, because a
+	 * tracked world has thousands of boundaries and the driver reads four a tick, so the queue never emptied and no
+	 * unit was ever offered.
 	 */
-	static boolean claimRoundDue(long tick, int queued) {
-		return queued == 0 && tick % CLAIM_ROUND_INTERVAL_TICKS == 0;
+	static boolean claimRoundDue(long tick) {
+		return tick % CLAIM_ROUND_INTERVAL_TICKS == 0;
 	}
 
 	/**
@@ -981,8 +984,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	/**
 	 * Ranks one claim round over everything this server captured this tick. It reserves only: no offer is sent,
 	 * no phase advances and no chunk changes hands, so a server that never adopts a won offer is unaffected by
-	 * this running. The round is attested complete only when the capture queue has drained, because a boundary
-	 * still queued is a join the round has not seen.
+	 * this running. Completeness is decided per unit inside the round: a component that touches a boundary still
+	 * queued for capture is held back, and every other component is ranked on the topology the capture has settled.
 	 */
 	private static void rankClaims(MinecraftServer server, long tick) {
 		var rounds = claimRounds;
@@ -994,7 +997,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		// The movement trigger of handover.md: a crossing is ranked on the tick it happens, not on the next cadence
 		// tick, and the direction of travel is ranked before the chunks behind the player. Sampling is one small
 		// record per standing player; everything below stays behind the gate.
-		boolean due = claimRoundDue(tick, driver.queued());
+		boolean due = claimRoundDue(tick);
 		var moved = movementClaims.entered(movementStanding(server));
 		if (!due && moved.isEmpty()) {
 			return;
@@ -1032,9 +1035,22 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var facts = new LiveClaimFacts(standing, sessions, sync == null ? SessionReadiness.NONE : sync,
 			LiveClaimFacts.effective(CoWorldServer.sessions, claimRadiusChunks), CoWorldServer::childRunning);
 		lastClaimFacts = facts;
+		var candidates = facts.candidates();
+		if (candidates.isEmpty()) {
+			// A round with no candidate can offer nothing, and sampling the seeds is not free: every seed costs one
+			// palette probe per section of its chunk, and a tracked world seeds thousands. The line still says the
+			// round ran and had no destination, because a chain that never offers has to be able to tell that from a
+			// round that had one and lost it.
+			if (due) {
+				CoWorldLog.debug("[ownership] claim round tick={} candidates=0", tick);
+			}
+			return;
+		}
 		var eligibility = claimEligibility;
 		var coordinator = handovers;
-		boolean complete = driver.queued() == 0;
+		// The seeds are the whole sample this tick's capture settled, and the round holds back every component that
+		// touches a seam the capture has not visited yet, so the caller can attest the sample as complete.
+		boolean complete = true;
 		var topology = driver.topology();
 		int seeds = 0;
 		int offers = 0;
@@ -1080,15 +1096,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// could not (an unresolved component, a member without a revision, a dimension with no graph), how many
 			// candidates its readiness answered for, and whether the reservation itself was refused.
 			var measured = rounds.measure();
-			var candidates = facts.candidates();
-			var phase = sync == null || candidates.isEmpty() ? "none" : sync.phaseOf(candidates.getFirst().sessionId());
+			var phase = sync == null ? "none" : sync.phaseOf(candidates.getFirst().sessionId());
 			CoWorldLog.debug("[ownership] claim round tick={} seeds={} offers={} complete={} units={} no_graph={}"
-					+ " unresolved={} empty={} no_revision={} ready={} largest={} radius={} refused={} phase={}"
-					+ " components={} unresolved_owned={}",
+					+ " unresolved={} empty={} no_revision={} pending={} ready={} largest={} radius={} refused={}"
+					+ " phase={} components={} unresolved_owned={}",
 				tick, seeds, offers, complete, measured.units(), measured.noGraph(), measured.unresolved(),
-				measured.emptyComponent(), measured.noRevision(), measured.readyCandidates(), measured.largest(),
-				candidates.isEmpty() ? 0 : candidates.getFirst().radius(), measured.refused(), phase,
-				measured.components(), measured.unresolvedOwned());
+				measured.emptyComponent(), measured.noRevision(), measured.pending(), measured.readyCandidates(),
+				measured.largest(), candidates.getFirst().radius(), measured.refused(),
+				phase, measured.components(), measured.unresolvedOwned());
 		}
 	}
 

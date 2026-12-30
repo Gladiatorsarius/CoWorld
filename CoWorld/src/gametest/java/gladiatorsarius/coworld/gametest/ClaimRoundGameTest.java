@@ -185,12 +185,12 @@ public final class ClaimRoundGameTest {
 		if (driver.queued() > 0) {
 			throw helper.assertionException("the capture left " + driver.queued() + " bands queued");
 		}
-		return new Fixture(topology, dimension, Identifier.parse(dimension), west, east, boundary);
+		return new Fixture(topology, driver, dimension, Identifier.parse(dimension), west, east, boundary);
 	}
 
 	/** The tracked neighbourhood one game test ranks against, shared with the claim-readiness test. */
-	public record Fixture(BorderTopology topology, String dimension, Identifier dimensionId, Chunk west, Chunk east,
-						  Boundary boundary) {
+	public record Fixture(BorderTopology topology, BorderBandCaptureDriver driver, String dimension,
+						  Identifier dimensionId, Chunk west, Chunk east, Boundary boundary) {
 	}
 
 	/** A round's facts held fixed, so the game test checks the sampling and the reservation, not the sync lane. */

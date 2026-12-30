@@ -229,6 +229,63 @@ class ClaimRoundsTest {
             "the largest sampled unit is the one that was offered");
     }
 
+    /**
+     * A seam still queued for capture is a join this round has not seen, so the unit beside it waits for that band
+     * instead of being ranked on a graph that is about to move. The counter has to name it, because a round that
+     * reserves nothing has to say where it lost the unit. A round whose every unit is held back carries no claimable
+     * unit, which is the same absent answer the round gives for a dimension it cannot sample.
+     */
+    @Test
+    void aRoundHoldsBackTheUnitWhoseSeamIsStillQueued() {
+        resolveBothSides();
+        topology.noteQueued(DIMENSION, EAST);
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()));
+
+        assertTrue(offers.isEmpty(), "a unit with a queued seam is not offered, got " + offers);
+        var measure = rounds.measure();
+        assertEquals(1, measure.pending(), "the held-back component is counted, got " + measure);
+        assertEquals(0, measure.units(), "no unit was sampled, got " + measure);
+        assertFalse(measure.refused(), "the round was not refused, it held the unit back: " + measure);
+        assertSame(INSTANCE, ledger.ownership(WORLD, A_POS).owner(), "nothing was reserved");
+    }
+
+    /**
+     * Once that seam is visited the same round offers the unit, so the hold is the queue and not a refusal: this is
+     * the pair of rounds the chain needs, on the one topology that had a band in flight.
+     */
+    @Test
+    void theSameRoundOffersTheUnitOnceTheQueuedSeamIsVisited() {
+        resolveBothSides();
+        topology.noteQueued(DIMENSION, EAST);
+        rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()));
+
+        topology.noteVisited(DIMENSION, EAST);
+        var offers = rounds.round(101, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()))
+            .orElseThrow();
+
+        assertEquals(1, offers.size(), "the unit is offered as soon as its seam has been visited");
+        assertEquals(0, rounds.measure().pending(), "nothing is held back any more");
+    }
+
+    /**
+     * A queued seam somewhere else does not stop this round: only the components that touch it wait. This is what a
+     * server whose capture queue never empties depends on, since every round then runs with thousands of boundaries
+     * queued and the units beside the player still have to be offered.
+     */
+    @Test
+    void aQueuedSeamBesideAnotherUnitDoesNotHoldThisOneBack() {
+        resolveBothSides();
+        var elsewhere = new Boundary(new Chunk(A.x() - 1, A.z() - 1), new Chunk(A.x() - 1, A.z()));
+        topology.noteQueued(DIMENSION, elsewhere);
+
+        var offers = rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of()))
+            .orElseThrow();
+
+        assertEquals(1, offers.size(), "a queued seam outside this unit holds nothing back");
+        assertEquals(0, rounds.measure().pending(), "no component of this round was held back");
+    }
+
     private void observeBothSides() {
         for (int x = A.x() - 1; x <= B.x() + 1; x++) {
             for (int z = A.z() - 1; z <= A.z() + 1; z++) {

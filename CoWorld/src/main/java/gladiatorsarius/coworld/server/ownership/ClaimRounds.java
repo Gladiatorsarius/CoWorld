@@ -97,10 +97,12 @@ public final class ClaimRounds {
      * where it lost the round instead of only that it did. Every counter describes the same single round.
      *
      * <p>{@code readyCandidates} counts the sessions the round could offer to, which since offers may go to an
-     * admitted session before its catch-up finishes is "ready or admitted", not "ready" alone.
+     * admitted session before its catch-up finishes is "ready or admitted", not "ready" alone. {@code pending}
+     * counts the components held back because a seam of theirs was still queued for capture.
      */
     public record Measure(int components, int units, int noGraph, int unresolved, int emptyComponent, int noRevision,
-                          int readyCandidates, int largest, boolean refused, int offers, int unresolvedOwned) {
+                          int pending, int readyCandidates, int largest, boolean refused, int offers,
+                          int unresolvedOwned) {
     }
 
     private final OwnershipLedger ledger;
@@ -122,6 +124,8 @@ public final class ClaimRounds {
     private int measureUnresolvedOwned;
     private int measureEmptyComponent;
     private int measureNoRevision;
+    /** How many components this round held back because one of their seams was still queued for capture. */
+    private int measurePending;
     private boolean measureRefused;
     private int measureOffers;
     /** The chunk count of the largest unit the round sampled, against the arbiter's set cap. */
@@ -234,7 +238,8 @@ public final class ClaimRounds {
      */
     public Measure measure() {
         return new Measure(measureComponents, measureUnits, measureNoGraph, measureUnresolved, measureEmptyComponent,
-            measureNoRevision, measureReady.size(), measureLargest, measureRefused, measureOffers, measureUnresolvedOwned);
+            measureNoRevision, measurePending, measureReady.size(), measureLargest, measureRefused, measureOffers,
+            measureUnresolvedOwned);
     }
 
     private void resetMeasure() {
@@ -245,6 +250,7 @@ public final class ClaimRounds {
         measureUnresolvedOwned = 0;
         measureEmptyComponent = 0;
         measureNoRevision = 0;
+        measurePending = 0;
         measureRefused = false;
         measureOffers = 0;
         measureLargest = 0;
@@ -382,6 +388,14 @@ public final class ClaimRounds {
                 measureUnresolvedOwned++;
             }
             reportUnresolvedComponent(key, dimension, component);
+            return null;
+        }
+        if (topology.pendingSeam(key, component.chunks())) {
+            // A boundary still queued is a join this round has not seen: the capture can still change what this
+            // component is, so a unit that touches one waits for that band instead of being ranked on a graph that
+            // is about to move. Only the components that touch a queued seam wait, so a server whose capture queue
+            // never empties still ranks the units nothing is pending on.
+            measurePending++;
             return null;
         }
         var chunks = new HashSet<ChunkPos>(component.chunks().size() * 2);
