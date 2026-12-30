@@ -173,6 +173,30 @@ public final class HandoverCoordinator {
 		return start(offer, now);
 	}
 
+	/**
+	 * The chunks this destination holds an active offer for in one dimension: the unit it is preparing. The snapshot
+	 * plan starts with these, so an offer turns into a prepare instead of waiting behind the view square.
+	 */
+	public List<ChunkPos> preparing(OwnershipLedger.Owner destination, net.minecraft.resources.Identifier dimension) {
+		if (destination == null || dimension == null) return List.of();
+		var chunks = new ArrayList<ChunkPos>();
+		for (var offer : active.values()) {
+			if (!offer.destination().equals(destination) || !dimension.equals(offer.unit().dimension())) continue;
+			chunks.addAll(offer.unit().chunks());
+		}
+		return chunks;
+	}
+
+	/** How many units this destination is still preparing, which bounds what it can be offered at once. */
+	public int inFlight(OwnershipLedger.Owner destination) {
+		if (destination == null) return 0;
+		int count = 0;
+		for (var offer : active.values()) {
+			if (offer.destination().equals(destination)) count++;
+		}
+		return count;
+	}
+
 	/** Abort one live attempt on request, for example when eligibility or the connection is lost. */
 	public boolean abort(long attemptId, long now) {
 		var offer = active.get(attemptId);

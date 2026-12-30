@@ -73,6 +73,14 @@ public final class ServerChunkSnapshotChain {
 
 		/** The authoritative sample of this session's player at this completed tick, or null when it has none. */
 		BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick);
+
+		/**
+		 * The chunks this session holds an active offer for in one dimension: the unit it is preparing. Those come
+		 * first in its plan, because nothing can be prepared before their snapshots arrive.
+		 */
+		default List<ChunkPos> preparing(UUID session, Identifier dimension) {
+			return List.of();
+		}
 	}
 
 	/** No chunk is a session's: every chunk is the real server's, at generation zero. */
@@ -145,10 +153,12 @@ public final class ServerChunkSnapshotChain {
 
 	/** The sets one session was last given, and the inputs they were built from. */
 	private record Built(Identifier dimension, ChunkPos center, int ownershipRadius, int viewDistance,
-			SessionChunkSets.Sets sets) {
-		private boolean matches(Identifier dimension, ChunkPos center, int ownershipRadius, int viewDistance) {
+			List<ChunkPos> preparing, SessionChunkSets.Sets sets) {
+		private boolean matches(Identifier dimension, ChunkPos center, int ownershipRadius, int viewDistance,
+				List<ChunkPos> preparing) {
 			return this.ownershipRadius == ownershipRadius && this.viewDistance == viewDistance
-				&& this.dimension.equals(dimension) && this.center.equals(center);
+				&& this.dimension.equals(dimension) && this.center.equals(center)
+				&& this.preparing.equals(preparing);
 		}
 	}
 
@@ -233,12 +243,13 @@ public final class ServerChunkSnapshotChain {
 		if (ownershipRadius < 0) return NO_CHUNKS;
 		int viewDistance = sessions.viewDistance(session);
 		Built cached = built.get(session);
-		if (cached != null && cached.matches(dimension, center, ownershipRadius, viewDistance)) {
+		var preparing = sessions.preparing(session, dimension);
+		if (cached != null && cached.matches(dimension, center, ownershipRadius, viewDistance, preparing)) {
 			return cached.sets();
 		}
 		var sets = SessionChunkSets.around(dimension, center, ownershipRadius, viewDistance, session,
-			ownership::ownerSessionOf);
-		built.put(session, new Built(dimension, center, ownershipRadius, viewDistance, sets));
+			ownership::ownerSessionOf, (preparedDimension, prepared) -> preparing);
+		built.put(session, new Built(dimension, center, ownershipRadius, viewDistance, preparing, sets));
 		return sets;
 	}
 }
