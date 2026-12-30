@@ -108,6 +108,9 @@ public final class ClientNetworkBridge {
 	 * older one for its own chunk, so nothing is dropped that was not superseded.
 	 */
 	private final SnapshotHold snapshotHold = new SnapshotHold(SNAPSHOT_HOLD_CAPACITY);
+	/** The room report the current batch is paid by, and how much of it has been spent. */
+	private long lastRoomReport = -1L;
+	private int sentSinceRoomReport;
 	/** How many chunks' worth of snapshots this client holds while the child's intake has no room. */
 	private static final int SNAPSHOT_HOLD_CAPACITY = 256;
 
@@ -292,8 +295,19 @@ public final class ClientNetworkBridge {
 		if (room <= 0) {
 			return;
 		}
-		for (var held : snapshotHold.take(room)) {
+		// The room is what the child could take when it reported, not a standing budget: sending it again on every
+		// arrival fills an intake the child has not had a tail to drain, and then the unit being prepared is refused
+		// for room along with everything else. One report pays for one batch.
+		long reports = relay.intakeRoomReports();
+		if (reports != lastRoomReport) {
+			lastRoomReport = reports;
+			sentSinceRoomReport = 0;
+		}
+		int allowance = room - sentSinceRoomReport;
+		if (allowance <= 0) return;
+		for (var held : snapshotHold.take(allowance)) {
 			relaySnapshot(held);
+			sentSinceRoomReport++;
 		}
 	}
 

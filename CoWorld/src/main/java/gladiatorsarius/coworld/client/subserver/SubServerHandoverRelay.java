@@ -32,6 +32,7 @@ public final class SubServerHandoverRelay {
 
     /** The child's own report of its snapshot intake room, or -1 while it has not reported one. */
     private volatile int intakeRoom = -1;
+    private volatile long intakeRoomReports;
 
     private final Link link;
     private final Consumer<CustomPacketPayload> toServer;
@@ -91,6 +92,14 @@ public final class SubServerHandoverRelay {
         intakeRoom = -1;
     }
 
+    /**
+     * How many room reports this child has sent. A report is the child saying how much it can take right now, so a
+     * client that sends more than that between two reports fills an intake the child has not had a tail to drain.
+     */
+    public long intakeRoomReports() {
+        return intakeRoomReports;
+    }
+
     /** A frame from the child goes to the real server; an undecodable one is dropped, never thrown. */
     public void fromChild(byte[] frame) {
         try {
@@ -99,6 +108,7 @@ public final class SubServerHandoverRelay {
             // here and never relayed, because the server neither asked for it nor could act on it.
             if (payload instanceof HandoverPackets.IntakeRoom room) {
                 intakeRoom = room.room();
+                intakeRoomReports++;
                 return;
             }
             toServer.accept(payload);
