@@ -119,11 +119,6 @@ public final class ClientChain {
 	public static final String REJOIN_ASKED = "[rejoin] asked child for cached chunks";
 	public static final String REJOIN_ANSWERED = "[rejoin] child answered cached chunks";
 	public static final String REJOIN_DECLARED = "[rejoin] declared cached chunks";
-	/**
-	 * The real server settled what this client declared: how many of those chunks it keeps, replaces and cannot compare.
-	 * A reused chunk is never sent, so this line is the only proof that the rejoin kept it instead of sending it again.
-	 */
-	public static final String REJOIN_ANSWERS = "[rejoin] answers dimension=";
 	/** The rejoin declaration is refused, on purpose, when the child runs a world this client generated. */
 	public static final String REJOIN_GENERATED_WORLD =
 		"[rejoin] no cached chunks asked for reason=child runs a generated world";
@@ -696,19 +691,6 @@ public final class ClientChain {
 			for (String line : lines) {
 				if (line.contains(needle)) {
 					return line;
-				}
-			}
-			return null;
-		}
-
-		/**
-		 * The newest captured line that contains {@code needle}, or null. A link a later connection repeats - an ask, a
-		 * declaration, an answer - is read from its latest line, because the earlier ones belong to the connection before.
-		 */
-		public String lastContaining(String needle) {
-			for (int index = lines.size() - 1; index >= 0; index--) {
-				if (lines.get(index).contains(needle)) {
-					return lines.get(index);
 				}
 			}
 			return null;

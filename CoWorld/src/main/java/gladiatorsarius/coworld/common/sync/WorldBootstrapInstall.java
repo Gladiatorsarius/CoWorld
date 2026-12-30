@@ -11,9 +11,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -49,8 +47,6 @@ import java.util.UUID;
  * it starts nothing.
  */
 public final class WorldBootstrapInstall {
-	/** The lock a running server writes into its save; it names a session that is over by the time this installs. */
-	private static final String SESSION_LOCK = "session.lock";
 	/** What one install wrote: how many files and how many bytes. */
 	public record Installed(int entries, long bytes) {
 		public Installed {
@@ -130,27 +126,9 @@ public final class WorldBootstrapInstall {
 	 */
 	public static Installed replace(WorldManifest manifest, Path stagingDirectory, Path levelDirectory)
 		throws IOException, SyncFailure {
-		return replace(manifest, stagingDirectory, levelDirectory, false);
-	}
-
-	/**
-	 * The same replace, keeping the level directory's chunk state when the caller says it belongs to this world.
-	 *
-	 * <p>{@code docs/syncing-order.md} keeps chunk state out of the world transfer - it travels as snapshots and deltas
-	 * - so the entries this manifest does not select are the child's own world: its region files, its entities and its
-	 * per-dimension folders. They are also the only thing a rejoin can reuse, and a replace that dropped them would
-	 * leave every later session with nothing to declare and the whole view square to send again. What is kept is only
-	 * what the new copy does not have and the manifest does not select, and the caller asks for it only for a directory
-	 * that carries this same world's identity, so a copy of another world never contributes a chunk. The rejoin's own
-	 * hash exchange still decides per chunk whether the kept state is reused or replaced.
-	 *
-	 * @param keepChunkState whether the entries this revision does not select are this world's own chunk state
-	 */
-	public static Installed replace(WorldManifest manifest, Path stagingDirectory, Path levelDirectory,
-			boolean keepChunkState) throws IOException, SyncFailure {
 		Objects.requireNonNull(manifest, "manifest");
 		Objects.requireNonNull(stagingDirectory, "staging directory");
-		return install(manifest, source(stagingDirectory, manifest), levelDirectory, true, keepChunkState);
+		return install(manifest, source(stagingDirectory, manifest), levelDirectory, true);
 	}
 
 	private static EntrySource source(Path stagingDirectory, WorldManifest manifest) {
@@ -233,11 +211,6 @@ public final class WorldBootstrapInstall {
 
 	private static Installed install(WorldManifest manifest, EntrySource source, Path levelDirectory, boolean replace)
 		throws IOException, SyncFailure {
-		return install(manifest, source, levelDirectory, replace, false);
-	}
-
-	private static Installed install(WorldManifest manifest, EntrySource source, Path levelDirectory, boolean replace,
-			boolean keepChunkState) throws IOException, SyncFailure {
 		Objects.requireNonNull(manifest, "manifest");
 		Objects.requireNonNull(source, "entry source");
 		Objects.requireNonNull(levelDirectory, "level directory");
@@ -282,10 +255,7 @@ public final class WorldBootstrapInstall {
 				entries++;
 				bytes += copied;
 			}
-			// The entries this revision does not select are read before the publish moves the directory aside, because
-			// after it the old copy is a renamed sibling and the new one is in place.
-			Set<String> carryOver = keepChunkState && replace ? unselected(target, stagingDirectory, manifest) : Set.of();
-			publish(stagingDirectory, target, carryOver);
+			publish(stagingDirectory, target);
 			published = true;
 			return new Installed(entries, bytes);
 		} finally {
@@ -333,18 +303,6 @@ public final class WorldBootstrapInstall {
 	 * target, named {@code .coworld-previous-*}, rather than deleting it.
 	 */
 	static void publish(Path staged, Path target) throws SyncFailure {
-		publish(staged, target, Set.of());
-	}
-
-	/**
-	 * The same publish, moving the named entries of the directory it replaces into the new copy before deleting it.
-	 *
-	 * <p>They are moved rather than copied, and only after the new copy is in place, so the old world is intact until
-	 * the new one has taken its name. A carry that cannot move fails the install instead of silently leaving the world
-	 * without the state a rejoin reuses; the old copy is still beside the level directory as
-	 * {@code .coworld-previous-*}, so nothing is lost by the refusal.
-	 */
-	static void publish(Path staged, Path target, Set<String> carryOver) throws SyncFailure {
 		Path previous = target.resolveSibling(".coworld-previous-" + UUID.randomUUID());
 		boolean moved = false;
 		try {
@@ -360,56 +318,7 @@ public final class WorldBootstrapInstall {
 			restore(previous, target, moved);
 			throw SyncFailure.writeFailure("level directory could not be published: " + target, failure);
 		}
-		if (moved && !carryOver.isEmpty()) {
-			carry(previous, target, carryOver);
-		}
 		if (moved) removePrevious(previous);
-	}
-
-	/**
-	 * The top-level entries of {@code target} this revision does not name and the new copy does not have: the world's
-	 * own chunk state, which no manifest entry selects because it never travels as a file.
-	 */
-	private static Set<String> unselected(Path target, Path staged, WorldManifest manifest) throws IOException {
-		if (!Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) return Set.of();
-		Set<String> selected = new LinkedHashSet<>();
-		for (WorldManifestEntry entry : manifest.entries()) {
-			String path = entry.path();
-			int slash = path.indexOf('/');
-			selected.add(slash < 0 ? path : path.substring(0, slash));
-		}
-		Set<String> carry = new LinkedHashSet<>();
-		try (var children = Files.list(target)) {
-			for (Path child : children.toList()) {
-				String name = child.getFileName().toString();
-				// A session lock belongs to the process that wrote it, and the child this install prepares writes its
-				// own: carrying a stale one over would name a session that no longer exists.
-				if (selected.contains(name) || SESSION_LOCK.equals(name)) continue;
-				if (Files.exists(staged.resolve(name), LinkOption.NOFOLLOW_LINKS)) continue;
-				carry.add(name);
-			}
-		}
-		return carry;
-	}
-
-	/** Move the kept entries of the replaced directory into the new copy. */
-	private static void carry(Path previous, Path target, Set<String> carryOver) throws SyncFailure {
-		for (String name : carryOver) {
-			Path from = previous.resolve(name);
-			if (!Files.exists(from, LinkOption.NOFOLLOW_LINKS)) continue;
-			Path to = target.resolve(name);
-			if (Files.exists(to, LinkOption.NOFOLLOW_LINKS)) continue;
-			try {
-				try {
-					Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
-				} catch (AtomicMoveNotSupportedException unsupported) {
-					Files.move(from, to);
-				}
-			} catch (IOException failure) {
-				throw SyncFailure.writeFailure("the level directory's own chunk state could not be kept: " + name,
-					failure);
-			}
-		}
 	}
 
 	/**

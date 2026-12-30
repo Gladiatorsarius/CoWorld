@@ -184,14 +184,6 @@ public final class WorldTransferClient {
 	 * @throws SyncFailure when an entry is missing, does not match its hash, or the level directory cannot be written
 	 */
 	public boolean install(Path levelDirectory) throws IOException, SyncFailure {
-		return install(levelDirectory, false);
-	}
-
-	/**
-	 * The same install, keeping the level directory's own chunk state when the caller says that directory is this
-	 * world. See {@link WorldBootstrapInstall#replace(WorldManifest, Path, Path, boolean)} for what is kept and why.
-	 */
-	public boolean install(Path levelDirectory, boolean keepChunkState) throws IOException, SyncFailure {
 		Objects.requireNonNull(levelDirectory, "level directory");
 		Path target = levelDirectory.toAbsolutePath().normalize();
 		if (installed) return true;
@@ -208,7 +200,7 @@ public final class WorldTransferClient {
 		receiver.verify(fullEntries());
 		if (held.count() == 0) {
 			replacedLevelDirectory = holdsAnything(target);
-			WorldBootstrapInstall.replace(manifest, stagingDirectory, target, keepChunkState);
+			WorldBootstrapInstall.replace(manifest, stagingDirectory, target);
 		} else {
 			WorldBootstrapInstall.complete(manifest, stagingDirectory, target, fullEntries());
 		}

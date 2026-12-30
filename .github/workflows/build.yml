@@ -249,18 +249,6 @@ jobs:
           annotate_server_log 'the startup markers never appeared within the wait'
           cat server.log
           exit 1
-      - name: show the server's own identity records
-        # The world and installation ids the server hands out come from these two files, and the client names its cache
-        # directory and its child's level directory after them. A run whose two sessions saw two different world ids
-        # is only explainable from what these files held before the tests started, so they are printed on every run.
-        run: |
-          for record in server-id world/world-id; do
-            if [ -f "$record" ]; then
-              echo "::notice::server identity $record=$(cat "$record")"
-            else
-              echo "::notice::server identity $record is missing"
-            fi
-          done
       - name: show the mod-state verdict the server decided
         # A vetoed launch is decided at server start and only the server knows why. Notices are public on the commit, so
         # the reason is readable without the job log, on every run, before any client test has to fail for it.
@@ -275,18 +263,6 @@ jobs:
           set -o pipefail
           xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace --no-configuration-cache \
             -PclientGameTestOnly="${{ github.event.inputs.client_gametest_only || '' }}" 2>&1 | tee client-gametest.log
-      - name: capture the client run directory and its child logs
-        # The client's own log is printed above, but the child it launches writes its own log under the run directory's
-        # cache, and that file is where a link that never reached the child is visible: the client's log pump stops with
-        # the link, so the child's last lines never appear in it. Kept only on failure, because a passing run's cache is
-        # hundreds of megabytes of world.
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: client-gametest-run
-          path: CoWorld/build/run/clientGameTest/
-          retention-days: 14
-          if-no-files-found: ignore
       - name: check the accepting run opened an OpenGL window with a sound device
         run: |
           if ! grep -Fq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/latest.log; then
