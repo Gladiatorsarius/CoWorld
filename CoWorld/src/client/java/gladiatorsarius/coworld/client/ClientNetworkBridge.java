@@ -915,8 +915,12 @@ public final class ClientNetworkBridge {
 				accepted = payload;
 				// A child already running serves the session it was launched for, and a child that is never told the
 				// new one refuses every snapshot of it as another session until the unit's prepare wait expires.
+				// A session accepted with no lane has no child to tell: the child a session gets is launched when the
+				// server offers its world, so nothing is launched here and the line says which case this was.
 				var childLane = subServers;
-				if (childLane != null && childLane.host().retellSession(payload.sessionId())) {
+				if (childLane == null) {
+					CoWorldLog.info("[subserver] no child to tell the session: this session launches its own");
+				} else if (childLane.host().retellSession(payload.sessionId())) {
 					CoWorldLog.debug("[subserver] running child told the new session");
 				}
 				distanceUpdates.accept(payload.sessionId());
