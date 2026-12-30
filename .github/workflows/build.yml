@@ -355,11 +355,17 @@ jobs:
       - name: prepare a dedicated server that turns offloading off
         run: |
           mkdir -p run/config
+          # runServer reads its game directory as run/, and a directory with no eula.txt stops at the EULA prompt
+          # before any CoWorld line is printed, so the wait below sees only a process that exited. Every other job
+          # that starts a dev server writes this first; this leg never did, because the claim chain failed before
+          # reaching it on every head.
+          printf 'eula=true\n' > run/eula.txt
           # offload_enabled=false makes the server decline every Hello, and require_coworld is on in the same
           # file, so the rejection rule is live too. A CoWorld client still sends its Hello, so it gets the
           # Decline and plays normally, which is exactly what the second client run asserts.
           printf 'offload_enabled=false\nrequire_coworld=true\n' > run/config/coworld-server.properties
       - name: start the declining dedicated server with CoWorld
+        # This server always starts, so its own startup is proved on every run.
         run: |
           timeout --kill-after=5s 900 ./gradlew runServer > server-declining.log 2>&1 &
           echo $! > server.pid
@@ -379,6 +385,8 @@ jobs:
           cat server-declining.log
           exit 1
       - name: run the client game test against the declining server
+        # The declining leg is the second half of a full suite: it proves a client plays normally against a server
+        # that refuses offloading.
         env:
           COWORLD_GAMETEST_EXPECT: decline
           COWORLD_GAMETEST_DECLINE_REASON: offloading disabled
