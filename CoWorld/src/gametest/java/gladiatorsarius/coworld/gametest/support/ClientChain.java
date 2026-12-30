@@ -123,6 +123,21 @@ public final class ClientChain {
 	 */
 	public static final String CHILD_SNAPSHOT_INSTALLED = "[subserver] snapshot installed chunk=";
 	public static final String CHILD_COMMIT = "[subserver] commit attempt=";
+	/**
+	 * The post-offer links, one child line each, in the order the transfer walks them: readiness for the unit it
+	 * prepared, the stop it froze, the source's results it applied, the marker that names the stop tick, the
+	 * installation it attested, and the commit that made the unit its own. Each is a debug line on the child side, so
+	 * a child running at the normal log level proves none of them; the failure messages say so.
+	 */
+	public static final String CHILD_READY = "[subserver] ready attempt=";
+	public static final String CHILD_STOPS_CAPTURED = "[subserver] stops captured count=";
+	public static final String CHILD_CATCH_UP = "[subserver] catch-up sequence=";
+	public static final String CHILD_FINAL_MARKER = "[subserver] final marker attempt=";
+	public static final String CHILD_INSTALLED = "[subserver] installed attempt=";
+	/** The child's own completed cycle. A unit it owns is simulated, so this is the line that says so. */
+	public static final String CHILD_CYCLE_SENT = "[subserver] cycle sent sequence=";
+	/** An attempt that ended without a commit: the offer timeout, a refused eligibility recheck, or a lost session. */
+	public static final String CHILD_ABORT = "[subserver] abort attempt=";
 
 	private static final int POLL_TICKS = 10;
 	/**
@@ -144,6 +159,11 @@ public final class ClientChain {
 	public static final int CLAIM_TIMEOUT_TICKS = 3_600;
 	/** A hand-back is bounded by the server's own grace and transfer budget. */
 	public static final int HAND_BACK_TIMEOUT_TICKS = 1_200;
+	/**
+	 * How long a test's teardown waits for the child it launched to exit. A disconnect stops the child, and the next
+	 * test's join must not overlap that shutdown; a session that launched no child waits this long once and moves on.
+	 */
+	public static final int CHILD_EXIT_GRACE_TICKS = 200;
 
 	private ClientChain() {
 	}
@@ -248,10 +268,26 @@ public final class ClientChain {
 		context.waitForScreen(TitleScreen.class);
 	}
 
-	/** Ends the connection and puts the client back on the title screen. */
+	/**
+	 * Ends the connection and puts the client back on the title screen, once the child this session launched is gone.
+	 *
+	 * <p>The next test joins as soon as this returns, and a join that starts while the previous child is still shutting
+	 * down shares this client's own bridge and its world staging with it. The claim test failed that way: its join got
+	 * the world transfer complete and then never published a revision, while the previous child's exit and hand-back
+	 * lines landed inside the new session. The wait is bounded and never fails, because a session that launched no child
+	 * has nothing to wait for and the test that follows reports its own links.
+	 */
 	public static void leave(ClientGameTestContext context) {
 		disconnect(context);
 		backToTitle(context);
+		try (Capture tail = Capture.install()) {
+			for (int waited = 0; waited <= CHILD_EXIT_GRACE_TICKS; waited += POLL_TICKS) {
+				if (tail.firstContaining(CHILD_EXITED) != null) {
+					return;
+				}
+				context.waitTicks(POLL_TICKS);
+			}
+		}
 	}
 
 	/**
@@ -307,9 +343,9 @@ public final class ClientChain {
 	 * level, so the line is looked for as a substring, and the child's log file is read as the second source in case
 	 * the client's line pump lost it.
 	 */
-	public static void awaitChildLine(ClientGameTestContext context, Capture capture, List<String> wanted,
+	public static String awaitChildLine(ClientGameTestContext context, Capture capture, List<String> wanted,
 									  int ticks, String failure) {
-		awaitChildLine(context, capture, wanted, List.of(), List.of(), ticks, failure);
+		return awaitChildLine(context, capture, wanted, List.of(), List.of(), ticks, failure);
 	}
 
 	/**
@@ -320,7 +356,7 @@ public final class ClientChain {
 	 * against the client log can never see it, which is how a link that came up was waited for as though it had
 	 * not. The failure lines are the client's own and are matched the way {@link #await} matches them.
 	 */
-	public static void awaitChildLine(ClientGameTestContext context, Capture capture, List<String> wanted,
+	public static String awaitChildLine(ClientGameTestContext context, Capture capture, List<String> wanted,
 									  List<String> broken, List<String> brokenAnywhere, int ticks,
 									  String failure) {
 		for (int waited = 0; ; waited += POLL_TICKS) {
@@ -342,11 +378,11 @@ public final class ClientChain {
 				String line = capture.firstContaining(needle);
 				if (line != null) {
 					trace("ok", line);
-					return;
+					return line;
 				}
 				if (childLogContains(needle)) {
 					trace("ok", needle + " (child log)");
-					return;
+					return needle;
 				}
 			}
 			if (waited >= ticks) {
@@ -361,6 +397,57 @@ public final class ClientChain {
 		}
 	}
 
+
+	/**
+	 * Waits for a child line that comes after another one in the client's own log. A link that only ever appears before
+	 * the line it belongs to is a different link: a cycle the child produced for a unit it was still only preparing is
+	 * not the unit being simulated, and a commit that arrived before the install would be a state the child never had.
+	 *
+	 * <p>Both lines are the child's, forwarded into the client's log, so the order is read there. A line the client's
+	 * pump lost leaves nothing to order, which is a failure rather than a pass: the child's own log cannot say when one
+	 * line came relative to another that is missing from it.
+	 */
+	public static String awaitChildLineAfter(ClientGameTestContext context, Capture capture, String wanted,
+											 String anchor, int ticks, String failure) {
+		int from = capture.indexOf(anchor);
+		if (from < 0) {
+			throw new AssertionError(failure + ": the line it has to follow is not in the client's log (" + anchor
+					+ "). CoWorld lines seen: " + capture.summary());
+		}
+		for (int waited = 0; ; waited += POLL_TICKS) {
+			String line = capture.firstContainingFrom(wanted, from + 1);
+			if (line != null) {
+				trace("ok", line);
+				return line;
+			}
+			if (waited >= ticks) {
+				trace("timeout", failure);
+				throw new AssertionError(failure + " within " + ticks + " ticks after " + anchor
+					+ ". CoWorld lines seen: " + capture.summary());
+			}
+			context.waitTicks(POLL_TICKS);
+		}
+	}
+
+	/**
+	 * One {@code key=value} field of a log line, or null when the line does not carry it. The child writes its attempt,
+	 * its generation and its owned-unit count that way, so a test can hold one link to the attempt another link named.
+	 */
+	public static String field(String line, String key) {
+		if (line == null) {
+			return null;
+		}
+		int at = line.indexOf(key + "=");
+		if (at < 0) {
+			return null;
+		}
+		int start = at + key.length() + 1;
+		int end = start;
+		while (end < line.length() && !Character.isWhitespace(line.charAt(end))) {
+			end++;
+		}
+		return end == start ? null : line.substring(start, end);
+	}
 
 	/**
 	 * Waits for {@code prefix} to appear at least {@code atLeast} times, which is how a second connection is told from
@@ -546,6 +633,21 @@ public final class ClientChain {
 			for (String line : lines) {
 				if (line.contains(needle)) {
 					return line;
+				}
+			}
+			return null;
+		}
+
+		/** The index of the captured line that is exactly {@code line}, or -1. */
+		public int indexOf(String line) {
+			return lines.indexOf(line);
+		}
+
+		/** The first captured line at or after {@code from} that contains {@code needle}, or null. */
+		public String firstContainingFrom(String needle, int from) {
+			for (int index = Math.max(0, from); index < lines.size(); index++) {
+				if (lines.get(index).contains(needle)) {
+					return lines.get(index);
 				}
 			}
 			return null;
