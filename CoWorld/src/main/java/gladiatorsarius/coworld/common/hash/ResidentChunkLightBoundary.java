@@ -271,11 +271,7 @@ public final class ResidentChunkLightBoundary {
 	private static DataLayer publishedLayer(View view, long key) {
 		if (view.queued().containsKey(key)) {
 			// A section this column queued has not been published yet: the read is worth another tail, not a failure.
-			// The section and the queue's size are named because a deferral that never clears is otherwise the same
-			// sentence every tail, and which section it is - and whether the queue grows - is what tells a column the
-			// engine is still working on from one nothing will ever publish.
-			throw new PublishedLightGate.Busy("native target light still has queued layers section="
-				+ Long.toHexString(key) + " queued=" + view.queued().size());
+			throw new PublishedLightGate.Busy("native target light still has queued layers");
 		}
 		return view.published().getLayer(key);
 	}
