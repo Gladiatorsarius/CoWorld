@@ -274,7 +274,7 @@ public final class ClientNetworkBridge {
 		// A snapshot this client holds because its child has not reported room looks exactly like one the server never
 		// sent, and the row that proves the child takes the world it is offered cannot tell them apart from the child's
 		// side alone. The room is -1 until the child reports one at its first tick tail, so the number says which.
-		CoWorldLog.debug("[subserver] snapshot received chunk={},{} room={}", snapshot.x(), snapshot.z(), room);
+		CoWorldLog.debug("[subserver] snapshot for the child chunk={},{} room={}", snapshot.x(), snapshot.z(), room);
 		// Every snapshot goes into the hold first, so a relay never overtakes one already waiting and a snapshot
 		// that cannot be held is reported instead of being sent into a refusal. A child that has not reported a
 		// room yet is not assumed to have one: it reports its room at its first tick tail, before it can install
@@ -671,6 +671,12 @@ public final class ClientNetworkBridge {
 				if (sessionId != null) {
 					host.session(sessionId);
 				}
+				// Every frame the child sends that is not a reported failure, a completed cycle or a group's install
+				// answer lands here, and the handover relay is the one place that knows what to do with them: the
+				// child's intake room stays with this client, its cached-chunk answer becomes a declaration, and the
+				// rest of its messages go to the real server. Without this wire the host drops them all, so the child
+				// reports an intake room nobody reads and never receives a snapshot this client holds for it.
+				host.onFrame(handovers::fromChild);
 				host.onFailure(reason -> Minecraft.getInstance().execute(
 					() -> ClientPlayNetworking.send(new CoWorldPackets.SubServerFailed(reason))));
 				host.onGroupInstalled(frame -> {
