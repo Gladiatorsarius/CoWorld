@@ -439,6 +439,17 @@ jobs:
             echo 'the client could not open its audio device, so it ran with sound off'
             exit 1
           fi
+      - name: print the declining server's own log
+        # The declining leg is a second client run against a second server, and when it fails the client's log says
+        # only that it never got into the world. The server it could not reach wrote its own file, which nothing
+        # uploaded before, so a red declining leg named no cause at all.
+        if: failure()
+        run: |
+          if [ -f server-declining.log ]; then
+            tail -120 server-declining.log | sed -e 's/%/%25/g' -e 's/\r//g'
+          else
+            echo 'the declining server wrote no log'
+          fi
       - name: check the client recorded the decline
         if: ${{ inputs.client_gametest_only == '' }}
         run: |
@@ -469,6 +480,8 @@ jobs:
           # The client game test's own output, the game's log wherever the harness puts it, and any crash report.
           path: |
             CoWorld/client-gametest.log
+            CoWorld/server.log
+            CoWorld/server-declining.log
             CoWorld/build/run/clientGameTest/**/*.log
             CoWorld/build/run/clientGameTest/**/crash-*.txt
             CoWorld/run/**/*.log
