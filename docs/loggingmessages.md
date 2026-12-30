@@ -18,6 +18,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[handshake]` | `hello dropped reason=play connection replaced` | The play listener was replaced between binding and the Hello, so nothing was sent. |
 | `CoWorldServer` | `[sync]` | `execution files admitted player={}` | The client verified and published the offered execution-file revision. |
 | `CoWorldServer` | `[sync]` | `execution files admitted from cache player={}` | The client verified the existing revision without requesting transfers. |
+| `CoWorldServer` | `[sync]` | `declared cache disowned client-side player={}` | The client carried a cache declaration this server accepted, and then reported that it cannot stand behind that revision after all; the session goes back to a transfer and the files behind the manifest it was already sent are streamed. |
 | `CoWorldServer` | `[subserver]` | `link accepted` | The child accepted the link from the client that launched it. |
 | `CoWorldServer` | `[subserver]` | `rejected player={}` | A player login was refused; a sub-server accepts none. |
 | `CoWorldServer` | `[subserver]` | `stop lanes restored unit={} members={}` | A stop froze a unit's lanes and the unit stayed this child's - the attempt was aborted, or the reply could not be sent - so the lanes are back and the unit applies its outside inputs again. |
