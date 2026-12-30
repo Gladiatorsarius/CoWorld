@@ -21,6 +21,13 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class RejoinClientGameTest implements FabricClientGameTest {
+	/**
+	 * How long the declaration is waited for. Short on purpose while reuse is unproven: the child's chunk scan never
+	 * completes (#495), so the declaration never comes, and waiting the full child budget twice kept this test running
+	 * for twenty minutes and flooded the client log the next test then had to start behind.
+	 */
+	private static final int DECLARATION_TICKS = 600;
+
 	@Override
 	public void runTest(ClientGameTestContext context) {
 		ClientChain.begin("RejoinClientGameTest");
@@ -78,7 +85,7 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 		}
 		try {
 			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_DECLARED, declaredBefore + 1,
-				ClientChain.CHILD_TIMEOUT_TICKS,
+				DECLARATION_TICKS,
 				"rejoin: " + which + " asked the child for cached chunks and declared nothing, so what the child said it"
 					+ " holds never reached the real server");
 		} catch (AssertionError undeclared) {
