@@ -767,6 +767,13 @@ public final class SubServerSnapshotInstall {
 				CoWorldLog.debug("[subserver] snapshot verified chunk={} tick={} version={}",
 					entry.getKey().position().x() + "," + entry.getKey().position().z(), anchor.completedTick(),
 					anchor.version());
+				// A deferred install that verifies is an install: it is anchored above and the attempt carries the
+				// Installed the direct path carries, so it says so in the same words. Without this a chunk installed
+				// through the deferral left no line a reader - or a chain waiting for the unit's install - could see,
+				// and a run that installed every snapshot looked like a run that installed none.
+				CoWorldLog.debug("[subserver] snapshot installed chunk={} tick={} version={} generation={}",
+					entry.getKey().position().x() + "," + entry.getKey().position().z(), anchor.completedTick(),
+					anchor.version(), anchor.generation());
 				settled.add(new Attempt(snapshot, new Installed(snapshot, anchor), null));
 			}
 			return settled;
