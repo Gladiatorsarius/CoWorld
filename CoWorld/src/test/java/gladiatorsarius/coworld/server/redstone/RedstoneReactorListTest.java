@@ -53,13 +53,13 @@ class RedstoneReactorListTest {
      * lands on the list, which widens the edge set and never narrows it.
      */
     private static final Set<String> READ_HOOKS = Set.of(
-        "handleNeighborChanged", "neighborChanged", "getSignal", "getDirectSignal", "getDirectSignalTo",
-        "getControlInputSignal");
+        "getSignal", "getDirectSignal", "getDirectSignalTo", "getControlInputSignal", "getAlternateSignal",
+        "getInputSignal");
 
     /** The bundle's signal readers, which a read made inside any method names in its class's constant pool. */
     private static final Set<String> READ_CALLS = Set.of(
         "hasNeighborSignal", "getBestNeighborSignal", "getSignal", "getDirectSignal", "getDirectSignalTo",
-        "getControlInputSignal");
+        "getControlInputSignal", "getAlternateSignal", "getInputSignal");
 
     /** Blocks whose whole job is to read a signal, which is what the hook walk has to see to be worth anything. */
     private static final Map<String, Block> KNOWN_READERS = new LinkedHashMap<>();
@@ -100,7 +100,7 @@ class RedstoneReactorListTest {
             if (key == null || !"minecraft".equals(key.identifier().getNamespace())) continue;
             if (BandSteps.readsSignal(block.defaultBlockState())) continue;
             if (readsASignal(block.getClass())) {
-                missing.add("missing " + key.identifier() + " (" + block.getClass().getSimpleName() + ")");
+                missing.add("missing " + key.identifier() + " (" + block.getClass().getName() + ")");
             }
         }
         if (missing.isEmpty()) {
@@ -121,8 +121,8 @@ class RedstoneReactorListTest {
         return KNOWN_READERS.entrySet().stream().map(entry -> {
             var block = entry.getValue();
             var declared = declaredNames(block.getClass());
-            return DynamicTest.dynamicTest("hook walk sees " + entry.getKey() + " declared=" + declared,
-                () -> assertTrue(declaresAReadHook(block.getClass()),
+            return DynamicTest.dynamicTest("hook walk sees " + entry.getKey(),
+                () -> assertTrue(hierarchyDeclaresAReadHook(block.getClass()),
                     entry.getKey() + " reads a signal, so the hook walk has to see one of " + READ_HOOKS
                         + " in " + declared));
         });
@@ -139,6 +139,25 @@ class RedstoneReactorListTest {
             DynamicTest.dynamicTest("scan finds no read in stone", () -> assertFalse(
                 callsASignalReader(Blocks.STONE.getClass()),
                 "stone's bytes name no signal reader: " + constantPoolStrings(Blocks.STONE.getClass()))));
+    }
+
+    /**
+     * One failing case per listed class that no registered block uses, named with the class. A dead entry decides
+     * nothing, and it is how a list can look complete while covering the wrong class.
+     */
+    @TestFactory
+    Stream<DynamicTest> everyListedClassIsAClassTheRegistryUses() {
+        var used = new HashSet<Class<?>>();
+        for (var block : BuiltInRegistries.BLOCK) {
+            for (var type = block.getClass(); type != null && type != BlockBehaviour.class;
+                 type = type.getSuperclass()) {
+                used.add(type);
+            }
+        }
+        return BandSteps.reactors().stream().map(type -> DynamicTest.dynamicTest(
+            "listed " + type.getName() + " used=" + used.contains(type),
+            () -> assertTrue(used.contains(type),
+                type.getName() + " is on the reactor list but no registered block's class is or extends it")));
     }
 
     @Test
@@ -163,6 +182,14 @@ class RedstoneReactorListTest {
         }
         READS_A_SIGNAL.put(blockClass, reads);
         return reads;
+    }
+
+    /** Whether this class or a superclass below {@link BlockBehaviour} declares one of the read hooks. */
+    private static boolean hierarchyDeclaresAReadHook(Class<?> blockClass) {
+        for (var type = blockClass; type != null && type != BlockBehaviour.class; type = type.getSuperclass()) {
+            if (declaresAReadHook(type)) return true;
+        }
+        return false;
     }
 
     /** Whether this class itself declares one of the read hooks. */

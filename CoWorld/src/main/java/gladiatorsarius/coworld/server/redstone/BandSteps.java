@@ -119,6 +119,11 @@ final class BandSteps {
         Blocks.CALIBRATED_SCULK_SENSOR.getClass(), Blocks.TRIPWIRE_HOOK.getClass(), Blocks.TRIPWIRE.getClass(),
         Blocks.TRAPPED_CHEST.getClass()));
 
+    /** The reactor classes, for the test that proves every one of them is a class the registry uses. */
+    static Set<Class<?>> reactors() {
+        return java.util.Collections.unmodifiableSet(REACTORS);
+    }
+
     /**
      * Whether this block reads a redstone signal.
      *
