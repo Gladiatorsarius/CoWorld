@@ -7,9 +7,14 @@ import net.minecraft.world.level.block.BellBlock;
 import net.minecraft.world.level.block.BigDripleafBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CopperBulbBlock;
+import net.minecraft.world.level.block.LecternBlock;
+import net.minecraft.world.level.block.LightningRodBlock;
 import net.minecraft.world.level.block.ShelfBlock;
 import net.minecraft.world.level.block.StructureBlock;
 import net.minecraft.world.level.block.TestBlock;
+import net.minecraft.world.level.block.WeatheringCopperBulbBlock;
+import net.minecraft.world.level.block.WeatheringLightningRodBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
 
@@ -105,7 +110,7 @@ final class BandSteps {
         Blocks.DROPPER.getClass(), Blocks.NOTE_BLOCK.getClass(), Blocks.REDSTONE_LAMP.getClass(),
         Blocks.OAK_DOOR.getClass(), Blocks.OAK_TRAPDOOR.getClass(), Blocks.OAK_FENCE_GATE.getClass(),
         Blocks.TNT.getClass(), Blocks.HOPPER.getClass(), Blocks.COMMAND_BLOCK.getClass(),
-        Blocks.COPPER_BULB.getClass(), Blocks.CRAFTER.getClass(),
+        CopperBulbBlock.class, WeatheringCopperBulbBlock.class, Blocks.CRAFTER.getClass(),
         Blocks.RAIL.getClass(), Blocks.POWERED_RAIL.getClass(), Blocks.DETECTOR_RAIL.getClass(),
         ShelfBlock.class, AbstractSkullBlock.class, BellBlock.class, BigDripleafBlock.class,
         StructureBlock.class, TestBlock.class,
@@ -113,9 +118,12 @@ final class BandSteps {
         // own class, so the walk names it whether or not it also reads one. A source is not a reader of another
         // cell's power, so listing it widens the edge set and never narrows it, and the calibrated sculk sensor is
         // the one component here whose read is real: the strength it reads sets the vibration it filters for.
+        // The copper families are class literals because 26.3 exposes Blocks.COPPER_BULB and Blocks.LIGHTNING_ROD as
+        // a weathering collection, not as a block: their getClass() is the collection's class, which no block has.
         Blocks.LEVER.getClass(), Blocks.STONE_BUTTON.getClass(), Blocks.STONE_PRESSURE_PLATE.getClass(),
         Blocks.HEAVY_WEIGHTED_PRESSURE_PLATE.getClass(), Blocks.DAYLIGHT_DETECTOR.getClass(),
-        Blocks.LIGHTNING_ROD.getClass(), Blocks.TARGET.getClass(), Blocks.SCULK_SENSOR.getClass(),
+        LightningRodBlock.class, WeatheringLightningRodBlock.class, LecternBlock.class,
+        Blocks.TARGET.getClass(), Blocks.SCULK_SENSOR.getClass(),
         Blocks.CALIBRATED_SCULK_SENSOR.getClass(), Blocks.TRIPWIRE_HOOK.getClass(), Blocks.TRIPWIRE.getClass(),
         Blocks.TRAPPED_CHEST.getClass()));
 

@@ -33,35 +33,26 @@ import org.junit.jupiter.api.TestFactory;
  * block missing from it is a dependency that would be cut. This walks every registered vanilla block and fails if one
  * reads a signal without being a reactor, so the list cannot fall behind the bundle.
  *
- * <p>It checks the bundle two ways, because a read can be declared or made. The class hooks are the declared path: a
- * block that overrides no neighbour-changed handler and no signal getter declares no read. A read inside a tick, an
- * on-place or a use handler is not a hook, so the second check reads each block class's own class bytes and looks for
- * a call to one of the bundle's signal readers. A read a block entity makes is neither, and the list carries those by
- * hand.
+ * <p>The bundle gives a block one dispatch for both a power read and a shape reaction: a lamp reads the face it
+ * touches and water flows, and both arrive through {@code neighborChanged}. So the hooks only nominate a candidate,
+ * and what decides is whether the class's own bytes name one of the bundle's signal readers: a lamp names one, water
+ * names none, which is the "verified non-reading" half of the rule. A read a block entity makes is neither, and the
+ * list carries those by hand.
  *
  * <p>A shape update is deliberately not a read here: sand falling or water flowing is a reaction to a block change,
  * which the notification family owns, and not a read of power.
  *
  * <p>Every failure is one named case rather than one long assertion message, because the name of the failing case is
- * what a build log shows: a missing block names itself, and a hook the walk cannot see names the methods the class
+ * what a build log shows: a missing block names itself, and a reader the scan cannot see names the methods its class
  * actually declares.
  */
 class RedstoneReactorListTest {
-    /**
-     * The read paths the bundle gives a block: the neighbour-changed dispatch, the signal getters a mechanism answers
-     * through, and a diode's control input. A component that only emits names a getter in its own class too, so it
-     * lands on the list, which widens the edge set and never narrows it.
-     */
-    private static final Set<String> READ_HOOKS = Set.of(
-        "getSignal", "getDirectSignal", "getDirectSignalTo", "getControlInputSignal", "getAlternateSignal",
-        "getInputSignal");
-
     /** The bundle's signal readers, which a read made inside any method names in its class's constant pool. */
     private static final Set<String> READ_CALLS = Set.of(
         "hasNeighborSignal", "getBestNeighborSignal", "getSignal", "getDirectSignal", "getDirectSignalTo",
         "getControlInputSignal", "getAlternateSignal", "getInputSignal");
 
-    /** Blocks whose whole job is to read a signal, which is what the hook walk has to see to be worth anything. */
+    /** Blocks whose whole job is to read a signal, which is what the scan has to see to be worth anything. */
     private static final Map<String, Block> KNOWN_READERS = new LinkedHashMap<>();
 
     static {
@@ -99,7 +90,7 @@ class RedstoneReactorListTest {
             var key = BuiltInRegistries.BLOCK.getResourceKey(block).orElse(null);
             if (key == null || !"minecraft".equals(key.identifier().getNamespace())) continue;
             if (BandSteps.readsSignal(block.defaultBlockState())) continue;
-            if (readsASignal(block.getClass())) {
+            if (namesASignalReader(block.getClass())) {
                 missing.add("missing " + key.identifier() + " (" + block.getClass().getName() + ")");
             }
         }
@@ -117,15 +108,12 @@ class RedstoneReactorListTest {
      * names the methods the class actually declares, so a hook this bundle does not give reads as itself.
      */
     @TestFactory
-    Stream<DynamicTest> theWalkSeesEveryKnownReader() {
-        return KNOWN_READERS.entrySet().stream().map(entry -> {
-            var block = entry.getValue();
-            var declared = declaredNames(block.getClass());
-            return DynamicTest.dynamicTest("hook walk sees " + entry.getKey(),
-                () -> assertTrue(hierarchyDeclaresAReadHook(block.getClass()),
-                    entry.getKey() + " reads a signal, so the hook walk has to see one of " + READ_HOOKS
-                        + " in " + declared));
-        });
+    Stream<DynamicTest> theScanSeesEveryKnownReader() {
+        return KNOWN_READERS.entrySet().stream().map(entry -> DynamicTest.dynamicTest(
+            "scan sees " + entry.getKey(),
+            () -> assertTrue(namesASignalReader(entry.getValue().getClass()),
+                entry.getKey() + " reads a signal, so its class bytes have to name one of " + READ_CALLS
+                    + " or a hook that does: " + declaredNames(entry.getValue().getClass()))));
     }
 
     /** The control for the byte scan: it has to find a read the walk cannot see, and find none in plain stone. */
@@ -169,35 +157,23 @@ class RedstoneReactorListTest {
         assertFalse(BandSteps.readsSignal(Blocks.WATER.defaultBlockState()), "water flows, but it reads no signal");
     }
 
-    /** Whether this class or a superclass below {@link BlockBehaviour} declares or makes a read. */
-    private static boolean readsASignal(Class<?> blockClass) {
+    /**
+     * Whether this class or a superclass below {@link BlockBehaviour} names a signal reader in its own bytes, which is
+     * a call to one or a getter it declares: declaring a getter is emitting, and a component that emits a signal is a
+     * component a conductor's edge into is not wasted on.
+     */
+    private static boolean namesASignalReader(Class<?> blockClass) {
         var cached = READS_A_SIGNAL.get(blockClass);
         if (cached != null) return cached;
         boolean reads = false;
         for (var type = blockClass; type != null && type != BlockBehaviour.class; type = type.getSuperclass()) {
-            if (declaresAReadHook(type) || callsASignalReader(type)) {
+            if (callsASignalReader(type)) {
                 reads = true;
                 break;
             }
         }
         READS_A_SIGNAL.put(blockClass, reads);
         return reads;
-    }
-
-    /** Whether this class or a superclass below {@link BlockBehaviour} declares one of the read hooks. */
-    private static boolean hierarchyDeclaresAReadHook(Class<?> blockClass) {
-        for (var type = blockClass; type != null && type != BlockBehaviour.class; type = type.getSuperclass()) {
-            if (declaresAReadHook(type)) return true;
-        }
-        return false;
-    }
-
-    /** Whether this class itself declares one of the read hooks. */
-    private static boolean declaresAReadHook(Class<?> type) {
-        for (var method : type.getDeclaredMethods()) {
-            if (READ_HOOKS.contains(method.getName())) return true;
-        }
-        return false;
     }
 
     /** The method names this class and its superclasses below {@link BlockBehaviour} declare, sorted for a log. */
