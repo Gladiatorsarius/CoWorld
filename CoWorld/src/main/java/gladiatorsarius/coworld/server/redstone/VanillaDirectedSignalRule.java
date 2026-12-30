@@ -106,7 +106,16 @@ public final class VanillaDirectedSignalRule implements Rule {
                     edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(from), Node.block(to))));
                     continue;
                 }
-                throw bands.unsupported();
+                // A source this rule does not model may power the receiver across the seam, and which faces its direct
+                // signal reaches is not modelled, so the edge is published instead of refused: that widens the set this
+                // unit keeps together, while a refusal left the boundary unresolved and an unresolved component cannot
+                // be claimed either.
+                if (output == Output.UNMODELLED) {
+                    edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(from), Node.block(to))));
+                    continue;
+                }
+                throw bands.unsupported("a modelled source at a receiver this rule cannot characterise: " + source
+                    + " at " + from + " into " + receiver);
             }
 
             var rear = BandSteps.facing(bands, receiver, DiodeBlock.FACING);

@@ -60,8 +60,9 @@ import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
  * power, not the legal-state set. A conductor or support answer a modelled path needs but the band does
  * not carry, and a receiver the rule cannot prove inert, widen the edge set instead of refusing: the plan
  * carries its answers only for the certified classes, so a refusal there would leave every ordinary seam
- * unresolved. An unmodelled source at a conductor, an unresolvable state token and a position outside the
- * paired bands still refuse. An empty result never proves a boundary disconnected.
+ * unresolved. An unmodelled source at a conductor counts as powered for the same reason, which publishes the
+ * conductor's own receiver edge and widens the set instead of refusing it; an unresolvable state token and a
+ * position outside the paired bands still refuse. An empty result never proves a boundary disconnected.
  */
 public final class VanillaConductorRule implements Rule {
     @Override
@@ -110,10 +111,10 @@ public final class VanillaConductorRule implements Rule {
                 answered = true;
             }
             if (!isConductor) return;
-            // An unmodelled source may give a conductor its direct signal, but a non-conductor carries nothing.
-            if (output == Output.UNMODELLED) {
-                throw bands.unsupported("unmodelled source at a conductor: " + bands.stateAt(source) + " at " + source);
-            }
+            // An unmodelled source may give a conductor its direct signal, and a non-conductor carries nothing. The
+            // rule cannot prove which, so the conductor counts as powered: that publishes its own receiver edge and
+            // widens the set this unit keeps together, while refusing left the boundary unresolved - and an
+            // unresolved component is one no claim round can offer either.
             powered = true;
             if (conductor.crossesChunk(source)) {
                 edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(source), Node.block(conductor))));
@@ -218,6 +219,13 @@ public final class VanillaConductorRule implements Rule {
         // A plain block has no behaviour beyond a block, so it cannot read. Any other block could, and an edge
         // the read turns out not to need only widens the set, so it gets the edge instead of a refusal.
         if (BandSteps.inert(state)) return false;
+        // A block whose class reads no signal at all cannot depend on the conductor's weak power. These are the
+        // ordinary terrain blocks - grass and podzol, plants, water and lava, sand and gravel, leaves, snow, a barrier
+        // - and they do react to a block change, which is the notification family's dependency and not this one: this
+        // edge says the receiver reads the conductor's power, and none of them can. Treating them as readers
+        // published an edge on nearly every ordinary border and glued a normal world's tracked region into one
+        // 588-chunk set, larger than the arbiter's set cap, so no unit in it could ever be claimed.
+        if (BandSteps.readsNoSignal(state)) return false;
         // A block this rule cannot prove inert may read the conductor's weak power, so it gets the edge.
         // Publishing a read that turns out not to exist only widens the dependency set; a refused boundary
         // would leave every ordinary seam - grass, leaves, sand, water - unresolved instead.

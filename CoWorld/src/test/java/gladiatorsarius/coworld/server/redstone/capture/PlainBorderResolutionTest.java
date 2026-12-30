@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.redstone.capture;
 
 import gladiatorsarius.coworld.common.redstone.BandTokens;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Detection;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -51,51 +54,75 @@ class PlainBorderResolutionTest {
     }
 
     @Test
-    void aPlainBorderResolves() {
+    void aPlainBorderResolvesAndKeepsTheTwoChunksApart() {
         var terrain = column("minecraft:stone");
         terrain.put("minecraft:dirt", "61..63");
         terrain.put("minecraft:grass_block", "64");
 
-        assertEquals(Status.RESOLVED, evaluate(terrain),
-            "stone, dirt, grass and air across a border is the everyday case and it must resolve");
+        assertSeparate(terrain,
+            "stone, dirt and grass across a border carry no dependency, so the two chunks are separate sets");
     }
 
     @Test
     void aPlainBorderWithNoGroundAtAllResolves() {
-        assertEquals(Status.RESOLVED, evaluate(column("minecraft:air")),
-            "two open-air columns across a border have nothing to connect and must resolve");
+        var air = column("minecraft:air");
+
+        assertSeparate(air, "two open-air columns across a border have nothing to connect");
     }
 
     @Test
-    void aBorderUnderWaterResolves() {
+    void aBorderUnderWaterResolvesAndKeepsTheTwoChunksApart() {
         var ocean = column("minecraft:stone");
         ocean.put("minecraft:water", "56..62");
 
-        assertEquals(Status.RESOLVED, evaluate(ocean),
-            "an ocean floor is ordinary terrain, and water is not a certified class, so the conductor rule "
-                + "must not refuse the seam it sits on");
+        assertSeparate(ocean, "water reads no signal, so an ocean border carries no dependency either");
     }
 
     @Test
-    void aBorderThroughSandAndLeavesResolves() {
+    void aBorderThroughSandAndLeavesResolvesAndKeepsTheTwoChunksApart() {
         var beach = column("minecraft:stone");
         beach.put("minecraft:sand", "60..62");
         beach.put("minecraft:oak_leaves", "70..73");
 
-        assertEquals(Status.RESOLVED, evaluate(beach),
-            "sand and leaves are the everyday uncertified neighbours of a seam");
+        assertSeparate(beach, "sand and leaves read no signal, so they are not a dependency across a seam");
     }
 
     @Test
-    void aGametestPlatformBorderResolves() {
+    void aGametestPlatformBorderResolvesAndKeepsTheTwoChunksApart() {
         var platform = column("minecraft:stone");
         platform.put("minecraft:bedrock", "-64..-60");
         platform.put("minecraft:sandstone", "60..63");
         platform.put("minecraft:barrier", "70..71");
 
-        assertEquals(Status.RESOLVED, evaluate(platform),
+        assertSeparate(platform,
             "the gametest platform is bedrock, sandstone and a barrier layer, and the chain's own boundary "
                 + "between (-906573,-248557) and (-906573,-248556) carried exactly those blocks");
+    }
+
+    @Test
+    void aLampPoweredAcrossTheSeamStillJoinsTheTwoChunks() {
+        // The positive control for the assertions above: a torch under a conductor whose weak power reaches a lamp
+        // across the seam is a dependency, and it has to keep the two chunks in one set. The sides differ, because a
+        // lamp is no conductor itself: the torch and the stone conductor stand in the first chunk and the lamp is the
+        // receiver across the seam at the conductor's own height.
+        var powered = column("minecraft:stone");
+        powered.put("minecraft:redstone_torch", "63");
+        var receiver = column("minecraft:stone");
+        receiver.put("minecraft:redstone_lamp", "64");
+
+        var detection = detect(powered, receiver);
+
+        assertEquals(Status.RESOLVED, detection.status(), "a torch beside a lamp is a resolvable boundary");
+        assertTrue(detection.connected(),
+            "a lamp powered across the seam is a dependency, so the two chunks must stay one set");
+    }
+
+    /** The boundary resolves, and nothing joins the two chunks: they are separate sets a claim can offer. */
+    private static void assertSeparate(Map<String, String> spec, String why) {
+        var detection = detect(spec);
+
+        assertEquals(Status.RESOLVED, detection.status(), why);
+        assertFalse(detection.connected(), why);
     }
 
     /** y -> token bands, e.g. "minecraft:stone" from -64 up, then overrides written after it. */
@@ -105,9 +132,15 @@ class PlainBorderResolutionTest {
         return map;
     }
 
-    private static Status evaluate(Map<String, String> spec) {
+    private static Detection detect(Map<String, String> spec) {
+        return detect(spec, spec);
+    }
+
+    /** One boundary whose first chunk holds {@code first} and whose second holds {@code second}, cell for cell. */
+    private static Detection detect(Map<String, String> first, Map<String, String> second) {
         var states = new HashMap<Position, String>();
         for (int x = 14; x <= 17; x++) {
+            var spec = x < 16 ? first : second;
             for (int z = 0; z <= 15; z++) {
                 for (int y = MIN_Y; y <= 80; y++) {
                     var state = stateAt(spec, y);
@@ -127,7 +160,7 @@ class PlainBorderResolutionTest {
         var index = new BorderBandIndex("minecraft:overworld", MIN_Y, MAX_Y,
             VanillaRuleRegistry.vanilla().registry("26.3", "plain"));
         return index.evaluate(EAST, REV, REV, summary(EAST, A, states, answers, identity),
-            summary(EAST, B, states, answers, identity)).status();
+            summary(EAST, B, states, answers, identity));
     }
 
     private static Summary summary(Boundary boundary, Chunk chunk, Map<Position, String> states,
@@ -182,6 +215,8 @@ class PlainBorderResolutionTest {
             case "minecraft:sandstone" -> Blocks.SANDSTONE.defaultBlockState();
             case "minecraft:redstone_block" -> Blocks.REDSTONE_BLOCK.defaultBlockState();
             case "minecraft:redstone_wire" -> Blocks.REDSTONE_WIRE.defaultBlockState();
+            case "minecraft:redstone_torch" -> Blocks.REDSTONE_TORCH.defaultBlockState();
+            case "minecraft:redstone_lamp" -> Blocks.REDSTONE_LAMP.defaultBlockState();
             default -> null;
         };
     }

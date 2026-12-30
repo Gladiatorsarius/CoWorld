@@ -229,7 +229,54 @@ public final class ClaimRounds {
             if (sample != null) won.add(new Won(offer, sample));
         }
         measureOffers = won.size();
+        if (won.isEmpty()) {
+            reportUnranked(samples);
+        }
         return Optional.of(List.copyOf(won));
+    }
+
+    /** The units already reported as unranked, so one unit writes one line rather than one per round. */
+    private final Set<String> reportedUnranked = new HashSet<>();
+
+    /**
+     * Says why a unit this round sampled won no offer, once per unit for the life of the process. A round that
+     * sampled units, had a candidate in reach and still offered nothing is the state the offload chain stops in, and
+     * the round line alone cannot say which of the arbiter's conditions refused: reach, readiness, a reservation, or
+     * the ledger's ownership generation against the revision the band was captured at.
+     */
+    private void reportUnranked(List<Sample> samples) {
+        for (var sample : samples) {
+            var unit = sample.unit();
+            var candidates = sample.candidates();
+            if (candidates.isEmpty()) continue;
+            var claimant = candidates.getFirst();
+            long nearest = Long.MAX_VALUE;
+            for (var chunk : unit.chunks()) {
+                nearest = Math.min(nearest, ClaimArbiter.chunkDistance(chunk, claimant.position()));
+            }
+            var owned = new StringBuilder();
+            var revisions = new StringBuilder();
+            for (var chunk : unit.chunks()) {
+                var ownership = ledger.ownership(unit.dimension(), chunk);
+                if (owned.length() > 0) owned.append(',');
+                owned.append(ownership.owner()).append('@').append(ownership.generation());
+                var member = sample.members().get(chunk);
+                if (revisions.length() > 0) revisions.append(',');
+                revisions.append(chunk).append('@').append(member == null ? "none" : member.completedRevision());
+            }
+            if (!reportedUnranked.add(unit.dimension() + "|" + unit.chunks() + "|" + nearest + "|" + owned)) continue;
+            boolean reserved = false;
+            for (var member : ledger.view(unit, sample.tick()).members().values()) {
+                if (member.reservation().isPresent()) {
+                    reserved = true;
+                    break;
+                }
+            }
+            gladiatorsarius.coworld.server.log.CoWorldLog.debug(
+                "[ownership] claim unit unranked unit={} chunks={} nearest={} radius={} caught_up={} reserved={}"
+                    + " owned={} revisions={}", unit, unit.chunks().size(), nearest, claimant.radius(),
+                sample.caughtUpSessions().contains(claimant.sessionId()), reserved, owned, revisions);
+        }
     }
 
     /**
