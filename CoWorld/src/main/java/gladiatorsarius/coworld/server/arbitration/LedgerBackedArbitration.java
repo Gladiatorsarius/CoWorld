@@ -99,7 +99,7 @@ public final class LedgerBackedArbitration {
     /** Recheck the chosen destination only, using fresh external facts and the caller's own exact
      * ledger offer. This does not certify ledger phase/hand-over readiness or authorize stop. */
     public boolean recheck(ChunkPos member, Sample sample, Offer own) {
-        if (!matchesComponent(member, sample) || !uniqueCandidates(sample.candidates)
+        if (!matchesComponentShape(member, sample) || !uniqueCandidates(sample.candidates)
                 || own == null || !(own.destination() instanceof SubServer destination)) {
             return false;
         }
@@ -113,6 +113,41 @@ public final class LedgerBackedArbitration {
             return eligible != null && eligible.source().equals(owner(own.source()));
         }
         return false;
+    }
+
+    /**
+     * The unit is still the same resolved component with the same members, and no member's band is behind the sample.
+     *
+     * <p>The recheck ranks the destination against fresh facts, so a band captured again since the round is not a
+     * reason to refuse: the source keeps ticking the unit until the stop, and a redstone change in a member - or the
+     * capture that follows it - moves that member's revision a tick or two after every round. Demanding the exact
+     * sampled revision made the stop unreachable on a live unit: readiness arrived, the recheck refused with "member
+     * X no longer rechecks" on every tick, and the attempt expired having never asked the source to stop. What the
+     * sample still has to prove is that the unit is the same component and that the topology has not gone backwards.
+     */
+    private boolean matchesComponentShape(ChunkPos member, Sample sample) {
+        if (member == null || sample.tick < 0 || !dimension.equals(sample.unit.dimension())) return false;
+        Chunk start;
+        try {
+            start = new Chunk(member.x(), member.z());
+        } catch (IllegalArgumentException unrepresentable) {
+            return false;
+        }
+        var component = topology.component(start);
+        var chunks = sample.unit.chunks();
+        if (component.status() != Status.RESOLVED || component.chunks().size() > arbiter.maxSetChunks()
+                || component.chunks().size() != chunks.size() || !chunks.equals(sample.members.keySet())) {
+            return false;
+        }
+        String graphDimension = dimension.toString();
+        for (var chunk : component.chunks()) {
+            var pos = new ChunkPos(chunk.x(), chunk.z());
+            if (!chunks.contains(pos)) return false;
+            var sampled = sample.members.get(pos).completedRevision;
+            var current = topology.revision(graphDimension, chunk);
+            if (current == null || current.compareTo(sampled) < 0) return false;
+        }
+        return true;
     }
 
     private boolean matchesComponent(ChunkPos member, Sample sample) {

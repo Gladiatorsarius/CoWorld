@@ -210,6 +210,11 @@ public final class RedstoneSetGraph {
         return result;
     }
 
+    /** The revision this graph holds for one chunk, or null when it tracks none. */
+    public Revision revision(String dimension, Chunk chunk) {
+        return index.inDimension(dimension) ? versions.get(chunk) : null;
+    }
+
     /** Check the graph's own dimension and exact observed stamp; a stamp alone does not prove
      * that the member's borders or component are resolved. Use under the same owner-thread sample. */
     public boolean matchesRevision(String dimension, Chunk chunk, Revision expected) {
