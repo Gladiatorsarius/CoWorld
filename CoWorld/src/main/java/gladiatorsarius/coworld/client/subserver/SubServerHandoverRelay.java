@@ -79,6 +79,18 @@ public final class SubServerHandoverRelay {
         return intakeRoom;
     }
 
+    /**
+     * Forgets the intake room, because the child that reported it is gone.
+     *
+     * <p>The room is the only thing that lets the relay drain its hold, and a number a dead child reported would keep
+     * draining it into a link that no longer exists: every held snapshot would be framed, find no child and be
+     * dropped, once per snapshot for as long as the real server keeps sending them. A child that starts again reports
+     * its own room, so nothing here has to guess one.
+     */
+    public void forgetIntakeRoom() {
+        intakeRoom = -1;
+    }
+
     /** A frame from the child goes to the real server; an undecodable one is dropped, never thrown. */
     public void fromChild(byte[] frame) {
         try {
