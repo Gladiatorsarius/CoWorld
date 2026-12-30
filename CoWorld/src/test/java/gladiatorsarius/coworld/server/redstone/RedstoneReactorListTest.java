@@ -11,16 +11,22 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import net.minecraft.SharedConstants;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 
 /**
  * The reactor list is what decides whether a conductor's weak power reaches a receiver across a seam, so a vanilla
@@ -35,19 +41,43 @@ import org.junit.jupiter.api.Test;
  *
  * <p>A shape update is deliberately not a read here: sand falling or water flowing is a reaction to a block change,
  * which the notification family owns, and not a read of power.
+ *
+ * <p>Every failure is one named case rather than one long assertion message, because the name of the failing case is
+ * what a build log shows: a missing block names itself, and a hook the walk cannot see names the methods the class
+ * actually declares.
  */
 class RedstoneReactorListTest {
     /**
-     * The read paths a block can override. The signal getters are here because a mechanism that reads the face it
-     * touches answers through one, and the walk cannot tell that apart from a component that only emits; a component
-     * that emits therefore lands on the list too, which widens the edge set and never narrows it.
+     * The read paths the bundle gives a block: the neighbour-changed dispatch, the signal getters a mechanism answers
+     * through, and a diode's control input. A component that only emits names a getter in its own class too, so it
+     * lands on the list, which widens the edge set and never narrows it.
      */
     private static final Set<String> READ_HOOKS = Set.of(
-        "handleNeighborChanged", "neighborChanged", "getSignal", "getDirectSignal", "getDirectSignalTo");
+        "handleNeighborChanged", "neighborChanged", "getSignal", "getDirectSignal", "getDirectSignalTo",
+        "getControlInputSignal");
 
     /** The bundle's signal readers, which a read made inside any method names in its class's constant pool. */
     private static final Set<String> READ_CALLS = Set.of(
-        "hasNeighborSignal", "getBestNeighborSignal", "getSignal", "getDirectSignal", "getDirectSignalTo");
+        "hasNeighborSignal", "getBestNeighborSignal", "getSignal", "getDirectSignal", "getDirectSignalTo",
+        "getControlInputSignal");
+
+    /** Blocks whose whole job is to read a signal, which is what the hook walk has to see to be worth anything. */
+    private static final Map<String, Block> KNOWN_READERS = new LinkedHashMap<>();
+
+    static {
+        KNOWN_READERS.put("repeater", Blocks.REPEATER);
+        KNOWN_READERS.put("comparator", Blocks.COMPARATOR);
+        KNOWN_READERS.put("redstone-lamp", Blocks.REDSTONE_LAMP);
+        KNOWN_READERS.put("oak-door", Blocks.OAK_DOOR);
+        KNOWN_READERS.put("oak-trapdoor", Blocks.OAK_TRAPDOOR);
+        KNOWN_READERS.put("oak-fence-gate", Blocks.OAK_FENCE_GATE);
+        KNOWN_READERS.put("hopper", Blocks.HOPPER);
+        KNOWN_READERS.put("piston", Blocks.PISTON);
+        KNOWN_READERS.put("observer", Blocks.OBSERVER);
+        KNOWN_READERS.put("tnt", Blocks.TNT);
+        KNOWN_READERS.put("rail", Blocks.RAIL);
+        KNOWN_READERS.put("redstone-wire", Blocks.REDSTONE_WIRE);
+    }
 
     /** One entry per class already scanned, so the registry walk reads each class's bytes once. */
     private static final Map<Class<?>, Boolean> READS_A_SIGNAL = new HashMap<>();
@@ -58,29 +88,57 @@ class RedstoneReactorListTest {
         Bootstrap.bootStrap();
     }
 
-    @Test
-    void everyVanillaBlockIsAReactorOrReadsNothing() {
+    /**
+     * One failing case per vanilla reader that is not on the list, named after the block, so a red build names every
+     * block to add instead of burying them in one message.
+     */
+    @TestFactory
+    Stream<DynamicTest> everyVanillaReaderIsOnTheReactorList() {
         var missing = new ArrayList<String>();
         for (var block : BuiltInRegistries.BLOCK) {
             var key = BuiltInRegistries.BLOCK.getResourceKey(block).orElse(null);
             if (key == null || !"minecraft".equals(key.identifier().getNamespace())) continue;
             if (BandSteps.readsSignal(block.defaultBlockState())) continue;
             if (readsASignal(block.getClass())) {
-                missing.add(key.identifier() + " (" + block.getClass().getSimpleName() + ")");
+                missing.add("missing " + key.identifier() + " (" + block.getClass().getSimpleName() + ")");
             }
         }
-
-        assertTrue(missing.isEmpty(), "these vanilla blocks read a redstone signal but are not on the reactor list,"
-            + " so a conductor edge into them would be cut: " + missing);
+        if (missing.isEmpty()) {
+            return Stream.of(DynamicTest.dynamicTest("every vanilla reader is on the reactor list", () -> { }));
+        }
+        return missing.stream().map(name -> DynamicTest.dynamicTest(name, () -> {
+            throw new AssertionError(name + " reads a redstone signal but is not on the reactor list, so a conductor"
+                + " edge into it would be cut");
+        }));
     }
 
-    @Test
-    void theChecksFindKnownReaders() {
-        // The control for the test above: a check that found nothing anywhere would pass it for the wrong reason.
-        assertTrue(declaresAReadHook(Blocks.REPEATER.getClass()), "a repeater reads the input at its rear");
-        assertTrue(declaresAReadHook(Blocks.OAK_DOOR.getClass()), "a door opens on a signal");
-        assertTrue(callsASignalReader(Blocks.TNT.getClass()), "TNT reads a neighbour signal where it is placed");
-        assertFalse(callsASignalReader(Blocks.STONE.getClass()), "stone's bytes name no signal reader");
+    /**
+     * The control for the walk above: a check that saw no hook anywhere would pass it for the wrong reason. Each case
+     * names the methods the class actually declares, so a hook this bundle does not give reads as itself.
+     */
+    @TestFactory
+    Stream<DynamicTest> theWalkSeesEveryKnownReader() {
+        return KNOWN_READERS.entrySet().stream().map(entry -> {
+            var block = entry.getValue();
+            var declared = declaredNames(block.getClass());
+            return DynamicTest.dynamicTest("hook walk sees " + entry.getKey() + " declared=" + declared,
+                () -> assertTrue(declaresAReadHook(block.getClass()),
+                    entry.getKey() + " reads a signal, so the hook walk has to see one of " + READ_HOOKS
+                        + " in " + declared));
+        });
+    }
+
+    /** The control for the byte scan: it has to find a read the walk cannot see, and find none in plain stone. */
+    @TestFactory
+    Stream<DynamicTest> theScanSeesAReadAndStoneHasNone() {
+        return Stream.of(
+            DynamicTest.dynamicTest("scan finds a read in the redstone wire", () -> assertTrue(
+                callsASignalReader(Blocks.REDSTONE_WIRE.getClass()),
+                "a wire reads its neighbours, so its class bytes have to name a reader: "
+                    + constantPoolStrings(Blocks.REDSTONE_WIRE.getClass()))),
+            DynamicTest.dynamicTest("scan finds no read in stone", () -> assertFalse(
+                callsASignalReader(Blocks.STONE.getClass()),
+                "stone's bytes name no signal reader: " + constantPoolStrings(Blocks.STONE.getClass()))));
     }
 
     @Test
@@ -113,6 +171,17 @@ class RedstoneReactorListTest {
             if (READ_HOOKS.contains(method.getName())) return true;
         }
         return false;
+    }
+
+    /** The method names this class and its superclasses below {@link BlockBehaviour} declare, sorted for a log. */
+    private static List<String> declaredNames(Class<?> blockClass) {
+        var names = new HashSet<String>();
+        for (var type = blockClass; type != null && type != BlockBehaviour.class; type = type.getSuperclass()) {
+            for (var method : type.getDeclaredMethods()) names.add(method.getName());
+        }
+        var sorted = new ArrayList<>(names);
+        sorted.sort(String::compareTo);
+        return sorted;
     }
 
     /** Whether this class's own bytes name one of the bundle's signal readers, wherever the read is made. */
