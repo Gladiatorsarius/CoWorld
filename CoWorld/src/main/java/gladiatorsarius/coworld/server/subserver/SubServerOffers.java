@@ -108,6 +108,26 @@ public final class SubServerOffers {
 	}
 
 	/**
+	 * The source generation this child's active offers record for a chunk, or empty when no active offer covers it or
+	 * two of them disagree.
+	 *
+	 * <p>This exists for the refusal line. An install the authority says no to has to say what it holds instead, or a
+	 * generation the offer never named and a unit this child was never offered read the same in the log.
+	 */
+	public OptionalLong offeredGeneration(UUID session, ChunkPos chunk) {
+		if (session == null || chunk == null) return OptionalLong.empty();
+		OptionalLong found = OptionalLong.empty();
+		for (Active offer : active.values()) {
+			if (!offer.destinationSession().equals(session) || !offer.unit().chunks().contains(chunk)) continue;
+			Long generation = offer.sourceGenerations().get(chunk);
+			if (generation == null) continue;
+			if (found.isPresent() && found.getAsLong() != generation) return OptionalLong.empty();
+			found = OptionalLong.of(generation);
+		}
+		return found;
+	}
+
+	/**
 	 * The one active offer that authorizes preparing this chunk at this source generation, or empty when none does or
 	 * more than one does.
 	 *
