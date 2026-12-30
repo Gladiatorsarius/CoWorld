@@ -302,6 +302,19 @@ public final class ClientNetworkBridge {
 		if (room <= 0) {
 			return;
 		}
+		releaseHeldSnapshots(relay);
+	}
+
+	/**
+	 * Hands the child the next batch its last room report paid for.
+	 *
+	 * <p>Called when a snapshot arrives and again when a room report does: a snapshot held while the child had no room
+	 * has no arrival to wait for afterwards, so a client that only ever released on an arrival kept the unit being
+	 * prepared in its hold for as long as the plan had nothing new to send - which is exactly when the unit is the
+	 * only thing left to deliver.
+	 */
+	private void releaseHeldSnapshots(SubServerHandoverRelay relay) {
+		if (relay == null) return;
 		// The room is what the child could take when it reported, not a standing budget: sending it again on every
 		// arrival fills an intake the child has not had a tail to drain, and then the unit being prepared is refused
 		// for room along with everything else. One report pays for one batch.
@@ -310,7 +323,7 @@ public final class ClientNetworkBridge {
 			lastRoomReport = reports;
 			sentSinceRoomReport = 0;
 		}
-		int allowance = room - sentSinceRoomReport;
+		int allowance = relay.intakeRoom() - sentSinceRoomReport;
 		if (allowance <= 0) return;
 		for (var held : snapshotHold.take(allowance)) {
 			// The check above ran when the snapshot arrived; a snapshot that waited in the hold can outlive the session
@@ -713,7 +726,17 @@ public final class ClientNetworkBridge {
 				// child's intake room stays with this client, its cached-chunk answer becomes a declaration, and the
 				// rest of its messages go to the real server. Without this wire the host drops them all, so the child
 				// reports an intake room nobody reads and never receives a snapshot this client holds for it.
-				host.onFrame(handovers::fromChild);
+				host.onFrame(frame -> {
+					var relay = handovers;
+					long before = relay.intakeRoomReports();
+					relay.fromChild(frame);
+					// A room report is the child saying it can take a batch now, and the snapshots waiting for it have
+					// no arrival of their own to be released on: without this a hold that filled while the child had
+					// no room keeps the unit's snapshot until something unrelated is sent.
+					if (relay.intakeRoomReports() != before) {
+						Minecraft.getInstance().execute(() -> releaseHeldSnapshots(relay));
+					}
+				});
 				host.onFailure(reason -> Minecraft.getInstance().execute(
 					() -> ClientPlayNetworking.send(new CoWorldPackets.SubServerFailed(reason))));
 				host.onGroupInstalled(frame -> {
