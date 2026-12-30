@@ -29,11 +29,13 @@ public final class AdapterLog {
 	}
 
 	public static void logCaptureStart(Identifier dimension, long tick) {
+		if (!CoWorldLog.isDebugEnabled()) return;
 		CoWorldLog.debug(captureStart(dimension, tick));
 	}
 
 	public static void logCaptureEnd(Identifier dimension, long tick, int blocks, int blockEntities, int entities,
 			int blockTicks, int fluidTicks, long elapsedMicros) {
+		if (!CoWorldLog.isDebugEnabled()) return;
 		CoWorldLog.debug(captureEnd(dimension, tick, blocks, blockEntities, entities, blockTicks, fluidTicks,
 			elapsedMicros));
 	}
