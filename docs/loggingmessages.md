@@ -210,12 +210,13 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[handover]` | `stop sent attempt={} source={} tick={}` | Readiness was accepted, the stop rule allowed it and the stop went to the source; the destination's next link is the source's final marker. |
 | `CoWorldServer` | `[handover]` | `received payload={} session={}` | A handover message from a client's child reached the server's receiver and was handed to the coordinator with the session it is attributed to. |
 | `CoWorldServer` | `[handover]` | `dropped payload={} reason={}` | A handover message reached the server and was dropped before the coordinator: this server keeps no ownership book, or the player has no accepted session. |
-| `CoWorldServer` | `[handover]` | `final marker attempt={} tick={}` | The source's exact stop was accepted and relayed to the destination. |
+| `CoWorldServer` | `[handover]` | `final marker attempt={} tick={} destination={}` | The source's exact stop was accepted and relayed to the destination, and the line names the destination session it goes to: a marker relayed to a session that is not the child holding the unit never arrives, and without the session in the line the two cannot be told apart. |
 | `CoWorldServer` | `[handover]` | `commit attempt={} owner={} generation={} tick={}` | The destination installed the final state and the new owner generation is published. |
 | `CoWorldServer` | `[handover]` | `abort attempt={} cancel_stop={} tick={}` | The attempt was retired without a new owner; the old owner keeps authority. |
 | `CoWorldServer` | `[handover]` | `abort applied attempt={} tick={}` | The old owner confirmed it fenced the stop and resumed if it had stopped. |
 | `CoWorldServer` | `[handover]` | `abort retry attempt={} tick={}` | An abort the old owner has not confirmed was sent again. |
 | `CoWorldServer` | `[handover]` | `abort abandoned attempt={} source={}` | The caller established that the source session is gone; retries stop and disconnect recovery owns the fence. |
+| `CoWorldServer` | `[handover]` | `attempt abandoned because its destination session is gone attempt={} destination={}` | The destination session of a live attempt tore down, so the attempt is aborted at the source instead of holding the unit's reservation and relaying a marker to a link that no longer exists. |
 | `CoWorldServer` | `[handover]` | `shadow started attempt={} members={} compared={} until={}` | Optional verification: a commit this server sourced started a shadow, with how many members it has, how many of them the server could hash as its baseline, and the tick it stops being verified at. |
 | `CoWorldServer` | `[handover]` | `shadow matched attempt={} compared={}` | Every member the server could hash agreed with the state the commit installed, and how many of them were compared. |
 | `CoWorldServer` | `[handover]` | `shadow mismatch detected, recovery not live attempt={} member={} boundary={}` | A member differed at the compared boundary. Detection only: the recovery that installs the former owner's state is not wired, so nothing moves and this is a warning. |
@@ -241,8 +242,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[cache]` | `evicted bytes={} directories={} credited={}` | The cache worker freed room for an offered revision. |
 | `CoWorldClient` | `[cache]` | `recorded revision={} entries={}` | An accepted revision's compatibility record was written for the next join. |
 | `CoWorldClient` | `[cache]` | `cached revision not declared reason={}` | The record no longer matches its files, so the join will sync in full. |
-| `CoWorldClient` | `[handover]` | `no child to relay to` | A handover message arrived from the real server while this client runs no child; it is dropped, not queued. |
-| `CoWorldClient` | `[handover]` | `relay to the child failed reason={}` | The loopback link refused the frame; the real server's attempt times out on its own. |
+| `CoWorldClient` | `[handover]` | `no child to relay to payload={}` | A handover message arrived from the real server while this client runs no child; it is dropped, not queued, and the payload kind says which link of the chain was lost. |
+| `CoWorldClient` | `[handover]` | `relay to the child failed payload={} reason={}` | The loopback link refused the frame; the real server's attempt times out on its own, and the payload kind says which link of the chain was lost. |
 | `CoWorldServer` | `[deltasync]` | `cycle without a committed unit session={} sequence={}` | A cycle arrived from a session that owns nothing; there is no frontier it could continue. |
 | `CoWorldServer` | `[deltasync]` | `cycle session={} sequence={} admission={} install={} refused={}` | What one reported cycle was admitted as, what its install decided, and which step refused it. |
 | `CoWorldServer` | `[deltasync]` | `player action not forwarded chunk={},{} decision={}` | A player action wrote a block in a chunk that has an owner, but the input path did not forward it, so the real server applied it itself. |

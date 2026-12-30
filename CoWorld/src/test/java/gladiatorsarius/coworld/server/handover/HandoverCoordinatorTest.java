@@ -553,6 +553,27 @@ class HandoverCoordinatorTest {
 	}
 
 	@Test
+	void anAttemptWhoseDestinationSessionIsGoneIsAbortedAtTheSource() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		int before = received(SERVER).size();
+
+		coordinator.abandon(CLIENT, 2L);
+
+		var aborts = received(SERVER).subList(before, received(SERVER).size()).stream()
+			.filter(HandoverPackets.Abort.class::isInstance).toList();
+		assertEquals(1, aborts.size(),
+			"a destination session that is gone can never install, so the source is told to abort");
+		assertEquals(offer.id(), ((HandoverPackets.Abort) aborts.getFirst()).attemptId());
+		int sent = received(SERVER).size();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 3L);
+		assertEquals(sent, received(SERVER).size(),
+			"the coordinator holds no attempt for it any more, so a late readiness cannot earn a stop");
+	}
+
+	@Test
 	void anUnconfirmedAbortIsRetriedAndCanBeAbandoned() {
 		connect(SERVER);
 		connect(CLIENT);
@@ -565,7 +586,7 @@ class HandoverCoordinatorTest {
 		coordinator.expire(TIMEOUT + HandoverCoordinator.ABORT_RETRY_TICKS);
 
 		assertEquals(dispatched + 1, received(CLIENT).size());
-		coordinator.abandon(SERVER);
+		coordinator.abandon(SERVER, TIMEOUT);
 		assertTrue(coordinator.pendingAborts().isEmpty());
 		coordinator.expire(TIMEOUT + 2 * HandoverCoordinator.ABORT_RETRY_TICKS);
 		assertEquals(dispatched + 1, received(CLIENT).size());

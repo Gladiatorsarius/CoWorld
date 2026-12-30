@@ -286,10 +286,13 @@ public final class HandoverCoordinator {
 	}
 
 	/**
-	 * Stop re-sending aborts to a source session the caller has established is gone. The ledger keeps
-	 * the fence; reclaiming a vanished source's chunks is the disconnect-recovery path's job.
+	 * A session the caller has established is gone. As a source it stops owing abort confirmations, and the ledger
+	 * keeps that fence for the disconnect-recovery path. As a destination it can never install the state it prepared,
+	 * so every attempt it holds as the destination is aborted instead of being kept: the attempt's reservation fences
+	 * the unit, and a marker relayed to a session that no longer exists is a stop the chain waits for forever. The
+	 * abort goes to the source, which is still there to confirm it, and the unit is offered again.
 	 */
-	public void abandon(OwnershipLedger.Owner gone) {
+	public void abandon(OwnershipLedger.Owner gone, long now) {
 		if (gone == null) return;
 		var iterator = unconfirmed.values().iterator();
 		while (iterator.hasNext()) {
@@ -298,6 +301,13 @@ public final class HandoverCoordinator {
 			iterator.remove();
 			CoWorldLog.debug("[handover] abort abandoned attempt={} source={}", pending.offer.id(), gone);
 		}
+		for (var offer : List.copyOf(active.values())) {
+			if (!offer.destination().equals(gone)) continue;
+			CoWorldLog.info("[handover] attempt abandoned because its destination session is gone attempt={} destination={}",
+				offer.id(), gone);
+			abortAttempt(offer, now);
+		}
+		drain();
 	}
 
 	/** Entry point for one authenticated inbound message. */
@@ -349,7 +359,7 @@ public final class HandoverCoordinator {
 	private void deliver(Outbound outbound) {
 		var peer = peers.apply(outbound.target());
 		if (peer == null) {
-			refused(outbound.attemptId(), "no peer for the target role");
+			refused(outbound.attemptId(), "no peer for the target role target=" + outbound.target());
 			abortAttempt(outbound.attemptId(), outbound.now());
 			return;
 		}
@@ -432,10 +442,11 @@ public final class HandoverCoordinator {
 		var offer = active.get(marker.attemptId());
 		if (offer == null) return;
 		if (!ledger.sourceStopped(offer, reporter, ledgerFinalState(marker.state()), now)) {
-			refused(offer.id(), "final marker refused");
+			refused(offer.id(), "final marker refused reporter=" + reporter + " destination=" + offer.destination());
 			return;
 		}
-		CoWorldLog.debug("[handover] final marker attempt={} tick={}", offer.id(), now);
+		CoWorldLog.debug("[handover] final marker attempt={} tick={} destination={}", offer.id(), now,
+			offer.destination());
 		send(offer.destination(), offer.id(), marker, now);
 	}
 

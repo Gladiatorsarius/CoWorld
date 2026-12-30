@@ -562,7 +562,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				var declared = rejoinHashes;
 				if (session != null && declared != null) declared.forget(session.sessionId());
 				var coordinator = handovers;
-				if (session != null && coordinator != null) coordinator.abandon(session);
+				if (session != null && coordinator != null) coordinator.abandon(session, listener.player.level().getGameTime());
 				var lanes = cycleLanes;
 				if (session != null && lanes != null) lanes.disconnect(session.sessionId());
 				if (session != null) worldTransfers.forget(session.sessionId());
@@ -786,7 +786,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		for (var returned : backs.tick(tick, ledger::ownedChunks)) {
 			var session = returned.session();
 			var coordinator = handovers;
-			if (coordinator != null) coordinator.abandon(session);
+			if (coordinator != null) coordinator.abandon(session, tick);
 			var retired = ledger.abandonSource(session);
 			var reclaimed = ledger.reclaim(session);
 			backs.end(session);
@@ -1663,7 +1663,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (session == null) return;
 		var gone = new OwnershipLedger.SubServer(session);
 		var coordinator = handovers;
-		if (coordinator != null) coordinator.abandon(gone);
+		if (coordinator != null) coordinator.abandon(gone, server.getTickCount());
 		var reclaimed = ledger.ledger().reclaim(gone);
 		owned.unbind(player.getUUID());
 		long until = childFailures.recordFailure(session, server.getTickCount());

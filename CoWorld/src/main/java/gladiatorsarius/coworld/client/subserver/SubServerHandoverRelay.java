@@ -45,13 +45,16 @@ public final class SubServerHandoverRelay {
     /** A message from the real server goes to the child, or nowhere when this client runs no child. */
     public void toChild(CustomPacketPayload payload) {
         if (link == null) {
-            CoWorldLog.debug("[handover] no child to relay to");
+            // The kind is what says which link of the chain this child never got: a marker and an installation
+            // attestation are both "no child link" without it, and the two wait on different owners.
+            CoWorldLog.debug("[handover] no child to relay to payload={}", payload.type());
             return;
         }
         try {
             link.send(HandoverRelay.frame(payload));
         } catch (IOException | RuntimeException exception) {
-            CoWorldLog.debug("[handover] relay to the child failed reason={}", exception.getMessage());
+            CoWorldLog.debug("[handover] relay to the child failed payload={} reason={}", payload.type(),
+                exception.getMessage());
         }
     }
 
