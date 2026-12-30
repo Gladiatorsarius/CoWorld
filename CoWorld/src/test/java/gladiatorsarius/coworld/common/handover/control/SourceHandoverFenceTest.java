@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.handover.control;
 import gladiatorsarius.coworld.common.handover.control.SourceHandoverFence.Attempt;
 import gladiatorsarius.coworld.common.handover.control.SourceHandoverFence.Boundary;
 import gladiatorsarius.coworld.common.handover.control.SourceHandoverFence.Frontier;
+import gladiatorsarius.coworld.common.handover.control.SourceHandoverFence.StoppedReceipt;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -175,6 +176,134 @@ class SourceHandoverFenceTest {
 		assertTrue(fence.register(current));
 		assertEquals(IGNORED, fence.cancel(FIRST).status());
 		assertTrue(fence.requestStop(current, Map.of(WEST, 10L)));
+	}
+
+	@Test
+	void aFenceNeedsAPositiveCapacity() {
+		assertThrows(IllegalArgumentException.class, () -> new SourceHandoverFence(0));
+	}
+
+	@Test
+	void aStopBaseMayBeTheFirstTick() {
+		var fence = registered(FIRST);
+
+		assertTrue(fence.requestStop(FIRST, Map.of(WEST, 0L)));
+	}
+
+	@Test
+	void aStopBaseMustLeaveRoomForTheNextTick() {
+		var fence = registered(FIRST);
+
+		assertFalse(fence.requestStop(FIRST, Map.of(WEST, Long.MAX_VALUE - 1)));
+		assertTrue(fence.requestStop(FIRST, Map.of(WEST, Long.MAX_VALUE - 2)));
+	}
+
+	@Test
+	void aStopBeforeCancellationReturnsAReceiptOfWhatWasObserved() {
+		var fence = registered(FIRST);
+		assertTrue(fence.requestStop(FIRST, Map.of(WEST, 10L)));
+
+		var receipt = fence.recordStoppedWithReceipt(FIRST, STOPPED);
+
+		assertEquals(Optional.of(STOPPED), receipt.map(StoppedReceipt::boundary));
+		assertEquals(Map.of(WEST, 10L), receipt.orElseThrow().lastCompletedTicksAtStop());
+	}
+
+	@Test
+	void aStopObservedDuringCancellationIsRecordedWithoutAReceipt() {
+		var fence = registered(FIRST);
+		assertTrue(fence.requestStop(FIRST, Map.of(WEST, 10L)));
+		assertEquals(NEEDS_NATIVE, fence.cancel(FIRST).status());
+
+		assertEquals(Optional.empty(), fence.recordStoppedWithReceipt(FIRST, STOPPED));
+		assertEquals(Optional.of(STOPPED), fence.cancel(FIRST).boundary());
+		assertTrue(fence.confirmResumed(FIRST, STOPPED));
+	}
+
+	@Test
+	void aReceiptNeedsTheRegisteredAttemptAndAnExactBoundary() {
+		var fence = registered(FIRST);
+		assertTrue(fence.requestStop(FIRST, Map.of(WEST, 10L)));
+
+		assertEquals(Optional.empty(), fence.recordStoppedWithReceipt(null, STOPPED));
+		assertEquals(Optional.empty(), fence.recordStoppedWithReceipt(FIRST, null));
+		assertEquals(Optional.empty(), fence.recordStoppedWithReceipt(attempt(1, 1, WEST, 4), STOPPED),
+			"an equal attempt that is not the registered object cannot claim its stop");
+		assertEquals(Optional.empty(), fence.recordStoppedWithReceipt(RETRY, STOPPED));
+		assertEquals(Optional.empty(), fence.recordStoppedWithReceipt(FIRST, boundary(WEST, 12, 5, 1)));
+	}
+
+	@Test
+	void aRetiredAttemptIsNoLongerLiveForRetirement() {
+		var fence = registered(FIRST);
+		assertTrue(fence.retireAfterRevocation(FIRST));
+
+		assertFalse(fence.retireAfterRevocation(FIRST));
+		assertFalse(fence.retireAfterRevocation(RETRY));
+	}
+
+	@Test
+	void theRetirementWatermarkRefusesAnAttemptAtItsOwnId() {
+		var fence = registered(FIRST);
+		assertTrue(fence.retireAfterRevocation(FIRST));
+		assertTrue(fence.retireThrough(1, 1));
+
+		assertFalse(fence.register(FIRST), "the watermark still refuses the id it retired, with capacity free");
+		assertTrue(fence.register(RETRY));
+	}
+
+	@Test
+	void aRetirementWatermarkKeepsTheEntriesAboveIt() {
+		var second = attempt(1, 2, EAST, 4);
+		var fence = new SourceHandoverFence(4);
+		assertTrue(fence.openEpoch(1));
+		assertTrue(fence.register(FIRST));
+		assertTrue(fence.register(second));
+		assertTrue(fence.retireAfterRevocation(FIRST));
+		assertTrue(fence.retireAfterRevocation(second));
+
+		assertTrue(fence.retireThrough(1, 1));
+
+		assertFalse(fence.register(FIRST));
+		assertFalse(fence.register(second), "an id above the watermark is still registered, so it cannot register again");
+	}
+
+	@Test
+	void anAttemptMayStartAtEpochZeroAndGenerationZeroButNotAtIdZero() {
+		var unit = new TransferUnit(WORLD, Set.of(WEST));
+
+		assertEquals(0L, new Attempt(0, 1, unit, Map.of(WEST, 0L)).epoch());
+		assertThrows(IllegalArgumentException.class, () -> new Attempt(0, 0, unit, Map.of(WEST, 0L)));
+		assertThrows(IllegalArgumentException.class, () -> new Attempt(-1, 1, unit, Map.of(WEST, 0L)));
+		assertThrows(IllegalArgumentException.class, () -> new Attempt(0, 1, unit, Map.of(WEST, -1L)));
+	}
+
+	@Test
+	void aFrontierMayStartAtTickAndVersionZero() {
+		assertEquals(0L, new Frontier(0, 0).completedTick());
+		assertThrows(IllegalArgumentException.class, () -> new Frontier(-1, 0));
+		assertThrows(IllegalArgumentException.class, () -> new Frontier(0, -1));
+	}
+
+	@Test
+	void aReceiptNamesTheAttemptItObserved() {
+		var fence = registered(FIRST);
+		assertTrue(fence.requestStop(FIRST, Map.of(WEST, 10L)));
+
+		var receipt = fence.recordStoppedWithReceipt(FIRST, STOPPED).orElseThrow();
+
+		assertEquals(FIRST, receipt.attempt());
+	}
+
+	@Test
+	void aRepeatedRetirementWatermarkIsRefused() {
+		var fence = registered(FIRST);
+		assertTrue(fence.retireAfterRevocation(FIRST));
+		assertTrue(fence.retireThrough(1, 5));
+
+		assertFalse(fence.retireThrough(1, 5));
+		assertFalse(fence.retireThrough(2, 6));
+		assertTrue(fence.retireThrough(1, 6));
 	}
 
 	private static SourceHandoverFence registered(Attempt attempt) {

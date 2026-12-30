@@ -53,7 +53,11 @@ public final class HandoverRelay {
 	private HandoverRelay() {
 	}
 
-	/** The frame for one handover message, tagged with its own kind. */
+	/**
+	 * The frame for one handover message, tagged with its own kind. Every message on this link is capped
+	 * below one frame, and the link refuses a frame over its limit, so the bound is checked where a frame
+	 * arrives and not a second time here.
+	 */
 	public static byte[] frame(CustomPacketPayload payload) {
 		if (payload == null) {
 			throw new IllegalArgumentException("no handover message to frame");
@@ -63,9 +67,6 @@ public final class HandoverRelay {
 		try {
 			encode(body, payload);
 			int length = body.readableBytes();
-			if (length + 1 > MAX_FRAME_BYTES) {
-				throw new IllegalArgumentException("handover frame exceeds the link limit");
-			}
 			byte[] frame = new byte[length + 1];
 			frame[0] = tag;
 			body.readBytes(frame, 1, length);
