@@ -197,6 +197,10 @@ public final class SubServerCycleDriver {
 				records.add(ResidentChangeRecord.record(changed.change()));
 			}
 			rows.add(facts.get());
+			// The history's frontier moves with the capture, not with the cycle: a tail that ends up emitting nothing
+			// has still taken this chunk's row, and a frontier left behind is what refused the chunk on the next tail.
+			// The chunk map is merged rather than replaced, so a history that names several chunks keeps them all.
+			advanceFrontier(track.history(), facts.get(), logical);
 		}
 		if (!lost.isEmpty()) {
 			// A chunk that cannot produce its row cannot be advertised as having completed this tick, and a frontier
@@ -259,6 +263,16 @@ public final class SubServerCycleDriver {
 			}
 		}
 		if (!stillUsed) frontiers.remove(track.history());
+	}
+
+	/** Move one history's frontier to the boundary this tail captured for one of its chunks. */
+	private void advanceFrontier(History history, ResidentOutputCycleFacts.Facts facts, long logical) {
+		var existing = frontiers.get(history);
+		var chunks = new LinkedHashMap<Chunk, CompletedCycles.Boundary>();
+		if (existing != null) chunks.putAll(existing.chunks());
+		chunks.put(facts.chunk(), facts.boundary());
+		frontiers.put(history, new Frontier(facts.generation(), logical, chunks,
+			existing == null ? Set.of() : existing.entityGroups()));
 	}
 
 	/** How many chunks this driver is producing. */
