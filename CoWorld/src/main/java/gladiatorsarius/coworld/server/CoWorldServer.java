@@ -352,7 +352,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					serverPropertiesFile(server.getServerDirectory()), config.subserverPropertyCarry())
 				: java.util.Map.of();
 			if (sessions != null) {
-				snapshotSessions = new SnapshotSessions(server, sessions);
+				snapshotSessions = new SnapshotSessions(server, sessions, (session, dimension) ->
+					handovers == null ? java.util.List.of()
+						: handovers.preparing(new OwnershipLedger.SubServer(session), dimension));
 				var snapshotMarks = new ServerChunkMarks();
 				ServerChunkMarks.install(snapshotMarks);
 				chunkCaptures = new ServerChunkCaptures(
@@ -1081,14 +1083,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				continue;
 			}
 			for (var win : wins) {
-				if (!eligibleAfterFailure(win.offer(), tick)) {
+				if (!eligibleAfterFailure(win.offer(), tick) || !eligibility.stillEligible(win.offer())) {
+					decline(win.offer(), tick);
 					continue;
 				}
-				if (eligibility.stillEligible(win.offer())) {
-					coordinator.adopt(win.offer(), tick);
-					CoWorldLog.debug("[ownership] claim adopted offer={} unit={}", win.offer().id(),
-						win.offer().unit());
+				// An offer this destination cannot be snapshotted for before its timeout is one it refuses, and its
+				// reservation holds a chunk nobody can claim until then: offer it once the destination has room.
+				if (coordinator.inFlight(win.offer().destination()) >= MAX_PREPARING_PER_DESTINATION) {
+					decline(win.offer(), tick);
+					continue;
 				}
+				coordinator.adopt(win.offer(), tick);
+				CoWorldLog.debug("[ownership] claim adopted offer={} unit={}", win.offer().id(),
+					win.offer().unit());
 			}
 		}
 		if (seeds > 0) {
@@ -1105,6 +1112,20 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				measured.largest(), candidates.getFirst().radius(), measured.refused(),
 				phase, measured.components(), measured.unresolvedOwned());
 		}
+	}
+
+	/** How many units one destination may be preparing at once, which bounds how far its snapshot plan can fall behind. */
+	private static final int MAX_PREPARING_PER_DESTINATION = 4;
+
+	/**
+	 * Hand a reservation this round will not start back to the ledger. An offer that is created and never started
+	 * holds its chunks out of every later round until it times out, so a round that declines one has to release it.
+	 */
+	private void decline(OwnershipLedger.Offer offer, long tick) {
+		var spine = ownership;
+		if (offer == null || spine == null) return;
+		spine.ledger().abort(offer).ifPresent(released -> CoWorldLog.debug(
+			"[ownership] claim declined offer={} unit={} tick={}", offer.id(), offer.unit(), tick));
 	}
 
 	/**
@@ -1836,11 +1857,21 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static final class SnapshotSessions implements ServerChunkSnapshotChain.Sessions {
 		private final MinecraftServer server;
 		private final SessionManager sessions;
+		private final java.util.function.BiFunction<UUID, Identifier, java.util.List<net.minecraft.world.level.ChunkPos>>
+			preparing;
 		private final Map<UUID, ServerPlayer> players = new java.util.HashMap<>();
 
-		private SnapshotSessions(MinecraftServer server, SessionManager sessions) {
+		private SnapshotSessions(MinecraftServer server, SessionManager sessions,
+				java.util.function.BiFunction<UUID, Identifier, java.util.List<net.minecraft.world.level.ChunkPos>>
+					preparing) {
 			this.server = server;
 			this.sessions = sessions;
+			this.preparing = preparing;
+		}
+
+		@Override
+		public java.util.List<net.minecraft.world.level.ChunkPos> preparing(UUID session, Identifier dimension) {
+			return preparing.apply(session, dimension);
 		}
 
 		private java.util.Set<UUID> sessions() {
