@@ -63,7 +63,7 @@ public final class SourceHandoverFence {
 	public enum CancelStatus { IGNORED, FENCED_BEFORE_ARM, NEEDS_NATIVE, NATIVE_APPLIED }
 	public record Cancellation(CancelStatus status, Optional<Boundary> boundary) {}
 
-	private enum Phase { OPEN, ARMED, STOPPED, CANCEL_PENDING, SUPPRESSED, CANCELED, REVOKED }
+	private enum Phase { OPEN, ARMED, CANCEL_PENDING, SUPPRESSED, CANCELED, REVOKED }
 
 	private final Map<Long, Entry> entries = new HashMap<>();
 	private final int capacity;
@@ -162,7 +162,6 @@ public final class SourceHandoverFence {
 	private static void recordAcceptedStop(Entry entry, Boundary boundary) {
 		entry.stopped = boundary;
 		entry.stopBase = null;
-		if (entry.phase == Phase.ARMED) entry.phase = Phase.STOPPED;
 	}
 
 	/** Fence subsequent stop deliveries; a previous arm requires an explicit native observation. */
@@ -244,7 +243,7 @@ public final class SourceHandoverFence {
 
 		private boolean live() {
 			return switch (phase) {
-				case OPEN, ARMED, STOPPED, CANCEL_PENDING -> true;
+				case OPEN, ARMED, CANCEL_PENDING -> true;
 				case SUPPRESSED, CANCELED, REVOKED -> false;
 			};
 		}
