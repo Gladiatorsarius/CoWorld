@@ -331,7 +331,10 @@ jobs:
           echo "$lines" | tail -3 \
             | sed -e 's/%/%25/g' -e 's/\r//g' \
             | while IFS= read -r line; do echo "::notice::${line}"; done
-          leaked=$(echo "$lines" | awk '{owned = 0; reclaimed = 0; for (i = 1; i <= NF; i++) { if ($i ~ /^owned=/) {split($i, a, "="); owned = a[2] + 0} if ($i ~ /^reclaimed=/) {split($i, b, "="); reclaimed = b[2] + 0} } if (owned > 0 && reclaimed == 0) print}' | head -3)
+          # kept is not a leak: a member a live attempt still fences, or one already at the newest generation, is
+          # reported back to its owner on purpose. So the failure is a session that owned units, reclaimed nothing and
+          # kept nothing either - the units went nowhere.
+          leaked=$(echo "$lines" | awk '{owned = 0; reclaimed = 0; kept = 0; for (i = 1; i <= NF; i++) { if ($i ~ /^owned=/) {split($i, a, "="); owned = a[2] + 0} if ($i ~ /^reclaimed=/) {split($i, b, "="); reclaimed = b[2] + 0} if ($i ~ /^kept=/) {split($i, c, "="); kept = c[2] + 0} } if (owned > 0 && reclaimed == 0 && kept == 0) print}' | head -3)
           if [ -n "$leaked" ]; then
             echo 'a session handed back while it still owned units and no chunk came back with them'
             echo "$leaked" | sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done
