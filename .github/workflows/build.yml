@@ -368,6 +368,10 @@ jobs:
           # Decline and plays normally, which is exactly what the second client run asserts.
           printf 'offload_enabled=false\nrequire_coworld=true\n' > run/config/coworld-server.properties
       - name: start the declining dedicated server with CoWorld
+        # The declining leg is what proves a client plays normally against a server that refuses offloading, and it is
+        # the second half of a full suite. A run that named the client tests it proves is proving one step against the
+        # accepting server, so it does not start a second server and does not run the suite a second time.
+        if: ${{ inputs.client_gametest_only == '' }}
         run: |
           timeout --kill-after=5s 900 ./gradlew runServer > server-declining.log 2>&1 &
           echo $! > server.pid
@@ -387,11 +391,13 @@ jobs:
           cat server-declining.log
           exit 1
       - name: run the client game test against the declining server
+        if: ${{ inputs.client_gametest_only == '' }}
         env:
           COWORLD_GAMETEST_EXPECT: decline
           COWORLD_GAMETEST_DECLINE_REASON: offloading disabled
         run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
       - name: check the declining run opened an OpenGL window with a sound device
+        if: ${{ inputs.client_gametest_only == '' }}
         run: |
           if ! grep -Fq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/latest.log; then
             echo 'the client did not open an OpenGL window, so this run tested the fallback backend instead'
@@ -403,6 +409,7 @@ jobs:
             exit 1
           fi
       - name: check the client recorded the decline
+        if: ${{ inputs.client_gametest_only == '' }}
         run: |
           if ! grep -rFq 'declined reason=offloading disabled' build/run/clientGameTest/logs/; then
             echo 'the second client run recorded no decline, so it proved nothing'
