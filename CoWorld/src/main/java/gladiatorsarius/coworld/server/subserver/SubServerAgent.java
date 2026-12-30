@@ -188,6 +188,8 @@ public final class SubServerAgent {
 	private final ChildChunkHashes hashes = new ChildChunkHashes(chunkSource);
 	/** Questions taken on the link thread, settled on the server thread at the next tail. */
 	private final Queue<HashRelay.Request> hashQuestions = new ConcurrentLinkedQueue<>();
+	/** Whether this session has read the partitions the world was left with, so it reads them once. */
+	private boolean chunkRandomsLoaded;
 	/** The intake waiting count this child last told its client, so one frame goes out per change. */
 	private int reportedIntakeWaiting = -1;
 	/** The tail the intake room was last reported at, so a lost first report is repeated instead of never sent. */
@@ -894,6 +896,9 @@ public final class SubServerAgent {
 	 * it requires. One reply goes out per dimension, once every chunk asked for is answered or given up.
 	 */
 	private void answerHashQuestions(MinecraftServer current) {
+		// The partitions this world was left with are read before the first question is answered: a chunk this session
+		// did not install has no partition otherwise, and a question about it can only be answered with nothing.
+		loadChunkRandomsOnce(current);
 		long tick = current.getTickCount();
 		HashRelay.Request question;
 		while ((question = hashQuestions.poll()) != null) {
@@ -1625,7 +1630,7 @@ public final class SubServerAgent {
 	 * reported failure does not save: the state it would write is the one the failure left behind, and the real server
 	 * has already reclaimed the unit.
 	 */
-	private static void saveForTheNextSession(MinecraftServer server, String reason) {
+	private void saveForTheNextSession(MinecraftServer server, String reason) {
 		if (reason.startsWith("failure reported")) return;
 		var saved = new java.util.concurrent.CountDownLatch(1);
 		try {
@@ -1633,6 +1638,7 @@ public final class SubServerAgent {
 				try {
 					server.saveEverything(true, true, true);
 					CoWorldLog.info("[subserver] world saved for the next session");
+					saveChunkRandoms(server);
 				} catch (RuntimeException refused) {
 					CoWorldLog.warn("[subserver] world save refused reason={}", refused.getMessage());
 				} finally {
@@ -1645,6 +1651,46 @@ public final class SubServerAgent {
 			}
 		} catch (InterruptedException interrupted) {
 			Thread.currentThread().interrupt();
+		}
+	}
+
+	/**
+	 * Writes the random partitions this child's chunks were captured under, beside the world it just saved. The chunks
+	 * are only half of what a rejoin needs: the digest the client cached carries each chunk's partition, and a
+	 * partition lives only as long as the session that adopted it, so a store that is not written here leaves the next
+	 * session unable to reproduce a single digest (run 52840460199: every present chunk was released with
+	 * {@code missing chunk random partition} and the child answered nothing).
+	 */
+	private void saveChunkRandoms(MinecraftServer server) {
+		try {
+			int written = SubServerChunkRandomsFile.write(server.getWorldPath(
+				net.minecraft.world.level.storage.LevelResource.ROOT), randoms);
+			CoWorldLog.info("[subserver] chunk random partitions saved count={}", written);
+		} catch (java.io.IOException | RuntimeException refused) {
+			CoWorldLog.warn("[subserver] chunk random partitions unwritable reason={}", refused.getMessage());
+		}
+	}
+
+	/**
+	 * Reads the partitions this world was left with, once per session, before the first question about a cached chunk is
+	 * answered. A chunk this session installed keeps the partition its snapshot carried; every other chunk is asked
+	 * about from the store, which is what lets the child reproduce a digest from a world it only reloaded.
+	 */
+	private void loadChunkRandomsOnce(MinecraftServer server) {
+		if (chunkRandomsLoaded) return;
+		chunkRandomsLoaded = true;
+		try {
+			var entries = SubServerChunkRandomsFile.read(server.getWorldPath(
+				net.minecraft.world.level.storage.LevelResource.ROOT));
+			int adopted = 0;
+			for (var entry : entries) {
+				if (randoms.holds(entry.dimension(), entry.position())) continue;
+				randoms.adopt(entry.dimension(), entry.position(), entry.state());
+				adopted++;
+			}
+			CoWorldLog.debug("[rejoin] child random partitions read stored={} adopted={}", entries.size(), adopted);
+		} catch (java.io.IOException | RuntimeException unreadable) {
+			CoWorldLog.warn("[subserver] chunk random partitions unreadable reason={}", unreadable.getMessage());
 		}
 	}
 
