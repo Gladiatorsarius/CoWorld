@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
+import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -75,6 +76,11 @@ public final class SnapshotHold {
 	public synchronized ArrayDeque<SnapshotPackets.Snapshot> take(int limit) {
 		var taken = new ArrayDeque<SnapshotPackets.Snapshot>(Math.min(Math.max(limit, 0), held.size()));
 		if (limit <= 0) return taken;
+		// Which way a batch goes wrong: the unit the child is preparing names chunks the hold does not carry, or it
+		// names chunks that are here and the batch still leaves with view chunks. The three numbers separate those.
+		long preferredHeld = preferred.stream().filter(held::containsKey).count();
+		CoWorldLog.debug("[subserver] hold take held={} preferred={} preferred_held={} limit={}",
+			held.size(), preferred.size(), preferredHeld, limit);
 		// The unit first, in arrival order among its own chunks: the child cannot install anything else until it is
 		// prepared, so a view chunk must not take the room its snapshot needs.
 		for (var key : preferred) {
