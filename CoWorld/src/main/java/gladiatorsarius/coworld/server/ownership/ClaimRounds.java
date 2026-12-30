@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.ownership;
 
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.arbitration.ArbitrationRoundReservations;
 import gladiatorsarius.coworld.server.arbitration.ArbitrationRoundReservations.Round;
@@ -307,7 +309,7 @@ public final class ClaimRounds {
                     break;
                 }
             }
-            gladiatorsarius.coworld.server.log.CoWorldLog.debug(
+            CoWorldLog.debug(
                 "[ownership] claim unit unranked unit={} chunks={} nearest={} radius={} caught_up={} reserved={}"
                     + " owned={} revisions={}", unit, unit.chunks().size(), nearest, claimant.radius(),
                 sample.caughtUpSessions().contains(claimant.sessionId()), reserved, owned, revisions);
@@ -410,7 +412,7 @@ public final class ClaimRounds {
     private void reportUnresolvedComponent(String key, Identifier dimension, RedstoneSetGraph.Component component) {
         if (component.chunks().isEmpty()) {
             if (reportedUnresolved.add("empty:" + dimension)) {
-                gladiatorsarius.coworld.server.log.CoWorldLog.info(
+                CoWorldLog.info(
                     "[redstone] claim component empty dimension={} status={}", dimension, component.status());
             }
             return;
@@ -432,7 +434,7 @@ public final class ClaimRounds {
                 if (reportedUnresolved.add(dimension + ":" + boundary)) {
                     // Which side the verdict is missing for decides where to look: a tracked side with no summary
                     // never had its band accepted, an untracked side was retired before its band was read.
-                    gladiatorsarius.coworld.server.log.CoWorldLog.info(
+                    CoWorldLog.info(
                         "[redstone] claim component unresolved dimension={} status={} boundary={} chunks={}"
                             + " first_tracked={} first_summary={} first_owned={}"
                             + " second_tracked={} second_summary={} second_owned={} queued={} visits={}",
