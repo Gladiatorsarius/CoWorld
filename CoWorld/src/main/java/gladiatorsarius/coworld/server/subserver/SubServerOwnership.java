@@ -140,6 +140,18 @@ public final class SubServerOwnership {
 		return OptionalLong.empty();
 	}
 
+	/**
+	 * Whether this child owns this chunk, which is what an abandoned install asks before it decides whose failure it is.
+	 *
+	 * <p>A chunk of a unit this child owns cannot be vouched for, and the real server has to reclaim that unit. A chunk
+	 * an attempt was only preparing was never handed over: there is nothing to reclaim beyond that attempt, so its loss
+	 * ends the attempt and not the process - stopping the child there takes every other attempt with it, including a
+	 * committed unit that was a tick away from publishing its first cycle.
+	 */
+	public boolean owns(Identifier dimension, ChunkPos chunk) {
+		return generationOf(dimension, chunk).isPresent();
+	}
+
 	/** Every unit this child currently owns. */
 	public Set<TransferUnit> units() {
 		return Set.copyOf(owned.keySet());

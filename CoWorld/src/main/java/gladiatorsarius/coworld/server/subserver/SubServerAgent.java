@@ -1047,6 +1047,15 @@ public final class SubServerAgent {
 		CoWorldLog.warn("[subserver] chunk abandoned after an unverified install chunk={}",
 			snapshot.x() + "," + snapshot.z());
 		releaseChunk(snapshot.dimension().toString(), snapshot.x(), snapshot.z());
+		if (!ownership.owns(snapshot.dimension(), new net.minecraft.world.level.ChunkPos(snapshot.x(),
+				snapshot.z()))) {
+			// The chunk belonged to an attempt this child was only preparing. Nothing was handed over, so nothing has
+			// to be reclaimed beyond that attempt, and stopping here would take down every other attempt on this child
+			// - including a committed unit one tick away from publishing its first cycle.
+			CoWorldLog.warn("[subserver] attempt ended by an unverified install chunk={} reason={}",
+				snapshot.x() + "," + snapshot.z(), "the chunk was never committed to this child");
+			return;
+		}
 		reportFailure(SubServerLink.FAILURE_UNVERIFIED_INSTALL);
 	}
 

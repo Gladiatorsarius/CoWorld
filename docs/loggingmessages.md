@@ -390,6 +390,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 
 | `CoWorldClient` | `[subserver]` | `hand-back failed reason={}` | A queued hand-back threw on the hand-back thread; the failure is logged and the thread keeps draining. |
 | `CoWorldServer` | `[subserver]` | `chunk abandoned after an unverified install chunk={}` | A snapshot whose install never verified is dropped rather than kept as if it had. |
+| `CoWorldServer` | `[subserver]` | `attempt ended by an unverified install chunk={} reason={}` | An install that never verified was abandoned for a chunk of an attempt that was never committed to this child, so that attempt ends and the child keeps running: nothing was handed over, and stopping the process would take every other attempt on this child with it. |
 | `CoWorldServer` | `[subserver]` | `input delivery dropped reason={}` | One input frame on the child's link threw and was dropped; the link stays open. |
 | `CoWorldServer` | `[subserver]` | `player state arrived player={} tick={}` | A player state reached this child from the real server: who it is for and the tick it was completed at. It becomes a player at the next tick tail. |
 | `CoWorldServer` | `[subserver]` | `player state for an unloaded dimension player={} dimension={}` | A player state arrived for a dimension this child does not have loaded, so no player was made for it. The real server's freeze is what recovers that player. |
