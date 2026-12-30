@@ -267,6 +267,18 @@ jobs:
           set -o pipefail
           xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace --no-configuration-cache \
             -PclientGameTestOnly="${{ github.event.inputs.client_gametest_only || '' }}" 2>&1 | tee client-gametest.log
+      - name: capture the client run directory and its child logs
+        # The client's own log is printed above, but the child it launches writes its own log under the run directory's
+        # cache, and that file is where a link that never reached the child is visible: the client's log pump stops with
+        # the link, so the child's last lines never appear in it. Kept only on failure, because a passing run's cache is
+        # hundreds of megabytes of world.
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: client-gametest-run
+          path: CoWorld/build/run/clientGameTest/
+          retention-days: 14
+          if-no-files-found: ignore
       - name: check the accepting run opened an OpenGL window with a sound device
         run: |
           # The whole logs directory, not latest.log: the game rotates its log at midnight, so a run that crosses
