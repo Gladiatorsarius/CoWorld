@@ -39,6 +39,17 @@ class ServerSyncCoordinatorTest {
 	private static final byte[] HASH = new byte[32];
 
 	@Test
+	void aReusedCacheIsStillOwedItsManifest() {
+		// The client publishes a revision only from an admission it completed, and the child's launch hangs off that
+		// publish. A reuse that ended the session with no message left the client waiting for a manifest that never
+		// came - no record, no accepted revision, no child - so the answer is owed whether or not anything transfers.
+		assertTrue(ServerSyncCoordinator.owedManifest(true, false), "a reused cache still has to be answered");
+		assertFalse(ServerSyncCoordinator.owedManifest(true, true), "a session already answered is not answered twice");
+		assertTrue(ServerSyncCoordinator.owedManifest(false, false), "an ordinary transfer opens with its manifest");
+		assertFalse(ServerSyncCoordinator.owedManifest(false, true), "an answered transfer is not offered again");
+	}
+
+	@Test
 	void aSessionAdmittedFromCacheIsReadyForAClaim() {
 		assertTrue(ServerSyncCoordinator.readyForClaim(true, null, false, false, false),
 			"a verified hit has nothing to send and nothing to wait for, so a claim can see it caught up");

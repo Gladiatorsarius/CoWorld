@@ -327,8 +327,27 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		// snapshot send look up, and a player whose files were already in place still has to be able to receive
 		// both. Closing it here would make every rejoin and every warm cache permanently ineligible.
 		session.cacheAdmitted = true;
+		// The session is still owed its manifest. The client's launch hangs off the admission it completes, so a
+		// session that ended here with no message left the client waiting for a manifest that never came: no record,
+		// no accepted revision, and no child started, while this server went on snapshotting for a unit nobody could
+		// install. The manifest it would have sent is the answer, and every entry is already held, so the client's
+		// own admission completes at once with nothing to read.
+		session.manifest = manifest;
 		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
 		return true;
+	}
+
+	/**
+	 * Whether this session is still owed its manifest. A session whose cache was reused is owed one like any other:
+	 * the client publishes a revision only from an admission it completed, and the child's launch hangs off that
+	 * publish, so reuse shortens the transfer to nothing but never the answer.
+	 */
+	static boolean owedManifest(boolean cacheAdmitted, boolean manifestSent) {
+		return !manifestSent;
+	}
+
+	private static boolean owedManifest(Session session) {
+		return owedManifest(session.cacheAdmitted, session.manifestSent);
 	}
 
 	/** Whether a client's declared revision is exactly the one this server just built. */
@@ -344,7 +363,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 
 	public void tick() {
 		sessions.forEach((player, session) -> {
-			if (session.cacheAdmitted) {
+			if (!owedManifest(session)) {
 				return;
 			}
 			if (session.failureReason != 0) {
@@ -364,11 +383,16 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 					return;
 				}
 				ServerPlayNetworking.send(player, manifest);
-				try {
-					session.admission.begin(manifest);
-				} catch (SyncFailure failure) {
-					abort(player, session, failure.reason());
-					return;
+				// A reused cache has nothing to transfer, so there is no admission to begin: the manifest it was
+				// answered with is the whole answer, and the client's own admission completes against the files it
+				// already holds.
+				if (!session.cacheAdmitted) {
+					try {
+						session.admission.begin(manifest);
+					} catch (SyncFailure failure) {
+						abort(player, session, failure.reason());
+						return;
+					}
 				}
 				session.manifestSent = true;
 				session.lastProgress = System.nanoTime();
