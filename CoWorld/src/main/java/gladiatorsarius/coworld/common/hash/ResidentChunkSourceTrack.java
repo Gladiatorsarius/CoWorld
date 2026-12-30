@@ -157,11 +157,15 @@ public final class ResidentChunkSourceTrack {
 		try {
 			Objects.requireNonNull(entities, "entities");
 			if (boundary.completedTick() == Long.MAX_VALUE || logical != boundary.completedTick() + 1) {
-				throw new IllegalArgumentException("native source missed the exact next completed tick");
+				// The numbers travel with the refusal: a track anchored at one boundary and a driver asking for another
+				// is a different fault from a tail that ran late, and the line is the only place that can tell them apart.
+				throw new IllegalArgumentException("native source missed the exact next completed tick asked=" + logical
+					+ " boundary=" + boundary.completedTick());
 			}
 			long captureTick = level.getGameTime();
 			if (childTick == Long.MAX_VALUE || captureTick != childTick + 1) {
-				throw new IllegalArgumentException("native source missed the level's exact next completed tick");
+				throw new IllegalArgumentException("native source missed the level's exact next completed tick expected="
+					+ (childTick == Long.MAX_VALUE ? -1 : childTick + 1) + " level=" + captureTick);
 			}
 			byte[] bytes = ScheduledTickClock.shifted(capture(level, target, captureTick, entities, partitions, current),
 				offset, limits);
