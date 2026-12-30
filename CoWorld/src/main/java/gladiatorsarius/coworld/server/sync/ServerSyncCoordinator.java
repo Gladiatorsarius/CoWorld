@@ -259,6 +259,10 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		if (session.closed) {
 			return;
 		}
+		// The identity this session is admitted under, with the save it was read from: a rejoin whose declared world is
+		// refused as another world can only be told apart from a client holding the wrong one by naming both sides.
+		CoWorldLog.debug("[sync] identity server={} world={} save={}", identity.serverId(), identity.worldId(),
+			server.getWorldPath(LevelResource.ROOT));
 		if (session.maxPart == 0) {
 			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 			return;
@@ -321,6 +325,11 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		if (!decision.reusable()) {
 			CoWorldLog.debug("[sync] declared cache not reusable player={} reason={}",
 				player.getGameProfile().name(), decision.reason());
+			// A rejection names the two identities it compared: a world id this server no longer holds and one it
+			// wrongly reports look the same in a cache that will not be reused, and the difference decides whether the
+			// client cached the wrong world or this server is running under a second one.
+			CoWorldLog.debug("[sync] declared cache identity declared={} own={}",
+				session.declared.worldUuid(), identity.worldId());
 			return false;
 		}
 		// The session stays registered: it has nothing to send, but it is what a claim, a relay charge and a
