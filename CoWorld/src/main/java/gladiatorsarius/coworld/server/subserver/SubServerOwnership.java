@@ -88,12 +88,17 @@ public final class SubServerOwnership {
 	 * generation and retains its chunks; a commit naming anybody else - the real server, or the other sub-server in
 	 * a sub-to-sub handover - drops the unit, because the child is then the source and no longer owns it.
 	 *
-	 * @return false when this attempt was never stopped for this child, the generation is unusable, or the child
+	 * <p>The unit comes from the stop when this child was the source, because a stop is what names it there. A
+	 * destination child never receives one - the real server sends the stop to the source - and prepared the unit
+	 * under the offer it was made, so the offer's unit is the one the commit turns into ownership.
+	 *
+	 * @return false when neither the stop nor the offer named a unit, the generation is unusable, or the child
 	 *         does not know its own session yet
 	 */
-	public boolean committed(long attemptId, OwnerRef owner, long generation) {
+	public boolean committed(long attemptId, TransferUnit offered, OwnerRef owner, long generation) {
 		if (owner == null || generation <= 0 || session == null) return false;
 		TransferUnit unit = pending.remove(attemptId);
+		if (unit == null) unit = offered;
 		if (unit == null) return false;
 		if (session.equals(owner.sessionId())) {
 			owned.put(unit, generation);
@@ -102,6 +107,11 @@ public final class SubServerOwnership {
 		}
 		if (owned.remove(unit) != null) tickets.release(unit);
 		return true;
+	}
+
+	/** The real server committed this attempt, and the unit is the one the stop named for this child. */
+	public boolean committed(long attemptId, OwnerRef owner, long generation) {
+		return committed(attemptId, null, owner, generation);
 	}
 
 	/** The attempt ended without a commit. Nothing was loaded, so nothing is released. */

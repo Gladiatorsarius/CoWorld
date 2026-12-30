@@ -171,6 +171,26 @@ public final class SubServerDestination {
 			new HandoverPackets.FinalState(state.lastCompletedTicksAtStop(), state.boundary(), state.stateId())));
 	}
 
+	/**
+	 * The installation answers this destination owes, one per attempt whose state is now here. The caller sends each
+	 * and asks again on its next tail.
+	 *
+	 * <p>The marker and the state it names travel separately, and the state can arrive after the marker: the source's
+	 * cycle for the boundary it reports leaves on the source's own tick tail, while the marker goes through the
+	 * coordinator, so nothing orders the two. A destination that answered only when the marker arrived would stay
+	 * silent for an attempt it can still answer, and the coordinator would time out a transfer whose state is here one
+	 * tail later. The tail asks this every tick instead, so the answer goes out at the first tail that holds the state,
+	 * and an attempt the commit or the abort ended is not here to answer for.
+	 */
+	public java.util.List<HandoverPackets.Installed> attest(Reached reached) {
+		if (held.isEmpty()) return java.util.List.of();
+		var answers = new java.util.ArrayList<HandoverPackets.Installed>(1);
+		for (var attempt : held.keySet()) {
+			finalInstalled(attempt, reached).ifPresent(answers::add);
+		}
+		return answers;
+	}
+
 	/** Whether this destination holds the attempt at all. */
 	public boolean holding(long attemptId) {
 		return held.containsKey(attemptId);

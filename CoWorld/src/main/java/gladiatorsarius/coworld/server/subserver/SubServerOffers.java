@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
@@ -84,6 +85,15 @@ public final class SubServerOffers {
 		if (active.remove(attemptId) == null) return false;
 		retired.add(attemptId);
 		return true;
+	}
+
+	/**
+	 * The unit this attempt offered, or empty when no active offer holds it. The commit names the attempt and the
+	 * generation, not the unit, so this is where a destination child learns which unit it now owns.
+	 */
+	public Optional<TransferUnit> offered(long attemptId) {
+		Active offer = active.get(attemptId);
+		return offer == null ? Optional.empty() : Optional.of(offer.unit());
 	}
 
 	/** Whether this attempt may prepare this chunk at this source generation. */
