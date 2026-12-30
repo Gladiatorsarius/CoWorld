@@ -241,6 +241,12 @@ public final class ClientNetworkBridge {
 			return;
 		}
 		CacheDeclaration cached = syncBridge.declaredCache(address);
+		// A join that declares a cache the server accepts publishes no revision, because there is nothing to transfer:
+		// the client already holds it. Saying so here is what makes that path readable, and it is the line a client
+		// game test waits for when it joins a second time.
+		if (cached != null) {
+			CoWorldLog.debug("[cache] declared revision={} entries={}", cached.worldUuid(), cached.manifest().size());
+		}
 		distanceUpdates.hello(settings.simulationDistance());
 		syncBridge.sendHello(listener, new HelloSender(CoWorldDefaults.releaseVersion(),
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION).build(settings, cached));

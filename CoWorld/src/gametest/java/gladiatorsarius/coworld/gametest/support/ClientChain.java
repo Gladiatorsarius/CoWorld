@@ -48,6 +48,11 @@ public final class ClientChain {
 	/** The client verified and published the revision the server offered. */
 	public static final String REVISION_PUBLISHED = "[cache] recorded revision=";
 	/**
+	 * The client declared a cache it already holds and the server took it, so this join has no revision to publish.
+	 * A second join to the same address takes this path instead of {@link #REVISION_PUBLISHED}.
+	 */
+	public static final String CACHE_DECLARED = "[cache] declared revision=";
+	/**
 	 * The client found its cached record but could not stand behind it, so the join syncs in full. A second join to the
 	 * same address must not log this: the record is what the Hello declares, and it has to hold.
 	 */
@@ -255,8 +260,13 @@ public final class ClientChain {
 	public static void joinAndSync(ClientGameTestContext context, Capture capture) {
 		join(context, capture);
 		trace("sync", null);
-		await(context, capture, List.of(REVISION_PUBLISHED), List.of(HANDSHAKE_DECLINED), SYNC_TIMEOUT_TICKS,
-			"sync: this client never published the revision the server offered, so no child could be started from it");
+		// A first join publishes the revision it was offered. A join that declared a cache the server accepted
+		// publishes nothing, because the client already holds that revision: the declaration is the line that settles
+		// the link there, and a wait that only knew the published form timed out on every second join.
+		await(context, capture, List.of(REVISION_PUBLISHED, CACHE_DECLARED), List.of(HANDSHAKE_DECLINED),
+			SYNC_TIMEOUT_TICKS,
+			"sync: this client neither published the revision the server offered nor declared one it already held,"
+				+ " so no child could be started from it");
 	}
 
 	/** Ends the connection without waiting for the client to leave the world. */
