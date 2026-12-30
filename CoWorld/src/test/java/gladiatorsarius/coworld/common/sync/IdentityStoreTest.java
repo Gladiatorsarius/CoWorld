@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,6 +17,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -57,7 +59,10 @@ class IdentityStoreTest {
 
 		SyncFailure failure = assertThrows(SyncFailure.class, () -> store().loadOrCreate());
 		assertEquals(gladiatorsarius.coworld.common.protocol.SyncPackets.REJECT_UNSUPPORTED, failure.reason());
-		assertEquals(first.serverId(), first.serverId());
+		assertFalse(Files.exists(store().installRecord(), LinkOption.NOFOLLOW_LINKS),
+			"the refused load recreated the deleted install record");
+		assertEquals(first.worldId().toString(), Files.readString(store().worldRecord()).trim(),
+			"the refused load moved the world identity");
 	}
 
 	@Test
