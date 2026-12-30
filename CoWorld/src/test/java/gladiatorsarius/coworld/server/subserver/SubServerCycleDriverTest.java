@@ -355,6 +355,22 @@ class SubServerCycleDriverTest {
 	}
 
 	@Test
+	void aChunkTheLevelNoLongerHoldsIsDroppedInsteadOfStoppingTheCycle() {
+		// A view chunk the player walks away from unloads, and a chunk the level does not hold cannot be captured.
+		// Counting that as a lost row stopped every cycle of the unit the child owned, for as long as the chunk stayed
+		// unloaded - a child that owns a unit and never simulates it.
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
+		source.unload(CHUNK);
+
+		assertEquals(1, driver.tail(noEntities(), TICK + 1).orElseThrow().sequence(),
+			"a chunk the level no longer holds is dropped, and the rest of the unit still produces its cycle");
+		assertEquals(0, driver.trackedCount(), "the unloaded chunk is no longer tracked");
+	}
+
+	@Test
 	void aTrackedChunkIsNotTrackedWhenItsBaselineIsRefused() {
 		source.answer(CHUNK, unchanged(CHUNK, TICK, VERSION));
 
@@ -455,6 +471,7 @@ class SubServerCycleDriverTest {
 	private static final class FakeSource implements SubServerCycleDriver.Source {
 		private final Map<ChunkPos, Deque<ResidentChunkSourceDriver.Output>> answers = new HashMap<>();
 		private final Map<ChunkPos, String> refusals = new HashMap<>();
+		private final java.util.Set<ChunkPos> unloaded = new java.util.HashSet<>();
 		private final java.util.Map<ChunkPos, java.util.List<Long>> askedBy = new java.util.HashMap<>();
 		private final java.util.Map<ChunkPos, String> expiries = new java.util.HashMap<>();
 		private final List<String> calls = new ArrayList<>();
@@ -497,6 +514,15 @@ class SubServerCycleDriverTest {
 
 		void expireNext(ChunkPos chunk, String reason) {
 			expiries.put(chunk, reason);
+		}
+
+		@Override
+		public boolean resident(ChunkPos chunk) {
+			return !unloaded.contains(chunk);
+		}
+
+		void unload(ChunkPos chunk) {
+			unloaded.add(chunk);
 		}
 	}
 

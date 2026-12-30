@@ -81,6 +81,9 @@ public final class SubServerCycleDriver {
 				List<? extends Entity> entities);
 
 		void retire(Object attempt);
+
+		/** Whether the level still holds this chunk, which is the one thing a capture can be taken from. */
+		boolean resident(ChunkPos chunk);
 	}
 
 	private record Tracked(Object attempt, ChunkCatchUp.Scope scope, History history, Chunk chunk) { }
@@ -162,6 +165,7 @@ public final class SubServerCycleDriver {
 		var records = new ArrayList<Change>();
 		var lost = new ArrayList<ChunkPos>();
 		var captured = new ArrayList<Captured>();
+		var unloaded = new ArrayList<ChunkPos>();
 		for (var entry : tracked.entrySet()) {
 			var track = entry.getValue();
 			long logical = nextTick.getOrDefault(entry.getKey(), frontiers.get(track.history()).tick() + 1);
@@ -170,6 +174,16 @@ public final class SubServerCycleDriver {
 			try {
 				output = source.onTail(track.attempt(), logical, chunkEntities);
 			} catch (IllegalArgumentException | ResidentChunkSourceTrack.SourceExpired refused) {
+				if (!source.resident(entry.getKey())) {
+					// A chunk the level no longer holds cannot be captured at all. It is dropped - the client sends it
+					// again if it is ever needed - and the cycle the rest of the unit produces goes out without it.
+					// Counting it as a lost row stopped every cycle for as long as one view chunk the player had walked
+					// away from stayed unloaded, which is a child that owns a unit and never simulates it.
+					CoWorldLog.info("[subserver] cycle capture dropped chunk={} reason={}",
+						entry.getKey().x() + "," + entry.getKey().z(), refused.getMessage());
+					unloaded.add(entry.getKey());
+					continue;
+				}
 				// The source track proves its own preconditions at every capture and throws when one fails - the chunk
 				// changed outside the slot the install selected, its sub-tick counter regressed, or the authority the
 				// capture was started under expired because the unit changed hands mid-tail. That is a refusal
@@ -199,6 +213,9 @@ public final class SubServerCycleDriver {
 			}
 			rows.add(facts.get());
 			captured.add(new Captured(track.history(), facts.get(), logical));
+		}
+		for (ChunkPos chunk : unloaded) {
+			retire(chunk);
 		}
 		if (!lost.isEmpty()) {
 			// A chunk that cannot produce its row cannot be advertised as having completed this tick, and a frontier
@@ -388,6 +405,11 @@ public final class SubServerCycleDriver {
 			var active = (Active) attempt;
 			var perChunk = stagings.remove(active.chunk());
 			if (perChunk != null) perChunk.retire(active.attempt());
+		}
+
+		@Override
+		public boolean resident(ChunkPos chunk) {
+			return level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) != null;
 		}
 	}
 }
