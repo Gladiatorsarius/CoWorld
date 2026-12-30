@@ -504,6 +504,10 @@ public final class SnapshotGeneralInstallGameTest {
 					}
 				}
 				outcome.set(present ? "ok" : "the fixture's event is not in the queue after the refusal: " + kept);
+			} catch (PublishedLightGate.Busy busy) {
+				// The engine's worker held the publication while this tail read it: the gate's expected one-shot
+				// refusal, which every caller retries at a later tail rather than reporting as a failure.
+				return;
 			} catch (RuntimeException failure) {
 				problem.set(failure.toString());
 			}
