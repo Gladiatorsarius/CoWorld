@@ -86,7 +86,7 @@ public final class HandoverRelay {
 		if (frame == null || frame.length < 2) return false;
 		return switch (frame[0]) {
 			case OFFER, STOP, COMMIT, ABORT, READY, FINAL_MARKER, INSTALLED, ABORT_APPLIED, HASH_REQUEST, HASH_REPLY,
-				PLAYER_STATE, PLAYER_POSITION, PLAYER_RELEASE, SHADOW_REQUEST, SHADOW_REPORT -> true;
+				PLAYER_STATE, PLAYER_POSITION, PLAYER_RELEASE, SHADOW_REQUEST, SHADOW_REPORT, INTAKE_ROOM -> true;
 			default -> false;
 		};
 	}

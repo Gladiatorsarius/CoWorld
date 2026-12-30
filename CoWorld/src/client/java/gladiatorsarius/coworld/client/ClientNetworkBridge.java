@@ -735,21 +735,12 @@ public final class ClientNetworkBridge {
 					host.session(sessionId);
 				}
 				// Every frame the child sends that is not a reported failure, a completed cycle or a group's install
-				// answer lands here, and the handover relay is the one place that knows what to do with them: the
-				// child's intake room stays with this client, its cached-chunk answer becomes a declaration, and the
-				// rest of its messages go to the real server. Without this wire the host drops them all, so the child
-				// reports an intake room nobody reads and never receives a snapshot this client holds for it.
-				host.onFrame(frame -> {
-					var relay = handovers;
-					long before = relay.intakeRoomReports();
-					relay.fromChild(frame);
-					// A room report is the child saying it can take a batch now, and the snapshots waiting for it have
-					// no arrival of their own to be released on: without this a hold that filled while the child had
-					// no room keeps the unit's snapshot until something unrelated is sent.
-					if (relay.intakeRoomReports() != before) {
-						Minecraft.getInstance().execute(() -> releaseHeldSnapshots(relay));
-					}
-				});
+				// answer lands on the one frame handler below, and the handover relay is the one place that knows what to
+				// do with them: the child's intake room stays with this client, its cached-chunk answer becomes a
+				// declaration, and the rest of its messages go to the real server. Without that wire the host drops them
+				// all, so the child reports an intake room nobody reads and never receives a snapshot this client holds
+				// for it. The host keeps one handler, so there is exactly one registration: a second one replaces the
+				// first and silently drops whatever it handled.
 				host.onFailure(reason -> Minecraft.getInstance().execute(
 					() -> ClientPlayNetworking.send(new CoWorldPackets.SubServerFailed(reason))));
 				host.onGroupInstalled(frame -> {
@@ -783,7 +774,15 @@ public final class ClientNetworkBridge {
 						// per tick, and it would say nothing a reader could act on.
 						return;
 					}
+					var relay = handovers;
+					long before = relay.intakeRoomReports();
 					handovers.fromChild(frame);
+					// A room report is the child saying it can take a batch now, and the snapshots waiting for it have
+					// no arrival of their own to be released on: without this a hold that filled while the child had
+					// no room keeps the unit's snapshot until something unrelated is sent.
+					if (relay.intakeRoomReports() != before) {
+						Minecraft.getInstance().execute(() -> releaseHeldSnapshots(relay));
+					}
 				});
 				host.onCycle(frame -> {
 					CyclePackets.Cycle cycle;
