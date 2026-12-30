@@ -105,6 +105,19 @@ public final class SubServerSnapshotInstall {
 	 * completed tick, version and owner generation. The child level's own tick the install ran at is not part of it;
 	 * the difference between the two clocks is the chunk's offset, and both advance one per completed child tick.
 	 */
+	/**
+	 * The slot a chunk with nothing to write is anchored at.
+	 *
+	 * <p>Any slot will do when the bytes already match, but not literally any: the source track refuses a slot on the
+	 * chunk's edge, because a capture there is not interior to the chunk it claims, and the chunk's own minimum corner
+	 * is on two edges at once. That refused the tracking of nearly every unit chunk that installed with nothing to
+	 * write, so the anchor sits in the middle of the chunk instead.
+	 */
+	static BlockPos interiorSlot(ChunkPos position, int y) {
+		return new BlockPos(position.getMinBlockX() + 8, y, position.getMinBlockZ() + 8);
+	}
+
+	/** The slot a chunk with nothing to write is anchored at. */
 	public record Anchor(ChunkPos position, long completedTick, long version, long generation, BlockPos selected) {
 		public Anchor {
 			Objects.requireNonNull(position, "position");
@@ -301,7 +314,7 @@ public final class SubServerSnapshotInstall {
 			}
 			BlockPos slot;
 			if (Arrays.equals(before, wanted)) {
-				slot = new BlockPos(position.getMinBlockX(), level.getMinY(), position.getMinBlockZ());
+				slot = interiorSlot(position, level.getMinY());
 			} else {
 				var beforeRoot = SnapshotAdapter.decodeRoot(before, limits, snapshot.dimension(), position);
 				var wantedBlocks = wantedRoot.getList("blocks")

@@ -35,6 +35,21 @@ class SubServerSnapshotInstallTest {
 	});
 
 	@Test
+	void aChunkWithNothingToWriteIsAnchoredInsideIt() {
+		// The source track refuses a slot on the chunk's edge, and the chunk's minimum corner is on two edges at once:
+		// that is what refused the tracking of every unit chunk that installed with nothing to write.
+		for (ChunkPos position : List.of(new ChunkPos(4, 5), new ChunkPos(-1, -1), new ChunkPos(-37, 22))) {
+			BlockPos slot = SubServerSnapshotInstall.interiorSlot(position, -64);
+			assertEquals(position.x(), slot.getX() >> 4, "the anchor belongs to the chunk it anchors");
+			assertEquals(position.z(), slot.getZ() >> 4, "the anchor belongs to the chunk it anchors");
+			int x = slot.getX() & 15;
+			int z = slot.getZ() & 15;
+			assertTrue(x > 0 && x < 15 && z > 0 && z < 15,
+				"an edge slot is not interior to the chunk, and the source track refuses it: " + slot);
+		}
+	}
+
+	@Test
 	void anInstallerThatThrowsIsAFailedAttemptRatherThanTheEndOfTheTail() {
 		var result = SubServerSnapshotInstall.Intake.installWith((snapshot, session) -> {
 			throw new IllegalStateException("install exploded");
