@@ -159,7 +159,11 @@ class SourceCycleRelayTest {
 			(dimension, x, z, completedTick) -> resends.add(x + "," + z + "@" + completedTick), diffs);
 	}
 
+	/**
+	 * One cell inside the chunk: z is kept off 0 and 15, because a cell on the chunk's edge is the border band's and
+	 * the relay refuses a tick that changed one. The edge case has its own test, which passes x=0 on purpose.
+	 */
 	private static CanonicalChunkDelta.Slot slot(int x, PlainSlotState before, PlainSlotState after) {
-		return new CanonicalChunkDelta.Slot(new BlockPos(x, 5, 0), before, after);
+		return new CanonicalChunkDelta.Slot(new BlockPos(x, 5, 5), before, after);
 	}
 }
