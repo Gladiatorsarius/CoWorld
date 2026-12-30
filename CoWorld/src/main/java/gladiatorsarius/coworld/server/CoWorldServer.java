@@ -193,13 +193,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static HandBackSnapshotIntake handBackIntake;
 	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
 	private static LocalDestination localDestination;
-<<<<<<< HEAD
 	/** The seam that writes an accepted hand-back member into the real server's own copy at a paused tick tail. */
 	private static HandBackInstalls handBackInstalls;
-=======
 	/** The real server's own source role: it answers the stop it sent itself with the final marker. */
 	private static gladiatorsarius.coworld.server.handover.LocalSource localSource;
->>>>>>> backup-lane-fcaed996
 	/** The entity groups on their way to another owner, reconciled once per completed tick per owned level. */
 	private static EntityTransferCoordinator entityTransfers;
 	/** The members a group in flight holds out of the tick, shared with {@link EntityTickHold}. */
@@ -460,11 +457,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				cycleLanes = ServerCycleLanes.from(ownership.ledger(), handovers,
 					new ServerChunkInstall(new LevelChunkSlots(dimension -> server.getLevel(LevelChunkSlots.key(dimension))),
 						chain.versions()),
-<<<<<<< HEAD
 					config, server::getTickCount);
-				ownership.ledger().onCommit(cycleLanes::committed);
-=======
-					config.disconnectTimeoutTicks(), server::getTickCount);
 				ownership.ledger().onCommit(commit -> {
 					cycleLanes.committed(commit);
 					// The unit is the destination's now; the catch-up relay that carried it there has nothing left to say.
@@ -473,7 +466,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 						relays.retire(destination.sessionId());
 					}
 				});
->>>>>>> backup-lane-fcaed996
 				cycleLanes.relay(CoWorldServer::relayInstalled);
 				inputLanes = new ServerInputLanes();
 				inputPath = new ServerInputPath(
@@ -1160,29 +1152,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			eligibility.remember(wins);
 			if (!offloadEnabled) {
-<<<<<<< HEAD
 				// Nothing is adopted, so no attempt will ever end and report these wins: drop them here rather than
 				// keeping evidence for attempts that never start.
 				forgetUnadopted(eligibility, wins);
-=======
-				// With offloading off nothing adopts these wins, so nothing will ever end them either.
-				for (var win : wins) {
-					eligibility.forget(win.offer().id());
-				}
->>>>>>> backup-lane-fcaed996
 				continue;
 			}
 			for (var win : wins) {
 				if (!eligibleAfterFailure(win.offer(), tick) || !eligibility.stillEligible(win.offer())) {
-<<<<<<< HEAD
-					eligibility.forget(win.offer().id());
-					continue;
-				}
-				if (coordinator.adopt(win.offer(), tick).isEmpty()) {
-					eligibility.forget(win.offer().id());
-					continue;
-				}
-=======
 					decline(win.offer(), tick);
 					continue;
 				}
@@ -1192,8 +1168,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					decline(win.offer(), tick);
 					continue;
 				}
-				coordinator.adopt(win.offer(), tick);
->>>>>>> backup-lane-fcaed996
+				if (coordinator.adopt(win.offer(), tick).isEmpty()) {
+					decline(win.offer(), tick);
+					continue;
+				}
 				CoWorldLog.debug("[ownership] claim adopted offer={} unit={}", win.offer().id(),
 					win.offer().unit());
 			}
@@ -1276,9 +1254,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * coordinator's, exactly as a remote role's message is.
 	 */
 	private static void receiveLocal(CustomPacketPayload payload, MinecraftServer server) {
-<<<<<<< HEAD
 		routeLocal(payload, localDestination, CoWorldServer::forgetHandBack, CoWorldServer::stoppedHandBack,
-			handOver -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, handOver, server));
+			handOver -> {
+				// The stop the coordinator sent to this server as the source comes back here; the source answers it
+				// with the final marker the destination attests against.
+				var source = localSource;
+				if (source != null && source.accept(handOver)) return;
+				receiveHandover(OwnershipLedger.RealServer.INSTANCE, handOver, server);
+			});
 	}
 
 	/**
@@ -1322,14 +1305,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var intake = handBackIntake;
 		if (intake != null) intake.assembly().forget(attemptId);
 =======
-		var destination = localDestination;
-		if (destination != null && destination.accept(payload)) return;
-		// The stop the coordinator sent to this server as the source comes back here; the source answers it with the
-		// final marker the destination attests against.
-		var source = localSource;
-		if (source != null && source.accept(payload)) return;
-		receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server);
->>>>>>> backup-lane-fcaed996
 	}
 
 	/**
