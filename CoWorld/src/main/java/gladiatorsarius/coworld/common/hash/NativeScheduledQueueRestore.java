@@ -38,6 +38,11 @@ public final class NativeScheduledQueueRestore {
 		NativeScheduledTickBoundary.requireScheduledTickBoundary(level, target);
 		var liveBlocks = (LevelChunkTicks<Block>) target.getBlockTicks();
 		var liveFluids = (LevelChunkTicks<Fluid>) target.getFluidTicks();
+		// A chunk the server has not ticked yet still carries its save's ticks packed, and the dedup index below only
+		// describes live rows: unpack first, at the same paused tail vanilla would have unpacked them on, so the
+		// replacement is proved against the rows it actually replaces instead of refusing a chunk it could restore.
+		ScheduledTickCapture.unpack(liveBlocks, level.getGameTime());
+		ScheduledTickCapture.unpack(liveFluids, level.getGameTime());
 		ScheduledTickCapture.requireNoPending(liveBlocks);
 		ScheduledTickCapture.requireNoPending(liveFluids);
 		var oldBlocks = liveBlocks.getAll().toList();
