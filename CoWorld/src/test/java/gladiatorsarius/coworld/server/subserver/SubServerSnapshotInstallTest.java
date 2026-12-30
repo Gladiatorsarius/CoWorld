@@ -66,9 +66,11 @@ class SubServerSnapshotInstallTest {
 	private SubServerSnapshotInstall.Intake intake(UUID session, Set<ChunkPos> offered, int capacity) {
 		var unit = new TransferUnit(WORLD, offered);
 		var offers = new SubServerOffers();
+		// An offer names a source generation for every member it carries; a unit with one chunk missing one is not an
+		// offer this child can accept.
+		var generations = offered.stream().collect(java.util.stream.Collectors.toMap(chunk -> chunk, chunk -> 1L));
 		assertTrue(offers.offer(new HandoverPackets.Offer(7L, unit, HandoverPackets.OwnerRef.REAL_SERVER,
-			new HandoverPackets.OwnerRef(session), Map.of(offered.iterator().next(), 1L)), session),
-			"the offer is this session's");
+			new HandoverPackets.OwnerRef(session), generations), session), "the offer is this session's");
 		assertTrue(ownership.session(session), "the child knows the session its link was accepted for");
 		return new SubServerSnapshotInstall.Intake(ownership, offers, new SubServerChunkVersions(), capacity);
 	}
