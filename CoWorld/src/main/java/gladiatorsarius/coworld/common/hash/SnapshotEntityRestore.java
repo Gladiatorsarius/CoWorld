@@ -85,7 +85,8 @@ public final class SnapshotEntityRestore {
 	 * they are the player this destination is connected to, or the first identity that still refuses.
 	 */
 	record IdentityDecision(Set<UUID> kept, UUID refused) {
-		boolean refused() {
+		/** Whether an identity refused the replacement; {@code refused()} is the record's own accessor. */
+		boolean hasRefusal() {
 			return refused != null;
 		}
 	}
@@ -146,7 +147,7 @@ public final class SnapshotEntityRestore {
 		var currentIds = new HashSet<UUID>();
 		for (var entity : current) currentIds.add(entity.getUUID());
 		var identities = decideIdentities(memberIds, heldElsewhere, playersElsewhere, currentIds);
-		if (identities.refused()) {
+		if (identities.hasRefusal()) {
 			return new Result(Outcome.REFUSED_IDENTITY_IN_USE, identities.refused().toString());
 		}
 		if (!identities.kept().isEmpty()) {

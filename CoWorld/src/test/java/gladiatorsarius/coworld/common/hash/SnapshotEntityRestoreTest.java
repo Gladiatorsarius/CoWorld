@@ -18,7 +18,7 @@ class SnapshotEntityRestoreTest {
 	void aPlayerTheDestinationHoldsIsKeptInsteadOfRefusingTheChunk() {
 		var decision = SnapshotEntityRestore.decideIdentities(Set.of(PLAYER), Set.of(PLAYER), Set.of(PLAYER), Set.of());
 
-		assertFalse(decision.refused(), "the player connected here is the same player, not a duplicate");
+		assertFalse(decision.hasRefusal(), "the player connected here is the same player, not a duplicate");
 		assertEquals(Set.of(PLAYER), decision.kept());
 	}
 
@@ -27,7 +27,7 @@ class SnapshotEntityRestoreTest {
 		var decision = SnapshotEntityRestore.decideIdentities(Set.of(MOB, PLAYER), Set.of(MOB, PLAYER), Set.of(PLAYER),
 			Set.of());
 
-		assertTrue(decision.refused(), "a mob whose identity the level already holds is a duplicate");
+		assertTrue(decision.hasRefusal(), "a mob whose identity the level already holds is a duplicate");
 		assertEquals(MOB, decision.refused());
 		assertTrue(decision.kept().isEmpty(), "a refused replacement keeps nothing");
 	}
@@ -36,7 +36,7 @@ class SnapshotEntityRestoreTest {
 	void anIdentityTheChunkItselfHoldsIsNotHeldElsewhere() {
 		var decision = SnapshotEntityRestore.decideIdentities(Set.of(MOB), Set.of(MOB), Set.of(), Set.of(MOB));
 
-		assertFalse(decision.refused(), "the chunk's own member is replaced, not duplicated");
+		assertFalse(decision.hasRefusal(), "the chunk's own member is replaced, not duplicated");
 		assertTrue(decision.kept().isEmpty());
 	}
 
