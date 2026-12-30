@@ -92,7 +92,12 @@ public final class NativeScheduledRandom {
 
 	/** A missing claim leaves the callback on its original vanilla source; a claimed one never falls back. */
 	public static RandomSource select(Claim claim, BlockPos pos, RandomSource vanilla) {
-		return claim == null ? vanilla : claim.take(pos);
+		if (claim == null) {
+			AdapterRngRouting.unscoped();
+			return vanilla;
+		}
+		AdapterRngRouting.routed();
+		return claim.take(pos);
 	}
 
 	public static final class Claim {
