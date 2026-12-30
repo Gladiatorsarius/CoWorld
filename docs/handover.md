@@ -44,7 +44,7 @@ The offer timeout starts when the real server creates the attempt and sends its 
 
 ## Role collapse
 
-Source and destination name simulation roles, not necessarily remote machines. When the real server is source, its local simulation supplies the snapshot/final marker and stops at M; the remote destination still confirms installation before commitment. When it is destination, it installs the source state locally and records readiness/final installation itself before committing and starting M+1. Between two sub-servers, it relays both sides. Local calls replace self-addressed packets, not readiness, stop, generation checks or the serialized commit/abort decision. A chunk already owned by the intended destination needs no ownership transfer.
+Source and destination name simulation roles, not necessarily remote machines. When the real server is source, its local simulation supplies the snapshot/final marker and stops at M - the in-process source takes the stop the coordinator sends, names the tick its own simulation had completed and the frontier one tick past it, and answers with the final marker exactly as a sub-server source does; the remote destination still confirms installation before commitment. When it is destination, it installs the source state locally and records readiness/final installation itself before committing and starting M+1. Between two sub-servers, it relays both sides. Local calls replace self-addressed packets, not readiness, stop, generation checks or the serialized commit/abort decision. A chunk already owned by the intended destination needs no ownership transfer.
 
 ## The child's destination role
 

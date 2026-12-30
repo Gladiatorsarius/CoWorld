@@ -191,6 +191,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static HandBackSnapshotIntake handBackIntake;
 	/** The real server's own destination role for a hand-back: it answers readiness and installation. */
 	private static LocalDestination localDestination;
+	/** The real server's own source role: it answers the stop it sent itself with the final marker. */
+	private static gladiatorsarius.coworld.server.handover.LocalSource localSource;
 	/** The entity groups on their way to another owner, reconciled once per completed tick per owned level. */
 	private static EntityTransferCoordinator entityTransfers;
 	/** The members a group in flight holds out of the tick, shared with {@link EntityTickHold}. */
@@ -389,6 +391,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					HandBackEligibility.Reason.ROUTINE, config.vanillaPlayerHandoverReleaseDistance()));
 				startShadowVerification(server, config, ownership.ledger());
 			}
+			localSource = handovers == null ? null
+				: new gladiatorsarius.coworld.server.handover.LocalSource(
+					payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server),
+					server::getTickCount);
 			if (handovers != null && chunkSnapshots != null && chunkCaptures != null) {
 				// The source's own deltas: a unit this server is handing to a child is carried to that child as cycles,
 				// from the bytes its snapshot sent, so the child's copy holds the state a stop asks it to attest.
@@ -485,6 +491,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			handBackIntake = null;
 			if (localDestination != null) localDestination.clear();
 			localDestination = null;
+			localSource = null;
 			if (entityTransfers != null) entityTransfers.clear();
 			entityTransfers = null;
 			EntityTickHold.clear();
@@ -1209,6 +1216,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static void receiveLocal(CustomPacketPayload payload, MinecraftServer server) {
 		var destination = localDestination;
 		if (destination != null && destination.accept(payload)) return;
+		// The stop the coordinator sent to this server as the source comes back here; the source answers it with the
+		// final marker the destination attests against.
+		var source = localSource;
+		if (source != null && source.accept(payload)) return;
 		receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server);
 	}
 
