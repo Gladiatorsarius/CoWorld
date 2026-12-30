@@ -344,12 +344,24 @@ public final class SubServerCycleDriver {
 
 	/** The production source: one restricted track per chunk, driven through the staging that owns the tail rules. */
 	private static final class StagingSource implements Source {
-		private final ResidentChunkSourceOutputStaging staging;
+		/**
+		 * One staging per chunk, because a staging holds exactly one active attempt: a single one for the level meant
+		 * that starting a second chunk's track retired the first chunk's attempt, so every chunk but the newest was
+		 * refused at its next capture with "native source authority or eligibility expired" and dropped. A unit of
+		 * four members then produced one cycle and stopped.
+		 */
+		private final Map<ChunkPos, ResidentChunkSourceOutputStaging> stagings = new java.util.HashMap<>();
+		private final ServerLevel level;
+		private final CanonicalReader.Limits limits;
 		private final SubServerChunkRandoms randoms;
 		private final Identifier dimension;
 
+		/** One chunk's staging attempt, so a tail reaches the staging that owns it. */
+		private record Active(ChunkPos chunk, ResidentChunkSourceDriver.Attempt attempt) { }
+
 		StagingSource(ServerLevel level, CanonicalReader.Limits limits, SubServerChunkRandoms randoms) {
-			this.staging = new ResidentChunkSourceOutputStaging(level, limits);
+			this.level = level;
+			this.limits = limits;
 			this.randoms = randoms;
 			this.dimension = level.dimension().identifier();
 		}
@@ -357,18 +369,25 @@ public final class SubServerCycleDriver {
 		@Override
 		public Object begin(LevelChunk chunk, ChunkCatchUp.Scope scope, BlockPos selected, ChunkCatchUp.Boundary first,
 				BooleanSupplier current) {
-			return staging.begin(chunk, scope, selected, first, randoms.partitions(dimension), current);
+			var perChunk = stagings.computeIfAbsent(chunk.getPos(),
+				position -> new ResidentChunkSourceOutputStaging(level, limits));
+			return new Active(chunk.getPos(),
+				perChunk.begin(chunk, scope, selected, first, randoms.partitions(dimension), current));
 		}
 
 		@Override
 		public Optional<ResidentChunkSourceDriver.Output> onTail(Object attempt, long logical,
 				List<? extends Entity> entities) {
-			return staging.onTail((ResidentChunkSourceDriver.Attempt) attempt, logical, entities);
+			var active = (Active) attempt;
+			var perChunk = stagings.get(active.chunk());
+			return perChunk == null ? Optional.empty() : perChunk.onTail(active.attempt(), logical, entities);
 		}
 
 		@Override
 		public void retire(Object attempt) {
-			staging.retire((ResidentChunkSourceDriver.Attempt) attempt);
+			var active = (Active) attempt;
+			var perChunk = stagings.remove(active.chunk());
+			if (perChunk != null) perChunk.retire(active.attempt());
 		}
 	}
 }
