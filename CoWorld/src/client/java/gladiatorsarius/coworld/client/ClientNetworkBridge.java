@@ -596,6 +596,29 @@ public final class ClientNetworkBridge {
 					}
 					Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(answer));
 				});
+				// A hand-back state the child sends back for the real server: the snapshot travels up as the payload the
+				// real server's gate reads, and every other handover step the child sends goes up as itself.
+				host.onFrame(frame -> {
+					if (SnapshotRelay.isSnapshotFrame(frame)) {
+						SnapshotPackets.Snapshot snapshot;
+						try {
+							snapshot = SnapshotRelay.payload(frame);
+						} catch (RuntimeException undecodable) {
+							CoWorldLog.debug("[handover] child hand-back state dropped reason={}",
+								undecodable.getMessage());
+							return;
+						}
+						Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(snapshot));
+						return;
+					}
+					if (!HandoverRelay.isHandoverFrame(frame)) {
+						// The link carries other traffic too - an input watermark or a player position every tick - and
+						// it has its own readers. It is dropped silently rather than logged: a line here would be one
+						// per tick, and it would say nothing a reader could act on.
+						return;
+					}
+					handovers.fromChild(frame);
+				});
 				host.onCycle(frame -> {
 					CyclePackets.Cycle cycle;
 					try {

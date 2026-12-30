@@ -76,6 +76,19 @@ public final class HandoverRelay {
 		}
 	}
 
+	/**
+	 * Whether this frame is one of the messages this relay carries, so a reader can route it without trying to decode
+	 * another kind. The link carries input and cycle frames too, and they are not handover messages.
+	 */
+	public static boolean isHandoverFrame(byte[] frame) {
+		if (frame == null || frame.length < 2) return false;
+		return switch (frame[0]) {
+			case OFFER, STOP, COMMIT, ABORT, READY, FINAL_MARKER, INSTALLED, ABORT_APPLIED, HASH_REQUEST, HASH_REPLY,
+				PLAYER_STATE, PLAYER_POSITION, PLAYER_RELEASE, SHADOW_REQUEST, SHADOW_REPORT -> true;
+			default -> false;
+		};
+	}
+
 	/** The handover message one frame carries. */
 	public static CustomPacketPayload payload(byte[] frame) {
 		if (frame == null || frame.length < 2 || frame.length > MAX_FRAME_BYTES) {

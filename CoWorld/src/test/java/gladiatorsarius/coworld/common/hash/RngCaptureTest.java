@@ -52,6 +52,38 @@ class RngCaptureTest {
 		return RngCapture.capture(source).orElseThrow();
 	}
 
+	/**
+	 * adapter.md's test plan names Gaussian parity beside the bit-exact doubles: a legacy source that has drawn an odd
+	 * number of Gaussians holds the next one in its own two fields, and a capture that reads only the seed loses it, so
+	 * the restored stream answers a different Gaussian while its ints still match.
+	 */
+	@ParameterizedTest
+	@ValueSource(longs = {0L, 7L, -1L, 25214903917L, 281474976710655L, 0x123456789ABCL})
+	void restoresThePendingGaussianAndItsParity(long seed) {
+		LegacyRandomSource original = new LegacyRandomSource(seed);
+		// An odd count leaves the next Gaussian cached in the source, which is the state the capture has to carry.
+		original.nextGaussian();
+		RngCapture.State state = capture(original);
+		assertTrue(state.haveNextNextGaussian(), "an odd draw count must leave a cached Gaussian in the state");
+		assertEquals(original.nextGaussian(), restored(state).nextGaussian(),
+			"the restored stream must answer the cached Gaussian the source was holding");
+
+		LegacyRandomSource even = new LegacyRandomSource(seed);
+		even.nextGaussian();
+		even.nextGaussian();
+		RngCapture.State evenState = capture(even);
+		assertFalse(evenState.haveNextNextGaussian(),
+			"an even draw count must leave no cached Gaussian in the state");
+		assertEquals(even.nextGaussian(), restored(evenState).nextGaussian(),
+			"a stream with no cached Gaussian must restore the one it would have drawn next");
+	}
+
+	private static RandomSource restored(RngCapture.State state) {
+		RandomSource source = new LegacyRandomSource(0);
+		RngCapture.restore(source, state);
+		return source;
+	}
+
 	@ParameterizedTest
 	@ValueSource(longs = {0L, 1L, -1L, 25214903917L, 281474976710655L, 0x123456789ABCL})
 	void restoresLegacyIntContinuation(long seed) {
