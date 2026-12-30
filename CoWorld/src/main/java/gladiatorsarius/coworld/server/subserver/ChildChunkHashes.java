@@ -124,14 +124,14 @@ public final class ChildChunkHashes {
 	 * many it does not, and how many it could not answer yet. The count the method returns is the first of the three
 	 * plus nothing, so a line that only carried it could not tell "the world is empty" from "the scan is still running".
 	 */
-	public record Presence(int present, int absent, int unknown) {
+	public record Counts(int present, int absent, int unknown) {
 	}
 
-	private Presence lastPresence = new Presence(0, 0, 0);
+	private Counts lastCounts = new Counts(0, 0, 0);
 
 	/** What the last {@link #accept} found, for the line that reports one question. */
-	public Presence lastPresence() {
-		return lastPresence;
+	public Counts lastCounts() {
+		return lastCounts;
 	}
 
 	public int accept(HashRelay.Request request, long tick) {
@@ -162,7 +162,7 @@ public final class ChildChunkHashes {
 				case ABSENT -> absent++;
 			}
 		}
-		lastPresence = new Presence(accepted, absent, unknown);
+		lastCounts = new Counts(accepted, absent, unknown);
 		return accepted;
 	}
 
