@@ -906,18 +906,28 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(
 			GroupPackets.EntityGroupState.TYPE,
 			(payload, context) -> toChild(GroupRelay.frame(payload)));
-		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Offer.TYPE,
-			(payload, context) -> handovers.toChild(payload));
-		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Stop.TYPE,
-			(payload, context) -> handovers.toChild(payload));
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Offer.TYPE, (payload, context) -> {
+			// The child can install nothing until this unit is prepared, so its snapshots go out before the view
+			// square the hold is already carrying.
+			snapshotHold.prefer(payload.unit().dimension(), payload.unit().chunks());
+			handovers.toChild(payload);
+		});
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Stop.TYPE, (payload, context) -> {
+			snapshotHold.clearPreferred();
+			handovers.toChild(payload);
+		});
 		// The destination's own step: the coordinator sends the marker to the destination, and a child destination
 		// reaches it only through this client.
 		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.FinalMarker.TYPE,
 			(payload, context) -> handovers.toChild(payload));
-		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Commit.TYPE,
-			(payload, context) -> handovers.toChild(payload));
-		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE,
-			(payload, context) -> handovers.toChild(payload));
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Commit.TYPE, (payload, context) -> {
+			snapshotHold.clearPreferred();
+			handovers.toChild(payload);
+		});
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE, (payload, context) -> {
+			snapshotHold.clearPreferred();
+			handovers.toChild(payload);
+		});
 		ClientPlayNetworking.registerGlobalReceiver(SyncPackets.WorldManifest.TYPE, (payload, context) -> {
 			PacketSender sender = context.responseSender();
 			context.client().execute(() -> onWorldManifest(sender, payload));
