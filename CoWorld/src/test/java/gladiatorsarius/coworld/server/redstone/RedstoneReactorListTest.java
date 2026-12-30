@@ -49,10 +49,14 @@ import org.junit.jupiter.api.TestFactory;
 class RedstoneReactorListTest {
     /** The bundle's signal readers, which a read made inside any method names in its class's constant pool. */
     private static final Set<String> READ_CALLS = Set.of(
-        "getNeighborSignal", "hasSignal", "getSignal", "getDirectSignal", "getDirectSignalTo",
+        "hasNeighborSignal", "getNeighborSignal", "hasSignal", "getSignal", "getDirectSignal", "getDirectSignalTo",
         "getControlInputSignal", "getAlternateSignal", "getInputSignal");
 
-    /** Blocks whose whole job is to read a signal, which is what the scan has to see to be worth anything. */
+    /**
+     * Blocks whose whole job is to read a signal, which is what the scan has to see to be worth anything. A rail is
+     * not here: its junction switches on a neighbour signal, but this bundle gives it no neighbour-signal call for the
+     * scan to see, so it is on the list from the wiki and from a lead who confirmed the behaviour, not from the scan.
+     */
     private static final Map<String, Block> KNOWN_READERS = new LinkedHashMap<>();
 
     static {
@@ -66,7 +70,6 @@ class RedstoneReactorListTest {
         KNOWN_READERS.put("piston", Blocks.PISTON);
         KNOWN_READERS.put("observer", Blocks.OBSERVER);
         KNOWN_READERS.put("tnt", Blocks.TNT);
-        KNOWN_READERS.put("rail", Blocks.RAIL);
         KNOWN_READERS.put("redstone-wire", Blocks.REDSTONE_WIRE);
     }
 
