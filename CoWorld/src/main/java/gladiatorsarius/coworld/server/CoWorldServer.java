@@ -463,7 +463,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					// The unit is the destination's now; the catch-up relay that carried it there has nothing left to say.
 					var relays = sourceRelays;
 					if (relays != null && commit.ownership().owner() instanceof OwnershipLedger.SubServer destination) {
-						relays.retire(destination.sessionId());
+						relays.retire(destination.sessionId(), commit.offer().unit());
 					}
 				});
 				cycleLanes.relay(CoWorldServer::relayInstalled);
