@@ -203,9 +203,9 @@ public final class SubServerCycleDriver {
 			// that skips a chunk this child still holds would be a false progress claim. Stop emitting; the session
 			// then ages out and the real server reclaims.
 			for (ChunkPos chunk : lost) {
-				var track = tracked.remove(chunk);
-				nextTick.remove(chunk);
-				if (track != null) source.retire(track.attempt());
+				// The same path a caller's retirement takes, so the frontier a lost chunk was named in goes with it: a
+				// frontier that still names a chunk nothing tracks is a seed the next tail cannot project a cycle from.
+				retire(chunk);
 			}
 			return Optional.empty();
 		}

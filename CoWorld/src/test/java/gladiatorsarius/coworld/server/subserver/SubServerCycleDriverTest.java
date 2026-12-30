@@ -48,6 +48,9 @@ class SubServerCycleDriverTest {
 	private static final long WATERMARK = 3L;
 	private static final BlockPos SELECTED = new BlockPos(CHUNK.getMinBlockX() + 8, 0, CHUNK.getMinBlockZ() + 8);
 	private static final History HISTORY = new History(DIMENSION.toString(), HISTORY_ID);
+	/** A second unit's history, which is what makes the second chunk of this test a separate stream. */
+	private static final History OTHER_HISTORY = new History(DIMENSION.toString(),
+		new UUID(0L, 0xB0B0L));
 
 	private final FakeSource source = new FakeSource();
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
@@ -77,7 +80,11 @@ class SubServerCycleDriverTest {
 	}
 
 	private void track(ChunkPos chunk) {
-		assertTrue(driver.track(null, scope(chunk), SELECTED, boundary(TICK, VERSION), HISTORY, List.of()),
+		track(chunk, HISTORY);
+	}
+
+	private void track(ChunkPos chunk, History history) {
+		assertTrue(driver.track(null, scope(chunk), SELECTED, boundary(TICK, VERSION), history, List.of()),
 			"the baseline is accepted");
 	}
 
@@ -332,8 +339,8 @@ class SubServerCycleDriverTest {
 			new byte[] {1}));
 		source.answer(OTHER_CHUNK, new ResidentChunkSourceDriver.Baseline(scope(OTHER_CHUNK), boundary(TICK, VERSION),
 			new byte[] {1}));
-		track(CHUNK);
-		track(OTHER_CHUNK);
+		track(CHUNK, HISTORY);
+		track(OTHER_CHUNK, OTHER_HISTORY);
 		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
 		source.refuseNext(OTHER_CHUNK, "native source changed outside the supported slot");
 
