@@ -39,7 +39,7 @@ public final class BandCaptureWiringGameTest {
 		// Tracking is bounded to the claim square a player stands in, so the wiring is proven the way production
 		// reaches it: a player stands in the square, and the server's own chunk-load handler observes what loads there.
 		var player = helper.makeMockServerPlayerInLevel();
-		player.moveTo(origin.getX() + 0.5, origin.getY() + 0.5, origin.getZ() + 0.5, 0.0f, 0.0f);
+		player.setPos(origin.getX() + 0.5, origin.getY() + 0.5, origin.getZ() + 0.5);
 		helper.assertTrue(player.chunkPosition().x() == (origin.getX() >> 4)
 				&& player.chunkPosition().z() == (origin.getZ() >> 4),
 			"the standing player is not in the square this test loads, so nothing here is tracked: player="
