@@ -294,6 +294,8 @@ public final class HandoverCoordinator {
 			awaitingSaid.remove(offer.id());
 			begun.remove(offer.id());
 			ended(offer.id());
+			// An expired attempt will never be asked about again, so the rule's evidence for it goes with it.
+			forgetRule(offer);
 			var payload = abortPayload(abort);
 			if (abort.cancelStop()) unconfirmed.put(offer.id(), new Unconfirmed(offer, payload, now + ABORT_RETRY_TICKS));
 			dispatchAbort(offer, payload, now);
@@ -536,6 +538,8 @@ public final class HandoverCoordinator {
 		begun.remove(offer.id());
 		// The attempt is over from here, whether or not the ledger still has a reservation to retire.
 		ended(offer.id());
+		// An applied abort ends the attempt for good, so the rule keeps no evidence for it.
+		forgetRule(offer);
 		var abort = ledger.abort(offer);
 		if (abort.isEmpty()) return;
 		var payload = abortPayload(abort.get());

@@ -228,6 +228,8 @@ public final class ClaimRounds {
             awayUnitsThisRound.clear();
             awayCountTick = tick;
         }
+        // The measure is this round's, not the process's: the line it feeds says where this round lost its seeds.
+        resetMeasure();
         var round = new RoundFacts(facts);
         var samples = new ArrayList<Sample>(seeds.size());
         var byUnit = new HashMap<TransferUnit, Sample>(seeds.size());
