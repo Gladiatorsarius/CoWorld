@@ -1085,9 +1085,11 @@ public final class SubServerAgent {
 	}
 
 	/**
-	 * Start producing every member of a committed unit the driver is not already producing. A member that was tracked
-	 * while the unit was only being prepared keeps its track; one whose track was dropped when the attempt's authority
-	 * expired starts again at the anchor its install named, which is the boundary the unit's own history is built from.
+	 * Start producing every member of a committed unit the driver is not already producing at the commit's generation.
+	 * A member that was tracked while the unit was only being prepared is re-tracked, not kept: its track's authority
+	 * is the generation the preparation ran at, and a unit changes hands at the commit, so every capture from that
+	 * track is refused as expired and the child owns a unit it never simulates. A member already tracked at this
+	 * generation keeps its track, so a commit that changes nothing does not reset a frontier.
 	 */
 	private void retrackCommitted() {
 		Committed next;
@@ -1095,15 +1097,22 @@ public final class SubServerAgent {
 			for (var member : next.unit().chunks()) {
 				ServerLevel level = levelFor(next.unit().dimension());
 				if (level == null || !level.hasChunk(member.x(), member.z())) continue;
-				if (driverFor(level).tracks(member)) continue;
+				var driver = driverFor(level);
+				if (driver.trackedGeneration(member).orElse(Long.MIN_VALUE) == next.generation()) continue;
 				var anchor = versions.installedAnchor(next.unit().dimension(), member).orElse(null);
 				if (anchor == null) {
 					CoWorldLog.info("[subserver] chunk tracking refused chunk={} reason={}",
 						member.x() + "," + member.z(), "the committed chunk was never installed here");
 					continue;
 				}
-				trackAt(level, next.unit().dimension(), member, anchor.completedTick(), anchor.version(),
-					next.generation(), BlockPos.ZERO);
+				// A track the preparation already advertised a boundary from restarts there, not at the install's
+				// boundary: the real server holds that advertised tick, so restarting behind it is a cycle it refuses
+				// as a missed tick, and the unit would publish nothing a second way.
+				var advertised = driver.completed(next.unit().dimension(), member).orElse(null);
+				long completedTick = advertised == null ? anchor.completedTick() : advertised.completedTick();
+				long version = advertised == null ? anchor.version() : advertised.version();
+				trackAt(level, next.unit().dimension(), member, completedTick, version, next.generation(),
+					BlockPos.ZERO);
 			}
 		}
 	}
