@@ -1074,8 +1074,20 @@ public final class SubServerAgent {
 		var scope = new ChunkCatchUp.Scope(UUID.randomUUID(), snapshot.dimension(), anchor.position(),
 			anchor.generation());
 		var boundary = new ChunkCatchUp.Boundary(anchor.completedTick(), anchor.version());
-		if (!driverFor(level).track(chunk, scope, anchor.selected(), boundary, history,
-				entitiesOf(level, anchor.position()))) {
+		boolean tracked;
+		try {
+			tracked = driverFor(level).track(chunk, scope, anchor.selected(), boundary, history,
+				entitiesOf(level, anchor.position()));
+		} catch (IllegalArgumentException refused) {
+			// The source track proves its own preconditions and throws when one of them fails - the selected slot is
+			// not interior to this chunk, is outside the build height, or the chunk is not the resident singleton the
+			// scope names. That is a refusal of this unit, not a reason to end the server's tick loop: a child that
+			// throws here takes every later link down with it, which is what a crash in this path costs.
+			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
+				anchor.position().x() + "," + anchor.position().z(), refused.getMessage());
+			return;
+		}
+		if (!tracked) {
 			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
 				anchor.position().x() + "," + anchor.position().z(), "the baseline was not verified");
 		}
