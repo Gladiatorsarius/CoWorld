@@ -539,6 +539,30 @@ public final class SubServerSnapshotInstall {
 		 * already installed, and one that arrives when the queue is full are refused: a refused snapshot costs a
 		 * fresh attempt, while a queue that grows without a bound would cost the child its memory.
 		 */
+		/** Whether this session is offered the snapshot's chunk, which is what makes it part of a unit being prepared. */
+		private boolean offered(UUID session, SnapshotPackets.Snapshot snapshot) {
+			return offers.offeredGeneration(session, new ChunkPos(snapshot.x(), snapshot.z())).isPresent();
+		}
+
+		/**
+		 * Drop the oldest queued snapshot that belongs to no offer, to make room for one that does. A view snapshot
+		 * dropped here is one the client can send again; the unit's snapshot it made room for is the one the attempt
+		 * cannot proceed without.
+		 */
+		private boolean makeRoomFor(UUID session) {
+			for (var iterator = waiting.iterator(); iterator.hasNext();) {
+				var queued = iterator.next();
+				if (offered(session, queued)) continue;
+				iterator.remove();
+				deferrals.remove(new Key(queued.dimension().toString(),
+					new ChunkPos(queued.x(), queued.z())));
+				CoWorldLog.debug("[subserver] snapshot dropped chunk={} reason={}",
+					queued.x() + "," + queued.z(), "a unit being prepared needed the room");
+				return true;
+			}
+			return false;
+		}
+
 		public synchronized boolean accept(SnapshotPackets.Snapshot snapshot) {
 			if (snapshot == null) return false;
 			var session = ownership.session();
@@ -562,9 +586,15 @@ public final class SubServerSnapshotInstall {
 				boolean replacing = waiting.removeIf(queued -> sameChunk(queued, snapshot) && olderThan(queued, snapshot));
 				if (replacing) deferrals.remove(key);
 				if (waiting.size() >= capacity) {
-					CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-						snapshot.x() + "," + snapshot.z(), "the intake is full");
-					return false;
+					// A unit being prepared must not lose its turn to the view chunks queued ahead of it: the whole
+					// chain waits on that unit's snapshot, and refusing it costs the attempt its preparation. It takes
+					// the place of the oldest queued snapshot no offer covers; an intake full of offered chunks still
+					// refuses, because the unit's own snapshots are what the room is for.
+					if (!offered(session.get(), snapshot) || !makeRoomFor(session.get())) {
+						CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+							snapshot.x() + "," + snapshot.z(), "the intake is full");
+						return false;
+					}
 				}
 				var held = pending.get(key);
 				var heldSnapshot = held == null ? null : snapshotOf(held.state());
