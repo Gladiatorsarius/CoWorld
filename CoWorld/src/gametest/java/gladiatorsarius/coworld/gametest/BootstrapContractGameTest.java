@@ -4,15 +4,23 @@ import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
 import gladiatorsarius.coworld.client.subserver.SubServerRuntime;
 import gladiatorsarius.coworld.client.subserver.SubServerTransport;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
+import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
+import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 import gladiatorsarius.coworld.common.sync.CachePublisher;
+import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.arbitration.SessionTpsWindows;
 import gladiatorsarius.coworld.server.arbitration.TpsGuard;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
@@ -23,8 +31,11 @@ import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -37,6 +48,7 @@ import java.security.MessageDigest;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -48,7 +60,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@link CacheDirectoryManager} and {@link SubServerLink} - against a real filesystem and real loopback sockets on
  * this server. The one thing a game test cannot do is start the child JVM itself: that needs a second Minecraft
  * process, so the process boundary is the only seam a test stands in for, and the plan and the link either side of
- * it are the real ones.
+ * it are the real ones. The two joints behind that boundary are here as well: the snapshot a client frames for its
+ * child installs at the child's own tail, and the level an offer installs is the one the child's scaffold boots.
  */
 public final class BootstrapContractGameTest {
 	private static final UUID SESSION = UUID.fromString("00000000-0000-4000-8000-000000000031");
@@ -56,6 +69,7 @@ public final class BootstrapContractGameTest {
 	private static final UUID WORLD = UUID.fromString("00000000-0000-4000-8000-000000000033");
 	private static final UUID OTHER_WORLD = UUID.fromString("00000000-0000-4000-8000-000000000034");
 	private static final int HEAP_MB = 1024;
+	private static final long GENERATION = 3;
 
 	/**
 	 * The child is the revision's own dedicated server: the running client's java, the revision's versions and
@@ -159,6 +173,8 @@ public final class BootstrapContractGameTest {
 				byte[] written = SubServerLink.tokenFromText(Files.readString(plan.tokenFile()));
 				helper.assertTrue(java.util.Arrays.equals(written, plan.token()),
 					"the file carries exactly the launch's token, which is how the child proves the link");
+				helper.assertTrue(plan.command().contains("-D" + SubServerLink.TOKEN_FILE_PROPERTY + "=" + plan.tokenFile()),
+					"the plan tells the child which file holds the token it has to prove: " + plan.command());
 				Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(plan.tokenFile());
 				helper.assertTrue(permissions.equals(Set.of(PosixFilePermission.OWNER_READ,
 						PosixFilePermission.OWNER_WRITE)),
@@ -348,6 +364,132 @@ public final class BootstrapContractGameTest {
 	}
 
 	/**
+	 * The child boots the world the offer installed, not a generated one: the level directory an install writes has to be
+	 * the directory the child's own scaffold names. A dedicated server reads {@code level-name} from its
+	 * {@code server.properties} and generates a fresh world when that directory holds nothing, and a generated world is
+	 * never synced data, so a name that disagrees with the install silently throws the offered world away.
+	 */
+	@GameTest
+	public void theChildBootsTheLevelTheOfferedWorldWasInstalledInto(GameTestHelper helper) {
+		try {
+			Path cache = Files.createTempDirectory("coworld-bootstrap-level");
+			SyncManifest manifest = publish(cache);
+			SubServerRuntime.Plan plan = new SubServerRuntime().prepare(cache, manifest, HEAP_MB, () -> false);
+			try {
+				Path level = SubServerRuntime.levelDirectory(plan.workingDirectory(), manifest.worldUuid());
+				String properties = Files.readString(cache.resolve(SubServerRuntime.SERVER_PROPERTIES));
+				helper.assertTrue(level.getParent().equals(plan.workingDirectory()),
+					"the child's level lives in its own working directory, not inside the revision: " + level);
+				helper.assertTrue(properties.contains("level-name=" + level.getFileName()),
+					"the child boots the directory an installed world is written into: " + properties);
+				helper.succeed();
+			} finally {
+				plan.retention().close();
+			}
+		} catch (Exception failure) {
+			helper.fail("the child's level directory and its own scaffold disagree: " + failure);
+		}
+	}
+
+	/**
+	 * The snapshot link: the frame a client builds for its child travels the real loopback link, and the child's own side
+	 * reads it, decodes it and installs it into the level for the unit it was committed. A child that cannot take the
+	 * snapshots it is sent has nothing to simulate, so this is the link a handover would otherwise stall on.
+	 *
+	 * <p>Both sides are the production ones: {@link SubServerTransport} connects with the launch's token,
+	 * {@link SubServerLink} serves that handshake and reads the frames, {@link SnapshotRelay} frames and reassembles them,
+	 * and {@link SubServerSnapshotInstall} installs the result at the level's own tail.
+	 */
+	@GameTest
+	public void aSnapshotFramedForTheLinkInstallsInTheChildsLevel(GameTestHelper helper) {
+		var position = helper.absolutePos(new BlockPos(0, 1, 0));
+		var chunk = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
+		var sent = new AtomicReference<Snapshot>();
+		var received = new AtomicReference<Snapshot>();
+		var installed = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var problem = new AtomicReference<String>();
+		var ready = new CountDownLatch(1);
+		var frames = new AtomicReference<List<byte[]>>();
+		var clientLink = new AtomicReference<SubServerTransport>();
+		ServerSocket listener;
+		Socket child;
+		try {
+			listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+			byte[] token = SubServerLink.randomToken(new java.security.SecureRandom());
+			Thread client = new Thread(() -> sendFrames(listener.getLocalPort(), token, ready, frames, clientLink, problem),
+				"coworld-gametest-snapshot-client");
+			client.setDaemon(true);
+			client.start();
+			// The child's own side of the link: it accepts, serves the token handshake, and then reads frames.
+			child = listener.accept();
+			child.setSoTimeout(5000);
+			SubServerLink.serveHandshake(child.getInputStream(), child.getOutputStream(), token);
+		} catch (Exception failure) {
+			helper.fail("the child side of the snapshot link never came up: " + failure);
+			return;
+		}
+		var assembler = new SnapshotRelay.Assembler(60_000_000_000L, System::nanoTime);
+		var probe = TickProbe.open(server -> {
+			ServerLevel level = helper.getLevel();
+			if (!resident(level, chunk)) {
+				problem.set("the chunk is not resident at the tail: " + chunk);
+				return true;
+			}
+			var snapshot = snapshot(level, chunk, capture(level, chunk));
+			sent.set(snapshot);
+			try {
+				frames.set(SnapshotRelay.frames(snapshot, 1));
+			} catch (RuntimeException unframable) {
+				problem.set("the snapshot could not be framed for the link: " + unframable.getMessage());
+				return true;
+			}
+			ready.countDown();
+			try {
+				Snapshot arrived = readSnapshot(child, assembler, problem);
+				if (arrived != null) {
+					received.set(arrived);
+					installed.set(SubServerSnapshotInstall.install(level,
+						SubServerSnapshotInstall.ownership(owning(chunk)), arrived,
+						new ChunkCatchUpSession(UUID.randomUUID()), CanonicalReader.SNAPSHOT_LIMITS, List.of(),
+						new SubServerChunkRandoms()));
+				}
+			} catch (Exception failure) {
+				problem.set("the snapshot did not travel the link: " + failure);
+			} finally {
+				// The link is this step's: the check that waits for it runs after the test method returned.
+				closeQuietly(child);
+				closeQuietly(listener);
+				var client = clientLink.get();
+				if (client != null) {
+					client.close();
+				}
+			}
+			return true;
+		});
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			var snapshot = sent.get();
+			var arrived = received.get();
+			helper.assertTrue(snapshot != null && arrived != null, "the snapshot never travelled the link");
+			helper.assertTrue(snapshot.sessionId().equals(arrived.sessionId())
+					&& snapshot.dimension().equals(arrived.dimension())
+					&& snapshot.x() == arrived.x() && snapshot.z() == arrived.z()
+					&& snapshot.completedTick() == arrived.completedTick()
+					&& snapshot.version() == arrived.version()
+					&& snapshot.generation() == arrived.generation()
+					&& java.util.Arrays.equals(snapshot.canonical(), arrived.canonical()),
+				"the child decoded another snapshot than the one the client framed for it");
+			var result = installed.get();
+			helper.assertTrue(result != null, "the child never installed the snapshot it received");
+			helper.assertTrue(result.installed(), "the child refused the snapshot: " + result.outcome());
+			helper.assertTrue(chunk.equals(result.anchor().position()), "the install landed in another chunk");
+			helper.assertTrue(result.anchor().completedTick() == snapshot.completedTick(),
+				"the install continues from another completed tick than the one the snapshot names");
+		});
+	}
+
+	/**
 	 * The reach a session's claim candidates get is its own accepted radius, capped by the redstone claim reach and
 	 * shrunk by every chunk of TPS reduction it has earned, clamped at zero.
 	 */
@@ -398,6 +540,103 @@ public final class BootstrapContractGameTest {
 		helper.assertTrue(sessions.session(session).requestedRadius() == 7,
 			"a passing window never gives radius back, got " + sessions.session(session).requestedRadius());
 		helper.succeed();
+	}
+
+	/** The client side of one snapshot link: connect with the launch's token, send what the test framed, hold it open. */
+	private static void sendFrames(int port, byte[] token, CountDownLatch ready, AtomicReference<List<byte[]>> frames,
+								   AtomicReference<SubServerTransport> link, AtomicReference<String> problem) {
+		try {
+			SubServerTransport connected = SubServerTransport.connect(port, token, 5000);
+			link.set(connected);
+			if (!ready.await(30, java.util.concurrent.TimeUnit.SECONDS)) {
+				problem.set("the test never framed a snapshot to send");
+				return;
+			}
+			for (byte[] frame : frames.get()) {
+				connected.send(frame);
+			}
+		} catch (Exception failure) {
+			problem.set("the client side of the link ended: " + failure);
+		}
+	}
+
+	/** The child's own read of one snapshot: a whole frame, or the parts of a set it reassembles. */
+	private static Snapshot readSnapshot(Socket child, SnapshotRelay.Assembler assembler,
+									 AtomicReference<String> problem) throws Exception {
+		for (int frame = 0; frame < SnapshotRelay.MAX_PARTS + 1; frame++) {
+			byte[] wire = SubServerLink.readFrame(child.getInputStream());
+			if (wire == null) {
+				problem.set("the child's side of the link closed instead of carrying the snapshot");
+				return null;
+			}
+			if (SnapshotRelay.isSnapshotFrame(wire)) {
+				return SnapshotRelay.payload(wire);
+			}
+			if (!SnapshotRelay.isPartFrame(wire)) {
+				problem.set("the link carried a frame that is not a snapshot: tag " + wire[0]);
+				return null;
+			}
+			var result = assembler.accept(SnapshotRelay.partPayload(wire));
+			switch (result.outcome()) {
+				case COMPLETE -> {
+					return result.snapshot();
+				}
+				case REFUSED -> {
+					problem.set("the child refused a snapshot part: " + result.reason());
+					return null;
+				}
+				case PART -> {
+				}
+			}
+		}
+		problem.set("the snapshot never completed: " + assembler.assemblyCount() + " sets in flight");
+		return null;
+	}
+
+	/** The install only runs on a resident chunk, so the test says so rather than failing with an opaque outcome. */
+	private static boolean resident(ServerLevel level, ChunkPos position) {
+		level.getChunk(position.x(), position.z());
+		return level.getChunkSource().getChunkNow(position.x(), position.z()) != null;
+	}
+
+	private static byte[] capture(ServerLevel level, ChunkPos position) {
+		var partitions = new RngCapture.Partitions();
+		var random = new LegacyRandomSource(42);
+		partitions.install(position, new RngCapture.PartitionState(RngCapture.capture(random).orElseThrow(), 0));
+		LevelChunk chunk = level.getChunk(position.x(), position.z());
+		return ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(), partitions);
+	}
+
+	private static Snapshot snapshot(ServerLevel level, ChunkPos position, byte[] bytes) {
+		return new Snapshot(new UUID(0L, 0xAD), level.dimension().identifier(), position.x(), position.z(),
+			level.getGameTime(), 1, GENERATION, bytes);
+	}
+
+	/** The chunk as a committed unit of this child, at the generation the snapshot names. */
+	private static SubServerOwnership owning(ChunkPos position) {
+		var session = new UUID(0L, 0xAA);
+		var ownership = new SubServerOwnership(new SubServerOwnership.Tickets() {
+			@Override
+			public void retain(TransferUnit unit) {
+			}
+
+			@Override
+			public void release(TransferUnit unit) {
+			}
+		});
+		ownership.session(session);
+		var unit = new TransferUnit(Identifier.withDefaultNamespace("overworld"), Set.of(position));
+		ownership.stopped(1, unit);
+		ownership.committed(1, new OwnerRef(session), GENERATION);
+		return ownership;
+	}
+
+	private static void closeQuietly(java.io.Closeable closeable) {
+		try {
+			closeable.close();
+		} catch (Exception ignored) {
+			// A test that has already failed leaves the sockets it held to the process.
+		}
 	}
 
 	/** The child side of one link: serve the handshake, then hold the socket open until the client closes it. */
