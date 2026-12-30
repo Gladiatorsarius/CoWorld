@@ -53,7 +53,7 @@ public final class SessionSnapshots {
 	 * the snapshot was taken at, so every later change advances it while the snapshot is in transit.
 	 */
 	public interface Tracking {
-		void track(UUID session, Identifier dimension, ChunkPos chunk, long completedTick);
+		void track(UUID session, Identifier dimension, ChunkPos chunk, long completedTick, long version);
 	}
 
 	/**
@@ -102,7 +102,8 @@ public final class SessionSnapshots {
 		if (snapshot.isEmpty()) return false;
 		var sent = snapshot.get();
 		sends.send(session, sent);
-		tracking.track(session, sent.dimension(), new ChunkPos(sent.x(), sent.z()), sent.completedTick());
+		tracking.track(session, sent.dimension(), new ChunkPos(sent.x(), sent.z()), sent.completedTick(),
+			sent.version());
 		return true;
 	}
 

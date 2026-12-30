@@ -408,7 +408,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					},
 					dimension -> server.getLevel(net.minecraft.resources.ResourceKey.create(
 						net.minecraft.core.registries.Registries.DIMENSION, dimension)),
-					CanonicalReader.SNAPSHOT_LIMITS);
+					CanonicalReader.SNAPSHOT_LIMITS,
+					(session, dimension, chunk, completedTick) -> chain.resend(session, dimension, chunk));
 				chain.onSeeded(sourceRelays::seeded);
 			}
 			entityInstalls = ownership == null || ownershipSessions == null ? null : new EntityGroupInstalls();

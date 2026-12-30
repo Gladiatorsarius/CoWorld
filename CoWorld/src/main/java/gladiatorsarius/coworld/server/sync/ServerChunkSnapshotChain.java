@@ -116,7 +116,7 @@ public final class ServerChunkSnapshotChain {
 	private final ServerChunkTracking tracking;
 	private final SessionSnapshots stepper;
 	/** Where a sent chunk's boundary is reported, so a handover's source can start from the bytes it sent. */
-	private Seeded seeded = (session, dimension, chunk, completedTick) -> { };
+	private Seeded seeded = (session, dimension, chunk, completedTick, version) -> { };
 	private final Sessions sessions;
 	private final Set<UUID> joined = new LinkedHashSet<>();
 	private final Map<UUID, Built> built = new HashMap<>();
@@ -222,20 +222,36 @@ public final class ServerChunkSnapshotChain {
 	 *
 	 * <p>The stepper reports it after a successful send, so a snapshot that never went out tracks nothing.
 	 */
-	private void trackSent(UUID session, Identifier dimension, ChunkPos chunk, long completedTick) {
+	private void trackSent(UUID session, Identifier dimension, ChunkPos chunk, long completedTick, long version) {
 		tracking.track(new ChunkHashComparer.ChunkKey(dimension, chunk), session, completedTick);
-		seeded.seeded(session, dimension, chunk, completedTick);
+		seeded.seeded(session, dimension, chunk, completedTick, version);
+	}
+
+	/**
+	 * One chunk's snapshot has to reach this session again on its next tick: the recovery delta-sync.md names when a
+	 * tick's change cannot be stated as a record. It goes through this chain rather than a second sender, so the child
+	 * installs it the way it installed the first one and the boundary and version it names are this server's own
+	 * bookkeeping.
+	 */
+	public void resend(UUID session, Identifier dimension, ChunkPos chunk) {
+		if (session == null || dimension == null || chunk == null) return;
+		sender.resend(session, dimension, chunk);
 	}
 
 	/** Told the moment one chunk's snapshot has gone out, with the tick it was captured at. */
 	@FunctionalInterface
 	public interface Seeded {
-		void seeded(UUID session, Identifier dimension, ChunkPos chunk, long completedTick);
+		/**
+		 * @param completedTick the tick the snapshot was captured at, which is the boundary it named
+		 * @param version the version that boundary carries; a relay re-seeded from it starts its records from this
+		 * 	number, because the destination anchors the chunk here and refuses anything it reads as older
+		 */
+		void seeded(UUID session, Identifier dimension, ChunkPos chunk, long completedTick, long version);
 	}
 
 	/** Where that is reported; the default reports nothing. */
 	public void onSeeded(Seeded listener) {
-		seeded = listener == null ? (session, dimension, chunk, completedTick) -> { } : listener;
+		seeded = listener == null ? (session, dimension, chunk, completedTick, version) -> { } : listener;
 	}
 
 	/**

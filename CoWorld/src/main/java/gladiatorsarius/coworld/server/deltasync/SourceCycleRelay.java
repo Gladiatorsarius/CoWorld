@@ -37,9 +37,13 @@ import java.util.Set;
  * later tick, which is the catch-up stall this class exists to end.
  *
  * <p>One cycle per completed tick, carrying every unit chunk that changed in it. A record is one slot, because that is
- * what a cycle record carries; a chunk that changed in more than one slot in one tick cannot be described that way and
- * the relay stops for the unit instead of sending half of it, exactly as the destination would refuse it. A tick where
- * nothing changed is still a cycle: its frontier is what moves the destination's boundary forward.
+ * what a cycle record carries; a chunk that changed in more than one slot in one tick cannot be described that way, so
+ * the relay asks for that chunk's fresh snapshot instead of sending half of it, exactly as the destination would refuse
+ * it. That is the recovery [delta-sync](../../../../../docs/delta-sync.md) names: when the deltas cannot be stated, send
+ * a complete fresh chunk snapshot at a known tick and version and track later deltas from that boundary. A redstone
+ * unit changes several slots in most ticks, so this is the ordinary path for the units a handover is worth having, not
+ * an emergency one. A tick where nothing changed is still a cycle: its frontier is what moves the destination's
+ * boundary forward.
  *
  * <p>The baseline is the boundary the destination installed, not the relay's first capture: the first cycle's records
  * must describe the difference between what the child holds and what the source holds now, or the child would apply a
@@ -66,6 +70,36 @@ public final class SourceCycleRelay {
 		void send(CyclePackets.Cycle cycle);
 	}
 
+	/**
+	 * How one chunk's two captures differ: the slots that changed between them, in canonical order.
+	 *
+	 * <p>A seam and not a detail: the relay's own decision is what to do with a difference, and the walk over the
+	 * canonical bytes is {@link CanonicalChunkDelta}'s, which its own tests prove. Injecting it lets a test put two
+	 * slots in front of the relay without hand-building a chunk the adapter can decode.
+	 */
+	public interface Diffs {
+		List<CanonicalChunkDelta.Slot> between(LevelHeightAccessor level, ChunkPos chunk, byte[] before, byte[] after,
+			net.minecraft.resources.Identifier dimension, CanonicalReader.Limits limits);
+	}
+
+	/** The canonical walk, which is what production uses. */
+	public static final Diffs CANONICAL = CanonicalChunkDelta::between;
+
+	/**
+	 * Where a chunk's fresh snapshot is asked for: the source's snapshot path, which sends a complete chunk at a known
+	 * tick and version and re-seeds this relay from that boundary.
+	 */
+	public interface Resends {
+		void resend(String dimension, int x, int z, long completedTick);
+	}
+
+	/** One chunk's bytes and the version the boundary that sent them names. */
+	public record Baseline(byte[] bytes, long version) {
+		public Baseline {
+			Objects.requireNonNull(bytes, "bytes");
+		}
+	}
+
 	private record Tracked(byte[] before, long version) { }
 
 	private final TransferUnit unit;
@@ -75,18 +109,22 @@ public final class SourceCycleRelay {
 	private final History history;
 	private final Captures captures;
 	private final Sender sender;
+	private final Diffs diffs;
+	private final Resends resends;
 	private final Map<Chunk, Tracked> tracked = new LinkedHashMap<>();
 	private long sequence;
 	private long frontierTick;
 
 	private SourceCycleRelay(TransferUnit unit, long generation, LevelHeightAccessor level,
-			CanonicalReader.Limits limits, Captures captures, Sender sender) {
+			CanonicalReader.Limits limits, Captures captures, Sender sender, Diffs diffs, Resends resends) {
 		this.unit = unit;
 		this.generation = generation;
 		this.level = level;
 		this.limits = limits;
 		this.captures = captures;
 		this.sender = sender;
+		this.diffs = diffs;
+		this.resends = resends;
 		this.history = UnitHistory.of(unit);
 	}
 
@@ -99,21 +137,30 @@ public final class SourceCycleRelay {
 	 * @param installedTick the tick that boundary names
 	 */
 	public static SourceCycleRelay opened(TransferUnit unit, long generation, LevelHeightAccessor level,
-			CanonicalReader.Limits limits, long installedTick, Map<ChunkPos, byte[]> baselines, Captures captures,
-			Sender sender) {
+			CanonicalReader.Limits limits, long installedTick, Map<ChunkPos, Baseline> baselines, Captures captures,
+			Sender sender, Resends resends) {
+		return opened(unit, generation, level, limits, installedTick, baselines, captures, sender, resends, CANONICAL);
+	}
+
+	/** The same, with the difference walk the caller supplies instead of the canonical one. */
+	public static SourceCycleRelay opened(TransferUnit unit, long generation, LevelHeightAccessor level,
+			CanonicalReader.Limits limits, long installedTick, Map<ChunkPos, Baseline> baselines, Captures captures,
+			Sender sender, Resends resends, Diffs diffs) {
 		Objects.requireNonNull(unit, "unit");
 		Objects.requireNonNull(level, "level");
 		Objects.requireNonNull(limits, "limits");
 		Objects.requireNonNull(baselines, "baselines");
 		Objects.requireNonNull(captures, "captures");
 		Objects.requireNonNull(sender, "sender");
-		var relay = new SourceCycleRelay(unit, generation, level, limits, captures, sender);
+		Objects.requireNonNull(resends, "resends");
+		Objects.requireNonNull(diffs, "diffs");
+		var relay = new SourceCycleRelay(unit, generation, level, limits, captures, sender, diffs, resends);
 		relay.frontierTick = installedTick;
 		var dimension = unit.dimension().toString();
 		for (var position : unit.chunks()) {
-			var bytes = baselines.get(position);
+			var baseline = baselines.get(position);
 			relay.tracked.put(new Chunk(dimension, position.x(), position.z()),
-				new Tracked(bytes, 0L));
+				new Tracked(baseline == null ? null : baseline.bytes(), baseline == null ? 0L : baseline.version()));
 		}
 		return relay;
 	}
@@ -149,18 +196,24 @@ public final class SourceCycleRelay {
 			var after = captures.capture(dimension, target.x(), target.z(), completedTick);
 			if (after == null) {
 				// A chunk the source no longer holds is not a chunk it can describe, and a frontier that skipped it
-				// would claim progress it cannot prove.
+				// would claim progress it cannot prove. A fresh snapshot is the one thing that can still move the
+				// destination forward, so it is asked for rather than the stream ending here.
 				CoWorldLog.info("[deltasync] source relay stopped chunk={} reason={}",
 					target.x() + "," + target.z(), "the source no longer holds the chunk");
+				resends.resend(dimension, target.x(), target.z(), completedTick);
 				return false;
 			}
 			long version = held.version();
 			if (held.before() != null) {
-				var differing = CanonicalChunkDelta.between(level, new ChunkPos(target.x(), target.z()), held.before(),
-					after, unit.dimension(), limits);
+				var differing = diffs.between(level, new ChunkPos(target.x(), target.z()), held.before(), after,
+					unit.dimension(), limits);
 				if (differing.size() > 1) {
+					// One record is one slot. A tick that changed more cannot be stated as a record, and the recovery
+					// docs/delta-sync.md names is a complete fresh snapshot at a known tick and version with the later
+					// deltas tracked from that boundary - which is this relay, re-seeded at the snapshot's boundary.
 					CoWorldLog.info("[deltasync] source relay stopped chunk={} reason={} differing={}",
 						target.x() + "," + target.z(), "the tick changed more than one slot", differing.size());
+					resends.resend(dimension, target.x(), target.z(), completedTick);
 					return false;
 				}
 				if (differing.size() == 1) {
@@ -182,6 +235,28 @@ public final class SourceCycleRelay {
 		frontierTick = completedTick;
 		through.send(new CyclePackets.Cycle(sequence, Map.of(history, new Frontier(generation, completedTick,
 			chunks, Set.of())), records));
+		return true;
+	}
+
+	/**
+	 * Move one chunk's baseline to a boundary a fresh snapshot just sent.
+	 *
+	 * <p>The version comes from the snapshot's own boundary and never from this relay's counter: the destination
+	 * anchors the chunk at the version the snapshot named, so a record built on any other number is one the
+	 * destination refuses or drops as already applied. The frontier moves forward to the tick that snapshot named,
+	 * because that is the tick the destination now holds.
+	 *
+	 * @param bytes the canonical bytes the snapshot carried
+	 * @param version the version that snapshot's boundary names
+	 * @param completedTick the tick it was captured at
+	 * @return whether the chunk is tracked by this relay at all
+	 */
+	public boolean rebaseline(Chunk chunk, byte[] bytes, long version, long completedTick) {
+		Objects.requireNonNull(chunk, "chunk");
+		Objects.requireNonNull(bytes, "bytes");
+		if (!tracked.containsKey(chunk)) return false;
+		tracked.put(chunk, new Tracked(bytes, version));
+		if (completedTick > frontierTick) frontierTick = completedTick;
 		return true;
 	}
 

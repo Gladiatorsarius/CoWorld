@@ -135,6 +135,23 @@ public final class ChunkSnapshotSender {
 	 * <p>The caller supplies the same ordering inputs the docs name: the two authoritative player samples, the
 	 * session's ownership and view chunks in the current dimension, and the stored background chunks per dimension.
 	 */
+	/**
+	 * Offer one chunk to this session again on its next tick, whatever the resend window says.
+	 *
+	 * <p>A unit chunk is otherwise offered again only after {@link #RESEND_TICKS}, which is right for a plan that is
+	 * merely slow and wrong for a destination whose copy has to keep up with a tick that cannot be stated as a record:
+	 * the recovery delta-sync.md names is a fresh snapshot at the tick it could not state, so the window is cleared for
+	 * that chunk and the next call prepends it. A chunk this session was never sent has nothing to clear and is in the
+	 * plan anyway.
+	 */
+	public void resend(UUID sessionId, Identifier dimension, ChunkPos chunk) {
+		Objects.requireNonNull(sessionId, "session");
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(chunk, "chunk");
+		var sent = delivered.get(sessionId);
+		if (sent != null) sent.remove(new ChunkHashComparer.ChunkKey(dimension, chunk));
+	}
+
 	public Optional<SnapshotPackets.Snapshot> next(UUID sessionId, BackgroundSyncQueue.PlayerSample previous,
 			BackgroundSyncQueue.PlayerSample current, Collection<ChunkPos> ownership, Collection<ChunkPos> view,
 			Map<Identifier, ? extends Collection<ChunkPos>> background) {

@@ -39,60 +39,89 @@ public final class SourceCycleRelays {
 		LevelHeightAccessor of(Identifier dimension);
 	}
 
-	private record Seeding(TransferUnit unit, long generation, long installedTick, Map<ChunkPos, byte[]> bytes) { }
+	/**
+	 * Ask the source's snapshot path for one chunk's fresh snapshot, which is the recovery delta-sync.md names when a
+	 * tick cannot be stated as a record. It goes through the chain the unit's snapshots already travel, so the child
+	 * installs it the way it installed the first one and this registry re-seeds from the boundary it names.
+	 */
+	public interface Resends {
+		void resend(UUID session, Identifier dimension, ChunkPos chunk, long completedTick);
+	}
+
+	/**
+	 * What one session's snapshot has stated so far: the unit it belongs to, the boundary each chunk's snapshot named,
+	 * and the version that boundary carries. A re-seed of one chunk replaces only that chunk, because the others are
+	 * still exactly the bytes their own snapshots sent.
+	 */
+	private record Seeding(TransferUnit unit, long generation, long installedTick, Map<ChunkPos, SourceCycleRelay.Baseline> bytes) { }
 
 	private final HandoverCoordinator handovers;
 	private final Baselines baselines;
 	private final Heights heights;
 	private final CanonicalReader.Limits limits;
+	private final Resends resends;
 	private final Map<UUID, Seeding> seeding = new HashMap<>();
 	private final Map<UUID, SourceCycleRelay> open = new HashMap<>();
-	/**
-	 * Sessions whose relay stopped because a tick could not be described. Reopening from the next snapshot would start
-	 * the same unit again at sequence 1 and churn a capture per tick without ever advancing the destination, so the
-	 * attempt is left to the snapshot path until the unit is seeded again for a new one.
-	 */
-	private final java.util.Set<UUID> stopped = new java.util.HashSet<>();
 
 	public SourceCycleRelays(HandoverCoordinator handovers, Baselines baselines, Heights heights,
-			CanonicalReader.Limits limits) {
+			CanonicalReader.Limits limits, Resends resends) {
 		this.handovers = Objects.requireNonNull(handovers, "handovers");
 		this.baselines = Objects.requireNonNull(baselines, "baselines");
 		this.heights = Objects.requireNonNull(heights, "heights");
 		this.limits = Objects.requireNonNull(limits, "limits");
+		this.resends = Objects.requireNonNull(resends, "resends");
 	}
 
 	/**
 	 * One unit chunk's snapshot went out to this session at this tick. Seeds the unit, and opens its relay once every
 	 * chunk of it has been seeded at the same boundary.
 	 */
-	public void seeded(UUID session, Identifier dimension, ChunkPos chunk, long completedTick) {
+	public void seeded(UUID session, Identifier dimension, ChunkPos chunk, long completedTick, long version) {
 		Objects.requireNonNull(session, "session");
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(chunk, "chunk");
-		if (open.containsKey(session) || stopped.contains(session)) return;
 		var offer = handovers.preparingOffer(new OwnershipLedger.SubServer(session), dimension, chunk).orElse(null);
 		if (offer == null) return;
 		var bytes = baselines.at(dimension, chunk, completedTick);
 		if (bytes == null) return;
 		var current = seeding.get(session);
-		if (current == null || !current.unit().equals(offer.unit()) || current.installedTick() != completedTick) {
+		if (current == null || !current.unit().equals(offer.unit())) {
 			// The frontier's generation is the destination's own; nothing in the child's applier reads it, and the
 			// version it tracks per chunk is what decides whether a record is newer.
 			current = new Seeding(offer.unit(), 0L, completedTick, new HashMap<>());
 			seeding.put(session, current);
 		}
-		current.bytes().put(chunk, bytes);
+		current.bytes().put(chunk, new SourceCycleRelay.Baseline(bytes, version));
+		if (completedTick > current.installedTick()) {
+			seeding.put(session, new Seeding(current.unit(), current.generation(), completedTick, current.bytes()));
+			current = seeding.get(session);
+		}
+		var relay = open.get(session);
+		if (relay != null) {
+			// A fresh snapshot just moved this chunk's boundary on the destination, so the open relay's baseline for
+			// it moves with it. Without this the next record would be built on the version the relay counted to while
+			// the destination anchors at the one the snapshot named, and the destination would refuse or drop it.
+			if (relay.rebaseline(new gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk(dimension.toString(),
+				chunk.x(), chunk.z()), bytes, version,
+				completedTick)) {
+				CoWorldLog.info("[deltasync] source relay rebaselined session={} chunk={} tick={} version={}", session,
+					chunk.x() + "," + chunk.z(), completedTick, version);
+				return;
+			}
+		}
 		if (!current.bytes().keySet().containsAll(offer.unit().chunks())) return;
+		if (relay != null) return;
 		var level = heights.of(dimension);
 		if (level == null) return;
-		var relay = SourceCycleRelay.opened(offer.unit(), current.generation(), level, limits, completedTick,
+		var opened = SourceCycleRelay.opened(offer.unit(), current.generation(), level, current.installedTick(),
 			current.bytes(), (capturedDimension, x, z, tick) -> baselines.at(Identifier.tryParse(capturedDimension),
-				new ChunkPos(x, z), tick), cycle -> { });
+				new ChunkPos(x, z), tick), cycle -> { },
+			(resendDimension, x, z, tick) -> resends.resend(session, Identifier.tryParse(resendDimension),
+				new ChunkPos(x, z), tick));
 		seeding.remove(session);
-		open.put(session, relay);
+		open.put(session, opened);
 		CoWorldLog.info("[deltasync] source relay opened session={} unit={} chunks={} tick={}", session,
-			offer.unit().dimension(), offer.unit().chunks().size(), completedTick);
+			offer.unit().dimension(), offer.unit().chunks().size(), current.installedTick());
 	}
 
 	/** One completed tick for every open relay, sending each cycle through the sender the caller supplies. */
@@ -104,9 +133,10 @@ public final class SourceCycleRelays {
 			var relay = entry.getValue();
 			try {
 				if (!relay.tick(completedTick, cycle -> sender.accept(entry.getKey(), cycle))) {
-					// The relay stopped itself: a chunk it cannot describe ends the unit's stream rather than sending
-					// half of it, and it is not reopened for this session.
-					stopped.add(entry.getKey());
+					// The relay stopped itself on a chunk it cannot describe and has asked for that chunk's fresh
+					// snapshot; it reopens from that boundary when the snapshot goes out. Until then it sends nothing,
+					// because half a tick is worse than none of it.
+					CoWorldLog.info("[deltasync] source relay awaiting snapshot session={}", entry.getKey());
 					iterator.remove();
 					continue;
 				}
@@ -122,7 +152,6 @@ public final class SourceCycleRelays {
 	/** Forget a session's relay and anything it seeded: its attempt ended. */
 	public void retire(UUID session) {
 		seeding.remove(session);
-		stopped.remove(session);
 		if (open.remove(session) != null) {
 			CoWorldLog.info("[deltasync] source relay retired session={}", session);
 		}
