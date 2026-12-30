@@ -500,6 +500,47 @@ class SubServerCycleDriverTest {
 		}
 	}
 
+	/**
+	 * A track's authority is the generation it was started under. A caller taking a unit over has to know whether the
+	 * track it finds is the one it would start, or it keeps a track every capture is refused from - which is how a child
+	 * came to own a unit it never simulated.
+	 */
+	@Test
+	void aTrackReportsTheGenerationItRunsAt() {
+		assertEquals(OptionalLong.empty(), driver.trackedGeneration(CHUNK),
+			"a chunk nothing tracks runs at no generation");
+
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+
+		assertEquals(OptionalLong.of(GENERATION), driver.trackedGeneration(CHUNK),
+			"a tracked chunk reports the generation its scope carries");
+	}
+
+	/**
+	 * The commit hands the unit over at a newer generation than the preparation ran at, so the child has to start its
+	 * track again there. The re-track replaces the preparation's track: two tracks for one chunk would each capture it
+	 * and the frontier would name it twice.
+	 */
+	@Test
+	void aChunkRetrackedAtANewerGenerationReplacesTheTrackItPrepared() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+
+		var committed = new ChunkCatchUp.Scope(ATTEMPT, DIMENSION, CHUNK, GENERATION + 1);
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(committed, boundary(TICK + 1, VERSION),
+			new byte[] {1}));
+		assertTrue(driver.track(null, committed, SELECTED, boundary(TICK + 1, VERSION), HISTORY, List.of()),
+			"the committed unit's baseline is accepted");
+
+		assertEquals(OptionalLong.of(GENERATION + 1), driver.trackedGeneration(CHUNK),
+			"the track runs at the generation the unit was committed at");
+		assertEquals(1, driver.trackedCount(),
+			"the re-track replaced the preparation's track instead of adding a second one");
+	}
+
 	/** The frontier a seeded track starts from, which the first projection is checked against. */
 	@Test
 	void aSeededFrontierStartsAtTheBoundaryTheInstallAnchored() {
