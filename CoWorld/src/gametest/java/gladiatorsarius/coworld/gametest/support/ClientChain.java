@@ -52,6 +52,8 @@ public final class ClientChain {
 	 * A second join to the same address takes this path instead of {@link #REVISION_PUBLISHED}.
 	 */
 	public static final String CACHE_DECLARED = "[cache] declared revision=";
+	/** The client asking its child to start from the revision it just published. */
+	public static final String CHILD_START_REQUESTED = "[subserver] child start requested world=";
 	/**
 	 * The client found its cached record but could not stand behind it, so the join syncs in full. A second join to the
 	 * same address must not log this: the record is what the Hello declares, and it has to hold.
@@ -263,8 +265,11 @@ public final class ClientChain {
 		// A first join publishes the revision it was offered. A join that declared a cache the server accepted
 		// publishes nothing, because the client already holds that revision: the declaration is the line that settles
 		// the link there, and a wait that only knew the published form timed out on every second join.
-		await(context, capture, List.of(REVISION_PUBLISHED, CACHE_DECLARED), List.of(HANDSHAKE_DECLINED),
-			SYNC_TIMEOUT_TICKS,
+		// The third line is the publish itself as the child sees it: a join that verified its cache publishes the
+		// revision without writing a record when the record already names it, and a wait that only knew the two cache
+		// lines timed out on a join whose child had already been started from the revision it published.
+		await(context, capture, List.of(REVISION_PUBLISHED, CACHE_DECLARED, CHILD_START_REQUESTED),
+			List.of(HANDSHAKE_DECLINED), SYNC_TIMEOUT_TICKS,
 			"sync: this client neither published the revision the server offered nor declared one it already held,"
 				+ " so no child could be started from it");
 	}

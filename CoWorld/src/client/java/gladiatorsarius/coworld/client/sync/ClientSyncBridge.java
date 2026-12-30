@@ -404,8 +404,12 @@ public final class ClientSyncBridge {
 			return;
 		}
 		acceptedRevision.accept(manifest);
-		if (expected.address() != null) {
-			writes.submit(() -> record(manifest, expected.address(), expected.allowance()));
+		if (expected.address() != null && !writes.submit(() -> record(manifest, expected.address(),
+				expected.allowance()))) {
+			// A publish whose record never runs leaves the next join with nothing to declare, which reads exactly like a
+			// cache that was never written: named here rather than left to the next join to explain.
+			CoWorldLog.warn("[cache] record not queued revision={} reason=the write queue refused it",
+				HexFormat.of().formatHex(manifest.revisionId()));
 		}
 	}
 
@@ -428,7 +432,14 @@ public final class ClientSyncBridge {
 				manifest.minecraftVersion(), manifest.cacheFormatVersion(), manifest.hashFormatVersion(),
 				manifest.schemaId(), manifest.schemaVersion(), manifest.revisionId(),
 				manifest.runtimeArtifact(), manifest.manifest());
-			if (ManifestValidator.read(world).map(metadata::equals).orElse(false)) return;
+			if (ManifestValidator.read(world).map(metadata::equals).orElse(false)) {
+				// The record already names this revision for this address, so there is nothing to write - but a publish
+				// that leaves no line at all is indistinguishable from one that never happened, which is how a chain
+				// waited out its sync budget for a revision it had already published.
+				CoWorldLog.debug("[cache] record already names revision={}",
+					HexFormat.of().formatHex(manifest.revisionId()));
+				return;
+			}
 			ManifestValidator.record(world, metadata, ledger(allCaches, world, declared));
 			CoWorldLog.debug("[cache] recorded revision={} entries={}",
 				HexFormat.of().formatHex(manifest.revisionId()), manifest.manifest().size());

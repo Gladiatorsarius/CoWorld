@@ -387,6 +387,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[handshake]` | `accept refused version={} announced={}` | An Accept named a protocol version this client did not announce, so no session is established; the client keeps its normal play connection. |
 | `CoWorldClient` | `[cache]` | `eviction unavailable detail={}` | The cache could not be ranked or evicted; admission continues with the allowance it can compute. |
 | `CoWorldClient` | `[cache]` | `metadata write failed detail={}` | The compatibility record could not be written; the next join syncs in full. |
+| `CoWorldClient` | `[cache]` | `record not queued revision={} reason=the write queue refused it` | A publish whose record never reached the write queue, so the next join has nothing to declare and reads exactly like a cache that was never written. |
+| `CoWorldClient` | `[cache]` | `record already names revision={}` | The publish found the record already naming this revision for this address, so nothing was written; the line exists because a publish that left no trace was indistinguishable from one that never happened. Debug. |
 | `CoWorldClient` | `[cache]` | `declared cache unavailable detail={}` | The cache record could not be read, so nothing is declared. |
 | `CoWorldClient` | `[config]` | `invalid CoWorld client config {}; offloading disabled` | Client config failed closed. |
 | `CoWorldClient` | `[config]` | `could not write CoWorld client config {}` | Client default config could not be written. |
