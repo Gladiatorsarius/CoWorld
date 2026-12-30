@@ -31,7 +31,7 @@ class SessionSnapshotsTest {
 		private final List<String> calls = new ArrayList<>();
 
 		@Override
-		public void track(UUID session, Identifier dimension, ChunkPos chunk, long completedTick) {
+		public void track(UUID session, Identifier dimension, ChunkPos chunk, long completedTick, long version) {
 			calls.add(session + "|" + dimension + "|" + chunk.x() + "," + chunk.z() + "|" + completedTick);
 		}
 	}
