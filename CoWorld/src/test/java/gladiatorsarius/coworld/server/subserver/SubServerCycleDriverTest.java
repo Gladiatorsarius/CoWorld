@@ -323,6 +323,31 @@ class SubServerCycleDriverTest {
 	}
 
 	@Test
+	void aTailThatDropsOneChunkDoesNotStrandTheChunkItAlreadyCaptured() {
+		// One history, two chunks, both anchored at the same tick. The first tail captures CHUNK and then loses
+		// OTHER_CHUNK, so it emits nothing and the history frontier stays where it was. The track it captured has moved
+		// on regardless, and asking it for the frontier's next tick again is the refusal that cascaded until the child
+		// published no cycle at all.
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		source.answer(OTHER_CHUNK, new ResidentChunkSourceDriver.Baseline(scope(OTHER_CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+		track(OTHER_CHUNK);
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
+		source.refuseNext(OTHER_CHUNK, "native source changed outside the supported slot");
+
+		assertTrue(driver.tail(noEntities(), TICK + 1).isEmpty(), "a lost chunk stops the cycle");
+		assertEquals(1, driver.trackedCount(), "only the refused chunk is dropped");
+
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 2, VERSION));
+		assertEquals(1, driver.tail(noEntities(), TICK + 2).orElseThrow().sequence(),
+			"the chunk that captured still produces its row on the next tail");
+		assertEquals(java.util.List.of(TICK, TICK + 1, TICK + 2), source.askedBy.get(CHUNK),
+			"the second tail asks for the tick after the capture, not for the one the frontier never reached");
+	}
+
+	@Test
 	void aTrackedChunkIsNotTrackedWhenItsBaselineIsRefused() {
 		source.answer(CHUNK, unchanged(CHUNK, TICK, VERSION));
 
@@ -423,6 +448,7 @@ class SubServerCycleDriverTest {
 	private static final class FakeSource implements SubServerCycleDriver.Source {
 		private final Map<ChunkPos, Deque<ResidentChunkSourceDriver.Output>> answers = new HashMap<>();
 		private final Map<ChunkPos, String> refusals = new HashMap<>();
+		private final java.util.Map<ChunkPos, java.util.List<Long>> askedBy = new java.util.HashMap<>();
 		private final java.util.Map<ChunkPos, String> expiries = new java.util.HashMap<>();
 		private final List<String> calls = new ArrayList<>();
 		private final List<Long> asked = new ArrayList<>();
@@ -448,6 +474,7 @@ class SubServerCycleDriverTest {
 				List<? extends Entity> entities) {
 			calls.add("tail");
 			asked.add(logical);
+			askedBy.computeIfAbsent((ChunkPos) attempt, key -> new java.util.ArrayList<>()).add(logical);
 			var refusal = refusals.remove((ChunkPos) attempt);
 			if (refusal != null) throw new IllegalArgumentException(refusal);
 			var expired = expiries.remove((ChunkPos) attempt);

@@ -91,6 +91,14 @@ public final class SubServerCycleDriver {
 	private final SubServerChunkVersions versions;
 	private final Map<ChunkPos, Tracked> tracked = new LinkedHashMap<>();
 	private final Map<History, Frontier> frontiers = new LinkedHashMap<>();
+	/**
+	 * The logical tick each tracked chunk's own track is waiting for next. A capture advances the track's boundary even
+	 * when the tail it was taken in never emits - one chunk of the unit refused, the collect came back empty, the
+	 * emitter declined - so a driver that asked every chunk for the history frontier's tick plus one would ask the
+	 * chunks it had already captured for a tick their track has left behind, be refused, drop them, and cascade until
+	 * the child published no cycle at all. This is that number, kept per chunk beside the track that owns it.
+	 */
+	private final Map<ChunkPos, Long> nextTick = new LinkedHashMap<>();
 
 	/** A driver producing from one child level. */
 	public static SubServerCycleDriver forLevel(ServerLevel level, CanonicalReader.Limits limits,
@@ -132,6 +140,7 @@ public final class SubServerCycleDriver {
 		}
 		var target = new Chunk(scope.dimension().toString(), scope.position().x(), scope.position().z());
 		tracked.put(scope.position(), new Tracked(attempt, scope, history, target));
+		nextTick.put(scope.position(), first.completedTick() + 1);
 		frontiers.put(history, new Frontier(scope.generation(), first.completedTick(),
 			Map.of(target, new CompletedCycles.Boundary(first.version(), applied(applied, scope.position()))),
 			Set.of()));
@@ -154,7 +163,7 @@ public final class SubServerCycleDriver {
 		var lost = new ArrayList<ChunkPos>();
 		for (var entry : tracked.entrySet()) {
 			var track = entry.getValue();
-			long logical = frontiers.get(track.history()).tick() + 1;
+			long logical = nextTick.getOrDefault(entry.getKey(), frontiers.get(track.history()).tick() + 1);
 			var chunkEntities = entities.apply(entry.getKey());
 			Optional<ResidentChunkSourceDriver.Output> output;
 			try {
@@ -175,6 +184,9 @@ public final class SubServerCycleDriver {
 				lost.add(entry.getKey());
 				continue;
 			}
+			// The track's boundary moved with this capture whether or not this tail ever emits, so the next tick this
+			// chunk is asked for is the one after it, not the one after a frontier that only moves on a cycle.
+			nextTick.put(entry.getKey(), logical + 1);
 			var facts = ResidentOutputCycleFacts.projectAccepted(output.get(), track.scope(), track.history(),
 				track.chunk(), frontiers, applied.appliedFor(entry.getKey()));
 			if (facts.isEmpty()) {
@@ -192,6 +204,7 @@ public final class SubServerCycleDriver {
 			// then ages out and the real server reclaims.
 			for (ChunkPos chunk : lost) {
 				var track = tracked.remove(chunk);
+				nextTick.remove(chunk);
 				if (track != null) source.retire(track.attempt());
 			}
 			return Optional.empty();
@@ -233,6 +246,7 @@ public final class SubServerCycleDriver {
 	/** Stop producing this chunk; the caller has decided it no longer owns it or it needs a fresh baseline. */
 	public void retire(ChunkPos chunk) {
 		var track = tracked.remove(Objects.requireNonNull(chunk, "chunk"));
+		nextTick.remove(chunk);
 		if (track == null) return;
 		source.retire(track.attempt());
 		// The frontier belongs to the history, not to the chunk: the other chunks of a unit keep producing on it, and a
