@@ -53,6 +53,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[sync]` | `part without an open attempt` | A file part arrived without an active offer. |
 | `CoWorldClient` | `[sync]` | `cache usage unavailable, refusing the offer detail={}` | Existing cache usage or usable space could not be established. |
 | `CoWorldClient` | `[subserver]` | `link established port={}` | The client's loopback link to its sub-server process is up. |
+| `CoWorldClient` | `[subserver]` | `readiness forwarded attempt={}` | The child's readiness left the client for the real server, which is the one message between a prepared destination and the source's stop. |
 | `CoWorldClient` | `[subserver]` | `handing back and shutting down` | Clean hand-back started; the child is stopped and the cache kept. |
 | `CoWorldClient` | `[subserver]` | `handing back after a failure` | Hand-back started after a sub-server failure, so the log keeps the failure and the shutdown apart. |
 | `CoWorldServer` | `[subserver]` | `link accepted` | The child accepted the link from the client that launched it. |
@@ -190,6 +191,10 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[rejoin]` | `child answered cached chunks dimension={} chunks={}` | The child answered for one dimension: how many chunks it can still produce for this client. |
 | `CoWorldServer` | `[handover]` | `offer attempt={} dimension={} chunks={} source={} destination={} tick={}` | A transfer attempt was reserved and is being offered to both roles. |
 | `CoWorldServer` | `[handover]` | `stop attempt={} tick={}` | Readiness was accepted, eligibility rechecked and the stop sent to the source. |
+| `CoWorldServer` | `[handover]` | `ready for an attempt this coordinator does not hold attempt={}` | A readiness arrived for an attempt this coordinator has no offer for, so it was dropped: without this line the destination waits for a stop that was never earned, with nothing in either log saying the readiness arrived. |
+| `CoWorldServer` | `[handover]` | `readiness refused attempt={} reporter={}` | The ledger refused the readiness - the reporter is not the attempt's destination, the installed boundary is not the attempt's, or the attempt is no longer live. |
+| `CoWorldServer` | `[handover]` | `stop not requested yet attempt={} awaiting the eligibility recheck` | Readiness was accepted but the stop rule refused the stop for now; the coordinator retries it, so this is a delay and not a failure. |
+| `CoWorldServer` | `[handover]` | `stop sent attempt={} source={} tick={}` | Readiness was accepted, the stop rule allowed it and the stop went to the source; the destination's next link is the source's final marker. |
 | `CoWorldServer` | `[handover]` | `final marker attempt={} tick={}` | The source's exact stop was accepted and relayed to the destination. |
 | `CoWorldServer` | `[handover]` | `commit attempt={} owner={} generation={} tick={}` | The destination installed the final state and the new owner generation is published. |
 | `CoWorldServer` | `[handover]` | `abort attempt={} cancel_stop={} tick={}` | The attempt was retired without a new owner; the old owner keeps authority. |
