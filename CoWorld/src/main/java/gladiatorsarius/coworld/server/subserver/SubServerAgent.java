@@ -194,8 +194,13 @@ public final class SubServerAgent {
 	private int reportedIntakeWaiting = -1;
 	/** The tail the intake room was last reported at, so a lost first report is repeated instead of never sent. */
 	private long reportedIntakeTick = Long.MIN_VALUE;
-	/** The tail this child last wrote its world at, so the write happens once per {@link #SAVE_INTERVAL_TICKS}. */
-	private long lastSaveTick = Long.MIN_VALUE;
+	/**
+	 * When this child last wrote its world, by the clock rather than by the tick: a child that is still installing
+	 * ticks so slowly that a tick count is not a length of time (run 52859847370: the first session reached tick 1 in
+	 * nineteen seconds), and the save has to be decided by how long the world has been unsaved, not by how far the
+	 * server has counted.
+	 */
+	private long lastSaveNanos;
 	/** Whether a chunk has been installed since the last write, so the world is worth writing before its interval. */
 	private boolean worldDirty;
 	/** How many tails a repeated intake-room report waits for, when the number has not changed. */
@@ -207,13 +212,13 @@ public final class SubServerAgent {
 	 * so the rejoin's child found an empty world and answered nothing). A periodic save costs a level write of the few
 	 * chunks a child holds and puts them on disk within seconds of being installed, whatever ends the session.
 	 */
-	static final int SAVE_INTERVAL_TICKS = 200;
+	static final long SAVE_INTERVAL_NANOS = 60_000_000_000L;
 	/**
 	 * How long an installed chunk waits to be written. A session can end seconds after its first install, so waiting
 	 * for {@link #SAVE_INTERVAL_TICKS} leaves the world on disk only if the session happens to last that long; this
 	 * writes it as soon as the installs have settled.
 	 */
-	static final int DIRTY_SAVE_TICKS = 20;
+	static final long DIRTY_SAVE_NANOS = 2_000_000_000L;
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
@@ -921,11 +926,12 @@ public final class SubServerAgent {
 	 */
 	private void savePeriodically(MinecraftServer current) {
 		long tick = current.getTickCount();
-		boolean due = lastSaveTick == Long.MIN_VALUE || tick - lastSaveTick >= SAVE_INTERVAL_TICKS;
-		boolean installed = worldDirty && (lastSaveTick == Long.MIN_VALUE
-			|| tick - lastSaveTick >= DIRTY_SAVE_TICKS);
+		long now = System.nanoTime();
+		boolean first = lastSaveNanos == 0;
+		boolean due = first || now - lastSaveNanos >= SAVE_INTERVAL_NANOS;
+		boolean installed = worldDirty && (first || now - lastSaveNanos >= DIRTY_SAVE_NANOS);
 		if (!due && !installed) return;
-		lastSaveTick = tick;
+		lastSaveNanos = now;
 		worldDirty = false;
 		try {
 			current.saveEverything(true, true, true);
