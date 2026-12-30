@@ -194,8 +194,18 @@ public final class SubServerAgent {
 	private int reportedIntakeWaiting = -1;
 	/** The tail the intake room was last reported at, so a lost first report is repeated instead of never sent. */
 	private long reportedIntakeTick = Long.MIN_VALUE;
+	/** The tail this child last wrote its world at, so the write happens once per {@link #SAVE_INTERVAL_TICKS}. */
+	private long lastSaveTick = Long.MIN_VALUE;
 	/** How many tails a repeated intake-room report waits for, when the number has not changed. */
 	static final int INTAKE_ROOM_REPEAT_TICKS = 20;
+	/**
+	 * How often this child writes its world while it runs. The chunks it holds are the only copy a rejoin can reuse,
+	 * and a stop is not a reliable moment to write them: the parent closes the link and then stops the process, so a
+	 * save that runs on the way out can be cut short (run 52848407391: the first session's chunks were never on disk,
+	 * so the rejoin's child found an empty world and answered nothing). A periodic save costs a level write of the few
+	 * chunks a child holds and puts them on disk within seconds of being installed, whatever ends the session.
+	 */
+	static final int SAVE_INTERVAL_TICKS = 200;
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
@@ -826,7 +836,7 @@ public final class SubServerAgent {
 			if (released > 0) {
 				CoWorldLog.debug("[subserver] units released count={}", released);
 			}
-
+			savePeriodically(current);
 			answerHashQuestions(current);
 			// The shadow answer runs before this tail produces: a unit this child has just been committed is still at
 			// the boundary the commit named, and a tick of its own would make that state unanswerable. Verification is
@@ -895,6 +905,24 @@ public final class SubServerAgent {
 	 * settled here, at the tail: nothing reads a level off the server thread, and a capture lands at the completed tick
 	 * it requires. One reply goes out per dimension, once every chunk asked for is answered or given up.
 	 */
+	/**
+	 * Writes this child's world at the tail, once per {@link #SAVE_INTERVAL_TICKS}. The chunks it installed are on disk
+	 * from this moment on, which is what a rejoin reads: a session that ends before its first save leaves the next one
+	 * nothing to reuse, and the partitions go with the chunks, in the same write.
+	 */
+	private void savePeriodically(MinecraftServer current) {
+		long tick = current.getTickCount();
+		if (lastSaveTick != Long.MIN_VALUE && tick - lastSaveTick < SAVE_INTERVAL_TICKS) return;
+		lastSaveTick = tick;
+		try {
+			current.saveEverything(true, true, true);
+			CoWorldLog.debug("[subserver] world saved while running tick={}", tick);
+			saveChunkRandoms(current);
+		} catch (RuntimeException refused) {
+			CoWorldLog.warn("[subserver] world save refused reason={}", refused.getMessage());
+		}
+	}
+
 	private void answerHashQuestions(MinecraftServer current) {
 		// The partitions this world was left with are read before the first question is answered: a chunk this session
 		// did not install has no partition otherwise, and a question about it can only be answered with nothing.
