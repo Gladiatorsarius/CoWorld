@@ -112,7 +112,10 @@ follows the same phases; the producer keeps its batch and its ID budget.
 
 Readiness does not always lead to a stop at once. When the eligibility recheck still refuses, the
 attempt stays ready and the recheck is repeated on later ticks until the offer timeout, because the
-prepared destination state is the expensive part and a transient occupant can pass. An abort the old
+prepared destination state is the expensive part and a transient occupant can pass. The recheck names
+the clause that refused - a forgotten win, no live facts, a destination that is no longer a candidate,
+a dimension the topology no longer holds, an occupied member still pinned, or one member that no longer
+rechecks - because a stop that is never requested is otherwise a silent stall for the whole chain. An abort the old
 owner has not confirmed is re-sent every 20 real-server ticks, and its reservation stays fenced until
 that confirmation or until the caller establishes the session is gone. The integration must report a
 torn-down session so its retries stop; reclaiming a vanished source is [disconnect

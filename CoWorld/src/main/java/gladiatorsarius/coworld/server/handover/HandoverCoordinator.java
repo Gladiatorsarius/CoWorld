@@ -72,6 +72,15 @@ public final class HandoverCoordinator {
 	@FunctionalInterface
 	public interface StopEligibility {
 		boolean stillEligible(OwnershipLedger.Offer offer);
+
+		/**
+		 * Why this rule refuses the stop, or {@code null} when it does not. The chain is silent from the moment
+		 * readiness is accepted until the stop leaves, so a refusal that names only the recheck leaves the reader
+		 * guessing which clause answered no. A rule with nothing more specific to say names the refusal itself.
+		 */
+		default String refusal(OwnershipLedger.Offer offer) {
+			return stillEligible(offer) ? null : "the rule refused it";
+		}
 	}
 
 	private record Outbound(OwnershipLedger.Owner target, long attemptId, CustomPacketPayload payload, long now) {}
@@ -106,6 +115,11 @@ public final class HandoverCoordinator {
 	private java.util.function.Consumer<OwnershipLedger.Commit> commits = commit -> { };
 	private StopEligibility handBackEligibility;
 	private final Set<Long> awaitingStop = new LinkedHashSet<>();
+	/**
+	 * The refusal reasons already said for each waiting stop, so a reason that changes while the stop waits is said
+	 * once and a reason that keeps answering no is never repeated on every tick.
+	 */
+	private final Map<Long, Set<String>> awaitingSaid = new LinkedHashMap<>();
 	private final Map<Long, Unconfirmed> unconfirmed = new LinkedHashMap<>();
 	private final ArrayDeque<Object> queue = new ArrayDeque<>();
 	private boolean draining;
@@ -216,6 +230,7 @@ public final class HandoverCoordinator {
 			var offer = abort.offer();
 			active.remove(offer.id());
 			awaitingStop.remove(offer.id());
+			awaitingSaid.remove(offer.id());
 			begun.remove(offer.id());
 			var payload = abortPayload(abort);
 			if (abort.cancelStop()) unconfirmed.put(offer.id(), new Unconfirmed(offer, payload, now + ABORT_RETRY_TICKS));
@@ -332,11 +347,15 @@ public final class HandoverCoordinator {
 			CoWorldLog.info("[handover] readiness refused attempt={} reporter={}", offer.id(), reporter);
 			return;
 		}
-		if (!ledger.requestStop(offer, stopRule(offer).stillEligible(offer), now)) {
+		var refusal = stopRule(offer).refusal(offer);
+		if (!ledger.requestStop(offer, refusal == null, now)) {
 			awaitingStop.add(offer.id());
+			var reason = refusal == null ? "the ledger did not take the stop yet" : refusal;
+			awaitingSaid.computeIfAbsent(offer.id(), id -> new LinkedHashSet<>()).add(reason);
 			// Not a failure yet: docs/handover.md lets the eligibility recheck refuse the stop and retry it, so the
-			// line says which of the two happened.
-			CoWorldLog.info("[handover] stop not requested yet attempt={} awaiting the eligibility recheck", offer.id());
+			// line says which of the two happened, and now which clause answered no.
+			CoWorldLog.info("[handover] stop not requested yet attempt={} awaiting the eligibility recheck reason={}",
+				offer.id(), reason);
 			return;
 		}
 		CoWorldLog.info("[handover] stop sent attempt={} source={} tick={}", offer.id(), offer.source(), now);
@@ -348,8 +367,20 @@ public final class HandoverCoordinator {
 		var iterator = awaitingStop.iterator();
 		while (iterator.hasNext()) {
 			var offer = active.get(iterator.next());
-			if (offer == null || !ledger.requestStop(offer, stopRule(offer).stillEligible(offer), now)) continue;
+			if (offer == null) continue;
+			var refusal = stopRule(offer).refusal(offer);
+			if (refusal != null) {
+				// The clause that answers no can change while the stop waits: the destination's child can stop, a
+				// member can be occupied again, the topology can lose the dimension. One line per distinct reason
+				// keeps a long wait readable without repeating the same sentence on every tick.
+				if (awaitingSaid.computeIfAbsent(offer.id(), id -> new LinkedHashSet<>()).add(refusal)) {
+					CoWorldLog.info("[handover] stop still not requested attempt={} reason={}", offer.id(), refusal);
+				}
+				continue;
+			}
+			if (!ledger.requestStop(offer, true, now)) continue;
 			iterator.remove();
+			awaitingSaid.remove(offer.id());
 			stop(offer, now);
 		}
 	}
@@ -380,6 +411,7 @@ public final class HandoverCoordinator {
 		}
 		active.remove(offer.id());
 		awaitingStop.remove(offer.id());
+		awaitingSaid.remove(offer.id());
 		begun.remove(offer.id());
 		if (starting != null && starting == offer.id()) startingCommitted = true;
 		var ownership = commit.get().ownership();
@@ -425,6 +457,7 @@ public final class HandoverCoordinator {
 	private void abortAttempt(OwnershipLedger.Offer offer, long now) {
 		active.remove(offer.id());
 		awaitingStop.remove(offer.id());
+		awaitingSaid.remove(offer.id());
 		begun.remove(offer.id());
 		var abort = ledger.abort(offer);
 		if (abort.isEmpty()) return;

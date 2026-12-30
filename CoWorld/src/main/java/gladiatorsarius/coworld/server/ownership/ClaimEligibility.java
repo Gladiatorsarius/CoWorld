@@ -72,37 +72,50 @@ public final class ClaimEligibility implements HandoverCoordinator.StopEligibili
 
     @Override
     public boolean stillEligible(Offer offer) {
+        return refusal(offer) == null;
+    }
+
+    /**
+     * The first clause that answers no for this offer, or {@code null} when every clause passes.
+     *
+     * <p>The clauses are named in the order they are checked so the coordinator can say which one refused. A stop
+     * that is never requested stalls the whole chain in silence, and "the recheck refused" does not say whether the
+     * win was forgotten, the destination left, the topology lost the dimension, a member is still pinned, or one
+     * member no longer rechecks. Anything unproven still answers no; this only says why.
+     */
+    @Override
+    public String refusal(Offer offer) {
         if (offer == null) {
-            return false;
+            return "no offer";
         }
         var win = won.get(offer.id());
         if (win == null) {
-            return false;
+            return "no remembered win";
         }
         var current = facts.get();
         if (current == null) {
-            return false;
+            return "no live claim facts";
         }
         // A destination whose child stopped after the round is not a destination any more, so the attempt aborts
         // instead of handing a unit to a child that cannot install it.
         if (offer.destination() instanceof OwnershipLedger.SubServer destination
                 && current.candidates().stream().noneMatch(candidate -> destination.sessionId().equals(candidate.sessionId()))) {
-            return false;
+            return "the destination is no longer a candidate";
         }
         var unit = win.sample().unit();
         var view = view(unit.dimension());
         if (view == null) {
-            return false;
+            return "the topology no longer holds the dimension";
         }
         if (!occupiedMembersReleased(unit, current)) {
-            return false;
+            return "an occupied member is still pinned";
         }
         for (var member : unit.chunks()) {
             if (!view.recheck(member, win.sample(), offer)) {
-                return false;
+                return "member " + member.x() + "," + member.z() + " no longer rechecks";
             }
         }
-        return true;
+        return null;
     }
 
     /**
