@@ -176,6 +176,10 @@ public final class SubServerAgent {
 	private final Queue<HashRelay.Request> hashQuestions = new ConcurrentLinkedQueue<>();
 	/** The intake waiting count this child last told its client, so one frame goes out per change. */
 	private int reportedIntakeWaiting = -1;
+	/** The tail the intake room was last reported at, so a lost first report is repeated instead of never sent. */
+	private long reportedIntakeTick = Long.MIN_VALUE;
+	/** How many tails a repeated intake-room report waits for, when the number has not changed. */
+	static final int INTAKE_ROOM_REPEAT_TICKS = 20;
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
@@ -820,10 +824,14 @@ public final class SubServerAgent {
 			// A marker is answered from what this tail has just applied, so it runs after the catch-up and not before.
 			applyFinalMarkers();
 			// The client holds its relays while this child's intake has no room, so the room it reports is what keeps
-			// a burst at a join from being refused for arriving before this tail. One frame per change is enough:
-			// the client acts on the number, not on how often it hears it.
-			if (snapshots.waiting() != reportedIntakeWaiting) {
+			// a burst at a join from being refused for arriving before this tail. The client acts on the number, not
+			// on how often it hears it, so a change is reported at once and the same number is repeated on a slow
+			// beat: a first report that is lost on the way up would otherwise leave the client holding every snapshot
+			// for a number that never changes, which is a child that runs and is handed nothing.
+			long roomTick = current.getTickCount();
+			if (intakeRoomDue(snapshots.waiting(), reportedIntakeWaiting, roomTick, reportedIntakeTick)) {
 				reportedIntakeWaiting = snapshots.waiting();
+				reportedIntakeTick = roomTick;
 				send(HandoverRelay.frame(
 					new HandoverPackets.IntakeRoom(SNAPSHOT_INTAKE_CAPACITY, reportedIntakeWaiting)));
 			}
@@ -836,6 +844,17 @@ public final class SubServerAgent {
 				}
 			}
 		});
+	}
+
+	/**
+	 * Whether this tail reports the intake room: a change is reported at once, and an unchanged number is repeated
+	 * every {@link #INTAKE_ROOM_REPEAT_TICKS}. The first report is the one that matters most - the client holds every
+	 * snapshot until it hears a room - so losing it may not leave the client waiting forever for a number that never
+	 * changes.
+	 */
+	static boolean intakeRoomDue(int waiting, int reported, long tick, long reportedTick) {
+		if (waiting != reported) return true;
+		return reportedTick == Long.MIN_VALUE || tick - reportedTick >= INTAKE_ROOM_REPEAT_TICKS;
 	}
 
 	/**
