@@ -89,6 +89,7 @@ public final class NativeTailCapture {
 	}
 
 	private static void atLevelTail(ServerLevel level) {
+		AdapterRngRouting.tick(level.getGameTime());
 		Pending request;
 		synchronized (NativeTailCapture.class) {
 			request = pending.get(level);
