@@ -212,6 +212,7 @@ server/
 │   ├── SubServerOwnership.java         # this child's committed units, sessions, generations and attempts
 │   ├── SubServerReleases.java          # units a commit took away, waiting for the tail that drops their state
 │   ├── SubServerStops.java             # the stops this child holds: captured at one tail, answered at the next
+│   ├── SubServerHandBackStates.java    # the child's hand-back states: captured at the tail, sent up the link
 │   ├── SubServerStopReport.java        # one answer to one frozen stop: build the state, send it, restore on refusal
 │   ├── SubServerStopReply.java         # the final state a stop reply carries, and the frame budget it spends
 │   ├── ShadowHashAnswers.java          # the digests a shadow request asks for, hashed at the tail that owns the boundary

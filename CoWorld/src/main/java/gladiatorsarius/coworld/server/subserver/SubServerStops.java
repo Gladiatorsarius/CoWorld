@@ -185,6 +185,18 @@ public final class SubServerStops {
 		return captured;
 	}
 
+	/**
+	 * The attempts this book froze at one tail, keyed by attempt, for a caller that has work to do at the very tick the
+	 * stop named: the hand-back's state has to be captured there, because a tail later is a different tick.
+	 */
+	public Map<Long, Pending> frozenAt(long tick) {
+		var frozen = new HashMap<Long, Pending>();
+		for (var entry : stops.entrySet()) {
+			if (entry.getValue().capturedTick() == tick) frozen.put(entry.getKey(), entry.getValue());
+		}
+		return frozen;
+	}
+
 	private void captureOne(Pending pending, Boundaries boundaries, Anchors anchors,
 			SubServerInputChannel inputs) {
 		// The frame bound is spent per member as the windows are encoded, so a unit too large to travel stops encoding

@@ -44,6 +44,12 @@ public final class PlayerAuthorityTracker<T> {
     private boolean lastTeleport;
     private boolean inTick;
     private boolean installed;
+    /** The last committed answer this tracker read, kept while the ledger says nothing has moved. */
+    private Assignment<T> readAssignment;
+    private String readDimension;
+    private int readChunkX;
+    private int readChunkZ;
+    private long readCommits;
 
     /** Source holds the initial state through firstTick - 1, including at bootstrap with firstTick = 0. */
     public PlayerAuthorityTracker(T owner, Position initialPosition, long firstTick, int predictionTicks,
@@ -120,8 +126,27 @@ public final class PlayerAuthorityTracker<T> {
         return cancel == null && pending == null ? unchanged : new TickCompletion<>(cancel, pending);
     }
 
+    /**
+     * The committed assignment at a position, read again only when it can have changed. The ledger counts every move of
+     * committed ownership and says nothing else can change a chunk's owner or generation, so the last answer stands
+     * while that count does not move and the player is still in the same chunk. A player who stands still therefore
+     * reads the ledger once instead of twice per tick, and the tick's own read answers the next tick's grant as well.
+     */
     private Assignment<T> committedAssignment(Position position) {
-        return CrossingPredictor.assignmentAt(owners, position.dimension(), position.chunkX(), position.chunkZ());
+        long commits = owners.commits();
+        int chunkX = position.chunkX();
+        int chunkZ = position.chunkZ();
+        if (commits >= 0 && commits == readCommits && readAssignment != null
+                && chunkX == readChunkX && chunkZ == readChunkZ && position.dimension().equals(readDimension)) {
+            return readAssignment;
+        }
+        Assignment<T> assignment = CrossingPredictor.assignmentAt(owners, position.dimension(), chunkX, chunkZ);
+        readAssignment = assignment;
+        readDimension = position.dimension();
+        readChunkX = chunkX;
+        readChunkZ = chunkZ;
+        readCommits = commits;
+        return assignment;
     }
 
     private T reviseTransfer(Assignment<T> assignment, Position position, long completedTick, boolean teleport) {

@@ -13,6 +13,15 @@ public final class CrossingPredictor {
     public interface OwnerLookup<T> {
         /** Returns the committed assignment, including the real server as an explicit owner. */
         Assignment<T> assignmentAt(String dimension, int chunkX, int chunkZ);
+
+        /**
+         * How many times committed ownership has moved, or -1 when this lookup cannot say. A caller may keep an answer
+         * it already read while this number does not move: nothing else can change a chunk's committed owner or its
+         * generation, so a second read at the same chunk would answer the first.
+         */
+        default long commits() {
+            return -1;
+        }
     }
 
     /** Generation changes when that chunk is reassigned, even if it returns to the same simulator. */

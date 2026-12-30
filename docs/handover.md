@@ -66,6 +66,16 @@ answered with the stop, the source's final marker is relayed to the destination,
 confirms installation, and the commit goes to both roles. Abort goes to both roles; only the source
 confirms it. `coworld:handover_final` is the only payload that travels in both directions.
 
+The messages above carry no world state, so a hand-back whose destination is the real server adds one
+more kind of payload on the same link: `coworld:chunk_snapshot`, one per member for the preparation,
+captured at the tail it is taken at, and one per member at the completed tick the stop named for it,
+captured at the tail that froze the stop. A member is not sent twice at the same boundary, and a
+preparation capture that refuses - a busy light gate, a queued neighbour update, a chunk briefly
+unloaded - keeps the unit queued for the next tail rather than costing the attempt. The state at the
+stop is captured once: a refusal there is not retried, because the stop has already been answered and
+no later tail asks again. A state too large for one link frame is refused rather than split, because
+the part framing the other direction uses does not exist upwards yet.
+
 Every payload names its attempt, and none asks a receiver to infer M, a generation or a version from
 arrival time. A unit travels as its dimension and its members sorted by chunk X and then Z; a boundary
 travels per member in that same order as completed tick and version. A payload that is not canonical,

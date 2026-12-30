@@ -91,17 +91,28 @@ public final class PlayerBorderCoordinator {
 	private static final class Tracked {
 		private PlayerAuthorityTracker<OwnershipLedger.Owner> tracker;
 		private Identifier dimension;
+		/** The ledger's name for {@link #dimension}, rebuilt only when the player changes dimension. */
+		private String dimensionKey;
 		private double x;
 		private double z;
 		private OwnershipLedger.Owner standby;
 		private Transfer<OwnershipLedger.Owner> owed;
 		private Crossing crossing;
 
-		private Tracked(PlayerAuthorityTracker<OwnershipLedger.Owner> tracker, Sample sample) {
-			this.tracker = tracker;
+		private Tracked(Sample sample) {
 			this.dimension = sample.dimension();
+			this.dimensionKey = sample.dimension().toString();
 			this.x = sample.x();
 			this.z = sample.z();
+		}
+
+		/**
+		 * The name the ledger keys a dimension by, for a sample taken before {@link #dimension} moves to it. The name is
+		 * built once per dimension change rather than once per tick, which is what a standing player would pay for.
+		 */
+		private String dimensionKey(Identifier current) {
+			if (!current.equals(dimension)) dimensionKey = current.toString();
+			return dimensionKey;
 		}
 	}
 
@@ -144,10 +155,12 @@ public final class PlayerBorderCoordinator {
 	}
 
 	private void step(long tick, Sample sample) {
-		Position position = new Position(sample.dimension().toString(), sample.x(), sample.z());
 		Tracked tracked = players.get(sample.playerId());
-		if (tracked == null) {
-			tracked = new Tracked(open(tick, position), sample);
+		boolean first = tracked == null;
+		if (first) tracked = new Tracked(sample);
+		Position position = new Position(tracked.dimensionKey(sample.dimension()), sample.x(), sample.z());
+		if (first) {
+			tracked.tracker = open(tick, position);
 			players.put(sample.playerId(), tracked);
 		}
 		boolean teleport = !tracked.dimension.equals(sample.dimension())
