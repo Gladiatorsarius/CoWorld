@@ -49,7 +49,7 @@ import org.junit.jupiter.api.TestFactory;
 class RedstoneReactorListTest {
     /** The bundle's signal readers, which a read made inside any method names in its class's constant pool. */
     private static final Set<String> READ_CALLS = Set.of(
-        "hasNeighborSignal", "getBestNeighborSignal", "getSignal", "getDirectSignal", "getDirectSignalTo",
+        "getNeighborSignal", "hasSignal", "getSignal", "getDirectSignal", "getDirectSignalTo",
         "getControlInputSignal", "getAlternateSignal", "getInputSignal");
 
     /** Blocks whose whole job is to read a signal, which is what the scan has to see to be worth anything. */
