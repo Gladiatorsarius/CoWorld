@@ -320,6 +320,16 @@ public final class SubServerCycleDriver {
 		return tracked.containsKey(chunk);
 	}
 
+	/**
+	 * The generation the track of one chunk runs at, or empty when nothing tracks it. A track's authority is the
+	 * generation it was started under, and a capture is refused once the unit is held at a newer one, so a caller that
+	 * takes a unit over has to know whether the track it finds is the one it would start.
+	 */
+	public java.util.OptionalLong trackedGeneration(ChunkPos chunk) {
+		var track = tracked.get(chunk);
+		return track == null ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(track.scope().generation());
+	}
+
 	/** How many chunks this driver is producing. */
 	public int trackedCount() {
 		return tracked.size();
