@@ -307,6 +307,22 @@ class SubServerCycleDriverTest {
 	}
 
 	@Test
+	void aCaptureWhoseAuthorityExpiredDropsTheChunkInsteadOfEndingTheTick() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+		// The unit changed hands while this row was being produced: the track's own authority check refuses the
+		// capture. Ending the child here is what left every later link failing with "no child link".
+		source.expireNext(CHUNK, "native source authority or eligibility expired");
+
+		assertTrue(driver.tail(noEntities(), TICK + 1).isEmpty(),
+			"an expired authority means no heartbeat for this tick, not a thrown tick");
+		assertEquals(0, driver.trackedCount(), "the chunk whose authority expired is no longer tracked");
+		assertTrue(source.calls.contains("retire"), "the expired track is retired");
+		assertTrue(driver.tail(noEntities(), TICK + 2).isEmpty());
+	}
+
+	@Test
 	void aTrackedChunkIsNotTrackedWhenItsBaselineIsRefused() {
 		source.answer(CHUNK, unchanged(CHUNK, TICK, VERSION));
 
@@ -407,6 +423,7 @@ class SubServerCycleDriverTest {
 	private static final class FakeSource implements SubServerCycleDriver.Source {
 		private final Map<ChunkPos, Deque<ResidentChunkSourceDriver.Output>> answers = new HashMap<>();
 		private final Map<ChunkPos, String> refusals = new HashMap<>();
+		private final java.util.Map<ChunkPos, String> expiries = new java.util.HashMap<>();
 		private final List<String> calls = new ArrayList<>();
 		private final List<Long> asked = new ArrayList<>();
 
@@ -433,6 +450,8 @@ class SubServerCycleDriverTest {
 			asked.add(logical);
 			var refusal = refusals.remove((ChunkPos) attempt);
 			if (refusal != null) throw new IllegalArgumentException(refusal);
+			var expired = expiries.remove((ChunkPos) attempt);
+			if (expired != null) throw new ResidentChunkSourceTrack.SourceExpired(expired);
 			var queue = answers.get((ChunkPos) attempt);
 			return queue == null || queue.isEmpty() ? Optional.empty() : Optional.of(queue.removeFirst());
 		}
@@ -440,6 +459,10 @@ class SubServerCycleDriverTest {
 		@Override
 		public void retire(Object attempt) {
 			calls.add("retire");
+		}
+
+		void expireNext(ChunkPos chunk, String reason) {
+			expiries.put(chunk, reason);
 		}
 	}
 

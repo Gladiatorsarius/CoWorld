@@ -11,6 +11,7 @@ import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.FixedChunkCycleFacts;
 import gladiatorsarius.coworld.common.hash.ResidentChangeRecord;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSourceDriver;
+import gladiatorsarius.coworld.common.hash.ResidentChunkSourceTrack;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSourceOutputStaging;
 import gladiatorsarius.coworld.common.hash.ResidentOutputCycleFacts;
 import gladiatorsarius.coworld.common.hash.RngCapture;
@@ -158,9 +159,10 @@ public final class SubServerCycleDriver {
 			Optional<ResidentChunkSourceDriver.Output> output;
 			try {
 				output = source.onTail(track.attempt(), logical, chunkEntities);
-			} catch (IllegalArgumentException refused) {
+			} catch (IllegalArgumentException | ResidentChunkSourceTrack.SourceExpired refused) {
 				// The source track proves its own preconditions at every capture and throws when one fails - the chunk
-				// changed outside the slot the install selected, or its sub-tick counter regressed. That is a refusal
+				// changed outside the slot the install selected, its sub-tick counter regressed, or the authority the
+				// capture was started under expired because the unit changed hands mid-tail. That is a refusal
 				// of this chunk's row, not a reason to end the child's tick loop: a throw from here ends the child,
 				// and every link after it fails with "no child link", which is how a one-chunk refusal became the
 				// longest stall of the night. It takes the same path as a row the source could not produce, and the

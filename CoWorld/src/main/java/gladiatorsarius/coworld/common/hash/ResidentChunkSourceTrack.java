@@ -228,6 +228,19 @@ public final class ResidentChunkSourceTrack {
 		}
 	}
 
+	/**
+	 * The chunk's authority or eligibility expired between the tail and the capture - the unit changed hands while this
+	 * row was being produced. It is a refusal of this chunk's row, not a fault: the caller drops the track and the child
+	 * keeps ticking, because a throw from the produce tail ends the child and every link after it fails with "no child
+	 * link". It is its own type so a wrong-thread or broken-precondition {@link IllegalStateException} still ends the
+	 * tick loudly.
+	 */
+	public static final class SourceExpired extends IllegalStateException {
+		public SourceExpired(String message) {
+			super(message);
+		}
+	}
+
 	/** Drops the held baseline; later captures are refused until a fresh snapshot is started. */
 	public void retire() {
 		requireThread(level);
@@ -238,12 +251,12 @@ public final class ResidentChunkSourceTrack {
 			RngCapture.Partitions partitions, BooleanSupplier current) {
 		Objects.requireNonNull(current, "current");
 		if (target.getClass() != LevelChunk.class) throw new IllegalArgumentException("not a plain native level chunk");
-		if (!current.getAsBoolean()) throw new IllegalStateException("native source authority or eligibility expired");
+		if (!current.getAsBoolean()) throw new SourceExpired("native source authority or eligibility expired");
 		// The produce tail's capture leaves the published light out: the light is the destination's to publish, and
 		// reading it here would take the publication gate, which a produce tail may not wait on or fail for.
 		byte[] bytes = ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(level, target, completed,
 			List.copyOf(entities), partitions);
-		if (!current.getAsBoolean()) throw new IllegalStateException("native source authority or eligibility expired");
+		if (!current.getAsBoolean()) throw new SourceExpired("native source authority or eligibility expired");
 		return bytes;
 	}
 
