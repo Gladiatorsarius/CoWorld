@@ -16,7 +16,9 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Persists the stable installation and world UUIDs before either is advertised. A missing record is
  * created once; an existing record is reused; a corrupt or non-v4 record fails closed and needs a
- * deliberate operator repair instead of silent re-identification.
+ * deliberate operator repair instead of silent re-identification. The marker written beside a record
+ * names the identity it belongs to, so a record that is gone while its marker remains is repaired to
+ * that same identity rather than re-identified.
  */
 public final class IdentityStore {
 	public static final String INSTALL_FILE = "server-id";
@@ -67,7 +69,7 @@ public final class IdentityStore {
 			return existing;
 		}
 		if (Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) {
-			throw SyncFailure.unsupported("identity record is missing after initialization: " + name);
+			return repair(target, marker, name);
 		}
 		UUID created = UUID.randomUUID();
 		Path temporary = Files.createTempFile(dir, name, ".tmp");
@@ -81,8 +83,37 @@ public final class IdentityStore {
 		} finally {
 			Files.deleteIfExists(temporary);
 		}
-		writeDurably(marker, "initialized");
+		// The marker names the identity it was written for: a copy that carries the marker without the record, or a
+		// record deleted after it was written, can then be repaired to the same identity instead of minting a second
+		// one that every client would read as a different world.
+		writeDurably(marker, created.toString());
 		return created;
+	}
+
+	/**
+	 * Writes the record again for an identity whose marker is still there.
+	 *
+	 * <p>The record was initialized on this directory and its marker says which identity it was, so this is the
+	 * deliberate repair {@code docs/sync.md} asks for and not a re-identification: a fresh UUID would make the same
+	 * world look like another one to every client that cached it. A marker from before it carried the identity cannot
+	 * repair anything and still fails closed, because nothing there says which identity the record had.
+	 */
+	private static UUID repair(Path target, Path marker, String name) throws SyncFailure {
+		UUID identity;
+		try {
+			identity = UUID.fromString(Files.readString(marker, StandardCharsets.UTF_8).trim());
+		} catch (IOException | IllegalArgumentException unreadable) {
+			throw SyncFailure.unsupported("identity record is missing after initialization: " + name, unreadable);
+		}
+		if (identity.version() != 4) {
+			throw SyncFailure.unsupported("identity record is missing after initialization: " + name);
+		}
+		try {
+			writeDurably(target, identity.toString());
+		} catch (IOException unwritable) {
+			throw SyncFailure.unsupported("identity record could not be repaired: " + name, unwritable);
+		}
+		return identity;
 	}
 
 	private static UUID read(Path target, String name) throws IOException, SyncFailure {

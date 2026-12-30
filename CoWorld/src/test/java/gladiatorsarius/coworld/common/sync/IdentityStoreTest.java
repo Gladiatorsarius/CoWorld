@@ -42,22 +42,38 @@ class IdentityStoreTest {
 	}
 
 	@Test
-	void refusesWhenOnlyTheWorldRecordIsMissing() throws Exception {
-		store().loadOrCreate();
+	void repairsAWorldRecordThatIsGoneWhileItsMarkerRemains() throws Exception {
+		SyncIdentity first = store().loadOrCreate();
 		Files.delete(store().worldRecord());
 
-		SyncFailure failure = assertThrows(SyncFailure.class, () -> store().loadOrCreate());
-		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+		SyncIdentity repaired = store().loadOrCreate();
+
+		assertEquals(first.worldId(), repaired.worldId());
+		assertEquals(first, repaired);
+		assertEquals(first.worldId().toString(), Files.readString(store().worldRecord()).trim());
 	}
 
 	@Test
-	void refusesToRegenerateADeletedRecord() throws Exception {
+	void repairsADeletedInstallRecordFromItsMarker() throws Exception {
 		SyncIdentity first = store().loadOrCreate();
 		Files.delete(store().installRecord());
 
+		SyncIdentity repaired = store().loadOrCreate();
+
+		assertEquals(first.serverId(), repaired.serverId());
+		assertEquals(first.serverId().toString(), Files.readString(store().installRecord()).trim());
+	}
+
+	@Test
+	void refusesWhenTheMarkerCarriesNoIdentity() throws Exception {
+		store().loadOrCreate();
+		Files.delete(store().worldRecord());
+		Files.writeString(temp.resolve("world").resolve("initialized-" + IdentityStore.WORLD_FILE),
+			"initialized");
+
 		SyncFailure failure = assertThrows(SyncFailure.class, () -> store().loadOrCreate());
-		assertEquals(gladiatorsarius.coworld.common.protocol.SyncPackets.REJECT_UNSUPPORTED, failure.reason());
-		assertEquals(first.serverId(), first.serverId());
+		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+		assertTrue(Files.notExists(store().worldRecord()), "a marker without an identity must not mint one");
 	}
 
 	@Test
