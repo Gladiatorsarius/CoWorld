@@ -15,6 +15,9 @@ import net.minecraft.gametest.framework.GameTestHelper;
  * ticks by hand. Here the driver is the server's own {@link CoWorldServer#bandCapture()}: this test only loads chunks
  * and waits for ticks, and every observation and every capture below is the production handler's.
  *
+ * <p>A player stands in the square because tracking is bounded to the claim square: a loaded chunk outside every
+ * player's square is tracked by nobody, and this test would prove nothing about the handler by loading one.
+ *
  * <p>The counters name which link is missing when this fails: nothing observed is a chunk-load handler that never
  * reached the driver, observed but nothing queued is tracking that never pairs two sides of a boundary, and queued
  * but nothing captured is a driver that never ticked.
@@ -33,6 +36,14 @@ public final class BandCaptureWiringGameTest {
 			"the server built no band capture driver, so nothing can ever resolve and no claim can be ranked");
 		var before = driver.stats();
 		var origin = helper.absolutePos(BlockPos.ZERO);
+		// Tracking is bounded to the claim square a player stands in, so the wiring is proven the way production
+		// reaches it: a player stands in the square, and the server's own chunk-load handler observes what loads there.
+		var player = helper.makeMockServerPlayerInLevel();
+		player.moveTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5, 0.0f, 0.0f);
+		helper.assertTrue(player.chunkPosition().x() == (origin.getX() >> 4)
+				&& player.chunkPosition().z() == (origin.getZ() >> 4),
+			"the standing player is not in the square this test loads, so nothing here is tracked: player="
+				+ player.chunkPosition() + " origin chunk=" + (origin.getX() >> 4) + "," + (origin.getZ() >> 4));
 		int centreX = origin.getX() >> 4;
 		int centreZ = origin.getZ() >> 4;
 		for (int x = centreX - RING; x <= centreX + RING; x++) {
