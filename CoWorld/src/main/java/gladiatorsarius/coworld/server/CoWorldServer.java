@@ -1121,7 +1121,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * Hand a reservation this round will not start back to the ledger. An offer that is created and never started
 	 * holds its chunks out of every later round until it times out, so a round that declines one has to release it.
 	 */
-	private void decline(OwnershipLedger.Offer offer, long tick) {
+	private static void decline(OwnershipLedger.Offer offer, long tick) {
 		var spine = ownership;
 		if (offer == null || spine == null) return;
 		spine.ledger().abort(offer).ifPresent(released -> CoWorldLog.debug(
