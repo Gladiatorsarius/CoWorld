@@ -92,7 +92,8 @@ public final class SessionSnapshots {
 		}
 		var center = new ChunkPos((int) Math.floor(current.x()) >> 4, (int) Math.floor(current.z()) >> 4);
 		var sets = chunks.forSession(session, current.dimension(), center);
-		var snapshot = sender.next(session, previous, authoritative, sets.ownership(), sets.view(), Map.of());
+		var snapshot = sender.next(session, previous, authoritative, sets.ownership(), sets.view(), Map.of(),
+			sets.preparing());
 		last.put(session, authoritative);
 		if (snapshot.isEmpty()) return false;
 		var sent = snapshot.get();
