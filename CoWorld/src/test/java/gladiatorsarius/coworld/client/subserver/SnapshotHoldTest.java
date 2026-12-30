@@ -43,6 +43,21 @@ class SnapshotHoldTest {
 	}
 
 	@Test
+	void theHoldSaysWhenTheUnitBeingPreparedIsStillWaitingHere() {
+		// The client owes that one a send even when the room it was given is spent: the child's intake makes room for
+		// an offered chunk, and a unit snapshot that never leaves this hold is a preparation that cannot finish.
+		var hold = new SnapshotHold(8);
+		hold.prefer(WORLD, List.of(new net.minecraft.world.level.ChunkPos(9, -9)));
+		hold.hold(snapshot(0, 0, 1));
+
+		assertFalse(hold.holdsPreferred(), "a hold with only view chunks owes the unit nothing");
+		hold.hold(snapshot(9, -9, 1));
+		assertTrue(hold.holdsPreferred(), "the unit being prepared is waiting here");
+		hold.take(8);
+		assertFalse(hold.holdsPreferred(), "and it is not waiting once it has been taken");
+	}
+
+	@Test
 	void aNewerSnapshotForTheSameChunkReplacesTheOlderOne() {
 		var hold = new SnapshotHold(4);
 

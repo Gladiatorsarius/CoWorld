@@ -1141,15 +1141,32 @@ public final class SubServerAgent {
 			ServerLevel level = levelFor(dimension);
 			if (level == null) continue;
 			for (var chunk : refused) {
+				long now = level.getGameTime();
+				var last = lastRebaseline.get(chunk.chunk());
+				int attempts = last == null ? 0 : last.attempts();
+				// A chunk that changes more slots in one tick than a record can carry refuses every baseline it is
+				// given, so re-baselining it on every tail is a loop that logs a line a tick and never produces. It is
+				// tried a few times, spaced out, and then left to the client's own snapshot of it.
+				if (attempts >= REBASELINE_ATTEMPTS) continue;
+				if (last != null && now - last.tick() < REBASELINE_INTERVAL_TICKS) continue;
+				lastRebaseline.put(chunk.chunk(), new Rebaseline(now, attempts + 1));
 				var boundary = versions.boundary(dimension, chunk.chunk()).orElse(null);
 				long version = boundary == null ? 0L : boundary.version() + 1;
-				trackAt(level, dimension, chunk.chunk(), level.getGameTime(), version, chunk.generation(),
-					BlockPos.ZERO);
-				CoWorldLog.info("[subserver] cycle re-baselined chunk={} tick={} version={}",
-					chunk.chunk().x() + "," + chunk.chunk().z(), level.getGameTime(), version);
+				trackAt(level, dimension, chunk.chunk(), now, version, chunk.generation(), BlockPos.ZERO);
+				CoWorldLog.info("[subserver] cycle re-baselined chunk={} tick={} version={} attempt={}",
+					chunk.chunk().x() + "," + chunk.chunk().z(), now, version, attempts + 1);
 			}
 		}
 	}
+
+	/** How often a chunk whose own track refuses its content is given a fresh baseline, and how many times. */
+	private static final int REBASELINE_INTERVAL_TICKS = 40;
+	private static final int REBASELINE_ATTEMPTS = 3;
+
+	/** When a chunk was last re-baselined and how many times it has been. */
+	private record Rebaseline(long tick, int attempts) { }
+
+	private final Map<ChunkPos, Rebaseline> lastRebaseline = new HashMap<>();
 
 	/** Starts producing one installed chunk from the boundary its install anchored it to. */
 	private void trackInstalled(SubServerSnapshotInstall.Intake.Installed installed) {
