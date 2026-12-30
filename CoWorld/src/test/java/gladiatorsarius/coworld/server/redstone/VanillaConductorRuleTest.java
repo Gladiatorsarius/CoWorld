@@ -431,11 +431,16 @@ class VanillaConductorRuleTest {
     }
 
     @Test
-    void aReceiverTheRuleCannotProveInertGetsTheEdge() {
-        // Glass is no plain block, so the rule cannot prove it does not read. The edge is the safe answer.
-        var result = powerPath("torch", "glass", Answer.flag(true));
+    void theReactorListDecidesWhetherTheReceiverGetsTheEdge() {
+        // This used to assert the opposite: glass is no plain block, so the old rule could not prove it does not
+        // read and published the edge, which is what glued an ordinary world's seams into one unclaimable set. The
+        // reactor list answers the question instead of refusing it, and the two answers point opposite ways.
+        var plain = powerPath("torch", "glass", Answer.flag(true));
+        assertEquals(NO_MATCH, plain,
+            "glass reads nothing, so a conductor's weak power cannot reach it and the seam publishes no edge");
 
-        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), result);
+        var reader = powerPath("torch", "lamp", Answer.flag(true));
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), reader);
     }
 
     @Test

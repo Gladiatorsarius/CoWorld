@@ -175,6 +175,27 @@ class SubServerOffersTest {
 	}
 
 	@Test
+	void theGenerationAnOfferRecordsIsReadBackForTheRefusalLine() {
+		var offers = new SubServerOffers();
+		offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), SESSION);
+
+		assertEquals(SOURCE_GENERATION, offers.offeredGeneration(SESSION, CHUNK).orElseThrow());
+	}
+
+	@Test
+	void noRecordedGenerationIsReadBackForAChunkNoOfferCovers() {
+		var offers = new SubServerOffers();
+		offers.offer(offer(SESSION, SOURCE_GENERATION, CHUNK), SESSION);
+
+		assertTrue(offers.offeredGeneration(SESSION, OTHER).isEmpty());
+		assertTrue(offers.offeredGeneration(OTHER_SESSION, CHUNK).isEmpty());
+		assertTrue(offers.offeredGeneration(null, CHUNK).isEmpty());
+		assertTrue(offers.offeredGeneration(SESSION, null).isEmpty());
+		offers.retire(ATTEMPT);
+		assertTrue(offers.offeredGeneration(SESSION, CHUNK).isEmpty());
+	}
+
+	@Test
 	void anOfferForAnotherChunkDoesNotMakeTheAttemptAmbiguous() {
 		var offers = new SubServerOffers();
 		offers.offer(offer(SESSION, SOURCE_GENERATION, OTHER), SESSION);
