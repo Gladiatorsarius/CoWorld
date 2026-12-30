@@ -320,16 +320,26 @@ public final class HandoverCoordinator {
 
 	private void ready(HandoverPackets.Ready ready, OwnershipLedger.Owner reporter, long now) {
 		var offer = active.get(ready.attemptId());
-		if (offer == null) return;
+		if (offer == null) {
+			// A readiness this coordinator has no attempt for is dropped, and until this line existed the drop was
+			// invisible: the destination's chain waits for the stop that readiness should have earned, with nothing in
+			// either log saying the readiness arrived at all.
+			CoWorldLog.info("[handover] ready for an attempt this coordinator does not hold attempt={}",
+				ready.attemptId());
+			return;
+		}
 		if (!ledger.ready(offer, reporter, ledgerBoundary(ready.installed()), now)) {
-			refused(offer.id(), "readiness refused");
+			CoWorldLog.info("[handover] readiness refused attempt={} reporter={}", offer.id(), reporter);
 			return;
 		}
 		if (!ledger.requestStop(offer, stopRule(offer).stillEligible(offer), now)) {
 			awaitingStop.add(offer.id());
-			refused(offer.id(), "stop not requested");
+			// Not a failure yet: docs/handover.md lets the eligibility recheck refuse the stop and retry it, so the
+			// line says which of the two happened.
+			CoWorldLog.info("[handover] stop not requested yet attempt={} awaiting the eligibility recheck", offer.id());
 			return;
 		}
+		CoWorldLog.info("[handover] stop sent attempt={} source={} tick={}", offer.id(), offer.source(), now);
 		stop(offer, now);
 	}
 

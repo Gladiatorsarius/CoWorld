@@ -148,6 +148,12 @@ public final class ClientNetworkBridge {
 				acceptChildAnswer(reply);
 				return;
 			}
+			if (payload instanceof HandoverPackets.Ready ready) {
+				// The readiness is the destination's answer that earns the source's stop, and the chain that follows it
+				// is silent until the real server acts: one line here separates a readiness that never left this
+				// client from one the coordinator refused.
+				CoWorldLog.info("[subserver] readiness forwarded attempt={}", ready.attemptId());
+			}
 			ClientPlayNetworking.send(payload);
 		}));
 	/** How long a leave waits for the real server to say this session owns nothing, before closing anyway. */
