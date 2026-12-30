@@ -275,10 +275,18 @@ public final class ResidentChunkSourceTrack {
 					.equals(BlockSectionFormat.key(newEntry.state(), newEntry.properties()))) {
 					continue;
 				}
+				// A section row carries its own block Y, so a cell's Y is that row's Y plus the cell's index inside it.
 				var position = new BlockPos((target.getPos().x() << 4) + (cell & 15),
-					(beforeSection.y() << 4) + (cell >> 8), (target.getPos().z() << 4) + ((cell >> 4) & 15));
-				if (onChunkEdge(position) || target.isOutsideBuildHeight(position)) {
-					throw new IllegalArgumentException("native source changed a cell it may not carry");
+					beforeSection.y() + (cell >> 8), (target.getPos().z() << 4) + ((cell >> 4) & 15));
+				// An edge cell is the border band's, not this record's: the destination's own restore refuses an edge
+				// position, so a record that carried one could never be installed. The tick is refused whole instead
+				// of being split, and the chain takes its documented recovery, a fresh snapshot of the chunk.
+				if (onChunkEdge(position)) {
+					throw new IllegalArgumentException(
+						"native source changed an edge cell another owner's border decides");
+				}
+				if (target.isOutsideBuildHeight(position)) {
+					throw new IllegalArgumentException("native source changed a cell outside the chunk's height");
 				}
 				changes.add(new ResidentChunkDeltaInstall.Slot(position, slotState(oldEntry), slotState(newEntry)));
 				if (changes.size() > ResidentChangeRecord.MAX_SLOTS) {
