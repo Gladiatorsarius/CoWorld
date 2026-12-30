@@ -704,7 +704,10 @@ public final class ClientNetworkBridge {
 				var runtime = new SubServerRuntime();
 				var host = new ClientSubServerHost(
 					plan -> new SubServerProcess(plan, SubServerLauncher.INSTANCE,
-						line -> CoWorldLog.debug("[subserver] {}", line),
+						// The process hands every line over already carrying the sub-server tag, so the pump must not
+						// add it again: a doubled tag is a line no reader can match by prefix, which is how the child's
+						// exit line became invisible to the hand-back test while the child had already exited.
+						line -> CoWorldLog.debug("{}", line),
 						// The child is a whole Minecraft server: loading the mod set and reaching its starting hook is
 						// tens of seconds on a cold container, and the parent is booting its own client beside it. A
 						// thirty second budget reported "did not announce its link port" for a child that was simply
