@@ -140,6 +140,65 @@ class WorldBootstrapInstallTest {
 				new byte[32])));
 	}
 
+	/**
+	 * A staging directory holding the save's bytes at the paths a manifest names, which is what a transfer's staged copy
+	 * is: the install verifies every entry against its recorded hash, so the bytes have to be the captured ones.
+	 */
+	private Path staged() throws IOException {
+		Path save = save();
+		Path stage = Files.createDirectories(temp.resolve("stage"));
+		copy(save.resolve("level.dat"), stage.resolve("level.dat"));
+		copy(save.resolve("data/raids.dat"), stage.resolve("data/raids.dat"));
+		copy(save.resolve("players/player.dat"), stage.resolve("playerdata/player.dat"));
+		copy(save.resolve("datapacks/pack.zip"), stage.resolve("datapacks/pack.zip"));
+		copy(save.resolve("advancements/player.json"), stage.resolve("advancements/player.json"));
+		copy(save.resolve("stats/player.json"), stage.resolve("stats/player.json"));
+		return stage;
+	}
+
+	private static void copy(Path from, Path to) throws IOException {
+		Files.createDirectories(to.getParent());
+		Files.copy(from, to);
+	}
+
+	@Test
+	void aReplaceKeepsTheChunkStateOfTheSameWorldWhenAsked() throws Exception {
+		Path level = temp.resolve("child").resolve("world-test");
+		Path region = Files.createDirectories(level.resolve("region"));
+		Files.writeString(region.resolve("r.0.0.mca"), "chunks", StandardCharsets.UTF_8);
+		Path entities = Files.createDirectories(level.resolve("entities"));
+		Files.writeString(entities.resolve("r.0.0.mca"), "entities", StandardCharsets.UTF_8);
+		Files.writeString(level.resolve("session.lock"), "lock", StandardCharsets.UTF_8);
+
+		Path staged = staged();
+		try (WorldBootstrapStaging staging = capture(save())) {
+			WorldBootstrapInstall.replace(staging.manifest(), staged, level, true);
+
+			assertEquals("chunks", Files.readString(level.resolve("region/r.0.0.mca")),
+				"the region files are the chunks a rejoin reuses, and a replace that drops them leaves nothing to reuse");
+			assertEquals("entities", Files.readString(level.resolve("entities/r.0.0.mca")));
+			assertFalse(Files.exists(level.resolve("session.lock")),
+				"a session lock names a process that is over, and the child writes its own");
+			assertEquals("level", Files.readString(level.resolve("level.dat")),
+				"the entries this revision does select are the new copy's, not the old one's");
+		}
+	}
+
+	@Test
+	void aReplaceWithoutTheFlagDropsWhatTheDirectoryHeld() throws Exception {
+		Path level = temp.resolve("child").resolve("world-test");
+		Path region = Files.createDirectories(level.resolve("region"));
+		Files.writeString(region.resolve("r.0.0.mca"), "chunks", StandardCharsets.UTF_8);
+
+		Path staged = staged();
+		try (WorldBootstrapStaging staging = capture(save())) {
+			WorldBootstrapInstall.replace(staging.manifest(), staged, level);
+
+			assertFalse(Files.exists(level.resolve("region/r.0.0.mca")),
+				"a directory nothing vouches for as this world is replaced whole");
+		}
+	}
+
 	@Test
 	void refusesToWorkWithoutItsInputs() throws Exception {
 		assertThrows(NullPointerException.class, () -> WorldBootstrapInstall.write(null, temp.resolve("x")));

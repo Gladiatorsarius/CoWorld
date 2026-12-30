@@ -93,6 +93,8 @@ public final class SubServerAgent {
 	private static final long LINK_ACCEPT_TIMEOUT_MILLIS = 120_000;
 	private static final long HANDSHAKE_TIMEOUT_MILLIS = 10_000;
 	private static final long HALT_WATCHDOG_MILLIS = 30_000;
+	/** How long a stop waits for the world save that leaves the next session its chunks, before halting anyway. */
+	private static final long SAVE_ON_STOP_MILLIS = 15_000;
 	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
 	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
 
@@ -896,8 +898,10 @@ public final class SubServerAgent {
 		HashRelay.Request question;
 		while ((question = hashQuestions.poll()) != null) {
 			int held = hashes.accept(question, tick);
-			CoWorldLog.debug("[rejoin] child hash question dimension={} asked={} held={}", question.dimension(),
-				question.chunks().size(), held);
+			var counts = hashes.lastCounts();
+			CoWorldLog.debug("[rejoin] child hash question dimension={} asked={} held={} present={} absent={}"
+				+ " unknown={}", question.dimension(), question.chunks().size(), held, counts.present(),
+				counts.absent(), counts.unknown());
 		}
 		hashes.tick(tick, reply -> {
 			send(HandoverRelay.frame(reply));
@@ -1607,8 +1611,41 @@ public final class SubServerAgent {
 			Runtime.getRuntime().halt(0);
 			return;
 		}
+		// This world is the only copy of the chunks a later session can reuse. docs/rejoin.md has the client ask this
+		// child which cached chunks it can still produce, and that answer is read from this world's region files: a
+		// child that halts without saving leaves none, so every rejoin after it declares nothing and the real server
+		// sends every chunk again. The save runs where a level may be written, and the stop waits for it, bounded.
+		saveForTheNextSession(current, reason);
 		current.halt(false);
 		watchdog();
+	}
+
+	/**
+	 * Saves this child's world before it stops, so the chunks it holds survive into the next session. A stop after a
+	 * reported failure does not save: the state it would write is the one the failure left behind, and the real server
+	 * has already reclaimed the unit.
+	 */
+	private static void saveForTheNextSession(MinecraftServer server, String reason) {
+		if (reason.startsWith("failure reported")) return;
+		var saved = new java.util.concurrent.CountDownLatch(1);
+		try {
+			server.execute(() -> {
+				try {
+					server.saveEverything(true, true, true);
+					CoWorldLog.info("[subserver] world saved for the next session");
+				} catch (RuntimeException refused) {
+					CoWorldLog.warn("[subserver] world save refused reason={}", refused.getMessage());
+				} finally {
+					saved.countDown();
+				}
+			});
+			if (!saved.await(SAVE_ON_STOP_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+				CoWorldLog.warn("[subserver] world save refused reason={}", "timed out after " + SAVE_ON_STOP_MILLIS
+					+ " ms");
+			}
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	/** A server that will not stop on its own must not outlive the client that launched it. */
