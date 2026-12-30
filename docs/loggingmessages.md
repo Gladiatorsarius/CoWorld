@@ -331,6 +331,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[subserver]` | `hand-back states stopped count={}` | The tail that froze a stop captured the installation state at the tick that stop named, and how many members went out. |
 | `CoWorldClient` | `[handover]` | `child hand-back state dropped reason={}` | A frame the child sent back as a hand-back state did not decode, so the client relayed nothing rather than a damaged state. |
 | `CoWorldClient` | `[cache]` | `declared revision={} entries={}` | A join declared a cache the server accepted, so this join transfers nothing and publishes no revision: the world id it declared and how many manifest entries it holds. This is the line that settles the sync link on a second join. Debug. |
+| `CoWorldClient` | `[cache]` | `record already names revision={}` | The publish found the record already naming this revision for this address, so nothing was written; the line exists because a publish that left no trace was indistinguishable from one that never happened. Debug. |
 | `CoWorldClient` | `[rejoin]` | `no cached chunks asked for reason=child runs a generated world` | The child was launched without a staged copy of this world, so its chunks are not this world's and none are asked about or declared. |
 | `CoWorldClient` | `[subserver]` | `handing back after a failure` | Hand-back started after a sub-server failure, so the log keeps the failure and the shutdown apart. |
 | `CoWorldClient` | `[subserver]` | `handing back and shutting down` | Clean hand-back started; the child is stopped and the cache kept. |
@@ -388,7 +389,6 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[cache]` | `eviction unavailable detail={}` | The cache could not be ranked or evicted; admission continues with the allowance it can compute. |
 | `CoWorldClient` | `[cache]` | `metadata write failed detail={}` | The compatibility record could not be written; the next join syncs in full. |
 | `CoWorldClient` | `[cache]` | `record not queued revision={} reason=the write queue refused it` | A publish whose record never reached the write queue, so the next join has nothing to declare and reads exactly like a cache that was never written. |
-| `CoWorldClient` | `[cache]` | `record already names revision={}` | The publish found the record already naming this revision for this address, so nothing was written; the line exists because a publish that left no trace was indistinguishable from one that never happened. Debug. |
 | `CoWorldClient` | `[cache]` | `declared cache unavailable detail={}` | The cache record could not be read, so nothing is declared. |
 | `CoWorldClient` | `[config]` | `invalid CoWorld client config {}; offloading disabled` | Client config failed closed. |
 | `CoWorldClient` | `[config]` | `could not write CoWorld client config {}` | Client default config could not be written. |
