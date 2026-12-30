@@ -82,7 +82,8 @@ public final class EntityCapture {
 		verified = true;
 	}
 
-	public static void capture(Collection<? extends Entity> entities, CanonicalWriter writer) {
+	/** Writes the entities and answers how many rows it wrote. */
+	public static int capture(Collection<? extends Entity> entities, CanonicalWriter writer) {
 		ensureVerified();
 		List<Entity> sorted = new ArrayList<>(entities);
 		sorted.sort(Comparator.comparing(Entity::getUUID, UNSIGNED_UUID));
@@ -95,6 +96,7 @@ public final class EntityCapture {
 			previous = id;
 		}
 		writer.end();
+		return sorted.size();
 	}
 
 	static void requireServerOwnedRaidBoundary(Raid raid) {
