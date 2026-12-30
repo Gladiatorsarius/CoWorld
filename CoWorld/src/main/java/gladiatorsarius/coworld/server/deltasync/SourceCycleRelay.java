@@ -130,6 +130,11 @@ public final class SourceCycleRelay {
 	 * @return whether a cycle was sent; a tick with nothing tracked, or one the relay had to stop on, sends none
 	 */
 	public boolean tick(long completedTick) {
+		return tick(completedTick, sender);
+	}
+
+	/** The same tick, sent through a sender the caller supplies for this one call. */
+	public boolean tick(long completedTick, Sender through) {
 		var dimension = unit.dimension().toString();
 		var records = new LinkedHashMap<CompletedCycles.Target, Change>();
 		var chunks = new LinkedHashMap<Chunk, Boundary>();
@@ -171,7 +176,7 @@ public final class SourceCycleRelay {
 		tracked.putAll(next);
 		sequence++;
 		frontierTick = completedTick;
-		sender.send(new CyclePackets.Cycle(sequence, Map.of(history, new Frontier(generation, completedTick,
+		through.send(new CyclePackets.Cycle(sequence, Map.of(history, new Frontier(generation, completedTick,
 			chunks, Set.of())), records));
 		return true;
 	}

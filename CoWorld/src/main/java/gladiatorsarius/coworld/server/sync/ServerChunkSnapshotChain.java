@@ -115,6 +115,8 @@ public final class ServerChunkSnapshotChain {
 	private final ChunkSnapshotSender sender;
 	private final ServerChunkTracking tracking;
 	private final SessionSnapshots stepper;
+	/** Where a sent chunk's boundary is reported, so a handover's source can start from the bytes it sent. */
+	private Seeded seeded = (session, dimension, chunk, completedTick) -> { };
 	private final Sessions sessions;
 	private final Set<UUID> joined = new LinkedHashSet<>();
 	private final Map<UUID, Built> built = new HashMap<>();
@@ -167,6 +169,11 @@ public final class ServerChunkSnapshotChain {
 	 * object per server, and the caller that installs a cycle has to use this one: a second instance would let a
 	 * snapshot name a boundary the installed state has already moved past.
 	 */
+	public long completedTick() {
+		return ticks.completedTick();
+	}
+
+	/** The version bookkeeping every snapshot boundary and every installed owner cycle goes through. */
 	public ServerChunkVersions versions() {
 		return versions;
 	}
@@ -217,6 +224,18 @@ public final class ServerChunkSnapshotChain {
 	 */
 	private void trackSent(UUID session, Identifier dimension, ChunkPos chunk, long completedTick) {
 		tracking.track(new ChunkHashComparer.ChunkKey(dimension, chunk), session, completedTick);
+		seeded.seeded(session, dimension, chunk, completedTick);
+	}
+
+	/** Told the moment one chunk's snapshot has gone out, with the tick it was captured at. */
+	@FunctionalInterface
+	public interface Seeded {
+		void seeded(UUID session, Identifier dimension, ChunkPos chunk, long completedTick);
+	}
+
+	/** Where that is reported; the default reports nothing. */
+	public void onSeeded(Seeded listener) {
+		seeded = listener == null ? (session, dimension, chunk, completedTick) -> { } : listener;
 	}
 
 	/**

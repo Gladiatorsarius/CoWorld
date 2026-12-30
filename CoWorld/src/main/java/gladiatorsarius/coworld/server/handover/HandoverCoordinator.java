@@ -220,6 +220,20 @@ public final class HandoverCoordinator {
 		return chunks;
 	}
 
+	/**
+	 * The attempt this destination is preparing in one dimension, which is the unit whose snapshot is on its way to it.
+	 * A destination prepares one unit at a time, so the first match is the answer.
+	 */
+	public Optional<OwnershipLedger.Offer> preparingOffer(OwnershipLedger.Owner destination,
+			net.minecraft.resources.Identifier dimension) {
+		if (destination == null || dimension == null) return Optional.empty();
+		for (var offer : active.values()) {
+			if (!offer.destination().equals(destination) || !dimension.equals(offer.unit().dimension())) continue;
+			return Optional.of(offer);
+		}
+		return Optional.empty();
+	}
+
 	/** How many units this destination is still preparing, which bounds what it can be offered at once. */
 	public int inFlight(OwnershipLedger.Owner destination) {
 		if (destination == null) return 0;

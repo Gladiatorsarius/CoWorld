@@ -61,9 +61,12 @@ holds from the source. The ledger accepts it when it is at or after the frontier
 which is the boundary the last commit installed - for a chunk the real server has always owned, the zero frontier -
 and not the tick the source has reached, so a fresh install anchor is enough for readiness. What catch-up is needed
 for is the installation that follows the stop: the destination attests the source's state through the stop tick M, and
-a destination that only holds a snapshot at N does not have it. Nothing applies the source's deltas to a child today -
-the client applies a relayed cycle to its own world copy, not to its child - so the child needs those results as its
-own preparation before it can answer installation.
+a destination that only holds a snapshot at N does not have it. When the source is the real server it produces those deltas itself: it captures each unit chunk at every completed
+tick, from the bytes the snapshot that carried the unit to the destination held, and sends one cycle per tick down the
+client's link to the child, which applies it as its own preparation before it answers installation. A tick that
+changed more than one slot in a chunk cannot travel as a cycle record, and the relay stops there rather than send half
+of it: the destination then needs a fresh snapshot at that tick, the same recovery [delta sync](delta-sync.md) states
+for a version it can no longer replay.
 
 The installation that follows the stop is the same role's second answer. The client relays the final marker down the
 link the way it relays the offer and the stop, and the child attests the installation once it holds every member of the

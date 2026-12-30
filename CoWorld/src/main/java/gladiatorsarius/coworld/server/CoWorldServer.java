@@ -85,6 +85,7 @@ import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
+import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
 import gladiatorsarius.coworld.server.sync.SessionSnapshots;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
 import gladiatorsarius.coworld.server.sync.ServerChunkEntities;
@@ -156,6 +157,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static ServerSyncCoordinator sync;
 	/** The chunk snapshot chain, and the players behind the sessions it sends them to. */
 	private static ServerChunkSnapshotChain chunkSnapshots;
+	/** The relays carrying a source unit's own completed ticks to the destination child while it prepares. */
+	private static gladiatorsarius.coworld.server.deltasync.SourceCycleRelays sourceRelays;
 	private static SnapshotSessions snapshotSessions;
 	private static BorderBandCaptureDriver borders;
 
@@ -386,6 +389,22 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					HandBackEligibility.Reason.ROUTINE, config.vanillaPlayerHandoverReleaseDistance()));
 				startShadowVerification(server, config, ownership.ledger());
 			}
+			if (handovers != null && chunkSnapshots != null && chunkCaptures != null) {
+				// The source's own deltas: a unit this server is handing to a child is carried to that child as cycles,
+				// from the bytes its snapshot sent, so the child's copy holds the state a stop asks it to attest.
+				var captures = chunkCaptures;
+				var chain = chunkSnapshots;
+				sourceRelays = new gladiatorsarius.coworld.server.deltasync.SourceCycleRelays(handovers,
+					(dimension, chunk, completedTick) -> {
+						var captured = captures.capture(new ChunkHashComparer.ChunkKey(dimension, chunk),
+							new ChunkSnapshotSender.Boundary(completedTick, 0L, 0L));
+						return captured.bytes().orElse(null);
+					},
+					dimension -> server.getLevel(net.minecraft.resources.ResourceKey.create(
+						net.minecraft.core.registries.Registries.DIMENSION, dimension)),
+					CanonicalReader.SNAPSHOT_LIMITS);
+				chain.onSeeded(sourceRelays::seeded);
+			}
 			entityInstalls = ownership == null || ownershipSessions == null ? null : new EntityGroupInstalls();
 			entityTransfers = entityInstalls == null ? null
 				: new EntityTransferCoordinator(entityInstalls,
@@ -407,7 +426,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					new ServerChunkInstall(new LevelChunkSlots(dimension -> server.getLevel(LevelChunkSlots.key(dimension))),
 						chain.versions()),
 					config.disconnectTimeoutTicks(), server::getTickCount);
-				ownership.ledger().onCommit(cycleLanes::committed);
+				ownership.ledger().onCommit(commit -> {
+					cycleLanes.committed(commit);
+					// The unit is the destination's now; the catch-up relay that carried it there has nothing left to say.
+					var relays = sourceRelays;
+					if (relays != null && commit.ownership().owner() instanceof OwnershipLedger.SubServer destination) {
+						relays.retire(destination.sessionId());
+					}
+				});
 				cycleLanes.relay(CoWorldServer::relayInstalled);
 				inputLanes = new ServerInputLanes();
 				inputPath = new ServerInputPath(
@@ -445,6 +471,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			handovers = null;
 			handoverPeers = null;
 			chunkCaptures = null;
+			sourceRelays = null;
 			shadows = null;
 			PingMonitor.setHandBackRequest(null);
 			if (handBackRequests != null) handBackRequests.clear();
@@ -1857,6 +1884,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		} catch (RuntimeException failed) {
 			CoWorldLog.debug("[sync] chunk snapshots failed reason={}", failed.getMessage());
 		}
+		var relays = sourceRelays;
+		if (relays == null) return;
+		relays.tick(chain.completedTick(), (session, cycle) -> {
+			ServerPlayer player = players == null ? null : players.player(session);
+			if (player == null) return;
+			ServerPlayNetworking.send(player, cycle);
+		});
 	}
 
 	/** The session's connection ended: its sample, plan and tracked chunks go with it. */
