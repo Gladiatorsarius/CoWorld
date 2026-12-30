@@ -86,6 +86,25 @@ class LedgerBackedArbitrationTest {
     }
 
     @Test
+    void recheckSurvivesAMemberCapturedAgainAfterTheRound() {
+        var offer = reserve(BOB);
+        assertTrue(ledger.ready(offer, BOB, READY, 101));
+        refreshWest(NEXT, true);
+
+        assertTrue(adapter.recheck(A, sample(101), offer));
+    }
+
+    @Test
+    void recheckRefusesAMemberWhoseBandWentBackwards() {
+        var offer = reserve(BOB);
+        assertTrue(ledger.ready(offer, BOB, READY, 101));
+
+        assertFalse(adapter.recheck(A, new Sample(101, UNIT,
+            Map.of(A, new MemberSample(NEXT, false), B, new MemberSample(FIRST, false)), Map.of(), List.of(FAR, NEAR),
+            readySessions()), offer));
+    }
+
+    @Test
     void forgedDestinationCannotUseTheSameAttemptId() {
         var offer = reserve(BOB);
         var forged = new Offer(offer.id(), UNIT, INSTANCE, ALICE, offer.sourceGenerations(), offer.offeredAt());

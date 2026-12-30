@@ -124,7 +124,11 @@ attempt stays ready and the recheck is repeated on later ticks until the offer t
 prepared destination state is the expensive part and a transient occupant can pass. The recheck names
 the clause that refused - a forgotten win, no live facts, a destination that is no longer a candidate,
 a dimension the topology no longer holds, an occupied member still pinned, or one member that no longer
-rechecks - because a stop that is never requested is otherwise a silent stall for the whole chain. An abort the old
+rechecks - because a stop that is never requested is otherwise a silent stall for the whole chain. A member
+rechecks while the unit is still the same resolved component and that member's band is not behind the sample:
+the source keeps ticking the unit until the stop, so a redstone change inside a member - and the capture that
+follows it - moves that member's revision a tick or two after every round, and demanding the exact sampled
+revision there refused every retry and let the attempt expire without ever asking the source to stop. An abort the old
 owner has not confirmed is re-sent every 20 real-server ticks, and its reservation stays fenced until
 that confirmation or until the caller establishes the session is gone. The integration must report a
 torn-down session so its retries stop; reclaiming a vanished source is [disconnect
