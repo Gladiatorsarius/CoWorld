@@ -523,7 +523,6 @@ Normal:
 
 - `[adapter] manifest invalid reason={}`
 - `[adapter] accessor mismatch site={} target={} member={}`
-- `[adapter] declined unit={} reason={}`
 
 Debug:
 
@@ -533,9 +532,13 @@ Debug:
 - `[adapter] capture end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}`
 - `[adapter] restore start unit={} tick={}`
 - `[adapter] restore end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}`
-- `[adapter] manifest entry used kind={} target={}`
+- `[adapter] declined unit={} reason={}`
 - `[adapter] goal coverage miss goal_class={} entity_type={}`
 - `[adapter] rng routing tick={} routed={} unscoped={}`
+
+A declined unit is a debug line, not a normal one: a level that is frozen declines a unit on every tick, so at normal
+it would be the loudest line the adapter has. There is no `manifest entry used` line: the manifest is validated once at
+startup and no capture consults an entry afterwards, so a line claiming an entry was used would be false.
 
 Every message is listed in [loggingmessages](loggingmessages.md).
 

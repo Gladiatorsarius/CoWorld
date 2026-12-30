@@ -162,6 +162,9 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldCommon` | `[adapter]` | `manifest loaded schema={}:{} entries={}` | Validated manifest identity and entry count at startup. |
 | `CoWorldCommon` | `[adapter]` | `accessors active sites={}` | Accessor sites enabled for this run. |
 | `CoWorldCommon` | `[adapter]` | `goal coverage miss goal_class={} entity_type={}` | A goal class had neither certified nor shared coverage. |
+| `CoWorldCommon` | `[adapter]` | `restore start unit={} tick={}` | Restore began for a unit, named by its dimension and the completed tick it names. |
+| `CoWorldCommon` | `[adapter]` | `restore end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}` | Restore finished with the rows the incoming root carried and the microseconds it took. |
+| `CoWorldCommon` | `[adapter]` | `declined unit={} reason={}` | Terminal adapter decline for a unit, with the fail-closed reason. Debug, because a level that is frozen declines a unit every tick. |
 | `CoWorldCommon` | `[adapter]` | `capture start unit={} tick={}` | Capture began for a unit, named by its dimension and the completed tick it names. |
 | `CoWorldCommon` | `[adapter]` | `capture end unit={} tick={} blocks={} block_entities={} entities={} block_ticks={} fluid_ticks={} elapsed_us={}` | Capture finished with the rows each section wrote and the microseconds it took. |
 | `CoWorldCommon` | `[adapter]` | `native tail capture declined: light publication busy` | A one-shot capture yielded to an active native publication pass without bytes or retry. |

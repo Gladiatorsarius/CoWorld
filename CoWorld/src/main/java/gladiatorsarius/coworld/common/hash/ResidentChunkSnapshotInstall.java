@@ -68,6 +68,8 @@ public final class ResidentChunkSnapshotInstall {
 			throw new IllegalArgumentException("resident snapshot length exceeds decode bounds");
 		}
 		var wantedBytes = sourceBytes.clone();
+		long started = System.nanoTime();
+		AdapterLog.logRestoreStart(dimension, captureTick);
 		var input = SnapshotAdapter.decodeRoot(wantedBytes, limits, dimension, pos);
 		var nativeEntities = List.copyOf(entities);
 		if (captureTick < 0) throw new IllegalArgumentException("negative capture tick");
@@ -99,6 +101,8 @@ public final class ResidentChunkSnapshotInstall {
 				}
 			});
 		}
+		AdapterLog.logRestoreEnd(dimension, captureTick, AdapterLog.countsOf(input),
+			(System.nanoTime() - started) / 1_000L);
 		if (!session.noteInstalled(scope, sourceBoundary)) {
 			throw new IllegalStateException("resident snapshot session changed during install; keep the destination paused");
 		}

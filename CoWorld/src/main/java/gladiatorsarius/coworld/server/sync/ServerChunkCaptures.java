@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.AdapterLog;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.NeighborUpdateBoundary;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
@@ -77,10 +78,10 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 		Objects.requireNonNull(carriedMembers, "carriedMembers");
 		ServerLevel level = levels.level(chunk.dimension());
 		// Nothing has been read yet on any of these, so a caller may give the tick's capture back.
-		if (level == null) return ChunkSnapshotSender.Captures.Captured.declined(false);
-		if (level.isHandlingTick()) return ChunkSnapshotSender.Captures.Captured.declined(false);
+		if (level == null) return decline(chunk, "level missing");
+		if (level.isHandlingTick()) return decline(chunk, "level handling a tick");
 		LevelChunk loaded = level.getChunkSource().getChunkNow(chunk.position().x(), chunk.position().z());
-		if (loaded == null) return ChunkSnapshotSender.Captures.Captured.declined(false);
+		if (loaded == null) return decline(chunk, "chunk not loaded");
 		// A snapshot names a completed tick of a running simulation. Offload covers chunks the server does not
 		// simulate, so a chunk outside scheduled dispatch range still captures; only a capture off the server thread,
 		// a chunk the level no longer holds and a level that is not running scheduled ticks have no boundary to name.
@@ -89,7 +90,7 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 			// While a level is frozen every tick spends the chain's one capture here, so the refusal is worth a line.
 			CoWorldLog.debug("[sync] capture refused eligibility={} dimension={} chunk={}", eligibility,
 				chunk.dimension(), chunk.position());
-			return ChunkSnapshotSender.Captures.Captured.declined(false);
+			return decline(chunk, "eligibility " + eligibility);
 		}
 		randoms.adopt(chunk);
 		try {
@@ -104,7 +105,7 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 			// answer; letting it out would abort the whole tick's snapshot planning for every session.
 			CoWorldLog.debug("[sync] snapshot capture declined: neighbor updates pending stack={} addedThisLayer={} count={}",
 				pending.counts().stack(), pending.counts().addedThisLayer(), pending.counts().count());
-			return ChunkSnapshotSender.Captures.Captured.declined(false);
+			return decline(chunk, "neighbor updates pending");
 		} catch (PublishedLightGate.Busy busy) {
 			// A column whose light has not settled is a tail this capture cannot read, and the sender asks again on a
 			// later tick. Letting it out would abort the whole tick's snapshot planning for every session over one
@@ -118,8 +119,15 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 			}
 			// The blocks, the entities and the queues were already written before the light read was refused, so this
 			// attempt spent the work the caller's budget bounds and must not give it back.
+			AdapterLog.logDeclined(chunk.dimension(), "light publication busy");
 			return ChunkSnapshotSender.Captures.Captured.declined(true);
 		}
+	}
+
+	/** A refusal that read nothing, named in the adapter's own line before it is answered. */
+	private static ChunkSnapshotSender.Captures.Captured decline(ChunkHashComparer.ChunkKey chunk, String reason) {
+		AdapterLog.logDeclined(chunk.dimension(), reason);
+		return ChunkSnapshotSender.Captures.Captured.declined(false);
 	}
 
 	/**
