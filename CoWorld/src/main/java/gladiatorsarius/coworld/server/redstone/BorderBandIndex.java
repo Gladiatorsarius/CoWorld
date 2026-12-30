@@ -360,11 +360,20 @@ public final class BorderBandIndex {
             return refuse(Status.UNSUPPORTED);
         }
         var dependencies = new ArrayList<Dependency>();
+        // Which rule published each dependency that crosses the boundary, built only once a path crosses: this is
+        // what says which rule glues a run of chunks into one set, and a set larger than the arbiter's cap can never
+        // be claimed, so a server whose components are too large has to be able to name the rule that made them.
+        Map<String, Integer> crossing = null;
         boolean connected = false;
         for (var rule : registry.rules()) {
             try {
                 for (var dependency : rule.dependencies(bands)) {
-                    connected |= accumulate(bands, dependency, dependencies);
+                    boolean crosses = accumulate(bands, dependency, dependencies);
+                    connected |= crosses;
+                    if (crosses) {
+                        if (crossing == null) crossing = new java.util.LinkedHashMap<>();
+                        crossing.merge(rule.getClass().getSimpleName(), 1, Integer::sum);
+                    }
                 }
             } catch (UnsupportedDependency e) {
                 reportRefusal(rule.getClass().getSimpleName(), e, first, second);
@@ -381,7 +390,12 @@ public final class BorderBandIndex {
             for (var bound : registry.boundRules()) {
                 try {
                     for (var dependency : bound.dependencies(bands, footprint)) {
-                        connected |= accumulate(bands, dependency, dependencies);
+                        boolean crosses = accumulate(bands, dependency, dependencies);
+                        connected |= crosses;
+                        if (crosses) {
+                            if (crossing == null) crossing = new java.util.LinkedHashMap<>();
+                            crossing.merge("bound:" + bound.getClass().getSimpleName(), 1, Integer::sum);
+                        }
                     }
                 } catch (UnsupportedDependency e) {
                     reportRefusal("bound:" + bound.getClass().getSimpleName(), e, first, second);
@@ -389,7 +403,32 @@ public final class BorderBandIndex {
                 }
             }
         }
+        if (connected) {
+            reportConnected(first, second, crossing);
+        }
         return new Detection(Status.RESOLVED, dependencies, connected);
+    }
+
+    /** The boundaries whose crossing-edge attribution was already reported, so one seam writes one line. */
+    private static final java.util.Set<String> reportedConnections = new java.util.HashSet<>();
+
+    /**
+     * Names the rule that published each crossing edge of one connected boundary, once per boundary and attribution
+     * for the life of the process. A component larger than the arbiter's set cap can never be claimed, and the only
+     * way to say which rule built it is to name the edges that joined it: this is the measurement, not a decision.
+     */
+    private static void reportConnected(Summary first, Summary second, Map<String, Integer> crossing) {
+        if (crossing == null || crossing.isEmpty()) return;
+        var attribution = new StringBuilder();
+        int edges = 0;
+        for (var entry : crossing.entrySet()) {
+            if (attribution.length() > 0) attribution.append(',');
+            attribution.append(entry.getKey()).append(':').append(entry.getValue());
+            edges += entry.getValue();
+        }
+        if (!reportedConnections.add(first.boundary() + "|" + attribution)) return;
+        CoWorldLog.debug("[redstone] band connected dimension={} boundary={} edges={} rules={}",
+            first.dimension(), first.boundary(), edges, attribution);
     }
 
     /** Adds one dependency and reports whether its path crosses the boundary. */
