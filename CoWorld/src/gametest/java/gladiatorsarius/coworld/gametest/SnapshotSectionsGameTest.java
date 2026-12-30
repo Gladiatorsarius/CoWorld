@@ -166,11 +166,14 @@ public final class SnapshotSectionsGameTest {
 	@GameTest
 	public void oneRootCarriesEverySectionOfTheLiveChunk(GameTestHelper helper) {
 		var level = helper.getLevel();
-		var block = helper.absolutePos(new BlockPos(1, 1, 1));
-		var chestPos = helper.absolutePos(new BlockPos(2, 1, 2));
-		var tickPos = helper.absolutePos(new BlockPos(3, 1, 3));
-		var standPos = helper.absolutePos(new BlockPos(4, 1, 4));
-		level.setBlockAndUpdate(block, Blocks.GOLD_BLOCK.defaultBlockState());
+		// One column, four heights. Every position is in the same chunk by construction, so a plot whose corner sits
+		// near a chunk edge cannot split the sections this test asks one root to carry; side by side, the queued tick
+		// and the stand fell into the next chunk whenever the origin was within four blocks of the edge.
+		var column = helper.absolutePos(new BlockPos(1, 1, 1));
+		var chestPos = column.above(2);
+		var tickPos = column.above(4);
+		var standPos = column.above(6);
+		level.setBlockAndUpdate(column, Blocks.GOLD_BLOCK.defaultBlockState());
 		level.setBlockAndUpdate(chestPos, Blocks.CHEST.defaultBlockState());
 		if (!(level.getBlockEntity(chestPos) instanceof ChestBlockEntity chest)) {
 			throw new IllegalStateException("no chest block entity at " + chestPos);
@@ -180,22 +183,22 @@ public final class SnapshotSectionsGameTest {
 		level.scheduleTick(tickPos, Blocks.STONE, 20);
 		var stand = helper.spawn(EntityTypes.ARMOR_STAND, standPos);
 
-		captureAtTickTail(helper, block, (at, chunk) -> List.of(stand), root -> {
+		captureAtTickTail(helper, column, (at, chunk) -> List.of(stand), root -> {
 			var blocks = root.getList("blocks").orElseThrow();
 			if (!blocks.toString().contains("minecraft:gold_block")) {
-				return "the blocks section does not carry the gold block that was placed";
+				return "the blocks section does not carry the gold block that was placed: " + blocks;
 			}
 			var blockEntities = root.getList("block_entities").orElseThrow();
 			if (!blockEntities.toString().contains("minecraft:diamond")) {
-				return "the block_entities section does not carry the chest's diamond";
+				return "the block_entities section does not carry the chest's diamond: " + blockEntities;
 			}
 			var entities = root.getList("entities").orElseThrow();
 			if (!entities.toString().contains("minecraft:armor_stand")) {
-				return "the entities section does not carry the spawned armor stand";
+				return "the entities section does not carry the spawned armor stand: " + entities;
 			}
 			var ticks = root.getList("block_ticks").orElseThrow();
 			if (!ticks.toString().contains("minecraft:stone")) {
-				return "the block_ticks section does not carry the queued stone tick";
+				return "the block_ticks section does not carry the queued stone tick: " + ticks;
 			}
 			var extra = root.getCompound("extra").orElseThrow();
 			if (!extra.contains("biomes") || !extra.contains("heightmaps")) {
