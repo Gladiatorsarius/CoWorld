@@ -354,6 +354,37 @@ class SubServerCycleDriverTest {
 			"the second tail asks for the tick after the capture, not for the one the frontier never reached");
 	}
 
+	/**
+	 * A cycle that went out before an abandoned tick is what makes the producer's baseline matter: it holds the
+	 * frontier it emitted, and every later cycle offered from a frontier the driver moved to on a tick that produced
+	 * nothing is refused as a stale offer. The gametest saw exactly that - one cycle before the commit, then a child
+	 * that held a committed unit and published nothing for five minutes.
+	 */
+	@Test
+	void aCycleEmittedBeforeAnAbandonedTickDoesNotStrandEveryCycleAfterIt() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		source.answer(OTHER_CHUNK, new ResidentChunkSourceDriver.Baseline(scope(OTHER_CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK, HISTORY);
+		track(OTHER_CHUNK, OTHER_HISTORY);
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
+		source.answer(OTHER_CHUNK, unchanged(OTHER_CHUNK, TICK + 1, VERSION));
+		assertEquals(1, driver.tail(noEntities(), TICK + 1).orElseThrow().sequence(),
+			"the first cycle goes out, so the producer holds the frontier it produced");
+
+		// The next tick loses one chunk: the other one is captured and its frontier moves, and nothing is emitted.
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 2, VERSION));
+		source.refuseNext(OTHER_CHUNK, "native source changed outside the supported slots");
+		assertTrue(driver.tail(noEntities(), TICK + 2).isEmpty(), "a lost chunk stops this tick's cycle");
+
+		// The tick after it is clean, and it has to produce the session's second cycle rather than being refused for
+		// a frontier the producer never saw emitted.
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 3, VERSION));
+		assertEquals(2, driver.tail(noEntities(), TICK + 3).orElseThrow().sequence(),
+			"the tick after an abandoned one still produces a cycle");
+	}
+
 	@Test
 	void aChunkTheLevelNoLongerHoldsIsDroppedInsteadOfStoppingTheCycle() {
 		// A view chunk the player walks away from unloads, and a chunk the level does not hold cannot be captured.

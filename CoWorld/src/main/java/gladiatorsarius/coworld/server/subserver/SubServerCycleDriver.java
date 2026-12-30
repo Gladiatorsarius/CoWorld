@@ -156,6 +156,9 @@ public final class SubServerCycleDriver {
 		frontiers.put(history, new Frontier(scope.generation(), first.completedTick(),
 			Map.of(target, new CompletedCycles.Boundary(first.version(), applied(applied, scope.position()))),
 			Set.of()));
+		// A track started from an install or a fresh baseline moves the frontier without a cycle, and the producer has
+		// to stand on it for the next tick to be emitted rather than refused as a stale offer.
+		emitter.adopt(frontiers);
 		return true;
 	}
 
@@ -298,7 +301,12 @@ public final class SubServerCycleDriver {
 				break;
 			}
 		}
-		if (!stillUsed) frontiers.remove(track.history());
+		if (!stillUsed) {
+			frontiers.remove(track.history());
+			// A retired chunk takes its frontier with it, and the producer still holds the one the last cycle carried:
+			// hand the new one in so the next tick is a cycle rather than a stale offer.
+			emitter.adopt(frontiers);
+		}
 	}
 
 	/** One chunk's row this tail took, and the logical tick it was taken at. */
@@ -313,6 +321,11 @@ public final class SubServerCycleDriver {
 		for (var row : captured) {
 			advanceFrontier(row.history(), row.facts(), row.logical());
 		}
+		// The producer holds the frontier of the last cycle it emitted and refuses a cycle offered from any other, so
+		// the frontier this abandoned tail moved to has to be handed in: without it the first abandoned tick of a
+		// session leaves every later cycle refused as a stale offer, and a child that owns a unit publishes one cycle
+		// and then nothing at all.
+		emitter.adopt(frontiers);
 	}
 
 	/** Move one history's frontier to the boundary this tail captured for one of its chunks. */
