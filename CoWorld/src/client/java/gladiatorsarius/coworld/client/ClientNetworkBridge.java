@@ -66,6 +66,7 @@ import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.protocol.RejoinPackets;
+import gladiatorsarius.coworld.client.rejoin.CachedChunkAnswers;
 import gladiatorsarius.coworld.client.rejoin.CachedChunkDeclaration;
 import gladiatorsarius.coworld.client.rejoin.ChildHashQuestions;
 import gladiatorsarius.coworld.common.handover.HandoverRelay;
@@ -120,6 +121,12 @@ public final class ClientNetworkBridge {
 	 * chunk again.
 	 */
 	private final CachedChunkDigests digests = new CachedChunkDigests();
+
+	/**
+	 * What the real server answered about the chunks this connection declared. A declaration the server settles is the
+	 * only proof a cached chunk was reused instead of sent again, and a replaced one must stop being declarable.
+	 */
+	private final CachedChunkAnswers chunkAnswers = new CachedChunkAnswers(digests);
 
 	/**
 	 * The questions this client has asked its own child about the chunks it cached. A chunk is only declared once the
@@ -975,6 +982,15 @@ public final class ClientNetworkBridge {
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Decline.TYPE, (payload, context) ->
 			CoWorldLog.info("[handshake] declined reason={}", payload.reasonName()));
+		// The real server's verdict on what this connection declared. It is the half of the rejoin exchange that says
+		// whether the copy stands, and it is the only line a client-side test can hold a reuse to: a reused chunk is
+		// never sent, so no snapshot arrives for it and nothing else would report it.
+		ClientPlayNetworking.registerGlobalReceiver(RejoinPackets.ChunkAnswers.TYPE, (payload, context) ->
+			context.client().execute(() -> {
+				var summary = chunkAnswers.accept(payload.dimension(), payload.answers());
+				CoWorldLog.debug("[rejoin] answers dimension={} reuse={} replacement={} missing={}",
+					payload.dimension(), summary.reuse(), summary.replacement(), summary.missing());
+			}));
 		ClientPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE, (payload, context) ->
 			context.client().execute(() -> {
 				applyRelayed(payload, context.client());
