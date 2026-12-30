@@ -65,8 +65,12 @@ public final class ResidentChunkBlockRestore {
 		replaceAtPausedTickTail(level, target, expectedOld, batch, () -> {});
 	}
 
-	// The full-root install can add a read-only verifier inside the same rollback scope, before dirty marking.
-	static void replaceAtPausedTickTail(ServerLevel level, LevelChunk target, Map<BlockPos, BlockState> expectedOld,
+	/**
+	 * The same, with a read-only verifier that runs inside the rollback scope, after every slot is written and before
+	 * the chunk is marked dirty: a verifier that throws rolls the whole set back, which is what the full-root install
+	 * needs for its own post-write checks and what a test uses to force a failure after the writes.
+	 */
+	public static void replaceAtPausedTickTail(ServerLevel level, LevelChunk target, Map<BlockPos, BlockState> expectedOld,
 			SnapshotEnvelopeBatch batch, Runnable verifyBeforeDirty) {
 		Objects.requireNonNull(expectedOld, "expectedOld");
 		Objects.requireNonNull(batch, "batch");
