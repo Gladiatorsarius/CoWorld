@@ -47,6 +47,9 @@ fabricApi {
 // runs one small test with a smaller heap instead of failing to start.
 def gameTestHeap = providers.gradleProperty('gameTestHeap').map { it.trim() }.filter { !it.isEmpty() }.getOrElse('2G')
 def gameTestFilter = providers.gradleProperty('gameTestFilter')
+// A client game test run stops at the first failing test, so a change that only touches one client step can name it
+// here and prove that step while another failure is still in the way. Empty means every client test the scan found.
+def clientGameTestOnly = providers.gradleProperty('clientGameTestOnly')
 
 loom {
 	runs {
@@ -80,6 +83,7 @@ tasks.register('generateGameTestFiles', GameTestFilesTask) {
 	sourceRoot = gameTestSourceRoot
 	sources.from(gameTestSources)
 	modId = gameTestModId
+	clientOnly = clientGameTestOnly
 	outputDirectory = generatedGameTestFiles
 }
 

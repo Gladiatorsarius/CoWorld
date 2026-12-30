@@ -10,6 +10,13 @@ on:
   push:
     branches: [main, 'release-stage/**']
   workflow_dispatch:
+    inputs:
+      client_gametest_only:
+        # A client game test run stops at the first failing test. A change that only touches one client step can name
+        # it here and prove that step while another failure is still in the way; empty runs every client test.
+        description: 'Comma-separated client game test classes to run (empty = all)'
+        required: false
+        default: ''
 
 # A new push to a pull request cancels the run it supersedes. Every other event gets a group of its
 # own, so a push to main or to a release stage branch is never cancelled by another one.
@@ -254,7 +261,8 @@ jobs:
         # in a run directory this job can find, so the whole output is kept here and printed by the next step.
         run: |
           set -o pipefail
-          xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace --no-configuration-cache 2>&1 | tee client-gametest.log
+          xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace --no-configuration-cache \
+            -PclientGameTestOnly="${{ github.event.inputs.client_gametest_only || '' }}" 2>&1 | tee client-gametest.log
       - name: check the accepting run opened an OpenGL window with a sound device
         run: |
           if ! grep -Fq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/latest.log; then

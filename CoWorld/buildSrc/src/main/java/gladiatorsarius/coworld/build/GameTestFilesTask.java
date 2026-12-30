@@ -43,6 +43,16 @@ public abstract class GameTestFilesTask extends DefaultTask {
 	@Input
 	public abstract Property<String> getModId();
 
+	/**
+	 * Which client game tests the generated list carries, as a comma-separated list of class names. Empty writes every
+	 * test the scan found. A client game test run stops at the first failing test, so a suite that has one test red for
+	 * a reason another change is still fixing never reaches the tests behind it; naming the ones a change actually
+	 * touches is how that change proves its own steps meanwhile. Server tests keep their filter, which the game test
+	 * server applies itself.
+	 */
+	@Input
+	public abstract Property<String> getClientOnly();
+
 	@OutputDirectory
 	public abstract DirectoryProperty getOutputDirectory();
 
@@ -55,11 +65,36 @@ public abstract class GameTestFilesTask extends DefaultTask {
 		try {
 			Files.createDirectories(directory);
 			write(directory.resolve(GameTestFiles.SERVER), found.server());
-			write(directory.resolve(GameTestFiles.CLIENT), found.client());
+			write(directory.resolve(GameTestFiles.CLIENT), selectedClientTests(found.client()));
 			write(directory.resolve(GameTestFiles.IDS), found.ids());
 		} catch (IOException error) {
 			throw new UncheckedIOException("cannot write the game test lists to " + directory, error);
 		}
+	}
+
+	/** The client list, narrowed to the named classes when the build asked for a selection. */
+	private List<String> selectedClientTests(List<String> all) {
+		String only = getClientOnly().getOrElse("").trim();
+		if (only.isEmpty()) {
+			return all;
+		}
+		var wanted = new java.util.LinkedHashSet<String>();
+		for (String name : only.split(",")) {
+			String trimmed = name.trim();
+			if (!trimmed.isEmpty()) {
+				wanted.add(trimmed);
+			}
+		}
+		var selected = new ArrayList<String>();
+		for (String entry : all) {
+			if (wanted.contains(entry.substring(entry.lastIndexOf('.') + 1))) {
+				selected.add(entry);
+			}
+		}
+		if (selected.isEmpty()) {
+			throw new IllegalArgumentException("clientGameTestOnly names no client game test: " + only);
+		}
+		return selected;
 	}
 
 	private static void write(Path file, List<String> lines) throws IOException {
