@@ -28,6 +28,30 @@ class SnapshotHoldTest {
 	}
 
 	@Test
+	void theUnitBeingPreparedIsTakenBeforeTheViewSquare() {
+		var hold = new SnapshotHold(8);
+		hold.hold(snapshot(0, 0, 1));
+		hold.hold(snapshot(1, 0, 1));
+		hold.hold(snapshot(9, -9, 1));
+		hold.prefer(WORLD, List.of(new net.minecraft.world.level.ChunkPos(9, -9)));
+
+		var taken = hold.take(1);
+		assertEquals(1, taken.size());
+		assertEquals(9, taken.getFirst().x(), "the unit the child is preparing comes first, whatever arrived first");
+	}
+
+	@Test
+	void aClearedPreferenceGoesBackToArrivalOrder() {
+		var hold = new SnapshotHold(8);
+		hold.hold(snapshot(0, 0, 1));
+		hold.hold(snapshot(9, -9, 1));
+		hold.prefer(WORLD, List.of(new net.minecraft.world.level.ChunkPos(9, -9)));
+		hold.clearPreferred();
+
+		assertEquals(0, hold.take(1).getFirst().x(), "with nothing being prepared the oldest snapshot goes first");
+	}
+
+	@Test
 	void theHoldRefusesANewChunkWhenItIsFullAndKeepsWhatItHas() {
 		var hold = new SnapshotHold(2);
 		assertTrue(hold.hold(snapshot(0, 0, 1)));
