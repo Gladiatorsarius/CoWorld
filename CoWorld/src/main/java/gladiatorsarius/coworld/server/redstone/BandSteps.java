@@ -1,8 +1,15 @@
 package gladiatorsarius.coworld.server.redstone;
 
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.block.AbstractSkullBlock;
+import net.minecraft.world.level.block.BellBlock;
+import net.minecraft.world.level.block.BigDripleafBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ShelfBlock;
+import net.minecraft.world.level.block.StructureBlock;
+import net.minecraft.world.level.block.TestBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
 
@@ -74,34 +81,46 @@ final class BandSteps {
     }
 
     /**
-     * The exact block classes that provably read no redstone signal, so a conductor's weak power cannot matter to
-     * them. One registered block stands for each class, because the test below compares the class and not the block.
+     * The vanilla block classes that react to redstone, meaning they read a signal: the modelled readers, the
+     * mechanisms that read a face they touch, the rails whose junction switches on a neighbour signal, and the rest of
+     * the bundle's neighbour-changed overrides.
      *
-     * <p>This is not {@link #inert}: these blocks do react, just not to power. Sand and gravel fall when their support
-     * goes, water and lava flow, a plant pops off when the block it hangs on changes, and leaves and snow react to a
-     * shape update. Every one of those is a reaction to a block change, which is the notification family's dependency
-     * and is decided elsewhere; none of them reads a signal, which is the only thing the edge this answers for says.
+     * <p>This is a list of reactors rather than a list of the blocks that do not read. A vanilla block that is not on
+     * it provably reads nothing, and {@code RedstoneReactorListTest} walks every registered vanilla block and fails if
+     * one overrides a redstone read hook without being on it, so the list cannot silently fall behind the bundle. A
+     * block outside the vanilla namespace is not ours to prove and reads.
      *
-     * <p>Each class declares no redstone read in the 26.3 bundle: no {@code getSignal}, no {@code getDirectSignal}, no
-     * {@code isSignalSource}, no analog output, no block entity. A rule that could not prove them non-readers
-     * published a conductor-to-receiver edge on nearly every ordinary border instead, which glued the tracked region
-     * of a normal world into one set of 588 chunks, larger than the arbiter's set cap, so no unit in it could ever be
-     * claimed (run 52639202676).
-     *
-     * <p>The test is exact class equality, never {@code instanceof}: a modded block that extends one of these classes
-     * and reads redstone is a reader, and it stays unproven like every other class this list does not name.
+     * <p>A block that only changes shape on a neighbour - sand falling, water flowing, a plant popping off, a fence
+     * connecting - is not a reactor: its reaction is a block change, which the notification family owns, and the hook
+     * the test walks is the read path, not the shape update.
      */
-    private static final Set<Class<?>> READS_NO_SIGNAL = new HashSet<>(List.of(
-        Blocks.GRASS_BLOCK.getClass(), Blocks.PODZOL.getClass(), Blocks.MYCELIUM.getClass(),
-        Blocks.WATER.getClass(), Blocks.LAVA.getClass(), Blocks.SAND.getClass(), Blocks.GRAVEL.getClass(),
-        Blocks.OAK_LEAVES.getClass(), Blocks.SNOW.getClass(), Blocks.BARRIER.getClass(),
-        Blocks.SHORT_GRASS.getClass(), Blocks.FERN.getClass(), Blocks.DANDELION.getClass(),
-        Blocks.OAK_SAPLING.getClass(), Blocks.WHEAT.getClass()));
+    private static final Set<Class<?>> REACTORS = new HashSet<>(List.of(
+        Blocks.REDSTONE_WIRE.getClass(), Blocks.REDSTONE_TORCH.getClass(), Blocks.REDSTONE_WALL_TORCH.getClass(),
+        Blocks.REPEATER.getClass(), Blocks.COMPARATOR.getClass(), Blocks.OBSERVER.getClass(),
+        Blocks.PISTON.getClass(), Blocks.PISTON_HEAD.getClass(), Blocks.DISPENSER.getClass(),
+        Blocks.DROPPER.getClass(), Blocks.NOTE_BLOCK.getClass(), Blocks.REDSTONE_LAMP.getClass(),
+        Blocks.OAK_DOOR.getClass(), Blocks.OAK_TRAPDOOR.getClass(), Blocks.OAK_FENCE_GATE.getClass(),
+        Blocks.TNT.getClass(), Blocks.HOPPER.getClass(), Blocks.COMMAND_BLOCK.getClass(),
+        Blocks.COPPER_BULB.getClass(), Blocks.CRAFTER.getClass(),
+        Blocks.RAIL.getClass(), Blocks.POWERED_RAIL.getClass(), Blocks.DETECTOR_RAIL.getClass(),
+        ShelfBlock.class, AbstractSkullBlock.class, BellBlock.class, BigDripleafBlock.class,
+        StructureBlock.class, TestBlock.class));
 
-    /** Whether this block's class provably reads no redstone signal. */
-    static boolean readsNoSignal(BlockState state) {
-        if (state.hasBlockEntity() || state.isSignalSource() || state.hasAnalogOutputSignal()) return false;
-        return READS_NO_SIGNAL.contains(state.getBlock().getClass());
+    /**
+     * Whether this block reads a redstone signal.
+     *
+     * <p>A block outside the vanilla namespace reads: it is not ours to prove, and the safe direction is the edge. A
+     * vanilla block reads when its class, or one of its vanilla superclasses, is on {@link #REACTORS}. Matching a
+     * superclass only ever adds reactors among vanilla blocks, which widens the dependency set and never drops one.
+     */
+    static boolean readsSignal(BlockState state) {
+        var block = state.getBlock();
+        var key = BuiltInRegistries.BLOCK.getResourceKey(block).orElse(null);
+        if (key == null || !"minecraft".equals(key.identifier().getNamespace())) return true;
+        for (var type = block.getClass(); type != null && type != Block.class; type = type.getSuperclass()) {
+            if (REACTORS.contains(type)) return true;
+        }
+        return false;
     }
 
     /** The adjacent cell inside the paired bands, or null when the step leaves them. */

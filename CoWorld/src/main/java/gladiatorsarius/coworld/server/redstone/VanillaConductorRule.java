@@ -219,17 +219,12 @@ public final class VanillaConductorRule implements Rule {
         // A plain block has no behaviour beyond a block, so it cannot read. Any other block could, and an edge
         // the read turns out not to need only widens the set, so it gets the edge instead of a refusal.
         if (BandSteps.inert(state)) return false;
-        // A block whose class reads no signal at all cannot depend on the conductor's weak power. These are the
-        // ordinary terrain blocks - grass and podzol, plants, water and lava, sand and gravel, leaves, snow, a barrier
-        // - and they do react to a block change, which is the notification family's dependency and not this one: this
-        // edge says the receiver reads the conductor's power, and none of them can. Treating them as readers
-        // published an edge on nearly every ordinary border and glued a normal world's tracked region into one
-        // 588-chunk set, larger than the arbiter's set cap, so no unit in it could ever be claimed.
-        if (BandSteps.readsNoSignal(state)) return false;
-        // A block this rule cannot prove inert may read the conductor's weak power, so it gets the edge.
-        // Publishing a read that turns out not to exist only widens the dependency set; a refused boundary
-        // would leave every ordinary seam - grass, leaves, sand, water - unresolved instead.
-        return true;
+        // Only a block that reads redstone can depend on the conductor's weak power. The vanilla reactors are a list,
+        // and a vanilla block that is not on it provably reads nothing - a plain stone or deepslate, a grass or sand
+        // block, water, leaves, an ore - so this edge cannot exist for it. Publishing one anyway glued a normal
+        // world's tracked region into a single set larger than the arbiter's set cap, and no unit in such a set can
+        // ever be claimed. A block outside the vanilla namespace reads, so a modded receiver still gets the edge.
+        return BandSteps.readsSignal(state);
     }
 
     /** Mechanism families that read a signal from every face they touch. */
