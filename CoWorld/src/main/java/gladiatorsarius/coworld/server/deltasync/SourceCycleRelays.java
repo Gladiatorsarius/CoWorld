@@ -47,6 +47,12 @@ public final class SourceCycleRelays {
 	private final CanonicalReader.Limits limits;
 	private final Map<UUID, Seeding> seeding = new HashMap<>();
 	private final Map<UUID, SourceCycleRelay> open = new HashMap<>();
+	/**
+	 * Sessions whose relay stopped because a tick could not be described. Reopening from the next snapshot would start
+	 * the same unit again at sequence 1 and churn a capture per tick without ever advancing the destination, so the
+	 * attempt is left to the snapshot path until the unit is seeded again for a new one.
+	 */
+	private final java.util.Set<UUID> stopped = new java.util.HashSet<>();
 
 	public SourceCycleRelays(HandoverCoordinator handovers, Baselines baselines, Heights heights,
 			CanonicalReader.Limits limits) {
@@ -64,7 +70,7 @@ public final class SourceCycleRelays {
 		Objects.requireNonNull(session, "session");
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(chunk, "chunk");
-		if (open.containsKey(session)) return;
+		if (open.containsKey(session) || stopped.contains(session)) return;
 		var offer = handovers.preparingOffer(new OwnershipLedger.SubServer(session), dimension, chunk).orElse(null);
 		if (offer == null) return;
 		var bytes = baselines.at(dimension, chunk, completedTick);
@@ -97,7 +103,13 @@ public final class SourceCycleRelays {
 			var entry = iterator.next();
 			var relay = entry.getValue();
 			try {
-				relay.tick(completedTick, cycle -> sender.accept(entry.getKey(), cycle));
+				if (!relay.tick(completedTick, cycle -> sender.accept(entry.getKey(), cycle))) {
+					// The relay stopped itself: a chunk it cannot describe ends the unit's stream rather than sending
+					// half of it, and it is not reopened for this session.
+					stopped.add(entry.getKey());
+					iterator.remove();
+					continue;
+				}
 			} catch (RuntimeException failed) {
 				// A relay that cannot describe its tick must not stop the server's tick; it is dropped and named.
 				CoWorldLog.info("[deltasync] source relay retired session={} reason={}", entry.getKey(),
@@ -110,6 +122,7 @@ public final class SourceCycleRelays {
 	/** Forget a session's relay and anything it seeded: its attempt ended. */
 	public void retire(UUID session) {
 		seeding.remove(session);
+		stopped.remove(session);
 		if (open.remove(session) != null) {
 			CoWorldLog.info("[deltasync] source relay retired session={}", session);
 		}
