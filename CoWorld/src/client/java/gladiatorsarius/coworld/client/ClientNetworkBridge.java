@@ -332,12 +332,18 @@ public final class ClientNetworkBridge {
 		// arrival fills an intake the child has not had a tail to drain, and then the unit being prepared is refused
 		// for room along with everything else. One report pays for one batch.
 		long reports = relay.intakeRoomReports();
-		if (reports != lastRoomReport) {
+		boolean freshReport = reports != lastRoomReport;
+		if (freshReport) {
 			lastRoomReport = reports;
 			sentSinceRoomReport = 0;
 		}
 		int allowance = relay.intakeRoom() - sentSinceRoomReport;
-		if (allowance <= 0) return;
+		// A unit being prepared outranks the room it was given: the child's intake makes room for an offered chunk by
+		// dropping a view snapshot, so a unit snapshot held here for want of room is a preparation that never finishes.
+		// It goes once per report, not on every arrival, because the point is to get it there and not to flood an
+		// intake the child has not had a tail to drain.
+		if (allowance <= 0 && !(freshReport && snapshotHold.holdsPreferred())) return;
+		if (allowance < 1) allowance = 1;
 		for (var held : snapshotHold.take(allowance)) {
 			// The check above ran when the snapshot arrived; a snapshot that waited in the hold can outlive the session
 			// it arrived for, and the child refuses it as another session after the accept.

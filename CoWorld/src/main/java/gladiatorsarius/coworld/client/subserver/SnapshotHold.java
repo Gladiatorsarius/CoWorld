@@ -67,6 +67,18 @@ public final class SnapshotHold {
 		}
 	}
 
+	/**
+	 * Whether the unit being prepared has a snapshot waiting here. A caller that has spent the room it was given still
+	 * owes that one a send: the child's intake makes room for an offered chunk by dropping a view snapshot, and a unit
+	 * snapshot that never leaves this hold is a preparation that can never finish.
+	 */
+	public synchronized boolean holdsPreferred() {
+		for (var key : preferred) {
+			if (held.containsKey(key)) return true;
+		}
+		return false;
+	}
+
 	/** Forgets the unit being prepared, when the attempt commits, aborts or is stopped. */
 	public synchronized void clearPreferred() {
 		preferred.clear();
