@@ -361,13 +361,16 @@ class SubServerCycleDriverTest {
 		// unloaded - a child that owns a unit and never simulates it.
 		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
 			new byte[] {1}));
-		track(CHUNK);
+		source.answer(OTHER_CHUNK, new ResidentChunkSourceDriver.Baseline(scope(OTHER_CHUNK),
+			boundary(TICK, VERSION), new byte[] {1}));
+		track(CHUNK, HISTORY);
+		track(OTHER_CHUNK, OTHER_HISTORY);
 		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
-		source.unload(CHUNK);
+		source.unload(OTHER_CHUNK);
 
 		assertEquals(1, driver.tail(noEntities(), TICK + 1).orElseThrow().sequence(),
 			"a chunk the level no longer holds is dropped, and the rest of the unit still produces its cycle");
-		assertEquals(0, driver.trackedCount(), "the unloaded chunk is no longer tracked");
+		assertEquals(1, driver.trackedCount(), "only the unloaded chunk is dropped");
 	}
 
 	@Test
@@ -499,6 +502,11 @@ class SubServerCycleDriverTest {
 			calls.add("tail");
 			asked.add(logical);
 			askedBy.computeIfAbsent((ChunkPos) attempt, key -> new java.util.ArrayList<>()).add(logical);
+			if (unloaded.contains((ChunkPos) attempt)) {
+				// The real track refuses a capture for a chunk the level no longer holds, and the driver tells that
+				// apart from a row it could not produce.
+				throw new ResidentChunkSourceTrack.SourceExpired("native source authority or eligibility expired");
+			}
 			var refusal = refusals.remove((ChunkPos) attempt);
 			if (refusal != null) throw new IllegalArgumentException(refusal);
 			var expired = expiries.remove((ChunkPos) attempt);

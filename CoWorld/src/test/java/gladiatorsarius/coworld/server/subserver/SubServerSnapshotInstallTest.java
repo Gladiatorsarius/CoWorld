@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.subserver;
 
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -9,6 +10,7 @@ import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -33,6 +35,43 @@ class SubServerSnapshotInstallTest {
 		public void release(TransferUnit unit) {
 		}
 	});
+
+	@Test
+	void aUnitBeingPreparedIsNeverRefusedForIntakeRoom() {
+		// The claim chain's child refused the offered unit's own snapshot with "the intake is full" because a burst of
+		// view chunks filled it first: the unit is what the whole attempt waits on, so it takes the place of the oldest
+		// queued snapshot no offer covers.
+		var offered = new ChunkPos(4, 5);
+		var session = new UUID(0L, 0xAA);
+		var intake = intake(session, Set.of(offered), 1);
+		assertTrue(intake.accept(new Snapshot(session, WORLD, 30, 30, 100, 3, 1, new byte[] {1})),
+			"a view chunk fills the single slot");
+
+		assertTrue(intake.accept(new Snapshot(session, WORLD, offered.x(), offered.z(), 100, 3, 1, new byte[] {2})),
+			"the unit's snapshot is never refused for room, whatever the view chunks queued ahead of it");
+	}
+
+	@Test
+	void anIntakeFullOfTheUnitItselfStillRefuses() {
+		// The room is for the unit, not a licence to grow without bound: when every queued snapshot belongs to an
+		// offer, a further one is refused like any other.
+		var session = new UUID(0L, 0xAA);
+		var intake = intake(session, Set.of(new ChunkPos(4, 5), new ChunkPos(4, 6)), 1);
+		assertTrue(intake.accept(new Snapshot(session, WORLD, 4, 5, 100, 3, 1, new byte[] {1})));
+
+		assertFalse(intake.accept(new Snapshot(session, WORLD, 4, 6, 100, 3, 1, new byte[] {2})),
+			"an intake full of offered chunks refuses another one");
+	}
+
+	private SubServerSnapshotInstall.Intake intake(UUID session, Set<ChunkPos> offered, int capacity) {
+		var unit = new TransferUnit(WORLD, offered);
+		var offers = new SubServerOffers();
+		assertTrue(offers.offer(new HandoverPackets.Offer(7L, unit, HandoverPackets.OwnerRef.REAL_SERVER,
+			new HandoverPackets.OwnerRef(session), Map.of(offered.iterator().next(), 1L)), session),
+			"the offer is this session's");
+		assertTrue(ownership.session(session), "the child knows the session its link was accepted for");
+		return new SubServerSnapshotInstall.Intake(ownership, offers, new SubServerChunkVersions(), capacity);
+	}
 
 	@Test
 	void aChunkWithNothingToWriteIsAnchoredInsideIt() {
