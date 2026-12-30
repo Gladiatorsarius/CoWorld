@@ -725,7 +725,11 @@ public final class ClientNetworkBridge {
 						// tens of seconds on a cold container, and the parent is booting its own client beside it. A
 						// thirty second budget reported "did not announce its link port" for a child that was simply
 						// still starting, which is a timeout dressed up as a broken link.
-						new SubServerProcess.Limits(180_000, 5_000), ClientNetworkBridge::await),
+						// The stop grace covers the child's own last act: it saves its world before it halts, and a
+						// rejoin reads that world. Five seconds cut that save off (run 52848407391: the first
+						// session's chunks never reached the disk), so the parent waits longer than the child's own
+						// save budget of fifteen seconds before it kills anything.
+						new SubServerProcess.Limits(180_000, 20_000), ClientNetworkBridge::await),
 					SubServerTransport::connect,
 					// The host's log only ever carries lines that already start with SubServerProcess.TAG, so the tag
 					// is not added again here: doing that wrote "[subserver] [subserver] link established port=..." in

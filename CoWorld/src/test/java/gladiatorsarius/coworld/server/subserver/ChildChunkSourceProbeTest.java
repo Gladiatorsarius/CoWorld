@@ -65,7 +65,7 @@ class ChildChunkSourceProbeTest {
 		// being held until its window runs out and the reply carrying nothing at all.
 		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(),
 			new SubServerChunkRandoms(), LIMITS, (dimension, position, visitor) -> {
-				visitor.visitRootEntry(net.minecraft.nbt.TagType.END);
+				visitor.visitRootEntry(net.minecraft.nbt.CompoundTag.TYPE);
 				return CompletableFuture.completedFuture(null);
 			});
 
