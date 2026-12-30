@@ -1137,8 +1137,8 @@ public final class SubServerAgent {
 		for (var entry : drivers.entrySet()) {
 			var refused = entry.getValue().takeContentRefusals();
 			if (refused.isEmpty()) continue;
-			Identifier dimension = Identifier.tryParse(entry.getKey());
-			ServerLevel level = dimension == null ? null : levelFor(dimension);
+			Identifier dimension = entry.getKey();
+			ServerLevel level = levelFor(dimension);
 			if (level == null) continue;
 			for (var chunk : refused) {
 				var boundary = versions.boundary(dimension, chunk.chunk()).orElse(null);
