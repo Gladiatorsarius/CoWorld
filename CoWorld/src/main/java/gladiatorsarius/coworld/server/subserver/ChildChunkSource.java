@@ -231,10 +231,13 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		@Override
 		public ValueResult visitRootEntry(TagType<?> type) {
 			seen = true;
-			// The answer is recorded as soon as the chunk's own data was opened: halting here reads nothing further.
+			// The answer is recorded as soon as the chunk's own data was opened, and the read then runs to its end
+			// rather than halting: a visitor that stops mid-chunk leaves the scan's own future unfinished, and a
+			// question whose scans never finish is answered with nothing at all (run 52839055187: every probe stayed
+			// unknown until it was given up). Reading one chunk's tags is the price of an answer that arrives.
 			answers.put(key, ChildChunkHashes.Presence.PRESENT);
 			asking.remove(key);
-			return ValueResult.HALT;
+			return ValueResult.CONTINUE;
 		}
 
 		@Override
