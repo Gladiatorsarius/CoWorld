@@ -279,6 +279,13 @@ public final class ClientNetworkBridge {
 	 */
 	private void toChildSnapshot(SnapshotPackets.Snapshot snapshot) {
 		var relay = handovers;
+		// A snapshot held for an earlier session is not this child's: it arrives with a session id the child has
+		// already replaced, is refused as another session, and spends the room the current unit's snapshot needs.
+		if (sessionId != null && !sessionId.equals(snapshot.sessionId())) {
+			CoWorldLog.debug("[subserver] snapshot dropped chunk={},{} reason={}",
+				snapshot.x(), snapshot.z(), "another session");
+			return;
+		}
 		int room = relay == null ? -1 : relay.intakeRoom();
 		// A snapshot this client holds because its child has not reported room looks exactly like one the server never
 		// sent, and the row that proves the child takes the world it is offered cannot tell them apart from the child's
