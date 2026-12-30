@@ -243,7 +243,16 @@ public final class ClientSyncBridge {
 					() -> newAllowance(allCaches, cacheRoot, current.allowance(), offer),
 					value -> isCurrent(current, value),
 					result -> accepted(current, offeredGeneration, result, manifest),
-					status -> sendCurrent(current, offeredGeneration, status),
+					status -> {
+						sendCurrent(current, offeredGeneration, status);
+						if (status.cached()) {
+							// A revision this client already holds ends here: the server admits on this answer, and
+							// neither a part nor a result follows it, because the attempt is terminal the moment it
+							// found the cache complete. Without the publish below the join sat on a revision it had
+							// already verified: no record, no accepted listener, and no child started from it.
+							published(current, offeredGeneration, manifest);
+						}
+					},
 					writes, current.clientExecutor());
 				lastProgress = clock.getAsLong();
 				partsReceived = 0;
@@ -381,9 +390,21 @@ public final class ClientSyncBridge {
 			result.accepted(), result.accepted() ? "none" : result.reasonName());
 		sendCurrent(expected, value, result);
 		if (result.accepted()) {
-			acceptedRevision.accept(manifest);
+			published(expected, value, manifest);
 		}
-		if (result.accepted() && expected.address() != null) {
+	}
+
+	/**
+	 * Publishes a revision this client holds: the listener that starts the child from it, and the record the next join
+	 * declares. Both ways an admission can end land here - a transfer this client completed, and a cache it already
+	 * had - so a cached join starts its child exactly like a transferred one does.
+	 */
+	private void published(Play expected, long value, SyncManifest manifest) {
+		if (!isCurrent(expected, value)) {
+			return;
+		}
+		acceptedRevision.accept(manifest);
+		if (expected.address() != null) {
 			writes.submit(() -> record(manifest, expected.address(), expected.allowance()));
 		}
 	}
