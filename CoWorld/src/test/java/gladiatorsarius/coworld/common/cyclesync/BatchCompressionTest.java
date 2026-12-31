@@ -74,4 +74,19 @@ class BatchCompressionTest {
 	void theLevelIsTheFastOne() {
 		assertEquals(java.util.zip.Deflater.BEST_SPEED, BatchCompression.LEVEL);
 	}
+
+	/** The bound is the largest batch a caller accepts, so a batch that fills it exactly still comes back. */
+	@Test
+	void acceptsABatchThatFillsItsBoundExactly() {
+		var batch = new byte[100];
+		new Random(3L).nextBytes(batch);
+
+		assertArrayEquals(batch, BatchCompression.decompress(BatchCompression.compress(batch), 100));
+	}
+
+	/** One byte is a bound: the smallest batch a cycle can carry is not a refusal. */
+	@Test
+	void acceptsABoundOfOneByte() {
+		assertArrayEquals(new byte[]{7}, BatchCompression.decompress(BatchCompression.compress(new byte[]{7}), 1));
+	}
 }
