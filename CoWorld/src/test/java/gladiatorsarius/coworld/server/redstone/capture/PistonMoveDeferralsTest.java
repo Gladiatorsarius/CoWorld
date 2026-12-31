@@ -17,10 +17,12 @@ class PistonMoveDeferralsTest {
     private static final String DIMENSION = "minecraft:overworld";
     private static final String NETHER = "minecraft:the_nether";
     private static final BlockPos PISTON = new BlockPos(3, 64, -2);
+    /** The bound this book is installed with in these tests; the server passes the ledger's own offer timeout. */
+    private static final int MAX_TICKS = 40;
 
     @BeforeEach
     void install() {
-        PistonMoveDeferrals.install();
+        PistonMoveDeferrals.install(MAX_TICKS);
     }
 
     @AfterEach
@@ -43,9 +45,11 @@ class PistonMoveDeferralsTest {
     void aDeferralThatRunsOutIsDroppedAndNeverAskedAgain() {
         assertTrue(PistonMoveDeferrals.defer(DIMENSION, PISTON, Direction.EAST, 0));
 
-        assertTrue(PistonMoveDeferrals.due(DIMENSION, PistonMoveDeferrals.MAX_DEFERRAL_TICKS).isEmpty(),
-            "the move is given up on when its deferral runs out");
-        assertTrue(PistonMoveDeferrals.due(DIMENSION, PistonMoveDeferrals.MAX_DEFERRAL_TICKS + 50).isEmpty(),
+        assertEquals(List.of(PISTON), PistonMoveDeferrals.due(DIMENSION, MAX_TICKS - 1),
+            "the tick before the bound still asks it again");
+        assertTrue(PistonMoveDeferrals.due(DIMENSION, MAX_TICKS).isEmpty(),
+            "the move is given up on when its deferral runs out, and the boundary is inclusive");
+        assertTrue(PistonMoveDeferrals.due(DIMENSION, MAX_TICKS + 50).isEmpty(),
             "and a given-up piston is not held again by itself");
     }
 
@@ -54,7 +58,7 @@ class PistonMoveDeferralsTest {
         assertTrue(PistonMoveDeferrals.defer(DIMENSION, PISTON, Direction.EAST, 0));
         assertTrue(PistonMoveDeferrals.defer(DIMENSION, PISTON, Direction.EAST, 50));
 
-        assertTrue(PistonMoveDeferrals.due(DIMENSION, PistonMoveDeferrals.MAX_DEFERRAL_TICKS).isEmpty(),
+        assertTrue(PistonMoveDeferrals.due(DIMENSION, MAX_TICKS).isEmpty(),
             "renewing a hold does not restart its clock");
     }
 
@@ -62,8 +66,8 @@ class PistonMoveDeferralsTest {
     void anotherDimensionsPistonsAreNotAsked() {
         assertTrue(PistonMoveDeferrals.defer(NETHER, PISTON, Direction.EAST, 0));
 
-        assertTrue(PistonMoveDeferrals.due(DIMENSION, 100).isEmpty());
-        assertEquals(List.of(PISTON), PistonMoveDeferrals.due(NETHER, 100));
+        assertTrue(PistonMoveDeferrals.due(DIMENSION, 20).isEmpty());
+        assertEquals(List.of(PISTON), PistonMoveDeferrals.due(NETHER, 20));
     }
 
     @Test
@@ -74,6 +78,32 @@ class PistonMoveDeferralsTest {
 
         assertFalse(PistonMoveDeferrals.defer(DIMENSION, new BlockPos(-1, 64, 0), Direction.EAST, 0),
             "a full book lets the move through instead of growing without bound");
+    }
+
+    @Test
+    void theBoundIsTheOneTheBookWasInstalledWith() {
+        PistonMoveDeferrals.install(25);
+        assertTrue(PistonMoveDeferrals.defer(DIMENSION, PISTON, Direction.EAST, 0));
+
+        assertEquals(List.of(PISTON), PistonMoveDeferrals.due(DIMENSION, 24), "inside the bound it is still asked");
+        assertTrue(PistonMoveDeferrals.due(DIMENSION, 25).isEmpty(), "the installed bound is the one that ends it");
+    }
+
+    @Test
+    void aDimensionThatStoppedBeingOffloadedKeepsNoHolds() {
+        assertTrue(PistonMoveDeferrals.defer(DIMENSION, PISTON, Direction.EAST, 0));
+        assertTrue(PistonMoveDeferrals.defer(NETHER, PISTON, Direction.EAST, 0));
+
+        PistonMoveDeferrals.releaseDimensionsNotIn(java.util.Set.of(DIMENSION));
+
+        assertTrue(PistonMoveDeferrals.due(NETHER, 20).isEmpty(), "a level no session owns a chunk in holds nothing");
+        assertEquals(List.of(PISTON), PistonMoveDeferrals.due(DIMENSION, 20));
+    }
+
+    @Test
+    void aBookRefusesToBeInstalledWithoutABound() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+            () -> PistonMoveDeferrals.install(0));
     }
 
     @Test

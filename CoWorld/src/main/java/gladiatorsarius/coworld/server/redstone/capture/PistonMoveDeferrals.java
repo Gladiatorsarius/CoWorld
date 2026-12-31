@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The piston moves this server is holding back, and when each one may be attempted again.
@@ -22,16 +23,15 @@ import java.util.Map;
  * book is cleared with the rest of the per-run state, and a piston that was held when the server stopped simply stays
  * where it is until the world next asks it to move, exactly as it would after any other stop.
  *
- * <p>Every entry is bounded twice: by how long one deferral may live ({@link #MAX_DEFERRAL_TICKS}, the ledger's own
- * handover offer timeout, so consolidation has had its chance) and by how many the book holds at once. A piston whose
+ * <p>Every entry is bounded twice: by how long one deferral may live (the ledger's own handover offer timeout, handed
+ * in at install so consolidation has had its chance, and never a tick count of this book's own) and by how many the
+ * book holds at once. A piston whose
  * deferral runs out is left unmoved and named at warn level, because holding it for ever would be a contraption that
  * silently stopped working with nothing in the log to say why.
  *
  * <p>Server thread only, like the proposal hold and the verdict book beside it.
  */
 public final class PistonMoveDeferrals {
-    /** How long one deferral may live before the move is given up on and the piston left where it is. */
-    public static final int MAX_DEFERRAL_TICKS = 100;
     /** How often one held piston is asked again, so a held move does not cost a resolve every tick. */
     public static final int RETRIGGER_TICKS = 10;
     /** How many deferrals the book holds at once. Reaching it means a contraption is stuck, not that this is normal. */
@@ -40,8 +40,10 @@ public final class PistonMoveDeferrals {
     private static volatile PistonMoveDeferrals installed;
 
     private final Map<Held, Deferred> deferred = new LinkedHashMap<>();
+    private final long maxDeferralTicks;
 
-    private PistonMoveDeferrals() {
+    private PistonMoveDeferrals(long maxDeferralTicks) {
+        this.maxDeferralTicks = maxDeferralTicks;
     }
 
     /** One held piston in one dimension. */
@@ -52,9 +54,15 @@ public final class PistonMoveDeferrals {
     private record Deferred(Direction direction, long since, long lastAsked, int attempts) {
     }
 
-    /** Starts holding deferred moves. Call where the ownership ledger exists, so a book is never on without it. */
-    public static void install() {
-        installed = new PistonMoveDeferrals();
+    /**
+     * Starts holding deferred moves. Call where the ownership ledger exists, so a book is never on without it.
+     *
+     * @param maxDeferralTicks how long one deferral may live before the move is given up on: the ledger's own handover
+     *                         offer timeout, so a hold outlives neither the offer it waits for nor the ledger's answer
+     */
+    public static void install(long maxDeferralTicks) {
+        if (maxDeferralTicks <= 0) throw new IllegalArgumentException("non-positive deferral bound");
+        installed = new PistonMoveDeferrals(maxDeferralTicks);
     }
 
     /** Forgets every deferral, so a stopped server holds nothing. */
@@ -90,12 +98,32 @@ public final class PistonMoveDeferrals {
         return deferrals.dueIn(dimension, now);
     }
 
+    /**
+     * Drops every hold in a dimension that is no longer offloaded: a level no session owns a chunk in has no handover
+     * left to wait for, so a hold there would outlive the ownership it was made under.
+     */
+    public static void releaseDimensionsNotIn(Set<String> offloaded) {
+        var deferrals = installed;
+        if (deferrals == null || offloaded == null) return;
+        deferrals.releaseOthers(offloaded);
+    }
+
     private boolean hold(String dimension, BlockPos position, Direction direction, long now) {
         var key = new Held(dimension, position);
-        if (deferred.containsKey(key)) return true; // a renewed hold keeps the tick it was first deferred at
+        var held = deferred.get(key);
+        if (held != null) {
+            // A renewed hold keeps the tick it was first deferred at, so renewing never restarts the clock; the
+            // direction is the one this attempt pointed, and the renewal counts as the ask that just happened.
+            deferred.put(key, new Deferred(direction, held.since(), now, held.attempts()));
+            return true;
+        }
         if (deferred.size() >= MAX_DEFERRALS) return false;
         deferred.put(key, new Deferred(direction, now, now, 0));
         return true;
+    }
+
+    private void releaseOthers(Set<String> offloaded) {
+        deferred.keySet().removeIf(key -> !offloaded.contains(key.dimension()));
     }
 
     private List<BlockPos> dueIn(String dimension, long now) {
@@ -105,7 +133,7 @@ public final class PistonMoveDeferrals {
             var entry = iterator.next();
             if (!entry.getKey().dimension().equals(dimension)) continue;
             var held = entry.getValue();
-            if (now - held.since() >= MAX_DEFERRAL_TICKS) {
+            if (now - held.since() >= maxDeferralTicks) {
                 iterator.remove();
                 CoWorldLog.warn("[redstone] piston move given up position={} direction={} attempts={} held_ticks={}",
                     entry.getKey().position(), held.direction(), held.attempts(), now - held.since());

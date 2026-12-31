@@ -13,6 +13,7 @@ import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dedicated.DedicatedServer;
@@ -62,6 +63,7 @@ import gladiatorsarius.coworld.server.handover.HandoverShadowVerification;
 import gladiatorsarius.coworld.server.handover.ShadowDigests;
 import gladiatorsarius.coworld.server.handover.HandoverPeers;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
 import gladiatorsarius.coworld.server.ownership.OwnershipSessions;
 import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
 import gladiatorsarius.coworld.server.ownership.MovementClaims;
@@ -417,7 +419,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (consolidation == null) {
 				PistonMoveDeferrals.clear();
 			} else {
-				PistonMoveDeferrals.install();
+				// How long a held move may wait is the ledger's own handover offer timeout, so a deferral outlives
+				// neither the offer it is waiting for nor the ledger's answer to it.
+				PistonMoveDeferrals.install(ownership.ledger().offerTimeoutTicks());
 			}
 			// The preparation half of a hold: a source's observation becomes the ledger's receipt for that exact hold,
 			// which is what beginConsolidation needs before any source can be asked to stop.
@@ -1522,16 +1526,40 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * move from scratch, so the classification runs again before anything can move; a move that still joins owners is
 	 * held again by the mixin, and one whose deferral ran out is dropped by the book itself.
 	 */
+	/**
+	 * Asks every held piston whose interval is up again, through the game's own neighbour path, so the move is
+	 * resolved and classified from scratch before it can run. A move the rule still refuses is held again from the
+	 * mixin's own call, and one it now allows simply happens.
+	 */
 	private static void retriggerDeferredPistons(MinecraftServer server) {
 		if (!PistonMoveDeferrals.installed()) return;
+		var spine = ownership;
+		if (spine == null) return;
+		var ledger = spine.ledger();
+		// A level no session owns a chunk in has no handover left to wait for, so a hold there would outlive the
+		// ownership it was made under; those holds end here rather than waiting for a reconcile that no longer runs.
+		var offloaded = ledger.offloadedDimensions();
+		PistonMoveDeferrals.releaseDimensionsNotIn(
+			offloaded.stream().map(Identifier::toString).collect(java.util.stream.Collectors.toSet()));
 		long now = server.getTickCount();
 		for (var level : server.getAllLevels()) {
-			var dimension = level.dimension().identifier().toString();
-			for (var position : PistonMoveDeferrals.due(dimension, now)) {
+			var dimension = level.dimension().identifier();
+			for (var position : PistonMoveDeferrals.due(dimension.toString(), now)) {
 				if (!level.isLoaded(position)) continue;
 				var state = level.getBlockState(position);
-				if (!(state.getBlock() instanceof net.minecraft.world.level.block.piston.PistonBaseBlock)) continue;
-				level.updateNeighborsAt(position, state.getBlock());
+				if (!(state.getBlock() instanceof PistonBaseBlock)) continue;
+				// Only a chunk this server still owns may be moved from here: after a handover inside the deferral
+				// window the chunk belongs to a session, and a move this server applied there would be a move in a
+				// chunk it does not tick.
+				if (ledger.ownership(dimension, new ChunkPos(position.getX() >> 4, position.getZ() >> 4)).owner()
+						!= RealServer.INSTANCE) {
+					continue;
+				}
+				// The piston is notified at its own position: a notification of the six faces would reach its
+				// neighbours and never the piston itself, which is the cell that has to resolve the move again. The
+				// source side is left unnamed because the move is asked again on its own account, not because a
+				// particular neighbour changed.
+				level.neighborChanged(position, state.getBlock(), null);
 			}
 		}
 	}
