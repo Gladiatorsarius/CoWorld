@@ -19,6 +19,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
 import gladiatorsarius.coworld.client.config.ClientSettings;
 import gladiatorsarius.coworld.client.handshake.HelloSender;
@@ -777,6 +778,22 @@ public final class ClientNetworkBridge {
 				// A hand-back state the child sends back for the real server: the snapshot travels up as the payload the
 				// real server's gate reads, and every other handover step the child sends goes up as itself.
 				host.onFrame(frame -> {
+					var released = SubServerLink.releasedOf(frame);
+					if (released != null) {
+						// The child gave one chunk back instead of the whole session: it named the chunk on the link's
+						// release frame, and the real server takes that member back alone. A dimension the server cannot
+						// parse is dropped here rather than thrown on the client's frame reader.
+						Identifier dimension;
+						try {
+							dimension = Identifier.parse(released.dimension());
+						} catch (RuntimeException unparsable) {
+							CoWorldLog.debug("[subserver] child release dropped reason={}", unparsable.getMessage());
+							return;
+						}
+						Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(
+							new CoWorldPackets.SubServerChunkReleased(dimension, released.chunkX(), released.chunkZ())));
+						return;
+					}
 					if (SnapshotRelay.isStatePartFrame(frame)) {
 						// A hand-back state too large for one link frame arrives as the parts the real server's gate
 						// assembles, and each one goes up as that same part payload.

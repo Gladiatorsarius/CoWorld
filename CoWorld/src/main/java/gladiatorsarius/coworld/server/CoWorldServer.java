@@ -853,6 +853,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveShadowReport(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerFailed.TYPE,
 			(payload, context) -> receiveChildFailure(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerChunkReleased.TYPE,
+			(payload, context) -> receiveChildReleased(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerState.TYPE,
 			(payload, context) -> receiveSubServerState(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.Leaving.TYPE,
@@ -2109,6 +2111,45 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 */
 	private static void receiveChildFailure(ServerPlayer player, CoWorldPackets.SubServerFailed failure) {
 		childFailed(player, failure.reason());
+	}
+
+	/**
+	 * A client's child gave one chunk back. The session comes from the connection, like the failure report, and only
+	 * that session's own member can come home: the chunk returns to the real server at a generation newer than the one
+	 * the child held, keeps its frontier, and every other member of the unit stays the child's.
+	 */
+	private static void receiveChildReleased(ServerPlayer player, CoWorldPackets.SubServerChunkReleased released) {
+		childReleased(player, released.dimension(), released.chunkX(), released.chunkZ());
+	}
+
+	/**
+	 * The per-chunk release path itself, without the packet, for the same reason {@link #childFailed} has one: a game
+	 * test drives it directly.
+	 *
+	 * <p>Nothing is unbound and nothing is stopped here. That is the whole point of a release: the child is still the
+	 * session's, still owns the rest of the unit and is still expected to publish cycles, so unfreezing the player,
+	 * disconnecting the lanes or recording a child failure would end a session over one chunk.
+	 *
+	 * @return the member the real server took back, or empty when the session owns nothing there
+	 */
+	public static Optional<OwnershipLedger.ReclaimedMember> childReleased(ServerPlayer player, Identifier dimension,
+			int chunkX, int chunkZ) {
+		var owned = ownershipSessions;
+		var ledger = ownership;
+		if (owned == null || ledger == null) return Optional.empty();
+		var session = owned.session(player.getUUID());
+		if (session == null) return Optional.empty();
+		var gone = new OwnershipLedger.SubServer(session);
+		var position = new net.minecraft.world.level.ChunkPos(chunkX, chunkZ);
+		var reclaimed = ledger.ledger().reclaimMember(gone, dimension, position);
+		reclaimed.ifPresent(member -> CoWorldLog.debug(
+			"[disconnect] child released one chunk session={} chunk={},{} generation={}",
+			session, member.position().x(), member.position().z(), member.generation()));
+		if (reclaimed.isEmpty()) {
+			CoWorldLog.debug("[disconnect] child release moved nothing session={} chunk={},{} reason={}",
+				session, chunkX, chunkZ, "the session does not hold the chunk, or a live attempt fences it");
+		}
+		return reclaimed;
 	}
 
 	/**

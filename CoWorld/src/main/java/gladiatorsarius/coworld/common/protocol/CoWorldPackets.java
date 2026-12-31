@@ -265,6 +265,37 @@ public final class CoWorldPackets {
 	}
 
 	/**
+	 * One chunk a client's child gave back: the chunk it could not vouch for, named by dimension and position.
+	 *
+	 * <p>The session is the one behind the connection that sent it, never an id taken from the message, and only that
+	 * session's own member can come home: a message naming somebody else's chunk moves nothing. This is the per-chunk
+	 * half of {@link SubServerFailed} - the child keeps running and the real server takes one member back instead of
+	 * every committed chunk on the session.
+	 */
+	public record SubServerChunkReleased(Identifier dimension, int chunkX, int chunkZ) implements CustomPacketPayload {
+		/** The longest dimension name a release may carry, matching the link frame's own bound. */
+		public static final int MAX_DIMENSION_CHARS = 96;
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "subserver_chunk_released");
+		public static final Type<SubServerChunkReleased> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, SubServerChunkReleased> CODEC = StreamCodec.of(
+			(buf, value) -> {
+				buf.writeUtf(value.dimension.toString(), MAX_DIMENSION_CHARS);
+				buf.writeInt(value.chunkX);
+				buf.writeInt(value.chunkZ);
+			},
+			buf -> {
+				SubServerChunkReleased value = new SubServerChunkReleased(
+					Identifier.parse(buf.readUtf(MAX_DIMENSION_CHARS)), buf.readInt(), buf.readInt());
+				if (buf.isReadable()) throw new IllegalArgumentException("trailing sub-server release bytes");
+				return value;
+			});
+		public SubServerChunkReleased {
+			if (dimension == null) throw new IllegalArgumentException("invalid sub-server release dimension");
+		}
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/**
 	 * One session's child attestation: whether the sub-server the client launched is running.
 	 *
 	 * <p>A claim needs a running destination, and the real server cannot see the child, which links to the client. The
