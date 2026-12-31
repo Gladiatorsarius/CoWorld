@@ -136,6 +136,11 @@ public final class HandoverShadowVerification {
 		return Optional.of(shadow);
 	}
 
+	/** The live shadow for one attempt, so a mismatch can still be recovered after its report is compared. */
+	public Optional<Shadow> shadow(long attemptId) {
+		return Optional.ofNullable(shadows.get(attemptId));
+	}
+
 	/** Forget a shadow whose request could not be sent: nothing will answer it. */
 	public boolean drop(long attemptId) {
 		return shadows.remove(attemptId) != null;

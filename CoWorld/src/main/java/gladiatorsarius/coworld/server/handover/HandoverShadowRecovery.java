@@ -38,7 +38,8 @@ public final class HandoverShadowRecovery {
 	/** One member's install at the boundary the recovery commits, answering whether the state landed. */
 	@FunctionalInterface
 	public interface Install {
-		boolean install(Identifier dimension, ChunkPos member, long completedTick, long version, byte[] state);
+		boolean install(long attemptId, Identifier dimension, ChunkPos member, long completedTick, long version,
+				long generation, byte[] state);
 	}
 
 	/** Where the revocation goes: the peer of the owner whose generation is revoked. */
@@ -120,8 +121,8 @@ public final class HandoverShadowRecovery {
 				long version = fresh.computeIfAbsent(member,
 					ignored -> versions.next(recovery.message().unit().dimension(), member));
 				long completedTick = boundary.completedTick() + 1;
-				if (!install.install(recovery.message().unit().dimension(), member, completedTick, version,
-						recovery.state().get(member))) {
+				if (!install.install(recovery.message().attemptId(), recovery.message().unit().dimension(), member,
+						completedTick, version, recovery.message().revokedGeneration(), recovery.state().get(member))) {
 					continue;
 				}
 				recovery = recovery.installed(member);
