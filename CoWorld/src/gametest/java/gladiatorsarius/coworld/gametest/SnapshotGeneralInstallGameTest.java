@@ -591,6 +591,9 @@ public final class SnapshotGeneralInstallGameTest {
 		var problem = new AtomicReference<String>();
 		var replaced = new AtomicBoolean();
 		var settle = new AtomicReference<java.util.function.Supplier<ResidentChunkGeneralInstall.Outcome>>();
+		// The last thing the deferred verification said, so a run that never gets its verdict names the state it
+		// ended in instead of leaving "not run" to be read as a case that did nothing.
+		var lastVerdict = new AtomicReference<String>();
 		var probe = SnapshotTails.open(helper.getLevel(), VERDICT_TICKS - 20, level -> {
 			// The case has its answer once it recorded one: an install verdict, or a failure it will report.
 			if (problem.get() != null || !"not run".equals(outcome.get())) return true;
@@ -653,6 +656,16 @@ public final class SnapshotGeneralInstallGameTest {
 				}
 				var verdict = settle.get().get();
 				if (verdict == null) return false;
+				lastVerdict.set(verdict.name());
+				if (verdict == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
+					// Not a verdict: the verification's own contract says the engine has not published this column's
+					// light yet, which is the state the live caller asks again for rather than a refusal. The answer
+					// this case is about is already decided above - the destination's queue was replaced and both
+					// rows read back - so a light the engine publishes a tail or two later costs the next tail and
+					// nothing else. Reading it here as the verdict is what made this case fail on a busy runner while
+					// the queue it is about was correct (runs 53029338646, 53036962926).
+					return false;
+				}
 				if (verdict != ResidentChunkGeneralInstall.Outcome.INSTALLED) {
 					outcome.set(verdict.name());
 					return true;
@@ -669,7 +682,8 @@ public final class SnapshotGeneralInstallGameTest {
 			probe.assertNoFailure(helper);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			helper.assertTrue(replaced.get(), "the install never replaced the queue: " + outcome.get());
-			helper.assertTrue("INSTALLED".equals(outcome.get()), "block event install: " + outcome.get());
+			helper.assertTrue("INSTALLED".equals(outcome.get()),
+				"block event install: " + outcome.get() + " (last verdict " + lastVerdict.get() + ")");
 		});
 	}
 
