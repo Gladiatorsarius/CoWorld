@@ -9,6 +9,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -46,6 +47,19 @@ public final class ForwardedActionClientGameTest implements FabricClientGameTest
 			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_CYCLE_SENT),
 				ClientChain.CHILD_TIMEOUT_TICKS,
 				"forwarded action: no unit was ever committed to this client, so no action could be forwarded");
+			// The chunks the child installed are the unit it owns, and an action is only forwarded from one of those.
+			// A block action is bounded by the player's reach, so the player walks to the installed chunk before it
+			// acts: standing anywhere else only ever touches a chunk the real server still applies itself.
+			var installed = ClientChain.awaitChildLine(context, capture,
+				List.of(ClientChain.CHILD_SNAPSHOT_INSTALLED), ClientChain.SNAPSHOT_TIMEOUT_TICKS,
+				"forwarded action: no unit was installed for this client's child, so no action could be forwarded");
+			var chunk = installedChunk(installed);
+			context.runOnClient(client -> {
+				var player = client.player;
+				if (player == null) return;
+				player.setPos(chunk.getMinBlockX() + 8.0, player.getY(), chunk.getMinBlockZ() + 8.0);
+			});
+			context.waitTicks(20);
 			// Then the player's own actions, spread over a few ticks so each one is its own action on the server.
 			for (int step = 0; step < REACH; step++) {
 				int offset = step + 1;
@@ -54,6 +68,18 @@ public final class ForwardedActionClientGameTest implements FabricClientGameTest
 			}
 			context.waitTicks(40);
 			ClientChain.leave(context);
+		}
+	}
+
+	/** The chunk a child's own install line names, which is a chunk that child owns. */
+	private static ChunkPos installedChunk(String line) {
+		int at = line.indexOf("chunk=");
+		if (at < 0) throw new AssertionError("the child's install line names no chunk: " + line);
+		var fields = line.substring(at + "chunk=".length()).split("[ ,]");
+		try {
+			return new ChunkPos(Integer.parseInt(fields[0]), Integer.parseInt(fields[1]));
+		} catch (RuntimeException unreadable) {
+			throw new AssertionError("the child's install line names no chunk: " + line, unreadable);
 		}
 	}
 
