@@ -97,7 +97,7 @@ class HandoverShadowVerificationTest {
 
 		var shadow = verification.committed(commit(UNIT), 0L).orElseThrow();
 
-		assertArrayEquals(AGREED, shadow.baseline().get(MEMBER));
+		assertArrayEquals(AGREED, shadow.baseline().get(MEMBER), "the baseline is still taken at the commit");
 		assertTrue(shadow.state().isEmpty(), "a member with no kept state is compared but cannot be recovered");
 	}
 

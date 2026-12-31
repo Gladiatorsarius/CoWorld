@@ -64,7 +64,7 @@ class HandoverShadowRecoveryTest {
 	@Test
 	void aMemberThatDoesNotInstallKeepsTheUnitWhereItIs() {
 		var committed = commitUnit();
-		recovery.selected(shadow(stateForBothMembers()), committed.generation(), (owner, message) -> { });
+		recovery.selected(shadow(stateForBothMembers()), committed.ownership().generation(), (owner, message) -> { });
 
 		var finished = recovery.tick((attempt, dimension, member, tick, version, generation, state) -> false,
 			(dimension, member) -> 1L, ledger);
@@ -77,7 +77,7 @@ class HandoverShadowRecoveryTest {
 	@Test
 	void everyMemberInstalledMovesTheOwnershipBackAtANewerGeneration() {
 		var committed = commitUnit();
-		recovery.selected(shadow(stateForBothMembers()), committed.generation(), (owner, message) -> { });
+		recovery.selected(shadow(stateForBothMembers()), committed.ownership().generation(), (owner, message) -> { });
 		var installed = new ArrayList<String>();
 
 		var finished = recovery.tick((attempt, dimension, member, tick, version, generation, state) -> {
@@ -89,10 +89,10 @@ class HandoverShadowRecoveryTest {
 		assertEquals(2, finished.getFirst().installed());
 		assertEquals(SERVER, ledger.ownership(OVERWORLD, WEST).owner(), "the unit is the real server's again");
 		assertEquals(SERVER, ledger.ownership(OVERWORLD, EAST).owner());
-		assertEquals(committed.generation() + 1, ledger.ownership(OVERWORLD, WEST).generation(),
+		assertEquals(committed.ownership().generation() + 1, ledger.ownership(OVERWORLD, WEST).generation(),
 			"the generation moves past the revoked one, so the owner's later results are refused");
 		assertEquals(2, installed.size());
-		assertEquals("1,2@8/7/" + committed.generation(), installed.getFirst(),
+		assertEquals("1,2@8/7/" + committed.ownership().generation(), installed.getFirst(),
 			"a member is installed at the tick past the compared boundary, at the fresh version and the revoked generation");
 		assertEquals(0, recovery.pending());
 	}
@@ -100,7 +100,7 @@ class HandoverShadowRecoveryTest {
 	@Test
 	void aRecoveryThatInstalledNothingKeepsTheMessageForTheNextTail() {
 		var committed = commitUnit();
-		var selected = recovery.selected(shadow(stateForBothMembers()), committed.generation(), (owner, message) -> { })
+		var selected = recovery.selected(shadow(stateForBothMembers()), committed.ownership().generation(), (owner, message) -> { })
 			.orElseThrow();
 		var versions = new ArrayList<Long>();
 
