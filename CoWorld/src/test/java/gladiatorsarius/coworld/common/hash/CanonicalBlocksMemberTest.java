@@ -190,6 +190,20 @@ class CanonicalBlocksMemberTest {
 	}
 
 	@Test
+	void aCompoundOfFixedWidthMembersIsWalkedByTheirWidths() {
+		// A short, an int, a long, a float and a double are the members whose end comes from the tag alone. Each
+		// width has to be added to the position the value starts at, or the next member is read from inside this one.
+		byte[] element = concat(new byte[]{10}, concat(intBytes(5), concat(
+			named("s", 2, new byte[]{0, 7}),
+			concat(named("i", 3, new byte[]{0, 0, 0, 7}),
+				concat(named("l", 4, new byte[]{0, 0, 0, 0, 0, 0, 0, 7}),
+					concat(named("f", 5, new byte[4]), named("d", 6, new byte[8])))))));
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), element)));
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	@Test
 	void aCompoundInsideTheListIsWalkedMemberByMember() {
 		// One compound element holding a byte, a string and a byte array: every one of them has to be
 		// stepped over exactly, or the walk lands inside a member and the member is declined.
