@@ -87,6 +87,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[sync]` | `attempt progress session={} parts={}` | How many snapshot parts this attempt has received so far. |
 | `CoWorldClient` | `[sync]` | `admission answered client-side accepted={} reason={}` | The client's own answer to the server's admission offer, with the reason when it refused. |
 | `CoWorldServer` | `[disconnect]` | `timed-out session closed session={} player={} reclaimed={} kept={}` | A session's completed-cycle liveness timer expired and the session is closed, not only its chunks: the session, the player that was bound to it (none when the connection had already ended), how many chunks went back to the real server and how many a live attempt still fenced. Normal level on purpose: an owner that stopped publishing is the event a server operator needs to see. |
+| `CoWorldServer` | `[handover]` | `shadow recovery installed attempt={} members={} reclaimed={} kept={}` | A detected shadow mismatch was repaired: how many members of the unit were installed back, how many chunks the ownership reclaim moved and how many a live attempt still fenced. |
 
 ## Debug
 
@@ -383,6 +384,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[redstone]` | `piston move deferral outcome={} boundaries={} owners={}` | A resolved piston proposal was classified against the committed owners of every chunk it touches. `outcome` is `PROCEED`, `DEFER` (the move joins more than one owner) or `UNRESOLVED` (a reservation or hold on a member, or a proposal this rule cannot read), `boundaries` is how many border bands the move's cells belong to, and `owners` how many distinct owners the classification found. |
 | `CoWorldServer` | `[redstone]` | `piston move verdict boundary={} outcome={} proposals={}` | A band capture carries a pending piston proposal's layer, and this names the ownership verdict recorded for that boundary when the proposal resolved, with how many proposals the capture bound. |
 | `CoWorldServer` | `[subserver]` | `snapshot refused chunk={} reason={} snapshot_generation={} owned_generation={} offered_generation={}` | A snapshot was refused, with the generations that decided it: the snapshot's own, the one this child owns and the one the offer named. |
+| `CoWorldServer` | `[handover]` | `shadow recovery member attempt={} chunk={},{},{} outcome={} reason={}` | One member of a selected recovery was written into the real server's own copy at its tick tail: which attempt and chunk, the install's outcome, and the reason when it did not install. |
+| `CoWorldServer` | `[subserver]` | `shadow recovery attempt={} unit={} revoked={} dropped={}` | The real server selected a recovery and revoked this child's generation for a unit: whether the unit was this child's and is dropped now. A generation newer than the revoked one is kept, because it is a later commit. |
 
 ## Warnings and errors (always shown)
 
@@ -468,3 +471,5 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[tick]` | `the lock owner is thread={} state={} waitingOn={} lockOwner={}` | The thread that holds the lock the blocked tick thread is waiting on. |
 | `CoWorldServer` | `[tick]` | `{}at {}` | One frame of the watchdog's stack trace. |
 | `CoWorldServer` | `[tick]` | `{}... {} more frames` | The part of a stack the watchdog did not print in full. |
+| `CoWorldServer` | `[handover]` | `shadow mismatch has no complete state to install attempt={} members={} kept={}` | A shadow disagreed but the real server kept no state for at least one member at the compared boundary, so the mismatch cannot be repaired without mixing two ticks; it is reported and nothing moves. |
+| `CoWorldServer` | `[handover]` | `shadow recovery selected attempt={} members={} revoked={}` | A detected mismatch selected the recovery: the owner's generation is revoked, and the state kept at the compared boundary is installed at the next tails. |

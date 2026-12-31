@@ -138,8 +138,8 @@ public final class HandoverShadowRecovery {
 			var moved = ledger.reclaimUnit(recovery.owner(), recovery.message().unit());
 			finished.add(new Finished(recovery.message(), moved, recovery.message().unit().chunks().size()));
 			CoWorldLog.info("[handover] shadow recovery installed attempt={} members={} reclaimed={} kept={}",
-				recovery.message().attemptId(), moved.reclaimed().size(), moved.kept().size(),
-				recovery.message().unit().chunks().size());
+				recovery.message().attemptId(), recovery.message().unit().chunks().size(),
+				moved.reclaimed().size(), moved.kept().size());
 		}
 		return List.copyOf(finished);
 	}
