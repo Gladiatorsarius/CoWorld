@@ -47,6 +47,27 @@ class BlockSectionFormatTest {
 		assertEquals("minecraft:air", decoded.entry(1).state());
 	}
 
+	/**
+	 * The builder is called directly, not through the memoized {@code pairTable}: PIT reuses one JVM across
+	 * mutants, so a test that goes through the memo only executes the build path for the first mutant and every
+	 * later mutant survives on the table the previous run left behind.
+	 */
+	@Test
+	void thePairTableBuilderMarksEveryPairAgainstThePalette() {
+		for (int size : new int[] {2, 3, 5, 9, 17, 33}) {
+			int bits = BlockSectionFormat.bits(size);
+			int mask = (1 << bits) - 1;
+			long[] table = BlockSectionFormat.buildPairTable(size);
+			assertEquals(1 << (bits + bits), table.length, "palette of " + size);
+			for (int pair = 0; pair < table.length; pair++) {
+				int first = pair & mask;
+				int second = pair >>> bits;
+				long expected = first >= size || second >= size ? -1L : (1L << first) | (1L << second);
+				assertEquals(expected, table[pair], "palette of " + size + ", pair (" + first + "," + second + ")");
+			}
+		}
+	}
+
 	@Test
 	void packedDataRoundTripsAtEveryPaletteWidth() {
 		for (int size : new int[] {2, 3, 4, 5, 15, 16, 17, 255, 256, 257, 4095, 4096}) {
