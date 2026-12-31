@@ -888,6 +888,37 @@ public final class OwnershipLedger {
 	}
 
 	/**
+	 * Returns one chunk of a live session's unit to the real server, at a generation newer than the one it was
+	 * committed at and keeping its frontier, and leaves the rest of the unit with its owner.
+	 *
+	 * <p>This is the per-chunk half of recovery: a child that cannot vouch for one chunk of a unit it owns drops that
+	 * chunk and nothing else, so the real server takes it back here instead of taking the whole session back. The
+	 * owner's later results for the chunk are refused because the generation moved, and the members it kept are
+	 * untouched, so their frontier, their unit and their ticks carry on.
+	 *
+	 * <p>Fail closed like {@link #reclaimUnit(Owner, TransferUnit)}: a chunk a live attempt fences, a chunk this owner
+	 * does not hold, and a chunk already at the newest generation this ledger can represent move nothing.
+	 */
+	public Optional<ReclaimedMember> reclaimMember(SubServer owner, Identifier dimension, ChunkPos position) {
+		Objects.requireNonNull(owner, "session");
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(position, "position");
+		var chunk = new Chunk(dimension, position);
+		var current = committed.get(chunk);
+		if (current == null) return Optional.empty();
+		if (!owner.equals(current.ownership().owner())) return Optional.empty();
+		long generation = current.ownership().generation();
+		if (reserved.containsKey(chunk) || generation == Long.MAX_VALUE) return Optional.empty();
+		long next = generation + 1;
+		committed.put(chunk, new Committed(new Ownership(RealServer.INSTANCE, next), current.frontier()));
+		// The chunk is the real server's again, so the unit it was committed under no longer covers it: keeping the
+		// entry would name a unit for a chunk that came home.
+		units.remove(chunk);
+		commits++;
+		return Optional.of(new ReclaimedMember(dimension, position, next));
+	}
+
+	/**
 	 * Retire every attempt a vanished session sourced, and release the fences those attempts hold.
 	 *
 	 * <p>A source that is gone can neither resume a stopped member nor confirm an abort, so a fence it holds would

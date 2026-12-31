@@ -534,6 +534,54 @@ class OwnershipLedgerTest {
 	}
 
 	@Test
+	void reclaimingOneMemberTakesThatChunkBackAndLeavesTheRestOfTheUnit() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		long before = ledger.ownership(OVERWORLD, WEST).generation();
+
+		var reclaimed = ledger.reclaimMember(ALICE, OVERWORLD, WEST).orElseThrow();
+
+		assertEquals(WEST, reclaimed.position());
+		assertEquals(before + 1, reclaimed.generation());
+		assertSame(INSTANCE, ledger.ownership(OVERWORLD, WEST).owner());
+		assertTrue(ledger.unitAt(OVERWORLD, WEST).isEmpty(),
+			"a chunk the real server owns again is in no unit, so the seam cannot hand it home twice");
+		assertSame(ALICE, ledger.ownership(OVERWORLD, EAST).owner(), "the member it did not release stays its own");
+		assertEquals(before, ledger.ownership(OVERWORLD, EAST).generation());
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, EAST));
+	}
+
+	@Test
+	void reclaimingOneMemberMovesTheCommitCounterOnce() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		long before = ledger.commits();
+
+		assertTrue(ledger.reclaimMember(ALICE, OVERWORLD, WEST).isPresent());
+		assertEquals(before + 1, ledger.commits());
+		assertTrue(ledger.reclaimMember(ALICE, OVERWORLD, WEST).isEmpty(),
+			"the chunk is the real server's now, so the same release twice moves nothing");
+		assertEquals(before + 1, ledger.commits());
+	}
+
+	@Test
+	void reclaimingAMemberAnotherSessionOwnsChangesNothing() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+
+		assertTrue(ledger.reclaimMember(BOB, OVERWORLD, WEST).isEmpty());
+		assertSame(ALICE, ledger.ownership(OVERWORLD, WEST).owner());
+	}
+
+	@Test
+	void reclaimingAMemberALiveAttemptFencesChangesNothing() {
+		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
+		// A live attempt still fences both members, so neither can come home under it.
+		ledger.offer(UNIT, ALICE, BOB, 110).orElseThrow();
+
+		assertTrue(ledger.reclaimMember(ALICE, OVERWORLD, WEST).isEmpty());
+		assertSame(ALICE, ledger.ownership(OVERWORLD, WEST).owner());
+		assertEquals(java.util.Optional.of(UNIT), ledger.unitAt(OVERWORLD, WEST));
+	}
+
+	@Test
 	void aMemberAFencedAttemptStillHoldsIsKept() {
 		complete(offer(INSTANCE, ALICE, 100), READY, FINAL, 101);
 		assertTrue(ledger.offer(UNIT, ALICE, BOB, 104).isPresent());
