@@ -1,0 +1,86 @@
+package gladiatorsarius.coworld.client.rejoin;
+
+import gladiatorsarius.coworld.common.protocol.RejoinPackets;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class CachedChunkAnswersTest {
+	private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
+	private static final ChunkPos CHUNK = new ChunkPos(4, -7);
+
+	private final CachedChunkDigests digests = new CachedChunkDigests();
+	private final CachedChunkAnswers answers = new CachedChunkAnswers(digests);
+
+	@Test
+	void aReusedChunkKeepsItsDigestBecauseTheCopyStands() {
+		declareAndInstall();
+
+		var summary = answers.accept(OVERWORLD, List.of(
+			new RejoinPackets.Answer(CHUNK.x(), CHUNK.z(), RejoinPackets.Decision.REUSE)));
+
+		assertEquals(new CachedChunkAnswers.Summary(1, 0, 0), summary);
+		assertEquals(1, digests.declarable(OVERWORLD, List.of(CHUNK), 512).size(),
+			"a reused chunk is still a copy this client can stand behind");
+	}
+
+	@Test
+	void aReplacedChunkDropsItsDigestBecauseTheServerIsSendingTheChunk() {
+		declareAndInstall();
+
+		var summary = answers.accept(OVERWORLD, List.of(
+			new RejoinPackets.Answer(CHUNK.x(), CHUNK.z(), RejoinPackets.Decision.REPLACEMENT)));
+
+		assertEquals(new CachedChunkAnswers.Summary(0, 1, 0), summary);
+		assertTrue(digests.declarable(OVERWORLD, List.of(CHUNK), 512).isEmpty(),
+			"the full chunk is on its way, so the old digest describes a copy that is no longer the server's state");
+	}
+
+	@Test
+	void aMissingChunkDropsItsDigestBecauseItTakesTheInitialSyncPath() {
+		declareAndInstall();
+
+		var summary = answers.accept(OVERWORLD, List.of(
+			new RejoinPackets.Answer(CHUNK.x(), CHUNK.z(), RejoinPackets.Decision.MISSING)));
+
+		assertEquals(new CachedChunkAnswers.Summary(0, 0, 1), summary);
+		assertTrue(digests.declarable(OVERWORLD, List.of(CHUNK), 512).isEmpty());
+	}
+
+	@Test
+	void oneMessageSettlesEveryChunkItNamesAndCountsThemVerdictByVerdict() {
+		declareAndInstall();
+		ChunkPos second = new ChunkPos(5, -7);
+		ChunkPos third = new ChunkPos(6, -7);
+		digests.received(OVERWORLD, second, digest(2));
+		digests.installed(OVERWORLD, second);
+		digests.received(OVERWORLD, third, digest(3));
+		digests.installed(OVERWORLD, third);
+
+		var summary = answers.accept(OVERWORLD, List.of(
+			new RejoinPackets.Answer(CHUNK.x(), CHUNK.z(), RejoinPackets.Decision.REUSE),
+			new RejoinPackets.Answer(second.x(), second.z(), RejoinPackets.Decision.REPLACEMENT),
+			new RejoinPackets.Answer(third.x(), third.z(), RejoinPackets.Decision.REUSE)));
+
+		assertEquals(new CachedChunkAnswers.Summary(2, 1, 0), summary);
+		assertEquals(3, summary.settled());
+		assertEquals(2, digests.declarable(OVERWORLD, List.of(CHUNK, second, third), 512).size(),
+			"the replaced chunk is the only one that stops being declarable");
+	}
+
+	private void declareAndInstall() {
+		digests.received(OVERWORLD, CHUNK, digest(1));
+		digests.installed(OVERWORLD, CHUNK);
+	}
+
+	private static byte[] digest(int seed) {
+		byte[] digest = new byte[RejoinPackets.HASH_BYTES];
+		for (int index = 0; index < digest.length; index++) digest[index] = (byte) (seed * 31 + index);
+		return digest;
+	}
+}

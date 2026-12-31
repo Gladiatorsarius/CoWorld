@@ -62,6 +62,18 @@ public final class SubServerChunkRandoms {
 		return dimension != null && position != null && held.contains(new ChunkHashComparer.ChunkKey(dimension, position));
 	}
 
+	/**
+	 * The chunks this child holds a partition for, by dimension: what a store beside the world has to keep so a later
+	 * session can reproduce the digests the client cached.
+	 */
+	public Map<Identifier, List<ChunkPos>> heldChunks() {
+		Map<Identifier, List<ChunkPos>> byDimension = new java.util.LinkedHashMap<>();
+		for (ChunkHashComparer.ChunkKey key : held) {
+			byDimension.computeIfAbsent(key.dimension(), dimension -> new java.util.ArrayList<>()).add(key.position());
+		}
+		return byDimension;
+	}
+
 	/** Hand one chunk's partition back, so a later baseline installs a fresh stream. */
 	public RngCapture.PartitionState release(Identifier dimension, ChunkPos chunk) {
 		Objects.requireNonNull(dimension, "dimension");

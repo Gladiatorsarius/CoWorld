@@ -58,6 +58,23 @@ class ChildChunkSourceProbeTest {
 	}
 
 	@Test
+	void aChunkWhosePartitionIsGoneIsAnsweredAbsentRatherThanHeld() {
+		// The child's own world generates chunks as well as installing them, and a generated chunk has no random
+		// partition, so no canonical digest can be produced for it. A chunk this child cannot hash is not one it can
+		// answer for: the question is answered absent at once - the real server sends the chunk - instead of the chunk
+		// being held until its window runs out and the reply carrying nothing at all.
+		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(),
+			new SubServerChunkRandoms(), LIMITS, (dimension, position, visitor) -> {
+				visitor.visitRootEntry(net.minecraft.nbt.CompoundTag.TYPE);
+				return CompletableFuture.completedFuture(null);
+			});
+
+		assertEquals(ChildChunkHashes.Presence.UNKNOWN, source.exists(OVERWORLD, POSITION));
+		assertEquals(ChildChunkHashes.Presence.ABSENT, source.exists(OVERWORLD, POSITION),
+			"a chunk with no random partition was reported as present");
+	}
+
+	@Test
 	void aChunkWithNoLevelIsAbsentAndNotHeld() {
 		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(),
 			new SubServerChunkRandoms(), LIMITS, (dimension, position, visitor) -> null);

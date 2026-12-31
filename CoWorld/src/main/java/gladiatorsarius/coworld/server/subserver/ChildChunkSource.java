@@ -118,7 +118,7 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		Objects.requireNonNull(position, "position");
 		Key key = Key.of(dimension, position);
 		ChildChunkHashes.Presence answered = answers.get(key);
-		if (answered != null) return answered;
+		if (answered != null) return answerable(dimension, position, answered);
 		if (answers.size() >= MAX_ANSWERS) answers.clear();
 		if (!asking.add(key)) return ChildChunkHashes.Presence.UNKNOWN;
 		java.util.concurrent.CompletableFuture<Void> scan;
@@ -155,6 +155,21 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 			answers.putIfAbsent(key, ChildChunkHashes.Presence.ABSENT);
 		});
 		return ChildChunkHashes.Presence.UNKNOWN;
+	}
+
+	/**
+	 * What this child can actually say about a chunk that is in its world. A chunk exists here for two reasons: a
+	 * snapshot installed it, in which case the partition came with it, or the child's own world generated it. The
+	 * second kind has no partition, so no canonical digest can be produced for it - and a digest is the whole answer.
+	 * A chunk this child cannot hash is therefore not present as far as a rejoin is concerned: the real server sends
+	 * it, which is what an absent chunk gets, instead of the question waiting out its hold and the answer carrying
+	 * nothing at all (run 52854837676: 755 captures refused for a missing partition, 256 chunks given up on timeout,
+	 * and a reply of zero chunks).
+	 */
+	private ChildChunkHashes.Presence answerable(Identifier dimension, ChunkPos position,
+			ChildChunkHashes.Presence answered) {
+		if (answered != ChildChunkHashes.Presence.PRESENT) return answered;
+		return randoms.holds(dimension, position) ? answered : ChildChunkHashes.Presence.ABSENT;
 	}
 
 	@Override
@@ -231,10 +246,13 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		@Override
 		public ValueResult visitRootEntry(TagType<?> type) {
 			seen = true;
-			// The answer is recorded as soon as the chunk's own data was opened: halting here reads nothing further.
+			// The answer is recorded as soon as the chunk's own data was opened, and the read then runs to its end
+			// rather than halting: a visitor that stops mid-chunk leaves the scan's own future unfinished, and a
+			// question whose scans never finish is answered with nothing at all (run 52839055187: every probe stayed
+			// unknown until it was given up). Reading one chunk's tags is the price of an answer that arrives.
 			answers.put(key, ChildChunkHashes.Presence.PRESENT);
 			asking.remove(key);
-			return ValueResult.HALT;
+			return ValueResult.CONTINUE;
 		}
 
 		@Override

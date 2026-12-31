@@ -119,11 +119,28 @@ public final class ChildChunkHashes {
 	 * @return how many chunks were accepted for answering; a chunk that does not exist, or that would push the child
 	 * 	past {@link #MAX_HELD}, is left out of the answer rather than held
 	 */
+	/**
+	 * What the last {@link #accept} found of the chunks it was asked about: how many the child's own world holds, how
+	 * many it does not, and how many it could not answer yet. The count the method returns is the first of the three
+	 * plus nothing, so a line that only carried it could not tell "the world is empty" from "the scan is still running".
+	 */
+	public record Counts(int present, int absent, int unknown) {
+	}
+
+	private Counts lastCounts = new Counts(0, 0, 0);
+
+	/** What the last {@link #accept} found, for the line that reports one question. */
+	public Counts lastCounts() {
+		return lastCounts;
+	}
+
 	public int accept(HashRelay.Request request, long tick) {
 		Objects.requireNonNull(request, "request");
 		Answer answer = answers.computeIfAbsent(request.dimension(), ignored -> new Answer());
 		Map<ChunkPos, Held> holding = held.computeIfAbsent(request.dimension(), ignored -> new HashMap<>());
 		int accepted = 0;
+		int absent = 0;
+		int unknown = 0;
 		for (HashRelay.Ask ask : request.chunks()) {
 			ChunkPos position = new ChunkPos(ask.x(), ask.z());
 			if (answer.waiting.contains(position) || answer.unprobed.containsKey(position)
@@ -138,11 +155,14 @@ public final class ChildChunkHashes {
 					answer.waiting.add(position);
 					accepted++;
 				}
-				case UNKNOWN -> answer.unprobed.put(position, tick);
-				case ABSENT -> {
+				case UNKNOWN -> {
+					answer.unprobed.put(position, tick);
+					unknown++;
 				}
+				case ABSENT -> absent++;
 			}
 		}
+		lastCounts = new Counts(accepted, absent, unknown);
 		return accepted;
 	}
 

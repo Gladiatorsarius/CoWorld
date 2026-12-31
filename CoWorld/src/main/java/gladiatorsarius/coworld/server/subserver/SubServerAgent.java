@@ -93,6 +93,8 @@ public final class SubServerAgent {
 	private static final long LINK_ACCEPT_TIMEOUT_MILLIS = 120_000;
 	private static final long HANDSHAKE_TIMEOUT_MILLIS = 10_000;
 	private static final long HALT_WATCHDOG_MILLIS = 30_000;
+	/** How long a stop waits for the world save that leaves the next session its chunks, before halting anyway. */
+	private static final long SAVE_ON_STOP_MILLIS = 15_000;
 	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
 	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
 
@@ -186,12 +188,37 @@ public final class SubServerAgent {
 	private final ChildChunkHashes hashes = new ChildChunkHashes(chunkSource);
 	/** Questions taken on the link thread, settled on the server thread at the next tail. */
 	private final Queue<HashRelay.Request> hashQuestions = new ConcurrentLinkedQueue<>();
+	/** Whether this session has read the partitions the world was left with, so it reads them once. */
+	private boolean chunkRandomsLoaded;
 	/** The intake waiting count this child last told its client, so one frame goes out per change. */
 	private int reportedIntakeWaiting = -1;
 	/** The tail the intake room was last reported at, so a lost first report is repeated instead of never sent. */
 	private long reportedIntakeTick = Long.MIN_VALUE;
+	/**
+	 * When this child last wrote its world, by the clock rather than by the tick: a child that is still installing
+	 * ticks so slowly that a tick count is not a length of time (run 52859847370: the first session reached tick 1 in
+	 * nineteen seconds), and the save has to be decided by how long the world has been unsaved, not by how far the
+	 * server has counted.
+	 */
+	private long lastSaveNanos;
+	/** Whether a chunk has been installed since the last write, so the world is worth writing before its interval. */
+	private boolean worldDirty;
 	/** How many tails a repeated intake-room report waits for, when the number has not changed. */
 	static final int INTAKE_ROOM_REPEAT_TICKS = 20;
+	/**
+	 * How often this child writes its world while it runs. The chunks it holds are the only copy a rejoin can reuse,
+	 * and a stop is not a reliable moment to write them: the parent closes the link and then stops the process, so a
+	 * save that runs on the way out can be cut short (run 52848407391: the first session's chunks were never on disk,
+	 * so the rejoin's child found an empty world and answered nothing). A periodic save costs a level write of the few
+	 * chunks a child holds and puts them on disk within seconds of being installed, whatever ends the session.
+	 */
+	static final long SAVE_INTERVAL_NANOS = 60_000_000_000L;
+	/**
+	 * How long an installed chunk waits to be written. A session can end seconds after its first install, so waiting
+	 * for {@link #SAVE_INTERVAL_TICKS} leaves the world on disk only if the session happens to last that long; this
+	 * writes it as soon as the installs have settled.
+	 */
+	static final long DIRTY_SAVE_NANOS = 2_000_000_000L;
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
@@ -822,7 +849,7 @@ public final class SubServerAgent {
 			if (released > 0) {
 				CoWorldLog.debug("[subserver] units released count={}", released);
 			}
-
+			savePeriodically(current);
 			answerHashQuestions(current);
 			// The shadow answer runs before this tail produces: a unit this child has just been committed is still at
 			// the boundary the commit named, and a tick of its own would make that state unanswerable. Verification is
@@ -844,6 +871,7 @@ public final class SubServerAgent {
 			}
 			if (snapshots.waiting() != 0) {
 				for (var attempt : snapshots.drainAtTickTail(this::installSnapshot)) {
+					worldDirty = true;
 					settle(attempt);
 				}
 			}
@@ -891,13 +919,41 @@ public final class SubServerAgent {
 	 * settled here, at the tail: nothing reads a level off the server thread, and a capture lands at the completed tick
 	 * it requires. One reply goes out per dimension, once every chunk asked for is answered or given up.
 	 */
+	/**
+	 * Writes this child's world at the tail, once per {@link #SAVE_INTERVAL_TICKS}. The chunks it installed are on disk
+	 * from this moment on, which is what a rejoin reads: a session that ends before its first save leaves the next one
+	 * nothing to reuse, and the partitions go with the chunks, in the same write.
+	 */
+	private void savePeriodically(MinecraftServer current) {
+		long tick = current.getTickCount();
+		long now = System.nanoTime();
+		boolean first = lastSaveNanos == 0;
+		boolean due = first || now - lastSaveNanos >= SAVE_INTERVAL_NANOS;
+		boolean installed = worldDirty && (first || now - lastSaveNanos >= DIRTY_SAVE_NANOS);
+		if (!due && !installed) return;
+		lastSaveNanos = now;
+		worldDirty = false;
+		try {
+			current.saveEverything(true, true, true);
+			CoWorldLog.debug("[subserver] world saved while running tick={}", tick);
+			saveChunkRandoms(current);
+		} catch (RuntimeException refused) {
+			CoWorldLog.warn("[subserver] world save refused reason={}", refused.getMessage());
+		}
+	}
+
 	private void answerHashQuestions(MinecraftServer current) {
+		// The partitions this world was left with are read before the first question is answered: a chunk this session
+		// did not install has no partition otherwise, and a question about it can only be answered with nothing.
+		loadChunkRandomsOnce(current);
 		long tick = current.getTickCount();
 		HashRelay.Request question;
 		while ((question = hashQuestions.poll()) != null) {
 			int held = hashes.accept(question, tick);
-			CoWorldLog.debug("[rejoin] child hash question dimension={} asked={} held={}", question.dimension(),
-				question.chunks().size(), held);
+			var counts = hashes.lastCounts();
+			CoWorldLog.debug("[rejoin] child hash question dimension={} asked={} held={} present={} absent={}"
+				+ " unknown={}", question.dimension(), question.chunks().size(), held, counts.present(),
+				counts.absent(), counts.unknown());
 		}
 		hashes.tick(tick, reply -> {
 			send(HandoverRelay.frame(reply));
@@ -1607,8 +1663,82 @@ public final class SubServerAgent {
 			Runtime.getRuntime().halt(0);
 			return;
 		}
+		// This world is the only copy of the chunks a later session can reuse. docs/rejoin.md has the client ask this
+		// child which cached chunks it can still produce, and that answer is read from this world's region files: a
+		// child that halts without saving leaves none, so every rejoin after it declares nothing and the real server
+		// sends every chunk again. The save runs where a level may be written, and the stop waits for it, bounded.
+		saveForTheNextSession(current, reason);
 		current.halt(false);
 		watchdog();
+	}
+
+	/**
+	 * Saves this child's world before it stops, so the chunks it holds survive into the next session. A stop after a
+	 * reported failure does not save: the state it would write is the one the failure left behind, and the real server
+	 * has already reclaimed the unit.
+	 */
+	private void saveForTheNextSession(MinecraftServer server, String reason) {
+		if (reason.startsWith("failure reported")) return;
+		var saved = new java.util.concurrent.CountDownLatch(1);
+		try {
+			server.execute(() -> {
+				try {
+					server.saveEverything(true, true, true);
+					CoWorldLog.info("[subserver] world saved for the next session");
+					saveChunkRandoms(server);
+				} catch (RuntimeException refused) {
+					CoWorldLog.warn("[subserver] world save refused reason={}", refused.getMessage());
+				} finally {
+					saved.countDown();
+				}
+			});
+			if (!saved.await(SAVE_ON_STOP_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+				CoWorldLog.warn("[subserver] world save refused reason={}", "timed out after " + SAVE_ON_STOP_MILLIS
+					+ " ms");
+			}
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	/**
+	 * Writes the random partitions this child's chunks were captured under, beside the world it just saved. The chunks
+	 * are only half of what a rejoin needs: the digest the client cached carries each chunk's partition, and a
+	 * partition lives only as long as the session that adopted it, so a store that is not written here leaves the next
+	 * session unable to reproduce a single digest (run 52840460199: every present chunk was released with
+	 * {@code missing chunk random partition} and the child answered nothing).
+	 */
+	private void saveChunkRandoms(MinecraftServer server) {
+		try {
+			int written = SubServerChunkRandomsFile.write(server.getWorldPath(
+				net.minecraft.world.level.storage.LevelResource.ROOT), randoms);
+			CoWorldLog.info("[subserver] chunk random partitions saved count={}", written);
+		} catch (java.io.IOException | RuntimeException refused) {
+			CoWorldLog.warn("[subserver] chunk random partitions unwritable reason={}", refused.getMessage());
+		}
+	}
+
+	/**
+	 * Reads the partitions this world was left with, once per session, before the first question about a cached chunk is
+	 * answered. A chunk this session installed keeps the partition its snapshot carried; every other chunk is asked
+	 * about from the store, which is what lets the child reproduce a digest from a world it only reloaded.
+	 */
+	private void loadChunkRandomsOnce(MinecraftServer server) {
+		if (chunkRandomsLoaded) return;
+		chunkRandomsLoaded = true;
+		try {
+			var entries = SubServerChunkRandomsFile.read(server.getWorldPath(
+				net.minecraft.world.level.storage.LevelResource.ROOT));
+			int adopted = 0;
+			for (var entry : entries) {
+				if (randoms.holds(entry.dimension(), entry.position())) continue;
+				randoms.adopt(entry.dimension(), entry.position(), entry.state());
+				adopted++;
+			}
+			CoWorldLog.debug("[rejoin] child random partitions read stored={} adopted={}", entries.size(), adopted);
+		} catch (java.io.IOException | RuntimeException unreadable) {
+			CoWorldLog.warn("[subserver] chunk random partitions unreadable reason={}", unreadable.getMessage());
+		}
 	}
 
 	/** A server that will not stop on its own must not outlive the client that launched it. */

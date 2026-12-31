@@ -140,6 +140,12 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		private Future<?> manifestTask;
 		private volatile boolean producerDone;
 		private Future<?> readTask;
+		/**
+		 * The file set this session's manifest was built from. A session admitted from cache keeps it: the client's
+		 * own answer about that cache arrives after this server has already decided, and a client that cannot stand
+		 * behind the revision it declared needs the transfer this is the source of.
+		 */
+		private FrozenExecutionSource frozen;
 
 		private final long limit;
 
@@ -259,6 +265,10 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		if (session.closed) {
 			return;
 		}
+		// The identity this session is admitted under, with the save it was read from: a rejoin whose declared world is
+		// refused as another world can only be told apart from a client holding the wrong one by naming both sides.
+		CoWorldLog.debug("[sync] identity server={} world={} save={}", identity.serverId(), identity.worldId(),
+			server.getWorldPath(LevelResource.ROOT));
 		if (session.maxPart == 0) {
 			session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 			return;
@@ -288,10 +298,13 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 				session.failureReason = SyncPackets.REJECT_UNSUPPORTED;
 				return;
 			}
+			// Captured before the reuse decision: a session that is admitted from cache may still have to send this
+			// manifest's files, and the client's answer about its cache is the message that decides it.
+			FrozenExecutionSource frozen = FrozenExecutionSource.capture(roots, manifest);
+			session.frozen = frozen;
 			if (reused(session, player, identity, release, minecraft, manifest)) {
 				return;
 			}
-			FrozenExecutionSource frozen = FrozenExecutionSource.capture(roots, manifest);
 			session.admission = new SyncAdmission(sessionId, frozen, session.maxPart);
 			if (session.closed) {
 				session.admission.abort();
@@ -321,6 +334,11 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		if (!decision.reusable()) {
 			CoWorldLog.debug("[sync] declared cache not reusable player={} reason={}",
 				player.getGameProfile().name(), decision.reason());
+			// A rejection names the two identities it compared: a world id this server no longer holds and one it
+			// wrongly reports look the same in a cache that will not be reused, and the difference decides whether the
+			// client cached the wrong world or this server is running under a second one.
+			CoWorldLog.debug("[sync] declared cache identity declared={} own={}",
+				session.declared.worldUuid(), identity.worldId());
 			return false;
 		}
 		// The session stays registered: it has nothing to send, but it is what a claim, a relay charge and a
@@ -511,7 +529,33 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 
 	public void onCacheStatus(ServerPlayer player, SyncCacheStatus status) {
 		Session session = sessions.get(player);
-		if (session == null || session.cacheAdmitted) {
+		if (session == null) {
+			return;
+		}
+		if (session.cacheAdmitted) {
+			// This server accepted the declaration the client carried in its Hello, and the client has now said it
+			// cannot stand behind that revision: a revision whose files are gone from its game directory, or one it
+			// published for another world. The declaration was a claim about what the client holds; this is the
+			// answer, and a session that ignored it waited for a transfer nobody had started (runs 52841229692 and
+			// 52846043586: no attempt progress, and the server treating the session as finished).
+			if (status.cached()) return;
+			if (!matchesOffer(session, status.sessionId(), status.revisionId()) || session.frozen == null) {
+				abort(player, session, SyncPackets.REJECT_PROTOCOL_VIOLATION);
+				return;
+			}
+			SyncManifest manifest = session.manifest;
+			session.cacheAdmitted = false;
+			session.needsTransfer = true;
+			session.lastProgress = System.nanoTime();
+			try {
+				session.admission = new SyncAdmission(status.sessionId(), session.frozen, session.maxPart);
+				session.admission.begin(manifest);
+			} catch (SyncFailure failure) {
+				abort(player, session, failure.reason());
+				return;
+			}
+			CoWorldLog.info("[sync] declared cache disowned client-side player={}",
+				player.getGameProfile().name());
 			return;
 		}
 		if (!matchesOffer(session, status.sessionId(), status.revisionId()) || session.needsTransfer) {
