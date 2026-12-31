@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal;
 import net.minecraft.world.entity.monster.Silverfish;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal;
@@ -24,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Enumeration;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -36,6 +38,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GoalCoverageTest {
 	private static AdapterManifest load(String entries) throws AdapterManifestException {
@@ -332,6 +335,36 @@ class GoalCoverageTest {
 
 		assertEquals(3.15, speed.get(restored));
 		assertEquals(17, counter.get(restored));
+	}
+
+	/**
+	 * The schooling fish that killed a child server: a running {@code FollowFlockLeaderGoal} carries no leader of its
+	 * own, so it comes back stopped instead of running on nothing.
+	 */
+	@Test
+	void restartsAFlockFollowInsteadOfRestoringItRunning() {
+		assertFalse(GoalCoverage.restoresRunning(FollowFlockLeaderGoal.class, true));
+	}
+
+	@Test
+	void keepsAStoppedFlockFollowStopped() {
+		assertFalse(GoalCoverage.restoresRunning(FollowFlockLeaderGoal.class, false));
+	}
+
+	@Test
+	void restoresEveryOtherGoalRunning() {
+		assertTrue(GoalCoverage.restoresRunning(RandomStrollGoal.class, true));
+	}
+
+	@Test
+	void declaresNoCaptureFieldsForTheFlockFollowGoal() throws Exception {
+		AdapterManifest manifest = AdapterManifestLoader.loadResource(SnapshotAdapter.MANIFEST_RESOURCE);
+
+		var entry = manifest.entries().stream()
+			.filter(candidate -> candidate.target().equals(FollowFlockLeaderGoal.class.getName()))
+			.findFirst().orElseThrow();
+
+		assertEquals(List.of(), entry.fields());
 	}
 
 	private static GoalSelector duplicateSelector() {
