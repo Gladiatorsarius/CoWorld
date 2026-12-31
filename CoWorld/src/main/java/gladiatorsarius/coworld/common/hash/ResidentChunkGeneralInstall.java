@@ -693,7 +693,7 @@ public final class ResidentChunkGeneralInstall {
 	 * Says once per chunk why a queued light row has not published: whether the engine's storage holds a layer for each
 	 * section the snapshot carries, and whether the engine holds any light work at all. A queued row is published only
 	 * for a section the engine stores, and the update pass leaves every other row in the queue for good - which reads
-	 * exactly like a row the engine has not run yet. Run 53043409502's child deferred 1445 tails and read MISSING 42
+	 * exactly like a row the engine has not run yet. Run 53043409502's child deferred 1448 tails and read MISSING 42
 	 * times in one session without ever reading the publication, and the lines the install writes today cannot tell the
 	 * two apart.
 	 */
