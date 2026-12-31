@@ -63,7 +63,7 @@ public final class ResidentChunkTerrainInstall {
 		if (SnapshotAdapter.load().isEmpty()) throw new IllegalStateException("snapshot adapter unavailable");
 		SnapshotAdapter.validateRootEnvelope(root, level.dimension().identifier(), position);
 
-		var staged = ChunkTerrainRestore.stage(root, level, position);
+		var staged = ChunkTerrainRestore.stageTerrain(root, level, position);
 		List<LevelChunkSection> sections = Arrays.asList(staged.chunk().getSections());
 		LevelChunkSection[] live = target.getSections();
 		if (sections.size() != live.length) {
