@@ -697,18 +697,58 @@ public final class ResidentChunkGeneralInstall {
 	 */
 	private static void describeQueuedLight(ServerLevel level, ChunkPos position,
 			List<ChunkLightRestore.Layer> layers) {
-		if (!CoWorldLog.isDebugEnabled()) return;
-		String key = level.dimension().identifier() + "|" + position.x() + "," + position.z();
-		if (!queuedLightDescribed.add(key)) return;
-		if (queuedLightDescribed.size() > QUEUED_LIGHT_DESCRIBED_MAX) queuedLightDescribed.clear();
+		var line = queuedLightLine(queuedLightDescribed,
+			level.dimension().identifier() + "|" + position.x() + "," + position.z(), CoWorldLog.isDebugEnabled());
+		if (line == QueuedLightLine.NONE) return;
+		String chunk = position.x() + "," + position.z();
+		String account;
 		try {
 			var engine = level.getChunkSource().getLightEngine();
-			CoWorldLog.debug("[install] light queued chunk={} {}", position.x() + "," + position.z(),
-				ResidentChunkLightBoundary.describeQueuedSections(engine, position, layers));
+			account = ResidentChunkLightBoundary.describeQueuedSections(engine, position, layers);
+			if (account == null) throw new IllegalStateException("native light storage unreadable");
+			write(line, chunk, account, null);
 		} catch (RuntimeException unreadable) {
-			CoWorldLog.debug("[install] light queued chunk={} account unavailable reason={}",
-				position.x() + "," + position.z(), unreadable);
+			write(line, chunk, null, unreadable);
 		}
+	}
+
+	/**
+	 * Writes the line the decision chose. A first description is the one a normal-level server carries, because the
+	 * destination that keeps reading QUEUED never says so on its own; a repeat is worth a line only when debug is on.
+	 */
+	private static void write(QueuedLightLine line, String chunk, String account, RuntimeException unreadable) {
+		boolean first = line == QueuedLightLine.FIRST;
+		if (account != null) {
+			if (first) CoWorldLog.info("[install] light queued chunk={} {}", chunk, account);
+			else CoWorldLog.debug("[install] light queued chunk={} {}", chunk, account);
+			return;
+		}
+		if (first) CoWorldLog.info("[install] light queued chunk={} account unavailable reason={}", chunk, unreadable);
+		else CoWorldLog.debug("[install] light queued chunk={} account unavailable reason={}", chunk, unreadable);
+	}
+
+	/** The line a tail writes for a chunk whose queued light has not published. */
+	enum QueuedLightLine {
+		/** This tail is the first to describe this chunk, so it is worth the normal-level line. */
+		FIRST,
+		/** A repeat, worth a line only when debug is on. */
+		REPEAT,
+		/** Nothing to write: a repeat at normal level. */
+		NONE
+	}
+
+	/**
+	 * Decides which line a tail writes. The first tail that finds a chunk's light still queued says so at normal level,
+	 * because a destination that never publishes it would otherwise say nothing at all: run 53043409502 deferred 1448
+	 * tails at normal level and the only account of it sat behind the debug guard. Repeats stay at debug so a stuck
+	 * chunk cannot flood a normal-level log.
+	 */
+	static QueuedLightLine queuedLightLine(Set<String> described, String key, boolean debug) {
+		if (described.add(key)) {
+			if (described.size() > QUEUED_LIGHT_DESCRIBED_MAX) described.clear();
+			return QueuedLightLine.FIRST;
+		}
+		return debug ? QueuedLightLine.REPEAT : QueuedLightLine.NONE;
 	}
 
 	/**

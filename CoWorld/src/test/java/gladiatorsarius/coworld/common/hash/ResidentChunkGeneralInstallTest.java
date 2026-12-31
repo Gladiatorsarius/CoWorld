@@ -4,6 +4,9 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashSet;
+import java.util.Set;
+
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -152,6 +155,41 @@ class ResidentChunkGeneralInstallTest {
 
 		assertFalse(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot, withAnExtraMember, 4L, LIMITS),
 			"an extra member the snapshot does not state is a difference the install owns");
+	}
+
+	@Test
+	void theFirstTailThatFindsAChunkQueuedWritesTheNormalLine() {
+		Set<String> described = new HashSet<>();
+
+		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.FIRST,
+			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false));
+	}
+
+	@Test
+	void aRepeatAtNormalLevelWritesNothing() {
+		Set<String> described = new HashSet<>();
+		ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false);
+
+		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.NONE,
+			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false));
+	}
+
+	@Test
+	void aRepeatAtDebugLevelWritesTheDebugLine() {
+		Set<String> described = new HashSet<>();
+		ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false);
+
+		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.REPEAT,
+			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", true));
+	}
+
+	@Test
+	void anotherChunkIsAFirstDescriptionOfItsOwn() {
+		Set<String> described = new HashSet<>();
+		ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false);
+
+		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.FIRST,
+			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:the_nether|0,0", false));
 	}
 
 	@Test
