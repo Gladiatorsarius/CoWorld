@@ -491,11 +491,78 @@ public final class ResidentChunkGeneralInstall {
 				Tag wantValue = wantData.get(key);
 				Tag haveValue = haveData.get(key);
 				if (Objects.equals(wantValue, haveValue)) continue;
-				differing.add(key + " expected=" + brief(wantValue) + " captured=" + brief(haveValue));
+				differing.addAll(differingPaths(key, wantValue, haveValue, DIFFERING_PATHS - differing.size()));
 			}
 			return "entity " + uuid + " type=" + brief(wantData.get("id")) + " keys=" + differing;
 		}
 		return "no differing row";
+	}
+
+	/** How many paths one refusal names: enough to see the shape of a drift, short enough to stay a log line. */
+	private static final int DIFFERING_PATHS = 6;
+
+	/**
+	 * Where two values part company, as paths, because a key alone does not say which entry moved and the value that
+	 * would is a whole compound the line has no room for: run 53022309661 printed the same shortened prefix for both
+	 * sides of a zombie's `attributes`, so the attribute that differed was never named and the refusal could not be
+	 * acted on.
+	 *
+	 * <p>A list of compounds that all carry an `id` is matched by that id rather than by position, because an entity's
+	 * attributes are a set and their order is not what the comparison is about.
+	 */
+	static List<String> differingPaths(String path, Tag want, Tag have, int limit) {
+		var found = new ArrayList<String>();
+		differ(path, want, have, found, limit);
+		return found;
+	}
+
+	private static void differ(String path, Tag want, Tag have, List<String> found, int limit) {
+		if (found.size() >= limit) return;
+		if (Objects.equals(want, have)) return;
+		if (want instanceof CompoundTag wantCompound && have instanceof CompoundTag haveCompound) {
+			var keys = new java.util.TreeSet<String>(wantCompound.keySet());
+			keys.addAll(haveCompound.keySet());
+			for (String key : keys) {
+				differ(path + "." + key, wantCompound.get(key), haveCompound.get(key), found, limit);
+				if (found.size() >= limit) return;
+			}
+			return;
+		}
+		// A list of self-naming rows is matched by id over both sides, sizes and order aside: a row one side states and
+		// the other does not is the difference, and it is named as the absent side rather than as a whole-list leaf.
+		if (want instanceof ListTag wantList && have instanceof ListTag haveList && carryIds(wantList)
+			&& carryIds(haveList)) {
+			var wantById = byId(wantList);
+			var haveById = byId(haveList);
+			var ids = new java.util.TreeSet<String>(wantById.keySet());
+			ids.addAll(haveById.keySet());
+			for (String id : ids) {
+				differ(path + "[" + id + "]", wantById.get(id), haveById.get(id), found, limit);
+				if (found.size() >= limit) return;
+			}
+			return;
+		}
+		found.add(path + " expected=" + brief(want) + " captured=" + brief(have));
+	}
+
+	/** Whether every row of a list is a compound that names itself, which is what makes the rows matchable by id. */
+	private static boolean carryIds(ListTag list) {
+		for (int index = 0; index < list.size(); index++) {
+			var row = list.getCompound(index).orElse(null);
+			if (row == null || !(row.get("id") instanceof net.minecraft.nbt.StringTag)) return false;
+		}
+		return true;
+	}
+
+	private static java.util.Map<String, CompoundTag> byId(ListTag list) {
+		var rows = new java.util.LinkedHashMap<String, CompoundTag>();
+		for (int index = 0; index < list.size(); index++) {
+			var row = list.getCompound(index).orElseThrow();
+			// The value, not the tag's own rendering: a StringTag prints its quotes, which would turn every path into
+			// attributes["minecraft:generic.max_health"] and read as a different member from the snapshot's own name.
+			rows.put(((net.minecraft.nbt.StringTag) row.get("id")).value(), row);
+		}
+		return rows;
 	}
 
 	/** One tag as a bounded log fragment, for a refusal that names a value without printing a whole compound. */
