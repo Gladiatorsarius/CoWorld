@@ -37,4 +37,21 @@ class CycleResendHistoryTest {
 		assertArrayEquals(new byte[]{1, 2}, batch.encoded());
 		assertFalse(history.retain(1, new byte[]{9}, 1, 102));
 	}
+
+	/** A history of one tick and one byte is a history: the limit is refused below one, not at it. */
+	@Test
+	void acceptsTheSmallestLimitsItMayBeGiven() {
+		var history = new CycleResendHistory(1, 1);
+		assertTrue(history.retain(1, new byte[]{1}, 1, 0));
+	}
+
+	/** Tick zero is the first tick a real server reports, not a negative one. */
+	@Test
+	void acceptsTheFirstServerTick() {
+		var history = new CycleResendHistory(5, 10);
+
+		history.advanceClock(0);
+
+		assertTrue(history.resend(1, 1, 0).isEmpty());
+	}
 }

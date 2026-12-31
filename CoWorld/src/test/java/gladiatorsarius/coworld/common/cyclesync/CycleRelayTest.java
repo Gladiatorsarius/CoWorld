@@ -79,4 +79,15 @@ class CycleRelayTest {
 		return new Cycle(3, Map.of(new History(OVERWORLD, new UUID(0L, 7L)),
 			new Frontier(2, 40, Map.of(CHUNK, new Boundary(5, 1)), Set.of())), Map.of());
 	}
+
+	/** The shortest frame that can be a cycle is the tag and one byte of body. */
+	@Test
+	void theShortestFrameIsStillACycleFrame() {
+		assertTrue(CycleRelay.isCycleFrame(new byte[]{CycleRelay.CYCLE, 0}));
+	}
+
+	@Test
+	void aFrameOfOneByteIsNotACycleFrame() {
+		assertFalse(CycleRelay.isCycleFrame(new byte[]{CycleRelay.CYCLE}));
+	}
 }
