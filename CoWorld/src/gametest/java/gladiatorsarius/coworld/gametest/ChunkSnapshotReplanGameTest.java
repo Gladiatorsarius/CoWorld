@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
@@ -11,7 +12,6 @@ import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
 import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -98,13 +98,16 @@ public final class ChunkSnapshotReplanGameTest {
 		var requested = new AtomicBoolean();
 		var finished = new AtomicBoolean();
 		var failed = new AtomicReference<Throwable>();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (finished.get() || failed.get() != null) return;
+		// The tail is one the level's own capture guards are clear at (SnapshotTails). A capture that declined there
+		// dropped its plan entry, so the turn and the assertions below are read off the column a plan starts in rather
+		// than off one exact entry: a quiet tail is what keeps that rare instead of routine, not what makes it possible.
+		SnapshotTails.open(level, VERDICT_TICKS, tail -> {
+			if (finished.get() || failed.get() != null) return true;
 			try {
 				if (!requested.getAndSet(true)) request(level, held);
 				if (!ready.get()) {
 					ready.set(allLoaded(level, held));
-					return;
+					return false;
 				}
 				if (sent.size() < 3) {
 					chain.tick((id, snapshot) -> {
@@ -114,7 +117,9 @@ public final class ChunkSnapshotReplanGameTest {
 				}
 			} catch (Throwable thrown) {
 				failed.set(thrown);
+				return true;
 			}
+			return finished.get();
 		});
 
 		helper.runAfterDelay(VERDICT_TICKS - 20, () -> {

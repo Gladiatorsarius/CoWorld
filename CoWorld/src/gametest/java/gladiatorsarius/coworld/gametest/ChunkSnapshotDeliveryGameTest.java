@@ -3,7 +3,7 @@ package gladiatorsarius.coworld.gametest;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
-import gladiatorsarius.coworld.gametest.support.TickProbe;
+import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
@@ -107,20 +107,32 @@ public final class ChunkSnapshotDeliveryGameTest {
 		var direct = new AtomicReference<byte[]>();
 		var step = new AtomicInteger();
 		var failed = new AtomicReference<Throwable>();
-		var probe = TickProbe.open(server -> {
+		// The tail is one the level's own capture guards are clear at (SnapshotTails), and the two captures of one
+		// boundary happen inside it: a boundary is only capturable at the tick it names, so a declined direct capture
+		// cannot be retried later - the whole pair is taken again at the next quiet tail instead.
+		var probe = SnapshotTails.open(level, 80, tail -> {
 			if (failed.get() != null) return true;
 			try {
-				switch (step.getAndIncrement()) {
+				switch (step.get()) {
 					case 0 -> {
 						chain.tick((id, snapshot) -> sent.add(snapshot));
+						if (sent.isEmpty()) return false;
 						SnapshotPackets.Snapshot first = sent.get(0);
-						direct.set(new ServerChunkCaptures(
-							d -> server.getLevel(ResourceKey.create(Registries.DIMENSION, d)),
+						var bytes = new ServerChunkCaptures(
+							d -> tail.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
 							new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed()), LIMITS)
 							.capture(chunk, new ChunkSnapshotSender.Boundary(first.completedTick(), first.version(),
 								first.generation()))
-							.bytes()
-							.orElseThrow(() -> new IllegalStateException("the chunk was not captured directly")));
+							.bytes();
+						if (bytes.isEmpty()) {
+							// The light engine published between the chain's capture and this one, which a quiet tail
+							// narrows but the worker's own thread can still do. Nothing is proven by this pair, so it is
+							// dropped whole and taken again at the next tail.
+							sent.remove(sent.size() - 1);
+							return false;
+						}
+						direct.set(bytes.get());
+						step.set(1);
 					}
 					case 1 -> {
 						// Every game test in the batch shares the installed marks, so this instance is installed again
@@ -128,6 +140,7 @@ public final class ChunkSnapshotDeliveryGameTest {
 						ServerChunkMarks.install(marks);
 						level.setBlock(new BlockPos(chunkPos.getMinBlockX() + 2, origin.getY(),
 							chunkPos.getMinBlockZ() + 2), Blocks.DIRT.defaultBlockState(), 3);
+						step.set(2);
 					}
 					case 2 -> {
 						chain.tick((id, snapshot) -> sent.add(snapshot));
@@ -135,6 +148,7 @@ public final class ChunkSnapshotDeliveryGameTest {
 						// pass: the next test in the batch must not inherit either.
 						chain.stop();
 						ServerChunkMarks.clear();
+						step.set(3);
 					}
 					default -> {
 						return true;

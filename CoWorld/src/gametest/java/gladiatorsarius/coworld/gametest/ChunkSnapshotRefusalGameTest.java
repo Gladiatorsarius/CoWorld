@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
@@ -11,7 +12,6 @@ import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
 import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -82,8 +82,8 @@ public final class ChunkSnapshotRefusalGameTest {
 		var finished = new AtomicBoolean();
 		var failed = new AtomicReference<Throwable>();
 		var ticks = new AtomicInteger();
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (finished.get() || failed.get() != null) return;
+		SnapshotTails.open(level, VERDICT_TICKS, tail -> {
+			if (finished.get() || failed.get() != null) return true;
 			try {
 				chain.tick((id, snapshot) -> {
 					sentAnything.set(true);
@@ -96,7 +96,9 @@ public final class ChunkSnapshotRefusalGameTest {
 				}
 			} catch (Throwable thrown) {
 				failed.set(thrown);
+				return true;
 			}
+			return finished.get();
 		});
 
 		helper.runAfterDelay(VERDICT_TICKS - 20, () -> {
