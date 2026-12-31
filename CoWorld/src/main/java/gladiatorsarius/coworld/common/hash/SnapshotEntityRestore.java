@@ -9,6 +9,7 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypeTest;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.storage.TagValueInput;
 
@@ -144,8 +145,21 @@ public final class SnapshotEntityRestore {
 			heldElsewhere.add(member.uuid());
 			if (elsewhere instanceof ServerPlayer) playersElsewhere.add(member.uuid());
 		}
-		var currentIds = new HashSet<UUID>();
-		for (var entity : current) currentIds.add(entity.getUUID());
+		// What has to leave the level is not only what the caller listed: its list was taken before this attempt, and an
+		// entity that arrived in the chunk since then is the destination's just as much. Without it a repeated attempt
+		// adds the snapshot's entities beside copies of themselves - the level refuses each copy as a duplicate UUID and
+		// the chunk keeps both (run 52891661537: `UUID of added entity already exists` for a Sheep, a Bat, a Creeper and
+		// a Skeleton, then `entities refused chunk=-1,-3 detail=count expected=4 captured=70`) - and a group restored
+		// beside its own copy leaves a follower whose leader is not the object it points at, which is the fish that
+		// crashed the child on `AbstractSchoolingFish.removeFollower()` with a null leader and took the link with it.
+		var present = new LinkedHashMap<UUID, Entity>();
+		for (var entity : current) present.putIfAbsent(entity.getUUID(), entity);
+		for (var entity : level.getEntities(EntityTypeTest.forClass(Entity.class),
+				candidate -> !candidate.isRemoved() && candidate.chunkPosition().equals(position))) {
+			present.putIfAbsent(entity.getUUID(), entity);
+		}
+		var leaving = List.copyOf(present.values());
+		var currentIds = new HashSet<UUID>(present.keySet());
 		var identities = decideIdentities(memberIds, heldElsewhere, playersElsewhere, currentIds);
 		if (identities.hasRefusal()) {
 			return new Result(Outcome.REFUSED_IDENTITY_IN_USE, identities.refused().toString());
@@ -187,7 +201,7 @@ public final class SnapshotEntityRestore {
 				member.passengers()));
 		}
 		try {
-			EntityRestoreCore.removeDeepestFirst(current);
+			EntityRestoreCore.removeDeepestFirst(leaving);
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
 			var created = new ArrayList<Entity>();
 			for (var member : loaded.values()) created.add(member.entity());
