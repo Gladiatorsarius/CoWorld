@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.sync;
 
+import gladiatorsarius.coworld.common.CoWorldCommon;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -286,7 +287,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	private void buildManifest(Session session, ServerPlayer player, SelectedRoots roots,
 							   SyncIdentity identity, UUID sessionId) {
 		try {
-			String release = CoWorldDefaults.releaseVersion();
+			String release = CoWorldCommon.releaseVersion();
 			String minecraft = minecraftVersion();
 			SyncPackets.RuntimeArtifact headerArtifact = new SyncPackets.RuntimeArtifact(
 				roots.runtimeArtifact().getFileName().toString(), 1L, new byte[SyncPackets.HASH_BYTES]);

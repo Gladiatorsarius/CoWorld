@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server;
 
+import gladiatorsarius.coworld.common.CoWorldCommon;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.networking.v1.PacketSender;
@@ -697,7 +698,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		sync = new ServerSyncCoordinator();
 		ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> {
 			HandshakeHandler handler = new HandshakeHandler(config, sessions, listener,
-				CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+				CoWorldCommon.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 				modStateEvidence, carriedSettings);
 			handler.start(server.getTickCount());
 			HANDSHAKES.put(listener.player, handler);
@@ -768,7 +769,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.Hello.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.computeIfAbsent(context.player(),
 				player -> new HandshakeHandler(config, sessions, player.connection,
-					CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+					CoWorldCommon.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 					modStateEvidence, carriedSettings));
 			Object result = handler.receiveHello(payload);
 			sendHandshakeResult(context.player(), context.responseSender(), HandshakeTick.of(handler, result));

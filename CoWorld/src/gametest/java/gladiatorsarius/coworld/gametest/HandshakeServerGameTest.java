@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
+import gladiatorsarius.coworld.common.CoWorldCommon;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Accept;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
@@ -105,7 +106,7 @@ public final class HandshakeServerGameTest {
 			new Connection(PacketFlow.SERVERBOUND), player,
 			CommonListenerCookie.createInitial(player.getGameProfile(), false));
 		HandshakeHandler handler = new HandshakeHandler(config, sessions, listener,
-			CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+			CoWorldCommon.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 			evidence);
 		handler.start(0L);
 		handler.tick(0L);
@@ -121,7 +122,7 @@ public final class HandshakeServerGameTest {
 	}
 
 	private static Hello hello(boolean offloading, long diskAllowance, int simulationDistance) {
-		return new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.ANNOUNCED, offloading, diskAllowance,
+		return new Hello(CoWorldCommon.releaseVersion(), ProtocolVersion.ANNOUNCED, offloading, diskAllowance,
 			simulationDistance, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION, null);
 	}
 
@@ -134,7 +135,7 @@ public final class HandshakeServerGameTest {
 								 String schemaId, int schemaVersion) {
 		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
 		try {
-			byte[] release = CoWorldDefaults.releaseVersion().getBytes(StandardCharsets.UTF_8);
+			byte[] release = CoWorldCommon.releaseVersion().getBytes(StandardCharsets.UTF_8);
 			buffer.writeInt(release.length);
 			buffer.writeBytes(release);
 			buffer.writeInt(protocolVersion);
@@ -187,7 +188,7 @@ public final class HandshakeServerGameTest {
 	@GameTest
 	public void theHandlerReportsTheVersionThePeerAnnounced(GameTestHelper helper) {
 		Negotiation negotiation = negotiation(helper);
-		Hello older = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.V2, true, ALLOWANCE,
+		Hello older = new Hello(CoWorldCommon.releaseVersion(), ProtocolVersion.V2, true, ALLOWANCE,
 			SIMULATION_DISTANCE, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION, null);
 
 		Accept accept = accept(negotiation, older);
@@ -202,7 +203,7 @@ public final class HandshakeServerGameTest {
 	@GameTest
 	public void aHelloForAnotherSchemaDeclinesWithIncompatibleVersions(GameTestHelper helper) {
 		Negotiation negotiation = negotiation(helper);
-		Hello hello = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.ANNOUNCED, true, ALLOWANCE,
+		Hello hello = new Hello(CoWorldCommon.releaseVersion(), ProtocolVersion.ANNOUNCED, true, ALLOWANCE,
 			SIMULATION_DISTANCE, "coworld-v2", ProtocolVersion.V1_SCHEMA_VERSION, null);
 
 		Object result = negotiation.handler().receiveHello(hello);
@@ -216,7 +217,7 @@ public final class HandshakeServerGameTest {
 	@GameTest
 	public void aHelloForAnotherSchemaVersionDeclinesWithIncompatibleVersions(GameTestHelper helper) {
 		Negotiation negotiation = negotiation(helper);
-		Hello hello = new Hello(CoWorldDefaults.releaseVersion(), ProtocolVersion.ANNOUNCED, true, ALLOWANCE,
+		Hello hello = new Hello(CoWorldCommon.releaseVersion(), ProtocolVersion.ANNOUNCED, true, ALLOWANCE,
 			SIMULATION_DISTANCE, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION + 1, null);
 
 		Object result = negotiation.handler().receiveHello(hello);
@@ -495,7 +496,7 @@ public final class HandshakeServerGameTest {
 
 	@GameTest
 	public void aClassifiedModsRootPermitsTheLaunch(GameTestHelper helper) {
-		ManifestEntry coworld = new ManifestEntry(1, "coworld-" + CoWorldDefaults.releaseVersion() + ".jar", 1L,
+		ManifestEntry coworld = new ManifestEntry(1, "coworld-" + CoWorldCommon.releaseVersion() + ".jar", 1L,
 			new byte[32]);
 		TableModStateEvidence evidence = TableModStateEvidence.of(shippedTable(), List.of(coworld));
 		Negotiation negotiation = negotiation(helper, config(), evidence);
