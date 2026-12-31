@@ -1134,6 +1134,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		int kept = exchange.accept(session, hashes, server.getTickCount());
 		CoWorldLog.debug("[rejoin] declared hashes session={} dimension={} declared={} kept={}", session,
 			hashes.dimension(), hashes.entries().size(), kept);
+		// A declaration can arrive after the chunks it names have already been streamed, and the send path is the only
+		// other place a declared hash is compared: those chunks would never be settled, and the client would wait out
+		// its whole window for a verdict that cannot come (run 52931967167: `declared=14 kept=14` on this line and no
+		// ChunkAnswers at all). Each declared chunk goes back through the chain, which settles it exactly as it settles
+		// a send - REUSE answers without a payload, anything else sends the chunk - and the authoritative-owner rule is
+		// the chain's own: a chunk a sub-server owns is never confirmed from this server's copy.
+		var chain = chunkSnapshots;
+		if (chain == null) return;
+		for (var entry : hashes.entries()) {
+			chain.resend(session, hashes.dimension(), new net.minecraft.world.level.ChunkPos(entry.x(), entry.z()));
+		}
 	}
 
 	/**
