@@ -217,7 +217,7 @@ public final class EntityRestoreCore {
 	}
 
 	/** One member as a log line names it: identity, type and where it stands. */
-	private static String identity(Entity entity) {
+	private static String entityIdentity(Entity entity) {
 		return entity.getUUID() + " " + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())
 			+ " at " + entity.chunkPosition().x() + "," + entity.chunkPosition().z();
 	}
@@ -289,7 +289,7 @@ public final class EntityRestoreCore {
 					// decides what the refusal is: not findable means the identity is registered somewhere no reader
 					// and no removal reaches, and every later attempt at this member is refused the same way.
 					var known = level.getEntity(member.entity().getUUID());
-					throw new IllegalStateException("level refused a snapshot entity " + identity(member.entity())
+					throw new IllegalStateException("level refused a snapshot entity " + entityIdentity(member.entity())
 						+ (known == null ? " known but not findable" : " findable as " + known.chunkPosition()));
 				}
 				// The pair of lines this and the engine's own `UUID of added entity already exists` warning make: a
