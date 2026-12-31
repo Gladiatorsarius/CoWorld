@@ -596,4 +596,36 @@ class BlockSectionFormatTest {
 		for (BlockSectionFormat.PaletteEntry entry : section.palette()) states.add(entry.state());
 		return states;
 	}
+
+	/** A row whose palette fills several bits decodes through the pair table, which has to read every cell back. */
+	@Test
+	void aRowWithAMultiEntryPaletteDecodesThroughThePairTable() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) cells[cell] = cell % 5;
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:andesite", "minecraft:dirt",
+			"minecraft:granite", "minecraft:sand"), cells);
+
+		var section = BlockSectionFormat.decodeSection(row);
+
+		assertTrue(java.util.Arrays.equals(cells, section.cells()),
+			"every cell of a five entry palette has to survive the pair table");
+	}
+
+	/** The last cell of a wide palette is inside it, and the pair table has to say so. */
+	@Test
+	void aRowThatUsesTheLastPaletteEntryDecodes() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) cells[cell] = cell % 12;
+		var states = new java.util.ArrayList<>(java.util.List.of("minecraft:air", "minecraft:andesite",
+			"minecraft:dirt", "minecraft:granite", "minecraft:sand", "minecraft:stone", "minecraft:cobblestone",
+			"minecraft:diorite", "minecraft:gravel", "minecraft:grass_block", "minecraft:oak_log",
+			"minecraft:oak_planks"));
+		java.util.Collections.sort(states);
+		var row = BlockSectionFormat.encode(0, palette(states.toArray(String[]::new)), cells);
+
+		var section = BlockSectionFormat.decodeSection(row);
+
+		assertTrue(java.util.Arrays.equals(cells, section.cells()),
+			"the highest index a twelve entry palette can hold is still inside it");
+	}
 }
