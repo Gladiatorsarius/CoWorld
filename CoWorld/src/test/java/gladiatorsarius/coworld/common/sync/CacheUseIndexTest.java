@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.UUID;
 
@@ -13,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CacheUseIndexTest {
 	static final SyncIdentity FIRST = identity("00000000-0000-4000-8000-000000000001");
@@ -20,6 +22,36 @@ class CacheUseIndexTest {
 
 	@TempDir Path root;
 	private final SyncAllowance allowance = new SyncAllowance(512);
+
+	@Test
+	void anIndexThatExactlyFillsTheFreeSpaceIsStillPublished() throws IOException, SyncFailure {
+		new CacheUseIndex(root).initialize(allowance);
+		long bytes = Files.size(root.resolve(CacheUseIndex.FILE));
+		Path exact = Files.createDirectories(root.resolveSibling("exact"));
+
+		new CacheUseIndex(exact, path -> bytes, (source, target, options) -> Files.move(source, target, options))
+			.initialize(allowance);
+
+		assertTrue(Files.exists(exact.resolve(CacheUseIndex.FILE)),
+			"a first index that needs exactly the free space fits");
+	}
+
+	@Test
+	void theFirstPublishDoesNotAskToReplaceAnything() throws IOException, SyncFailure {
+		var asked = new ArrayList<java.nio.file.StandardCopyOption[]>();
+		var index = new CacheUseIndex(root, path -> Long.MAX_VALUE, (source, target, options) -> {
+			asked.add(options);
+			Files.move(source, target, options);
+		});
+
+		index.initialize(allowance);
+		index.recordUse(FIRST, allowance);
+
+		assertEquals(1, asked.get(0).length, "nothing is there yet, so nothing is replaced");
+		assertEquals(java.nio.file.StandardCopyOption.ATOMIC_MOVE, asked.get(0)[0]);
+		assertEquals(2, asked.get(1).length, "the second publish replaces the first");
+		assertEquals(java.nio.file.StandardCopyOption.REPLACE_EXISTING, asked.get(1)[1]);
+	}
 
 	@Test
 	void recordsIncreasingUsesAcrossWorldsAndReopen() throws IOException, SyncFailure {
