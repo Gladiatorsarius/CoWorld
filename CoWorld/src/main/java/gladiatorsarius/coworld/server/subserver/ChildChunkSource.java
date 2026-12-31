@@ -30,8 +30,10 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>A chunk that does exist is held with a loading-only ticket: it is loaded and stays resident, and it is not
  * simulated, so nothing about it changes while it waits to be hashed. The digest is the same canonical capture the
- * real server makes, over the partition this child adopted when it installed that chunk, so a chunk whose content the
- * child kept produces the digest the server expects.
+ * real server makes, over the partition this child adopted when it installed that chunk, and it is the comparison
+ * digest the server settles a declaration with: the level-global sub-tick counter is left out of it, because this
+ * child's level carries its own and the chunk's content is the same either way. A chunk whose content the child kept
+ * therefore produces the digest the server expects.
  *
  * <p>The capture refuses anything that is not a loaded chunk at a completed tick tail; a refusal is an empty answer,
  * and the hold then runs into its timeout in {@link ChildChunkHashes} rather than being retried forever.
@@ -236,7 +238,7 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 					>> 4, position.getMinBlockZ() >> 4);
 				return Optional.empty();
 			}
-			return Optional.of(CanonicalChunkHasher.hash(canonical));
+			return Optional.of(CanonicalChunkHasher.comparison(canonical));
 		} catch (RuntimeException refused) {
 			CoWorldLog.debug("[rejoin] child hash capture refused chunk={},{} reason={}", position.getMinBlockX() >> 4,
 				position.getMinBlockZ() >> 4, refused.getMessage());

@@ -1023,9 +1023,10 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.Snapshot.TYPE, (payload, context) -> {
 			// Hash the canonical bytes here, on the connection's thread and before anything can change this chunk's
 			// copy: the digest then describes exactly the snapshot the child is about to receive. It is not
-			// declarable until the child reports holding the chunk.
+			// declarable until the child reports holding the chunk. The comparison digest is the one a declaration
+			// carries, because the canonical's level-global sub-tick counter is not content of this chunk.
 			digests.received(payload.dimension(), new ChunkPos(payload.x(), payload.z()),
-				CanonicalChunkHasher.hash(payload.canonical()));
+				CanonicalChunkHasher.comparison(payload.canonical()));
 			toChildSnapshot(payload);
 		});
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE, (payload, context) -> {

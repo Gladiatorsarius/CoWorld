@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.ExtraCapture;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
@@ -153,6 +154,81 @@ public final class RejoinGameTest {
 			helper.assertTrue("changed".equals(result.get()),
 				"a changed chunk kept its digest: " + result.get());
 		});
+	}
+
+	/**
+	 * The counter a canonical carries is the level's own, so it is not content of the chunk and the format-1 digest of
+	 * an unchanged chunk follows it: the level's counter is raised here the way an install restores it, and nothing
+	 * about the chunk changes. That is what made a declared chunk's digest differ from the server's on every rejoin
+	 * (run 52950796741), and the comparison digest holds the counter out so the two can agree.
+	 *
+	 * <p>A capture of a quiet chunk does not move that counter by itself - two captures six ticks apart once read the
+	 * same value - so the raise is what makes the difference a test can hold: it is the same value an install writes
+	 * back into the level, taken from the chunk's own `extra`. It is a floor, not an exact value: the level's own
+	 * sub-tick work carries the counter further in the ticks that follow, which is why the check is that it moved up.
+	 */
+	@GameTest
+	public void theComparisonDigestHoldsWhileTheLevelCounterMoves(GameTestHelper helper) {
+		var randoms = new ServerChunkRandoms(ignored -> seed(9L));
+		var before = new AtomicReference<byte[]>();
+		var beforeComparison = new AtomicReference<byte[]>();
+		var beforeCounter = new AtomicReference<Long>();
+		var ticks = new AtomicInteger();
+		var raisedAt = new AtomicInteger();
+		var result = new AtomicReference<String>();
+		var probe = TickProbe.open(60, server -> {
+			if (result.get() != null) return true;
+			try {
+				var chunk = structureChunk(helper);
+				int tick = ticks.incrementAndGet();
+				if (before.get() == null) {
+					byte[] captured = capture(helper, captures(helper, randoms), chunk);
+					if (captured == null) return false;
+					long counter = levelCounter(captured, chunk);
+					if (counter == Long.MIN_VALUE) {
+						result.set("failed: the capture carries no level counter");
+						return true;
+					}
+					before.set(CanonicalChunkHasher.hash(captured));
+					beforeComparison.set(CanonicalChunkHasher.comparison(captured));
+					beforeCounter.set(counter);
+					var extra = new net.minecraft.nbt.CompoundTag();
+					extra.put("sub_tick_count", net.minecraft.nbt.LongTag.valueOf(counter + COUNTER_RAISE));
+					ExtraCapture.restoreSubTickCount(helper.getLevel(), List.of(extra));
+					raisedAt.set(tick + 3);
+				} else if (tick >= raisedAt.get()) {
+					byte[] captured = capture(helper, captures(helper, randoms), chunk);
+					if (captured == null) return false;
+					long counter = levelCounter(captured, chunk);
+					result.set((java.util.Arrays.equals(before.get(), CanonicalChunkHasher.hash(captured))
+						? "same" : "changed") + "/"
+						+ (java.util.Arrays.equals(beforeComparison.get(), CanonicalChunkHasher.comparison(captured))
+							? "stable" : "moved") + "/"
+						+ (counter > beforeCounter.get() ? "raised" : "unmoved") + "/"
+						+ beforeCounter.get() + "->" + counter);
+				}
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+			return result.get() != null;
+		});
+
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue(result.get() != null && result.get().startsWith("changed/stable/raised/"),
+				"one unchanged chunk did not follow the level counter with its format-1 digest while its comparison "
+					+ "digest held: " + result.get());
+		});
+	}
+
+	/** How far the test raises the level's own sub-tick counter: one chunk's counter, moved on by hand. */
+	private static final long COUNTER_RAISE = 5L;
+
+	/** The level-global counter one capture carries, read back from the canonical's own `extra` compound. */
+	private static long levelCounter(byte[] canonical, ChunkHashComparer.ChunkKey chunk) {
+		var root = SnapshotAdapter.decodeRoot(canonical, LIMITS, chunk.dimension(), chunk.position());
+		var extra = root.getCompound("extra").orElseThrow();
+		return extra.get("sub_tick_count") instanceof net.minecraft.nbt.LongTag tag ? tag.value() : Long.MIN_VALUE;
 	}
 
 	/**

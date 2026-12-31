@@ -24,7 +24,7 @@ The active area is the union of the requested ownership square and the player's 
 
 The active area's ownership-square radius uses the base requested radius for cache coverage, even when TPS reduction makes the effective ownership request smaller. This keeps coverage distinct from current ticking eligibility. Candidate transfers still use the reduced radius and all whole-set/claim restrictions.
 
-1. The client sends one hash for each completed cached chunk in this area, keyed by dimension and chunk X/Z. Use the canonical state encoding below on both sides.
+1. The client sends one hash for each completed cached chunk in this area, keyed by dimension and chunk X/Z. Use the canonical state encoding below on both sides, as the comparison digest defined with it.
 2. The real server compares against a consistent completed-tick snapshot of its authoritative stored chunk state. A matching hash confirms that snapshot/version without resending its payload. A differing hash makes the server send the full chunk; missing chunks use the same initial-sync snapshot path. Cached state is never uploaded to replace the server's version. A child answers for a cached chunk only when it can reproduce that chunk's canonical state, `random` compound included, so the partitions of the chunks it installed are kept beside the world it saves and adopted again by the session that reloads it; a chunk whose partition cannot be read is answered for by the real server, never with a hash the child cannot stand behind.
 3. For both matches and replacements, track changes from the comparison/snapshot boundary and apply them in order. A hash match alone is not proof of remaining current while the world ticks. Use the snapshot/delta and caught-up rules in [sync](sync.md#snapshot-and-delta-ordering).
 4. Use the exact [sync queue order](sync.md#deterministic-chunk-order): requested ownership chunks, then the remaining view area, with nearest rings and movement direction ordered deterministically. Once the sub-server is ready, eligible caught-up chunks use [ownership handover](handover.md). Other visible chunks remain cached without becoming owned.
@@ -34,6 +34,8 @@ Cached chunks outside the active area stay lazy and can be stale. Hash-check the
 ## Canonical chunk hash, format 1
 
 Compute SHA-256 over the uncompressed bytes of one canonical compound value defined below. Send the 32 digest bytes; a text diagnostic uses exactly 64 lowercase hexadecimal characters. This is a content hash, not a hash of region-file bytes, compression output, runtime object addresses, or a transport packet.
+
+A rejoin comparison uses the comparison digest: SHA-256 over that same canonical value with the value of `extra.sub_tick_count` held at zero. That counter is the level's own and advances with the level, so it is not content of the chunk, and the format-1 digest of one unchanged chunk differs between two captures of it taken at different times. Both sides compute the comparison digest for a rejoin comparison, and the canonical value itself keeps the real counter, because an install restores the level's counter from it. This is not a second encoding and not a second hash format: it is the same canonical bytes with one field held constant, so every other rule above applies unchanged.
 
 The root has these fields, including empty collections:
 
