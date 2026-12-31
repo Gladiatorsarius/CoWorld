@@ -18,9 +18,11 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -47,7 +49,7 @@ public final class ChunkSnapshotRefusalGameTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 	/** A held chunk has to generate and load before it can be captured, and the default limit is on the structure. */
 	private static final int VERDICT_TICKS = 300;
-	/** How far the far chunk sits from the structure, in chunks. Far enough that nothing has loaded it yet. */
+	/** How far the far chunk may sit from the structure, in chunks. Far enough that nothing has loaded it yet. */
 	private static final int FAR = 48;
 	/** How many ticks the plan gets to reach the far chunk while it is still not loaded. */
 	private static final int QUIET_TICKS = 8;
@@ -59,7 +61,10 @@ public final class ChunkSnapshotRefusalGameTest {
 		var dimension = level.dimension().identifier();
 		var origin = helper.absolutePos(new BlockPos(0, 2, 0));
 		var center = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
-		var far = new ChunkPos(center.x() + FAR, center.z());
+		// Not "a chunk FAR away", but "a chunk FAR away that is not resident": the case is only about a capture that
+		// refuses because the chunk is not loaded, and a chunk something else already loaded would be captured and
+		// sent, which is a red run about the fixture rather than about the code.
+		var far = unloaded(level, center);
 		var sessions = new SessionManager(1);
 		var session = sessions.acceptSession(2, 1);
 		var marks = new ServerChunkMarks();
@@ -108,6 +113,21 @@ public final class ChunkSnapshotRefusalGameTest {
 			}
 			helper.succeed();
 		});
+	}
+
+	/**
+	 * The furthest chunk from the centre, inside the ownership square, that the chunk source does not have loaded now.
+	 *
+	 * <p>The square is the ownership radius, so a candidate here is one the plan can reach; walking inward only keeps
+	 * the case's own claim - a chunk that is not resident is not sent - true of the chunk it actually uses.
+	 */
+	private static ChunkPos unloaded(ServerLevel level, ChunkPos center) {
+		var source = level.getChunkSource();
+		for (int distance = FAR; distance > 0; distance--) {
+			var candidate = new ChunkPos(center.x() + distance, center.z());
+			if (source.getChunk(candidate.x(), candidate.z(), ChunkStatus.FULL, false) == null) return candidate;
+		}
+		throw new AssertionError("every chunk out to " + FAR + " is loaded, so nothing here can be refused");
 	}
 
 	private static ServerChunkSnapshotChain.Ownership owning(Identifier dimension, UUID session,
