@@ -398,7 +398,10 @@ jobs:
           # offload_enabled=false makes the server decline every Hello, and require_coworld is on in the same
           # file, so the rejection rule is live too. A CoWorld client still sends its Hello, so it gets the
           # Decline and plays normally, which is exactly what the second client run asserts.
-          printf 'offload_enabled=false\nrequire_coworld=true\n' > run/config/coworld-server.properties
+          # log_level=debug because the client never got a player on this leg and logged no handshake line at all: the
+          # server's own handshake and mod-state decisions are debug lines, and without them a red declining leg says
+          # only that the client disconnected.
+          printf 'offload_enabled=false\nrequire_coworld=true\nlog_level=debug\n' > run/config/coworld-server.properties
       - name: start the declining dedicated server with CoWorld
         # This server always starts, so its own startup is proved on every run; what a selected run skips is the suite
         # against it, below.
@@ -455,7 +458,7 @@ jobs:
         if: failure()
         run: |
           if [ -f server-declining.log ]; then
-            tail -120 server-declining.log | sed -e 's/%/%25/g' -e 's/\r//g'
+            tail -300 server-declining.log | sed -e 's/%/%25/g' -e 's/\r//g'
           else
             echo 'the declining server wrote no log'
           fi
