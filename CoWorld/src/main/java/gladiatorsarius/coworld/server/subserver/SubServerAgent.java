@@ -609,6 +609,17 @@ public final class SubServerAgent {
 				// The level is only touched at a tail, so a question waits for the next one rather than reading here.
 				hashQuestions.add(request);
 			}
+			case HandoverShadowPackets.ShadowRecovery recovery -> {
+				// The real server installed the state it held at the compared boundary and revoked this child's
+				// generation for the unit. The unit is dropped the way a commit naming the real server drops it, so
+				// nothing here publishes a result for chunks the real server simulates again.
+				boolean dropped = ownership.revoked(recovery.unit(), recovery.revokedGeneration());
+				offers.retire(recovery.attemptId());
+				stops.commit(recovery.attemptId());
+				handBackStates.forget(recovery.attemptId());
+				CoWorldLog.debug("[subserver] shadow recovery attempt={} unit={} revoked={} dropped={}",
+					recovery.attemptId(), recovery.unit(), recovery.revokedGeneration(), dropped);
+			}
 			case HandoverShadowPackets.ShadowHashRequest request -> {
 				// Same rule: the answer hashes chunks, which happens at the tail whose boundary it names.
 				shadowAnswers.request(request);

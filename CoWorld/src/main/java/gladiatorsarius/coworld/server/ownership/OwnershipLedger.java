@@ -780,6 +780,15 @@ public final class OwnershipLedger {
 		}
 	}
 
+	/** What one unit-scoped reclaim took back from its owner, and what it left alone. */
+	public record ReclaimedUnit(Owner owner, List<ReclaimedMember> reclaimed, List<ReclaimedMember> kept) {
+		public ReclaimedUnit {
+			Objects.requireNonNull(owner, "owner");
+			reclaimed = List.copyOf(reclaimed);
+			kept = List.copyOf(kept);
+		}
+	}
+
 	/**
 	 * What one reclaim took back from a vanished session, and what it left alone.
 	 *
@@ -829,6 +838,40 @@ public final class OwnershipLedger {
 		// path is the one that hands a session's whole level back without any other commit behind it.
 		if (!reclaimed.isEmpty()) commits++;
 		return new Reclaimed(gone, reclaimed, kept);
+	}
+
+	/**
+	 * Returns one unit to the real server, at a generation newer than the one it was committed at and keeping each
+	 * member's frontier. This is a shadow recovery's ownership half: the compared state is installed by the caller,
+	 * and the owner's later results are refused because the generation moved, so nothing it publishes afterwards can
+	 * reach the restored copy.
+	 *
+	 * <p>Fail closed like {@link #reclaim(SubServer)}: a member a live attempt fences is left with its owner and
+	 * reported back, a member already at the newest generation this ledger can represent is left the same way, and a
+	 * unit the real server already owns moves nothing.
+	 */
+	public ReclaimedUnit reclaimUnit(Owner owner, TransferUnit unit) {
+		Objects.requireNonNull(owner, "owner");
+		Objects.requireNonNull(unit, "unit");
+		var reclaimed = new ArrayList<ReclaimedMember>();
+		var kept = new ArrayList<ReclaimedMember>();
+		for (var position : unit.chunks()) {
+			var chunk = new Chunk(unit.dimension(), position);
+			var current = committed.get(chunk);
+			if (current == null) continue;
+			if (!owner.equals(current.ownership().owner())) continue;
+			long generation = current.ownership().generation();
+			if (reserved.containsKey(chunk) || generation == Long.MAX_VALUE) {
+				kept.add(new ReclaimedMember(chunk.dimension(), chunk.position(), generation));
+				continue;
+			}
+			long next = generation + 1;
+			committed.put(chunk, new Committed(new Ownership(RealServer.INSTANCE, next), current.frontier()));
+			units.remove(chunk);
+			reclaimed.add(new ReclaimedMember(chunk.dimension(), chunk.position(), next));
+		}
+		if (!reclaimed.isEmpty()) commits++;
+		return new ReclaimedUnit(owner, reclaimed, kept);
 	}
 
 	/**
