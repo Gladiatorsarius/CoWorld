@@ -26,8 +26,9 @@ import java.util.Objects;
  * compare two different ticks and a false mismatch would start a recovery. These payloads therefore name their
  * boundary per member, and the destination hashes each member at its own tick tail for exactly that boundary.
  *
- * <p>Only digests travel. The full state moves only when a mismatch selects a recovery, and that recovery is an
- * ordinary handover back to the former owner, so nothing here installs, commits or grants anything.
+ * <p>Only digests travel while a shadow is compared. A mismatch selects a recovery, which is its own message
+ * ({@link ShadowRecovery}) because the boundary it commits on is the compared one and not a source's stop tick, so
+ * nothing here installs, commits or grants anything.
  *
  * <p>Encodings are canonical and fail closed like the handover payloads: members travel sorted by chunk X and then Z,
  * a boundary or a report that does not cover exactly the members it names is refused, a digest is exactly
@@ -166,6 +167,61 @@ public final class HandoverShadowPackets {
 			}
 			requireFullyRead(buf, "handover shadow report");
 			return new ShadowHashReport(attemptId, digests);
+		}
+	}
+
+	/**
+	 * Real server to the current owner: the shadow compared at this boundary did not agree, so the state the real
+	 * server held at that boundary is installed there and this owner's generation for the unit is revoked.
+	 *
+	 * <p>The owner drops the unit and publishes nothing for it again. The boundary is the compared one, which is why
+	 * this is not a hand-back: a hand-back commits the source's stop tick, and a recovery installs the state behind the
+	 * tick the comparison was made at, at a version newer than any this unit published.
+	 */
+	public record ShadowRecovery(long attemptId, TransferUnit unit, Map<ChunkPos, HandoverPackets.Frontier> boundary,
+			long revokedGeneration) implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_shadow_recovery");
+		public static final Type<ShadowRecovery> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, ShadowRecovery> CODEC =
+			StreamCodec.of(ShadowRecovery::encode, ShadowRecovery::decode);
+
+		public ShadowRecovery {
+			if (attemptId <= 0) throw new IllegalArgumentException("non-positive shadow attempt");
+			Objects.requireNonNull(unit, "unit");
+			Objects.requireNonNull(boundary, "boundary");
+			if (revokedGeneration < 0) throw new IllegalArgumentException("negative revoked generation");
+			if (unit.chunks().isEmpty() || unit.chunks().size() > MAX_MEMBERS) {
+				throw new IllegalArgumentException("shadow recovery outside its member bound");
+			}
+			if (!unit.chunks().equals(boundary.keySet())) {
+				throw new IllegalArgumentException("shadow recovery boundary does not cover the unit");
+			}
+			boundary = Map.copyOf(boundary);
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, ShadowRecovery value) {
+			buf.writeLong(value.attemptId);
+			writeMembers(buf, value.unit.dimension(), value.unit.chunks());
+			writeBoundary(buf, value.unit.chunks(), value.boundary);
+			buf.writeVarLong(value.revokedGeneration);
+		}
+
+		private static ShadowRecovery decode(FriendlyByteBuf buf) {
+			try {
+				long attemptId = buf.readLong();
+				var members = readMembers(buf);
+				var boundary = readBoundary(buf, members.chunks());
+				long revoked = buf.readVarLong();
+				requireFullyRead(buf, "handover shadow recovery");
+				return new ShadowRecovery(attemptId, members, boundary, revoked);
+			} catch (CharacterCodingException exception) {
+				throw new IllegalArgumentException("invalid handover shadow recovery encoding", exception);
+			}
 		}
 	}
 

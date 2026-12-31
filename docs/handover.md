@@ -177,7 +177,7 @@ The distance exception releases the old claim; it does not grant the incoming su
 
 `handover_verification_ticks` defaults to 0, off. Above 0, the former owner keeps a non-authoritative shadow for that many logical ticks after commitment, using the same inputs. Compare blocks, block entities, and scheduled ticks at matching completed ticks, not network arrival times. Entity-position jitter alone is not a failure.
 
-Comparison names its boundary. The real server asks the new owner for the canonical digest of every member as of the completed tick and version the commit installed (`coworld:handover_shadow_hashes`: the attempt, the unit and one boundary per member), and the new owner answers with one SHA-256 digest per member (`coworld:handover_shadow_report`). The destination hashes each member at its own tick tail for exactly that boundary, so both sides compare the same tick; a digest taken when a message arrives is not that state and cannot be compared. Only digests travel. The full state would move only on a mismatch selecting a recovery, which is the transfer back described below; that recovery is planned, not live, so a mismatch is reported at warn today and nothing moves. Both messages belong to protocol V3. Nothing gates them on a peer's announced version: as far as the version goes, the Hello exchange only checks that the announced one is in the accepted range, so acceptance is not a capability.
+Comparison names its boundary. The real server asks the new owner for the canonical digest of every member as of the completed tick and version the commit installed (`coworld:handover_shadow_hashes`: the attempt, the unit and one boundary per member), and the new owner answers with one SHA-256 digest per member (`coworld:handover_shadow_report`). The destination hashes each member at its own tick tail for exactly that boundary, so both sides compare the same tick; a digest taken when a message arrives is not that state and cannot be compared. Only digests travel while the shadow is compared. A mismatch selects the recovery described below, which is its own message (`coworld:handover_shadow_recovery`): the compared boundary is not a source's stop tick, so a recovery cannot travel as a hand-back. The shadow messages belong to protocol V3. Nothing gates them on a peer's announced version: as far as the version goes, the Hello exchange only checks that the announced one is in the accepted range, so acceptance is not a capability.
 
 What the real server compares against is the state it held for the unit at the commit, hashed once at that moment: a
 digest kept is what makes a later change to that copy unable to turn an agreeing destination into a mismatch. That
@@ -188,15 +188,29 @@ commit installed; a side that cannot capture that tick - the level has moved pas
 light column is still queued - answers nothing, and a shadow that is never answered expires without a verdict instead
 of comparing two different ticks.
 
-Detection only for now: a mismatch is reported at warn and nothing moves. The hand-back destination's install seam is
-live, but the recovery below installs the former owner's state on both the former owner and the real server's stored
-copy at one selected tick under a fresh generation, and that coordinated install is not wired yet; a transfer back
-without it would install the very state that failed the comparison.
-Everything from here on is the recovery that seam will run, not what this build does.
+A shadow keeps the state it compared, not only its digest: the capture the baseline is hashed from is kept whole for
+the live window, because a digest cannot be installed. That is why the shadow is a debug mode with a real cost, and
+why it stays off by default.
 
-Planned, not live: a genuine mismatch would select the former owner's complete transfer-unit shadow snapshot at the compared completed tick K, not only the fields used to detect mismatch. Restore blocks, block entities, entities and relationships, scheduled ticks, redstone/random continuation state, mod/extra state, and the outside-input watermark/pending queue from that same boundary. Never combine old blocks with the current owner's entities or RNG.
+A detected mismatch selects the recovery below. The real server tells the current owner that its generation for the
+unit is revoked (`coworld:handover_shadow_recovery`, naming the compared boundary per member), and the owner drops the
+unit, so nothing it publishes afterwards can reach the restored copy. At the next paused tick tail the real server
+installs the state it kept, member by member, at the completed tick one past the compared one and at a version newer
+than the member published before the recovery, then moves the ownership back to itself at a generation newer than the
+revoked one. Only a unit whose every member has a kept state is recovered: a member the server could not capture at the
+compared boundary would make the restore a mix of two ticks, so that mismatch keeps the older behaviour and is
+reported at warn with nothing moved. A member that cannot be installed (its chunk is not resident, or the level is
+mid-tick) keeps its unit where it is and is tried again at the next tail; the ownership moves only once every member
+landed.
 
-The real server coordinates recovery: stop the current authority at a tick boundary, revoke its generation, install the selected complete snapshot on the former owner and in the real server's stored copy, then commit a fresh owner generation back to the former owner. Assign fresh chunk versions greater than any previously published versions, even though simulation content rolled back; old versions and generations cannot be reused. Resume authoritative simulation at logical tick K+1 only after installation and commitment. Other caches receive a replacement snapshot at the new version, not deltas against the discarded branch. The former shadow is non-authoritative until this recovery commits. If the selected former owner is unavailable, use [failure recovery](disconnect.md), not an unacknowledged authority grant.
+What this does not do yet: the other caches are not handed a replacement snapshot at the new version, so a cache that
+held the diverged copy learns about the recovery the way it learns about any other change, from the owner's next
+cycles; and no in-game test proves a recovery end to end, because the mode needs a real mismatch between a real
+destination and the real server's own copy.
+
+The selected recovery installs the former owner's complete transfer-unit shadow snapshot at the compared completed tick K, not only the fields used to detect mismatch: blocks, block entities, entities and relationships, scheduled ticks, redstone/random continuation state, mod/extra state, and the outside-input watermark/pending queue from that same boundary, because the install writes the whole captured state at once. It never combines old blocks with the current owner's entities or RNG.
+
+The real server coordinates recovery: it revokes the current authority's generation and the authority drops the unit, it installs the selected complete snapshot in its own stored copy, and then it commits ownership back to itself at a fresh generation. The owner's stop is not waited for: the generation is what refuses its later results, so the restore does not race a simulation it has already cut off. Assign fresh chunk versions greater than any previously published versions, even though simulation content rolled back; old versions and generations cannot be reused. Resume authoritative simulation at logical tick K+1 only after installation and commitment. Other caches receive a replacement snapshot at the new version, not deltas against the discarded branch. The former shadow is non-authoritative until this recovery commits. If the selected former owner is unavailable, use [failure recovery](disconnect.md), not an unacknowledged authority grant.
 
 This can roll back already published results inside the transfer unit. It does not globally undo effects already published outside that unit. Input bookkeeping is restored with the snapshot so inputs represented there are not applied twice; later pending inputs follow the restored ordered stream. Shadow output is never published unless selected during recovery. This is a debug-only exception, not normal conflict resolution. The mode doubles simulation work for affected chunks and stays off in normal operation. It is also a per-tick cost
 when it runs: one unit may name up to 1024 members, and the real server hashes all of them at the commit and the

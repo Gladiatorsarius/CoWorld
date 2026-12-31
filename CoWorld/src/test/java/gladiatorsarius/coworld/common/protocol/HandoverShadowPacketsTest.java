@@ -490,4 +490,70 @@ class HandoverShadowPacketsTest {
 		canonical.sort(java.util.Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
 		return canonical;
 	}
+	@Test
+	void aRecoveryNamesTheComparedBoundaryAndTheRevokedGeneration() {
+		var boundary = new LinkedHashMap<ChunkPos, HandoverPackets.Frontier>();
+		boundary.put(FIRST, new HandoverPackets.Frontier(9, 4));
+		boundary.put(SECOND, new HandoverPackets.Frontier(9, 5));
+		var recovery = new HandoverShadowPackets.ShadowRecovery(3L, UNIT, boundary, 12L);
+		var buf = buffer();
+
+		HandoverShadowPackets.ShadowRecovery.CODEC.encode(buf, recovery);
+		var decoded = HandoverShadowPackets.ShadowRecovery.CODEC.decode(buf);
+
+		assertEquals(3L, decoded.attemptId());
+		assertEquals(UNIT, decoded.unit());
+		assertEquals(new HandoverPackets.Frontier(9, 4), decoded.boundary().get(FIRST));
+		assertEquals(new HandoverPackets.Frontier(9, 5), decoded.boundary().get(SECOND));
+		assertEquals(12L, decoded.revokedGeneration());
+		assertFalse(buf.isReadable(), "the encoding carries nothing after the generation");
+	}
+
+	@Test
+	void aRecoveryThatDoesNotCoverItsUnitIsRefused() {
+		var partial = Map.of(FIRST, new HandoverPackets.Frontier(9, 4));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> new HandoverShadowPackets.ShadowRecovery(1L, UNIT, partial, 2L));
+	}
+
+	@Test
+	void aRecoveryWithANegativeGenerationIsRefused() {
+		var boundary = new LinkedHashMap<ChunkPos, HandoverPackets.Frontier>();
+		boundary.put(FIRST, new HandoverPackets.Frontier(9, 4));
+		boundary.put(SECOND, new HandoverPackets.Frontier(9, 5));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> new HandoverShadowPackets.ShadowRecovery(1L, UNIT, boundary, -1L));
+	}
+
+	@Test
+	void aRecoveryWithAZeroAttemptIsRefused() {
+		var boundary = new LinkedHashMap<ChunkPos, HandoverPackets.Frontier>();
+		boundary.put(FIRST, new HandoverPackets.Frontier(9, 4));
+		boundary.put(SECOND, new HandoverPackets.Frontier(9, 5));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> new HandoverShadowPackets.ShadowRecovery(0L, UNIT, boundary, 2L));
+	}
+
+	@Test
+	void aRecoveryAtTheMemberBoundAndAtGenerationZeroIsAccepted() {
+		var members = new LinkedHashSet<ChunkPos>();
+		var boundary = new LinkedHashMap<ChunkPos, HandoverPackets.Frontier>();
+		for (int index = 0; index < HandoverShadowPackets.MAX_MEMBERS; index++) {
+			var member = new ChunkPos(index, 0);
+			members.add(member);
+			boundary.put(member, new HandoverPackets.Frontier(9, 4));
+		}
+
+		var recovery = new HandoverShadowPackets.ShadowRecovery(1L,
+			new TransferUnit(OVERWORLD, members), boundary, 0L);
+
+		assertEquals(HandoverShadowPackets.MAX_MEMBERS, recovery.unit().chunks().size(),
+			"a unit at the member bound is accepted, and one member more is not");
+		assertEquals(0L, recovery.revokedGeneration(), "zero is a generation this ledger can represent");
+		assertSame(HandoverShadowPackets.ShadowRecovery.TYPE, recovery.type());
+	}
+
 }

@@ -39,7 +39,8 @@ class HandoverShadowVerificationTest {
 	private final Map<ChunkPos, byte[]> expected = new HashMap<>(Map.of(MEMBER, AGREED));
 
 	private HandoverShadowVerification verification(int window) {
-		return new HandoverShadowVerification(window, (dimension, member, boundary) -> expected.get(member));
+		return new HandoverShadowVerification(window, (dimension, member, boundary) -> expected.get(member),
+			(dimension, member, boundary) -> expected.get(member));
 	}
 
 	private static OwnershipLedger.Commit commit(TransferUnit unit) {
@@ -77,6 +78,27 @@ class HandoverShadowVerificationTest {
 		assertEquals(new HandoverPackets.Frontier(7, 2), shadow.boundary().get(MEMBER));
 		assertArrayEquals(AGREED, shadow.baseline().get(MEMBER), "the baseline is taken at the commit");
 		assertEquals(140L, shadow.expiresAt());
+	}
+
+	@Test
+	void aCommitKeepsTheStateTheDigestWasTakenFrom() {
+		var verification = verification((int) WINDOW);
+
+		var shadow = verification.committed(commit(UNIT), 0L).orElseThrow();
+
+		assertArrayEquals(AGREED, shadow.state().get(MEMBER),
+			"the state a selected recovery installs is the one the baseline was hashed from");
+	}
+
+	@Test
+	void aMemberTheServerCannotCaptureKeepsNoState() {
+		var verification = new HandoverShadowVerification((int) WINDOW,
+			(dimension, member, boundary) -> AGREED, (dimension, member, boundary) -> null);
+
+		var shadow = verification.committed(commit(UNIT), 0L).orElseThrow();
+
+		assertArrayEquals(AGREED, shadow.baseline().get(MEMBER), "the baseline is still taken at the commit");
+		assertTrue(shadow.state().isEmpty(), "a member with no kept state is compared but cannot be recovered");
 	}
 
 	@Test

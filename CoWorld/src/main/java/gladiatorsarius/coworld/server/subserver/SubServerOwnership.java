@@ -114,6 +114,22 @@ public final class SubServerOwnership {
 		return committed(attemptId, null, owner, generation);
 	}
 
+	/**
+	 * The real server selected a recovery for this unit and revoked the generation it was committed at: the unit is
+	 * dropped and its chunks released. A generation newer than the revoked one is a commit that landed after the
+	 * recovery was decided, and it is not this message's to undo.
+	 *
+	 * @return true when the unit was this child's and is dropped now
+	 */
+	public boolean revoked(TransferUnit unit, long generation) {
+		if (unit == null) return false;
+		Long held = owned.get(unit);
+		if (held == null || held > generation) return false;
+		owned.remove(unit);
+		tickets.release(unit);
+		return true;
+	}
+
 	/** The attempt ended without a commit. Nothing was loaded, so nothing is released. */
 	public boolean aborted(long attemptId) {
 		return pending.remove(attemptId) != null;

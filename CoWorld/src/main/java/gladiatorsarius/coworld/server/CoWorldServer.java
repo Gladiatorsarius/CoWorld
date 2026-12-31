@@ -43,6 +43,7 @@ import gladiatorsarius.coworld.common.sync.ManifestBuilder;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.WorldRoots;
 import gladiatorsarius.coworld.server.sync.ModStateEvidence;
+import gladiatorsarius.coworld.server.sync.ServerChunkVersions;
 import gladiatorsarius.coworld.server.sync.WorldManifestSend;
 import gladiatorsarius.coworld.server.sync.WorldPartSender;
 import gladiatorsarius.coworld.server.sync.WorldPartSource;
@@ -54,6 +55,9 @@ import gladiatorsarius.coworld.server.handshake.Rejection;
 import gladiatorsarius.coworld.server.handshake.PingMonitor;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
 import gladiatorsarius.coworld.server.handover.HandoverCoordinator;
+import gladiatorsarius.coworld.server.handover.HandBackMemberInstall;
+import gladiatorsarius.coworld.server.handover.HandBackSnapshotAssembly;
+import gladiatorsarius.coworld.server.handover.HandoverShadowRecovery;
 import gladiatorsarius.coworld.server.handover.HandoverShadowVerification;
 import gladiatorsarius.coworld.server.handover.ShadowDigests;
 import gladiatorsarius.coworld.server.handover.HandoverPeers;
@@ -208,6 +212,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static EntityTransferCoordinator entityTransfers;
 	/** The members a group in flight holds out of the tick, shared with {@link EntityTickHold}. */
 	private static EntityGroupInstalls entityInstalls;
+	/** The recovery a detected shadow mismatch selects: revoke the owner, reinstall the compared state, move it back. */
+	private static HandoverShadowRecovery shadowRecovery;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
 	/** The sessions whose failure reclaim kept a fenced member, retried until no live attempt pins one. */
@@ -563,6 +569,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (handBacks != null) handBacks.clear();
 			leaving.clear();
 			reclaimRetries.clear();
+			if (shadowRecovery != null) shadowRecovery.clear();
+			shadowRecovery = null;
 			handBacks = null;
 			if (tpsWindows != null) tpsWindows.clear();
 			tpsWindows = null;
@@ -706,6 +714,18 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// the middle of its own tick here, which is the boundary the install requires.
 			var installs = handBackInstalls;
 			if (installs != null) installs.tick();
+			// A selected shadow recovery installs the state it kept at the compared boundary here, where the level is
+			// not in the middle of its own tick, and moves the ownership back once every member landed.
+			var recoveries = shadowRecovery;
+			var recoveryChain = chunkSnapshots;
+			var recoverySpine = ownership;
+			if (recoveries != null && recoveryChain != null && recoverySpine != null) {
+				var recoveryVersions = recoveryChain.versions();
+				recoveries.tick((attempt, dimension, member, completedTick, version, generation, state) ->
+						installShadowMember(server, attempt, dimension, member, completedTick, version, generation, state),
+					(dimension, member) -> nextShadowVersion(recoveryVersions, dimension, member),
+					recoverySpine.ledger());
+			}
 			var spine = ownership;
 			if (spine != null) spine.tick(server.getTickCount());
 			var coordinator = handovers;
@@ -1420,8 +1440,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (config.handoverVerificationTicks() <= 0 || chunkCaptures == null || handovers == null) return;
 		// Detection only: a mismatch is reported, and the recovery that would install the former owner's state at the
 		// compared tick waits for its own install seam (docs/handover.md, optional verification).
-		shadows = new HandoverShadowVerification(config.handoverVerificationTicks(),
-			new ShadowDigests(ledger, chunkCaptures));
+		var digests = new ShadowDigests(ledger, chunkCaptures);
+		shadows = new HandoverShadowVerification(config.handoverVerificationTicks(), digests, digests);
+		shadowRecovery = new HandoverShadowRecovery();
 		handovers.onCommit(commit -> shadowCommitted(commit, server.getTickCount()));
 	}
 
@@ -1461,8 +1482,55 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (verification == null || owned == null || server == null) return;
 		var session = owned.session(player.getUUID());
 		if (session == null) return;
-		verification.report(report.attemptId(), new OwnershipLedger.SubServer(session), report.digests(),
-			server.getTickCount());
+		// The shadow is read before the comparison: a report ends it, and a mismatch needs the state it kept.
+		var shadow = verification.shadow(report.attemptId()).orElse(null);
+		var verdict = verification.report(report.attemptId(), new OwnershipLedger.SubServer(session),
+			report.digests(), server.getTickCount());
+		if (verdict != HandoverShadowVerification.Verdict.DETECTED || shadow == null) return;
+		recoverShadow(shadow);
+	}
+
+	/**
+	 * A shadow disagreed: select its recovery, which tells the owner its generation is revoked and keeps the state the
+	 * real server held at the compared boundary for the install the next tail runs. A mismatch whose shadow kept no
+	 * complete state is reported and nothing moves.
+	 */
+	private static void recoverShadow(HandoverShadowVerification.Shadow shadow) {
+		var recovery = shadowRecovery;
+		var spine = ownership;
+		if (recovery == null || spine == null) return;
+		long generation = 0;
+		for (var member : shadow.unit().chunks()) {
+			generation = spine.ledger().ownership(shadow.unit().dimension(), member).generation();
+			break;
+		}
+		recovery.selected(shadow, generation, (owner, message) -> {
+			var peers = handoverPeers;
+			var peer = peers == null ? null : peers.apply(owner);
+			if (peer == null) return;
+			peer.deliver(message);
+		});
+	}
+
+	/** One member of a selected recovery, written into the real server's own copy at the boundary it commits. */
+	private static boolean installShadowMember(MinecraftServer server, long attemptId, Identifier dimension,
+			ChunkPos member, long completedTick, long version, long generation, byte[] state) {
+		if (server == null || state == null) return false;
+		var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
+		if (level == null) return false;
+		var assembled = new HandBackSnapshotAssembly.Assembled(attemptId, dimension, member, completedTick, version,
+			generation, state);
+		var result = HandBackMemberInstall.install(level, assembled, CanonicalReader.SNAPSHOT_LIMITS,
+			new ServerChunkEntities().entities(level, member));
+		CoWorldLog.debug("[handover] shadow recovery member attempt={} chunk={},{},{} outcome={} reason={}",
+			attemptId, dimension, member.x(), member.z(), result.outcome(), result.reason());
+		return result.installed();
+	}
+
+	/** The version one recovered member is installed at: newer than any version it published before the recovery. */
+	private static long nextShadowVersion(ServerChunkVersions versions, Identifier dimension, ChunkPos member) {
+		var key = new ChunkHashComparer.ChunkKey(dimension, member);
+		return versions.boundary(key).map(boundary -> boundary.version() + 1).orElse(1L);
 	}
 
 	/**
