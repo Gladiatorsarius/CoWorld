@@ -227,6 +227,31 @@ class HandBackSnapshotIntakeTest {
 	}
 
 	/** Commits the unit to ALICE, then opens the hand-back attempt ALICE to the real server at tick 100. */
+	@Test
+	void aConsolidationAttemptsOwnOfferPassesTheSameGate() {
+		handBack();
+		// The offer is long past its own timeout here, so the ordinary path cannot see it: only the provider the
+		// consolidation coordinator supplies can name it, and it has to pass the same unit, generation and budget checks.
+		int far = 100_000;
+		assertEquals(Decision.NO_LIVE_ATTEMPT, intake.chunk(ALICE.sessionId(), ALICE.sessionId(), OVERWORLD,
+			WEST.x(), WEST.z(), 40, 20, 1, STATE, far).decision(), "the ordinary path sees no live attempt");
+		intake.consolidation((session, dimension, chunk, generation, now) -> {
+			if (!session.equals(ALICE.sessionId()) || !dimension.equals(OVERWORLD)) return java.util.Optional.empty();
+			return ledger.liveAttempts(ALICE, 100).stream()
+				.filter(offer -> offer.unit().chunks().contains(chunk))
+				.findFirst();
+		});
+
+		var verdict = intake.chunk(ALICE.sessionId(), ALICE.sessionId(), OVERWORLD, WEST.x(), WEST.z(), 40, 20, 1,
+			STATE, far);
+
+		assertTrue(verdict.accepted(), "a consolidation attempt's own offer admits its member");
+		assertEquals(Result.COMPLETE, verdict.stored());
+		var wrongGeneration = intake.chunk(ALICE.sessionId(), ALICE.sessionId(), OVERWORLD, EAST.x(), EAST.z(), 40, 20,
+			2, STATE, far);
+		assertEquals(Decision.WRONG_GENERATION, wrongGeneration.decision(), "the generation is checked the same way");
+	}
+
 	private void handBack() {
 		commitToAlice();
 		assertTrue(ledger.offer(UNIT, ALICE, OwnershipLedger.RealServer.INSTANCE, 100).isPresent());
