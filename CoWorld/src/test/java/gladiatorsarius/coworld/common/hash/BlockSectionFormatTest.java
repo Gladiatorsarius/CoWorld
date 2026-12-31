@@ -671,6 +671,30 @@ class BlockSectionFormatTest {
 	}
 
 	@Test
+	void everyPairOfIndicesAtEveryWidthIsJudgedAgainstThePalette() {
+		for (int size : new int[] {2, 3, 5, 9, 17, 32}) {
+			int bits = BlockSectionFormat.bits(size);
+			int mask = (1 << bits) - 1;
+			int[] base = new int[BlockSectionFormat.CELLS];
+			for (int cell = 0; cell < base.length; cell++) base[cell] = cell % size;
+			for (int pair = 0; pair < 1 << (bits + bits); pair++) {
+				int first = pair & mask;
+				int second = pair >>> bits;
+				int[] cells = base.clone();
+				cells[0] = first;
+				cells[1] = second;
+				var row = BlockSectionFormat.encode(0, paletteOfSize(size), cells);
+				String where = "palette of " + size + ", pair (" + first + "," + second + ")";
+				if (first < size && second < size) {
+					BlockSectionFormat.validateSection(row);
+				} else {
+					assertEquals("snapshot block palette index out of range", refusal(row), where);
+				}
+			}
+		}
+	}
+
+	@Test
 	void everyPaletteWidthRefusesAnIndexJustOutsideIt() {
 		for (int size : new int[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64}) {
 			int[] cells = new int[BlockSectionFormat.CELLS];
