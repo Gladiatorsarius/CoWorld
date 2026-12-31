@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
@@ -469,7 +470,7 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	/** Which entity and which of its keys disagree, for the log an entity refusal leaves behind. */
-	private static String differingEntity(ListTag expected, ListTag captured) {
+	static String differingEntity(ListTag expected, ListTag captured) {
 		if (expected.size() != captured.size()) {
 			// A count refusal that does not say which entities are in play cannot be told apart from the snapshot's own
 			// row arriving twice, so both sides are named.
@@ -485,14 +486,27 @@ public final class ResidentChunkGeneralInstall {
 			var wantData = want.getCompound("data").orElse(null);
 			var haveData = have.getCompound("data").orElse(null);
 			if (wantData == null || haveData == null) return "entity " + uuid + " has no data compound";
-			var keys = new java.util.ArrayList<String>();
-			for (String key : List.of("id", "Pos", "Motion", "Rotation", "OnGround", "Fire", "Air", "TicksFrozen",
-				"PortalCooldown", "HurtTime", "Age", "NoGravity", "Invulnerable", "Silent", "Glowing")) {
-				if (!Objects.equals(wantData.get(key), haveData.get(key))) keys.add(key);
+			// Every key either side states, so a difference no fixed list names still says which key moved. The values
+			// are shortened: this has to stay a log line, and a key's value can be a whole memory compound.
+			var differing = new java.util.ArrayList<String>();
+			var keys = new java.util.TreeSet<String>(wantData.keySet());
+			keys.addAll(haveData.keySet());
+			for (String key : keys) {
+				Tag wantValue = wantData.get(key);
+				Tag haveValue = haveData.get(key);
+				if (Objects.equals(wantValue, haveValue)) continue;
+				differing.add(key + " expected=" + brief(wantValue) + " captured=" + brief(haveValue));
 			}
-			return "entity " + uuid + " keys=" + (keys.isEmpty() ? "an unlisted key" : keys);
+			return "entity " + uuid + " type=" + brief(wantData.get("id")) + " keys=" + differing;
 		}
 		return "no differing row";
+	}
+
+	/** One tag as a bounded log fragment, for a refusal that names a value without printing a whole compound. */
+	private static String brief(Tag tag) {
+		if (tag == null) return "absent";
+		String text = String.valueOf(tag);
+		return text.length() <= 160 ? text : text.substring(0, 157) + "...";
 	}
 
 	/** The sub-tick counter a canonical capture states, for the log a refused verification leaves behind. */
