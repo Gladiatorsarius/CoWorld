@@ -30,7 +30,7 @@ public final class ChunkTerrainRestore {
 	 * The staged block entities and light layers remain separate and unbound.
 	 * Entity state, block events, shared counters and random partitions are not restored here.
 	 */
-	public static Staged stage(CompoundTag root, ServerLevel destination, ChunkPos position) {
+	public static Staged stageTerrain(CompoundTag root, ServerLevel destination, ChunkPos position) {
 		if (!destination.getServer().isSameThread() || destination.isHandlingTick()) {
 			throw new IllegalStateException("snapshot staging is not on the destination server thread outside level handling");
 		}
