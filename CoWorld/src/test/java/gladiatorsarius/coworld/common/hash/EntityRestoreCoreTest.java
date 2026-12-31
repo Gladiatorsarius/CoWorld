@@ -77,6 +77,19 @@ class EntityRestoreCoreTest {
 	}
 
 	@Test
+	void aVanillaPassengerUuidWithItsHighIntSetIsReadBackExactly() {
+		// A vanilla entity UUID is four ints, and the first one carries the high half of the most significant bits.
+		// A passenger whose first int is non-zero shows that the high half is shifted into place, not shifted away.
+		var id = new UUID(0x0000000100000002L, 0x0000000300000004L);
+		var passengers = new ListTag();
+		passengers.add(vanillaPassenger(id));
+		var data = new CompoundTag();
+		data.put("Passengers", passengers);
+
+		assertEquals(java.util.List.of(id), EntityRestoreCore.passengersOf(data));
+	}
+
+	@Test
 	void theEntityAMemberIsLeashedToIsRead() {
 		// The form Leashable writes: "leash" is a compound that names the holder's identity under the same key again.
 		var holder = new CompoundTag();
