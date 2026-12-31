@@ -190,6 +190,19 @@ class CanonicalBlocksMemberTest {
 	}
 
 	@Test
+	void aCompoundNestedDeeperThanTheWalkAllowsIsDeclined() {
+		// The existing nesting test stacks lists, one frame per level. A compound inside a list descends two frames
+		// per level, so it reaches the bound at half the nesting and has to be declined there too.
+		byte[] deep = named("k", 1, new byte[]{1});
+		for (int level = 0; level < 200; level++) {
+			deep = named("k", 9, concat(intBytes(1), concat(new byte[]{10}, concat(intBytes(1), deep))));
+		}
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), concat(new byte[]{10}, concat(intBytes(1), deep)))));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	@Test
 	void aCompoundOfFixedWidthMembersIsWalkedByTheirWidths() {
 		// A short, an int, a long, a float and a double are the members whose end comes from the tag alone. Each
 		// width has to be added to the position the value starts at, or the next member is read from inside this one.
