@@ -97,10 +97,10 @@ public final class ConsolidationPackets {
         private static void encode(FriendlyByteBuf buf, Prepared value) {
             writeCount(buf, value.histories.size());
             for (var history : value.histories) {
-                writeDimension(buf, history.dimension());
+                HandoverPackets.writeDimension(buf, history.dimension());
                 buf.writeUUID(history.id());
                 buf.writeLong(history.completedTick());
-                List<ChunkPos> chunks = ordered(history.versions().keySet());
+                List<ChunkPos> chunks = HandoverPackets.ordered(history.versions().keySet());
                 writeCount(buf, chunks.size());
                 for (var chunk : chunks) {
                     buf.writeInt(chunk.x());
@@ -115,7 +115,7 @@ public final class ConsolidationPackets {
                 int count = readCount(buf, MAX_HISTORIES);
                 List<History> histories = new ArrayList<>(count);
                 for (int index = 0; index < count; index++) {
-                    Identifier dimension = readDimension(buf);
+                    Identifier dimension = HandoverPackets.readDimension(buf);
                     UUID id = buf.readUUID();
                     long completedTick = buf.readLong();
                     int members = readCount(buf, MAX_HISTORY_CHUNKS);
@@ -170,13 +170,13 @@ public final class ConsolidationPackets {
         }
 
         private static void encode(FriendlyByteBuf buf, PrepareRequest value) {
-            writeDimension(buf, value.dimension);
+            HandoverPackets.writeDimension(buf, value.dimension);
             writeChunks(buf, value.chunks);
         }
 
         private static PrepareRequest decode(FriendlyByteBuf buf) {
             try {
-                Identifier dimension = readDimension(buf);
+                Identifier dimension = HandoverPackets.readDimension(buf);
                 Set<ChunkPos> chunks = readChunks(buf);
                 requireFullyRead(buf);
                 return new PrepareRequest(dimension, chunks);
@@ -212,14 +212,14 @@ public final class ConsolidationPackets {
         }
 
         private static void encode(FriendlyByteBuf buf, Applied value) {
-            writeDimension(buf, value.dimension);
+            HandoverPackets.writeDimension(buf, value.dimension);
             writeChunks(buf, value.chunks);
             buf.writeBoolean(value.accepted);
         }
 
         private static Applied decode(FriendlyByteBuf buf) {
             try {
-                Identifier dimension = readDimension(buf);
+                Identifier dimension = HandoverPackets.readDimension(buf);
                 Set<ChunkPos> chunks = readChunks(buf);
                 boolean accepted = buf.readBoolean();
                 requireFullyRead(buf);
@@ -264,7 +264,7 @@ public final class ConsolidationPackets {
     }
 
     private static void writeChunks(FriendlyByteBuf buf, Set<ChunkPos> chunks) {
-        List<ChunkPos> ordered = ordered(chunks);
+        List<ChunkPos> ordered = HandoverPackets.ordered(chunks);
         writeCount(buf, ordered.size());
         for (var chunk : ordered) {
             buf.writeInt(chunk.x());
@@ -288,25 +288,6 @@ public final class ConsolidationPackets {
             previousZ = z;
         }
         return chunks;
-    }
-
-    private static List<ChunkPos> ordered(Set<ChunkPos> chunks) {
-        List<ChunkPos> ordered = new ArrayList<>(chunks);
-        ordered.sort(CHUNK_ORDER);
-        return ordered;
-    }
-
-    private static void writeDimension(FriendlyByteBuf buf, Identifier dimension) {
-        CoWorldPackets.writeIntLengthUtf(buf, dimension.toString(), MAX_DIMENSION_BYTES);
-    }
-
-    private static Identifier readDimension(FriendlyByteBuf buf) throws CharacterCodingException {
-        String value = CoWorldPackets.readIntLengthUtf(buf, MAX_DIMENSION_BYTES);
-        try {
-            return Identifier.parse(value);
-        } catch (RuntimeException exception) {
-            throw new IllegalArgumentException("invalid dimension identifier", exception);
-        }
     }
 
     private static void writeCount(FriendlyByteBuf buf, int count) {

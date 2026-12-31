@@ -41,9 +41,6 @@ class VanillaPistonMoveRuleTest {
     private static final Position SEAM = new Position(-17, 3, -24);
     private static final Position ACROSS = new Position(-16, 3, -24);
     private static final Position INSIDE_B = new Position(-15, 3, -24);
-    // A's south seam column is local z 15 (world -17); D's is local z 0 (world -16).
-    private static final Position Z_SEAM = new Position(-24, 3, -17);
-    private static final Position Z_ACROSS = new Position(-24, 3, -16);
     // The shared corner cell is in A's band for both boundaries.
     private static final Position CORNER = new Position(-17, 3, -17);
     private static final Position CORNER_ACROSS_Z = new Position(-17, 3, -16);

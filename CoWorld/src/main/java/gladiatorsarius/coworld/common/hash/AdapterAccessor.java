@@ -11,6 +11,25 @@ public final class AdapterAccessor {
 	private AdapterAccessor() {
 	}
 
+	/** One site's startup verification, which reports a mismatch as a checked exception. */
+	@FunctionalInterface
+	public interface Verification {
+		void run() throws Mismatch;
+	}
+
+	/**
+	 * Run a site's verification and refuse to continue when it mismatches: adapter.md makes a mismatch fail closed,
+	 * so the caller stops with the three log fields instead of reading a member it could not verify.
+	 */
+	public static void requireVerified(Verification verification) {
+		try {
+			verification.run();
+		} catch (Mismatch mismatch) {
+			throw new IllegalStateException("accessor mismatch site=" + mismatch.site()
+				+ " target=" + mismatch.target() + " member=" + mismatch.member(), mismatch);
+		}
+	}
+
 	public static FieldAccessor field(int site, Class<?> owner, String name, Class<?> type)
 		throws Mismatch {
 		return field(site, owner, name, candidate -> candidate == type);
