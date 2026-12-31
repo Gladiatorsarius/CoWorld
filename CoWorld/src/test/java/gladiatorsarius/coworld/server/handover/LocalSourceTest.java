@@ -27,7 +27,8 @@ class LocalSourceTest {
 	private static final long SOURCE_VERSION = 5L;
 
 	private final LocalSource source = new LocalSource(reported::add, () -> STOPPED_AT,
-		(dimension, chunk) -> OVERWORLD.equals(dimension) && UNIT.chunks().contains(chunk) ? SOURCE_VERSION : 0L);
+		(unit, dimension, chunk) -> UNIT.equals(unit) && OVERWORLD.equals(dimension) && UNIT.chunks().contains(chunk)
+			? SOURCE_VERSION : 0L);
 
 	@Test
 	void theStopIsAnsweredWithAFinalMarkerNamingTheTickItStoppedAt() {

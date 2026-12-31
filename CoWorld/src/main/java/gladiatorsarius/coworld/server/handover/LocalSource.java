@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.handover;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.level.ChunkPos;
@@ -42,10 +43,13 @@ public final class LocalSource {
 	/** The version this server's own boundary carries for one member, which is the state the destination holds. */
 	private final VersionAt versions;
 
-	/** The source's own boundary version for one member, or zero when it holds none. */
+	/**
+	 * The version the frontier this source last sent carries for one member of one unit, or zero when it holds none.
+	 * The unit is part of the question because a session can carry several units at once and each has its own relay.
+	 */
 	@FunctionalInterface
 	public interface VersionAt {
-		long versionAt(net.minecraft.resources.Identifier dimension, ChunkPos chunk);
+		long versionAt(TransferUnit unit, net.minecraft.resources.Identifier dimension, ChunkPos chunk);
 	}
 	/** The attempts whose stop this source holds, so a commit or an abort can end them. */
 	private final Map<Long, HandoverPackets.Stop> held = new LinkedHashMap<>();
@@ -84,11 +88,13 @@ public final class LocalSource {
 		var boundary = new LinkedHashMap<ChunkPos, HandoverPackets.Frontier>();
 		for (var chunk : stop.unit().chunks()) {
 			ticks.put(chunk, stoppedAt);
-			// The version the source's own boundary carries: the destination anchored this member at the version its
-			// snapshot named and follows the relay's records from there, so a zero here is a frontier behind the
-			// readiness the ledger holds and the marker is refused.
+			// The version the frontier this source last sent carries: the destination anchored this member at the
+			// version its snapshot named and follows the relay's records from there, so the relay's own number is the
+			// one the destination's copy can be compared with. The chain's version store is not that number - it
+			// counts changes the relay never carried - and a marker built from it refused every destination that had
+			// followed every cycle it was sent.
 			boundary.put(chunk, new HandoverPackets.Frontier(stoppedAt + 1,
-				versions.versionAt(stop.unit().dimension(), chunk)));
+				versions.versionAt(stop.unit(), stop.unit().dimension(), chunk)));
 		}
 		held.put(stop.attemptId(), stop);
 		// The correlation id ties this marker to the installation the destination answers with, and the destination

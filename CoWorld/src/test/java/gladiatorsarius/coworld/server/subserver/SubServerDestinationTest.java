@@ -167,11 +167,36 @@ class SubServerDestinationTest {
 		destination.finalState(ATTEMPT, stoppedAt(6L, 2L));
 
 		var oneBehind = Map.of(FIRST, new HandoverPackets.Frontier(7L, 2L),
-			SECOND, new HandoverPackets.Frontier(6L, 2L));
+			SECOND, new HandoverPackets.Frontier(5L, 2L));
 		var missing = Map.of(FIRST, new HandoverPackets.Frontier(7L, 2L));
 
 		assertTrue(destination.finalInstalled(ATTEMPT, reached(oneBehind)).isEmpty());
 		assertTrue(destination.finalInstalled(ATTEMPT, reached(missing)).isEmpty());
+	}
+
+	@Test
+	void aCopyThatAppliedTheStopTickItselfIsAtTheFrontier() {
+		// The marker's frontier is one tick past the stop, because the child completes ticks past M. A copy that
+		// applied the stop's own tick is therefore current, and a chain refused it for every attempt: run
+		// 52904546455 refused member -4,-10 with target=1699/0 reached=1698/0, a copy exactly at the stop.
+		var destination = new SubServerDestination();
+		destination.offer(offer(ATTEMPT, SESSION, SOURCE_GENERATION, FIRST), SESSION);
+		destination.finalState(ATTEMPT, stoppedAt(6L, 2L));
+
+		var atTheStop = Map.of(FIRST, new HandoverPackets.Frontier(6L, 2L));
+
+		assertTrue(destination.finalInstalled(ATTEMPT, reached(atTheStop)).isPresent());
+	}
+
+	@Test
+	void aCopyAtTheStopTickWithoutItsVersionAttestsNothing() {
+		var destination = new SubServerDestination();
+		destination.offer(offer(ATTEMPT, SESSION, SOURCE_GENERATION, FIRST), SESSION);
+		destination.finalState(ATTEMPT, stoppedAt(6L, 2L));
+
+		var behindInVersion = Map.of(FIRST, new HandoverPackets.Frontier(6L, 1L));
+
+		assertTrue(destination.finalInstalled(ATTEMPT, reached(behindInVersion)).isEmpty());
 	}
 
 	@Test

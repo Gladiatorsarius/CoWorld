@@ -191,6 +191,16 @@ public final class SourceCycleRelay {
 		return sequence;
 	}
 
+	/**
+	 * The version this relay last sent for one member: the version the frontier of its last cycle named for it, which
+	 * is the snapshot's boundary version advanced by every change this relay carried. That is the version the
+	 * destination holds, so it is the one a marker names when it asks whether the destination is at the frontier.
+	 */
+	public java.util.OptionalLong versionSent(CompletedCycles.Chunk chunk) {
+		var held = tracked.get(chunk);
+		return held == null ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(held.version());
+	}
+
 	/** One completed tick of the unit, as the destination should see it. */
 	public Outcome tick(long completedTick) {
 		return tick(completedTick, sender);

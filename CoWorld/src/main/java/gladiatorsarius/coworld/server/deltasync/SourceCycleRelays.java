@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.deltasync;
 
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -96,6 +97,30 @@ public final class SourceCycleRelays {
 		this.heights = Objects.requireNonNull(heights, "heights");
 		this.limits = Objects.requireNonNull(limits, "limits");
 		this.resends = Objects.requireNonNull(resends, "resends");
+	}
+
+	/**
+	 * The version the frontier this unit's relay last sent carries for one member: the version the destination was
+	 * actually sent, which is the only version a marker can compare the destination's copy with. Before the first
+	 * cycle it is the version the member's snapshot named, which is the boundary the destination anchored at; empty
+	 * when this server has sent neither for the unit.
+	 */
+	public java.util.OptionalLong versionSent(TransferUnit unit, Identifier dimension, ChunkPos chunk) {
+		Objects.requireNonNull(unit, "unit");
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(chunk, "chunk");
+		var member = new CompletedCycles.Chunk(dimension.toString(), chunk.x(), chunk.z());
+		for (var entry : open.entrySet()) {
+			if (!entry.getKey().unit().equals(unit)) continue;
+			var sent = entry.getValue().versionSent(member);
+			if (sent.isPresent()) return sent;
+		}
+		for (var entry : seeding.entrySet()) {
+			if (!entry.getKey().unit().equals(unit)) continue;
+			var baseline = entry.getValue().bytes().get(chunk);
+			if (baseline != null) return java.util.OptionalLong.of(baseline.version());
+		}
+		return java.util.OptionalLong.empty();
 	}
 
 	/**

@@ -77,10 +77,15 @@ for a version it can no longer replay.
 
 The installation that follows the stop is the same role's second answer. The client relays the final marker down the
 link the way it relays the offer and the stop, and the child attests the installation once it holds every member of the
-unit at or after the frontier that marker names - all of it or none of it, since the coordinator commits on this answer
+unit at or after the stop the marker names - all of it or none of it, since the coordinator commits on this answer
 and a commit it takes is a simulation this child would then run from a state it does not have. What it holds is what
 `SubServerCatchUp` has applied for it, not what a snapshot once anchored it to, so the attestation is only as good as
-the results the child has followed. The bookkeeping the marker carries is the source's and is not echoed.
+the results the child has followed. The marker's frontier is M+1, because the child completes ticks past M, while what
+the child reports is the last tick it applied: the comparison is therefore against M, which the marker carries beside
+its frontier, and a copy that applied M itself is current. The version it compares is the one the frontier the source's
+relay last sent carries for that member, which is the version the destination was sent; the source's own version store
+counts changes the relay never carried and is no measure of a destination's copy. The bookkeeping the marker carries is
+the source's and is not echoed.
 
 ## Messages
 
