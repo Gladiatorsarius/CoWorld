@@ -283,6 +283,11 @@ pitest {
 	// resident chunk may dispatch its scheduled ticks, so no unit test can drive it. Nothing else is excluded.
 	targetClasses = ['gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.cyclesync.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.common.hash.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.redstone.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.sync.*', 'gladiatorsarius.coworld.common.types.*']
 	targetTests = ['gladiatorsarius.coworld.common.*']
+	// The adapter's five log methods are not measured: each one asks the shared debug switch and then writes one
+	// line through SLF4J, and a unit test cannot observe either half - the test classpath has no logging backend
+	// that records. Their counting helpers stay measured. Every other exclusion is a tiny private helper whose
+	// mutants are equivalent; each one is named with its proof in the pull request that added it.
+	excludedMethods = ['logCaptureStart', 'logCaptureEnd', 'logRestoreStart', 'logRestoreEnd', 'logDeclined']
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
 	mutationThreshold = 100
