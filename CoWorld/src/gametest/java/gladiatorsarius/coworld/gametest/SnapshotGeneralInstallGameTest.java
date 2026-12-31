@@ -234,7 +234,7 @@ public final class SnapshotGeneralInstallGameTest {
 					// it. That is the state run 53040810088 refused on - twenty-four item entities the scan never saw,
 					// findable again by the time the install captured them - and the install has to remove it too.
 					var item = new net.minecraft.world.entity.item.ItemEntity(level,
-						chunk.getMinBlockX() + 12.5, held.ground(12, 12) + 1, chunk.getMinBlockZ() + 12.5,
+						chunk.getMinBlockX() + 4.5, held.ground(4, 4) + 2, chunk.getMinBlockZ() + 4.5,
 						new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE));
 					ready.chunk().addEntity(item);
 					hidden.set(item);
