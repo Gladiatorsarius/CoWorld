@@ -510,8 +510,10 @@ public final class CanonicalWriter {
 		}
 
 		private void add(Key memberKey, int memberStart, int memberLength) {
-			if (members == memberKeys.length) {
-				int capacity = members * 2;
+			// An element of a list counts in `members` without passing through here, so a list that already holds
+			// more members than the array was sized for arrives with `members` past its length.
+			if (members >= memberKeys.length) {
+				int capacity = Math.max(members + 1, members * 2);
 				memberKeys = Arrays.copyOf(memberKeys, capacity);
 				memberStarts = Arrays.copyOf(memberStarts, capacity);
 				memberLengths = Arrays.copyOf(memberLengths, capacity);

@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CanonicalWriterTest {
@@ -243,5 +244,22 @@ class CanonicalWriterTest {
 
 	private static byte[] hex(String value) {
 		return HexFormat.of().parseHex(value);
+	}
+
+	/**
+	 * A list's elements count in the frame's member tally without passing through the member bookkeeping, so a list
+	 * that already holds more elements than the tally was sized for still has to take a compound after them.
+	 */
+	@Test
+	void writesACompoundAfterMoreThanEightListElements() {
+		var writer = new CanonicalWriter().rootCompound().beginList("l");
+		for (int i = 0; i < 9; i++) {
+			writer.addInt(i);
+		}
+		writer.addCompound().putInt("a", 9).end();
+		writer.end();
+		writer.end();
+
+		assertTrue(writer.toByteArray().length > 0);
 	}
 }
