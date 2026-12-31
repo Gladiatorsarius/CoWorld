@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import net.minecraft.resources.Identifier;
@@ -296,12 +297,12 @@ public final class ChunkSnapshotSender {
 		// Nothing remembered means this server never streamed the chunk to this session: there is nothing to confirm,
 		// and the plan settles it when it offers the chunk.
 		if (remembered == null) return;
-		if (gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled()) {
+		if (CoWorldLog.isDebugEnabled()) {
 			// The child logged the same members for the copy it holds, so the two lines name what differs when this
 			// declaration is answered REPLACEMENT from the digest this server sent before it arrived.
 			var members = streamedMembers.getOrDefault(sessionId, Map.of()).get(key);
 			if (members != null) {
-				gladiatorsarius.coworld.server.log.CoWorldLog.debug("[rejoin] capture chunk={},{} members={}",
+				CoWorldLog.debug("[rejoin] capture chunk={},{} members={}",
 					chunk.x(), chunk.z(), members);
 			}
 		}
@@ -320,7 +321,7 @@ public final class ChunkSnapshotSender {
 		var sent = streamed.computeIfAbsent(sessionId, ignored -> new java.util.LinkedHashMap<>());
 		if (sent.size() >= MAX_REMEMBERED_DIGESTS) sent.clear();
 		sent.put(key, gladiatorsarius.coworld.common.hash.CanonicalChunkHasher.comparison(canonical));
-		if (!gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled()) return;
+		if (!CoWorldLog.isDebugEnabled()) return;
 		var members = streamedMembers.computeIfAbsent(sessionId, ignored -> new java.util.LinkedHashMap<>());
 		if (members.size() >= MAX_REMEMBERED_DIGESTS) members.clear();
 		members.put(key, gladiatorsarius.coworld.common.hash.CanonicalMemberDigests.line(canonical));
