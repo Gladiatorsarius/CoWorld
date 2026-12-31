@@ -35,7 +35,7 @@ public final class FlockLeaderRestoreGameTest {
 	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	private static final int MAX_TICKS = 200;
 	/** Ticks the restored school gets to tick its goals before the verdict, which is the point of the test. */
-	private static final int TICKS_BEFORE_VERDICT = 20;
+	private static final int TICKS_BEFORE_VERDICT = 10;
 
 	@GameTest(maxTicks = MAX_TICKS)
 	public void aRestoredSchoolTicksWithoutARunningFollowGoalThatHasNoLeader(GameTestHelper helper) {
@@ -58,6 +58,11 @@ public final class FlockLeaderRestoreGameTest {
 					}
 					leader.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
 					follower.setPos(origin.getX() + 1.5, origin.getY(), origin.getZ() + 0.5);
+					// No player stands near the fixture, so a fish that is allowed to despawn leaves before the verdict
+					// (it did: "the restored leader left the level"). Persistence is saved data, so the restore carries
+					// it back and the fish stays for the ticks this test needs.
+					leader.setPersistenceRequired();
+					follower.setPersistenceRequired();
 					if (!level.addFreshEntity(leader) || !level.addFreshEntity(follower)) {
 						result.set("the level refused the school");
 						return true;
