@@ -54,12 +54,12 @@ public final class ScheduledTickCapture {
 
 	public static int captureBlockTicks(LevelChunk chunk, long captureTick, CanonicalWriter writer) {
 		return captureLive("block_ticks", (LevelChunkTicks<Block>) chunk.getBlockTicks(), captureTick,
-			ScheduledTickCapture::blockId, writer);
+			ScheduledTickCapture::blockIdLive, writer);
 	}
 
 	public static int captureFluidTicks(LevelChunk chunk, long captureTick, CanonicalWriter writer) {
 		return captureLive("fluid_ticks", (LevelChunkTicks<Fluid>) chunk.getFluidTicks(), captureTick,
-			ScheduledTickCapture::fluidId, writer);
+			ScheduledTickCapture::fluidIdLive, writer);
 	}
 
 	public static LevelChunkTicks<Block> restoreBlockTicks(ChunkPos chunk, ListTag snapshot) {
@@ -144,7 +144,7 @@ public final class ScheduledTickCapture {
 	 * is the vanilla unpack, called at the moment vanilla would have called it, and it changes nothing the replacement
 	 * then does not overwrite.
 	 */
-	static void unpack(LevelChunkTicks<?> container, long currentTick) {
+	static void unpackLive(LevelChunkTicks<?> container, long currentTick) {
 		ensureLiveVerified();
 		unpackTicks.invoke(container, currentTick);
 	}
@@ -221,12 +221,12 @@ public final class ScheduledTickCapture {
 		ticks.sort(ScheduledTick.DRAIN_ORDER);
 	}
 
-	private static String blockId(Block block) {
+	private static String blockIdLive(Block block) {
 		return BuiltInRegistries.BLOCK.getResourceKey(block)
 			.map(ResourceKey::identifier).map(Object::toString).orElse(null);
 	}
 
-	private static String fluidId(Fluid fluid) {
+	private static String fluidIdLive(Fluid fluid) {
 		return BuiltInRegistries.FLUID.getResourceKey(fluid)
 			.map(ResourceKey::identifier).map(Object::toString).orElse(null);
 	}

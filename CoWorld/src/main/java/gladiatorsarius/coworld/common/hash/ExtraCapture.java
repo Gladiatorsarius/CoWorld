@@ -76,7 +76,7 @@ public final class ExtraCapture {
 			ResidentChunkLightBoundary.capturePublishedLayers(chunk.getLevel().getLightEngine(), chunk.getPos(),
 				writer);
 		}
-		captureHeightmaps(chunk, writer);
+		captureHeightmapsLive(chunk, writer);
 		writer.end();
 	}
 
@@ -223,7 +223,7 @@ public final class ExtraCapture {
 		}
 	}
 
-	private static void captureHeightmaps(LevelChunk chunk, CanonicalWriter writer) {
+	private static void captureHeightmapsLive(LevelChunk chunk, CanonicalWriter writer) {
 		List<Map.Entry<Heightmap.Types, Heightmap>> entries = new ArrayList<>(chunk.getHeightmaps());
 		entries.sort(Comparator.comparing(entry -> entry.getKey().getSerializationKey(), UTF8_ORDER));
 		writer.beginList("heightmaps");

@@ -308,7 +308,9 @@ pitest {
 		'resolveEntityReference', 'resolveMobTarget', 'resolveTarget', 'restoreBlockTicks',
 		'restoreFlagAtPausedTickTail', 'restoreFluidTicks', 'restoreLight', 'restoreOverlay', 'restoreSubTickCount',
 		'sameHeightmapObjects', 'save', 'setSubTickCount', 'startAtTickTail', 'stateName', 'verifyAtPausedTickTail',
-		'applyLive', 'captureLive', 'compareLive', 'ensureLiveVerified', 'stageTerrain', 'withProperty', 'withinLimit', 'writePublishedLayers',
+		'applyLive', 'blockIdLive', 'captureHeightmapsLive', 'captureLive', 'compareLive', 'currentHeightmapsLive',
+		'differingEntityLive', 'ensureLiveVerified', 'entityIdsLive', 'fluidIdLive', 'stageTerrain', 'unpackLive',
+		'withEntitiesLive', 'withProperty', 'withinLimit', 'writePublishedLayers',
 		]
 	// Every entry point of these captures takes a live level, chunk, entity, brain or path, so no unit test can
 	// reach them; the mutation gate covers the unit-testable common code.
