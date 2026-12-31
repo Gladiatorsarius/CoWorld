@@ -37,6 +37,22 @@ class ScheduledTickCaptureTest {
 	}
 
 	@Test
+	void writesFluidTickEntryGoldenBytes() {
+		// The block-tick vector above pins the row shape; this one pins the same writer under the other root key with a
+		// fluid target, so a change to either the key or the target resolver fails here as well.
+		CanonicalWriter writer = new CanonicalWriter();
+		writer.rootCompound();
+		ScheduledTickCapture.write("fluid_ticks", new ArrayList<>(List.of(
+			new ScheduledTick<>("minecraft:water", new BlockPos(-1, 64, 2), 40L, TickPriority.LOW, 0L))),
+			type -> type, writer);
+		writer.end();
+
+		assertArrayEquals(HexFormat.of().parseHex("0a000000010000000b666c7569645f7469636b7309000000010a00000007000000086475655f7469636b040000000000000028000000056f72646572"
+			+ "040000000000000000000000087072696f72697479030000000100000006746172676574080000000f6d696e6563726166743a776174657200000001"
+			+ "7803ffffffff00000001790300000040000000017a0300000002"), writer.toByteArray());
+	}
+
+	@Test
 	void sortsByDueTickThenPriorityThenOrder() {
 		List<ScheduledTick<String>> ticks = new ArrayList<>(List.of(
 			tick(5, TickPriority.NORMAL, 2),

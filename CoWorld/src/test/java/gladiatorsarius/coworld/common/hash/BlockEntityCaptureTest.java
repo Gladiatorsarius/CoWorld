@@ -155,6 +155,26 @@ class BlockEntityCaptureTest {
 	}
 
 	@Test
+	void writesThePistonOverlayInTheEntryGoldenBytes() {
+		// adapter.md's block-entity overlay is four fields the native save does not carry. This pins them inside the
+		// canonical entry, so a renamed or retyped overlay key fails the vector instead of only a field read.
+		CompoundTag data = new CompoundTag();
+		data.putString("id", "minecraft:moving_piston");
+		data.putFloat("progress", 0.1F);
+		BlockEntityCapture.writePistonOverlay(data, new BlockEntityCapture.PistonState(0.5F, 0.25F, 42L, 3));
+
+		CanonicalWriter writer = new CanonicalWriter();
+		writer.rootCompound().beginList("block_entities");
+		BlockEntityCapture.writeEntry(writer, 0, 64, 0, data);
+		writer.end().end();
+
+		assertArrayEquals(HexFormat.of().parseHex("0a000000010000000e626c6f636b5f656e74697469657309000000010a0000000400000004646174610a000000050000000b64656174685f7469636b"
+			+ "73030000000300000002696408000000176d696e6563726166743a6d6f76696e675f706973746f6e0000000b6c6173745f7469636b65640400000000"
+			+ "0000002a0000000870726f6772657373053f0000000000000a70726f67726573735f6f053e8000000000000178030000000000000001790300000040"
+			+ "000000017a0300000000"), writer.toByteArray());
+	}
+
+	@Test
 	void writesEntryGoldenBytes() {
 		CanonicalWriter writer = new CanonicalWriter();
 		writer.rootCompound().beginList("block_entities");

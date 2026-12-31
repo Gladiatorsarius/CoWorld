@@ -498,6 +498,10 @@ A decline is a normal terminal outcome, not an error to retry blindly. Log it on
 **Proposed**, following [testing](testing.md):
 
 - Golden-vector tests for RNG capture/restore, including Gaussian parity and bit-exact doubles.
+- Golden-vector tests for every capture site: the canonical bytes of one fixed fixture at each writer - a block
+  section, a block-entity entry including the moving-piston overlay, an entity entry, a block tick and a fluid tick,
+  the `random` compound, a block-event row, the `extra` metadata, a biome row, a light layer and a heightmap - plus
+  the assembled format-1 root itself. A changed key, type or field order fails a vector instead of only a field read.
 - Block-entity hygiene golden vectors: block entities that set `keepPacked` and block entities that clear it in normal save paths, plus block entities whose source NBT carries `x`/`y`/`z`. Assert canonical `data` is byte-identical after normalisation and the digest is unchanged between capture paths.
 - Round-trip tests for every overlay class: capture, save/load, restore, compare.
 - Scheduled-tick order test: capture a chunk with equal-time ticks at different `subTickOrder`, restore, assert exact execution order.
