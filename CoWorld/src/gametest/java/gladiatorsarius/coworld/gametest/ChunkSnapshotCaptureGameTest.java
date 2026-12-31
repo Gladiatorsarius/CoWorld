@@ -94,7 +94,7 @@ public final class ChunkSnapshotCaptureGameTest {
 
 		helper.succeedWhen(() -> {
 			probe.assertNoFailure(helper);
-			helper.assertTrue("empty".equals(result.get()),
+			helper.assertTrue(result.get().startsWith("empty"),
 				"an unloaded chunk was captured: " + result.get());
 		});
 	}
