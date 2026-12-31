@@ -33,6 +33,30 @@ class BandTokensTest {
 	}
 
 	@Test
+	void aNullStateHasNoToken() {
+		assertNull(tokens.apply(null));
+	}
+
+	/**
+	 * Both caches are what make a capture allocate one token per distinct state rather than per cell, and a
+	 * resolve reuse one parsed state rather than re-parsing it. Neither was reached twice in any test, so the
+	 * second call is what proves the cached value is the value.
+	 */
+	@Test
+	void aStateIsNamedFromItsCacheTheSecondTime() {
+		var stone = Blocks.STONE.defaultBlockState();
+
+		assertEquals("minecraft:stone", tokens.apply(stone));
+		assertEquals("minecraft:stone", tokens.apply(stone));
+	}
+
+	@Test
+	void aTokenIsResolvedFromItsCacheTheSecondTime() {
+		assertEquals(Blocks.STONE.defaultBlockState(), tokens.resolve("minecraft:stone"));
+		assertEquals(Blocks.STONE.defaultBlockState(), tokens.resolve("minecraft:stone"));
+	}
+
+	@Test
 	void aBlockWithoutPropertiesIsItsId() {
 		assertEquals("minecraft:stone", tokens.apply(Blocks.STONE.defaultBlockState()));
 	}
