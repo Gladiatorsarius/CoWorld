@@ -61,7 +61,7 @@ public final class BlockEventCapture {
 			writer.beginList("block_events").end();
 			return;
 		}
-		ensureVerified();
+		ensureLiveVerified();
 		requireEmptyReschedule((List<BlockEventData>) blockEventsToReschedule.get(server));
 		write((Set<BlockEventData>) blockEvents.get(server), chunk.x(), chunk.z(),
 			event -> blockId(event.block()), writer);
@@ -216,7 +216,7 @@ public final class BlockEventCapture {
 			.map(ResourceKey::identifier).map(Object::toString).orElse(null);
 	}
 
-	private static void ensureVerified() {
+	private static void ensureLiveVerified() {
 		if (verified) return;
 		AdapterAccessor.requireVerified(BlockEventCapture::verify);
 	}

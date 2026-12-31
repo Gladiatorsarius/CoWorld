@@ -235,7 +235,7 @@ public final class ResidentChunkLightBoundary {
 
 	static Publication publication(LevelLightEngine engine, ChunkPos pos, ListTag rows) {
 		var layers = ChunkLightRestore.stage(rows, engine);
-		return compare(engine, pos, layers, publication(engine));
+		return compareLive(engine, pos, layers, publication(engine));
 	}
 
 	static void requirePublishedLayers(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers) {
@@ -244,7 +244,7 @@ public final class ResidentChunkLightBoundary {
 
 	private static void requirePublishedLayers(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers,
 			List<View> views) {
-		Publication state = compare(engine, pos, layers, views);
+		Publication state = compareLive(engine, pos, layers, views);
 		if (state != Publication.PUBLISHED) throw notPublished(state);
 	}
 
@@ -270,7 +270,7 @@ public final class ResidentChunkLightBoundary {
 		}
 	}
 
-	private static Publication compare(LevelLightEngine engine, ChunkPos pos,
+	private static Publication compareLive(LevelLightEngine engine, ChunkPos pos,
 			List<ChunkLightRestore.Layer> layers, List<View> views) {
 		boolean queued = false;
 		for (var layer : layers) {
@@ -332,7 +332,7 @@ public final class ResidentChunkLightBoundary {
 	private static void requireCurrentPublication(List<View> views) {
 		for (var view : views) {
 			if (access.visible().get(view.storage()) != view.published()) {
-				// The engine swapped its publication while this was read; the next tail reads a settled one. compare()
+				// The engine swapped its publication while this was read; the next tail reads a settled one. compareLive()
 				// already reads this as a queue, and a capture now reads it as a tail that cannot be read.
 				throw PublishedLightGate.Busy.moved("native light publication changed during verification");
 			}
