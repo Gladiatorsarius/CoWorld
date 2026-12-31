@@ -473,6 +473,154 @@ class CompletedCyclesTest {
 		assertEquals(Admission.STALE, cycles.offerRecord(SESSION, 1, record(A, 10, 4, 1)));
 	}
 
+	/**
+	 * Every admission boundary below is a guard a peer's frame has to cross, and each test offers the one frame that
+	 * sits exactly on it: a cycle at the installed sequence, at the baseline tick, at the fence's own cut.
+	 */
+	@Test
+	void aFenceReportsTheCutItCovers() {
+		var fence = receiver().beginBaselineFence(3);
+
+		assertEquals(3, fence.sequence());
+	}
+
+	/** A rebase may not move a chunk's acknowledged input backwards, even when the caller's own floor is low enough. */
+	@Test
+	void aRebaseCannotLowerAnInstalledChunksInputWatermark() {
+		var cycles = receiver();
+		var lowered = Map.of(HISTORY, new Frontier(7, 12, Map.of(A, new Boundary(4, 1), B, new Boundary(6, 2)), Set.of()));
+
+		assertFalse(cycles.baselineIncludesAcknowledgedInputs(lowered, NO_ACKNOWLEDGED_INPUTS));
+	}
+
+	@Test
+	void anInventoryTargetThisSessionDoesNotOwnIsInvalid() {
+		var stranger = new Chunk("minecraft:overworld", 9, 9);
+		var header = new Header(1, Map.of(HISTORY, frontier(7, 11, 4, 6)), Set.of(stranger), 8);
+
+		assertEquals(Admission.INVALID, receiver().offerHeader(SESSION, header, 101));
+	}
+
+	@Test
+	void aHeaderWithADifferentHistorySetIsInvalid() {
+		var other = new History("minecraft:the_nether", new UUID(0, 4));
+		var header = new Header(1, Map.of(HISTORY, frontier(7, 11, 4, 6),
+			other, new Frontier(3, 45, Map.of(), Set.of(new UUID(0, 5)))), Set.of(), 8);
+
+		assertEquals(Admission.INVALID, receiver().offerHeader(SESSION, header, 101));
+	}
+
+	/** A paused history is frozen: a chunk that moves while its history is paused cannot be admitted. */
+	@Test
+	void aPausedHistoryThatMovesAChunkWithoutListingItIsInvalid() {
+		var nether = new Chunk("minecraft:the_nether", 0, 0);
+		var frozen = new History("minecraft:the_nether", new UUID(0, 4));
+		var initial = Map.of(HISTORY, frontier(7, 10, 4, 6), frozen, new Frontier(3, 45, Map.of(nether, new Boundary(2, 0)), Set.of()));
+		var cycles = new CompletedCycles(SESSION, 0, initial, Set.of(frozen),
+			Map.of(A, 0L, B, 0L, nether, 0L), 100, 5, 8, 1024);
+		var moved = Map.of(HISTORY, frontier(7, 11, 4, 6),
+			frozen, new Frontier(3, 45, Map.of(nether, new Boundary(3, 0)), Set.of()));
+
+		assertEquals(Admission.INVALID, cycles.offerHeader(SESSION, new Header(1, moved, Set.of(), 12), 103));
+	}
+
+	/** A cycle offered at the very tick its baseline installed is in time; the timer starts at that tick. */
+	@Test
+	void aCycleAtTheBaselineTickIsStillInTime() {
+		var cycles = receiver();
+
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 100));
+		assertFalse(cycles.timedOut(99));
+		assertTrue(cycles.timedOut(105));
+	}
+
+	@Test
+	void aHeaderBehindAPendingSnapshotIsRefusedAsSnapshotRequired() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 5, 2, 7);
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 104));
+
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerHeader(SESSION, header(2, 12, 4, 6, Set.of()), 105));
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerRecord(SESSION, 2, record(A, 12, 4, 1)));
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerFinalMarker(SESSION, 2));
+	}
+
+	/**
+	 * The cycle that asked for the snapshot keeps the identity it advertised: the same sequence with other frontiers is
+	 * a different cycle, not a new one, and it cannot be measured against the installed state instead.
+	 */
+	@Test
+	void aSecondIdentityForTheAdvertisedSequenceStillAsksForTheSnapshot() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 5, 2, 7);
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 104));
+
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerHeader(SESSION, header(1, 15, 4, 6, Set.of()), 105));
+	}
+
+	@Test
+	void aRecordBeforeItsHeaderNeedsTheHeader() {
+		assertEquals(Admission.NEED_HEADER, receiver().offerRecord(SESSION, 1, record(A, 11, 4, 1)));
+	}
+
+	@Test
+	void aRecordWhoseBaseVersionDoesNotFollowTheHeaderIsInvalid() {
+		var cycles = receiver();
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(1, 11, 5, 6, Set.of(A)), 101));
+
+		assertEquals(Admission.INVALID, cycles.offerRecord(SESSION, 1, record(A, 11, 3, 1)));
+	}
+
+	/** A record for the newest buffered cycle cannot evict that cycle's own batch to make room for itself. */
+	@Test
+	void aRecordForTheNewestBufferedCycleCannotEvictItsOwnBatch() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 5, 8, 12);
+		assertEquals(Admission.ADVANCED,
+			cycles.offerHeader(SESSION, new Header(1, Map.of(HISTORY, frontier(7, 11, 5, 6)), Set.of(A), 6), 101));
+		assertEquals(Admission.ADVANCED,
+			cycles.offerHeader(SESSION, new Header(2, Map.of(HISTORY, frontier(7, 12, 5, 7)), Set.of(B), 6), 102));
+
+		assertEquals(Admission.BUFFER_FULL, cycles.offerRecord(SESSION, 2, record(B, 12, 6, 1)));
+	}
+
+	@Test
+	void aCycleHeaderTooLargeForAnyBufferIsNotBuffered() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 5, 8, 9);
+
+		assertEquals(Admission.ADVANCED_UNBUFFERED,
+			cycles.offerHeader(SESSION, new Header(2, Map.of(HISTORY, frontier(7, 12, 4, 6)), Set.of(), 10), 102));
+	}
+
+	@Test
+	void aStaleFinalMarkerIsRefused() {
+		assertEquals(Admission.STALE, receiver().offerFinalMarker(SESSION, 0));
+	}
+
+	@Test
+	void aSecondFinalMarkerForTheSameCycleIsADuplicate() {
+		var cycles = receiver();
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 101));
+		assertEquals(Admission.BUFFERED, cycles.offerFinalMarker(SESSION, 1));
+
+		assertEquals(Admission.DUPLICATE, cycles.offerFinalMarker(SESSION, 1));
+	}
+
+	/** A record at the fence's own cut is inside the old epoch; only traffic above the cut is beyond it. */
+	@Test
+	void aRecordAtTheFencedCutIsNotBeyondIt() {
+		var cycles = receiver();
+		cycles.beginBaselineFence(1);
+
+		assertEquals(Admission.NEED_HEADER, cycles.offerRecord(SESSION, 1, record(A, 11, 4, 1)));
+	}
+
+	@Test
+	void aStaleInstallReceiptReportsNoFailure() {
+		assertFalse(receiver().noteInstallFailed(null));
+	}
+
 	private static CompletedCycles receiver() {
 		return new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(), NO_ACKNOWLEDGED_INPUTS, 100, 5, 8, 1024);
 	}
