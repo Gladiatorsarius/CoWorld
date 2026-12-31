@@ -55,7 +55,7 @@ public final class BlockEventCapture {
 	}
 
 	@SuppressWarnings("unchecked")
-	public static void capture(Level level, ChunkPos chunk, CanonicalWriter writer) {
+	public static void captureLive(Level level, ChunkPos chunk, CanonicalWriter writer) {
 		if (!(level instanceof ServerLevel server)) {
 			// Client levels execute block events immediately and keep no boundary queue.
 			writer.beginList("block_events").end();

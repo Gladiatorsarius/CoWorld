@@ -53,12 +53,12 @@ public final class ScheduledTickCapture {
 	}
 
 	public static int captureBlockTicks(LevelChunk chunk, long captureTick, CanonicalWriter writer) {
-		return capture("block_ticks", (LevelChunkTicks<Block>) chunk.getBlockTicks(), captureTick,
+		return captureLive("block_ticks", (LevelChunkTicks<Block>) chunk.getBlockTicks(), captureTick,
 			ScheduledTickCapture::blockId, writer);
 	}
 
 	public static int captureFluidTicks(LevelChunk chunk, long captureTick, CanonicalWriter writer) {
-		return capture("fluid_ticks", (LevelChunkTicks<Fluid>) chunk.getFluidTicks(), captureTick,
+		return captureLive("fluid_ticks", (LevelChunkTicks<Fluid>) chunk.getFluidTicks(), captureTick,
 			ScheduledTickCapture::fluidId, writer);
 	}
 
@@ -174,7 +174,7 @@ public final class ScheduledTickCapture {
 	}
 
 	@SuppressWarnings("unchecked")
-	static <T> int capture(String root, LevelChunkTicks<T> ticks, long captureTick,
+	static <T> int captureLive(String root, LevelChunkTicks<T> ticks, long captureTick,
 							Function<T, String> target, CanonicalWriter writer) {
 		ensureVerified();
 		List<ScheduledTick<T>> all = new ArrayList<>((Queue<ScheduledTick<T>>) tickQueue.get(ticks));

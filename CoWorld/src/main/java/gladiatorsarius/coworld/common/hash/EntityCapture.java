@@ -83,7 +83,7 @@ public final class EntityCapture {
 	}
 
 	/** Writes the entities and answers how many rows it wrote. */
-	public static int capture(Collection<? extends Entity> entities, CanonicalWriter writer) {
+	public static int captureLive(Collection<? extends Entity> entities, CanonicalWriter writer) {
 		ensureVerified();
 		List<Entity> sorted = new ArrayList<>(entities);
 		sorted.sort(Comparator.comparing(Entity::getUUID, UNSIGNED_UUID));
@@ -141,7 +141,7 @@ public final class EntityCapture {
 			writeMobTarget(data, target == null ? null : target.getUUID());
 			writeNavigationSpeed(data, (double) speedModifier.get(mob.getNavigation()));
 			writeNavigationPath(data, mob.getNavigation().getPath(), BrainCapture.currentPath(mob.getBrain()));
-			data.getCompound("navigation").orElseThrow().put("runtime", NavigationCapture.capture(mob.getNavigation()));
+			data.getCompound("navigation").orElseThrow().put("runtime", NavigationCapture.captureLive(mob.getNavigation()));
 			GoalCoverage.captureSelectors(mob, data);
 			data.put("brain_overlay", BrainCapture.capture(mob.getBrain()));
 			data.put("sensing", SensingCapture.capture(mob.getSensing(), id -> {

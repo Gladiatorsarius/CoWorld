@@ -126,7 +126,7 @@ public final class ResidentChunkSourceTrack {
 		// snapshot stated. The difference between the two is the chunk's offset, and every later capture keeps it.
 		long captureTick = level.getGameTime();
 		long offset = Math.subtractExact(boundary.completedTick(), captureTick);
-		byte[] bytes = ScheduledTickClock.shifted(capture(level, target, captureTick, entities, partitions, current),
+		byte[] bytes = ScheduledTickClock.shifted(captureLive(level, target, captureTick, entities, partitions, current),
 			offset, limits);
 		CompoundTag root = SnapshotAdapter.decodeRootWithoutPublishedLight(bytes, limits, scope.dimension(), position);
 		slotState(entry(root, slot));
@@ -167,7 +167,7 @@ public final class ResidentChunkSourceTrack {
 				throw new IllegalArgumentException("native source missed the level's exact next completed tick expected="
 					+ (childTick == Long.MAX_VALUE ? -1 : childTick + 1) + " level=" + captureTick);
 			}
-			byte[] bytes = ScheduledTickClock.shifted(capture(level, target, captureTick, entities, partitions, current),
+			byte[] bytes = ScheduledTickClock.shifted(captureLive(level, target, captureTick, entities, partitions, current),
 				offset, limits);
 			CompoundTag oldRoot = SnapshotAdapter.decodeRootWithoutPublishedLight(previous, limits, scope.dimension(),
 				scope.position());
@@ -271,7 +271,7 @@ public final class ResidentChunkSourceTrack {
 		previous = null;
 	}
 
-	private static byte[] capture(ServerLevel level, LevelChunk target, long completed, List<? extends Entity> entities,
+	private static byte[] captureLive(ServerLevel level, LevelChunk target, long completed, List<? extends Entity> entities,
 			RngCapture.Partitions partitions, BooleanSupplier current) {
 		Objects.requireNonNull(current, "current");
 		if (target.getClass() != LevelChunk.class) throw new IllegalArgumentException("not a plain native level chunk");

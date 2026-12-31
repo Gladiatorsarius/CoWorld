@@ -61,7 +61,7 @@ final class NavigationCapture {
 		return new Field(key, owner, type, AdapterAccessor.field(EntityCapture.NAVIGATION_SITE, owner, member, type));
 	}
 
-	static CompoundTag capture(PathNavigation navigation) {
+	static CompoundTag captureLive(PathNavigation navigation) {
 		CompoundTag data = new CompoundTag();
 		for (Field field : fields) {
 			if (!field.owner().isInstance(navigation)) continue;
