@@ -267,6 +267,13 @@ public final class SnapshotGeneralInstallGameTest {
 					+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()) + " "
 					+ entityRows(helper.getLevel(), held.position(), snapshotBytes.get(), carried.get(), destination.get()));
 			}
+			// The install wrote the chunk, so the level has to be told to write it back: a chunk left clean keeps its
+			// pre-install entity state on disk, and a rejoin digests what is on disk rather than what is in memory. The
+			// terrain section marks the chunk unsaved before the entities are replaced, so this pins that ordering: an
+			// entity-only install path added later would leave the chunk clean and the stale copy would survive.
+			var installed = helper.getLevel().getChunk(held.position().x(), held.position().z());
+			helper.assertTrue(installed.isUnsaved(), "the install left the chunk clean, so the entity state it"
+				+ " installed would not be what a later session reads from disk");
 			// Both questions - the chunk query the install verifies with, and the UUID lookup a caller would use - are
 			// asked on every tail after the verdict until they both answer, so this is the one assertion that can fail:
 			// it is set only when the identity resolves and the entity is in the chunk. The message carries what the
