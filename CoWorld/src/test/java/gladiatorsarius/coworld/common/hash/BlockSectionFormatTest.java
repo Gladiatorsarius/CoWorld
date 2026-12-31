@@ -648,6 +648,25 @@ class BlockSectionFormatTest {
 	}
 
 	@Test
+	void anEntryNoCellHoldsAnyMoreIsDroppedAndTheIndicesMoveWithIt() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[0] = 1;
+		cells[1] = 2;
+		cells[2] = 2;
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:dirt", "minecraft:stone"), cells));
+
+		BlockSectionFormat.setState(blocks, 0, 0, "minecraft:stone", new CompoundTag());
+
+		var section = BlockSectionFormat.decodeSection((CompoundTag) blocks.get(0));
+		assertEquals(List.of("minecraft:air", "minecraft:stone"), states(section),
+			"the entry nothing holds any more is dropped from the palette");
+		assertEquals("minecraft:stone", section.entry(0).state());
+		assertEquals("minecraft:stone", section.entry(1).state(), "and the cells that held stone still hold stone");
+		assertEquals("minecraft:stone", section.entry(2).state(), "every cell that held stone moved down with it");
+	}
+
+	@Test
 	void everyPaletteWidthRefusesAnIndexJustOutsideIt() {
 		for (int size : new int[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64}) {
 			int[] cells = new int[BlockSectionFormat.CELLS];
