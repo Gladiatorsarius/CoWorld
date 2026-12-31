@@ -11,6 +11,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -137,5 +138,81 @@ class TokenBucketTest {
 		clock[0] -= 5;
 
 		assertEquals(0, bucket.take(1));
+	}
+
+	@Test
+	void reportsTheLimitItWasGiven() {
+		assertEquals(100, new TokenBucket(100, () -> clock[0]).limit());
+	}
+
+	/** Asking for nothing is a request the bucket can always answer, not an invalid one. */
+	@Test
+	void acceptsARequestForNothing() {
+		assertEquals(0, new TokenBucket(100, () -> clock[0]).take(0));
+	}
+
+	/** A request that exactly fills the credit is granted: the limit is what the bucket may spend, not less. */
+	@Test
+	void takesTheWholeCreditInOneRequest() {
+		var bucket = new TokenBucket(100, () -> clock[0]);
+
+		assertEquals(100, bucket.take(100));
+		assertFalse(bucket.tryTake(1));
+	}
+
+	@Test
+	void grantsAWholeRequestOnlyWhenTheCreditCoversIt() {
+		var bucket = new TokenBucket(100, () -> clock[0]);
+		assertTrue(bucket.tryTake(100));
+		assertFalse(bucket.tryTake(1));
+
+		var smaller = new TokenBucket(100, () -> clock[0]);
+		assertTrue(smaller.tryTake(60));
+		assertTrue(smaller.tryTake(40));
+	}
+
+	/** A refund of nothing is a refund: the bucket takes it without touching the balance or the clock. */
+	@Test
+	void refundingNothingLeavesTheBalanceAlone() {
+		var bucket = new TokenBucket(100, () -> clock[0]);
+		bucket.take(50);
+		clock[0] += 1_000_000_000L;
+
+		bucket.refund(0);
+
+		assertEquals(50d, bucket.credit());
+	}
+
+	@Test
+	void refundsWhatWasTakenButNotSpent() {
+		var bucket = new TokenBucket(100, () -> clock[0]);
+		bucket.take(50);
+
+		bucket.refund(30);
+
+		assertEquals(80d, bucket.credit());
+	}
+
+	/** One second of allowance is all the bucket holds, so a refund cannot push it over the limit. */
+	@Test
+	void refusesToRefillPastTheLimit() {
+		var bucket = new TokenBucket(100, () -> clock[0]);
+		bucket.take(50);
+
+		bucket.refund(500);
+
+		assertEquals(100d, bucket.credit());
+	}
+
+	/** A refund refills first: the balance it gives bytes back to is the one the clock has already grown. */
+	@Test
+	void refundsOntoTheCreditTheClockHasGrown() {
+		var bucket = new TokenBucket(1000, () -> clock[0]);
+		bucket.take(1000);
+		clock[0] += 1_000_000_000L;
+
+		bucket.refund(10);
+
+		assertEquals(1000d, bucket.credit());
 	}
 }
