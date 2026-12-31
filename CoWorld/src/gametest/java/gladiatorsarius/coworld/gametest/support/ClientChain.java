@@ -131,6 +131,12 @@ public final class ClientChain {
 	 */
 	public static final String REJOIN_HAND_BACK_ANSWER = "[rejoin] handback went with the answer in hand answered=true";
 	/**
+	 * The handback waited its bound and stopped the child without an answer, which leaves the next join nothing to
+	 * declare. It is a failure with a cause of its own - a child gone or silent before the leave - not an ask that was
+	 * never made.
+	 */
+	public static final String REJOIN_HAND_BACK_NO_ANSWER = "[rejoin] handback went with the answer in hand answered=false";
+	/**
 	 * The real server settled what this client declared: how many of those chunks it keeps, replaces and cannot compare.
 	 * A reused chunk is never sent, so this line is the only proof that the rejoin kept it instead of sending it again.
 	 */

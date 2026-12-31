@@ -99,7 +99,7 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			// session's child.
 			int askedBefore = capture.count(ClientChain.REJOIN_ASKED);
 			int answeredBefore = capture.count(ClientChain.REJOIN_ANSWERED);
-			int exitedBefore = capture.count(ClientChain.CHILD_EXITED);
+			int gaveUpBefore = capture.count(ClientChain.REJOIN_HAND_BACK_NO_ANSWER);
 			int declaredBefore = capture.count(ClientChain.REJOIN_DECLARED);
 			ClientChain.leave(context);
 			// The question belongs to the session that is ending, not to the one that follows it: this child is the only
@@ -113,7 +113,7 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			// The answer needs a child that is still running to give it. A child that handed back and died before the
 			// leave leaves the question unanswerable, and that is a different failure from a question that was asked and
 			// ignored: it is named here rather than waited out, because the wait would report the ask as the fault.
-			awaitWayOutAnswer(context, capture, answeredBefore, exitedBefore);
+			awaitWayOutAnswer(context, capture, answeredBefore, gaveUpBefore);
 			String onTheWayOut = capture.lastContaining(ClientChain.REJOIN_ANSWERED);
 			if (count(onTheWayOut, "chunks") <= 0) {
 				throw new AssertionError("rejoin: the child produced none of the chunks the session before it held ("
@@ -219,14 +219,16 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 	 * and this step reports it as one instead of timing out as though the question had never been put.
 	 */
 	private static void awaitWayOutAnswer(ClientGameTestContext context, ClientChain.Capture capture, int answeredBefore,
-			int exitedBefore) {
+			int gaveUpBefore) {
 		for (int waited = 0; waited <= ClientChain.CHILD_TIMEOUT_TICKS; waited += 10) {
 			if (capture.count(ClientChain.REJOIN_ANSWERED) > answeredBefore) return;
-			if (capture.count(ClientChain.CHILD_EXITED) > exitedBefore) {
-				throw new AssertionError("rejoin: the child died before it could answer which cached chunks it can"
-					+ " still produce on the way out, so the rejoin has nothing to declare and the real server sends"
-					+ " every chunk again. The child's own log is " + ClientChain.childLog() + ". CoWorld lines seen: "
-					+ capture.summary());
+			// The handback stops the child once its bound is spent, so an answer after that is not coming: the step
+			// fails here with the cause rather than waiting out a child that is already gone.
+			if (capture.count(ClientChain.REJOIN_HAND_BACK_NO_ANSWER) > gaveUpBefore) {
+				throw new AssertionError("rejoin: the handback gave up waiting for the answer, so the child was gone or"
+					+ " silent before the leave and never said which cached chunks it can still produce. The rejoin has"
+					+ " nothing to declare and the real server sends every chunk again. The child's own log is "
+					+ ClientChain.childLog() + ". CoWorld lines seen: " + capture.summary());
 			}
 			context.waitTicks(10);
 		}
