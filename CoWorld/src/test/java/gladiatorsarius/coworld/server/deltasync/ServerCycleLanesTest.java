@@ -245,6 +245,36 @@ class ServerCycleLanesTest {
 	}
 
 	@Test
+	void aTimedOutLaneAnswersItsSessionSoTheCallerCanCloseIt() {
+		var fixture = new Fixture();
+		fixture.lanes.committed(fixture.commit(OWNER));
+		fixture.lanes.receive(SESSION, fixture.heartbeat(1, 3, 2), 100);
+
+		assertTrue(fixture.lanes.tick(100 + TIMEOUT - 1).isEmpty(), "the timer has not run out yet");
+
+		var timedOut = fixture.lanes.tick(100 + TIMEOUT);
+
+		assertEquals(1, timedOut.size(), "the lane that timed out is reported, so the caller can close its session");
+		assertEquals(OWNER, timedOut.getFirst().gone());
+		assertEquals(2, timedOut.getFirst().reclaimed().size(), "every member the session owned came home");
+		assertTrue(timedOut.getFirst().kept().isEmpty());
+	}
+
+	@Test
+	void aSessionThatKeptPublishingIsNotReportedAsTimedOut() {
+		var fixture = new Fixture();
+		fixture.lanes.committed(fixture.commit(OWNER));
+		fixture.lanes.receive(SESSION, fixture.heartbeat(1, 3, 2), 100);
+
+		assertTrue(fixture.lanes.tick(100 + TIMEOUT - 1).isEmpty());
+		fixture.lanes.receive(SESSION, fixture.heartbeat(2, 4, 2), 100 + TIMEOUT - 1);
+
+		assertTrue(fixture.lanes.tick(100 + TIMEOUT).isEmpty(),
+			"a heartbeat resets the timer, so a healthy owner is never closed");
+		assertTrue(fixture.lanes.active(SESSION));
+	}
+
+	@Test
 	void aDisconnectDropsTheLaneWithoutReclaimingTheChunks() {
 		var fixture = new Fixture();
 		fixture.lanes.committed(fixture.commit(OWNER));
