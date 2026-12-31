@@ -423,6 +423,56 @@ class CompletedCyclesTest {
 		assertTrue(cycles.installedScope(SESSION).isEmpty());
 	}
 
+	/**
+	 * The smallest limit each field accepts, which is where a boundary mutant of the guard shows: a receiver built with
+	 * one of everything is valid, and one built with a zero in any of the four is not.
+	 */
+	@Test
+	void acceptsEveryLimitAtOne() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 1, 1, 1, 1);
+
+		assertEquals(0, cycles.installedSequence());
+		assertEquals(10, cycles.installed().get(HISTORY).tick());
+	}
+
+	@Test
+	void refusesATimeoutOfZeroTicks() {
+		assertThrows(IllegalArgumentException.class, () -> new CompletedCycles(SESSION, 0,
+			Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(), NO_ACKNOWLEDGED_INPUTS, 100, 0, 1, 1, 1));
+	}
+
+	@Test
+	void refusesAZeroCycleBuffer() {
+		assertThrows(IllegalArgumentException.class, () -> new CompletedCycles(SESSION, 0,
+			Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(), NO_ACKNOWLEDGED_INPUTS, 100, 1, 0, 1, 1));
+	}
+
+	@Test
+	void refusesAZeroByteBuffer() {
+		assertThrows(IllegalArgumentException.class, () -> new CompletedCycles(SESSION, 0,
+			Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(), NO_ACKNOWLEDGED_INPUTS, 100, 1, 1, 0, 1));
+	}
+
+	@Test
+	void refusesZeroEvidenceHeaders() {
+		assertThrows(IllegalArgumentException.class, () -> new CompletedCycles(SESSION, 0,
+			Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(), NO_ACKNOWLEDGED_INPUTS, 100, 1, 1, 1, 0));
+	}
+
+	/**
+	 * A cycle at the sequence already installed is behind this receiver, not a new one: the boundary between "the
+	 * predecessor of the next cycle" and "a cycle that is already installed" is the installed sequence itself.
+	 */
+	@Test
+	void refusesACycleAtTheInstalledSequenceAsStale() {
+		var cycles = new CompletedCycles(SESSION, 1, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 5, 8, 1024);
+
+		assertEquals(Admission.STALE, cycles.offerHeader(SESSION, header(1, 10, 4, 6, Set.of()), 101));
+		assertEquals(Admission.STALE, cycles.offerRecord(SESSION, 1, record(A, 10, 4, 1)));
+	}
+
 	private static CompletedCycles receiver() {
 		return new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(), NO_ACKNOWLEDGED_INPUTS, 100, 5, 8, 1024);
 	}
