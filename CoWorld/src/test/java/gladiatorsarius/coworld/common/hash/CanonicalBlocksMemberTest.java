@@ -190,6 +190,32 @@ class CanonicalBlocksMemberTest {
 	}
 
 	@Test
+	void aBlocksMemberWhoseValueStartsAtTheEndIsDeclined() {
+		// The value of the only member begins exactly where the array ends: there are no bytes to walk.
+		byte[] root = concat(concat(new byte[]{TAG_COMPOUND}, intBytes(1)),
+			concat(intBytes(KEY.length), KEY));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	@Test
+	void anEmptyByteArrayBeforeTheBlocksMemberIsRead() {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		out.write(TAG_COMPOUND);
+		out.writeBytes(intBytes(2));
+		out.writeBytes(intBytes(7));
+		out.writeBytes("chunk_x".getBytes(StandardCharsets.UTF_8));
+		out.write(7);
+		out.writeBytes(intBytes(0));
+		out.writeBytes(intBytes(KEY.length));
+		out.writeBytes(KEY);
+		out.writeBytes(value(TAG_LIST, listOfInts(1, 2)));
+
+		assertTrue(CanonicalBlocksMember.identical(out.toByteArray(), out.toByteArray()),
+			"an empty byte array is a complete value and the walk continues past it");
+	}
+
+	@Test
 	void aValueThatEndsExactlyAtTheRootIsRead() {
 		for (byte[] element : List.of(
 			value(TAG_BYTE, new byte[]{1}),
