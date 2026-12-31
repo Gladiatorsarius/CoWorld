@@ -273,20 +273,18 @@ pitest {
 	threads = 4
 	// A package joins once its unit tests reach every mutant in it. Six are in: the shared wire
 	// language, the post-Accept simulation-distance payload, the transfer unit, the shared log
-	// switch, the outside-input bookkeeping, and the handover link with its source fence. Mixins, the
-	// server and the client only run inside the game, so a unit test cannot reach them; the rest of
-	// common is not measured yet.
+	// switch, the outside-input bookkeeping, and the handover link with its source fence. Mixins and
+	// the server and client classes that only exist inside a running game cannot be reached by a unit
+	// test. The rest of common carries unit tests but is not measured yet: a run that targets
+	// cyclesync, entityhandover and redstone as well leaves 260 mutants no test kills.
 	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*']
 	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*']
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
 	mutationThreshold = 100
-	// One comparison stays excluded: a repeated manifest path. The decoder's only observable outcome
-	// is a valid Hello or an invalid one, and CacheDeclaration refuses a repeated path itself, so
-	// Hello.decodeLenient returns the same invalid result whether the comparison refuses the duplicate
-	// or lets it through. The two length guards are measured: IntLengthUtfTest reads the length-prefixed
-	// UTF reader directly, where an empty string, a length past the bound and a length past the bytes
-	// that are there are three distinguishable refusals. Every other mutant in the package is measured.
-	excludedMethods = ['isNonNegativeComparison']
+	// Nothing is excluded. The one exclusion was the repeated manifest path: the decoder's only observable outcome is a
+	// valid Hello or an invalid one, and CacheDeclaration refuses a repeated path itself, so the boundary mutant of the
+	// comparison could not be told from the original. That comparison is written so its boundary case is observable now
+	// (see CoWorldPackets.readCache), which leaves every mutant in every targeted package measured.
 	failWhenNoMutations = true
 }
