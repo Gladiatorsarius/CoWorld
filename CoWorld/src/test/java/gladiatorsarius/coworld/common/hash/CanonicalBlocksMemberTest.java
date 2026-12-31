@@ -319,6 +319,25 @@ class CanonicalBlocksMemberTest {
 	}
 
 	@Test
+	void aByteArrayLengthWithASetSecondByteIsDeclined() {
+		// The length field's second byte is set, so it states 65536 bytes in a root of twenty-five. Read without
+		// that byte, the walk would take the length for zero and accept a value that runs past the array.
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), value(7, intBytes(0x00010000)))));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root),
+			"a byte array whose stated length has its second byte set cannot fit the root");
+	}
+
+	@Test
+	void aByteArrayLengthWithASetThirdByteIsDeclined() {
+		// The same field with its third byte set instead: 256 bytes stated in a root of twenty-five.
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), value(7, intBytes(0x00000100)))));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root),
+			"a byte array whose stated length has its third byte set cannot fit the root");
+	}
+
+	@Test
 	void aLengthWithAHighByteSetIsDeclined() {
 		byte[] hugeByteArray = value(7, new byte[]{1, 0, 0, 0});
 		byte[] root = root(value(TAG_LIST, concat(intBytes(1), hugeByteArray)));
