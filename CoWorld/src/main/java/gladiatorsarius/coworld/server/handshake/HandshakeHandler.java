@@ -46,7 +46,6 @@ public final class HandshakeHandler implements HandshakeTick.Peer {
 	private long currentServerTick;
 	private boolean sessionAccepted;
 	private UUID activeSession;
-	private long acceptedDiskAllowance;
 	private CacheDeclaration declaredCache;
 	/** The mod-state evidence this server holds for the session being negotiated. */
 	private final ModStateEvidence modState;
@@ -147,7 +146,6 @@ public final class HandshakeHandler implements HandshakeTick.Peer {
 			}
 		}
 		peerProtocolVersion = hello.protocolVersion();
-		acceptedDiskAllowance = hello.diskAllowance();
 		declaredCache = hello.cache();
 		helloSimulationDistance = hello.simulationDistance();
 		requestedRadius = Math.min(hello.simulationDistance(), config.maxOwnershipRadius());
@@ -258,10 +256,6 @@ public final class HandshakeHandler implements HandshakeTick.Peer {
 
 	public UUID activeSession() {
 		return activeSession;
-	}
-
-	public long acceptedDiskAllowance() {
-		return acceptedDiskAllowance;
 	}
 
 	/** The cache the client reported in Hello, if it reported one. Compared by the sync coordinator. */

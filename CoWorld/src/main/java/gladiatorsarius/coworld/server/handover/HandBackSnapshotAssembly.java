@@ -1,8 +1,6 @@
 package gladiatorsarius.coworld.server.handover;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -180,15 +178,6 @@ public final class HandBackSnapshotAssembly {
 	public void clear() {
 		members.clear();
 		attemptBytes.clear();
-	}
-
-	/** The members of an attempt still buffered, for a caller that reports what it holds. */
-	public List<ChunkPos> buffered(long attemptId) {
-		var chunks = new ArrayList<ChunkPos>();
-		for (var key : members.keySet()) {
-			if (key.attemptId() == attemptId) chunks.add(key.chunk());
-		}
-		return List.copyOf(chunks);
 	}
 
 	private boolean spend(OwnershipLedger.Offer offer, int bytes) {

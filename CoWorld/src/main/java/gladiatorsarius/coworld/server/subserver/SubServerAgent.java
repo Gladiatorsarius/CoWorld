@@ -119,9 +119,6 @@ public final class SubServerAgent {
 	private static final CanonicalReader.Limits GROUP_LIMITS =
 		new CanonicalReader.Limits(GroupPackets.MAX_MEMBER_BYTES, 32, 4_000_000);
 
-	/** The one agent of this process, for callers that report a failure from elsewhere. */
-	private static volatile SubServerAgent instance;
-
 	private final CoWorldConfig config;
 	/** What this child owns, taken from the commits the real server sends it. */
 	private final SubServerOwnership ownership = new SubServerOwnership(new SubServerOwnership.Tickets() {
@@ -258,7 +255,6 @@ public final class SubServerAgent {
 
 	public static SubServerAgent start(CoWorldConfig config) {
 		SubServerAgent agent = new SubServerAgent(config);
-		instance = agent;
 		agent.install();
 		return agent;
 	}
@@ -272,11 +268,6 @@ public final class SubServerAgent {
 	/** Player states that arrived for this child and become players at the next tick tail. */
 	private final ChildPlayerArrivals playerArrivals =
 		new ChildPlayerArrivals();
-
-	/** The running sub-server role, or null outside a launched child. */
-	public static SubServerAgent agent() {
-		return instance;
-	}
 
 	/** Adds an owned chunk; it stays loaded and ticking without a player standing in it. */
 	public void retainChunk(String dimension, int chunkX, int chunkZ) {

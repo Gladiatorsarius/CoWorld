@@ -18,7 +18,6 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -309,10 +308,5 @@ public final class SourceCycleRelay {
 	/** Forget every baseline: later ticks send nothing until the relay is opened again. */
 	public void retire() {
 		tracked.clear();
-	}
-
-	/** A cycle's records by target, for a test that reads what one tick produced. */
-	static Map<CompletedCycles.Target, Change> recordsOf(CyclePackets.Cycle cycle) {
-		return new HashMap<>(cycle.records());
 	}
 }
