@@ -151,4 +151,21 @@ class ExecutionSourceTest {
 		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
 		return new Setup(roots, new ExecutionSource(roots), manifest);
 	}
+
+	/** The first byte and the last byte of a part are inside it, and a one-byte read is a read. */
+	@Test
+	void readsTheFirstAndLastByteOfAPart() throws Exception {
+		Setup setup = setup();
+
+		assertEquals("a", new String(setup.source().read(setup.manifest(), 0, 0, 1), StandardCharsets.UTF_8));
+		assertEquals("a", new String(setup.source().read(setup.manifest(), 0, 2, 1), StandardCharsets.UTF_8));
+	}
+
+	/** A read that ends exactly at the part's end is the whole part, not one byte past it. */
+	@Test
+	void readsAPartToItsLastByte() throws Exception {
+		Setup setup = setup();
+
+		assertEquals("aaa", new String(setup.source().read(setup.manifest(), 0, 0, 3), StandardCharsets.UTF_8));
+	}
 }
