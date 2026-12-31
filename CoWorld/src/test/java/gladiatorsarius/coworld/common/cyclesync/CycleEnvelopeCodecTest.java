@@ -17,11 +17,13 @@ class CycleEnvelopeCodecTest {
 	private static final UUID OVERWORLD_ID = new UUID(0, 3);
 	private static final UUID NETHER_ID = new UUID(0, 4);
 	private static final UUID GROUP_ID = new UUID(0, 5);
+	private static final UUID SECOND_GROUP_ID = new UUID(0, 6);
 	private static final History OVERWORLD = new History("minecraft:overworld", OVERWORLD_ID);
 	private static final History NETHER = new History("minecraft:the_nether", NETHER_ID);
 	private static final Chunk A = new Chunk("minecraft:overworld", 0, 0);
 	private static final Chunk B = new Chunk("minecraft:overworld", 1, 0);
 	private static final Chunk C = new Chunk("minecraft:the_nether", 0, 0);
+	private static final Chunk D = new Chunk("minecraft:overworld", 0, 1);
 	private static final Group GROUP = new Group("minecraft:overworld", GROUP_ID);
 	private static final int PREFIX_BYTES = Integer.BYTES + Byte.BYTES;
 	private static final int MARKER_BYTES = FRAME_OVERHEAD + Long.BYTES;
@@ -203,6 +205,46 @@ class CycleEnvelopeCodecTest {
 		assertArrayEquals(codec.encode(header, first), codec.encode(header, second));
 	}
 
+	/**
+	 * The header's own bytes, pinned. Every history, its chunks, its entity groups and the inventory are written in one
+	 * canonical order, and nothing proved it: the maps and sets a header holds are immutable copies whose iteration order
+	 * is whatever those copies produce, so a codec that wrote them in that order gave two different byte strings for the
+	 * same content and every round-trip test still passed. The layout below is the preamble, the header frame, one record
+	 * frame per target in the inventory's order, then the marker frame.
+	 */
+	@Test
+	void writesTheHeaderInOneCanonicalOrder() {
+		var frontiers = new LinkedHashMap<History, Frontier>();
+		frontiers.put(NETHER, frontier(8, 7, Map.of(C, new Boundary(2, 0))));
+		frontiers.put(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2), D, new Boundary(4, 0)),
+			GROUP_ID, SECOND_GROUP_ID));
+		var records = new LinkedHashMap<Target, Change>();
+		records.put(GROUP, groupChange(GROUP, 3, 41, 5));
+		records.put(D, chunkChange(D, 3, 41, 4, 2));
+		records.put(A, chunkChange(A, 3, 41, 9, 1));
+		var header = new Header(3, frontiers, Set.of(A, D, GROUP), 1);
+
+		// The overworld history first: its name sorts before the nether's. Its chunks by x then z, its groups by id.
+		var overworldHistory = new Raw().utf(OVERWORLD.dimension()).uuid(OVERWORLD_ID).i64(3).i64(41)
+			.i32(2).i32(0).i32(0).i64(9).i64(2).i32(0).i32(1).i64(4).i64(0)
+			.i32(2).uuid(GROUP_ID).uuid(SECOND_GROUP_ID);
+		var netherHistory = new Raw().utf(NETHER.dimension()).uuid(NETHER_ID).i64(8).i64(7)
+			.i32(1).i32(0).i32(0).i64(2).i64(0).i32(0);
+		// Two chunks before the one group: the inventory orders by kind before dimension and identity.
+		var headerPayload = new Raw().i64(3).i32(2)
+			.bytes(overworldHistory.encoded()).bytes(netherHistory.encoded())
+			.i32(3).bytes(chunkTarget(A).encoded()).bytes(chunkTarget(D).encoded())
+			.bytes(groupTarget(GROUP).encoded()).encoded();
+
+		assertArrayEquals(new Raw().i32(MAGIC).u8(FORMAT_VERSION)
+				.bytes(Raw.frame(FRAME_HEADER, headerPayload))
+				.bytes(Raw.frame(FRAME_RECORD, recordPayload(A, 3, 41, 9, new byte[]{1})))
+				.bytes(Raw.frame(FRAME_RECORD, recordPayload(D, 3, 41, 4, new byte[]{2})))
+				.bytes(Raw.frame(FRAME_RECORD, groupRecordPayload(GROUP, 3, 41, new byte[]{5})))
+				.bytes(Raw.frame(FRAME_MARKER, new Raw().i64(3).encoded())).encoded(),
+			codec.encode(header, records));
+	}
+
 	@Test
 	void rejectsRecordKeyThatDoesNotMatchItsTarget() {
 		var header = header(1, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
@@ -359,6 +401,15 @@ class CycleEnvelopeCodecTest {
 
 	private static Raw chunkTarget(Chunk chunk) {
 		return new Raw().u8(CHUNK_TARGET).utf(chunk.dimension()).i32(chunk.x()).i32(chunk.z());
+	}
+
+	private static Raw groupTarget(Group group) {
+		return new Raw().u8(GROUP_TARGET).utf(group.dimension()).uuid(group.id());
+	}
+
+	private static byte[] groupRecordPayload(Group group, long generation, long tick, byte[] opaque) {
+		return groupTarget(group).i64(generation).i64(tick).u8(0)
+			.i32(opaque.length).bytes(opaque).encoded();
 	}
 
 	private static byte[] recordPayload(Chunk chunk, long generation, long tick, long baseVersion, byte[] opaque) {

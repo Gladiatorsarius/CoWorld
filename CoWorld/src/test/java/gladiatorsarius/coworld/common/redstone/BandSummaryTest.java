@@ -28,6 +28,28 @@ class BandSummaryTest {
         return new int[BandSummary.cells(MIN_Y, MAX_Y)];
     }
 
+    private static BandSummary withProposals(List<BandSummary.Proposal> proposals) {
+        return new BandSummary("test:world", -2, -2, -1, -2, -2, -2, 3, 7,
+                "26.3", "4f9c", 1, MIN_Y, MAX_Y, true, List.of("minecraft:air"), empty(),
+                List.of(), List.of(), List.of(), proposals);
+    }
+
+    private static List<BandSummary.Move> moves(int count) {
+        var moves = new ArrayList<BandSummary.Move>(count);
+        for (int i = 0; i < count; i++) {
+            moves.add(new BandSummary.Move(-18, -48, -24, -18, -48, -25));
+        }
+        return moves;
+    }
+
+    private static List<BandSummary.Cell> cells(int count) {
+        var cells = new ArrayList<BandSummary.Cell>(count);
+        for (int i = 0; i < count; i++) {
+            cells.add(new BandSummary.Cell(-17, -48, -25));
+        }
+        return cells;
+    }
+
     @Test
     void roundTripsThroughItsBytes() {
         var indices = empty();
@@ -121,5 +143,65 @@ class BandSummaryTest {
         bytes[0] = 9;
 
         assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(bytes));
+    }
+
+    /**
+     * A proposal is the layer a capture beside a piston carries: the base, the head one step from it, every move and
+     * every destroyed cell. No test built one at all, so the whole layer was unmeasured: it could have been dropped
+     * from the bytes and nothing would have failed.
+     */
+    @Test
+    void roundTripsAProposalBesideItsBand() {
+        var proposal = new BandSummary.Proposal(-18, -48, -24, -17, -48, -24,
+                List.of(new BandSummary.Move(-18, -48, -24, -18, -48, -25)),
+                List.of(new BandSummary.Cell(-17, -48, -25)));
+
+        var decoded = BandSummary.fromBytes(withProposals(List.of(proposal)).toBytes());
+
+        assertEquals(List.of(proposal), decoded.proposals());
+    }
+
+    @Test
+    void acceptsAProposalWithEveryMoveItMayCarry() {
+        var proposal = new BandSummary.Proposal(-18, -48, -24, -17, -48, -24,
+                moves(BandSummary.MAX_PROPOSAL_MOVES), List.of());
+
+        assertEquals(BandSummary.MAX_PROPOSAL_MOVES, withProposals(List.of(proposal)).proposals().get(0).moves().size());
+    }
+
+    @Test
+    void refusesAProposalWithOneMoveTooMany() {
+        assertThrows(IllegalArgumentException.class, () -> new BandSummary.Proposal(-18, -48, -24, -17, -48, -24,
+                moves(BandSummary.MAX_PROPOSAL_MOVES + 1), List.of()));
+    }
+
+    @Test
+    void acceptsAProposalWithEveryDestroyedCellItMayCarry() {
+        var proposal = new BandSummary.Proposal(-18, -48, -24, -17, -48, -24,
+                List.of(), cells(BandSummary.MAX_PROPOSAL_DESTROYED));
+
+        assertEquals(BandSummary.MAX_PROPOSAL_DESTROYED,
+                withProposals(List.of(proposal)).proposals().get(0).destroyed().size());
+    }
+
+    @Test
+    void refusesAProposalWithOneDestroyedCellTooMany() {
+        assertThrows(IllegalArgumentException.class, () -> new BandSummary.Proposal(-18, -48, -24, -17, -48, -24,
+                List.of(), cells(BandSummary.MAX_PROPOSAL_DESTROYED + 1)));
+    }
+
+    /** A proposal row is one block step, which is what makes its cells a move rather than a second claim. */
+    @Test
+    void refusesAProposalHeadThatIsNotOneStepFromItsBase() {
+        var proposal = new BandSummary.Proposal(-18, -48, -24, -16, -48, -24, List.of(), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(proposal)));
+    }
+
+    @Test
+    void refusesAProposalCellOutsideTheBuildHeight() {
+        var proposal = new BandSummary.Proposal(-18, MAX_Y, -24, -17, MAX_Y, -24, List.of(), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(proposal)));
     }
 }
