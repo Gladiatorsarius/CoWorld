@@ -133,13 +133,13 @@ public final class FlockLeaderRestoreGameTest {
 		followerId.set(follower.getUUID());
 		leader.discard();
 		follower.discard();
-		if (restore(level, leaderId.get(), leaderState) == null
-			|| restore(level, followerId.get(), followerState) == null) {
-			return "the school could not be restored";
-		}
+		var restoredLeader = restore(level, leaderId.get(), leaderState);
+		var restoredFollower = restore(level, followerId.get(), followerState);
+		if (restoredLeader == null || restoredFollower == null) return "the school could not be restored";
 		// The install recaptures the row it just installed and refuses the chunk when the two differ, so the row a
-		// restore produces has to be the row the snapshot carried, byte for byte.
-		return difference(followerState, EntityStateBytes.capture(level.getEntity(followerId.get())));
+		// restore produces has to be the row the snapshot carried, byte for byte. The row is read off the object the
+		// restore returned: an addition is in the level at the next tail, not at this one.
+		return difference(followerState, EntityStateBytes.capture(restoredFollower));
 	}
 
 	private static Entity restore(ServerLevel level, UUID member, byte[] state) {
