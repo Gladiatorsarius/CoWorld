@@ -374,6 +374,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					var lanes = cycleLanes;
 					return lanes == null ? java.util.Optional.empty() : lanes.cycles(session.sessionId());
 				});
+			if (handBackIntake != null && consolidationCoordinator != null) {
+				var attemptGroups = consolidationCoordinator;
+				// The snapshot gate finds a consolidation attempt's own offer here, because the ledger's ordinary
+				// live attempts are hand-backs only.
+				handBackIntake.consolidation(attemptGroups::offerFor);
+			}
 			if (consolidation != null) {
 				// A hold asks its sources for the observation they prepared, through the client that hosts each one.
 				// The attempt's own offer and abort take the same route, and the driver's expiry is the coordinator's
@@ -2017,7 +2023,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var intake = handBackIntake;
 		if (installs == null || intake == null || !verdict.complete()) return;
 		var state = intake.assembly().take(verdict.offer(), dimension, x, z);
-		if (state != null) installs.accept(verdict.offer(), state);
+		if (state == null) return;
+		if (!installs.accept(verdict.offer(), state)) return;
+		// A consolidation attempt's members are written here too; the coordinator records the installation against the
+		// state that source stopped at, and commits the whole group once every source's unit is in.
+		var consolidations = consolidationCoordinator;
+		if (consolidations != null) consolidations.installed(verdict.offer(), new net.minecraft.world.level.ChunkPos(x, z),
+			serverTick);
 	}
 
 	private static void logHandBackVerdict(String kind, UUID session, HandBackSnapshotIntake.Verdict verdict,

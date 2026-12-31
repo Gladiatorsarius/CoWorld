@@ -12,6 +12,7 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger.ConsolidationHol
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.FinalState;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
@@ -62,6 +63,10 @@ public final class ConsolidationCoordinator {
         private final ConsolidationCancellationWork cancellations;
         private final Map<SubServer, Endpoint> exposed = new LinkedHashMap<>();
         private final Set<Long> told = new HashSet<>();
+        /** The members of each endpoint that reached the real server's own world. */
+        private final Map<Long, Set<ChunkPos>> installed = new LinkedHashMap<>();
+        /** The state each source said it stopped at, which is what the ledger compares an installation against. */
+        private final Map<Long, FinalState> stopped = new LinkedHashMap<>();
         private boolean everExposed;
 
         private Attempt(Group group, ConsolidationCancellationWork cancellations) {
@@ -160,9 +165,73 @@ public final class ConsolidationCoordinator {
                 marker.attemptId(), reporter.sessionId());
             return true;
         }
+        var attempt = attempts.get(endpoint.group().hold());
+        if (attempt != null) attempt.stopped.put(marker.attemptId(), ledgerFinalState(marker.state()));
         CoWorldLog.debug("[redstone] consolidation stopped attempt={} session={} chunks={}",
             marker.attemptId(), reporter.sessionId(), marker.state().boundary().chunks().size());
         return true;
+    }
+
+    /** The offer a live consolidation attempt holds for this session's chunk at this generation, or empty. */
+    public Optional<OwnershipLedger.Offer> offerFor(java.util.UUID session, Identifier dimension, ChunkPos chunk,
+            long generation, long now) {
+        if (session == null || dimension == null || chunk == null) return Optional.empty();
+        for (var endpoint : endpoints.values()) {
+            var offer = endpoint.source().offer();
+            if (!(offer.source() instanceof SubServer source) || !source.sessionId().equals(session)) continue;
+            if (!offer.unit().dimension().equals(dimension) || !offer.unit().chunks().contains(chunk)) continue;
+            var recorded = offer.sourceGenerations().get(chunk);
+            if (recorded == null || recorded != generation) continue;
+            return Optional.of(offer);
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * One member of a consolidation attempt was written into the real server's own world at the state its source
+     * stopped at. Once the endpoint's whole unit is written the ledger records that installation, and once every
+     * endpoint is installed the group commits as one set and every source is told.
+     *
+     * @return whether the offer belonged to an attempt this server exposed, so the caller knows it was not a hand-back
+     */
+    public boolean installed(OwnershipLedger.Offer offer, ChunkPos chunk, long now) {
+        if (offer == null || chunk == null) return false;
+        var endpoint = endpoints.get(offer.id());
+        if (endpoint == null) return false;
+        var attempt = attempts.get(endpoint.group().hold());
+        if (attempt == null) return false;
+        var members = attempt.installed.computeIfAbsent(offer.id(), ignored -> new HashSet<>());
+        members.add(chunk);
+        if (!members.containsAll(offer.unit().chunks())) return true;
+        // Without the state the source stopped at there is nothing the ledger can compare this installation with, and
+        // inventing one is exactly what it refuses. The members stay installed and the hold waits for its expiry.
+        var stopped = attempt.stopped.get(offer.id());
+        if (stopped == null) return true;
+        if (!(offer.source() instanceof SubServer source)) return true;
+        if (!ledger.recordConsolidationInstalled(endpoint, stopped, now)) {
+            CoWorldLog.debug("[redstone] consolidation install refused attempt={} session={}", offer.id(),
+                source.sessionId());
+            return true;
+        }
+        CoWorldLog.debug("[redstone] consolidation installed attempt={} session={} chunks={}", offer.id(),
+            source.sessionId(), members.size());
+        commitIfComplete(attempt, now);
+        return true;
+    }
+
+    /** Publish the whole group as one set once every source's state is installed, and tell each source. */
+    private void commitIfComplete(Attempt attempt, long now) {
+        var plan = ledger.prepareConsolidationCommit(attempt.group, now).orElse(null);
+        if (plan == null) return;
+        if (!ledger.commitConsolidation(attempt.group, new ConsolidationAttempts.NativeCommit(plan), now)) return;
+        long generation = attempt.group.destination().generation();
+        for (var entry : attempt.group.sources().entrySet()) {
+            if (!(entry.getKey() instanceof SubServer source)) continue;
+            peers.deliver(source, new HandoverPackets.Commit(entry.getValue().offer().id(),
+                HandoverPackets.OwnerRef.REAL_SERVER, generation));
+        }
+        CoWorldLog.debug("[redstone] consolidation committed unit={} generation={}",
+            attempt.group.hold().unit().chunks().size(), generation);
     }
 
     /**
