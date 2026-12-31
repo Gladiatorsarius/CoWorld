@@ -265,12 +265,14 @@ jobs:
             -PclientGameTestOnly="${{ github.event.inputs.client_gametest_only || '' }}" 2>&1 | tee client-gametest.log
       - name: check the accepting run opened an OpenGL window with a sound device
         run: |
-          if ! grep -Fq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/latest.log; then
+          # The whole logs directory, not latest.log: the game rotates its log at midnight, so a run that crosses
+          # midnight keeps its startup lines in the previous file and latest.log begins at 00:00:00 with none of them.
+          if ! grep -rFq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/; then
             echo 'the client did not open an OpenGL window, so this run tested the fallback backend instead'
-            grep -F 'Using graphics backend' build/run/clientGameTest/logs/latest.log || true
+            grep -rhF 'Using graphics backend' build/run/clientGameTest/logs/ || true
             exit 1
           fi
-          if grep -Fq 'Failed to open OpenAL device' build/run/clientGameTest/logs/latest.log; then
+          if grep -rFq 'Failed to open OpenAL device' build/run/clientGameTest/logs/; then
             echo 'the client could not open its audio device, so it ran with sound off'
             exit 1
           fi
@@ -430,12 +432,14 @@ jobs:
       - name: check the declining run opened an OpenGL window with a sound device
         if: ${{ inputs.client_gametest_only == '' }}
         run: |
-          if ! grep -Fq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/latest.log; then
+          # The whole logs directory, not latest.log: the game rotates its log at midnight, so a run that crosses
+          # midnight keeps its startup lines in the previous file and latest.log begins at 00:00:00 with none of them.
+          if ! grep -rFq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/; then
             echo 'the client did not open an OpenGL window, so this run tested the fallback backend instead'
-            grep -F 'Using graphics backend' build/run/clientGameTest/logs/latest.log || true
+            grep -rhF 'Using graphics backend' build/run/clientGameTest/logs/ || true
             exit 1
           fi
-          if grep -Fq 'Failed to open OpenAL device' build/run/clientGameTest/logs/latest.log; then
+          if grep -rFq 'Failed to open OpenAL device' build/run/clientGameTest/logs/; then
             echo 'the client could not open its audio device, so it ran with sound off'
             exit 1
           fi
