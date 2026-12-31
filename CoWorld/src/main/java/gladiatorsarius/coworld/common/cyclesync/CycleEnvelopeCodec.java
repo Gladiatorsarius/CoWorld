@@ -197,11 +197,17 @@ public final class CycleEnvelopeCodec {
 	 * the envelope preamble, this header frame and the marker frame alone already exceed the byte limit,
 	 * without building any of them.
 	 */
+	/** Every running total is measured against the one envelope bound, and refused the moment it passes it. */
+	private long withinLimit(long total) {
+		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		return total;
+	}
+
 	public int headerFrameBytes(Header header) {
 		Objects.requireNonNull(header);
 		int payload = headerPayloadBytes(header);
 		long minimum = (long) Integer.BYTES + Byte.BYTES + FRAME_OVERHEAD + payload + FRAME_OVERHEAD + Long.BYTES;
-		if (minimum > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		withinLimit(minimum);
 		return FRAME_OVERHEAD + payload;
 	}
 
@@ -210,10 +216,10 @@ public final class CycleEnvelopeCodec {
 		long total = (long) Integer.BYTES + Byte.BYTES + FRAME_OVERHEAD + headerPayloadBytes;
 		for (Change change : records) {
 			total += (long) FRAME_OVERHEAD + recordPayloadBytes(change);
-			if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+			total = withinLimit(total);
 		}
 		total += (long) FRAME_OVERHEAD + Long.BYTES;
-		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		total = withinLimit(total);
 		return (int) total;
 	}
 
@@ -222,14 +228,14 @@ public final class CycleEnvelopeCodec {
 		if (opaque > limits.maxRecordBytes) throw new IllegalArgumentException("record payload exceeds limit");
 		long base = change.baseVersion().isPresent() ? Long.BYTES : 0;
 		long total = (long) targetBytes(change.target()) + 2 * Long.BYTES + Byte.BYTES + base + Integer.BYTES + opaque;
-		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		total = withinLimit(total);
 		return Math.toIntExact(total);
 	}
 
 	private int targetBytes(Target target) {
 		long identity = target instanceof Chunk ? 2L * Integer.BYTES : 2L * Long.BYTES;
 		long total = Byte.BYTES + (long) Integer.BYTES + dimensionLength(dimensionOf(target)) + identity;
-		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		total = withinLimit(total);
 		return Math.toIntExact(total);
 	}
 
@@ -251,15 +257,15 @@ public final class CycleEnvelopeCodec {
 			Set<UUID> groups = frontier.entityGroups();
 			if (groups.size() > limits.maxEntityGroupsPerHistory) throw new IllegalArgumentException("too many entity groups in history");
 			total += Integer.BYTES + (long) groups.size() * 2 * Long.BYTES;
-			if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+			total = withinLimit(total);
 		}
 		var inventory = header.inventory();
 		if (inventory.size() > limits.maxInventoryTargets) throw new IllegalArgumentException("too many inventory targets");
 		total += Integer.BYTES;
-		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		total = withinLimit(total);
 		for (Target target : inventory) {
 			total += targetBytes(target);
-			if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+			total = withinLimit(total);
 		}
 		return (int) total;
 	}
